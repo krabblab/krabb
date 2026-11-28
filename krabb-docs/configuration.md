@@ -530,6 +530,16 @@ above the level does not run; Krabb replies with the exact command for the owner
 When Krabb itself runs as root, package and service commands need their level without
 `sudo` too.
 
+On Linux, other commands can never gain privileges. An approved admin command within the
+role's level runs with `sudo` and no terminal, so sudo never waits for a password: it
+runs only when a sudoers rule lets Krabb's user run it without one, and otherwise Krabb
+replies with the exact command for the owner to run. `krabb init preset` offers the rule
+for the owner's level, shows it in full, and writes it to `/etc/sudoers.d/krabb` after
+`visudo` checks it; `packages` names only the installed apt, dnf, pacman, and zypper,
+`services` adds `systemctl start`, `stop`, and `restart`, and `full` allows any command.
+`krabb doctor` reports whether the rule is there. On macOS, Homebrew installs need no
+admin rights, and on Windows, winget installs follow the same approval rule.
+
 `krabb access list` shows each role's effective preset, admin level, and visibility,
 globally and for every configured channel and client. `krabb access set telegram admin
 loose` saves one; `--elevation services` adds an admin level. Giving a role more than its

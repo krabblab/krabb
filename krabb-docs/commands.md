@@ -697,7 +697,9 @@ asks for every change; `loose` asks only for installs, admin rights, and setting
 `chat` turns tools off. Without a terminal, the named step saves `standard` unless
 `--preset` names another. "Not now" keeps a home made before presets as it is, and
 `krabb doctor` then suggests choosing one. A home that has a preset keeps it unless you
-name the step. [Roles and presets](configuration.md#roles-and-presets) covers roles.
+name the step. On Linux, the step then asks how much admin power approved commands get
+and offers the matching sudoers rule, shown in full before anything is written.
+[Roles and presets](configuration.md#roles-and-presets) covers roles.
 
 When the terminal is a place to talk but a home made before 0.1.0-rc.5 saved
 `approval = "off"`, which refuses every change the terminal's tools try, the `channel`
