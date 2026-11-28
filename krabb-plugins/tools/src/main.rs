@@ -613,21 +613,40 @@ async fn shell_with(
 
 async fn host_shell(command: &str, root: &Path) -> std::io::Result<std::process::Output> {
     #[cfg(windows)]
-    let mut process = {
-        let mut process = Command::new("cmd");
-        process.args(["/C", command]);
-        process
-    };
+    let process = windows_shell(command, root);
 
     #[cfg(not(windows))]
-    let mut process = {
+    let process = {
         let mut process = Command::new("sh");
-        process.args(["-c", command]);
+        process.args(["-c", command]).current_dir(root);
         process
     };
 
-    process.current_dir(root);
     Box::pin(contained(process, None)).await
+}
+
+#[cfg(any(windows, test))]
+fn windows_shell(command: &str, root: &Path) -> Command {
+    let mut process = Command::new("cmd");
+
+    process.args(["/C", command]).current_dir(root);
+    process.env("NoDefaultCurrentDirectoryInExePath", "1");
+    process
+}
+
+#[cfg(test)]
+mod windows_shell_environment {
+    #[test]
+    fn cmd_never_runs_programs_from_the_workspace_directory() {
+        let process = super::windows_shell("findstr x", std::path::Path::new("."));
+
+        let found = process.as_std().get_envs().any(|(name, value)| {
+            name == "NoDefaultCurrentDirectoryInExePath" && value == Some("1".as_ref())
+        });
+
+        assert!(found);
+        assert_eq!(process.as_std().get_program(), "cmd");
+    }
 }
 
 async fn sandbox_shell(
@@ -3075,11 +3094,12 @@ mod tests {
             .unwrap();
             fs::write(
                 root.join("parent.cmd"),
-                "@echo off\r\nstart \"\" /b cmd /c background.cmd >nul 2>&1\r\n:wait\r\nif not exist ready goto wait\r\n",
+                "@echo off\r\nstart \"\" /b cmd /c .\\background.cmd >nul 2>&1\r\n:wait\r\nif not exist ready goto wait\r\n",
             )
             .unwrap();
 
-            "parent.cmd"
+            // The shell never runs programs from the workspace by bare name, so name the path.
+            r".\parent.cmd"
         };
 
         assert!(shell(command, &root).await.unwrap().status.success());

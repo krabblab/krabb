@@ -197,8 +197,9 @@ Slack requires an app configured for its assistant or agent messaging experience
 and access to that method (`chat:write`, or the legacy `assistant:write` scope).
 The supplied minimal DM manifest does not configure that experience; creating an
 ordinary message thread alone does not guarantee typing status is available.
-Slack clears the status on reply or after its two-minute timeout. Unsupported
-contexts and API failures do not prevent replies.
+Typing comes in bursts with pauses of two to eight seconds; each pause clears the
+status, and Slack also clears it on reply or after its two-minute timeout. Unsupported contexts and API failures do not
+prevent replies.
 
 ## Troubleshooting
 
@@ -224,7 +225,7 @@ own replies, to prevent reply loops.
 The plugin receives Socket Mode events and falls back to Web API history polling
 for configured conversations. Text, images, GIPHY images, voice, and files are normalized
 through the channel boundary, and bounded downloads are stored under `KRABB_MEDIA`.
-Files are read as described in the [plugin guide](../../../krabb-docs/plugins.md).
+Files are read as described in the [plugin guide](../../../krabb-handbook/plugins.md).
 Inbound events and per-channel history cursors are stored under `KRABB_HOME` and
 are removed only after the host acknowledges them.
 
