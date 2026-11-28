@@ -1,3 +1,4 @@
+mod admin;
 mod git;
 mod lex;
 mod option;
@@ -6,6 +7,7 @@ mod parse;
 mod path;
 mod reason;
 mod rules;
+mod target;
 mod wrapper;
 
 #[cfg(test)]
@@ -13,10 +15,12 @@ mod tests;
 
 use std::cmp::Reverse;
 
+pub use admin::administers;
 pub use package::{Action, Packages};
 pub use parse::{Parse, Segment, parse};
-pub use path::{Os, device, host, outside, share_host, system, url_host};
+pub use path::{Os, device, host, outside, remote, share_host, system, url_host};
 pub use reason::{Effect, Hazard, Reason};
+pub use target::{Targets, targets};
 
 const REASONS: usize = 8;
 
@@ -56,7 +60,16 @@ pub fn classify(command: &str, dialect: Dialect) -> Verdict {
 }
 
 impl Parse {
+    /// The verdict with its strongest reasons, at most a few, for people to read.
     pub fn verdict(&self) -> Verdict {
+        let mut verdict = self.findings();
+
+        verdict.reasons.truncate(REASONS);
+        verdict
+    }
+
+    /// The verdict with every reason, strongest first, for callers that describe the command.
+    pub fn findings(&self) -> Verdict {
         let mut found = rules::Findings::default();
 
         for hazard in &self.hazards {
@@ -74,7 +87,6 @@ impl Parse {
             || reasons.iter().any(|reason| matches!(reason, Reason::Elevated(_)));
 
         reasons.sort_by_key(|reason| (reason.kind().is_some(), Reverse(reason.kind())));
-        reasons.truncate(REASONS);
 
         Verdict { kind, elevated, reasons, packages: found.packages }
     }
