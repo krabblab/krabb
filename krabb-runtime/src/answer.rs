@@ -2,6 +2,10 @@
 
 use crate::*;
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "notices pass through small bounded channels, so a larger slot costs little"
+)]
 pub(crate) enum StreamNotice {
     Text(String),
     Tool(String),

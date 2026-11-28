@@ -11,6 +11,7 @@ fn settings_land_in_the_right_section_and_unknown_places_fail() {
     assert_eq!(key(&config, "global", Role::Admin).unwrap(), "roles.admin");
     assert_eq!(key(&config, "telegram", Role::Member).unwrap(), "channels.telegram.roles.member");
     assert_eq!(key(&config, "tui", Role::Owner).unwrap(), "clients.tui.roles.owner");
+
     assert!(
         key(&config, "carrier-pigeon", Role::Guest).unwrap_err().to_string().contains("No channel")
     );
@@ -36,6 +37,7 @@ fn the_list_shows_every_role_in_every_place() {
     assert!(
         text.starts_with("Access by role\nglobal\n  owner   standard  admin none      sees chat")
     );
+
     assert!(text.contains("channels.telegram\n  owner"));
     assert!(text.contains("  admin   loose     admin packages  sees chat"));
     assert!(text.contains("  guest   chat"));
@@ -53,6 +55,7 @@ fn names_are_checked_before_anything_is_saved() {
             .to_string()
             .contains("Unknown role root")
     );
+
     assert_eq!(parse::<Preset>("loose", "preset", "").unwrap(), Preset::Loose);
 }
 

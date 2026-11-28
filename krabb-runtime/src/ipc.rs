@@ -1589,18 +1589,18 @@ async fn write_stream_notice<W>(
 where
     W: tokio::io::AsyncWrite + Unpin,
 {
-    let event = match notice {
-        super::StreamNotice::Text(text) => json!({"event": "text", "text": text}),
-        super::StreamNotice::Tool(name) => json!({"event": "tool", "name": name}),
-        super::StreamNotice::System(text) => json!({"event": "system", "text": text}),
+    use super::StreamNotice as Notice;
 
-        super::StreamNotice::Progress(text) => {
+    let event = match notice {
+        Notice::Text(text) => json!({"event": "text", "text": text}),
+        Notice::Tool(name) => json!({"event": "tool", "name": name}),
+        Notice::System(text) => json!({"event": "system", "text": text}),
+
+        Notice::Progress(text) => {
             json!({"event": "system", "text": text, "progress": true})
         }
 
-        super::StreamNotice::Approval {
-            tool, arguments, command, text, approve, always, ..
-        } => {
+        Notice::Approval { tool, arguments, command, text, approve, always, .. } => {
             let id = approve.split('.').next().unwrap_or_default();
             json!({
                 "event": "approval",

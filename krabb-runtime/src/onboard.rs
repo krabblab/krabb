@@ -477,10 +477,7 @@ impl Guide {
         let path = crate::access::sudo::PATH;
         let question = self.question(&format!("Write this rule to {path}?"));
 
-        eprint!(
-            "{question}{rule}
-"
-        );
+        eprintln!("{question}{rule}");
 
         let options = ["Write it now: sudo asks for your password", "Not now"];
 

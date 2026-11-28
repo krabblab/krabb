@@ -638,9 +638,11 @@ fn operation(method: &str, params: &serde_json::Value) -> krabb_core::Result<Opt
                 .into(),
             always: match params["always"].as_str() {
                 Some(value) if custom_id(value) => Some(value.into()),
+
                 Some(_) => {
                     return Err(krabb_core::Error::Denied("approval.always is invalid.".into()));
                 }
+
                 None => None,
             },
         })),

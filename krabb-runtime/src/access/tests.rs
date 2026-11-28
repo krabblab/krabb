@@ -566,6 +566,7 @@ fn the_gate_follows_the_preset_and_an_approval_mode_of_off_narrows_it() {
     assert_eq!(owner.preset, Preset::Standard);
 
     let run = gate(&presets, &[], &owner, "tui", "file_write", &write, ApprovalMode::Prompt);
+
     let ask = gate(
         &presets,
         &[],
@@ -575,9 +576,12 @@ fn the_gate_follows_the_preset_and_an_approval_mode_of_off_narrows_it() {
         &json!({"command": "rm x"}),
         ApprovalMode::Auto,
     );
+
     let off = gate(&presets, &[], &owner, "tui", "file_write", &write, ApprovalMode::Off);
+
     let read =
         gate(&presets, &[], &owner, "tui", "file_read", &json!({"path": "a"}), ApprovalMode::Off);
+
     let settings =
         gate(&presets, &[], &owner, "tui", settings::TOOL, &json!({}), ApprovalMode::Auto);
 
@@ -659,6 +663,7 @@ fn admin_commands_need_their_level_and_always_ask_within_it() {
     let install = shell("sudo apt install htop");
 
     assert_eq!(owner.elevation, Elevation::None);
+
     assert_eq!(
         gate(&presets, &[], &owner, "tui", "shell_run", &install, ApprovalMode::Auto),
         Some(Verdict::Deny)
@@ -675,6 +680,7 @@ fn admin_commands_need_their_level_and_always_ask_within_it() {
         gate(&presets, &[], &packages, "tui", "shell_run", &install, ApprovalMode::Auto),
         Some(Verdict::Ask)
     );
+
     assert_eq!(
         gate(&presets, &[], &loose, "tui", "shell_run", &install, ApprovalMode::Auto),
         Some(Verdict::Ask)
@@ -686,9 +692,11 @@ fn admin_commands_need_their_level_and_always_ask_within_it() {
         gate(&presets, &[], &packages, "tui", "shell_run", &services, ApprovalMode::Auto),
         Some(Verdict::Deny)
     );
+
     assert_eq!(
         gate(&presets, &[], &loose, "tui", "shell_run", &services, ApprovalMode::Auto),
         Some(Verdict::Ask)
     );
+
     assert!(refusal(&owner, "file_read", &json!({})).starts_with("The standard preset"));
 }

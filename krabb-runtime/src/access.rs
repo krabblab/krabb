@@ -417,6 +417,7 @@ pub(crate) fn legacy(config: &Config) -> bool {
 }
 
 pub(crate) mod command;
+
 pub(crate) mod rules;
 pub(crate) mod sudo;
 

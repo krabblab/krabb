@@ -45,6 +45,7 @@ fn admin_rules_need_a_role_whose_level_covers_them() {
     let config: Config =
         toml::from_str("preset = 'standard'\n[roles]\nadmin = { elevation = 'packages' }\n")
             .unwrap();
+
     let install = json!({"command": "sudo apt install htop"});
     let restart = json!({"command": "sudo systemctl restart nginx"});
 
@@ -78,10 +79,12 @@ fn rules_are_saved_once_listed_and_forgotten() {
 
     let config = crate::load_config_at(&root).unwrap();
 
-    assert_eq!(config.rules, [test.clone()]);
+    assert_eq!(config.rules, std::slice::from_ref(&test));
+
     assert!(
         listing(&config.rules).contains(&format!("{}  tui  shell_run  \"cargo test\"", test.id))
     );
+
     assert!(forget(&root, &test.id).unwrap());
     assert!(!forget(&root, &test.id).unwrap());
     assert!(crate::load_config_at(&root).unwrap().rules.is_empty());

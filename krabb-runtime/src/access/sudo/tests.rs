@@ -14,6 +14,7 @@ fn packages_rule_names_only_the_installed_package_managers() {
         rule.ends_with("krabb ALL=(root) NOPASSWD: /usr/bin/apt-get, /usr/bin/apt\n"),
         "{rule}"
     );
+
     assert!(rule.contains("Krabb still asks before every admin command."));
 }
 

@@ -245,6 +245,7 @@ pub(crate) fn run(command: Command, root: &Path, json: bool) -> Result<(), Plugi
             match (json, found) {
                 (true, _) => println!("{}", serde_json::json!({"id": id, "removed": found})),
                 (false, true) => println!("Forgot rule {id}. Krabb asks again for that action."),
+
                 (false, false) => {
                     return Err(format!(
                         "No rule has the ID {id}.\nList them with `krabb approval rules`."

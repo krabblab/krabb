@@ -272,9 +272,11 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
 
     match &checks.preset {
         Some(Some(preset)) => parts.push(format!("Security preset: {preset}")),
+
         Some(None) => {
             parts.push("Security preset: none, so tools follow the older settings".into())
         }
+
         None => {}
     }
 
@@ -293,9 +295,11 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
         _ if !healthy => "Restore the missing local state with `krabb doctor --fix`.",
         Some(help) => help.as_str(),
         None if checks.preset == Some(None) => "Choose a security preset with `krabb init preset`.",
+
         None if checks.sudo == Some(Status::Missing) => {
             "Add the sudo rule with `krabb init preset`."
         }
+
         None => "Check that the runtime and plugins are running with `krabb status`.",
     };
 
@@ -363,6 +367,7 @@ mod tests {
         assert!(text.contains(
             "└─ Admin rights: no sudo rule, so admin commands reply with the command to run\n"
         ));
+
         assert!(text.ends_with("\n\nAdd the sudo rule with `krabb init preset`."), "{text}");
 
         let broken = Checks { workspace: false, ..older };

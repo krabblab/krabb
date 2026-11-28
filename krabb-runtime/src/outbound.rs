@@ -461,6 +461,7 @@ pub(crate) async fn save_lasting(
     for target in gate.lasting() {
         let config = match load_config_at(&home()) {
             Ok(config) => config,
+
             Err(error) => {
                 warn!(error = %diagnostic(sentence(error.to_string())), "Approval rule was not saved.");
                 continue;
