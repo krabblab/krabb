@@ -26,7 +26,7 @@ use tokio::{
 #[cfg(unix)]
 use tokio::io::AsyncWriteExt;
 
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use super::{Cancellation, Stop, state::Store};
 
@@ -140,6 +140,8 @@ fn control_method(method: &str) -> bool {
             | "session.cancel"
             | "approval.resolve"
             | "approval.list"
+            | "approval.allow"
+            | "approval.forget"
             | "status"
             | "status.report"
     )
@@ -238,6 +240,8 @@ async fn handle(
         "command.run" => command(&request, &state).await,
         "approval.list" => approval_list(&request, &state).await,
         "approval.resolve" => approval_resolve(&request, &state).await,
+        "approval.allow" => approval_allow(&request, &state).await,
+        "approval.forget" => approval_forget(&request, &state).await,
 
         "session.cancel" => cancel(&request, &state).await,
         _ => dispatch(&request, &state)
@@ -1658,7 +1662,13 @@ async fn approval_resolve(request: &IpcRequest, state: &State) -> IpcResponse {
         false => state.pending.lock().await.resolve_local(id, approved),
     };
 
-    let saved = always && crate::save_lasting(&state.pending, crate::access::Role::Owner).await;
+    let owner = crate::access::Role::Owner;
+    let saved = always && crate::save_lasting(&state.pending, owner, &state.home).await;
+    let source = answer_source(&request.params);
+
+    if let Some(approved) = resolved {
+        info!(approval = id, approved, always, saved, source, "Answered an approval locally.");
+    }
 
     match resolved {
         Some(approved) => IpcResponse::ok(
@@ -1672,6 +1682,90 @@ async fn approval_resolve(request: &IpcRequest, state: &State) -> IpcResponse {
             "Approval is no longer pending or its ID is invalid.",
         ),
     }
+}
+
+/// Who answered through the local API, for the log: the CLI names itself, and the TUI sends
+/// nothing.
+fn answer_source(params: &Value) -> &'static str {
+    match params["source"].as_str() {
+        Some("cli") => "cli",
+        _ => "tui",
+    }
+}
+
+/// Saves a rule ahead of time as the owner, with the same admin-level check as Always allow,
+/// and puts it in force at once.
+async fn approval_allow(request: &IpcRequest, state: &State) -> IpcResponse {
+    use crate::access::{Role, rules};
+
+    let params = &request.params;
+
+    let (Some(scope), Some(tool)) = (params["scope"].as_str(), params["tool"].as_str()) else {
+        return IpcResponse::fail(
+            request.id,
+            -32602,
+            "approval.allow.scope and tool are required.",
+        );
+    };
+
+    let config = match crate::load_config_at(&state.home) {
+        Ok(config) => config,
+        Err(error) => return IpcResponse::fail(request.id, -32000, error.to_string()),
+    };
+
+    let args = &params["args"];
+
+    let Some(rule) = rules::Rule::new(scope, tool, args, Role::Owner)
+        .filter(|_| rules::may_save(&config, Role::Owner, tool, args))
+    else {
+        return IpcResponse::fail(
+            request.id,
+            -32602,
+            "A rule needs shell_run with a command, or file_write or file_patch with a path.",
+        );
+    };
+
+    let mut gate = state.pending.lock().await;
+
+    if let Err(error) = rules::save(&state.home, &rule) {
+        return IpcResponse::fail(request.id, -32000, error.to_string());
+    }
+
+    gate.rules.retain(|known| known.id != rule.id);
+    gate.rules.push(rule.clone());
+
+    let source = answer_source(params);
+
+    info!(rule = %rule.id, scope, source, "Saved an always-allow rule ahead of time.");
+
+    IpcResponse::ok(request.id, json!({"rule": rule}))
+}
+
+/// Removes a rule from `config.toml` and from the rules in force, so Krabb asks again at once.
+async fn approval_forget(request: &IpcRequest, state: &State) -> IpcResponse {
+    let Some(id) = request.params["id"].as_str() else {
+        return IpcResponse::fail(request.id, -32602, "approval.forget.id is required.");
+    };
+
+    let mut gate = state.pending.lock().await;
+
+    let removed = match crate::access::rules::forget(&state.home, id) {
+        Ok(removed) => removed,
+        Err(error) => return IpcResponse::fail(request.id, -32000, error.to_string()),
+    };
+
+    let before = gate.rules.len();
+
+    gate.rules.retain(|rule| rule.id != id);
+
+    let removed = removed || gate.rules.len() < before;
+    let source = answer_source(&request.params);
+
+    if removed {
+        info!(rule = id, source, "Forgot an always-allow rule.");
+    }
+
+    IpcResponse::ok(request.id, json!({"id": id, "removed": removed}))
 }
 
 async fn capability_call(request: &IpcRequest, state: &State) -> IpcResponse {
@@ -2137,7 +2231,7 @@ fn dispatch(request: &IpcRequest, state: &State) -> io::Result<IpcResponse> {
 
         "config.selection.reload" => {
             let config =
-                super::load_config_at(&state.home).map_err(|error| invalid(&error.to_string()))?;
+                crate::load_config_at(&state.home).map_err(|error| invalid(&error.to_string()))?;
             config.validate().map_err(|error| invalid(&error))?;
             let policy = super::selection::Policy::new(&config);
 
@@ -2882,10 +2976,10 @@ fn lock<T>(_: std::sync::PoisonError<T>) -> io::Error {
 mod tests {
     use super::super::{Stop, state::Store};
     use super::{
-        FRAME, State, active, approval_list, approval_resolve, cancel as cancel_request,
-        capability_call, compaction_boundary, dispatch, is_client_disconnect,
-        last_interaction_was_compaction, load, plugins, run_terminal_command, unload,
-        write_stream_notice,
+        FRAME, State, active, approval_allow, approval_forget, approval_list, approval_resolve,
+        cancel as cancel_request, capability_call, compaction_boundary, dispatch,
+        is_client_disconnect, last_interaction_was_compaction, load, plugins, run_terminal_command,
+        unload, write_stream_notice,
     };
 
     use krabb_core::{
@@ -6486,6 +6580,55 @@ for line in sys.stdin:
     }
 
     #[tokio::test]
+    async fn approving_with_always_saves_the_rule_as_the_owner() {
+        let state = state_at("approval-always");
+
+        crate::home::init_at(&state.home).unwrap();
+
+        let challenge = state
+            .pending
+            .lock()
+            .await
+            .issue(crate::approval::Target {
+                source: krabb_core::scope::Principal::Channel("telegram".into()),
+                channel: "telegram".into(),
+                chat: "7".into(),
+                thread: None,
+                session: "telegram-7".into(),
+                tool: "shell_run".into(),
+                args: json!({"command": "cargo test"}),
+                requester: None,
+            })
+            .unwrap();
+
+        let id = challenge.approve.split('.').next().unwrap().to_owned();
+
+        let request = IpcRequest::call(
+            1,
+            "secret",
+            "approval.resolve",
+            json!({"id": id, "approved": true, "always": true, "source": "cli"}),
+        );
+
+        let resolved = approval_resolve(&request, &state).await.result.unwrap();
+
+        assert_eq!(
+            (resolved["approved"].clone(), resolved["saved"].clone()),
+            (json!(true), json!(true))
+        );
+
+        assert!(challenge.answer.await.unwrap());
+
+        let rules = crate::load_config_at(&state.home).unwrap().rules;
+
+        assert_eq!(rules[0].scope, "telegram:7");
+        assert_eq!(rules[0].saved_by, crate::access::Role::Owner);
+        assert_eq!(state.pending.lock().await.rules, rules);
+
+        let _ = std::fs::remove_dir_all(&state.home);
+    }
+
+    #[tokio::test]
     async fn validates_approval_resolution_requests() {
         let state = state_at("approval-invalid");
 
@@ -6517,6 +6660,62 @@ for line in sys.stdin:
         .await;
 
         assert_eq!(expired.error.unwrap().code, -32004);
+    }
+
+    #[tokio::test]
+    async fn rules_saved_or_forgotten_through_the_daemon_take_effect_at_once() {
+        let state = state_at("approval-rules");
+
+        crate::home::init_at(&state.home).unwrap();
+
+        let shell = json!({"command": "sudo apt install htop"});
+
+        let allow = IpcRequest::call(
+            1,
+            "secret",
+            "approval.allow",
+            json!({"scope": "telegram:7", "tool": "shell_run", "args": shell, "source": "cli"}),
+        );
+
+        let saved = approval_allow(&allow, &state).await.result.unwrap();
+        let id = saved["rule"]["id"].as_str().unwrap().to_owned();
+        let config = crate::load_config_at(&state.home).unwrap();
+
+        assert_eq!(saved["rule"]["saved_by"], "owner");
+        assert_eq!(config.rules.len(), 1);
+        assert_eq!(state.pending.lock().await.rules.len(), 1);
+
+        assert!(
+            !crate::access::rules::allowed(
+                &config,
+                &config.rules,
+                "telegram:7",
+                "shell_run",
+                &shell
+            ),
+            "an admin rule counts only while its saver's admin level covers the command"
+        );
+
+        let vague = IpcRequest::call(
+            2,
+            "secret",
+            "approval.allow",
+            json!({"scope": "tui", "tool": "web_fetch", "args": {"url": "https://x"}}),
+        );
+
+        assert!(approval_allow(&vague, &state).await.error.is_some());
+
+        let forget = IpcRequest::call(3, "secret", "approval.forget", json!({"id": id}));
+
+        assert_eq!(approval_forget(&forget, &state).await.result.unwrap()["removed"], true);
+        assert!(state.pending.lock().await.rules.is_empty());
+        assert!(crate::load_config_at(&state.home).unwrap().rules.is_empty());
+
+        let again = approval_forget(&forget, &state).await.result.unwrap();
+
+        assert_eq!(again["removed"], false);
+
+        let _ = std::fs::remove_dir_all(&state.home);
     }
 
     #[test]

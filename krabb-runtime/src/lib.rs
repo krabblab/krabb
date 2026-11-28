@@ -1938,7 +1938,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Command::Doctor(args) => doctor(args.fix, json)?,
         Command::Config(args) => config_command(args.command, &home(), json).await?,
         Command::Access { command } => access::command::run(command, &home(), json)?,
-        Command::Approval { command } => access::rules::run(command, &home(), json)?,
+        Command::Approval { command } => access::rules::run(command, &home(), json).await?,
         Command::Worktree { command } => worktree::run(command, &home(), json).await?,
 
         Command::Workspace { path, owner } => {

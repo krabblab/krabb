@@ -218,15 +218,84 @@ fn edit(
 
 #[derive(Debug, clap::Subcommand)]
 pub(crate) enum Command {
+    #[command(about = "List the approvals waiting for an answer.")]
+    List,
+    #[command(about = "Approve a waiting request by its ID.")]
+    Approve {
+        id: String,
+        #[arg(long, help = "Also save a rule, as Always allow does.")]
+        always: bool,
+    },
+    #[command(about = "Deny a waiting request by its ID.")]
+    Deny { id: String },
+    #[command(about = "Save a rule ahead of time for an exact command or path.")]
+    Allow {
+        #[arg(help = "The conversation, such as tui or telegram:42.")]
+        place: String,
+        #[arg(help = "shell_run, file_write, or file_patch.")]
+        tool: String,
+        #[arg(long, conflicts_with = "path", required_unless_present = "path")]
+        command: Option<String>,
+        #[arg(long, help = "A path, or a folder followed by /** for everything below it.")]
+        path: Option<String>,
+    },
     #[command(about = "List the saved rules.")]
     Rules,
     #[command(about = "Remove a saved rule by its ID.")]
     Forget { id: String },
 }
 
-/// Runs `krabb approval rules` or `krabb approval forget`.
-pub(crate) fn run(command: Command, root: &Path, json: bool) -> Result<(), PluginError> {
+/// Runs `krabb approval`. Answers need the running daemon; rules are saved through it when it
+/// runs, so they take effect at once, and in `config.toml` when it does not.
+pub(crate) async fn run(command: Command, root: &Path, json: bool) -> Result<(), PluginError> {
     match command {
+        Command::List => {
+            let value =
+                daemon(root, "approval.list", serde_json::json!({})).await?.ok_or(STOPPED)?;
+
+            match json {
+                true => println!("{}", serde_json::to_string_pretty(&value["items"])?),
+                false => println!("{}", pending(&value)),
+            }
+        }
+
+        Command::Approve { id, always } => {
+            let params = serde_json::json!({
+                "id": id, "approved": true, "always": always, "source": "cli",
+            });
+
+            answer(root, &id, params, json).await?;
+        }
+
+        Command::Deny { id } => {
+            let params = serde_json::json!({"id": id, "approved": false, "source": "cli"});
+
+            answer(root, &id, params, json).await?;
+        }
+
+        Command::Allow { place, tool, command, path } => {
+            let args = serde_json::json!({"command": command, "path": path});
+
+            let rule = match daemon(
+                root,
+                "approval.allow",
+                serde_json::json!({"scope": place, "tool": tool, "args": args, "source": "cli"}),
+            )
+            .await?
+            {
+                Some(value) => serde_json::from_value(value["rule"].clone())?,
+                None => allow_offline(root, &place, &tool, &args)?,
+            };
+
+            match json {
+                true => println!("{}", serde_json::to_string(&rule)?),
+
+                false => {
+                    println!("Saved rule {}.\n{}", rule.id, listing(std::slice::from_ref(&rule)))
+                }
+            }
+        }
+
         Command::Rules => {
             let config = crate::load_config_at(root)?;
 
@@ -240,7 +309,12 @@ pub(crate) fn run(command: Command, root: &Path, json: bool) -> Result<(), Plugi
         }
 
         Command::Forget { id } => {
-            let found = forget(root, &id)?;
+            let params = serde_json::json!({"id": id, "source": "cli"});
+
+            let found = match daemon(root, "approval.forget", params).await? {
+                Some(value) => value["removed"] == true,
+                None => forget(root, &id)?,
+            };
 
             match (json, found) {
                 (true, _) => println!("{}", serde_json::json!({"id": id, "removed": found})),
@@ -257,6 +331,116 @@ pub(crate) fn run(command: Command, root: &Path, json: bool) -> Result<(), Plugi
     }
 
     Ok(())
+}
+
+const STOPPED: &str = "Krabb is not running, so no approval is waiting.\nStart it with `krabb \
+                       service start`.";
+
+/// Calls the running daemon's local API, or returns none when no daemon listens. Any other
+/// failure is an error, so a rule is never changed only on disk while a daemon still holds it.
+async fn daemon(
+    root: &Path,
+    method: &str,
+    params: serde_json::Value,
+) -> Result<Option<serde_json::Value>, PluginError> {
+    use std::io::ErrorKind;
+
+    match crate::ipc::call(root, method, params).await {
+        Ok(value) => Ok(Some(value)),
+
+        Err(error)
+            if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) =>
+        {
+            Ok(None)
+        }
+
+        Err(error) => Err(error.into()),
+    }
+}
+
+async fn answer(
+    root: &Path,
+    id: &str,
+    params: serde_json::Value,
+    json: bool,
+) -> Result<(), PluginError> {
+    let approved = params["approved"] == true;
+
+    let value = daemon(root, "approval.resolve", params).await?.ok_or(STOPPED)?;
+
+    if json {
+        println!("{value}");
+        return Ok(());
+    }
+
+    let text = match (approved, value["saved"] == true) {
+        (false, _) => format!("Denied {id}. Nothing ran."),
+        (true, true) => format!("Approved {id} and saved a rule, so Krabb stops asking for it."),
+        (true, false) => format!("Approved {id}."),
+    };
+
+    println!("{text}");
+
+    Ok(())
+}
+
+/// Saves a rule while the daemon is stopped, with the same owner checks it applies.
+fn allow_offline(
+    root: &Path,
+    place: &str,
+    tool: &str,
+    args: &serde_json::Value,
+) -> Result<Rule, PluginError> {
+    let config = crate::load_config_at(root)?;
+
+    let rule = Rule::new(place, tool, args, Role::Owner)
+        .filter(|_| may_save(&config, Role::Owner, tool, args))
+        .ok_or("A rule needs shell_run with a command, or file_write or file_patch with a path.")?;
+
+    save(root, &rule)?;
+
+    Ok(rule)
+}
+
+/// The waiting approvals as `id  place  tool`, each with its fact line and exact request.
+fn pending(value: &serde_json::Value) -> String {
+    let items = value["items"].as_array().cloned().unwrap_or_default();
+
+    if items.is_empty() {
+        return "Nothing is waiting for approval.".into();
+    }
+
+    let lines: Vec<String> = items
+        .iter()
+        .map(|item| {
+            let target = &item["target"];
+            let tool = target["tool"].as_str().unwrap_or_default();
+            let place = place(target);
+            let fact = crate::dispatch::approval_text(tool, &target["args"]);
+
+            format!(
+                "  {}  {place}  {tool}\n    {}",
+                item["id"].as_str().unwrap_or_default(),
+                fact.replace('\n', "\n    ")
+            )
+        })
+        .collect();
+
+    format!(
+        "Waiting for approval\n{}\nAnswer with `krabb approval approve <id>` or `deny <id>`.",
+        lines.join("\n")
+    )
+}
+
+/// Where a request came from, written as rules name the conversation.
+fn place(target: &serde_json::Value) -> String {
+    let source: Option<crate::sharing::Principal> =
+        serde_json::from_value(target["source"].clone()).ok();
+
+    match source {
+        Some(source) => scope(&source, target["chat"].as_str().unwrap_or_default()),
+        None => target["channel"].as_str().unwrap_or_default().to_owned(),
+    }
 }
 
 /// The rules as `id  scope  tool  what`, one per line.

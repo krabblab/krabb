@@ -421,7 +421,7 @@ pub(crate) async fn handle_callback(
             }
         });
 
-    let saved = save_lasting(approvals, approver).await;
+    let saved = save_lasting(approvals, approver, &home()).await;
 
     let message = match decision {
         Some(true) if saved => "Approval accepted. Krabb will not ask for this again here.",
@@ -448,18 +448,19 @@ pub(crate) async fn handle_callback(
         .await
 }
 
-/// Saves a rule for each request APPROVER answered with "Always allow", when their role may
-/// save it, and says whether one was saved. A rule that cannot be saved leaves a one-off
-/// approval.
+/// Saves a rule in ROOT's `config.toml` for each request APPROVER answered with "Always
+/// allow", when their role may save it, and says whether one was saved. A rule that cannot be
+/// saved leaves a one-off approval.
 pub(crate) async fn save_lasting(
     approvals: &Arc<AsyncMutex<approval::Gate>>,
     approver: access::Role,
+    root: &Path,
 ) -> bool {
     let mut gate = approvals.lock().await;
     let mut saved = false;
 
     for target in gate.lasting() {
-        let config = match load_config_at(&home()) {
+        let config = match load_config_at(root) {
             Ok(config) => config,
 
             Err(error) => {
@@ -476,7 +477,7 @@ pub(crate) async fn save_lasting(
             continue;
         };
 
-        match access::rules::save(&home(), &rule) {
+        match access::rules::save(root, &rule) {
             Ok(()) => {
                 info!(rule = %rule.id, %scope, "Saved an always-allow rule.");
                 gate.rules.retain(|known| known.id != rule.id);

@@ -92,3 +92,51 @@ fn rules_are_saved_once_listed_and_forgotten() {
 
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn pending_approvals_show_their_place_fact_and_exact_request() {
+    let value = serde_json::json!({"items": [{
+        "id": "0123456789abcdef01234567",
+        "expires": 0,
+        "target": {
+            "source": "channels.telegram",
+            "channel": "telegram",
+            "chat": "42",
+            "session": "telegram-42",
+            "tool": "shell_run",
+            "args": {"command": "rm -rf build"}
+        }
+    }]});
+
+    let text = pending(&value);
+
+    assert!(
+        text.starts_with("Waiting for approval\n  0123456789abcdef01234567  telegram:42  "),
+        "{text}"
+    );
+
+    assert!(text.contains("  shell_run\n    "), "{text}");
+    assert!(text.contains("rm -rf build"), "{text}");
+    assert!(text.ends_with("`krabb approval approve <id>` or `deny <id>`."));
+    assert_eq!(pending(&serde_json::json!({"items": []})), "Nothing is waiting for approval.");
+}
+
+#[test]
+fn offline_rules_need_an_exact_command_or_path() {
+    let root = crate::tests::test_root("rules-offline");
+
+    crate::home::init_at(&root).unwrap();
+
+    let command = serde_json::json!({"command": "cargo test", "path": null});
+    let rule = allow_offline(&root, "tui", "shell_run", &command).unwrap();
+
+    assert_eq!((rule.scope.as_str(), rule.saved_by), ("tui", Role::Owner));
+    assert_eq!(crate::load_config_at(&root).unwrap().rules, [rule]);
+
+    let empty = serde_json::json!({"command": null, "path": null});
+
+    assert!(allow_offline(&root, "tui", "shell_run", &empty).is_err());
+    assert!(allow_offline(&root, "", "file_write", &serde_json::json!({"path": "a"})).is_err());
+
+    let _ = std::fs::remove_dir_all(root);
+}
