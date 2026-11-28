@@ -85,6 +85,19 @@ check_release() {
         "$dir/SHA256SUMS" || fail "SHA256SUMS in $dir does not match $archive."
 }
 
+# Checks that DIR holds the installers a release attaches and their SHA256SUMS lines.
+check_installers() {
+    local dir=$1 name
+
+    for name in install.sh install.ps1 uninstall.sh uninstall.ps1; do
+        test -f "$dir/$name" || fail "The installers in $dir have no $name."
+
+        awk -v name="$name" -v sum="$(digest "$dir/$name")" \
+            '$1 == sum && $2 == name { found = 1 } END { exit !found }' "$dir/SHA256SUMS" ||
+            fail "SHA256SUMS in $dir does not match $name."
+    done
+}
+
 # Plugins come from an index of the plugin archives in DIR when it has any, with published
 # versions filling in the rest, and from the published index otherwise.
 serve_plugins() {
@@ -112,12 +125,9 @@ install_serve() {
     local version
     version=$(bash krabb-scripts/version.sh)
     check_release "$RUNNER_TEMP/release" "$version"
+    check_installers "$RUNNER_TEMP/installers"
     serve_plugins "$RUNNER_TEMP/release"
-
-    {
-        echo "KRABB_EXPECTED=$version"
-        echo "KRABB_VERSION=$version"
-    } >> "$GITHUB_ENV"
+    echo "KRABB_EXPECTED=$version" >> "$GITHUB_ENV"
 }
 
 install_home() {
@@ -161,6 +171,34 @@ install_health() {
         | "\(.id) (\(.health))"] | join(", ")')
 
     [ -z "$unhealthy" ] || fail "Plugins that are not healthy: $unhealthy"
+}
+
+# The published tools plugin can predate the host shell, so only this run's archive is checked.
+install_shell() {
+    local tools="$KRABB_HOME/plugins/tools/bin/krabb-plugin-tools" workspace result request
+    local archives=("$RUNNER_TEMP"/release/krabb-tools-v*-"$KRABB_TARGET.$KRABB_ARCHIVE")
+
+    if [ ! -f "${archives[0]}" ]; then
+        echo "The tools plugin comes from the published index; the host shell check is skipped."
+        return
+    fi
+
+    test -x "$tools" || fail "The tools plugin is not installed."
+    workspace="$RUNNER_TEMP/shell"
+    mkdir -p "$workspace"
+
+    request='{"jsonrpc":"2.0","id":1,"method":"shell_run",'
+    request+='"params":{"command":"pwd -P > marker","approve":true}}'
+
+    result=$(printf '%s\n' "$request" |
+        env -u KRABB_SANDBOX_RUNTIME -u KRABB_SANDBOX_IMAGE KRABB_ROOT="$workspace" \
+            KRABB_SHELL=ask "$tools") || fail "The tools plugin failed."
+
+    jq -se 'any(.[]; .id == 1 and .result.status == 0)' <<<"$result" > /dev/null ||
+        fail "The host shell did not run: $result"
+
+    [ "$(cat "$workspace/marker")" = "$(cd "$workspace" && pwd -P)" ] ||
+        fail "The host shell did not run in the workspace."
 }
 
 install_daemon() {
@@ -212,7 +250,7 @@ install_uninstall() {
 
     krabb --json service install > /dev/null
     krabb service start
-    sh uninstall.sh
+    sh "$RUNNER_TEMP/installers/uninstall.sh"
 
     if [ "$RUNNER_OS" = Linux ] && systemctl --user is-active --quiet krabb.service; then
         fail "Uninstall left the service running."
@@ -224,7 +262,7 @@ install_uninstall() {
 
     test -f "$KRABB_HOME/config.toml"
     test -d "$KRABB_HOME/plugins"
-    sh uninstall.sh --purge --yes
+    sh "$RUNNER_TEMP/installers/uninstall.sh" --purge --yes
 
     left=$(find "$HOME" "$KRABB_RUNNER_HOME/.config/systemd" -iname '*krabb*' 2>/dev/null || true)
     [ -z "$left" ] || fail "Purge left: $left"
@@ -236,6 +274,7 @@ update_serve() {
     test "$candidate" != "$KRABB_PREVIOUS"
     check_release "$RUNNER_TEMP/previous" "$KRABB_PREVIOUS"
     check_release "$RUNNER_TEMP/candidate" "$candidate"
+    check_installers "$RUNNER_TEMP/installers"
     serve_plugins "$RUNNER_TEMP/candidate"
 
     # `krabb update` reads a file:// base as a native path, so Windows uses D:/a/... form.
@@ -297,7 +336,7 @@ update_home() {
 }
 
 update_previous() {
-    KRABB_RELEASE_BASE="$KRABB_PREVIOUS_BASE" KRABB_VERSION="$KRABB_PREVIOUS" sh install.sh
+    KRABB_RELEASE_BASE="$KRABB_PREVIOUS_BASE" sh "$RUNNER_TEMP/installers/install.sh"
     test "$(krabb version)" = "krabb $KRABB_PREVIOUS"
 }
 
@@ -433,13 +472,14 @@ main() {
     case "${1:-}" in
         install-serve) install_serve ;;
         install-home) install_home ;;
-        install) sh install.sh ;;
+        install) sh "$RUNNER_TEMP/installers/install.sh" ;;
         version) test "$(krabb version)" = "krabb $KRABB_EXPECTED" ;;
         init) krabb --json init < /dev/null ;;
         doctor) krabb --json doctor < /dev/null ;;
         status) krabb --json status < /dev/null ;;
         plugins) install_plugins ;;
         health) install_health ;;
+        shell) install_shell ;;
         daemon) install_daemon ;;
         service) install_service ;;
         uninstall) install_uninstall ;;
