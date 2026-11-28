@@ -138,14 +138,12 @@ impl App {
                 let word = selection::input_word(&self.input, index);
 
                 self.cursor = word.end;
-                self.pointer.selection =
-                    Some(Selection::Input { anchor: word.start, head: word.end });
+                self.pointer.selection = input(word.start, word.end);
             }
 
             (Target::Input(_), _) => {
                 self.cursor = self.input.len();
-                self.pointer.selection =
-                    Some(Selection::Input { anchor: 0, head: self.input.len() });
+                self.pointer.selection = input(0, self.input.len());
             }
 
             (Target::Transcript(point), 2) => self.select_word(point),
@@ -179,7 +177,7 @@ impl App {
                 let head = self.input_position(position);
 
                 self.cursor = head;
-                self.pointer.selection = Some(Selection::Input { anchor, head });
+                self.pointer.selection = input(anchor, head);
             }
 
             Target::Elsewhere => {}
@@ -243,7 +241,13 @@ impl App {
 
                 let end = range.end.min(self.input.len());
 
-                self.input[range.start.min(end)..end].iter().collect()
+                self.input[range.start.min(end)..end]
+                    .iter()
+                    .map(|character| match character {
+                        '\n' => '\n',
+                        character => selection::pasteable(*character),
+                    })
+                    .collect()
             }
 
             None => return,
@@ -415,9 +419,7 @@ pub(super) fn highlight_input(
         let y = top + (row - offset) as u16;
         let mut column = area.x.saturating_add(PROMPT_WIDTH);
 
-        for index in *start..end {
-            let character = input[index];
-
+        for (index, &character) in input.iter().enumerate().take(end).skip(*start) {
             if character == '\n' {
                 break;
             }
@@ -433,6 +435,12 @@ pub(super) fn highlight_input(
             column = column.saturating_add(width);
         }
     }
+}
+
+/// An input selection from ANCHOR to HEAD, or none when they meet, so an empty selection never
+/// holds back Esc or hover.
+fn input(anchor: usize, head: usize) -> Option<Selection> {
+    (anchor != head).then_some(Selection::Input { anchor, head })
 }
 
 #[cfg(test)]
@@ -456,10 +464,18 @@ mod tests {
             input: "draft".chars().collect(),
             cursor: 2,
             transcript: "System | now\nApproval needed.\nTool: shell\nCommand: touch foo\n\
-                Approve: /approve approval-1\nDeny: /deny approval-1\n"
+                Approve: /approve 0123456789abcdef01234567\nDeny: /deny 0123456789abcdef01234567\n"
                 .into(),
+            issued: [("0123456789abcdef01234567".to_owned(), "touch foo".to_owned())].into(),
             ..App::default()
         }
+    }
+
+    #[test]
+    fn an_empty_input_selection_is_no_selection() {
+        assert_eq!(input(3, 3), None);
+        assert_eq!(input(1, 4), Some(Selection::Input { anchor: 1, head: 4 }));
+        assert_eq!(input(4, 1), Some(Selection::Input { anchor: 4, head: 1 }));
     }
 
     #[test]
@@ -593,7 +609,12 @@ mod tests {
 
         assert_eq!(
             commands,
-            ["/approve approval-1", "/deny approval-1", "/approve approval-1", "/deny approval-1"]
+            [
+                "/approve 0123456789abcdef01234567",
+                "/deny 0123456789abcdef01234567",
+                "/approve 0123456789abcdef01234567",
+                "/deny 0123456789abcdef01234567"
+            ]
         );
 
         let deny = app.pointer.hits[1].area;
@@ -633,10 +654,10 @@ mod tests {
         let mut bytes = [0; 128];
         let count = command_rx.read(&mut bytes).await.unwrap();
 
-        assert_eq!(&bytes[..count], b"\"/deny approval-1\"\n");
+        assert_eq!(&bytes[..count], b"\"/deny 0123456789abcdef01234567\"\n");
         assert_eq!(app.input.iter().collect::<String>(), "draft");
         assert_eq!(app.cursor, 2);
-        assert!(app.dismissed_approvals.contains("approval-1"));
+        assert!(app.dismissed_approvals.contains("0123456789abcdef01234567"));
 
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
 

@@ -185,13 +185,26 @@ pub(super) fn extract(lines: &[Line<'_>], marks: &[Mark], first: Point, last: Po
         let columns = span(mark, row, first, last);
 
         for (column, grapheme) in cells(&lines[row]) {
-            if columns.contains(&column) {
-                text.push_str(grapheme);
+            let width = UnicodeWidthStr::width(grapheme).max(1).min(usize::from(u16::MAX)) as u16;
+
+            if column < columns.end && column.saturating_add(width) > columns.start {
+                text.extend(grapheme.chars().map(pasteable));
             }
         }
     }
 
     text
+}
+
+/// CHARACTER as it may reach a clipboard: control and invisible reordering marks become a
+/// visible replacement, so pasted text cannot drive a terminal or hide what it says.
+pub(super) fn pasteable(character: char) -> char {
+    let hidden = matches!(
+        character,
+        '\u{00ad}' | '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}'
+    );
+
+    if (character.is_control() && character != '\t') || hidden { '\u{fffd}' } else { character }
 }
 
 /// Reverses the selected cells of the rows drawn in AREA from transcript row OFFSET.
@@ -335,6 +348,17 @@ mod tests {
     }
 
     #[test]
+    fn copied_text_cannot_carry_control_sequences_or_reordering_marks() {
+        let mut rows = Rows::default();
+
+        rows.text(Line::raw("red \u{1b}]52;c;ZXZpbA==\u{7} \u{202e}txt\tok"), Joint::Break);
+
+        let text = extract(&rows.lines, &rows.marks, point(0, 0), point(0, u16::MAX));
+
+        assert_eq!(text, "red \u{fffd}]52;c;ZXZpbA==\u{fffd} \u{fffd}txt\tok");
+    }
+
+    #[test]
     fn extracts_text_without_rails_labels_or_wrap_breaks() {
         let rows = rows();
         let text = extract(&rows.lines, &rows.marks, point(0, 0), point(5, u16::MAX));
@@ -342,6 +366,8 @@ mod tests {
         assert_eq!(text, "alpha beta gamma界界x\n\nend");
         assert_eq!(extract(&rows.lines, &rows.marks, point(1, 8), point(2, 4)), "beta gam");
         assert_eq!(extract(&rows.lines, &rows.marks, point(3, 4), point(3, 4)), "界");
+        assert_eq!(extract(&rows.lines, &rows.marks, point(3, 3), point(3, 3)), "界");
+        assert_eq!(extract(&rows.lines, &rows.marks, point(3, 5), point(3, 6)), "界x");
         assert_eq!(extract(&rows.lines, &rows.marks, point(0, 0), point(0, 9)), "");
         assert_eq!(extract(&rows.lines, &rows.marks, point(9, 0), point(12, 0)), "");
     }
