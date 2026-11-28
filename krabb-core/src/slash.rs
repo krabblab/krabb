@@ -127,6 +127,13 @@ pub const SPECS: &[Spec] = &[
         access: Access::Anyone,
     },
     Spec {
+        name: "access",
+        summary: "Show or change what each role may do here",
+        usage: "/access [<role> <preset> [<admin level>] [confirm]]",
+        need: Need::Nothing,
+        access: Access::Owner,
+    },
+    Spec {
         name: "schedule",
         summary: "List scheduled work",
         usage: "/schedule",

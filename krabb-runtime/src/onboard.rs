@@ -39,7 +39,10 @@ const PRESETS: [(crate::access::Preset, &str); 4] = [
 /// The admin levels init offers, none first so Enter keeps Krabb without admin rights.
 const ELEVATIONS: [(Elevation, &str); 4] = [
     (Elevation::None, "No: Krabb replies with admin commands for you to run"),
-    (Elevation::Packages, "Packages: install and remove system packages"),
+    (
+        Elevation::Packages,
+        "Packages: install and remove system packages, whose scripts run as root",
+    ),
     (Elevation::Services, "Services: packages, plus start, stop, and restart services"),
     (Elevation::Full, "Full: any command as root, which can change anything on this machine"),
 ];
@@ -485,7 +488,7 @@ impl Guide {
             None => Ok(Flow::Stop),
 
             Some(0) => {
-                crate::access::sudo::install(&self.root, &rule)?;
+                crate::access::sudo::install(&rule)?;
                 self.done(&format!("Wrote the sudo rule to {path}."));
 
                 Ok(Flow::Next)
@@ -793,6 +796,50 @@ impl Guide {
         if offer.id == crate::client::TUI {
             return self.tui_approval();
         }
+
+        match self.interactive && kind == "channel" {
+            true => self.group_roles(offer.id),
+            false => Ok(Flow::Next),
+        }
+    }
+
+    /// Shows what each role may do in group chats on channel ID, and offers to change one.
+    fn group_roles(&mut self, id: &str) -> Result<Flow, Error> {
+        let grants = crate::access::command::here(&crate::load_config_at(&self.root)?, id);
+
+        self.note(&format!("In group chats: {}.", crate::access::command::summary(&grants)));
+
+        let roles = [Role::Admin, Role::Member, Role::Guest];
+        let mut options = roles.map(|role| role.name()).to_vec();
+
+        options.insert(0, "Keep these defaults");
+
+        let role = match self.ask("Change what a role may do?", &options)? {
+            None => return Ok(Flow::Stop),
+            Some(0) => return Ok(Flow::Next),
+            Some(index) => roles[index - 1],
+        };
+
+        let options = PRESETS.map(|(_, line)| line);
+
+        let preset = match self.ask(&format!("What may the {role} role do?"), &options)? {
+            None => return Ok(Flow::Stop),
+            Some(index) => PRESETS[index].0,
+        };
+
+        if let Some(risk) = crate::access::command::risk(role, preset, None) {
+            match self.ask(&risk, &["Keep the default", "Give it anyway"])? {
+                None => return Ok(Flow::Stop),
+                Some(0) => return Ok(Flow::Next),
+
+                Some(_) => {}
+            }
+        }
+
+        let key = crate::access::command::save(&self.root, id, role, preset, None)?;
+
+        self.done(&format!("Saved {key}: {preset}."));
+        self.note("Change roles later with `/access` in the chat or `krabb access set`.");
 
         Ok(Flow::Next)
     }

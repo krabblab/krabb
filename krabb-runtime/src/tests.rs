@@ -1314,6 +1314,30 @@ fn status_reads_as_a_tree_with_one_next_action() {
          └─ Recovery point: Krabb 0.0.9 (kept)"
     );
 
+    let config: Config = toml::from_str(
+        "preset = 'standard'\n[roles.owner]\nelevation = 'packages'\n\
+         [channels.telegram.roles]\nadmin = 'loose'\n[channels.discord]\nowner = 'ada'\n",
+    )
+    .unwrap();
+
+    let roles = serde_json::json!({"health": "healthy", "access": super::status::access(&config)});
+    let text = super::status_text(&roles, 0);
+
+    assert!(
+        text.contains(
+            "└─ Access\n   \
+             ├─ global: owner standard (admin packages), admin standard, member hardened, \
+             guest chat\n   \
+             └─ channels.telegram: owner standard (admin packages), admin loose (admin \
+             packages), member hardened, guest chat"
+        ),
+        "{text}"
+    );
+
+    let older = serde_json::json!({"access": null});
+
+    assert!(super::status_text(&older, 0).contains("Access: no preset"));
+
     let unfinished = serde_json::json!({"recovery": {"from": "0.0.9", "accepted": false}});
 
     assert!(

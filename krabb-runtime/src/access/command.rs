@@ -1,5 +1,6 @@
 //! `krabb access`: shows and changes what each role may do, globally or in one place.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::{Elevation, Grant, Preset, Role, RoleSetting, Scope, layered};
@@ -63,8 +64,7 @@ pub(crate) fn run(command: Command, root: &Path, json: bool) -> Result<(), Plugi
                 })
                 .transpose()?;
 
-            let config = crate::load_config_at(root)?;
-            let key = key(&config, &place, role)?;
+            key(&crate::load_config_at(root)?, &place, role)?;
 
             if let Some(risk) = risk(role, preset, elevation) {
                 let question = format!("{risk} Continue?");
@@ -75,9 +75,7 @@ pub(crate) fn run(command: Command, root: &Path, json: bool) -> Result<(), Plugi
                 }
             }
 
-            let setting = RoleSetting { preset: Some(preset), elevation, ..RoleSetting::default() };
-
-            crate::save_setting(root, &key, value(setting))?;
+            let key = save(root, &place, role, preset, elevation)?;
 
             match json {
                 true => println!(
@@ -92,6 +90,66 @@ pub(crate) fn run(command: Command, root: &Path, json: bool) -> Result<(), Plugi
     }
 
     Ok(())
+}
+
+/// Gives ROLE PRESET, and ELEVATION when set, in PLACE, and returns the configuration key.
+pub(crate) fn save(
+    root: &Path,
+    place: &str,
+    role: Role,
+    preset: Preset,
+    elevation: Option<Elevation>,
+) -> Result<String, PluginError> {
+    let key = key(&crate::load_config_at(root)?, place, role)?;
+    let setting = RoleSetting { preset: Some(preset), elevation, ..RoleSetting::default() };
+
+    crate::save_setting(root, &key, value(setting))?;
+
+    Ok(key)
+}
+
+/// The grant of every role in the channel or client ID, highest role first.
+pub(crate) fn here(config: &Config, id: &str) -> Vec<Grant> {
+    let scope = match (config.channels.get(id), config.clients.get(id)) {
+        (Some(channel), _) => Some((channel.preset, &channel.roles)),
+        (None, Some(client)) => Some((client.preset, &client.roles)),
+        (None, None) => None,
+    };
+
+    Role::ALL.iter().rev().map(|role| layered(config, *role, scope)).collect()
+}
+
+/// GRANTS in one line, such as `owner standard, admin standard (admin packages), guest chat`.
+pub(crate) fn summary(grants: &[Grant]) -> String {
+    grants
+        .iter()
+        .map(|grant| match grant.elevation {
+            Elevation::None => format!("{} {}", grant.role, grant.preset),
+            level => format!("{} {} (admin {level})", grant.role, grant.preset),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The global grants, then those of each place with its own access settings.
+pub(crate) fn configured(config: &Config) -> Vec<(String, Vec<Grant>)> {
+    let own = |preset: Option<Preset>, roles: &BTreeMap<Role, RoleSetting>| {
+        preset.is_some() || !roles.is_empty()
+    };
+
+    places(config)
+        .into_iter()
+        .filter(|(place, _)| {
+            let id = place.split_once('.').map_or(place.as_str(), |(_, id)| id);
+
+            place == "global"
+                || config
+                    .channels
+                    .get(id)
+                    .is_some_and(|channel| own(channel.preset, &channel.roles))
+                || config.clients.get(id).is_some_and(|client| own(client.preset, &client.roles))
+        })
+        .collect()
 }
 
 /// Sets ROLE's global admin level and keeps the rest of its setting.
@@ -193,7 +251,7 @@ fn listing(config: &Config, places: &[(String, Vec<Grant>)]) -> String {
 }
 
 /// The configuration key that holds ROLE's setting in PLACE.
-fn key(config: &Config, place: &str, role: Role) -> Result<String, PluginError> {
+pub(crate) fn key(config: &Config, place: &str, role: Role) -> Result<String, PluginError> {
     if place == "global" {
         return Ok(format!("roles.{role}"));
     }
@@ -214,7 +272,7 @@ fn key(config: &Config, place: &str, role: Role) -> Result<String, PluginError> 
 }
 
 /// The one-line risk of giving ROLE more than its default, or none within it.
-fn risk(role: Role, preset: Preset, elevation: Option<Elevation>) -> Option<String> {
+pub(crate) fn risk(role: Role, preset: Preset, elevation: Option<Elevation>) -> Option<String> {
     let elevation = elevation.unwrap_or(preset.elevation());
 
     if elevation == Elevation::Full {
@@ -229,7 +287,7 @@ fn risk(role: Role, preset: Preset, elevation: Option<Elevation>) -> Option<Stri
     })
 }
 
-fn parse<T: serde::de::DeserializeOwned>(
+pub(crate) fn parse<T: serde::de::DeserializeOwned>(
     value: &str,
     what: &str,
     choices: &str,
