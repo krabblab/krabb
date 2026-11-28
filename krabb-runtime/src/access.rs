@@ -325,31 +325,83 @@ pub(crate) fn refusal(grant: &Grant, name: &str, args: &serde_json::Value) -> St
 
 /// The admin level COMMAND needs, or none when it runs with the user's own rights: system
 /// package changes need `packages`, service changes `services`, and any other elevated
-/// command `full`. When Krabb itself runs as root, package and service commands need their
-/// level without `sudo` too.
+/// command `full`. Each elevated part counts on its own and the highest wins, so an approved
+/// package install cannot carry a broader admin command with it. When Krabb itself runs as
+/// root, package and service commands need their level without `sudo` too.
 pub(crate) fn needs(command: &str) -> Option<Elevation> {
-    use krabb_core::command::{Action as Change, Kind, classify};
+    use krabb_core::command::{Parse, parse};
 
-    let verdict = classify(command, dialect());
+    let parsed = parse(command, dialect());
+    let root = superuser();
+    let elevated = parsed.verdict().elevated;
 
-    let system = verdict
-        .packages
-        .as_ref()
-        .is_some_and(|packages| packages.system && packages.action != Change::Query);
-
-    if !(verdict.elevated || superuser()) {
+    if !(root || elevated) {
         return None;
     }
 
-    if system {
-        Some(Elevation::Packages)
-    } else if verdict.kind == Kind::Services {
-        Some(Elevation::Services)
-    } else if verdict.elevated {
-        Some(Elevation::Full)
-    } else {
-        None
+    if elevated && !parsed.hazards.is_empty() {
+        return Some(Elevation::Full);
     }
+
+    let parts = parsed.segments.iter().filter(|segment| root || segment.elevated);
+
+    let levels = parts.map(|segment| {
+        let single = Parse { segments: vec![segment.clone()], hazards: Vec::new() };
+
+        level(&single, segment.elevated)
+    });
+
+    levels.max().flatten().or((!root).then_some(Elevation::Full))
+}
+
+/// The level one command needs. Package changes that can run code of their own choosing as
+/// root, through a configuration option or a local package file, need `full`.
+fn level(single: &krabb_core::command::Parse, elevated: bool) -> Option<Elevation> {
+    use krabb_core::command::{Action as Change, Kind};
+
+    let verdict = single.verdict();
+    let args = single.segments.iter().flat_map(|segment| &segment.args);
+
+    let package = verdict
+        .packages
+        .as_ref()
+        .filter(|packages| packages.system && packages.action != Change::Query);
+
+    let unbound = |arg: &String| {
+        UNBOUND.iter().any(|option| arg == option || arg.starts_with(&format!("{option}=")))
+            || arg.starts_with("-o")
+    };
+
+    match package {
+        Some(packages) if args.clone().any(unbound) || packages.names.iter().any(|n| local(n)) => {
+            Some(Elevation::Full)
+        }
+
+        Some(_) => Some(Elevation::Packages),
+        None if verdict.kind == Kind::Services => Some(Elevation::Services),
+        None if elevated || verdict.elevated => Some(Elevation::Full),
+        None => None,
+    }
+}
+
+/// Package manager options that point it at other configuration, hooks, or roots.
+const UNBOUND: [&str; 9] = [
+    "--option",
+    "--setopt",
+    "-c",
+    "--config",
+    "--config-file",
+    "--root",
+    "--installroot",
+    "--dbpath",
+    "-U",
+];
+
+/// Whether NAME is a package file on disk or a URL instead of a repository package.
+fn local(name: &str) -> bool {
+    let file = [".deb", ".rpm", ".pkg.tar.zst", ".pkg.tar.xz"];
+
+    name.contains('/') || file.iter().any(|suffix| name.ends_with(suffix))
 }
 
 /// The host-owned key that lets the tools plugin run a shell command that may gain admin

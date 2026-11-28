@@ -103,7 +103,8 @@ fn valid_user(user: &str) -> bool {
 
 /// The name of the user Krabb runs as.
 pub(crate) fn user() -> Result<String, PluginError> {
-    let output = Command::new("id").arg("-un").stdin(Stdio::null()).output()?;
+    let id = system("id").ok_or("id is not installed.")?;
+    let output = Command::new(id).arg("-un").stdin(Stdio::null()).output()?;
 
     if !output.status.success() {
         return Err("The current user name could not be read.".into());
@@ -112,48 +113,47 @@ pub(crate) fn user() -> Result<String, PluginError> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-/// Checks RULE with visudo, then installs it at [`PATH`] through sudo, which asks for the
-/// person's password in this terminal. ROOT is the Krabb home that holds the draft.
-pub(crate) fn install(root: &Path, rule: &str) -> Result<(), PluginError> {
-    let draft = root.join("sudoers.draft");
+/// Installs RULE at [`PATH`] as root, through sudo when Krabb is not root, which asks for
+/// the person's password in this terminal. The rule travels over stdin and visudo checks it
+/// inside the root-only folder, so no file Krabb's user can change is ever installed, and
+/// sudo ignores the temporary name because it contains a dot.
+pub(crate) fn install(rule: &str) -> Result<(), PluginError> {
+    use std::io::Write;
 
-    krabb_file::save(&draft, rule)?;
-
-    let result = check_and_copy(&draft);
-
-    let _ = std::fs::remove_file(&draft);
-
-    result
-}
-
-fn check_and_copy(draft: &Path) -> Result<(), PluginError> {
-    let visudo = system("visudo").ok_or("visudo is not installed, so the rule was not written.")?;
-
-    let checked = Command::new(visudo).arg("-cqf").arg(draft).status()?;
-
-    if !checked.success() {
-        return Err("visudo rejected the rule, so it was not written.".into());
-    }
-
-    let mut copy = match super::superuser() {
-        true => Command::new("install"),
+    let mut command = match super::superuser() {
+        true => Command::new(SHELL),
 
         false => {
             let mut command = Command::new(system("sudo").ok_or("sudo is not installed.")?);
 
-            command.arg("install");
+            command.arg(SHELL);
             command
         }
     };
 
-    let copied =
-        copy.args(["-m", "0440", "-o", "root", "-g", "root"]).arg(draft).arg(PATH).status()?;
+    let mut child = command.args(["-c", INSTALL]).stdin(Stdio::piped()).spawn()?;
 
-    match copied.success() {
+    child.stdin.take().ok_or("The installer has no stdin.")?.write_all(rule.as_bytes())?;
+
+    match child.wait()?.success() {
         true => Ok(()),
-        false => Err(format!("The rule could not be copied to {PATH}.").into()),
+
+        false => {
+            Err(format!("visudo rejected the rule or it could not be written to {PATH}.").into())
+        }
     }
 }
+
+const SHELL: &str = "/bin/sh";
+
+const INSTALL: &str = "set -e
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 0337
+draft=/etc/sudoers.d/.krabb.new
+rm -f \"$draft\"
+cat > \"$draft\"
+chown root:root \"$draft\"
+if visudo -cqf \"$draft\"; then mv -f \"$draft\" /etc/sudoers.d/krabb; else rm -f \"$draft\"; exit 1; fi";
 
 /// Whether sudo would run commands for Krabb's user without a password. `sudo -n -l` never
 /// prompts, so this cannot hang.

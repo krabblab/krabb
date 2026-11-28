@@ -658,7 +658,7 @@ async fn elevated(mut command: Command) -> std::io::Result<std::process::Output>
     command.env_remove("SUDO_ASKPASS");
     krabb_process::isolate_session(command.as_std_mut());
 
-    capture(command, None, true).await
+    capture(command, None, Group::Session).await
 }
 
 /// Whether sudo refused because it would have needed a password.
@@ -723,7 +723,7 @@ async fn sandbox_shell(
     // Creation cannot execute workspace code. The ID is recorded before start, so
     // the host can remove a running container after terminating this plugin.
     let result = async {
-        let created = capture(process, None, true).await?;
+        let created = capture(process, None, Group::Own).await?;
 
         if !created.status.success() {
             return Ok(created);
@@ -738,7 +738,7 @@ async fn sandbox_shell(
 
         let mut start = Command::new(&sandbox.runtime);
         start.args(["start", "--attach", id]).current_dir(root);
-        capture(start, None, true).await
+        capture(start, None, Group::Own).await
     }
     .await;
 
@@ -877,7 +877,7 @@ async fn contained(
 
     #[cfg(any(unix, windows))]
     {
-        capture(command, input, true).await
+        capture(command, input, Group::Own).await
     }
 
     #[cfg(not(any(unix, windows)))]
@@ -891,11 +891,27 @@ async fn contained(
     }
 }
 
+/// Which processes a timeout or cancellation stops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Group {
+    /// Only the child.
+    Child,
+    /// The child's own new process group, with every descendant in it.
+    Own,
+    /// The process group of a child that starts its own session itself before it runs, which
+    /// makes it the group's leader already.
+    Session,
+}
+
 async fn capture(
     mut command: Command,
     input: Option<&[u8]>,
-    group: bool,
+    group: Group,
 ) -> std::io::Result<std::process::Output> {
+    let stops_group = group != Group::Child;
+
+    let patience = if group == Group::Session { ELEVATED_GRACE } else { CLEANUP };
+
     command
         .stdin(if input.is_some() {
             std::process::Stdio::piped()
@@ -906,15 +922,15 @@ async fn capture(
         .stderr(std::process::Stdio::piped());
 
     #[cfg(windows)]
-    let job = group.then(krabb_process::TerminalJob::new).transpose()?;
+    let job = stops_group.then(krabb_process::TerminalJob::new).transpose()?;
 
     #[cfg(windows)]
-    if group {
+    if stops_group {
         command.creation_flags(krabb_process::CREATE_SUSPENDED);
     }
 
     #[cfg(unix)]
-    if group {
+    if group == Group::Own {
         command.process_group(0);
     }
 
@@ -937,7 +953,7 @@ async fn capture(
         }
     }
 
-    let process_group = process_id.filter(|_| group);
+    let process_group = process_id.filter(|_| stops_group);
 
     if let Some(input) = input {
         let mut pipe = child.stdin.take().ok_or_else(|| {
@@ -1048,25 +1064,32 @@ async fn capture(
 
     match result {
         Ok(Ok(output)) => {
-            if group {
-                stop(&mut child, process_group, true).await;
+            if stops_group {
+                stop(&mut child, process_group, true, CLEANUP).await;
             }
 
             Ok(output)
         }
 
         Ok(Err(error)) => {
-            stop(&mut child, process_group, group).await;
+            stop(&mut child, process_group, stops_group, patience).await;
             Err(error)
         }
 
         Err(_) => {
-            stop(&mut child, process_group, group).await;
+            stop(&mut child, process_group, stops_group, patience).await;
 
-            Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                "Process exceeded the execution time limit.",
-            ))
+            let message = match group {
+                Group::Session => {
+                    "Process exceeded the execution time limit. It ran with admin rights, which \
+                     Krabb cannot always stop, so check whether it is still running before \
+                     running it again."
+                }
+
+                Group::Child | Group::Own => "Process exceeded the execution time limit.",
+            };
+
+            Err(std::io::Error::new(std::io::ErrorKind::TimedOut, message))
         }
     }
 }
@@ -1113,17 +1136,25 @@ async fn limited<R: AsyncRead + Unpin>(mut input: R) -> std::io::Result<Vec<u8>>
     }
 }
 
-async fn stop(child: &mut Child, process_id: Option<u32>, group: bool) {
+/// How long a finished command's leftover processes get between TERM and KILL.
+const CLEANUP: Duration = Duration::from_millis(100);
+
+/// An interrupted elevated command's root processes ignore Krabb's KILL, but sudo passes TERM
+/// on to them, so they get longer to stop on their own.
+const ELEVATED_GRACE: Duration = Duration::from_secs(5);
+
+/// Stops CHILD and, with GROUP, its process group: TERM, then KILL after GRACE.
+async fn stop(child: &mut Child, process_id: Option<u32>, group: bool, grace: Duration) {
     #[cfg(unix)]
     if group && let Some(group) = process_id.and_then(external_group) {
         let _ = kill_process_group(group, Signal::TERM);
 
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(grace).await;
         kill_group(group, Signal::KILL);
     }
 
     #[cfg(windows)]
-    let _ = (process_id, group);
+    let _ = (process_id, grace);
 
     let _ = child.kill().await;
     let _ = child.wait().await;
@@ -2536,7 +2567,9 @@ mod tests {
             drop(writable);
         });
 
-        let output = super::capture(super::Command::new(&executable), None, false).await.unwrap();
+        let output = super::capture(super::Command::new(&executable), None, super::Group::Child)
+            .await
+            .unwrap();
 
         release.join().unwrap();
 
@@ -3199,6 +3232,36 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn only_an_elevated_shell_may_gain_privileges_and_it_has_no_terminal() {
+        let root = test_root("krabb-tools-elevated-shell");
+        let _ = fs::remove_dir_all(&root);
+
+        fs::create_dir_all(&root).unwrap();
+
+        let probe = "echo $$; cut -d' ' -f6 /proc/$$/stat; grep NoNewPrivs /proc/$$/status; \
+                     echo ${SUDO_ASKPASS:-unset}";
+
+        let status = fs::read_to_string("/proc/self/status").unwrap();
+        let inherited = status.lines().find(|line| line.starts_with("NoNewPrivs")).unwrap();
+
+        let elevated = shell_with(probe, &root, None, true).await.unwrap();
+        let locked = shell_with(probe, &root, None, false).await.unwrap();
+
+        assert!(elevated.status.success(), "{}", String::from_utf8_lossy(&elevated.stderr));
+
+        let stdout = String::from_utf8_lossy(&elevated.stdout);
+        let lines = stdout.lines().map(str::trim).collect::<Vec<_>>();
+
+        assert_eq!(lines[0], lines[1], "the shell leads its own session, so it has no terminal");
+        assert_eq!(lines[2], inherited.trim());
+        assert_eq!(lines[3], "unset");
+        assert!(String::from_utf8_lossy(&locked.stdout).contains("NoNewPrivs:\t1"));
+
+        let _ = fs::remove_dir_all(root);
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn host_shell_timeout_stops_its_process_group() {
@@ -3277,7 +3340,7 @@ mod tests {
 
         command.args(["-c", "yes output"]);
 
-        let error = super::capture(command, None, false).await.unwrap_err();
+        let error = super::capture(command, None, super::Group::Child).await.unwrap_err();
 
         assert_eq!(error.kind(), std::io::ErrorKind::FileTooLarge);
 

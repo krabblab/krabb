@@ -654,6 +654,22 @@ fn admin_commands_need_their_level_and_always_ask_within_it() {
     assert_eq!(needs("ls -la"), None);
     assert_eq!(needs("apt list --installed"), None);
 
+    for broader in [
+        "sudo apt-get install htop; sudo bash -c id",
+        "sudo apt-get -o APT::Update::Pre-Invoke::=/bin/sh update",
+        "sudo apt-get install ./tool.deb",
+        "sudo dnf --setopt=reposdir=/tmp/repos install tool",
+        "sudo pacman -U https://example.invalid/tool.pkg.tar.zst",
+        "sudo apt install $(cat packages.txt)",
+    ] {
+        assert_eq!(needs(broader), Some(Elevation::Full), "{broader}");
+    }
+
+    assert_eq!(
+        needs("sudo apt install htop && sudo systemctl restart nginx"),
+        Some(Elevation::Services)
+    );
+
     let expected = if superuser() { Some(Elevation::Packages) } else { None };
 
     assert_eq!(needs("apt install htop"), expected);

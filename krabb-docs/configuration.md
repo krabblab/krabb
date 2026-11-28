@@ -537,6 +537,9 @@ replies with the exact command for the owner to run. `krabb init preset` offers 
 for the owner's level, shows it in full, and writes it to `/etc/sudoers.d/krabb` after
 `visudo` checks it; `packages` names only the installed apt, dnf, pacman, and zypper,
 `services` adds `systemctl start`, `stop`, and `restart`, and `full` allows any command.
+Package scripts run as root, so `packages` is close to full admin rights; Krabb still
+treats package commands with configuration options, local package files, or a second
+admin command as `full`.
 `krabb doctor` reports whether the rule is there. On macOS, Homebrew installs need no
 admin rights, and on Windows, winget installs follow the same approval rule.
 
