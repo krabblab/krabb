@@ -661,10 +661,15 @@ fn admin_commands_need_their_level_and_always_ask_within_it() {
         "sudo dnf --setopt=reposdir=/tmp/repos install tool",
         "sudo pacman -U https://example.invalid/tool.pkg.tar.zst",
         "sudo apt install $(cat packages.txt)",
-        "sudo apt-get install -y jq && ./setup.sh",
-        "./setup.sh; sudo systemctl restart nginx",
     ] {
         assert_eq!(needs(broader), Some(Elevation::Full), "{broader}");
+    }
+
+    // Run as root, every part already runs as root, so only its own kind sets the level.
+    if !superuser() {
+        for carried in ["sudo apt-get install -y jq && ./setup.sh", "./setup.sh; sudo whoami"] {
+            assert_eq!(needs(carried), Some(Elevation::Full), "{carried}");
+        }
     }
 
     assert_eq!(

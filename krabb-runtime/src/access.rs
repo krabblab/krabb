@@ -369,7 +369,7 @@ pub(crate) fn needs(command: &str) -> Option<Elevation> {
     let carried = parsed
         .segments
         .iter()
-        .any(|segment| !segment.elevated && !single(segment).verdict().is_read_only());
+        .any(|segment| !segment.elevated && changes(&single(segment).verdict()));
 
     if elevated && !root && carried {
         return Some(Elevation::Full);
@@ -409,6 +409,15 @@ fn level(single: &krabb_core::command::Parse, elevated: bool) -> Option<Elevatio
         None if elevated || verdict.elevated => Some(Elevation::Full),
         None => None,
     }
+}
+
+/// Whether a command part changes anything: neither read-only nor a package query.
+fn changes(verdict: &krabb_core::command::Verdict) -> bool {
+    use krabb_core::command::Action as Change;
+
+    let query = verdict.packages.as_ref().is_some_and(|packages| packages.action == Change::Query);
+
+    !(verdict.is_read_only() || query)
 }
 
 /// Package manager options that point it at other configuration, hooks, or roots.
