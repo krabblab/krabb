@@ -4,6 +4,7 @@ This guide explains Krabb’s process boundaries, runtime, and plugin protocol.
 
 ## Table Of Contents
 
+- [Plugin Onboarding And Credentials](#plugin-onboarding-and-credentials)
 - [Architecture Style](#architecture-style)
 - [Turn Flow](#turn-flow)
 - [Persistence](#persistence)
@@ -11,6 +12,8 @@ This guide explains Krabb’s process boundaries, runtime, and plugin protocol.
 - [Extension Rules](#extension-rules)
 - [Security](#security)
 - [Test Organization](#test-organization)
+
+## Plugin Onboarding And Credentials
 
 Plugin onboarding is host-owned. `krabb plugin setup <id>` and the
 `krabb <id> setup` shortcuts read installed secret and setting declarations without
@@ -39,6 +42,8 @@ path. Existing envelopes pin their key backend. Environment values override
 storage; decryption errors prevent plugin launch rather than becoming missing
 process environment. Nonempty environment values override stored settings;
 manifest defaults fill missing settings. The core JSON-RPC protocol is unchanged.
+
+## Architecture Style
 
 Krabb uses a layered, hexagonal host/plugin architecture with a
 microkernel-style core, isolated JSON-RPC plugins, and a client–daemon runtime.
@@ -325,10 +330,12 @@ notifications are published atomically with their transcript and delivery record
 answer and command APIs accept an explicit configured `client` identity, defaulting to TUI for older
 clients; a command uses that client's shell setting. Completion requires a checkpoint confirming the
 entire goal. Progress uses its own durable delivery record; a failed progress send cannot block the
-final answer. Typing refreshes until the turn ends where supported. Final answers use fresh messages
-and adapter chunking, preserving completion notifications. Terminal clients retain streamed text and
-separate contextual progress from the final answer. Provider-independent research guidance requires
-checking the exact supplied URL and reporting actual tool results.
+final answer. Where supported, typing comes in bursts with irregular pauses until the turn ends;
+a channel whose indicator cannot pause briefly, such as WhatsApp, keeps it steady instead.
+Final answers use fresh messages and adapter chunking, preserving completion notifications.
+Terminal clients retain streamed text and separate contextual progress from the final answer.
+Provider-independent research guidance requires checking the exact supplied URL and reporting
+actual tool results.
 
 The host starts each turn with its built-in charter and a description of itself, then
 reads `KRABB_HOME/data/system/KRAB.md` and `KLAW.md` as bounded system context, followed
@@ -538,7 +545,7 @@ The scheduler's `receipt` RPC reconciles a crash after report acknowledgement.
 
 Unchanged immutable records are verified and reused during catalog saves. Plain workspace file ownership is stored under `data/workspaces/files.json`.
 Private conversation state stays under `data/workspaces/conversations/<conversation>`. See
-[Storage](storage.md) for directory ownership, retention, and migration boundaries.
+[Storage](../krabb-docs/storage.md) for directory ownership, retention, and migration boundaries.
 
 Reply context uses normalized, bounded message snapshots rather than provider wire
 objects. Supplied quotes are preserved; ID-only quotes resolve within the originating

@@ -205,7 +205,7 @@ for line in sys.stdin:
         if mode in ['approval', 'live-approval']:
             if count == (2 if mode == 'approval' else 1):
                 result = {'text':'','stop':'tool','events':[{'kind':'tool','name':'write',
-                    'args':{'path':'note.txt','text':'orchid-17'}}]}
+                    'args':{'path':'note.txt','text':'orchid-17','purpose':'Save the note'}}]}
             else:
                 messages = json.dumps(request['params']['messages'])
                 written = 'has run once' in messages or 'Written.' in messages
@@ -562,6 +562,49 @@ fn checkpoints_are_bounded_and_optional_updates_are_deduplicated() {
         store.sessions[&fixture.origin].messages.last().unwrap().content[0].render(),
         "Research finished."
     );
+}
+
+#[test]
+fn step_updates_reuse_the_task_notice_path() {
+    let fixture = Fixture::new(Principal::Channel("telegram".into()));
+    let mut store = fixture.context.sessions.lock().unwrap();
+
+    store.post_task_update(&fixture.id, "Still working: 2 pages read.", false).unwrap();
+
+    assert!(store.outbox.is_empty());
+
+    store.claim_task(&fixture.id, unix_seconds()).unwrap();
+    store.post_task_update(&fixture.id, "Still working: 2 pages read.", false).unwrap();
+    store.post_task_update(&fixture.id, "Found three sources.", true).unwrap();
+
+    assert!(store.tasks[&fixture.id].notice.is_none());
+    assert_eq!(store.outbox.len(), 2);
+    assert_eq!(store.outbox[1].text, "Found three sources.");
+    assert_eq!(store.tasks[&fixture.id].status, TaskStatus::Running);
+
+    let last = store.sessions[&fixture.origin].messages.last().unwrap();
+
+    assert_eq!(last.sender.as_deref(), Some("task"));
+    assert!(store.post_task_update("absent", "Still working.", false).is_err());
+}
+
+#[test]
+fn a_checkpoint_message_still_goes_out_right_after_a_step_update() {
+    let fixture = Fixture::new(Principal::Channel("telegram".into()));
+    let mut store = fixture.context.sessions.lock().unwrap();
+
+    store.claim_task(&fixture.id, unix_seconds()).unwrap();
+    store.post_task_update(&fixture.id, "Still working: 3 pages read.", false).unwrap();
+
+    let checkpoint = json!({"state":"continue", "summary":"Draft finished.",
+        "update":{"importance":"milestone", "text":"Draft finished, now verifying sources."}});
+
+    apply(&mut store, &fixture.id, checkpoint).unwrap();
+    store.publish_task_notice(&fixture.id).unwrap();
+
+    let last = store.outbox.last().map(|delivery| delivery.text.as_str());
+
+    assert_eq!(last, Some("Draft finished, now verifying sources."));
 }
 
 #[tokio::test]

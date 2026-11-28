@@ -1,4 +1,4 @@
-# Plugins
+# Plugin Development
 
 Official plugins are small Rust binaries under `krabb-plugins/`. Each folder
 contains a manifest and a one-line installation example. Community plugins may
@@ -175,6 +175,23 @@ and the model is told why.
 The official `telegram` and `discord` plugins can prompt without the flag, because their
 older versions showed approvals before it existed.
 
+Declare a channel's typing indicator in a `[typing]` table so the host can show typing in
+bursts with pauses, like a person writing:
+
+```toml
+[typing]
+lifetime = 5
+stop = false
+```
+
+`lifetime` is how many seconds, from 3 to 300, the platform keeps the indicator after one
+`typing` call. The host refreshes a second before indicators of up to six seconds expire, at most
+every four seconds, and two seconds before longer ones expire, at most every 30 seconds. Set
+`stop = true` when the plugin clears the indicator for a `typing` call that carries
+`"stop": true`. Without a stop, pauses outlast the lifetime so the indicator visibly disappears;
+when that would exceed the longest human-like pause, typing stays steady. A channel without the
+table keeps the steady four-second refresh, and older plugins never receive `stop`.
+
 Declare each external program the plugin runs, which Krabb cannot install for it, in a
 `[[requires]]` entry:
 
@@ -212,7 +229,7 @@ Other subcommands remain yours. Plugins without either get no generated setup
 shortcut; use `krabb plugin setup <id>` when an ID conflicts with another command.
 Document which route users should choose, any non-secret settings they need,
 and whether activation starts network activity. See
-[Plugin Setup](authentication.md#plugin-setup) for the user-facing behavior.
+[Plugin Setup](../krabb-docs/authentication.md#plugin-setup) for the user-facing behavior.
 
 ## Requests
 
@@ -352,10 +369,15 @@ fields as `send`, without text or a delivery ID, and return `true` on success.
 The host also supplies `message` (the incoming event ID as a string) and
 `private` (whether the conversation is a DM). These additive fields let plugins
 reference the incoming message or distinguish individual and group recipients;
-older handlers may ignore them.
-The host refreshes it while waiting for the first streamed reply. Unsupported
-methods, failures, and a two-second timeout disable this hint for the current
-turn; they never fail or replay the turn.
+older handlers may ignore them. For a channel that declares `stop = true` in `[typing]`, the
+host adds `stop` (`true`) when the plugin should clear the indicator instead of showing it.
+The host shows it in bursts of 4 to 15 seconds with irregular pauses, refreshing within each
+burst before the declared lifetime ends. Typing never pauses in the first six seconds of a turn or within four seconds
+after reply text arrives; reply text and an
+answered approval end a pause. A pause clears a stoppable indicator, retrying a failed stop once,
+and a cancelled or interrupted turn clears it too. Unsupported methods disable this hint for the
+current turn, while failures and the two-second timeout wait for the next beat; they never fail
+or replay the turn.
 Discord and Signal support typing in direct and group conversations. WhatsApp
 typing also marks the incoming message as read. Slack supports assistant status
 in DM threads when the app has access to that API; ordinary channels and
@@ -390,11 +412,17 @@ A plugin advertising the `tool` capability can expose its model-callable tools
 through `tools/list`. Return an object with a `tools` array; every entry uses
 the normalized `ToolSpec` fields `name`, optional `description`, and JSON
 Schema `schema`. Name each tool `radix_action`, such as `browser_open`, and see
-[Tools](tools.md) for the names Krabb already uses. Keep names unique across all
+[Tools](../krabb-docs/tools.md) for the names Krabb already uses. Keep names unique across all
 active tool plugins. The runtime rejects duplicate names rather than routing a
 call to an arbitrary provider.
 The legacy `tools` plugin keeps its built-in schemas as a fallback for older
 installed binaries that do not implement `tools/list`.
+
+For each tool that may need approval, the runtime adds an optional `purpose` string to
+the schema the model sees, so the model can say in one line why it wants the call. The
+runtime removes `purpose` before it validates the call, binds the approval, and sends
+the call, so plugins never receive it. A tool that declares its own `purpose` property
+keeps it and gets no host purpose.
 
 Tool methods may return the legacy `{ "text": "..." }` result or normalized
 multimodal content:
@@ -759,7 +787,7 @@ The host honors dedicated environment variables first, then decrypts stored
 credentials using the keyring or the configured key file. Plugins receive only
 their declared secret values in their process environment; they do not need to
 implement encryption or access the master key. Keep credential and key files
-outside version control. See [credential storage](authentication.md#provider-credentials).
+outside version control. See [credential storage](../krabb-docs/authentication.md#provider-credentials).
 
 The MCP plugin exposes bounded `stdio` and Streamable HTTP bridges. Stdio
 requests require an explicit `approved: true` flag because they start an
@@ -788,7 +816,7 @@ content is cut off after 64 KiB, and files over 4 MiB are not read. Videos are
 not downloaded. Files that cannot be read reach the model as a short note naming
 the file and the reason, never as silent omissions. Clients upload attachments
 with `session.attach`, which reads them before the message is saved. See
-[Media](media.md) for the per-channel matrix.
+[Media](../krabb-docs/media.md) for the per-channel matrix.
 
 The SQLite plugin uses WAL mode and idempotent schema migrations. When it is
 installed and agent tools are enabled, Krabb adds a `data_query` tool to model
@@ -887,7 +915,7 @@ Ordinary file operations use the tools plugin's `visible` wrapper with `method`,
 `data/workspaces/files.json`. Reads, lists, and searches filter by owner; writes
 cannot overwrite foreign ownership. Unknown files require an operator assignment.
 Old direct calls remain available for trusted standalone callers. See
-[Visibility And Worktrees](sharing.md) for configuration and capability boundaries.
+[Visibility And Worktrees](../krabb-docs/sharing.md) for configuration and capability boundaries.
 
 Channel events may include an additive `reply` object with `id`, optional `sender`,
 and optional `text`. IDs and senders are bounded to 256 bytes; quoted text is bounded

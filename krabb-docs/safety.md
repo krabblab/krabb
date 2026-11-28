@@ -8,8 +8,6 @@ workspace configuration.
 
 - [Trust Boundaries](#trust-boundaries)
 - [Tools](#tools)
-- [Recovery](#recovery)
-- [Limits](#limits)
 
 ## Trust Boundaries
 
@@ -55,6 +53,29 @@ Confined Unix file writes preserve existing regular files’ ordinary permission
 bits, including executable bits. New files use mode `0600`; replacement files
 do not inherit set-user-ID, set-group-ID, or sticky bits.
 
+### Approval Prompts
+
+Every approval, in Telegram, Discord, any other channel that shows approvals, the
+TUI, ACP, and saved task approvals, has the same three parts:
+
+1. A fact line Krabb writes from the tool and its arguments, never from the model: the
+   kind of action, its targets, and whether it writes, deletes, uses the network, or
+   needs admin rights. It reads POSIX shells, cmd, and PowerShell, including `apt`,
+   `brew`, `winget`, and `choco` installs and `rm`, `del`, `rmdir`, and `Remove-Item`.
+2. The model's reason, labelled `Krabb says:`, when it gave one. It is clipped to one
+   line of 160 characters with control characters escaped.
+3. The exact command or arguments, once.
+
+```text
+Install packages with apt: htop, tmux. It uses the network and needs admin rights.
+Krabb says: Install htop and tmux as you asked
+Command: apt install htop tmux
+```
+
+The fact line is a reading aid; review the exact request below it. The reason never
+changes what an approval binds to: the same action with a different reason matches the
+same approval.
+
 ### Container Sandbox
 
 When shell tools are enabled, a Docker or Podman sandbox can keep approved
@@ -87,26 +108,6 @@ submodule checkout, automatic maintenance, and lazy object fetching. Repositorie
 checkout filters or partial-clone configuration require an explicitly approved shell
 operation to prepare the worktree before it can be used automatically.
 
-## Recovery
-
-Accepted events, leases, transcripts, and outbox entries are durable. A crash
-can retry only a lease proven safe; a mutating phase is never replayed. A
-canceled turn is discarded. Ambiguous deliveries are not retried automatically;
-an explicit delivery retry does not rerun model or tool work. Unix plugins run in
-private process sessions; host cancellation and restart cleanup terminate shell
-commands in those sessions even when they use separate process groups.
-Linux host shells inherit a syscall filter that rejects `setsid` and `setpgid`,
-so descendants cannot detach from cleanup. macOS and other non-Linux Unix host shells
-start in their own process group without that filter: a descendant that starts its own
-session or process group survives cancellation, and setuid programs keep their
-privileges. The container sandbox is the stronger choice there.
-Windows tool commands start suspended and enter a kill-on-close Job Object before
-execution. Completion, failure, cancellation, and plugin termination stop their
-descendants, including background commands whose parent has already exited.
-
-## Limits
-
-Protocol frames, model context, session history, queues, archive extraction,
-search work, plugin metadata, provider bodies, and persisted values are bounded.
-When a limit is reached, Krabb reports an error or dead-letters the item
-instead of silently expanding resource use.
+See [Recovery](../krabb-handbook/runtime.md#recovery) and
+[Limits](../krabb-handbook/runtime.md#limits) for crash recovery, process cleanup,
+and resource bounds.

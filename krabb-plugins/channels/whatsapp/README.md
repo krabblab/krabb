@@ -47,11 +47,13 @@ still take precedence. Other channels, including Telegram, can remain configured
 
 While a reply is being prepared, the plugin sends WhatsApp's native typing
 indicator using the incoming message ID. This also marks that message as read.
+WhatsApp keeps the indicator for 25 seconds and cannot clear it, so a visible
+pause would look idle; Krabb refreshes it steadily instead of in bursts.
 Indicator failures do not prevent the reply.
 
 Inbound text, images, stickers, voice messages, videos, and documents are
 normalized; documents are read as described in the
-[plugin guide](../../../krabb-docs/plugins.md). The plugin
+[plugin guide](../../../krabb-handbook/plugins.md). The plugin
 can send all four content types, while the current daemon response path sends
 generated replies as text. Verified webhook events are stored under
 Media storage reserves space before writing: 64 MiB, 256 files, and a 24-hour

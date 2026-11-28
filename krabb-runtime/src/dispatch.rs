@@ -663,6 +663,8 @@ pub(crate) async fn execute_tool_with_registry(
         return Err("The background task is already saved; do not repeat its work.".into());
     }
 
+    let purpose = approval::purpose::take(&registry.specs, name, &mut args);
+
     if let Some(run) = &registry.run {
         sessions.lock().map_err(|_| state::POISONED)?.check_task_step(&run.id, run.generation)?;
     }
@@ -671,7 +673,7 @@ pub(crate) async fn execute_tool_with_registry(
         && approval_mode == ApprovalMode::Prompt
         && mutating(name, &args)
     {
-        let text = approval_text(name, &args);
+        let text = approval_text(name, &args, purpose.as_deref());
 
         if text.len() > APPROVAL_TEXT_LIMIT {
             return Err(failure::blocked(concat!(
@@ -692,6 +694,43 @@ pub(crate) async fn execute_tool_with_registry(
         return Ok(ToolResult::text(
             "Approval was requested. Nothing ran; the host continues after the decision.",
         ));
+    }
+
+    if name == progress::NAME {
+        if !progress::offered(&registry.route.pace.borrow(), *registry.route.kind.borrow()) {
+            return Ok(ToolResult::text("Updates are unavailable here; continue the work."));
+        }
+
+        let milestone = match progress::Milestone::parse(args) {
+            Ok(milestone) => milestone,
+
+            Err(_) => {
+                return Ok(ToolResult::text(
+                    "An update must be one short line of at most 200 bytes, so it was not sent. \
+                     Continue the work.",
+                ));
+            }
+        };
+
+        if !progress::milestone(&registry.route, &milestone) {
+            return Ok(ToolResult::text("The update was skipped to keep pace; continue the work."));
+        }
+
+        let saved = sessions
+            .lock()
+            .map_err(|_| state::POISONED)?
+            .append_progress(session, &milestone.message);
+
+        if let Err(error) = saved {
+            warn!(session, error = %error, "The update could not be saved.");
+        }
+
+        notices
+            .send(StreamNotice::Progress(milestone.message))
+            .await
+            .map_err(|_| "The progress receiver is unavailable.")?;
+
+        return Ok(ToolResult::text("The update was sent; continue the work."));
     }
 
     let _mutation = if (mutating(name, &args) && name != routing::NAME) || name == tasks::CHECKPOINT
@@ -761,7 +800,9 @@ pub(crate) async fn execute_tool_with_registry(
             routing::Kind::Thoughtful => {
                 registry.route.kind.send_replace(routing::Kind::Thoughtful);
 
-                if !registry.route.announced.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                if !registry.route.announced.swap(true, std::sync::atomic::Ordering::Relaxed)
+                    && progress::open(&registry.route, route.language.as_deref())
+                {
                     let saved = sessions
                         .lock()
                         .map_err(|_| state::POISONED)?
@@ -1038,13 +1079,23 @@ pub(crate) async fn execute_tool_with_registry(
         (true, ApprovalMode::Prompt) => {
             let arguments = approval_display(name, &args, channel)?;
 
-            let text = if name == settings::TOOL {
+            let (summary, text) = if name == settings::TOOL {
                 let source =
                     registry.source.as_ref().ok_or("This conversation has no settings section.")?;
 
-                settings::describe(source, &args)?
+                let summary = approval::facts::summary(
+                    settings::describe(source, &args)?,
+                    purpose.as_deref(),
+                );
+
+                (summary.clone(), summary)
             } else {
-                approval_message(name, &args, &approval_view(name, &args, channel))
+                let shown = approval_view(name, &args, channel);
+
+                (
+                    approval_summary(name, &args, purpose.as_deref()),
+                    approval_message(name, &args, &shown, purpose.as_deref()),
+                )
             };
 
             if text.len() > APPROVAL_TEXT_LIMIT {
@@ -1094,7 +1145,8 @@ pub(crate) async fn execute_tool_with_registry(
 
                 true
             } else {
-                let challenge = approvals.lock().await.issue_in(target, approval_workspace)?;
+                let challenge =
+                    approvals.lock().await.issue_in(target, approval_workspace, summary)?;
 
                 // A settings change is never saved to resume later, so no stored approval can
                 // grant authority after the conversation has moved on.
@@ -1111,6 +1163,8 @@ pub(crate) async fn execute_tool_with_registry(
                         return Err(error.into());
                     }
                 }
+
+                let _waiting = progress::Waiting::new(&registry.route.pace);
 
                 let delivered = notices
                     .send(StreamNotice::Approval {
@@ -1617,100 +1671,47 @@ pub(crate) fn approval_display(
     approval_arguments(name, args)
 }
 
-pub(crate) fn approval_text(name: &str, args: &serde_json::Value) -> String {
-    approval_message(name, args, args)
+pub(crate) fn approval_text(name: &str, args: &serde_json::Value, purpose: Option<&str>) -> String {
+    approval_message(name, args, args, purpose)
 }
 
-/// Describes the action ARGS request, then lists SHOWN, the arguments the approver reviews.
+/// The host's fact line for ARGS, then the model's PURPOSE when it gave one.
+pub(crate) fn approval_summary(
+    name: &str,
+    args: &serde_json::Value,
+    purpose: Option<&str>,
+) -> String {
+    approval::facts::summary(approval::facts::fact(name, args), purpose)
+}
+
+/// Describes the action ARGS request, then shows SHOWN, the arguments the approver reviews,
+/// once: a shell command as itself, anything else as JSON.
 pub(crate) fn approval_message(
     name: &str,
     args: &serde_json::Value,
     shown: &serde_json::Value,
+    purpose: Option<&str>,
 ) -> String {
-    let details = match name {
-        name if tasks::action(name).is_some() => {
-            let action = tasks::action(name).unwrap_or_default();
+    let summary = approval_summary(name, args, purpose);
 
-            let detail = match action {
-                "steer" => format!(
-                    " with instruction: {}",
-                    args["instruction"].as_str().unwrap_or_default()
-                ),
-                "defer" => format!(" until {}", args["when"].as_str().unwrap_or_default()),
-                "extend" => format!(" by {} minutes", args["minutes"]),
-                _ => String::new(),
-            };
-
-            format!("{action} {}{detail}", args["id"].as_str().unwrap_or_default())
-        }
-
-        routing::NAME => format!(
-            "start a background goal with automatic continuation and updates to {} / {}; \
-                unattended workspace tools: {}, shell: {}, workspace: {}",
-            args["context"]["origin"]["channel"],
-            args["context"]["origin"]["chat"],
-            args["context"]["tools"] == true,
-            args["context"]["shell"] == true,
-            args["context"]["workspace"],
-        ),
-
-        "schedule_propose" => {
-            let destination = if let Some(destinations) = args["context"].get("destinations") {
-                format!("outbound destinations {destinations}")
-            } else {
-                args["context"]
-                    .get("message_destination")
-                    .filter(|value| !value.is_null())
-                    .map_or_else(
-                        || "no outbound message destination".into(),
-                        |value| {
-                            format!(
-                                "outbound messages to channel {}, chat {}, private {}, thread {}",
-                                value["channel"].as_str().unwrap_or("invalid"),
-                                value["chat"].as_str().unwrap_or("invalid"),
-                                value["private"].as_bool().unwrap_or(false),
-                                value["thread"].as_str().unwrap_or("none"),
-                            )
-                        },
-                    )
-            };
-
-            format!(
-                "create a scheduled task with {destination}; unattended workspace tools: {}, shell: {}, workspace: {}",
-                args["context"]["tools"] == true,
-                args["context"]["shell"] == true,
-                args["context"]["workspace"],
-            )
-        }
-
-        "file_write" => format!(
-            "write to {}",
-            args["path"].as_str().unwrap_or("a workspace path").escape_debug()
-        ),
-
-        "memory_remember" => {
-            format!("save memory {}", args["key"].as_str().unwrap_or("with the requested key"))
-        }
-
-        "file_patch" => {
-            format!(
-                "apply a Git patch containing {} bytes, which may execute repository-configured programs",
-                args["text"].as_str().map_or(0, str::len)
-            )
-        }
-
-        "shell_run" => {
-            format!("run this shell command: {}", args["command"].as_str().unwrap_or("unknown"))
-        }
-
-        "git_run" => format!(
-            "run this Git operation, which may execute repository-configured programs: {}",
-            args["args"]
-        ),
-        _ => format!("run the {name} tool"),
+    let Some((command, rest)) = shown
+        .as_object()
+        .filter(|_| name == "shell_run")
+        .and_then(|values| Some((values.get("command")?.as_str()?, values)))
+    else {
+        return format!("{summary}\nArguments: {}", approval::facts::visible(&shown.to_string()));
     };
 
-    format!("Krabb requests approval to {details}.\nArguments: {shown}")
+    let mut rest = rest.clone();
+    rest.remove("command");
+
+    let command = approval::facts::visible(command);
+
+    if rest.is_empty() {
+        format!("{summary}\nCommand: {command}")
+    } else {
+        format!("{summary}\nCommand: {command}\nArguments: {}", serde_json::Value::Object(rest))
+    }
 }
 
 pub(crate) fn approval_params(
@@ -1931,7 +1932,10 @@ pub(crate) async fn host_tool_with_registry(
     )
     .await
     {
-        Ok(Ok(output)) => output,
+        Ok(Ok(output)) => {
+            progress::Pace::record(&registry.route.pace, name);
+            output
+        }
 
         Ok(Err(error)) => {
             if let Some(run) = &registry.run {

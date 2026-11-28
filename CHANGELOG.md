@@ -8,12 +8,14 @@ Semantic Versioning.
 ### Added
 
 - Give your Krabb a name, personality, and writing style with `krabb hatch` or `/hatch`.
+- Get short progress updates while long replies and tasks run, set with `updates`.
 - Keep Krabb honest and careful with a built-in charter that personalization cannot remove.
 - Ask Krabb why a capability is off and get the exact command that turns it on.
 - Let Krabb read the GIFs, stickers, PDFs, and audio files you send in chat.
 - Attach files and clipboard images in the TUI by pasting a path or pressing Ctrl+V.
 - Select and copy text with the mouse in the TUI, and click to move the cursor or approve.
 - Let Krabb turn its own tools, shell, or approval on or off when you ask and approve.
+- See what each approval does in plain words, with Krabb's reason, before you decide.
 - Install official plugins from the plugin index without a source checkout.
 - List and install any published plugin version with `krabb plugin versions`.
 - Install pre-release plugins with `krabb plugin install --unstable`.
@@ -61,7 +63,7 @@ Semantic Versioning.
 - Configure Slack conversations through interactive setup.
 - Display rich text and code panels in terminal conversations.
 - Control data visibility between integrations and isolate conversations with worktrees.
-- Show typing feedback on Discord, WhatsApp, Signal, and supported Slack threads.
+- Show typing on Discord, WhatsApp, Signal, and Slack threads, in human-like bursts where it can pause.
 - Isolate Git test fixtures from inherited hook and worktree settings so pre-commit
   checks cannot overwrite the contributor's branch, index, or Git configuration.
 - Preserve supported rich formatting in channels, including streamed edits and scheduled messages.
