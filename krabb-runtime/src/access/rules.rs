@@ -447,7 +447,7 @@ fn pending(value: &serde_json::Value) -> String {
             let target = &item["target"];
             let tool = target["tool"].as_str().unwrap_or_default();
             let place = place(target);
-            let fact = crate::dispatch::approval_text(tool, &target["args"]);
+            let fact = crate::dispatch::approval_text(tool, &target["args"], None);
 
             format!(
                 "  {}  {place}  {tool}\n    {}",

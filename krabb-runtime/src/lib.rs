@@ -88,6 +88,7 @@ mod pdf;
 mod permissions;
 mod plugins;
 mod process;
+mod progress;
 mod recovery;
 mod releases;
 mod requirement;
@@ -138,6 +139,7 @@ mod status;
 mod storage;
 pub(crate) mod terminal;
 mod turns;
+mod typing;
 mod updates;
 mod upgrade;
 mod worktree;
@@ -223,8 +225,9 @@ const SCHEDULE_CALL_RANGE: u64 = 1 << 20;
 type WorkspaceLocks = Arc<AsyncMutex<HashMap<PathBuf, Arc<AsyncMutex<()>>>>>;
 const COMMAND_OUTPUT: usize = 2 * 1024 * 1024;
 /// Tools the host owns; plugins may not register these names.
-const HOST_TOOLS: [&str; 12] = [
+const HOST_TOOLS: [&str; 13] = [
     routing::NAME,
+    progress::NAME,
     tasks::CONTROLS[0],
     tasks::CONTROLS[1],
     tasks::CONTROLS[2],
@@ -362,6 +365,7 @@ impl Plugins {
 pub(crate) struct Live {
     hello: Hello,
     approvals: bool,
+    typing: Option<typing::Indicator>,
     process: Arc<AsyncMutex<Option<Process>>>,
     turns: Arc<turns::Turns>,
     restart_generation: Arc<std::sync::atomic::AtomicU64>,
@@ -415,6 +419,7 @@ impl Live {
         Self {
             hello: process.hello.clone(),
             approvals: process.approvals,
+            typing: process.typing,
             process: Arc::new(AsyncMutex::new(Some(process))),
             turns: Arc::default(),
             restart_generation: Arc::default(),
@@ -422,10 +427,11 @@ impl Live {
     }
 
     /// The same slot under a new version, so callers holding this one reach the new process.
-    fn successor(&self, hello: Hello, approvals: bool) -> Self {
+    fn successor(&self, hello: Hello, approvals: bool, typing: Option<typing::Indicator>) -> Self {
         Self {
             hello,
             approvals,
+            typing,
             process: Arc::clone(&self.process),
             turns: Arc::clone(&self.turns),
             restart_generation: Arc::clone(&self.restart_generation),
@@ -687,6 +693,8 @@ fn validate_registered_args(
     };
 
     let mut model_args = args.clone();
+
+    approval::purpose::take(&registry.specs, name, &mut model_args);
 
     if let Value::Object(values) = &mut model_args {
         values.remove("approve");
@@ -1100,6 +1108,7 @@ pub(crate) struct Config {
     shell: bool,
     approval: String,
     tools: bool,
+    updates: progress::Updates,
     #[serde(skip_serializing_if = "Option::is_none")]
     preset: Option<access::Preset>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -1129,6 +1138,7 @@ impl Default for Config {
             shell: false,
             approval: "prompt".into(),
             tools: false,
+            updates: progress::Updates::default(),
             preset: None,
             roles: BTreeMap::new(),
             rules: Vec::new(),
@@ -1178,6 +1188,8 @@ struct ClientConfig {
     #[serde(default)]
     approval: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    updates: Option<progress::Updates>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     preset: Option<access::Preset>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     roles: BTreeMap<access::Role, access::RoleSetting>,
@@ -1194,6 +1206,7 @@ impl Default for ClientConfig {
             worktree: false,
             visibility: None,
             approval: None,
+            updates: None,
             preset: None,
             roles: BTreeMap::new(),
         }
@@ -1334,6 +1347,8 @@ struct ChannelConfig {
     #[serde(default)]
     approval: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    updates: Option<progress::Updates>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     tools: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shell: Option<bool>,
@@ -1365,6 +1380,9 @@ struct Manifest {
     /// Whether a channel plugin shows `approval` prompts and reports their `callback`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     approvals: bool,
+    /// How long a channel's typing indicator lasts and whether the channel can clear it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    typing: Option<typing::Indicator>,
     #[serde(default)]
     commands: Vec<CommandSpec>,
     /// The schema of the plugin's saved state and the older ones it migrates when it starts.
@@ -1406,6 +1424,14 @@ impl Manifest {
 
         if let Some(state) = &self.state {
             state.validate()?;
+        }
+
+        if let Some(typing) = &self.typing {
+            if !self.capabilities.iter().any(|capability| capability == "channel") {
+                return Err("Only channel plugins declare a typing indicator.".into());
+            }
+
+            typing.validate()?;
         }
 
         let mut capabilities = self.capabilities.clone();

@@ -1598,7 +1598,7 @@ where
     let event = match notice {
         Notice::Text(text) => json!({"event": "text", "text": text}),
         Notice::Tool(name) => json!({"event": "tool", "name": name}),
-        Notice::System(text) => json!({"event": "system", "text": text}),
+        Notice::System(text) | Notice::Status(text) => json!({"event": "system", "text": text}),
 
         Notice::Progress(text) => {
             json!({"event": "system", "text": text, "progress": true})
