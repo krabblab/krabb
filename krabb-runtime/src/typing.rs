@@ -99,7 +99,8 @@ pub(crate) struct Rhythm {
     refresh: Duration,
     random: Random,
     phase: Phase,
-    hold: Option<Duration>,
+    /// Until when typing stays steady: the opening seconds, then the end of reply text.
+    hold: Duration,
     retry: Retry,
     showing: bool,
 }
@@ -116,7 +117,7 @@ impl Rhythm {
             refresh: indicator.map_or(REFRESH, |indicator| indicator.refresh()),
             random,
             phase: Phase::Burst(burst),
-            hold: None,
+            hold: OPENING,
             retry: Retry::Unused,
             showing: false,
         }
@@ -150,7 +151,7 @@ impl Rhythm {
             }
 
             Phase::Burst(end) => {
-                let until = self.hold.map_or(Duration::MAX, |hold| end.max(hold));
+                let until = end.max(self.hold);
 
                 if now < until {
                     self.showing = true;
@@ -177,9 +178,7 @@ impl Rhythm {
     /// Reply text arrived, so pauses may start and typing holds until the reply is out; true when
     /// a pause ended.
     pub(crate) fn reply(&mut self, now: Duration) -> bool {
-        let hold = OPENING.max(now + CLOSING);
-
-        self.hold = Some(self.hold.map_or(hold, |held| held.max(hold)));
+        self.hold = self.hold.max(now + CLOSING);
 
         if !matches!(self.phase, Phase::Pause(_)) {
             return false;
@@ -450,19 +449,23 @@ mod tests {
     }
 
     #[test]
-    fn turns_without_reply_text_never_pause() {
+    fn tool_work_before_any_reply_text_pauses_after_the_opening() {
         for indicator in [TELEGRAM, DISCORD, SLACK, SIGNAL] {
             let mut rhythm = Rhythm::new(Some(indicator), 5);
             let mut now = DELAY;
+            let mut paused = None;
 
-            while now < Duration::from_secs(300) {
+            while now < Duration::from_secs(300) && paused.is_none() {
                 let (beat, next) = rhythm.beat(now);
 
-                assert_eq!(beat, Beat::Show, "{indicator:?}");
-                assert!(next - now <= indicator.refresh());
+                if beat != Beat::Show {
+                    paused = Some(now);
+                }
 
                 now = next;
             }
+
+            assert!(paused.is_some_and(|at| at >= OPENING), "{indicator:?}: {paused:?}");
         }
     }
 

@@ -370,8 +370,8 @@ reference the incoming message or distinguish individual and group recipients;
 older handlers may ignore them. For a channel that declares `stop = true` in `[typing]`, the
 host adds `stop` (`true`) when the plugin should clear the indicator instead of showing it.
 The host shows it in bursts of 4 to 15 seconds with irregular pauses, refreshing within each
-burst before the declared lifetime ends. Typing never pauses in the first six seconds of a turn,
-before the first reply text, or within four seconds after reply text arrives; reply text and an
+burst before the declared lifetime ends. Typing never pauses in the first six seconds of a turn or within four seconds
+after reply text arrives; reply text and an
 answered approval end a pause. A pause clears a stoppable indicator, retrying a failed stop once,
 and a cancelled or interrupted turn clears it too. Unsupported methods disable this hint for the
 current turn, while failures and the two-second timeout wait for the next beat; they never fail

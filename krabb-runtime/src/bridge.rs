@@ -1189,10 +1189,12 @@ pub(crate) async fn bridge_with_media(
                                 outcome = indicate_typing(&channel, channel_id, &chat, thread.as_deref(), &event, clear, &mut stream_call) => Some(outcome),
                             };
 
-                            indicating = outcome.is_some_and(|outcome| outcome != Typing::Unsupported);
+                            indicating = outcome != Some(Typing::Unsupported);
 
+                            // A stop cut short by cancellation may not have reached the channel,
+                            // so the indicator still counts as shown and gets the final clear.
                             if clear
-                                && outcome == Some(Typing::Failed)
+                                && matches!(outcome, None | Some(Typing::Failed))
                                 && let Some(retry) = rhythm.missed(started.elapsed())
                             {
                                 activity.as_mut().reset(started + retry);
@@ -1201,7 +1203,8 @@ pub(crate) async fn bridge_with_media(
                     }
                 };
 
-                if rhythm.clears() && (turn_cancel.requested() || stop.is_signaled()) {
+                if indicating && rhythm.clears() && (turn_cancel.requested() || stop.is_signaled())
+                {
                     indicate_typing(
                         &channel,
                         channel_id,
