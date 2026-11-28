@@ -8,8 +8,6 @@ workspace configuration.
 
 - [Trust Boundaries](#trust-boundaries)
 - [Tools](#tools)
-- [Recovery](#recovery)
-- [Limits](#limits)
 
 ## Trust Boundaries
 
@@ -70,6 +68,28 @@ shells run in the first place available on the machine:
    can reach any file that user can, and Krabb says so in the model's permission summary.
 
 Windows has no OS sandbox, so it uses a container or the host.
+### Approval Prompts
+
+Every approval, in Telegram, Discord, any other channel that shows approvals, the
+TUI, ACP, and saved task approvals, has the same three parts:
+
+1. A fact line Krabb writes from the tool and its arguments, never from the model: the
+   kind of action, its targets, and whether it writes, deletes, uses the network, or
+   needs admin rights. It reads POSIX shells, cmd, and PowerShell, including `apt`,
+   `brew`, `winget`, and `choco` installs and `rm`, `del`, `rmdir`, and `Remove-Item`.
+2. The model's reason, labelled `Krabb says:`, when it gave one. It is clipped to one
+   line of 160 characters with control characters escaped.
+3. The exact command or arguments, once.
+
+```text
+Install packages with apt: htop, tmux. It uses the network and needs admin rights.
+Krabb says: Install htop and tmux as you asked
+Command: apt install htop tmux
+```
+
+The fact line is a reading aid; review the exact request below it. The reason never
+changes what an approval binds to: the same action with a different reason matches the
+same approval.
 
 ### Container Sandbox
 
@@ -126,3 +146,6 @@ Protocol frames, model context, session history, queues, archive extraction,
 search work, plugin metadata, provider bodies, and persisted values are bounded.
 When a limit is reached, Krabb reports an error or dead-letters the item
 instead of silently expanding resource use.
+See [Recovery](../krabb-handbook/runtime.md#recovery) and
+[Limits](../krabb-handbook/runtime.md#limits) for crash recovery, process cleanup,
+and resource bounds.

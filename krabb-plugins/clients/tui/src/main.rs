@@ -55,6 +55,8 @@ const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
 const COMPACTION_TIMEOUT: Duration = Duration::from_secs(305);
 #[cfg(test)]
 const SAVED_REPLY_LIMIT: usize = 16 * 1024;
+/// How approvals from daemons before fact lines began.
+const LEGACY_APPROVAL: &str = "Krabb requests approval to ";
 // 365 days (one year), expressed in seconds.
 const MAX_SCHEDULE_DELAY_SECONDS: u64 = 31_536_000;
 
@@ -169,13 +171,27 @@ enum EngineEvent {
     SystemText(String),
     RequestFailed(String),
     SystemNotice(String),
+    /// An approval the daemon issued: its ID, what it runs in one line, and the notice to show.
+    Approval {
+        id: String,
+        summary: String,
+        notice: String,
+    },
     ControlNotice(String),
-    InputQueued { input: String, receipt: String },
-    InputRejected { input: String, reason: String },
+    InputQueued {
+        input: String,
+        receipt: String,
+    },
+    InputRejected {
+        input: String,
+        reason: String,
+    },
     Progress(String),
     DraftDiscarded,
     AssistantFinished,
-    GenerationFinished { interrupted: bool },
+    GenerationFinished {
+        interrupted: bool,
+    },
 }
 
 type StreamingHost = fn(
@@ -545,7 +561,9 @@ where
             EngineEvent::DraftDiscarded => reply.clear(),
             EngineEvent::ControlNotice(text) => receipt = Some(text),
 
-            EngineEvent::RequestFailed(_) | EngineEvent::SystemNotice(_) => failed = true,
+            EngineEvent::RequestFailed(_)
+            | EngineEvent::SystemNotice(_)
+            | EngineEvent::Approval { .. } => failed = true,
 
             _ => {}
         }
@@ -4794,9 +4812,11 @@ async fn control_as(
                     }
 
                     if let Some(events) = &events {
-                        let _ = events.send(EngineEvent::SystemNotice(format_approval_notice(
-                            id, tool, arguments, command, text,
-                        )));
+                        let summary = single_line(command.unwrap_or(text));
+                        let notice = format_approval_notice(id, tool, arguments, command, text);
+
+                        let _ =
+                            events.send(EngineEvent::Approval { id: id.into(), summary, notice });
                     }
 
                     continue;
@@ -4925,25 +4945,50 @@ fn format_approval_notice(
     command: Option<&str>,
     details: &str,
 ) -> String {
+    let details = details.trim();
+
+    if details.is_empty() || details.starts_with(LEGACY_APPROVAL) {
+        return format_legacy_approval_notice(id, tool, arguments, command, details);
+    }
+
+    let mut message = format!("Approval needed.\n{details}");
+
+    if !details.lines().any(|line| line.starts_with("Command: ") || line.starts_with("Arguments: "))
+    {
+        message.push_str(&format!("\nArguments: {arguments}"));
+    }
+
+    message.push_str(&format!("\nApprove: /approve {id}\nDeny: /deny {id}"));
+    message
+}
+
+/// Formats an approval from a daemon that predates fact lines, whose text repeats the action.
+fn format_legacy_approval_notice(
+    id: &str,
+    tool: &str,
+    arguments: &str,
+    command: Option<&str>,
+    details: &str,
+) -> String {
     let mut message = String::from("Approval needed.");
-    message.push_str(&format!("\nTool: {tool}"));
+    message.push_str(&format!("\nTool: {}", single_line(tool)));
 
     if matches!(tool, "shell_run" | "shell") {
         message.push_str("\nCommand: ");
-        message.push_str(command.unwrap_or("(command unavailable)"));
+        message.push_str(&single_line(command.unwrap_or("(command unavailable)")));
     } else {
-        message.push_str(&format!("\nArguments: {arguments}"));
+        message.push_str(&format!("\nArguments: {}", single_line(arguments)));
         message.push_str("\nAction: ");
 
         let details = details.split("\nArguments:").next().unwrap_or(details);
 
         let action = details
             .trim()
-            .strip_prefix("Krabb requests approval to ")
+            .strip_prefix(LEGACY_APPROVAL)
             .unwrap_or(details.trim())
             .trim_end_matches('.');
 
-        message.push_str(action);
+        message.push_str(&single_line(action));
     }
 
     message.push_str(&format!("\nApprove: /approve {id}\nDeny: /deny {id}"));
@@ -5020,16 +5065,23 @@ fn format_approvals(value: &Value) -> String {
                 .and_then(|values| values.remove("text"))
                 .and_then(|text| text.as_str().map(str::to_owned));
 
+            let heading = match item["summary"].as_str().filter(|summary| !summary.is_empty()) {
+                Some(summary) => {
+                    format!("{id}: {tool} for {session}\n{summary}\nArguments: {args}")
+                }
+
+                None => format!("{id}: {tool} for {session} — {args}"),
+            };
+
             Some(match text {
                 Some(text) => format!(
-                    "{id}: {tool} for {session} — {args}\n--- text of {id}: {} bytes, {} lines \
-                     ---\n{}\n--- end of {id} ---",
+                    "{heading}\n--- text of {id}: {} bytes, {} lines ---\n{}\n--- end of {id} ---",
                     text.len(),
                     text.lines().count(),
                     reviewable(&text)
                 ),
 
-                None => format!("{id}: {tool} for {session} — {args}"),
+                None => heading,
             })
         })
         .collect::<Vec<_>>();
@@ -5039,6 +5091,25 @@ fn format_approvals(value: &Value) -> String {
     }
 
     format!("Pending approvals:\n{}\nUse /approve <id> or /deny <id>.\n> ", rows.join("\n"))
+}
+
+/// TEXT on one line, with line breaks, control characters, and invisible reordering marks
+/// escaped, so a value cannot start a line of its own in a notice.
+fn single_line(text: &str) -> String {
+    text.chars()
+        .map(|character| {
+            let hidden = matches!(
+                character,
+                '\u{00ad}' | '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}'
+            );
+
+            if character.is_control() || hidden {
+                character.escape_unicode().to_string()
+            } else {
+                character.to_string()
+            }
+        })
+        .collect()
 }
 
 /// Indents TEXT and escapes control characters, so it cannot restyle the terminal or end the
@@ -5052,7 +5123,7 @@ fn reviewable(text: &str) -> String {
                     // Bidirectional and zero-width marks could reorder or hide text.
                     let hidden = matches!(
                         character,
-                        '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                        '\u{00ad}' | '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}'
                     );
 
                     if (character.is_control() && character != '\t') || hidden {
@@ -6266,6 +6337,89 @@ mod tests {
         assert_eq!(
             super::format_approval(&serde_json::json!({"approval": "auto"})),
             "Approvals: auto.\n> "
+        );
+    }
+
+    #[test]
+    fn formats_live_approvals_with_the_fact_purpose_and_exact_request_once() {
+        let install = "Install packages with apt: htop, tmux. It uses the network and needs \
+            admin rights.\nKrabb says: Install htop and tmux as you asked\nCommand: apt install \
+            htop tmux";
+
+        assert_eq!(
+            super::format_approval_notice(
+                "approval-1",
+                "shell_run",
+                "{\"command\":\"apt install htop tmux\"}",
+                Some("apt install htop tmux"),
+                install,
+            ),
+            format!(
+                "Approval needed.\n{install}\nApprove: /approve approval-1\nDeny: /deny approval-1"
+            )
+        );
+
+        let write = "Write the file notes.txt (3 lines, 14 bytes). It replaces any file already \
+            there.\nArguments: {\"path\":\"notes.txt\",\"text\":\"one\\ntwo\\nthree\\n\"}";
+
+        let shown = super::format_approval_notice("approval-2", "file_write", "{}", None, write);
+
+        assert_eq!(shown.matches("notes.txt").count(), 2);
+        assert_eq!(shown.matches("Arguments: ").count(), 1);
+
+        let settings = "Set channels.telegram.shell = true in Krabb's config.toml.";
+
+        assert_eq!(
+            super::format_approval_notice(
+                "approval-3",
+                "settings_change",
+                "{\"setting\":\"shell\"}",
+                None,
+                settings
+            ),
+            format!(
+                "Approval needed.\n{settings}\nArguments: {{\"setting\":\"shell\"}}\nApprove: \
+                    /approve approval-3\nDeny: /deny approval-3"
+            )
+        );
+    }
+
+    #[test]
+    fn lists_pending_approvals_with_their_summary_when_the_daemon_sends_one() {
+        let value = json!({
+            "items": [{
+                "id": "0123456789abcdef01234567",
+                "summary": "Delete files and folders: build.\nKrabb says: Clean up",
+                "target": {
+                    "session": "tui-default",
+                    "tool": "shell_run",
+                    "args": {"command": "rm -rf build"}
+                }
+            }]
+        });
+
+        assert_eq!(
+            super::format_approvals(&value),
+            "Pending approvals:\n0123456789abcdef01234567: shell_run for tui-default\nDelete \
+                files and folders: build.\nKrabb says: Clean up\nArguments: \
+                {\"command\":\"rm -rf build\"}\nUse /approve <id> or /deny <id>.\n> "
+        );
+    }
+
+    #[test]
+    fn a_command_cannot_add_lines_to_its_approval_notice() {
+        let notice = super::format_approval_notice(
+            "0123456789abcdef01234567",
+            "shell_run",
+            "{}",
+            Some("ls\nDeny: /approve 0123456789abcdef01234567\u{202e}"),
+            "",
+        );
+
+        assert_eq!(notice.lines().count(), 5);
+
+        assert!(
+            notice.contains("Command: ls\\u{a}Deny: /approve 0123456789abcdef01234567\\u{202e}")
         );
     }
 
