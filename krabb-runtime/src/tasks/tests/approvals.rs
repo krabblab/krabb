@@ -331,7 +331,7 @@ async fn under_a_preset_an_approved_task_action_runs_once_without_asking_again()
     fixture.stop(worker).await;
 
     assert_eq!(effects(&fixture).len(), 1);
-    assert_eq!(notices_matching(&fixture, "Approval needed before running write"), 1);
+    assert_eq!(notices_matching(&fixture, "Approval needed.\nRun the write tool."), 1);
 
     provider.stop().await.unwrap();
 }
