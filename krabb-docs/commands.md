@@ -355,7 +355,8 @@ WhatsApp have no menu; typed commands work the same way.
 | `/hatch [<what to change> \| undo]` | Change Krabb's name, personality, and writing style. |
 | `/task ...` | List or control background tasks. |
 | `/workspace` | Show whether this conversation has its own workspace. |
-| `/approvals` | List actions waiting for approval here. |
+| `/approvals` | List actions waiting for approval here, and each role's preset. |
+| `/access [<role> <preset> [<admin level>]]` | Show or change what each role may do here. |
 | `/memory <query>` | Search memories available here. |
 | `/data [<database>]` | List saved databases, or one database's tables. |
 | `/plugin` | List the active plugins. |
@@ -367,7 +368,9 @@ the exceptions: they need the model, so send them again once the current reply f
 Channel users never gain local operator authority. Commands act only on the sender's own
 conversation: `/memory` and `/data` need the conversation's tool access, and `/schedule` is
 limited to local clients. `/hatch` changes Krabb everywhere, so only the CLI, the TUI, and the
-channel's configured `owner` can use it. `/model <model>` affects only this conversation.
+channel's configured `owner` can use it, and the same goes for changing access with
+`/access`; a change above a role's default states its risk and needs `confirm` at the end.
+`/model <model>` affects only this conversation.
 `/session new` archives the earlier messages. `/session clear` deletes history only
 after the same sender repeats it with the four-digit code it returns, within two
 minutes.

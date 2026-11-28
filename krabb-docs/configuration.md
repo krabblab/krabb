@@ -547,7 +547,8 @@ admin rights, and on Windows, winget installs follow the same approval rule.
 globally and for every configured channel and client. `krabb access set telegram admin
 loose` saves one; `--elevation services` adds an admin level. Giving a role more than its
 default states the risk in one line and asks once; `--yes` skips the question. Restart the
-service to apply a change.
+service to apply a change. The owner can do the same from the chat with `/access admin loose`,
+and `krabb status` and `/approvals` show each role's effective preset.
 
 Under a preset, approval prompts also offer **Always allow** (`/always <id>` in the TUI).
 It approves the request and saves a rule in `config.toml` for that tool and the exact
