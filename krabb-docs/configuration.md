@@ -568,6 +568,14 @@ needs the owner, or a role whose `elevation` covers the command, and stops count
 that role loses the level. `krabb approval rules` lists the rules and
 `krabb approval forget <id>` removes one; Krabb keeps at most 256.
 
+Without a person at a chat or terminal, the CLI answers approvals as the owner through
+the daemon's local API. `krabb approval list` shows each waiting request with its ID,
+place, fact line, and exact request; `krabb approval approve <id>` or `deny <id>`
+answers it, and `--always` also saves the rule Always allow would. `krabb approval allow
+telegram:42 shell_run --command "cargo test"` saves a rule ahead of time, with the same
+admin-level check. While the daemon runs, saved and forgotten rules apply at once; every
+answer and rule is logged with its source.
+
 ## Visibility
 
 `visibility` is a list of outgoing grants, configurable globally or per channel/client:

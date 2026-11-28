@@ -13,6 +13,7 @@ Semantic Versioning.
 - Choose a security preset for each role, channel, or client: chat, hardened, standard, or loose.
 - Answer an approval with Always allow to stop Krabb asking for the same action.
 - Let approved admin commands use sudo, with the sudoers rule offered by `krabb init`.
+- Answer approvals and save rules from the CLI with `krabb approval`.
 - Let Krabb read the GIFs, stickers, PDFs, and audio files you send in chat.
 - Attach files and clipboard images in the TUI by pasting a path or pressing Ctrl+V.
 - Select and copy text with the mouse in the TUI, and click to move the cursor or approve.
