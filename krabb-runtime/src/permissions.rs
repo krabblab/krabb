@@ -52,16 +52,23 @@ impl Place {
         Self::of(runtime.as_deref(), image.as_deref(), host, root())
     }
 
-    fn text(&self) -> String {
+    /// Where commands run. ADMIN is the turn's admin level under a preset, so the model
+    /// learns which approved commands sudo can run.
+    fn text(&self, admin: Option<access::Elevation>) -> String {
         match self {
             Self::Host { root: true } => "on the host as root, starting in the workspace".into(),
 
             Self::Host { root: false } => format!(
                 "on the host as Krabb's own user, starting in the workspace{}",
-                if cfg!(target_os = "linux") {
-                    ". Commands cannot gain privileges, so sudo does not work"
-                } else {
-                    ""
+                match admin.filter(|level| *level != access::Elevation::None) {
+                    _ if !cfg!(target_os = "linux") => String::new(),
+
+                    Some(level) => format!(
+                        ". Only admin commands within the {level} admin level can use sudo, each \
+                         after approval"
+                    ),
+
+                    None => ". Commands cannot gain privileges, so sudo does not work".into(),
                 }
             ),
 
@@ -128,6 +135,7 @@ pub(crate) struct Policy {
     pub place: Place,
     pub fix: Option<String>,
     pub section: Option<String>,
+    pub admin: Option<access::Elevation>,
 }
 
 pub(crate) struct Permissions {
@@ -139,6 +147,7 @@ pub(crate) struct Permissions {
     pub approval: ApprovalMode,
     pub asking: Asking,
     pub section: Option<String>,
+    pub admin: Option<access::Elevation>,
 }
 
 impl Permissions {
@@ -176,6 +185,7 @@ impl Permissions {
             approval: policy.approval,
             asking: policy.asking,
             section: policy.section,
+            admin: policy.admin,
         }
     }
 
@@ -234,7 +244,9 @@ impl Permissions {
             (Shell::Blocked(reason), _) => format!("no, because {reason}"),
             (Shell::Available(_), Err(reason)) => format!("no, because {reason}"),
 
-            (Shell::Available(place), Ok(gate)) => format!("available {gate}, {}.", place.text()),
+            (Shell::Available(place), Ok(gate)) => {
+                format!("available {gate}, {}.", place.text(self.admin))
+            }
         }
     }
 
@@ -296,6 +308,7 @@ mod tests {
             place: Place::Host { root: false },
             fix: None,
             section: None,
+            admin: None,
         }
     }
 
@@ -309,6 +322,7 @@ mod tests {
             approval,
             asking: Asking::Prompt,
             section: Some("channels.telegram".into()),
+            admin: None,
         }
     }
 
@@ -401,6 +415,29 @@ mod tests {
                 render(&permissions).contains(&format!("- Shell commands: no, because {reason}"))
             );
         }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn names_the_admin_level_that_may_use_sudo() {
+        let packages = Permissions {
+            admin: Some(access::Elevation::Packages),
+            ..telegram(ApprovalMode::Prompt)
+        };
+
+        assert!(
+            render(&packages).contains(
+                "Only admin commands within the packages admin level can use sudo, each after \
+                 approval."
+            ),
+            "{}",
+            render(&packages)
+        );
+
+        let none =
+            Permissions { admin: Some(access::Elevation::None), ..telegram(ApprovalMode::Prompt) };
+
+        assert!(render(&none).contains("Commands cannot gain privileges, so sudo does not work."));
     }
 
     #[test]

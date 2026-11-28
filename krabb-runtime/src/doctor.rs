@@ -92,6 +92,7 @@ pub(crate) fn doctor_at(
     let klaw_instructions_present = regular_file_present(&klaw_path);
     let mut config_valid = None;
     let mut preset = None;
+    let mut sudo = None;
 
     if config_present {
         let config: Config = load_config_at(root)?;
@@ -99,6 +100,10 @@ pub(crate) fn doctor_at(
         config.validate().map_err(|error| format!("Config is invalid: {error}"))?;
         config_valid = Some(true);
         preset = Some(config.preset.map(|preset| preset.to_string()));
+
+        if cfg!(target_os = "linux") && crate::access::command::elevates(&config) {
+            sudo = Some(crate::access::sudo::status());
+        }
     }
 
     let lock = load_lock_at(root)?;
@@ -150,7 +155,10 @@ pub(crate) fn doctor_at(
         } else {
             let value = serde_json::json!({
                 "config": {"present": config_present, "valid": config_valid},
-                "access": {"preset": preset.clone().flatten()},
+                "access": {
+                    "preset": preset.clone().flatten(),
+                    "sudo": sudo.map(crate::access::sudo::Status::name),
+                },
                 "health": health,
                 "home": root,
                 "plugin_integrity": "valid",
@@ -201,6 +209,7 @@ pub(crate) fn doctor_at(
             krab: krab_instructions_present,
             klaw: klaw_instructions_present,
             preset,
+            sudo,
             missing,
         };
 
@@ -211,6 +220,7 @@ pub(crate) fn doctor_at(
 }
 
 /// What the read-only check found in the home.
+#[derive(Clone)]
 struct Checks {
     configuration: bool,
     plugins: bool,
@@ -220,11 +230,15 @@ struct Checks {
     /// The configured security preset: none without a configuration, and an inner none when
     /// the home keeps its behavior from before presets.
     preset: Option<Option<String>>,
+    /// Whether sudo runs approved admin commands, checked only when a role has an admin level.
+    sudo: Option<crate::access::sudo::Status>,
     /// The install help of a program each plugin needs that is not on this shell's PATH.
     missing: BTreeMap<String, String>,
 }
 
 /// The check as the plugin tree layout, ending with the one command to run next.
+use crate::access::sudo::Status;
+
 fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) -> String {
     let present = |found: bool| if found { "present" } else { "missing" };
 
@@ -264,10 +278,24 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
         None => {}
     }
 
+    match checks.sudo {
+        Some(Status::Root) => parts.push("Admin rights: Krabb runs as root".into()),
+        Some(Status::Rule) => parts.push("Admin rights: sudo rule found".into()),
+
+        Some(Status::Missing) => parts.push(
+            "Admin rights: no sudo rule, so admin commands reply with the command to run".into(),
+        ),
+
+        None => {}
+    }
+
     let next = match checks.missing.values().next() {
         _ if !healthy => "Restore the missing local state with `krabb doctor --fix`.",
         Some(help) => help.as_str(),
         None if checks.preset == Some(None) => "Choose a security preset with `krabb init preset`.",
+        None if checks.sudo == Some(Status::Missing) => {
+            "Add the sudo rule with `krabb init preset`."
+        }
         None => "Check that the runtime and plugins are running with `krabb status`.",
     };
 
@@ -287,6 +315,7 @@ mod tests {
             krab: true,
             klaw: true,
             preset: Some(Some("standard".into())),
+            sudo: None,
             missing: BTreeMap::new(),
         };
 
@@ -312,8 +341,10 @@ mod tests {
 
         let help = "Install signal-cli from https://github.com/AsamK/signal-cli#installation.";
 
-        let lacking =
-            Checks { missing: BTreeMap::from([("signal".to_owned(), help.to_owned())]), ..all };
+        let lacking = Checks {
+            missing: BTreeMap::from([("signal".to_owned(), help.to_owned())]),
+            ..all.clone()
+        };
 
         let text = doctor_text(Path::new("/home/owner/.krabb"), &lacking, 1, true);
 
@@ -325,6 +356,14 @@ mod tests {
 
         assert!(text.contains("└─ Security preset: none, so tools follow the older settings\n"));
         assert!(text.ends_with("\n\nChoose a security preset with `krabb init preset`."), "{text}");
+
+        let ruleless = Checks { sudo: Some(Status::Missing), ..all };
+        let text = doctor_text(Path::new("/home/owner/.krabb"), &ruleless, 2, true);
+
+        assert!(text.contains(
+            "└─ Admin rights: no sudo rule, so admin commands reply with the command to run\n"
+        ));
+        assert!(text.ends_with("\n\nAdd the sudo rule with `krabb init preset`."), "{text}");
 
         let broken = Checks { workspace: false, ..older };
         let text = doctor_text(Path::new("/home/owner/.krabb"), &broken, 0, false);

@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::access::{Elevation, Preset, Role};
 use crate::style::{accent, dim};
 
 use crate::cli::{HatchArgs, InitArgs, PluginCommand, PluginInstall, ServiceAction};
@@ -27,15 +28,20 @@ const ALL: [Step; 6] =
 /// The presets init offers, standard first so Enter picks it, each with its one-line promise.
 const PRESETS: [(crate::access::Preset, &str); 4] = [
     (
-        crate::access::Preset::Standard,
+        Preset::Standard,
         "Standard: reads, web pages, workspace writes, and read-only commands run; the rest asks",
     ),
-    (crate::access::Preset::Hardened, "Hardened: only reads and web pages run; every change asks"),
-    (
-        crate::access::Preset::Loose,
-        "Loose: everything runs except installs, admin rights, and settings changes",
-    ),
-    (crate::access::Preset::Chat, "Chat: no tools; Krabb only talks"),
+    (Preset::Hardened, "Hardened: only reads and web pages run; every change asks"),
+    (Preset::Loose, "Loose: everything runs except installs, admin rights, and settings changes"),
+    (Preset::Chat, "Chat: no tools; Krabb only talks"),
+];
+
+/// The admin levels init offers, none first so Enter keeps Krabb without admin rights.
+const ELEVATIONS: [(Elevation, &str); 4] = [
+    (Elevation::None, "No: Krabb replies with admin commands for you to run"),
+    (Elevation::Packages, "Packages: install and remove system packages"),
+    (Elevation::Services, "Services: packages, plus start, stop, and restart services"),
+    (Elevation::Full, "Full: any command as root, which can change anything on this machine"),
 ];
 
 /// An official plugin a step offers, with the label people choose it by and the key a flag
@@ -227,8 +233,7 @@ fn preset(name: &str) -> Result<crate::access::Preset, String> {
     use serde::Deserialize;
     use serde::de::IntoDeserializer;
 
-    let parsed: Result<_, serde::de::value::Error> =
-        crate::access::Preset::deserialize(name.into_deserializer());
+    let parsed: Result<_, serde::de::value::Error> = Preset::deserialize(name.into_deserializer());
 
     parsed.map_err(|_| {
         format!("Unknown preset {name}, so use one of standard, hardened, loose, or chat.")
@@ -415,7 +420,7 @@ impl Guide {
 
         let chosen = match flag {
             Some(name) => preset(name)?,
-            None if !self.interactive => crate::access::Preset::Standard,
+            None if !self.interactive => Preset::Standard,
 
             None => {
                 let mut options = PRESETS.map(|(_, line)| line).to_vec();
@@ -438,7 +443,65 @@ impl Guide {
         crate::save_setting(&self.root, "preset", chosen.name().into())?;
         self.done(&format!("Security preset: {chosen}."));
 
-        Ok(Flow::Next)
+        match self.interactive && cfg!(target_os = "linux") && chosen != Preset::Chat {
+            true => self.elevation(),
+            false => Ok(Flow::Next),
+        }
+    }
+
+    /// Asks how much admin power the owner's approved commands get, then shows the sudoers rule
+    /// that level needs in full and writes it only when the person agrees.
+    fn elevation(&mut self) -> Result<Flow, Error> {
+        let options = ELEVATIONS.map(|(_, line)| line);
+
+        let level = match self.ask("May approved commands use admin rights?", &options)? {
+            None => return Ok(Flow::Stop),
+            Some(index) => ELEVATIONS[index].0,
+        };
+
+        crate::access::command::save_elevation(&self.root, Role::Owner, level)?;
+        self.done(&format!("Owner admin level: {level}."));
+
+        let user = crate::access::sudo::user()?;
+        let found = crate::access::sudo::system;
+
+        let Some(rule) = crate::access::sudo::rule(&user, level, found)? else {
+            if level != Elevation::None {
+                self.note("No program this level covers is installed, so sudo needs no rule.");
+            }
+
+            return Ok(Flow::Next);
+        };
+
+        let path = crate::access::sudo::PATH;
+        let question = self.question(&format!("Write this rule to {path}?"));
+
+        eprint!(
+            "{question}{rule}
+"
+        );
+
+        let options = ["Write it now: sudo asks for your password", "Not now"];
+
+        match crate::choice::pick(&options, 0)? {
+            None => Ok(Flow::Stop),
+
+            Some(0) => {
+                crate::access::sudo::install(&self.root, &rule)?;
+                self.done(&format!("Wrote the sudo rule to {path}."));
+
+                Ok(Flow::Next)
+            }
+
+            Some(_) => {
+                self.note(&format!(
+                    "Admin commands reply with the command to run until the rule is in {path}. \
+                     Add it later with `krabb init preset`."
+                ));
+
+                Ok(Flow::Next)
+            }
+        }
     }
 
     async fn provider(&mut self, flag: Option<&str>) -> Result<Flow, Error> {

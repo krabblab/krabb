@@ -328,10 +328,19 @@ async fn call_with_sandbox(
                 params["command"].as_str().ok_or_else(|| denied("shell.command is required"))?;
             let workspace = workspace(params["workspace"].as_str())?;
             let root = file_at(policy, ".", workspace.as_deref())?;
-            let output = shell_with(command, &root, sandbox)
+            let elevate = params["elevate"].as_bool() == Some(true);
+
+            let output = shell_with(command, &root, sandbox, elevate)
                 .await
                 .map_err(|error| denied(format!("Shell failed: {error}")))?;
-            command_output(&output)
+
+            let mut value = command_output(&output);
+
+            if elevate && refused_password(&output) {
+                value["note"] = json!(sudo_note(command));
+            }
+
+            value
         }
 
         _ => return Ok(None),
@@ -444,7 +453,7 @@ fn response(id: u64, result: serde_json::Value) -> krabb_core::Result<Option<Res
 
 #[cfg(test)]
 async fn shell(command: &str, root: &Path) -> std::io::Result<std::process::Output> {
-    shell_with(command, root, None).await
+    shell_with(command, root, None, false).await
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -592,14 +601,21 @@ impl Sandbox {
     }
 }
 
+/// Runs COMMAND in the shell. Only the host sets ELEVATE, after an approval or an exact
+/// Always allow rule for an admin command within the role's admin level; such a command may
+/// gain privileges through sudo, and everything else stays unable to.
 async fn shell_with(
     command: &str,
     root: &Path,
     sandbox: Option<&Sandbox>,
+    elevate: bool,
 ) -> std::io::Result<std::process::Output> {
     if let Some(sandbox) = sandbox {
         return sandbox_shell(command, root, sandbox).await;
     }
+
+    #[cfg(not(target_os = "linux"))]
+    let _ = elevate;
 
     #[cfg(windows)]
     {
@@ -611,7 +627,11 @@ async fn shell_with(
         let mut process = Command::new("sh");
         process.args(["-c", command]);
         process.current_dir(root);
-        contained(process, None).await
+
+        match elevate {
+            true => elevated(process).await,
+            false => contained(process, None).await,
+        }
     }
 
     #[cfg(not(any(target_os = "linux", windows)))]
@@ -619,6 +639,32 @@ async fn shell_with(
         ErrorKind::Unsupported,
         "Shell containment requires KRABB_SANDBOX_RUNTIME and KRABB_SANDBOX_IMAGE on this platform.",
     ))
+}
+
+/// Runs an approved admin command without the no-new-privileges lock. Its own session has
+/// no terminal and stdin is empty, so sudo fails at once instead of waiting for a password,
+/// and the session's process group still lets a timeout stop the whole command.
+#[cfg(target_os = "linux")]
+async fn elevated(mut command: Command) -> std::io::Result<std::process::Output> {
+    command.env_remove("SUDO_ASKPASS");
+    krabb_process::isolate_session(command.as_std_mut());
+
+    capture(command, None, true).await
+}
+
+/// Whether sudo refused because it would have needed a password.
+fn refused_password(output: &std::process::Output) -> bool {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    !output.status.success()
+        && stderr.contains("sudo")
+        && (stderr.contains("password") || stderr.contains("terminal is required"))
+}
+
+fn sudo_note(command: &str) -> String {
+    format!(
+        "sudo has no rule that lets Krabb run this without a password, so it did not run. Tell          the owner to run it themselves: `{command}`. To let Krabb run such commands after          approval, the owner can add the rule with `krabb init access`."
+    )
 }
 
 #[cfg(any(windows, test))]
@@ -2433,7 +2479,7 @@ mod tests {
             image: "local/tool:latest".into(),
         };
 
-        assert!(shell_with("touch host-marker", &root, Some(&sandbox)).await.is_err());
+        assert!(shell_with("touch host-marker", &root, Some(&sandbox), false).await.is_err());
         assert!(!root.join("host-marker").exists());
 
         let _ = fs::remove_dir_all(root);
@@ -2461,7 +2507,7 @@ mod tests {
         let sandbox =
             Sandbox { runtime: runtime.display().to_string(), image: "local/tool:latest".into() };
 
-        let output = shell_with("printf sandboxed", &root, Some(&sandbox)).await.unwrap();
+        let output = shell_with("printf sandboxed", &root, Some(&sandbox), true).await.unwrap();
 
         assert_eq!(String::from_utf8_lossy(&output.stdout), "sandboxed");
         assert!(!root.join("host-marker").exists());

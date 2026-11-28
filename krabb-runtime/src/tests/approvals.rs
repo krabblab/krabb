@@ -883,3 +883,115 @@ async fn an_unanswered_approval_tells_the_model_nothing_ran() {
 
     assert_eq!(text, "The approval expired, so nothing ran. Ask again to retry.");
 }
+
+#[tokio::test]
+async fn only_an_approved_admin_command_may_elevate() {
+    let root = std::env::temp_dir().join(format!(
+        "krabb-elevate-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+
+    fs::create_dir_all(&root).unwrap();
+
+    let script = r#"
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request['method']
+    if method == 'hello':
+        result = {'protocol': {'major': 0, 'minor': 1}, 'id': 'tools',
+                  'version': '0.1.0', 'capabilities': ['tool']}
+    elif method == 'shell_run':
+        (root / 'dispatch.json').write_text(json.dumps(request['params']))
+        result = {'text': 'executed'}
+    elif method == 'shutdown':
+        result = {'ok': True}
+    else:
+        raise AssertionError(method)
+    print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}), flush=True)
+    if method == 'shutdown':
+        break
+"#;
+
+    let config: Config =
+        toml::from_str("preset = 'loose'\n[roles.owner]\nelevation = 'full'\n").unwrap();
+
+    let plugins = Plugins { config: Arc::new(config), ..Plugins::default() };
+
+    let process =
+        Process::start_with("python3", ["-u", "-c", script, root.to_str().unwrap()]).await.unwrap();
+
+    plugins.insert(Live::new(process)).await;
+
+    let sessions = Arc::new(Mutex::new(state::Store::default()));
+
+    sessions.lock().unwrap().ensure("session", "test").unwrap();
+    sessions.lock().unwrap().reserve("session", "test-turn".into()).unwrap();
+
+    let approvals = Arc::new(AsyncMutex::new(approval::Gate::new().unwrap()));
+
+    for (args, prompts, elevates) in [
+        (serde_json::json!({"command": "printf ok", "elevate": true}), false, false),
+        (serde_json::json!({"command": "sudo -n systemctl restart nginx"}), true, true),
+    ] {
+        let (notices, mut events) = tokio::sync::mpsc::channel(1);
+        let mut failed = None;
+
+        let operation = execute_tool(
+            &plugins,
+            1,
+            "shell_run",
+            args,
+            "fixture",
+            "test",
+            ApprovalMode::Prompt,
+            approvals.clone(),
+            "tui",
+            "7",
+            None,
+            "session",
+            &sessions,
+            Some(&root),
+            true,
+            false,
+            true,
+            notices,
+            tokio::time::Instant::now() + Duration::from_secs(5),
+            &mut failed,
+            None,
+            None,
+            0,
+        );
+
+        let review = async {
+            let Some(StreamNotice::Approval { approve, .. }) = events.recv().await else {
+                return false;
+            };
+
+            approvals.lock().await.resolve(&approve, "tui", "7", None, true);
+
+            true
+        };
+
+        let (result, prompted) =
+            tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(operation, review) })
+                .await
+                .unwrap();
+
+        assert_eq!(result.unwrap(), "executed");
+        assert_eq!(prompted, prompts);
+
+        let received: Value =
+            serde_json::from_str(&fs::read_to_string(root.join("dispatch.json")).unwrap()).unwrap();
+
+        assert_eq!(received.get("elevate").and_then(Value::as_bool), elevates.then_some(true));
+    }
+
+    for (_, plugin) in plugins.all().await {
+        plugin.stop().await.unwrap();
+    }
+
+    fs::remove_dir_all(root).unwrap();
+}

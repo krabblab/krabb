@@ -352,8 +352,21 @@ pub(crate) fn needs(command: &str) -> Option<Elevation> {
     }
 }
 
+/// The host-owned key that lets the tools plugin run a shell command that may gain admin
+/// rights. Only the host sets it, after the gate let an admin command through.
+pub(crate) const ELEVATE: &str = "elevate";
+
+/// Whether a tool call is a shell command that uses sudo or another elevating wrapper. Under a
+/// preset such a command always asks unless an exact Always allow rule covers it, and the gate
+/// refuses it above the role's admin level, so one that gets past the gate may elevate.
+pub(crate) fn elevated(name: &str, args: &serde_json::Value) -> bool {
+    let command = args["command"].as_str().unwrap_or_default();
+
+    name == "shell_run" && krabb_core::command::classify(command, dialect()).elevated
+}
+
 /// Whether the daemon runs with admin rights already.
-fn superuser() -> bool {
+pub(crate) fn superuser() -> bool {
     #[cfg(unix)]
     return rustix::process::geteuid().is_root();
 
@@ -405,6 +418,7 @@ pub(crate) fn legacy(config: &Config) -> bool {
 
 pub(crate) mod command;
 pub(crate) mod rules;
+pub(crate) mod sudo;
 
 #[cfg(test)]
 mod tests;

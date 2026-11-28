@@ -475,6 +475,20 @@ pub(crate) async fn answer_with_registry(
         permissions::Asking::Unavailable
     };
 
+    let admin = match access::legacy(&plugins.config) {
+        true => None,
+
+        false => {
+            let store = sessions.lock().map_err(|_| state::POISONED)?;
+            let source = registry.source.clone().unwrap_or_else(|| sharing::principal(channel));
+
+            Some(
+                access::turn(&plugins.config, source, channel, store.sessions.get(session))
+                    .elevation,
+            )
+        }
+    };
+
     let policy = permissions::Policy {
         approval: approval_mode,
         asking,
@@ -482,6 +496,7 @@ pub(crate) async fn answer_with_registry(
         place: permissions::Place::current(),
         fix,
         section,
+        admin,
     };
 
     let permissions = permissions::Permissions::offered(&specs, &registry.owners, policy);

@@ -80,3 +80,20 @@ fn a_set_role_is_saved_and_read_back() {
 
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn saving_an_admin_level_keeps_the_rest_of_the_role() {
+    let root = crate::tests::test_root("access-elevation");
+
+    crate::home::init_at(&root).unwrap();
+    crate::save_setting(&root, "roles.owner", "loose".into()).unwrap();
+
+    save_elevation(&root, Role::Owner, Elevation::Services).unwrap();
+
+    let config = crate::load_config_at(&root).unwrap();
+    let grant = layered(&config, Role::Owner, None);
+
+    assert_eq!((grant.preset, grant.elevation), (Preset::Loose, Elevation::Services));
+
+    let _ = std::fs::remove_dir_all(root);
+}

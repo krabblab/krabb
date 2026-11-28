@@ -641,6 +641,10 @@ pub(crate) async fn execute_tool_with_registry(
         return Err("The background task is already saved; do not repeat its work.".into());
     }
 
+    if let Some(values) = args.as_object_mut() {
+        values.remove(access::ELEVATE);
+    }
+
     if let Some(run) = &registry.run {
         sessions.lock().map_err(|_| state::POISONED)?.check_task_step(&run.id, run.generation)?;
     }
@@ -1373,6 +1377,14 @@ pub(crate) async fn execute_tool_with_registry(
 
     let scope = origin
         .map_or_else(|| origin::scope(&source, session, chat, thread), |origin| origin.scope());
+
+    if gate.is_some()
+        && access::elevated(name, &args)
+        && let Some(values) = args.as_object_mut()
+    {
+        info!(tool = name, role = %grant.role, "runs an approved admin command");
+        values.insert(access::ELEVATE.into(), serde_json::Value::Bool(true));
+    }
 
     tool_with_registry(
         plugins,

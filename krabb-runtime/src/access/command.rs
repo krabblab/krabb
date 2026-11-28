@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::{Elevation, Grant, Preset, Role, Scope, layered};
+use super::{Elevation, Grant, Preset, Role, RoleSetting, Scope, layered};
 use crate::{Config, PluginError};
 
 #[derive(Debug, clap::Subcommand)]
@@ -75,19 +75,9 @@ pub(crate) fn run(command: Command, root: &Path, json: bool) -> Result<(), Plugi
                 }
             }
 
-            let value: toml_edit::Value = match elevation {
-                None => preset.name().into(),
+            let setting = RoleSetting { preset: Some(preset), elevation, ..RoleSetting::default() };
 
-                Some(elevation) => {
-                    let mut table = toml_edit::InlineTable::new();
-
-                    table.insert("preset", preset.name().into());
-                    table.insert("elevation", elevation.name().into());
-                    table.into()
-                }
-            };
-
-            crate::save_setting(root, &key, value)?;
+            crate::save_setting(root, &key, value(setting))?;
 
             match json {
                 true => println!(
@@ -102,6 +92,58 @@ pub(crate) fn run(command: Command, root: &Path, json: bool) -> Result<(), Plugi
     }
 
     Ok(())
+}
+
+/// Sets ROLE's global admin level and keeps the rest of its setting.
+pub(crate) fn save_elevation(
+    root: &Path,
+    role: Role,
+    elevation: Elevation,
+) -> Result<(), PluginError> {
+    let config = crate::load_config_at(root)?;
+    let setting = config.roles.get(&role).copied().unwrap_or_default();
+    let setting = RoleSetting { elevation: Some(elevation), ..setting };
+
+    crate::save_setting(root, &format!("roles.{role}"), value(setting))?;
+
+    Ok(())
+}
+
+/// SETTING as config.toml writes it: a bare preset name, or an inline table.
+fn value(setting: RoleSetting) -> toml_edit::Value {
+    if let (Some(preset), None, None, None) =
+        (setting.preset, setting.visibility, setting.files, setting.elevation)
+    {
+        return preset.name().into();
+    }
+
+    let mut table = toml_edit::InlineTable::new();
+
+    if let Some(preset) = setting.preset {
+        table.insert("preset", preset.name().into());
+    }
+
+    if let Some(visibility) = setting.visibility {
+        table.insert("visibility", visibility.name().into());
+    }
+
+    if let Some(files) = setting.files {
+        table.insert("files", files.name().into());
+    }
+
+    if let Some(elevation) = setting.elevation {
+        table.insert("elevation", elevation.name().into());
+    }
+
+    table.into()
+}
+
+/// Whether any role in any place may run admin commands.
+pub(crate) fn elevates(config: &Config) -> bool {
+    !super::legacy(config)
+        && places(config)
+            .iter()
+            .any(|(_, grants)| grants.iter().any(|grant| grant.elevation != Elevation::None))
 }
 
 /// Every place with its own access settings, `global` first, each with the grant of every role.
