@@ -968,12 +968,18 @@ pub(crate) async fn execute_tool_with_registry(
         let (private, sender, roles, source) = {
             let store = sessions.lock().map_err(|_| state::POISONED)?;
             let current = store.sessions.get(session);
+            let creator = current.and_then(|session| session.origin.as_ref());
+
             (
                 current.map(|session| session.private),
-                current
-                    .and_then(|session| session.inflight.as_ref())
-                    .and_then(|message| message.sender.clone()),
-                current.map(|session| session.inflight_roles.clone()).unwrap_or_default(),
+                creator.and_then(|origin| origin.sender.clone()).or_else(|| {
+                    current
+                        .and_then(|session| session.inflight.as_ref())
+                        .and_then(|message| message.sender.clone())
+                }),
+                creator.map(|origin| origin.roles.clone()).unwrap_or_else(|| {
+                    current.map(|session| session.inflight_roles.clone()).unwrap_or_default()
+                }),
                 current
                     .and_then(|session| session.source.clone())
                     .unwrap_or_else(|| sharing::principal(channel)),

@@ -1108,7 +1108,8 @@ fn roles_here(host: &Host<'_>, caller: &Caller<'_>) -> String {
 }
 
 /// `/access` lists each role's access in this channel or client; with a role and a preset, the
-/// owner changes it there, for every chat of that channel. Access above a role's default states its risk and runs only once confirmed.
+/// owner changes it there, for every chat of that channel. Access above a role's default states
+/// its risk and changes only once confirmed.
 fn access(host: &Host<'_>, caller: &Caller<'_>, spec: &Spec, arguments: &str) -> String {
     use crate::access::command::{here, parse, risk, save, summary};
     use crate::access::{Elevation, Preset, Role};

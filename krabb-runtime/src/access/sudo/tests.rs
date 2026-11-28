@@ -15,7 +15,7 @@ fn packages_rule_names_only_the_installed_package_managers() {
         "{rule}"
     );
 
-    assert!(rule.contains("Krabb still asks before every admin command."));
+    assert!(rule.contains("Krabb asks before each admin command unless an Always allow rule"));
 }
 
 #[test]

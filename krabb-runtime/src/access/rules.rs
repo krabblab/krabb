@@ -79,7 +79,7 @@ impl Rule {
 
     /// Whether the rule allows TOOL with ARGS in SCOPE.
     pub(crate) fn allows(&self, scope: &str, tool: &str, args: &serde_json::Value) -> bool {
-        if self.scope != scope || self.tool != tool {
+        if !self.valid() || self.scope != scope || self.tool != tool {
             return false;
         }
 
@@ -88,6 +88,15 @@ impl Rule {
             (None, Some(path)) => args["path"].as_str().is_some_and(|value| covers(path, value)),
             _ => false,
         }
+    }
+
+    /// Whether the rule has a shape Krabb can match exactly; a rule for any other tool, such
+    /// as a patch whose real paths are inside its text, never counts.
+    pub(crate) fn valid(&self) -> bool {
+        matches!(
+            (self.tool.as_str(), &self.command, &self.path),
+            ("shell_run", Some(_), None) | ("file_write", None, Some(_))
+        )
     }
 }
 

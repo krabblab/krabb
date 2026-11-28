@@ -661,6 +661,8 @@ fn admin_commands_need_their_level_and_always_ask_within_it() {
         "sudo dnf --setopt=reposdir=/tmp/repos install tool",
         "sudo pacman -U https://example.invalid/tool.pkg.tar.zst",
         "sudo apt install $(cat packages.txt)",
+        "sudo apt-get install -y jq && ./setup.sh",
+        "./setup.sh; sudo systemctl restart nginx",
     ] {
         assert_eq!(needs(broader), Some(Elevation::Full), "{broader}");
     }
@@ -669,6 +671,8 @@ fn admin_commands_need_their_level_and_always_ask_within_it() {
         needs("sudo apt install htop && sudo systemctl restart nginx"),
         Some(Elevation::Services)
     );
+
+    assert_eq!(needs("sudo apt install htop && apt list --installed"), Some(Elevation::Packages));
 
     let expected = if superuser() { Some(Elevation::Packages) } else { None };
 

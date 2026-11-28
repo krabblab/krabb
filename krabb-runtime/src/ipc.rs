@@ -1663,7 +1663,8 @@ async fn approval_resolve(request: &IpcRequest, state: &State) -> IpcResponse {
     };
 
     let owner = crate::access::Role::Owner;
-    let saved = always && crate::save_lasting(&state.pending, owner, &state.home, id).await;
+    let lasting = always && resolved == Some(true);
+    let saved = lasting && crate::save_lasting(&state.pending, owner, &state.home, id).await;
     let source = answer_source(&request.params);
 
     if let Some(approved) = resolved {

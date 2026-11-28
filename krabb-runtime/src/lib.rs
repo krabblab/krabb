@@ -1226,6 +1226,13 @@ impl Config {
             return Err(format!("Keep at most {} rules.", access::rules::LIMIT));
         }
 
+        if let Some(rule) = self.rules.iter().find(|rule| !rule.valid()) {
+            return Err(format!(
+                "Rule {} must be shell_run with a command or file_write with a path.",
+                rule.id
+            ));
+        }
+
         context::validate(self)?;
         self.inference.validate()?;
         self.operations.validate()?;

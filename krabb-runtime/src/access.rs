@@ -359,13 +359,24 @@ pub(crate) fn needs(command: &str) -> Option<Elevation> {
         return Some(Elevation::Full);
     }
 
+    let single = |segment: &krabb_core::command::Segment| Parse {
+        segments: vec![segment.clone()],
+        hazards: Vec::new(),
+    };
+
+    // The whole command runs able to gain privileges, so any other part that changes things,
+    // such as a script, could use a broader sudo rule than the elevated part needs.
+    let carried = parsed
+        .segments
+        .iter()
+        .any(|segment| !segment.elevated && !single(segment).verdict().is_read_only());
+
+    if elevated && !root && carried {
+        return Some(Elevation::Full);
+    }
+
     let parts = parsed.segments.iter().filter(|segment| root || segment.elevated);
-
-    let levels = parts.map(|segment| {
-        let single = Parse { segments: vec![segment.clone()], hazards: Vec::new() };
-
-        level(&single, segment.elevated)
-    });
+    let levels = parts.map(|segment| level(&single(segment), segment.elevated));
 
     levels.max().flatten().or((!root).then_some(Elevation::Full))
 }

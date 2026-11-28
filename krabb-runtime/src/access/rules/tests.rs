@@ -159,3 +159,21 @@ fn offline_rules_need_an_exact_command_or_path() {
 
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn rules_for_other_tools_never_count_and_fail_validation() {
+    let patch = Rule {
+        id: "0123456789abcdef".into(),
+        scope: "tui".into(),
+        tool: "file_patch".into(),
+        command: None,
+        path: Some("src/**".into()),
+        saved_by: Role::Owner,
+    };
+
+    assert!(!patch.allows("tui", "file_patch", &json!({"path": "src/a.rs", "text": "x"})));
+
+    let config = Config { rules: vec![patch], ..Config::default() };
+
+    assert!(config.validate().unwrap_err().contains("must be shell_run"));
+}

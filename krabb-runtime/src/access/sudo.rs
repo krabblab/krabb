@@ -1,7 +1,7 @@
 //! The sudoers rule that lets approved admin commands run with `sudo` and no password.
 //!
-//! Krabb still asks before every admin command; the rule only removes the password prompt that
-//! a daemon has no terminal to show.
+//! Krabb asks before each admin command unless an exact Always allow rule covers it; the rule
+//! only removes the password prompt that a daemon has no terminal to show.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -74,8 +74,8 @@ pub(crate) fn rule(
     let target = if level == Elevation::Full { "ALL" } else { "root" };
 
     Ok(Some(format!(
-        "# Written by krabb init for the {level} admin level.\n# Krabb still asks before every \
-         admin command.\n{user} ALL=({target}) NOPASSWD: {}\n",
+        "# Written by krabb init for the {level} admin level.\n# Krabb asks before each admin \
+         command unless an Always allow rule covers it.\n{user} ALL=({target}) NOPASSWD: {}\n",
         commands.join(", ")
     )))
 }

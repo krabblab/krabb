@@ -422,7 +422,8 @@ pub(crate) async fn handle_callback(
         });
 
     let answered = token.split('.').next().unwrap_or_default();
-    let saved = save_lasting(approvals, approver, &home(), answered).await;
+    let lasting = decision == Some(true) && token.ends_with(".l");
+    let saved = lasting && save_lasting(approvals, approver, &home(), answered).await;
 
     let message = match decision {
         Some(true) if saved => "Approval accepted. Krabb will not ask for this again here.",

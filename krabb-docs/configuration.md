@@ -541,7 +541,10 @@ for the owner's level, shows it in full, and writes it to `/etc/sudoers.d/krabb`
 `services` adds `systemctl start`, `stop`, and `restart`, and `full` allows any command.
 Package scripts run as root, so `packages` is close to full admin rights; Krabb still
 treats package commands with configuration options, local package files, or a second
-admin command as `full`.
+admin command as `full`, as well as an admin command run together with any other part
+that changes things, such as a script. On Linux, plugins other than `tools` can never
+gain privileges, so helpers that need setuid, such as rootless Podman's `newuidmap`, do
+not work inside them.
 `krabb doctor` reports whether the rule is there. On macOS, Homebrew installs need no
 admin rights, and on Windows, winget installs follow the same approval rule.
 
