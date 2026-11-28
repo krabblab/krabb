@@ -677,7 +677,10 @@ pub(crate) async fn execute_tool_with_registry(
             return Ok(ToolResult::text("Updates are unavailable here; continue the work."));
         }
 
-        let milestone = progress::Milestone::parse(args)?;
+        let milestone = match progress::Milestone::parse(args) {
+            Ok(milestone) => milestone,
+            Err(error) => return Ok(ToolResult::text(format!("{error} Continue the work."))),
+        };
 
         if !progress::milestone(&registry.route, &milestone) {
             return Ok(ToolResult::text("The update was skipped to keep pace; continue the work."));

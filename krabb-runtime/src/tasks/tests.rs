@@ -588,6 +588,25 @@ fn step_updates_reuse_the_task_notice_path() {
     assert!(store.post_task_update("absent", "Still working.", false).is_err());
 }
 
+#[test]
+fn a_checkpoint_message_still_goes_out_right_after_a_step_update() {
+    let fixture = Fixture::new(Principal::Channel("telegram".into()));
+    let mut store = fixture.context.sessions.lock().unwrap();
+
+    store.claim_task(&fixture.id, unix_seconds()).unwrap();
+    store.post_task_update(&fixture.id, "Still working: 3 pages read.", false).unwrap();
+
+    let checkpoint = json!({"state":"continue", "summary":"Draft finished.",
+        "update":{"importance":"milestone", "text":"Draft finished, now verifying sources."}});
+
+    apply(&mut store, &fixture.id, checkpoint).unwrap();
+    store.publish_task_notice(&fixture.id).unwrap();
+
+    let last = store.outbox.last().map(|delivery| delivery.text.as_str());
+
+    assert_eq!(last, Some("Draft finished, now verifying sources."));
+}
+
 #[tokio::test]
 async fn client_delivery_is_typed_and_supports_clients_other_than_tui() {
     for client in [client::TUI, "desktop"] {

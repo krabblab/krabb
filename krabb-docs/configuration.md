@@ -484,7 +484,8 @@ effective permissions when created and use them for their later runs.
 
 `updates` sets how often long work reports progress: `quiet` (the default, at
 most 5 updates per turn or task step), `frequent` (half the quiet intervals,
-tasks still at most every 2 minutes), or `off`. Set it at top level, under a
+tasks still at most every 2 minutes), or `off`, which also skips the routing
+progress message at the start of a thoughtful turn. Set it at top level, under a
 channel, or under a client; a channel or client value overrides the top-level
 one. Scheduled runs send no updates.
 

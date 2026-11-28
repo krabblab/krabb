@@ -124,9 +124,10 @@ milestone with the `progress` tool, one line of at most 200 bytes that never
 needs approval; it is offered only on thoughtful turns and task steps. After a
 silence, the host sends a factual line from tool activity, such as "Still
 working: 4 pages read, 2 commands run", in the conversation's language when the
-model named it, otherwise in English. Thoughtful turns update first after about
-20 seconds, then about every 45 seconds; the routing progress message counts as
-the first update. Background task steps update after a few minutes, then about
+model named it, otherwise in English. The routing progress message counts as the
+first update; a thoughtful turn's next one follows after about 30 seconds of
+silence, then at most about every 60 to 90 seconds, or every 15 to 30 seconds
+with `frequent`. Host lines appear as System in the TUI. Background task steps update after a few minutes, then about
 a tenth of the expected duration, never more often than every 2 minutes, and
 the gap grows as work runs past its estimate. Task updates reuse the task's
 notice delivery. Updates pause while an approval waits and while the answer

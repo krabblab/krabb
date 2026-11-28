@@ -1570,9 +1570,12 @@ where
     let event = match notice {
         super::StreamNotice::Text(text) => json!({"event": "text", "text": text}),
         super::StreamNotice::Tool(name) => json!({"event": "tool", "name": name}),
-        super::StreamNotice::System(text) => json!({"event": "system", "text": text}),
 
-        super::StreamNotice::Progress(text) | super::StreamNotice::Status(text) => {
+        super::StreamNotice::System(text) | super::StreamNotice::Status(text) => {
+            json!({"event": "system", "text": text})
+        }
+
+        super::StreamNotice::Progress(text) => {
             json!({"event": "system", "text": text, "progress": true})
         }
 

@@ -853,7 +853,7 @@ pub(crate) async fn answer_with_registry(
         let mut notes = Vec::new();
         let mut delivered = String::new();
 
-        progress::Pace::stream(&registry.route.pace, &delivered);
+        progress::Pace::stream(&registry.route.pace, false);
 
         let (sender, mut receiver) = tokio::sync::mpsc::channel(32);
         let host_plugins = plugins.clone();
@@ -995,8 +995,8 @@ pub(crate) async fn answer_with_registry(
                 note = receiver.recv(), if !receiver_closed => {
                     match note {
                         Some(note) => {
+                            hold(&registry.route.pace, &note);
                             forward_stream(&note, &mut delivered, &notices).await?;
-                            progress::Pace::stream(&registry.route.pace, &delivered);
                             notes.push(note);
                         }
 
@@ -1037,11 +1037,10 @@ pub(crate) async fn answer_with_registry(
         };
 
         while let Some(note) = receiver.recv().await {
+            hold(&registry.route.pace, &note);
             forward_stream(&note, &mut delivered, &notices).await?;
             notes.push(note);
         }
-
-        progress::Pace::stream(&registry.route.pace, &delivered);
 
         *call += 1;
 
@@ -1139,7 +1138,9 @@ pub(crate) async fn answer_with_registry(
             parsed.text.push_str(notice);
         }
 
-        progress::Pace::stream(&registry.route.pace, &parsed.text);
+        let tooling = parsed.events.iter().any(|event| matches!(event, Event::Tool { .. }));
+
+        progress::Pace::stream(&registry.route.pace, !parsed.text.is_empty() && !tooling);
 
         streaming |= !delivered.is_empty();
 
@@ -1585,6 +1586,17 @@ pub(crate) fn stream_event(note: Request) -> Option<Event> {
         .cloned()
         .or(Some(params))
         .and_then(|value| serde_json::from_value(value).ok())
+}
+
+/// Holds host lines before NOTE's answer text goes out, so none lands inside the answer, and
+/// releases them once the model calls a tool after a preamble.
+fn hold(pace: &tokio::sync::watch::Sender<progress::Pace>, note: &Request) {
+    match stream_event(note.clone()) {
+        Some(Event::Text { .. } | Event::Done { .. }) => progress::Pace::stream(pace, true),
+        Some(Event::Tool { .. }) => progress::Pace::stream(pace, false),
+
+        Some(Event::Error { .. } | Event::Context { .. }) | None => {}
+    }
 }
 
 pub(crate) async fn forward_stream(

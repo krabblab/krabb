@@ -8,8 +8,11 @@ pub(crate) const LIMIT: usize = 200;
 /// Most updates in one turn or task step, the routing acknowledgement included.
 pub(crate) const CAP: u32 = 5;
 const LANGUAGE_LIMIT: usize = 35;
-const THOUGHTFUL_FIRST: Duration = Duration::from_secs(20);
-const THOUGHTFUL_NEXT: Duration = Duration::from_secs(45);
+/// The routing acknowledgement counts as the first update, but the first line about the work
+/// itself still comes after the shorter first silence.
+const ACKNOWLEDGED: u32 = 1;
+const THOUGHTFUL_FIRST: Duration = Duration::from_secs(30);
+const THOUGHTFUL_NEXT: Duration = Duration::from_secs(60);
 const TASK_FIRST: Duration = Duration::from_secs(3 * 60);
 const TASK_FLOOR: Duration = Duration::from_secs(2 * 60);
 /// The step length assumed for a task when no estimate is known.
@@ -57,7 +60,7 @@ pub(crate) fn gap(
 
     match kind {
         routing::Kind::Fast => None,
-        routing::Kind::Thoughtful if sent == 0 => Some(THOUGHTFUL_FIRST / scale),
+        routing::Kind::Thoughtful if sent <= ACKNOWLEDGED => Some(THOUGHTFUL_FIRST / scale),
         routing::Kind::Thoughtful => Some(THOUGHTFUL_NEXT.max(share(expected, elapsed)) / scale),
 
         routing::Kind::Background => {
@@ -290,10 +293,9 @@ impl Pace {
         });
     }
 
-    /// Holds host lines while the current generation streams text.
-    pub(crate) fn stream(pace: &watch::Sender<Self>, text: &str) {
+    /// Holds host lines while the current generation streams text, which may be the answer.
+    pub(crate) fn stream(pace: &watch::Sender<Self>, streaming: bool) {
         pace.send_if_modified(|pace| {
-            let streaming = !text.is_empty();
             let changed = pace.streaming != streaming;
 
             pace.streaming = streaming;
@@ -384,13 +386,27 @@ impl Milestone {
 
         if milestone.message.is_empty()
             || milestone.message.len() > LIMIT
-            || milestone.message.chars().any(char::is_control)
+            || milestone.message.chars().any(hidden)
         {
-            return Err("An update must be one short line of at most 200 bytes.".into());
+            return Err("An update must be one short line of at most 200 bytes, so it was not \
+                        sent."
+                .into());
         }
 
         Ok(milestone)
     }
+}
+
+/// Whether CHARACTER would change how a chat shows the line without being seen: controls, and
+/// format characters such as direction overrides and zero-width spaces.
+fn hidden(character: char) -> bool {
+    let format = matches!(
+        character,
+        '\u{00ad}' | '\u{061c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}'
+    );
+
+    character.is_control() || format
 }
 
 /// Paces a model milestone and reports whether it goes out now.

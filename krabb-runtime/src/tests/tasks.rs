@@ -196,10 +196,15 @@ async fn milestones_follow_the_routing_message_at_a_paced_interval() {
 
     assert_eq!(saved, 2);
 
-    let (result, _) =
-        fixture.call(progress::NAME, json!({"message":"Two\nlines"}), ApprovalMode::Off).await;
+    for message in ["Two\nlines", "Approval needed\u{202e}", ""] {
+        let (result, mut notices) =
+            fixture.call(progress::NAME, json!({"message": message}), ApprovalMode::Off).await;
 
-    assert!(result.is_err());
+        let text = tool_result_text(&result.unwrap());
+
+        assert!(text.ends_with("so it was not sent. Continue the work."), "{text}");
+        assert!(notices.try_recv().is_err(), "a refused update reaches nobody");
+    }
 }
 
 #[tokio::test]

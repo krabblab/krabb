@@ -33,22 +33,19 @@ async fn run(route: &routing::State, length: Duration) -> Vec<String> {
 }
 
 #[test]
-fn thoughtful_turns_update_after_twenty_seconds_then_every_forty_five() {
+fn quiet_turns_update_after_thirty_seconds_then_every_minute_and_frequent_ones_twice_as_often() {
     let thoughtful = routing::Kind::Thoughtful;
 
-    assert_eq!(gap(thoughtful, Updates::Quiet, 0, Duration::ZERO, None), Some(20 * SECOND));
-    assert_eq!(gap(thoughtful, Updates::Quiet, 1, 20 * SECOND, None), Some(45 * SECOND));
-    assert_eq!(gap(thoughtful, Updates::Frequent, 0, Duration::ZERO, None), Some(10 * SECOND));
-
-    assert_eq!(
-        gap(thoughtful, Updates::Frequent, 2, MINUTE, None),
-        Some(Duration::from_millis(22_500))
-    );
+    assert_eq!(gap(thoughtful, Updates::Quiet, 0, Duration::ZERO, None), Some(30 * SECOND));
+    assert_eq!(gap(thoughtful, Updates::Quiet, 1, Duration::ZERO, None), Some(30 * SECOND));
+    assert_eq!(gap(thoughtful, Updates::Quiet, 2, 30 * SECOND, None), Some(MINUTE));
+    assert_eq!(gap(thoughtful, Updates::Frequent, 1, Duration::ZERO, None), Some(15 * SECOND));
+    assert_eq!(gap(thoughtful, Updates::Frequent, 2, MINUTE, None), Some(30 * SECOND));
 
     assert_eq!(gap(thoughtful, Updates::Off, 0, Duration::ZERO, None), None);
     assert_eq!(gap(routing::Kind::Fast, Updates::Frequent, 0, Duration::ZERO, None), None);
     assert_eq!(gap(thoughtful, Updates::Quiet, CAP, Duration::ZERO, None), None);
-    assert_eq!(gap(thoughtful, Updates::Quiet, 1, 20 * MINUTE, None), Some(2 * MINUTE));
+    assert_eq!(gap(thoughtful, Updates::Quiet, 2, 20 * MINUTE, None), Some(2 * MINUTE));
 }
 
 #[test]
@@ -188,7 +185,7 @@ async fn the_host_speaks_after_silence_with_activity_counts() {
         Pace::record(&route.pace, name);
     }
 
-    assert!(run(&route, 19 * SECOND).await.is_empty());
+    assert!(run(&route, 29 * SECOND).await.is_empty());
 
     let route = self::route(routing::Kind::Thoughtful, Updates::Quiet);
 
@@ -196,7 +193,7 @@ async fn the_host_speaks_after_silence_with_activity_counts() {
         Pace::record(&route.pace, name);
     }
 
-    assert_eq!(run(&route, 21 * SECOND).await, ["Still working: 4 pages read, 2 commands run."]);
+    assert_eq!(run(&route, 31 * SECOND).await, ["Still working: 4 pages read, 2 commands run."]);
     assert_eq!(run(&route, 46 * SECOND).await.len(), 1);
 }
 
@@ -204,13 +201,13 @@ async fn the_host_speaks_after_silence_with_activity_counts() {
 async fn quiet_turns_stop_at_the_cap_and_frequent_turns_reach_it_sooner() {
     let quiet = route(routing::Kind::Thoughtful, Updates::Quiet);
 
-    assert_eq!(run(&quiet, 3 * MINUTE).await.len(), 4);
+    assert_eq!(run(&quiet, 3 * MINUTE + 5 * SECOND).await.len(), 4);
     assert_eq!(run(&quiet, 60 * MINUTE).await.len(), 1);
     assert!(run(&quiet, 60 * MINUTE).await.is_empty());
 
     let frequent = route(routing::Kind::Thoughtful, Updates::Frequent);
 
-    assert_eq!(run(&frequent, 2 * MINUTE).await.len(), CAP as usize);
+    assert_eq!(run(&frequent, 2 * MINUTE + 5 * SECOND).await.len(), CAP as usize);
 }
 
 #[tokio::test(start_paused = true)]
@@ -221,11 +218,11 @@ async fn updates_stay_silent_when_off_on_fast_turns_and_while_streaming() {
 
     let streaming = route(routing::Kind::Thoughtful, Updates::Quiet);
 
-    Pace::stream(&streaming.pace, "The answer is");
+    Pace::stream(&streaming.pace, true);
 
     assert!(run(&streaming, 10 * MINUTE).await.is_empty());
 
-    Pace::stream(&streaming.pace, "");
+    Pace::stream(&streaming.pace, false);
 
     assert_eq!(run(&streaming, 30 * SECOND).await.len(), 1);
 }
@@ -236,7 +233,7 @@ async fn the_routing_message_counts_as_the_first_update() {
 
     assert!(open(&route, Some("it")));
     assert!(!open(&route, None));
-    assert!(run(&route, 44 * SECOND).await.is_empty());
+    assert!(run(&route, 29 * SECOND).await.is_empty());
     assert_eq!(run(&route, 2 * SECOND).await, ["Sto ancora lavorando."]);
     assert_eq!(run(&route, 10 * MINUTE).await.len(), 3);
 
@@ -253,11 +250,11 @@ async fn milestones_are_paced_and_restart_the_silence() {
     assert!(!milestone(&route, &found));
     assert_eq!(route.pace.borrow().language, Some(Language::French));
 
-    tokio::time::advance(10 * SECOND).await;
+    tokio::time::advance(16 * SECOND).await;
 
     assert!(milestone(&route, &found));
     assert!(!milestone(&route, &found));
-    assert!(run(&route, 44 * SECOND).await.is_empty());
+    assert!(run(&route, 29 * SECOND).await.is_empty());
     assert_eq!(run(&route, 2 * SECOND).await, ["Toujours en cours."]);
 
     let off = self::route(routing::Kind::Thoughtful, Updates::Off);
@@ -277,7 +274,7 @@ async fn approvals_hold_updates_and_restart_the_silence() {
 
         tokio::time::sleep(5 * MINUTE).await;
         drop(waiting);
-        tokio::time::sleep(19 * SECOND).await;
+        tokio::time::sleep(29 * SECOND).await;
         collect(&mut receiver).len()
     };
 
