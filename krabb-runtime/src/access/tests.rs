@@ -537,9 +537,7 @@ fn today_decisions_for_each_role_and_chat_kind() {
 }
 
 #[test]
-fn presets_classify_tool_calls_and_shell_commands() {
-    let shell = |command: &str| action("shell_run", &json!({"command": command}));
-
+fn presets_classify_tool_calls() {
     assert_eq!(action("file_read", &json!({"path": "a"})), Action::Read);
     assert_eq!(action("web_fetch", &json!({"url": "https://example.com"})), Action::Fetch);
     assert_eq!(action("file_write", &json!({"path": "a", "content": "b"})), Action::Write);
@@ -547,6 +545,13 @@ fn presets_classify_tool_calls_and_shell_commands() {
     assert_eq!(action(settings::TOOL, &json!({})), Action::Settings);
     assert_eq!(action("schedule_propose", &json!({})), Action::Schedule);
     assert_eq!(action("mcp_unknown_tool", &json!({})), Action::Shell);
+}
+
+#[cfg(unix)]
+#[test]
+fn presets_classify_shell_commands() {
+    let shell = |command: &str| action("shell_run", &json!({"command": command}));
+
     assert_eq!(shell("ls -la"), Action::Inspect);
     assert_eq!(shell("rm -rf build"), Action::Delete);
     assert_eq!(shell("apt install htop"), Action::Install);
@@ -644,6 +649,7 @@ fn only_the_requesters_role_or_a_higher_one_approves() {
     assert!(approves(Role::Guest, None));
 }
 
+#[cfg(unix)]
 #[test]
 fn admin_commands_need_their_level_and_always_ask_within_it() {
     let shell = |command: &str| json!({"command": command});

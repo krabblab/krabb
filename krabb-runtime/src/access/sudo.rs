@@ -201,5 +201,5 @@ fn listed(listing: &str) -> bool {
     listing.contains("NOPASSWD")
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
