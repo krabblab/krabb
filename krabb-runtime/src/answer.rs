@@ -910,6 +910,10 @@ pub(crate) async fn answer_with_registry(
                 let scheduled_destination = host_scheduled_destination.clone();
                 let clock = host_clock.clone();
                 async move {
+                    // A provider that runs its own tool loop streams only text, so a tool
+                    // call is the sign that a preamble is over and host lines may speak.
+                    progress::Pace::stream(&registry.route.pace, false);
+
                     let _waiting = clock.as_ref().map(accounting::Clock::wait);
                     let response = host_tool_with_registry(
                         request,
@@ -1592,10 +1596,13 @@ pub(crate) fn stream_event(note: Request) -> Option<Event> {
 /// releases them once the model calls a tool after a preamble.
 fn hold(pace: &tokio::sync::watch::Sender<progress::Pace>, note: &Request) {
     match stream_event(note.clone()) {
-        Some(Event::Text { .. } | Event::Done { .. }) => progress::Pace::stream(pace, true),
+        Some(Event::Text { text } | Event::Done { text }) if !text.is_empty() => {
+            progress::Pace::stream(pace, true)
+        }
+
         Some(Event::Tool { .. }) => progress::Pace::stream(pace, false),
 
-        Some(Event::Error { .. } | Event::Context { .. }) | None => {}
+        _ => {}
     }
 }
 

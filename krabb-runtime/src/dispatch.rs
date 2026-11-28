@@ -679,7 +679,13 @@ pub(crate) async fn execute_tool_with_registry(
 
         let milestone = match progress::Milestone::parse(args) {
             Ok(milestone) => milestone,
-            Err(error) => return Ok(ToolResult::text(format!("{error} Continue the work."))),
+
+            Err(_) => {
+                return Ok(ToolResult::text(
+                    "An update must be one short line of at most 200 bytes, so it was not sent. \
+                     Continue the work.",
+                ));
+            }
         };
 
         if !progress::milestone(&registry.route, &milestone) {
