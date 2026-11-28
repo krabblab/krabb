@@ -1,5 +1,3 @@
-#![cfg(any(target_os = "linux", windows))]
-
 use std::time::Duration;
 
 use krabb_core::{plugin::Process, types::Request};
@@ -198,7 +196,7 @@ async fn output_limit_cleanup_preserves_protocol_framing() {
         process.call(Request::call(
             2,
             "shell_run",
-            json!({"approve": true, "command": "output.cmd"}),
+            json!({"approve": true, "command": r".\output.cmd"}),
         )),
     )
     .await

@@ -18,8 +18,10 @@ Use these workflows to set up, operate, and update a Krabb installation.
 
 Install the CLI and daemon with the command in the [README](../README.md#get-started).
 The installer verifies the release checksum and places `krabb` and `krabb-daemon` in
-`~/.local/bin`, or `%LOCALAPPDATA%\Krabb\bin` on Windows. Set `KRABB_VERSION` to pin a
-release, with or without the leading `v`, and `KRABB_PREFIX` to choose another location.
+`~/.local/bin`, or `%LOCALAPPDATA%\Krabb\bin` on Windows. The installer attached to a
+release installs that release, and the one on `main` installs the newest stable release.
+Set `KRABB_VERSION` to pin another release, with or without the leading `v`, and
+`KRABB_PREFIX` to choose another location.
 These variables must reach the installer: put them after the pipe, as in `curl … |
 KRABB_VERSION=0.1.0 sh`, or export them first. On Windows the installer adds its folder
 to your user `PATH`; elsewhere it prints the line to add when the folder is missing from
@@ -36,7 +38,8 @@ To do the same by hand, run `krabb plugin install <intelligence> <channel>`, `kr
 plugin setup <id>`, and `krabb-daemon`. `krabb plugin install` downloads the newest compatible version of each official
 plugin from the plugin index and verifies it. `krabb plugin setup` explains each field and checks values before
 saving them. Choose a hosted provider such as `openai`, `anthropic`, `gemini`, or
-`openrouter` for remote inference, or `ollama` for a local model; local inference
+`openrouter` for remote inference, or `ollama` or `local` (vLLM, llama.cpp, LM Studio, and
+other compatible servers) for a local model; local inference
 needs its own memory and CPU, described in [Resources](resources.md). See
 [Providers](providers.md) for credentials and default models.
 
@@ -51,8 +54,9 @@ location. If a reply does not arrive, start with
 ## Manual Download
 
 Each release on [GitHub Releases](https://github.com/krabblab/krabb/releases)
-publishes one archive per platform, named `krabb-core-v<version>-<target>`, and a
-`SHA256SUMS` file:
+publishes one archive per platform, named `krabb-core-v<version>-<target>`, its
+`install.sh`, `install.ps1`, `uninstall.sh`, and `uninstall.ps1`, and a `SHA256SUMS`
+file that covers them all:
 
 | Platform | Target | Archive |
 |---|---|---|
@@ -126,28 +130,6 @@ krabb plugin install telegram --link
 krabb doctor
 ```
 
-Before opening a pull request, check Rust formatting and repository block
-spacing with `make fmt`. Apply both formatters with:
-
-```sh
-cargo fmt --all
-make spacing
-make fmt
-```
-
-`make spacing` separates control flow, multiline statements, and setup/assertion phases
-in Rust and Python; it also checks JavaScript block spacing. It preserves embedded strings
-and fixtures and is idempotent. Keep the inserted blank lines when editing.
-
-Make targets, Git hooks, and engineering loops build with two parallel jobs to bound
-memory; raise it on larger machines with `make gate JOBS=4` or `CARGO_BUILD_JOBS`.
-Dev builds keep only line tables for debugging, which keeps backtrace file and line
-numbers while cutting link memory and test binary size.
-
-`make coverage` tests the runner, then measures each package with fresh workspace
-coverage data. Dependency builds remain cached; cleanup, test, and threshold failures
-fail the gate.
-
 Build only the plugins you plan to use. After changing a linked plugin, rebuild
 its package and run `krabb plugin install <id> --link`; the host health-checks the
 staged executable and loads it into a running daemon without a restart.
@@ -156,34 +138,7 @@ in a terminal. Use `--yes` to skip that prompt. It switches active plugins over
 between their requests without restarting the daemon or pausing other
 conversations, and plugins that were inactive remain inactive.
 
-Continuous integration also checks the `x86_64-pc-windows-gnu` target from
-Linux. The job installs MinGW for native dependencies before running the
-locked workspace check; release archives continue to use the supported MSVC
-targets.
-
-Pull requests test only what they can affect. `krabb-scripts/changes.py` maps the
-changed files to their workspace packages and every package that depends on them, and
-the crate tests, coverage, and plugin integrations run for those alone. Changes to only
-documentation or assets skip the Rust jobs. Shared files such as `Cargo.lock`,
-workflows, and scripts select every package, and pushes to `main` and manual runs
-always test everything before a release.
-
-Repository scripts keep their responsibilities separate and expose `--help`.
-Use `krabb-scripts/metrics.sh` for Rust, script, and test counts; use
-`krabb-scripts/check.sh ARCHIVE` to validate a release archive without
-extracting it.
-
-On a Linux host with Docker or Podman available, run
-`krabb-scripts/sandbox.sh target/debug/krabb-plugin-tools` to verify the
-networkless, read-only-root tools sandbox against a local image. The script
-uses only an image already present on the host and does not pull one.
-
-Use `make ci` for new or changed GitHub Actions workflows and for debugging
-workflow behavior that depends on action ordering, inputs, runners, or
-artifacts. It runs `krabb-ci/ci.sh`, which performs the local preflight and
-then exercises the important Actions flow through `act`. For ordinary source
-changes, use `make precommit`, `make test`, and `make build` without the container
-workflow.
+See [Development](../krabb-handbook/development.md) for formatting, coverage, and CI.
 
 ## Background Service
 
@@ -278,6 +233,11 @@ curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.sh | 
 ```powershell
 irm https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.ps1 | iex
 ```
+
+Each release with attached installers also attaches its uninstallers, so you can run the
+one from your release instead, such as
+`https://github.com/krabblab/krabb/releases/download/v<version>/uninstall.sh` or
+`uninstall.ps1`. The commands above use the scripts on `main` until 0.1.0.
 
 To leave nothing of Krabb on the machine, purge it. Purging also deletes `KRABB_HOME`,
 the key Krabb saved in the OS keyring for its credentials, and the files Krabb created

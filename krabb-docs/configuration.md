@@ -167,8 +167,7 @@ The default update mode is `prompt`, approval is `prompt`, shell execution is
 disabled, and visibility exports nothing by default. Conversations use the plain
 workspace with ownership filtering; Git worktrees are an explicit opt-in.
 
-On Linux and Windows, approved shell commands run directly on the host unless a container
-sandbox is configured. macOS and other Unix hosts require the sandbox for shell containment.
+Approved shell commands run directly on the host unless a container sandbox is configured.
 Set `KRABB_SANDBOX_RUNTIME` to `docker` or `podman`
 and `KRABB_SANDBOX_IMAGE` to an image already present in the local runtime.
 Krabb does not pull images. The sandbox disables networking, makes its root
@@ -376,6 +375,9 @@ All Krabb configuration variables use the `KRABB_` prefix:
 | `KRABB_OLLAMA_THINK` | Ollama thinking mode: `false` (default), `true`, `auto`, `low`, `medium`, or `high`; model support varies |
 | `KRABB_OLLAMA_CONTEXT_LENGTH` | Ollama context override in tokens; default `auto` leaves allocation to the server/model |
 | `KRABB_OLLAMA_API_KEY` | Ollama cloud API key |
+| `KRABB_LOCAL_URL` | Local server base URL, such as `http://127.0.0.1:8000/v1`; default `auto` finds a running server |
+| `KRABB_LOCAL_KEY` | API key for a local server started with one |
+| `KRABB_LOCAL_CONTEXT_LENGTH` | Local server context in tokens; default `auto` uses the length the server reports |
 | `KRABB_TELEGRAM_TOKEN` | Telegram bot token |
 | `KRABB_DISCORD_TOKEN` | Discord bot token |
 | `KRABB_DISCORD_GATEWAY_URL` | Optional Discord Gateway URL |
@@ -404,7 +406,7 @@ All Krabb configuration variables use the `KRABB_` prefix:
 | `KRABB_A2A_RPC_ORIGIN` | Explicit trusted RPC origin when different from the configured agent card origin |
 | `KRABB_A2A_TOKEN` | Optional bearer token bound to the configured A2A origin or explicit RPC mapping |
 | `KRABB_AG_UI_LISTEN` | Loopback AG-UI address; defaults to `127.0.0.1:8787` |
-| `KRABB_SANDBOX_RUNTIME` | `docker`, `podman`, or `off`; shell sandbox required on macOS and other non-Linux Unix hosts |
+| `KRABB_SANDBOX_RUNTIME` | `docker`, `podman`, or `off`; optional shell sandbox that takes precedence over the host shell |
 | `KRABB_SANDBOX_IMAGE` | Locally available image used by the shell sandbox |
 
 Without `KRABB_MODEL`, new host and TUI sessions select `default`. Each intelligence
@@ -479,6 +481,23 @@ the daemon's machine; it defaults to `false` and has no effect unless tools are
 enabled and the sender is authorized. Use `approval = "prompt"` or
 `approval = "auto"` to enable channel tools. Scheduled tasks capture these
 effective permissions when created and use them for their later runs.
+
+`updates` sets how often long work reports progress: `quiet` (the default, at
+most 5 updates per turn or task step), `frequent` (half the quiet intervals,
+tasks still at most every 2 minutes), or `off`, which also skips the routing
+progress message at the start of a thoughtful turn. Set it at top level, under a
+channel, or under a client; a channel or client value overrides the top-level
+one. Scheduled runs send no updates.
+
+```toml
+updates = "quiet"
+
+[channels.telegram]
+updates = "frequent"
+
+[clients.tui]
+updates = "off"
+```
 
 ## Visibility
 
