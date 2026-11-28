@@ -128,7 +128,7 @@ pub const SPECS: &[Spec] = &[
     },
     Spec {
         name: "access",
-        summary: "Show or change what each role may do here",
+        summary: "Show or change what each role may do in this channel",
         usage: "/access [<role> <preset> [<admin level>] [confirm]]",
         need: Need::Nothing,
         access: Access::Owner,

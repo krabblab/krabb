@@ -100,12 +100,31 @@ pub(crate) fn save(
     preset: Preset,
     elevation: Option<Elevation>,
 ) -> Result<String, PluginError> {
-    let key = key(&crate::load_config_at(root)?, place, role)?;
-    let setting = RoleSetting { preset: Some(preset), elevation, ..RoleSetting::default() };
+    let config = crate::load_config_at(root)?;
+    let key = key(&config, place, role)?;
+    let current = current(&config, place, role);
+
+    let setting =
+        RoleSetting { preset: Some(preset), elevation: elevation.or(current.elevation), ..current };
 
     crate::save_setting(root, &key, value(setting))?;
 
     Ok(key)
+}
+
+/// ROLE's own setting in PLACE as config.toml has it, before any layering.
+fn current(config: &Config, place: &str, role: Role) -> RoleSetting {
+    let roles = match place {
+        "global" => Some(&config.roles),
+
+        place => config
+            .channels
+            .get(place)
+            .map(|channel| &channel.roles)
+            .or_else(|| config.clients.get(place).map(|client| &client.roles)),
+    };
+
+    roles.and_then(|roles| roles.get(&role)).copied().unwrap_or_default()
 }
 
 /// The grant of every role in the channel or client ID, highest role first.

@@ -100,3 +100,24 @@ fn saving_an_admin_level_keeps_the_rest_of_the_role() {
 
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn setting_a_preset_keeps_the_roles_other_settings() {
+    let root = crate::tests::test_root("access-merge");
+
+    crate::home::init_at(&root).unwrap();
+
+    let table = "{ preset = 'hardened', elevation = 'packages', files = 'folder' }";
+
+    crate::save_setting(&root, "roles.admin", table.parse().unwrap()).unwrap();
+    save(&root, "global", Role::Admin, Preset::Standard, None).unwrap();
+
+    let config = crate::load_config_at(&root).unwrap();
+    let setting = config.roles[&Role::Admin];
+
+    assert_eq!(setting.preset, Some(Preset::Standard));
+    assert_eq!(setting.elevation, Some(Elevation::Packages));
+    assert_eq!(setting.files, Some(super::super::Files::Folder));
+
+    let _ = std::fs::remove_dir_all(root);
+}

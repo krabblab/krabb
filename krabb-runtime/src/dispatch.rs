@@ -659,7 +659,14 @@ pub(crate) async fn execute_tool_with_registry(
     let source = registry.source.clone().unwrap_or_else(|| sharing::principal(channel));
     let scope = access::rules::scope(&source, chat);
     let saved = approvals.lock().await.rules.clone();
+    let replayed = approved_in_task(registry, sessions, name, &args)?;
+    let lasting = access::rules::Rule::new(&scope, name, &args, access::Role::Owner).is_some();
+
     let gate = access::gate(&plugins.config, &saved, &grant, &scope, name, &args, approval_mode)
+        .map(|verdict| match verdict {
+            access::Verdict::Ask if replayed => access::Verdict::Run,
+            verdict => verdict,
+        })
         .map(|verdict| (verdict, grant.preset, grant.role));
 
     let asks = match gate {
@@ -1002,9 +1009,11 @@ pub(crate) async fn execute_tool_with_registry(
         }
     }
 
-    let changes = match gate {
+    let changes = mutating(name, &args);
+
+    let asks = match gate {
         Some((verdict, ..)) => verdict == access::Verdict::Ask,
-        None => mutating(name, &args),
+        None => changes,
     };
 
     let approval_mode = match (gate, approval_mode) {
@@ -1013,8 +1022,8 @@ pub(crate) async fn execute_tool_with_registry(
         (None, mode) => mode,
     };
 
-    let approve = match (changes, approval_mode) {
-        (false, _) => false,
+    let approve = match (asks, approval_mode) {
+        (false, _) => changes && gate.is_some(),
 
         (true, ApprovalMode::Off) => {
             return Err(refusal(
@@ -1089,9 +1098,11 @@ pub(crate) async fn execute_tool_with_registry(
             let cached = if workspace.is_some_and(worktree::isolated) || name == settings::TOOL {
                 None
             } else {
+                // A decision made for a lower role's request never answers a higher role's.
                 approvals.lock().await.decision(&target, &approval_workspace, |previous| {
                     let source = previous.source.clone();
-                    permission_scope.contains(&source)
+                    previous.requester >= target.requester
+                        && permission_scope.contains(&source)
                         && sharing::configured(&plugins.config, &source)
                         && !sharing::isolated(&plugins.config, &source)
                 })
@@ -1134,7 +1145,7 @@ pub(crate) async fn execute_tool_with_registry(
                         text,
                         approve: challenge.approve.clone(),
                         deny: challenge.deny,
-                        always: gate.map(|_| challenge.always),
+                        always: (gate.is_some() && lasting).then_some(challenge.always),
                         deadline,
                     })
                     .await
@@ -1408,6 +1419,28 @@ pub(crate) struct ScheduledMessage {
     pub(crate) private: bool,
     pub(crate) thread: Option<String>,
     pub(crate) text: String,
+}
+
+/// Whether a background task is replaying exactly the call its person approved, which then
+/// needs no second approval; the gate still refuses it when the role no longer allows it.
+fn approved_in_task(
+    registry: &ToolRegistry,
+    sessions: &Arc<Mutex<state::Store>>,
+    name: &str,
+    args: &serde_json::Value,
+) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+    let Some(run) = &registry.run else {
+        return Ok(false);
+    };
+
+    let approval = sessions.lock().map_err(|_| state::POISONED)?.decided_approval(run);
+
+    Ok(approval.is_some_and(|approval| {
+        approval.started
+            && approval.decision == Some(true)
+            && approval.tool == name
+            && approval.args == *args
+    }))
 }
 
 /// Replaces the host-owned `approve` and `workspace` keys, whatever the model supplied.

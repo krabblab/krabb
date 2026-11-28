@@ -944,7 +944,10 @@ async fn only_the_owner_changes_access_from_the_chat_and_confirms_any_risk() {
     let admin = Caller { tools: true, ..caller(session, Origin::Text) };
 
     assert!(send(&fixture, &admin, "/access admin loose confirm").await.contains("not available"));
-    assert!(send(&fixture, &owner, "/access").await.starts_with("Access here: owner standard, "));
+
+    assert!(
+        send(&fixture, &owner, "/access").await.starts_with("Access in telegram: owner standard, ")
+    );
 
     let risky = send(&fixture, &owner, "/access admin loose").await;
 

@@ -360,7 +360,7 @@ WhatsApp have no menu; typed commands work the same way.
 | `/task ...` | List or control background tasks. |
 | `/workspace` | Show whether this conversation has its own workspace. |
 | `/approvals` | List actions waiting for approval here, and each role's preset. |
-| `/access [<role> <preset> [<admin level>]]` | Show or change what each role may do here. |
+| `/access [<role> <preset> [<admin level>]]` | Show or change what each role may do in this channel. |
 | `/memory <query>` | Search memories available here. |
 | `/data [<database>]` | List saved databases, or one database's tables. |
 | `/plugin` | List the active plugins. |

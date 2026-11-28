@@ -1663,7 +1663,7 @@ async fn approval_resolve(request: &IpcRequest, state: &State) -> IpcResponse {
     };
 
     let owner = crate::access::Role::Owner;
-    let saved = always && crate::save_lasting(&state.pending, owner, &state.home).await;
+    let saved = always && crate::save_lasting(&state.pending, owner, &state.home, id).await;
     let source = answer_source(&request.params);
 
     if let Some(approved) = resolved {
@@ -1716,12 +1716,12 @@ async fn approval_allow(request: &IpcRequest, state: &State) -> IpcResponse {
     let args = &params["args"];
 
     let Some(rule) = rules::Rule::new(scope, tool, args, Role::Owner)
-        .filter(|_| rules::may_save(&config, Role::Owner, tool, args))
+        .filter(|_| rules::may_save(&config, scope, Role::Owner, tool, args))
     else {
         return IpcResponse::fail(
             request.id,
             -32602,
-            "A rule needs shell_run with a command, or file_write or file_patch with a path.",
+            "A rule needs shell_run with a command, or file_write with a path.",
         );
     };
 
@@ -6691,7 +6691,8 @@ for line in sys.stdin:
                 &config.rules,
                 "telegram:7",
                 "shell_run",
-                &shell
+                &shell,
+                crate::access::Role::Owner,
             ),
             "an admin rule counts only while its saver's admin level covers the command"
         );

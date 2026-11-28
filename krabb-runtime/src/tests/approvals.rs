@@ -987,6 +987,7 @@ for line in sys.stdin:
             serde_json::from_str(&fs::read_to_string(root.join("dispatch.json")).unwrap()).unwrap();
 
         assert_eq!(received.get("elevate").and_then(Value::as_bool), elevates.then_some(true));
+        assert_eq!(received["approve"], true, "a call the preset runs unasked is approved");
     }
 
     for (_, plugin) in plugins.all().await {

@@ -93,13 +93,22 @@ pub(crate) fn doctor_at(
     let mut config_valid = None;
     let mut preset = None;
     let mut sudo = None;
+    let mut unranked = Vec::new();
 
     if config_present {
         let config: Config = load_config_at(root)?;
 
         config.validate().map_err(|error| format!("Config is invalid: {error}"))?;
         config_valid = Some(true);
-        preset = Some(config.preset.map(|preset| preset.to_string()));
+        preset = Some(match (config.preset, crate::access::legacy(&config)) {
+            (Some(preset), _) => Some(preset.to_string()),
+            (None, false) => Some("set per role, channel, or client".to_owned()),
+            (None, true) => None,
+        });
+
+        if !crate::access::legacy(&config) {
+            unranked = unranked_channels(&config);
+        }
 
         if cfg!(target_os = "linux") && crate::access::command::elevates(&config) {
             sudo = Some(crate::access::sudo::status());
@@ -210,6 +219,7 @@ pub(crate) fn doctor_at(
             klaw: klaw_instructions_present,
             preset,
             sudo,
+            unranked,
             missing,
         };
 
@@ -232,12 +242,26 @@ struct Checks {
     preset: Option<Option<String>>,
     /// Whether sudo runs approved admin commands, checked only when a role has an admin level.
     sudo: Option<crate::access::sudo::Status>,
+    /// Channels that name no owner, admin, or member, where every sender is a guest.
+    unranked: Vec<String>,
     /// The install help of a program each plugin needs that is not on this shell's PATH.
     missing: BTreeMap<String, String>,
 }
 
 /// The check as the plugin tree layout, ending with the one command to run next.
 use crate::access::sudo::Status;
+
+/// Channels under a preset whose policy names nobody, so every sender gets the guest role.
+fn unranked_channels(config: &Config) -> Vec<String> {
+    config
+        .channels
+        .iter()
+        .filter(|(_, channel)| {
+            channel.owner.is_none() && channel.admin.is_empty() && channel.member.is_empty()
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
+}
 
 fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) -> String {
     let present = |found: bool| if found { "present" } else { "missing" };
@@ -291,10 +315,23 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
         None => {}
     }
 
+    if !checks.unranked.is_empty() {
+        parts.push(format!(
+            "Channel roles: none set for {}, so everyone there only chats",
+            checks.unranked.join(", ")
+        ));
+    }
+
+    let owner = checks.unranked.first().map(|id| {
+        format!("Name yourself the owner with `krabb config set channels.{id}.owner <your ID>`.")
+    });
+
     let next = match checks.missing.values().next() {
         _ if !healthy => "Restore the missing local state with `krabb doctor --fix`.",
         Some(help) => help.as_str(),
         None if checks.preset == Some(None) => "Choose a security preset with `krabb init preset`.",
+
+        None if owner.is_some() => owner.as_deref().unwrap_or_default(),
 
         None if checks.sudo == Some(Status::Missing) => {
             "Add the sudo rule with `krabb init preset`."
@@ -320,6 +357,7 @@ mod tests {
             klaw: true,
             preset: Some(Some("standard".into())),
             sudo: None,
+            unranked: Vec::new(),
             missing: BTreeMap::new(),
         };
 
@@ -360,6 +398,15 @@ mod tests {
 
         assert!(text.contains("└─ Security preset: none, so tools follow the older settings\n"));
         assert!(text.ends_with("\n\nChoose a security preset with `krabb init preset`."), "{text}");
+
+        let open = Checks { unranked: vec!["telegram".into()], ..all.clone() };
+        let text = doctor_text(Path::new("/home/owner/.krabb"), &open, 2, true);
+
+        assert!(
+            text.contains("Channel roles: none set for telegram, so everyone there only chats")
+        );
+
+        assert!(text.ends_with("`krabb config set channels.telegram.owner <your ID>`."), "{text}");
 
         let ruleless = Checks { sudo: Some(Status::Missing), ..all };
         let text = doctor_text(Path::new("/home/owner/.krabb"), &ruleless, 2, true);

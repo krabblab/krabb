@@ -500,7 +500,9 @@ member = "standard"
 admin = { preset = "loose", visibility = "integration" }
 ```
 
-Unknown roles, values, and keys fail validation before the daemon starts.
+Unknown roles, values, and keys fail validation before the daemon starts. `visibility`
+and `files` are saved and listed but not applied yet: today every role's file tools and
+shell reach the workspace, and each conversation sees only its own data.
 
 Without any `preset` or `roles` key, Krabb keeps its behavior from before presets: the
 channel policy, `tools`, `shell`, and `approval` decide what runs. Once one is set, the

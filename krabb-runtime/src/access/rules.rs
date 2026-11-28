@@ -1,4 +1,4 @@
-//! Lasting "Always allow" rules: a tool and an exact command or path, in one conversation.
+//! Lasting "Always allow" rules: a tool and an exact command or path, in one chat or client.
 
 use std::path::Path;
 
@@ -12,9 +12,9 @@ pub(crate) const LIMIT: usize = 256;
 
 const TEXT_LIMIT: usize = 4096;
 
-/// One saved rule. `scope` is the conversation it was given in, such as `telegram:42` or
-/// `tui`; `command` matches a shell command exactly, and `path` matches a file tool's path
-/// exactly or, ending in `/**`, everything below a folder.
+/// One saved rule. `scope` is the chat or client it was given in, such as `telegram:42` or
+/// `tui`, every thread of that chat included; `command` matches a shell command exactly, and
+/// `path` matches a written file's path exactly or, ending in `/**`, everything below a folder.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Rule {
@@ -39,7 +39,7 @@ impl Rule {
     ) -> Option<Self> {
         let (command, path) = match tool {
             "shell_run" => (Some(args["command"].as_str()?.to_owned()), None),
-            "file_write" | "file_patch" => (None, Some(args["path"].as_str()?.to_owned())),
+            "file_write" => (None, Some(args["path"].as_str()?.to_owned())),
             _ => return None,
         };
 
@@ -74,7 +74,7 @@ impl Rule {
             self.path.as_deref().unwrap_or_default()
         );
 
-        crate::digest::sha256(text)[..8].to_owned()
+        crate::digest::sha256(text)[..16].to_owned()
     }
 
     /// Whether the rule allows TOOL with ARGS in SCOPE.
@@ -112,36 +112,51 @@ pub(crate) fn scope(source: &crate::sharing::Principal, chat: &str) -> String {
     }
 }
 
-/// Whether a saved rule lets TOOL with ARGS run unasked in SCOPE. A rule for an admin command
-/// counts only while the role that saved it still has the level the command needs.
+/// Whether a saved rule lets TOOL with ARGS run unasked in SCOPE for a turn from REQUESTER.
+/// A rule counts only for turns of the role that saved it or a lower one, as an approval
+/// would, and a rule for an admin command only while that role keeps the level it needs here.
 pub(crate) fn allowed(
     config: &Config,
     saved: &[Rule],
     scope: &str,
     tool: &str,
     args: &serde_json::Value,
+    requester: Role,
 ) -> bool {
     saved.iter().any(|rule| {
         rule.allows(scope, tool, args)
+            && super::approves(rule.saved_by, Some(requester))
             && super::needs(args["command"].as_str().unwrap_or_default())
-                .is_none_or(|level| level <= elevation(config, rule.saved_by))
+                .is_none_or(|level| level <= elevation(config, scope, rule.saved_by))
     })
 }
 
-/// Whether ROLE may save a rule for TOOL with ARGS: anyone who may approve it, except that a
-/// rule for an admin command needs the owner, or a role whose own level covers the command.
-pub(crate) fn may_save(config: &Config, role: Role, tool: &str, args: &serde_json::Value) -> bool {
+/// Whether ROLE may save a rule for TOOL with ARGS in SCOPE: anyone who may approve it, except
+/// that a rule for an admin command needs the owner, or a role whose level there covers it.
+pub(crate) fn may_save(
+    config: &Config,
+    scope: &str,
+    role: Role,
+    tool: &str,
+    args: &serde_json::Value,
+) -> bool {
     let level = super::needs(if tool == "shell_run" {
         args["command"].as_str().unwrap_or_default()
     } else {
         ""
     });
 
-    level.is_none_or(|level| role == Role::Owner || level <= elevation(config, role))
+    level.is_none_or(|level| role == Role::Owner || level <= elevation(config, scope, role))
 }
 
-fn elevation(config: &Config, role: Role) -> Elevation {
-    super::layered(config, role, None).elevation
+/// ROLE's admin level in the channel or client a rule's SCOPE names, such as `telegram:42`.
+fn elevation(config: &Config, scope: &str, role: Role) -> Elevation {
+    let place = scope.split_once(':').map_or(scope, |(place, _)| place);
+
+    super::command::here(config, place)
+        .into_iter()
+        .find(|grant| grant.role == role)
+        .map_or(Elevation::None, |grant| grant.elevation)
 }
 
 /// Appends RULE to `config.toml` in ROOT, keeping one copy of an identical rule.
@@ -232,7 +247,7 @@ pub(crate) enum Command {
     Allow {
         #[arg(help = "The conversation, such as tui or telegram:42.")]
         place: String,
-        #[arg(help = "shell_run, file_write, or file_patch.")]
+        #[arg(help = "shell_run or file_write.")]
         tool: String,
         #[arg(long, conflicts_with = "path", required_unless_present = "path")]
         command: Option<String>,
@@ -366,6 +381,8 @@ async fn answer(
 ) -> Result<(), PluginError> {
     let approved = params["approved"] == true;
 
+    let always = params["always"] == true;
+
     let value = daemon(root, "approval.resolve", params).await?.ok_or(STOPPED)?;
 
     if json {
@@ -373,10 +390,15 @@ async fn answer(
         return Ok(());
     }
 
-    let text = match (approved, value["saved"] == true) {
-        (false, _) => format!("Denied {id}. Nothing ran."),
-        (true, true) => format!("Approved {id} and saved a rule, so Krabb stops asking for it."),
-        (true, false) => format!("Approved {id}."),
+    let text = match (approved, always, value["saved"] == true) {
+        (false, ..) => format!("Denied {id}. Nothing ran."),
+        (true, _, true) => format!("Approved {id}. Krabb will not ask for this again here."),
+
+        (true, true, false) => {
+            format!("Approved {id} once; this action cannot become a lasting rule.")
+        }
+
+        (true, false, false) => format!("Approved {id}."),
     };
 
     println!("{text}");
@@ -394,8 +416,8 @@ fn allow_offline(
     let config = crate::load_config_at(root)?;
 
     let rule = Rule::new(place, tool, args, Role::Owner)
-        .filter(|_| may_save(&config, Role::Owner, tool, args))
-        .ok_or("A rule needs shell_run with a command, or file_write or file_patch with a path.")?;
+        .filter(|_| may_save(&config, place, Role::Owner, tool, args))
+        .ok_or("A rule needs shell_run with a command, or file_write with a path.")?;
 
     save(root, &rule)?;
 

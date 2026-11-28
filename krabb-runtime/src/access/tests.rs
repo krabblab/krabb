@@ -716,3 +716,23 @@ fn admin_commands_need_their_level_and_always_ask_within_it() {
 
     assert!(refusal(&owner, "file_read", &json!({})).starts_with("The standard preset"));
 }
+
+#[test]
+fn a_task_runs_with_the_role_of_the_person_who_started_it() {
+    let config = config("preset = 'standard'\n[channels.telegram]\nowner = 'ada'\n");
+    let source = || Principal::Channel("telegram".into());
+    let mut store = state::Store::default();
+
+    store.ensure("telegram-7", "model").unwrap();
+
+    let unknown = turn(&config, source(), "telegram", store.sessions.get("telegram-7"));
+
+    assert_eq!(unknown.role, Role::Guest);
+
+    store.sessions.get_mut("telegram-7").unwrap().origin =
+        Some(origin("telegram", Some("ada"), &[]));
+
+    let task = turn(&config, source(), "telegram", store.sessions.get("telegram-7"));
+
+    assert_eq!((task.role, task.preset), (Role::Owner, Preset::Standard));
+}

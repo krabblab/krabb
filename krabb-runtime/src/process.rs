@@ -448,10 +448,31 @@ impl Process {
         K: AsRef<OsStr>,
         V: AsRef<OsStr>,
     {
-        let mut env = env
+        let args = args.into_iter().map(|arg| arg.as_ref().to_os_string()).collect();
+
+        let env = env
             .into_iter()
             .map(|(key, value)| (key.as_ref().to_os_string(), value.as_ref().to_os_string()))
-            .collect::<Vec<_>>();
+            .collect();
+
+        Self::launch(path.as_ref(), args, env, false).await
+    }
+
+    /// Starts a plugin whose processes can never gain privileges, as every plugin but the
+    /// tools plugin runs, so the sudo rule for approved admin commands serves no other plugin.
+    pub async fn start_confined_with_env(
+        path: &Path,
+        env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    ) -> Result<Self> {
+        Self::launch(path, Vec::new(), env, true).await
+    }
+
+    async fn launch(
+        path: &Path,
+        args: Vec<std::ffi::OsString>,
+        mut env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+        confined: bool,
+    ) -> Result<Self> {
         let runtime = env
             .iter()
             .find(|(key, _)| key == "KRABB_SANDBOX_RUNTIME")
@@ -490,7 +511,12 @@ impl Process {
             ));
         }
 
-        let inner = match CoreProcess::start_with_env(path, args, env).await {
+        let started = match confined {
+            true => CoreProcess::start_confined_with_env(path.to_path_buf(), args, env).await,
+            false => CoreProcess::start_with_env(path, args, env).await,
+        };
+
+        let inner = match started {
             Ok(inner) => inner,
 
             Err(error) => {

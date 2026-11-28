@@ -421,10 +421,16 @@ pub(crate) async fn handle_callback(
             }
         });
 
-    let saved = save_lasting(approvals, approver, &home()).await;
+    let answered = token.split('.').next().unwrap_or_default();
+    let saved = save_lasting(approvals, approver, &home(), answered).await;
 
     let message = match decision {
         Some(true) if saved => "Approval accepted. Krabb will not ask for this again here.",
+
+        Some(true) if token.ends_with(".l") => {
+            "Approval accepted once; this action cannot become a lasting rule."
+        }
+
         Some(true) => "Approval accepted.",
         Some(false) => "The request was denied.",
         None => "This approval is invalid or expired.",
@@ -448,50 +454,52 @@ pub(crate) async fn handle_callback(
         .await
 }
 
-/// Saves a rule in ROOT's `config.toml` for each request APPROVER answered with "Always
-/// allow", when their role may save it, and says whether one was saved. A rule that cannot be
-/// saved leaves a one-off approval.
+/// Saves a rule in ROOT's `config.toml` when APPROVER answered the request with ID with
+/// "Always allow" and their role may save it, and says whether one was saved. A rule that
+/// cannot be saved leaves a one-off approval.
 pub(crate) async fn save_lasting(
     approvals: &Arc<AsyncMutex<approval::Gate>>,
     approver: access::Role,
     root: &Path,
+    id: &str,
 ) -> bool {
     let mut gate = approvals.lock().await;
-    let mut saved = false;
 
-    for target in gate.lasting() {
-        let config = match load_config_at(root) {
-            Ok(config) => config,
+    let Some(target) = gate.lasting(id) else {
+        return false;
+    };
 
-            Err(error) => {
-                warn!(error = %diagnostic(sentence(error.to_string())), "Approval rule was not saved.");
-                continue;
-            }
-        };
+    let config = match load_config_at(root) {
+        Ok(config) => config,
 
-        let scope = access::rules::scope(&target.source, &target.chat);
+        Err(error) => {
+            warn!(error = %diagnostic(sentence(error.to_string())), "Approval rule was not saved.");
+            return false;
+        }
+    };
 
-        let Some(rule) = access::rules::Rule::new(&scope, &target.tool, &target.args, approver)
-            .filter(|_| access::rules::may_save(&config, approver, &target.tool, &target.args))
-        else {
-            continue;
-        };
+    let scope = access::rules::scope(&target.source, &target.chat);
 
-        match access::rules::save(root, &rule) {
-            Ok(()) => {
-                info!(rule = %rule.id, %scope, "Saved an always-allow rule.");
-                gate.rules.retain(|known| known.id != rule.id);
-                gate.rules.push(rule);
-                saved = true;
-            }
+    let Some(rule) = access::rules::Rule::new(&scope, &target.tool, &target.args, approver)
+        .filter(|_| access::rules::may_save(&config, &scope, approver, &target.tool, &target.args))
+    else {
+        return false;
+    };
 
-            Err(error) => {
-                warn!(error = %diagnostic(sentence(error.to_string())), "Approval rule was not saved.");
-            }
+    match access::rules::save(root, &rule) {
+        Ok(()) => {
+            info!(rule = %rule.id, %scope, %approver, "Saved an always-allow rule.");
+            gate.rules.retain(|known| known.id != rule.id);
+            gate.rules.push(rule);
+
+            true
+        }
+
+        Err(error) => {
+            warn!(error = %diagnostic(sentence(error.to_string())), "Approval rule was not saved.");
+            false
         }
     }
-
-    saved
 }
 
 #[allow(clippy::too_many_arguments)]

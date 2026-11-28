@@ -1104,11 +1104,11 @@ fn roles_here(host: &Host<'_>, caller: &Caller<'_>) -> String {
 
     let grants = crate::access::command::here(config, caller.integration);
 
-    format!("\nRoles here: {}.", crate::access::command::summary(&grants))
+    format!("\nRoles in {}: {}.", caller.integration, crate::access::command::summary(&grants))
 }
 
-/// `/access` lists each role's access here; with a role and a preset, the owner changes it in
-/// this place. Access above a role's default states its risk and runs only once confirmed.
+/// `/access` lists each role's access in this channel or client; with a role and a preset, the
+/// owner changes it there, for every chat of that channel. Access above a role's default states its risk and runs only once confirmed.
 fn access(host: &Host<'_>, caller: &Caller<'_>, spec: &Spec, arguments: &str) -> String {
     use crate::access::command::{here, parse, risk, save, summary};
     use crate::access::{Elevation, Preset, Role};
@@ -1119,7 +1119,8 @@ fn access(host: &Host<'_>, caller: &Caller<'_>, spec: &Spec, arguments: &str) ->
         let grants = here(&host.plugins.config, caller.integration);
 
         return format!(
-            "Access here: {}.\nChange a role with /access <role> <preset> [<admin level>].",
+            "Access in {}: {}.\nChange a role with /access <role> <preset> [<admin level>].",
+            caller.integration,
             summary(&grants)
         );
     }

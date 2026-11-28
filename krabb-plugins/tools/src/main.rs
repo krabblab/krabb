@@ -900,6 +900,7 @@ enum Group {
     Own,
     /// The process group of a child that starts its own session itself before it runs, which
     /// makes it the group's leader already.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only Linux elevates"))]
     Session,
 }
 
@@ -1154,7 +1155,7 @@ async fn stop(child: &mut Child, process_id: Option<u32>, group: bool, grace: Du
     }
 
     #[cfg(windows)]
-    let _ = (process_id, grace);
+    let _ = (process_id, group, grace);
 
     let _ = child.kill().await;
     let _ = child.wait().await;

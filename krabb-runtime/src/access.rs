@@ -224,13 +224,26 @@ pub(crate) fn client(config: &Config, setting: Option<bool>, fallback: bool) -> 
 }
 
 /// The grant for the turn running in SESSION: its source, and the sender of the message the
-/// turn answers.
+/// turn answers. A task or schedule runs with the role of the person who started it.
 pub(crate) fn turn(
     config: &Config,
     source: Principal,
     integration: &str,
     session: Option<&state::Session>,
 ) -> Grant {
+    let creator = session.and_then(|session| session.origin.as_ref());
+
+    let (sender, roles) = match creator {
+        Some(origin) => (origin.sender.clone(), origin.roles.clone()),
+
+        None => (
+            session
+                .and_then(|session| session.inflight.as_ref())
+                .and_then(|message| message.sender.clone()),
+            session.map(|session| session.inflight_roles.clone()).unwrap_or_default(),
+        ),
+    };
+
     let origin = Origin {
         source: Some(source),
         integration: integration.into(),
@@ -238,10 +251,8 @@ pub(crate) fn turn(
         session: String::new(),
         thread: None,
         private: session.map(|session| session.private),
-        sender: session
-            .and_then(|session| session.inflight.as_ref())
-            .and_then(|message| message.sender.clone()),
-        roles: session.map(|session| session.inflight_roles.clone()).unwrap_or_default(),
+        sender,
+        roles,
     };
 
     resolve(config, &origin)
@@ -270,7 +281,11 @@ pub(crate) fn gate(
         Verdict::Deny => Some(Verdict::Deny),
         _ if above => Some(Verdict::Deny),
         _ if mode == ApprovalMode::Off && answer::mutating(name, args) => Some(Verdict::Deny),
-        Verdict::Ask if rules::allowed(config, saved, scope, name, args) => Some(Verdict::Run),
+
+        Verdict::Ask if rules::allowed(config, saved, scope, name, args, grant.role) => {
+            Some(Verdict::Run)
+        }
+
         verdict => Some(verdict),
     }
 }
@@ -316,9 +331,10 @@ pub(crate) fn refusal(grant: &Grant, name: &str, args: &serde_json::Value) -> St
         ),
 
         None => format!(
-            "The {preset} preset does not allow `{name}` here, so nothing ran. The owner can \
-             change this conversation's preset with `krabb config set`.",
+            "The {preset} preset does not allow `{name}` for the {role} role here, so nothing \
+             ran. The owner can change it with `/access` or `krabb access set`.",
             preset = grant.preset,
+            role = grant.role,
         ),
     }
 }

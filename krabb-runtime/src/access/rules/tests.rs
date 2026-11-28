@@ -49,21 +49,40 @@ fn admin_rules_need_a_role_whose_level_covers_them() {
     let install = json!({"command": "sudo apt install htop"});
     let restart = json!({"command": "sudo systemctl restart nginx"});
 
-    assert!(may_save(&config, Role::Owner, "shell_run", &install));
-    assert!(may_save(&config, Role::Admin, "shell_run", &install));
-    assert!(!may_save(&config, Role::Admin, "shell_run", &restart));
-    assert!(!may_save(&config, Role::Member, "shell_run", &install));
-    assert!(may_save(&config, Role::Member, "shell_run", &json!({"command": "cargo test"})));
+    assert!(may_save(&config, "tui", Role::Owner, "shell_run", &install));
+    assert!(may_save(&config, "tui", Role::Admin, "shell_run", &install));
+    assert!(!may_save(&config, "tui", Role::Admin, "shell_run", &restart));
+    assert!(!may_save(&config, "tui", Role::Member, "shell_run", &install));
+    assert!(may_save(&config, "tui", Role::Member, "shell_run", &json!({"command": "cargo test"})));
 
     let mut saved = config.clone();
 
     saved.rules.push(Rule::new("tui", "shell_run", &install, Role::Admin).unwrap());
 
-    assert!(allowed(&saved, &saved.rules, "tui", "shell_run", &install));
+    assert!(allowed(&saved, &saved.rules, "tui", "shell_run", &install, Role::Admin));
+    assert!(allowed(&saved, &saved.rules, "tui", "shell_run", &install, Role::Member));
+
+    assert!(
+        !allowed(&saved, &saved.rules, "tui", "shell_run", &install, Role::Owner),
+        "an admin's rule never answers for the owner's turn"
+    );
 
     saved.roles.clear();
 
-    assert!(!allowed(&saved, &saved.rules, "tui", "shell_run", &install));
+    assert!(!allowed(&saved, &saved.rules, "tui", "shell_run", &install, Role::Admin));
+}
+
+#[test]
+fn an_admin_level_set_in_one_place_counts_for_rules_saved_there() {
+    let config: Config = toml::from_str(
+        "preset = 'standard'\n[channels.telegram.roles]\nadmin = { elevation = 'packages' }\n",
+    )
+    .unwrap();
+
+    let install = json!({"command": "sudo apt install htop"});
+
+    assert!(may_save(&config, "telegram:42", Role::Admin, "shell_run", &install));
+    assert!(!may_save(&config, "discord:9", Role::Admin, "shell_run", &install));
 }
 
 #[test]

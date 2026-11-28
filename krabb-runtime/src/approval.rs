@@ -61,7 +61,7 @@ pub(crate) struct Gate {
     /// The "Always allow" rules in force, loaded at start and added to as people save them.
     pub rules: Vec<crate::access::rules::Rule>,
     /// Requests answered with "Always allow" whose rule the caller still has to save.
-    lasting: Vec<Target>,
+    lasting: Vec<(String, Target)>,
 }
 
 impl Gate {
@@ -168,11 +168,14 @@ impl Gate {
             return None;
         }
 
+        let target = pending.target.clone();
+        let answered = self.complete(id, action != b'd', now)?;
+
         if action == b'l' {
-            self.lasting.push(pending.target.clone());
+            self.lasting.push((id.to_owned(), target));
         }
 
-        self.complete(id, action != b'd', now)
+        Some(answered)
     }
 
     /// A gate that starts with the saved RULES in force.
@@ -180,9 +183,12 @@ impl Gate {
         Ok(Self { rules, ..Self::new()? })
     }
 
-    /// Takes the requests answered with "Always allow" since the last call.
-    pub fn lasting(&mut self) -> Vec<Target> {
-        std::mem::take(&mut self.lasting)
+    /// Takes the request with ID if it was answered with "Always allow", so each answer saves
+    /// only its own rule, with its own approver's role.
+    pub fn lasting(&mut self, id: &str) -> Option<Target> {
+        let index = self.lasting.iter().position(|(answered, _)| answered == id)?;
+
+        Some(self.lasting.remove(index).1)
     }
 
     fn complete(&mut self, id: &str, approved: bool, now: u64) -> Option<bool> {
@@ -274,7 +280,7 @@ impl Gate {
         let target = self.pending.get(id)?.target.clone();
         let resolved = self.resolve_local(id, true)?;
 
-        self.lasting.push(target);
+        self.lasting.push((id.to_owned(), target));
 
         Some(resolved)
     }
