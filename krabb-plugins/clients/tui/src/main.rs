@@ -1743,7 +1743,9 @@ where
             response = &mut response => break (response, false),
 
             incoming = lines.next_line() => {
-                let Some(command) = incoming? else { break (Err(krabb_core::Error::Denied("Terminal input closed during generation".into())), true) };
+                // Closed input means no one is left to see the next turn, so leave this one
+                // running as /quit does and start nothing more.
+                let Some(command) = incoming? else { return Ok(Ended::Quit) };
 
                 let command = decode_terminal_input(&command);
                 let command = command.trim();
