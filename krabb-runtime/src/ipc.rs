@@ -1190,7 +1190,18 @@ async fn session_command(
     let cancel = super::cancellation(&state.cancels, id);
 
     let result = async {
-        let text = if state.client(client_id)?.shell.load(Ordering::Acquire) {
+        let shell = state.client(client_id)?.shell.load(Ordering::Acquire);
+
+        let contained =
+            matches!(super::permissions::Place::current(), super::permissions::Place::Container(_));
+
+        let text = if shell && contained {
+            contained_command(state, client_id, id, request.id, &command, workspace, &cancel)
+                .await
+                .unwrap_or_else(|error| {
+                    format!("Command failed: {}", super::sentence(error.to_string()))
+                })
+        } else if shell {
             let (notices, mut receiver) = tokio::sync::mpsc::channel(8);
             let confinement = terminal_confinement(state, client_id, id, workspace)?;
             let command_task = run_terminal_command(
@@ -1512,6 +1523,94 @@ mod windows_terminal_environment {
         assert!(found);
         assert_eq!(process.as_std().get_program(), "cmd.exe");
     }
+}
+
+/// Runs a typed command through the tools plugin's `shell_run`, so it runs in the same container
+/// as the model's commands. Its output arrives once the command ends, and a cancelled call
+/// restarts the plugin, which removes the container.
+async fn contained_command(
+    state: &State,
+    client: &str,
+    id: &str,
+    call: u64,
+    command: &str,
+    workspace: &Path,
+    cancel: &super::Cancellation,
+) -> io::Result<String> {
+    let source = super::sharing::Principal::Client(client.into());
+
+    let grant = {
+        let store = state.sessions.lock().map_err(lock)?;
+
+        super::access::turn(&state.config, source.clone(), client, store.sessions.get(id))
+    };
+
+    let registry = super::ToolRegistry {
+        owners: BTreeMap::from([("shell_run".to_owned(), "tools".to_owned())]),
+        source: Some(source.clone()),
+        grant: Some(grant),
+        ..super::ToolRegistry::default()
+    };
+
+    let scope = super::origin::scope(&source, id, id, None);
+    let turn = format!("{id}:command");
+    let mut failed = None;
+
+    let run = super::tool_with_registry(
+        &state.plugins,
+        &registry,
+        call,
+        "shell_run",
+        json!({"command": command}),
+        true,
+        Some(workspace),
+        &scope,
+        id,
+        &turn,
+        &mut failed,
+    );
+
+    let result = tokio::select! {
+        result = run => Some(result),
+        _ = cancel.cancelled() => None,
+    };
+
+    registry.cleanup.finish().await.map_err(|error| io::Error::other(error.to_string()))?;
+
+    let Some(result) = result else {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "Shell command was interrupted."));
+    };
+
+    let result = result.map_err(|error| io::Error::other(error.to_string()))?;
+    let value = serde_json::from_str::<Value>(&super::tool_result_text(&result))
+        .map_err(|error| io::Error::other(error.to_string()))?;
+
+    Ok(contained_text(&value))
+}
+
+/// A `shell_run` result as a typed command shows it: the output, then the status when it failed.
+fn contained_text(value: &Value) -> String {
+    let mut text = [&value["stdout"], &value["stderr"]]
+        .into_iter()
+        .filter_map(Value::as_str)
+        .collect::<String>();
+
+    if value["status"] != 0 {
+        let status =
+            value["status"].as_i64().map_or_else(|| "terminated".into(), |code| code.to_string());
+
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+
+        text.push_str(&format!("Process exited with status {status}."));
+    }
+
+    if value["truncated"] == true {
+        text.push_str("\n[output truncated]");
+    }
+
+    text
 }
 
 /// The sandbox a typed command in session ID runs in: the same folders a `shell_run` call from
@@ -3352,6 +3451,19 @@ mod tests {
 
         assert_eq!(lines[0], lines[1]);
         assert_ne!(lines[1], own);
+    }
+
+    #[test]
+    fn a_contained_command_shows_its_output_and_a_failed_status() {
+        let done = json!({"status": 0, "stdout": "ok\n", "stderr": "", "truncated": false});
+        let failed = json!({"status": 2, "stdout": "", "stderr": "missing", "truncated": true});
+
+        assert_eq!(super::contained_text(&done), "ok\n");
+
+        assert_eq!(
+            super::contained_text(&failed),
+            "missing\nProcess exited with status 2.\n[output truncated]"
+        );
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
