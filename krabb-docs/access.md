@@ -21,14 +21,18 @@ Every turn runs with the role of the person who started it.
 
 | Role | Who | Default preset |
 | --- | --- | --- |
-| `owner` | The local TUI and CLI, and the sender named by a channel's `owner` | `standard` |
+| `owner` | The local TUI and CLI, and the sender whose ID is a channel's `owner` | `standard` |
 | `admin` | Senders listed in a channel's `admin` | `standard` |
 | `member` | Senders listed in `member`, and ACP, AG-UI, and A2A callers | `hardened` |
-| `guest` | Everyone else a channel admits | `chat` |
+| `guest` | Everyone in a channel that names no owner, admin, or member | `chat` |
 
-A sender takes the highest role that names them, directly or through one of their
-platform roles. Scheduled tasks and background work keep the role of whoever created
-them, so a member cannot schedule work that later runs as the owner.
+`admin` and `member` list sender IDs or platform role IDs, such as a Discord role's ID;
+`owner` is one sender ID. A sender takes the highest role that names them. A channel that
+names anyone admits only the people it names, so guests exist only where a channel names
+nobody, and `krabb doctor` warns about such a channel. Group chats are admitted only when
+their ID is in the channel's `allow` list. Scheduled tasks and background work keep the
+role of whoever created them, so a member cannot schedule work that later runs as the
+owner.
 
 Without any `preset` or `roles` key, Krabb keeps its behavior from before presets: the
 channel policy, `tools`, `shell`, and `approval` decide what runs, data is shared as
@@ -52,8 +56,7 @@ A preset decides, for each kind of tool call, whether it runs, asks first, or is
 | --- | --- |
 | Read files, search memory | Run |
 | Fetch web pages | Run |
-| Write files within the files level | Ask |
-| Write files outside the files level | Ask |
+| Write files | Ask |
 | Read-only shell commands | Ask |
 | Other shell commands, deletions | Ask |
 | Send messages, schedule work | Ask |
@@ -65,8 +68,7 @@ A preset decides, for each kind of tool call, whether it runs, asks first, or is
 | --- | --- |
 | Read files, search memory | Run |
 | Fetch web pages | Run |
-| Write files within the files level | Run |
-| Write files outside the files level | Ask |
+| Write files | Run |
 | Read-only shell commands | Run |
 | Other shell commands, deletions | Ask |
 | Send messages, schedule work | Ask |
@@ -78,15 +80,17 @@ A preset decides, for each kind of tool call, whether it runs, asks first, or is
 | --- | --- |
 | Read files, search memory | Run |
 | Fetch web pages | Run |
-| Write files, inside or outside the files level | Run |
+| Write files | Run |
 | Every shell command, deletions | Run |
 | Send messages, schedule work | Run |
 | Install packages, admin commands, change settings | Ask |
 
 A shell command counts as read-only only when Krabb's classifier recognizes it as one.
 Any command it cannot read, every `git` command, and tools Krabb does not know count as
-other shell commands. Installing packages, admin commands, and settings always ask, under
-every preset. Actions that run without asking are logged, and `/approvals` shows them.
+other shell commands. File tools write only in the conversation's folder or the
+workspace, so a write elsewhere is refused rather than asked. Installing packages, admin
+commands, and settings always ask, under every preset. Actions that run without asking
+are logged.
 
 ## The Five Levers
 
@@ -118,16 +122,25 @@ worktree.
 
 Commands write only in the conversation's folder or the workspace, and their `HOME` is a
 private temporary folder. File tools stay in the conversation's folder or the workspace at
-every level.
+every level. The OS sandbox grants whole folders, so under `home` and `system` commands
+cannot list a folder that leads to a hidden path, such as `~` or `~/.config`, though they
+read the entries beside it. In a container, every level stays inside the container.
 
 **`elevation`** caps admin commands: `packages` allows system package changes such as
 `sudo apt install`, `services` also allows `sudo systemctl start`, `stop`, and `restart`,
 and `full` allows any admin command. A command above the level does not run, and Krabb
-replies with the exact command for the owner to run instead.
+replies with the exact command for the owner to run instead. Package scripts run as root,
+so a package command with configuration options or a local package file needs `full`, and
+so does any command that runs another part beside the admin one, other than a plain
+package query. When Krabb itself runs as root, package and service commands need their
+level without `sudo` too. On Linux, an approved admin command runs through `sudo` only
+when a sudoers rule lets Krabb's user run it without a password; `krabb init preset`
+offers that rule for the owner's level.
 
 **Rules** come from **Always allow** on an approval prompt, or `krabb approval allow`. A
-rule covers one tool and the exact command, or the exact file path (or every file below a
-folder for a path ending in `/**`), in the conversation where it was saved. A rule never
+rule covers `shell_run` with the exact command, or `file_write` with the exact file path
+(or every file below a folder for a path ending in `/**`), in the chat or client where it
+was saved. A rule never
 answers for a higher role than the one that saved it, and a rule for an admin command
 stops counting when the role loses that admin level.
 
@@ -142,8 +155,12 @@ When settings meet, the first of these that applies decides:
    reach.
 3. **Admin commands always ask.** Within the role's `elevation`, an admin command asks
    unless an exact Always allow rule covers it, and above it the command never runs.
-4. **The most specific setting.** A role setting in a channel or client wins over the
-   global `[roles]`, which wins over the preset's defaults; `tools = false`,
+4. **The most specific setting.** For each role: its setting in a channel or client, then
+   that place's `preset`, then the role in the global `[roles]`, then the top-level
+   `preset`, then the role's default. A `preset` outside `[roles]` is the owner's preset
+   and a cap for the other roles, which take the lower of it and their own default, so
+   `preset = "loose"` changes only the owner and `preset = "chat"` limits everyone. A
+   role's own `files` or `elevation` wins over its preset's. `tools = false`,
    `shell = false`, and `approval = "off"` in a channel or client still narrow it.
 5. **Visibility.** What the turn may read follows the role's `visibility`.
 
@@ -169,6 +186,8 @@ there are advisory unless a container is configured.
 - **`files = "home"`** lets commands read everything in the user's home except the hidden
   paths above, such as documents, browser profiles, and other apps' settings.
 - **`files = "system"`** lets commands read the whole filesystem except the hidden paths.
+- **Any `elevation` above `none`.** An approved admin command runs outside the OS sandbox,
+  so within its level it reaches the hidden paths too.
 - **`elevation = "packages"`** is close to full admin rights, because package scripts run
   as root.
 - **`elevation = "full"`** lets an approved command do anything as root, and together
@@ -199,63 +218,65 @@ anything else asks.
 
 ### A Family Group
 
-A Telegram group where relatives ask questions and some may use tools.
+A Telegram group where relatives ask questions and use tools.
 
 ```toml
 preset = "standard"
 
 [channels.telegram]
+allow = ["-1001234567890"]
 owner = "123456789"
 member = ["223344556", "334455667"]
 ```
 
-Members get `hardened`: each conversation's shell runs in its own folder, every change
-asks, and they see only their own conversation. Anyone else in the group is a guest and
-only chats.
+The group's ID is in `allow`, and only the people named are admitted. Members get
+`hardened`: each conversation's shell runs in its own folder, every change asks, and they
+see only their own conversation.
 
 ### A Public Discord Server
 
-A server where anyone can talk to Krabb and a few moderators help.
+A channel where anyone can chat with Krabb, and the owner works from the TUI.
 
 ```toml
 preset = "standard"
 
 [channels.discord]
-owner = "111"
-admin = ["moderators"]
-
-[channels.discord.roles]
-admin = "hardened"
+allow = ["987654321098765432"]
 ```
 
-Guests only chat. Moderators, through their platform role, use tools with every change
-asking, and nobody but the owner reaches the workspace beyond their own folder.
+The channel names nobody, so everyone there is a guest and only chats; `krabb doctor`
+says so. Naming an `admin` or `member` instead admits only the people named.
 
 ### A Dedicated Machine With A Superuser Guest
 
-A throwaway machine whose only purpose is to let anyone run anything.
+A throwaway machine whose only purpose is to let anyone in one group run anything.
 
 ```toml
 preset = "loose"
 
-[roles]
+[channels.telegram]
+allow = ["-1001234567890"]
+
+[channels.telegram.roles]
 guest = { preset = "loose", files = "system", elevation = "full" }
 ```
 
-Every guest can run any command as root, unconfined, after approval for admin commands.
-Krabb's own home and credentials are within reach too. Use this only on a machine you are
-ready to rebuild.
+Everyone in the group is a guest who can run any command, unconfined, with admin commands
+asking first; Krabb's own home and credentials are within reach too. Admin commands also
+need a sudoers rule for Krabb's user that `krabb init preset` does not offer for a guest.
+Use this only on a machine you are ready to rebuild.
 
 ## Commands
 
 - `krabb access list` shows each role's preset, admin level, visibility, and files level,
   marked enforced, advisory, or unconfined, globally and per channel and client.
 - `krabb access set <place> <role> <preset>` saves a role, with `--elevation` for an admin
-  level; restart the service to apply it. The owner can do the same from a chat with
-  `/access <role> <preset>`.
+  level; restart the service to apply it. In a chat, the owner uses
+  `/access [<role> <preset> [<admin level>] [confirm]]` for that channel or client; with no
+  arguments it shows each role's preset and admin level there.
 - `krabb init preset` chooses a preset and offers the sudoers rule for the owner's admin
   level.
 - `krabb approval list`, `approve`, `deny`, `allow`, `rules`, and `forget` answer approvals
   and manage Always allow rules without a chat.
-- `krabb doctor` reports the shell placement, whether the sudoers rule is there, and a
-  channel without an owner under a preset.
+- `krabb doctor` reports the shell placement, whether the sudoers rule is there, and each
+  channel that names no owner, admin, or member, where everyone only chats.

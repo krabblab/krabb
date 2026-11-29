@@ -528,32 +528,20 @@ how they combine, and which settings are risky. Without any `preset` or `roles` 
 keeps its behavior from before presets: the channel policy, `tools`, `shell`, and
 `approval` decide what runs.
 
-On Linux, other commands can never gain privileges. An approved admin command within the
-role's level runs with `sudo` and no terminal, so sudo never waits for a password: it
-runs only when a sudoers rule lets Krabb's user run it without one, and otherwise Krabb
-replies with the exact command for the owner to run. `krabb init preset` offers the rule
-for the owner's level, shows it in full, and writes it to `/etc/sudoers.d/krabb` after
-`visudo` checks it; `packages` names only the installed apt, dnf, pacman, and zypper,
-`services` adds `systemctl start`, `stop`, and `restart`, and `full` allows any command.
-Package scripts run as root, so `packages` is close to full admin rights; Krabb still
-treats package commands with configuration options, local package files, or a second
-admin command as `full`, as well as an admin command run together with any other part
-that changes things, such as a script. On Linux, plugins other than `tools` can never
-gain privileges, so helpers that need setuid, such as rootless Podman's `newuidmap`, do
-not work inside them.
+`krabb init preset` writes the sudoers rule for the owner's admin level to
+`/etc/sudoers.d/krabb` after `visudo` checks it: `packages` names only the installed apt,
+dnf, pacman, and zypper, `services` adds `systemctl start`, `stop`, and `restart`, and
+`full` allows any command. On Linux, plugins other than `tools` can never gain privileges,
+so helpers that need setuid, such as rootless Podman's `newuidmap`, do not work inside
+them.
 `krabb doctor` reports whether the rule is there. On macOS, Homebrew installs need no
 admin rights, and on Windows, winget installs follow the same approval rule.
 
-`krabb access list` shows each role's effective preset, admin level, visibility, and
-files level, globally and for every configured channel and client. `krabb access set telegram admin
-loose` saves one; `--elevation services` adds an admin level. Giving a role more than its
-default states the risk in one line and asks once; `--yes` skips the question. Restart the
-service to apply a change. The owner can do the same from the chat with `/access admin loose`,
-and `krabb status` and `/approvals` show each role's effective preset.
+`krabb access set telegram admin loose` saves a role, and `--elevation services` adds an
+admin level; `--yes` skips the risk question. See [Access](access.md#commands) for every
+access command.
 
-Under a preset, approval prompts also offer **Always allow** (`/always <id>` in the TUI).
-It approves the request and saves a rule in `config.toml` for that tool and the exact
-command, or the exact file path, in the conversation where it was given:
+Always allow rules are saved in `config.toml` (see [Access](access.md#the-five-levers)):
 
 ```toml
 [[rules]]
@@ -564,10 +552,8 @@ command = "cargo test"
 saved_by = "owner"
 ```
 
-A `path` ending in `/**` covers every file below that folder. A rule for an admin command
-needs the owner, or a role whose `elevation` covers the command, and stops counting if
-that role loses the level. `krabb approval rules` lists the rules and
-`krabb approval forget <id>` removes one; Krabb keeps at most 256.
+`krabb approval rules` lists the rules and `krabb approval forget <id>` removes one; Krabb
+keeps at most 256.
 
 Without a person at a chat or terminal, the CLI answers approvals as the owner through
 the daemon's local API. `krabb approval list` shows each waiting request with its ID,
