@@ -309,6 +309,7 @@ pub(crate) async fn agent_tool_request(
     };
 
     values.remove("approve");
+    values.remove(crate::access::ELEVATE);
     values.insert("workspace".into(), serde_json::Value::String(workspace.display().to_string()));
 
     let purpose = approval::purpose::take(&[], name, &mut args);

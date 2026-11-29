@@ -15,6 +15,22 @@ mod arch;
 #[path = "linux/other.rs"]
 mod arch;
 
+/// Keeps the command and its descendants from gaining privileges through sudo or any other
+/// setuid program.
+#[cfg(target_os = "linux")]
+pub fn forbid_privileges(command: &mut Command) -> &mut Command {
+    // SAFETY: prctl is async-signal-safe and the callback accesses no shared state.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+
+            Ok(())
+        })
+    }
+}
+
 /// Prevents the command and its descendants from leaving their process group.
 #[cfg(target_os = "linux")]
 pub fn restrict_process_group(command: &mut Command) -> &mut Command {
@@ -26,6 +42,7 @@ pub fn restrict_process_group(command: &mut Command) -> &mut Command {
 #[cfg(target_os = "linux")]
 fn restrict_process_group_in_child() -> io::Result<()> {
     let (mut filter, length) = process_group_filter();
+
     let mut program = libc::sock_fprog { len: length as u16, filter: filter.as_mut_ptr() };
 
     // SAFETY: The filter pointer remains valid through prctl and the syscall
