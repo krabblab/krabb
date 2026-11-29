@@ -488,7 +488,11 @@ mod tests {
         let single = folders(Path::new("/srv/krabb"));
 
         assert_eq!(folder_lines(&single), ["Home: /srv/krabb"]);
-        assert_eq!(single["cache"]["path"], "/srv/krabb/cache");
+        assert_eq!(
+            single["cache"]["path"],
+            Path::new("/srv/krabb").join("cache").display().to_string()
+        );
+
         assert_eq!(single["config"]["source"], "KRABB_HOME");
 
         let split = serde_json::json!({

@@ -255,7 +255,7 @@ impl Moved {
     /// STORED in its new place, when it was inside the old home.
     ///
     /// Worktree paths are saved canonical, so a home reached through a link matches by its
-    /// real path too, and a moved path that exists is given as its real path.
+    /// real path too.
     pub(crate) fn locate(&self, stored: &Path) -> Option<PathBuf> {
         if !stored.is_absolute() {
             return None;
@@ -268,13 +268,11 @@ impl Moved {
             .ok()
             .or_else(|| real.as_deref().and_then(|real| stored.strip_prefix(real).ok()))?;
 
-        let located = if inner.as_os_str().is_empty() {
+        Some(if inner.as_os_str().is_empty() {
             self.layout.data().to_path_buf()
         } else {
             self.layout.locate(inner)
-        };
-
-        Some(std::fs::canonicalize(&located).unwrap_or(located))
+        })
     }
 }
 
