@@ -75,6 +75,7 @@ pub(crate) fn status_with(
     let daemon = if active.is_some() { "running" } else { "stopped" };
 
     let states = states(root, &lock, &configured, runtime);
+    let access = access(&config);
 
     if health == "healthy" {
         debug!(health, daemon, "Status check completed.");
@@ -91,9 +92,63 @@ pub(crate) fn status_with(
         "channels": channels,
         "plugins": installed,
         "plugin_states": states,
+        "access": access,
         "recovery": upgrade::recovery(root),
         "recovered": upgrade::outcome(root),
     }))
+}
+
+/// Each role's effective preset and admin level, globally and in each place with its own
+/// settings, or null when the home keeps its behavior from before presets.
+pub(crate) fn access(config: &Config) -> Value {
+    if crate::access::legacy(config) {
+        return Value::Null;
+    }
+
+    let places = crate::access::command::configured(config)
+        .into_iter()
+        .map(|(place, grants)| {
+            let roles = grants
+                .iter()
+                .map(|grant| {
+                    serde_json::json!({
+                        "role": grant.role, "preset": grant.preset, "elevation": grant.elevation,
+                    })
+                })
+                .collect::<Vec<_>>();
+
+            serde_json::json!({"place": place, "roles": roles})
+        })
+        .collect();
+
+    Value::Array(places)
+}
+
+/// One line per place, such as `global: owner standard, admin standard, guest chat`.
+fn access_lines(value: &Value) -> Vec<String> {
+    let line = |place: &Value| {
+        let roles = place["roles"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|role| {
+                let name = format!(
+                    "{} {}",
+                    role["role"].as_str().unwrap_or_default(),
+                    role["preset"].as_str().unwrap_or_default()
+                );
+
+                match role["elevation"].as_str() {
+                    Some("none") | None => name,
+                    Some(level) => format!("{name} (admin {level})"),
+                }
+            })
+            .collect::<Vec<_>>();
+
+        format!("{}: {}", place["place"].as_str().unwrap_or_default(), roles.join(", "))
+    };
+
+    value.as_array().into_iter().flatten().map(line).collect()
 }
 
 /// Each installed plugin's place on the installed, configured, running, and ready path.
@@ -357,6 +412,16 @@ pub(crate) fn status_text(value: &serde_json::Value, installed: usize) -> String
         (format!("Channels: {}", capability_text(&value["channels"])), Vec::new()),
         (format!("Plugins: {installed} installed"), plugins),
     ];
+
+    match value.get("access") {
+        Some(Value::Array(_)) => parts.push(("Access".into(), access_lines(&value["access"]))),
+
+        Some(Value::Null) => {
+            parts.push(("Access: no preset, so tools follow the older settings".into(), Vec::new()))
+        }
+
+        _ => {}
+    }
 
     if let Some(from) = value["recovery"]["from"].as_str() {
         let state =
