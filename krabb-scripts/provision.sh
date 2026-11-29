@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Provisions Krabb from start to finish without a person: install, home, security preset,
-# plugins with their secrets from the environment, the service, and health checks. Every
-# step reads no terminal input, so a step that would ask a question fails instead.
+# intelligence provider and plugins with their secrets from the environment, the service, and
+# health checks. Every step reads no terminal input, so a step that would ask a question fails
+# instead.
 #
 # Settings, all optional unless a step needs them:
 #   KRABB_PROVISION_INSTALL=0   skip the install, when `krabb` is already on PATH
 #   KRABB_PRESET                security preset to save, default `standard`
+#   KRABB_PROVIDER              intelligence plugin to install and select, such as `openai`
 #   KRABB_PLUGINS               space-separated plugins to install, such as `telegram tools`
 #   KRABB_OWNER_<CHANNEL>       sender ID that owns a channel, such as KRABB_OWNER_TELEGRAM
 #   KRABB_PROVISION_SERVICE=0   skip installing and starting the service
@@ -20,31 +22,20 @@ step() {
     printf '%s\n' "==> $*" >&2
 }
 
+fail() {
+    printf '%s\n' "Step failed: krabb $*" >&2
+    exit 1
+}
+
 # Runs one Krabb command with JSON output, so its result and exit code are stable.
 krabb_json() {
-    krabb --json "$@" > /dev/null || {
-        printf '%s\n' "Step failed: krabb $*" >&2
-        exit 1
-    }
+    krabb --json "$@" > /dev/null || fail "$@"
 }
 
-needs_setup() {
-    krabb --json plugin list | jq -e --arg id "$1" \
-        '.items[] | select(.id == $id and .health == "needs setup")' > /dev/null
-}
+# Installs plugin ID, then sets it up from the environment when it still needs setup.
+plugin() {
+    local id=$1 owner list
 
-if [ "${KRABB_PROVISION_INSTALL:-1}" != 0 ]; then
-    step "Install Krabb"
-    curl -fsSL https://github.com/krabblab/krabb/releases/latest/download/install.sh | sh
-fi
-
-step "Create the home"
-krabb_json init
-
-step "Save the ${KRABB_PRESET:-standard} security preset"
-krabb_json config set "preset=\"${KRABB_PRESET:-standard}\""
-
-for id in ${KRABB_PLUGINS:-}; do
     step "Install the $id plugin"
     krabb_json plugin install "$id" --yes
 
@@ -54,10 +45,39 @@ for id in ${KRABB_PLUGINS:-}; do
         krabb_json config set "channels.$id.owner=\"${!owner}\""
     fi
 
-    if needs_setup "$id"; then
+    # Captured first, so a failing list stops the script instead of reading as "no setup".
+    list=$(krabb --json plugin list) || fail plugin list
+
+    if jq -e --arg id "$id" '.items[] | select(.id == $id and .health == "needs setup")' \
+        <<< "$list" > /dev/null; then
         step "Set up the $id plugin from the environment"
         krabb_json "$id" setup --from-env --no-activate
     fi
+}
+
+if [ "${KRABB_PROVISION_INSTALL:-1}" != 0 ]; then
+    step "Install Krabb"
+    curl -fsSL https://github.com/krabblab/krabb/releases/latest/download/install.sh | sh
+
+    # The installer only suggests adding its folder to PATH, so this shell adds it itself.
+    PATH="${KRABB_PREFIX:-$HOME/.local}/bin:$PATH"
+fi
+
+step "Create the home"
+krabb_json init
+
+step "Save the ${KRABB_PRESET:-standard} security preset"
+krabb_json config set "preset=\"${KRABB_PRESET:-standard}\""
+
+if [ -n "${KRABB_PROVIDER:-}" ]; then
+    plugin "$KRABB_PROVIDER"
+
+    step "Select $KRABB_PROVIDER as the intelligence provider"
+    krabb_json config set "provider=\"$KRABB_PROVIDER\""
+fi
+
+for id in ${KRABB_PLUGINS:-}; do
+    plugin "$id"
 done
 
 if [ "${KRABB_PROVISION_SERVICE:-1}" != 0 ]; then

@@ -24,25 +24,31 @@ ask a question fails instead of waiting.
    `KRABB_PRESET`. See
    [roles and presets](../krabb-docs/configuration.md#roles-and-presets) for what each
    preset allows.
-4. **Plugins.** For each plugin in `KRABB_PLUGINS`, `krabb --json plugin install <id>
+4. **Provider.** `KRABB_PROVIDER`, such as `openai`, is installed and set up like the
+   plugins below, then selected with `krabb --json config set provider="openai"`; without
+   it Krabb uses Codex, which needs a person to sign in.
+5. **Plugins.** For each plugin in `KRABB_PLUGINS`, `krabb --json plugin install <id>
    --yes`. A channel's owner comes from `KRABB_OWNER_<ID>`, such as
    `KRABB_OWNER_TELEGRAM`, through `krabb --json config set channels.<id>.owner=…`. A
    plugin that needs setup runs `krabb --json <id> setup --from-env --no-activate`, which
    reads each of its secrets and settings from the variable of the same name, such as
    `KRABB_TELEGRAM_TOKEN`.
-5. **Service.** `krabb --json service install` and `krabb --json service start`. Set
+6. **Service.** `krabb --json service install` and `krabb --json service start`. Set
    `KRABB_PROVISION_SERVICE=0` to skip them, for example in a container that runs
    `krabb-daemon` itself.
-6. **Health.** `krabb --json doctor` and `krabb --json status`.
+7. **Health.** `krabb --json doctor` and `krabb --json status`.
 
-Roles beyond the owner, such as members of a group, are saved the same way with
-`krabb --json access set <place> <role> <preset> --yes` or `config set`. Approvals that
+Members and admins are saved the same way, such as
+`krabb --json config set channels.telegram.member='["223344556"]'`, and a role's preset
+with `krabb --json access set <place> <role> <preset> --yes`. Approvals that
 come up later are answered without a chat with `krabb approval list` and
 `krabb approval approve <id>`.
 
 ## Running It
 
 ```sh
+export KRABB_PROVIDER=openai
+export KRABB_OPENAI_KEY="$OPENAI_KEY"
 export KRABB_PLUGINS="telegram tools"
 export KRABB_OWNER_TELEGRAM=123456789
 export KRABB_TELEGRAM_TOKEN="$TELEGRAM_TOKEN"
@@ -60,12 +66,13 @@ PowerShell with `$env:KRABB_TELEGRAM_TOKEN` set; the drill covers Linux and macO
 | Step | Why | Unattended alternative |
 | --- | --- | --- |
 | Creating a platform bot, such as a Telegram bot or a Discord application | The platform creates bots only through its own account pages | Create the bot once, keep its token in your secret store, and pass it as the plugin's variable, such as `KRABB_TELEGRAM_TOKEN` |
-| Signing in to Codex | `krabb codex login` signs in to a ChatGPT account in a browser | Use an API-key provider, such as `krabb openai setup --from-env` with `KRABB_OPENAI_API_KEY`, or point `KRABB_CODEX_HOME` at a Codex home that is already signed in |
+| Signing in to Codex | `krabb codex login` signs in to a ChatGPT account in a browser | Use an API-key provider with `KRABB_PROVIDER=openai` and `KRABB_OPENAI_KEY`, or point `KRABB_CODEX_HOME` at a Codex home that is already signed in |
 
 ## Exit Codes And JSON
 
-Every command the script runs exits with `0` on success and `1` on failure, and with
-`--json` prints one JSON document, an error included. `setup --from-env` fails with `1`
+Every command the script runs exits with `0` on success and a non-zero code on failure,
+`2` for a usage error. With `--json` it prints one JSON document: the result on standard
+output, or an error on standard error. `setup --from-env` fails with `1`
 and names every missing required variable at once. `krabb doctor --json` and
 `krabb status --json` report the home, plugins, preset, roles, and service, so a
 provisioning tool can check them instead of reading text.
