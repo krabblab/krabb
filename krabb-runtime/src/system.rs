@@ -335,10 +335,12 @@ mod tests {
             "/etc/krabb /var/lib/krabb",
         );
 
+        let user = format!("User={ACCOUNT}");
+
         for line in [
             "ExecStart=\"/usr/local/bin/krabb-daemon\"",
             "Environment=\"KRABB_SYSTEM=1\"",
-            "User=krabb",
+            user.as_str(),
             "StateDirectory=krabb",
             "ConfigurationDirectory=krabb",
             "ReadWritePaths=/etc/krabb /var/lib/krabb",
