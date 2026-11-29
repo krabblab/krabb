@@ -319,9 +319,32 @@ struct ToolRegistry {
     cleanup: process::Cleanup,
     route: Arc<routing::State>,
     source: Option<sharing::Principal>,
+    grant: Option<access::Grant>,
     execution: state::SessionKind,
     run: Option<krabb_core::task::Run>,
     restart: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl ToolRegistry {
+    /// How far this turn's data reaches. A registry no turn set up stays within its own
+    /// conversation under a preset, so a missed path cannot widen what a role sees.
+    fn reach(&self, config: &Config) -> sharing::Visibility {
+        match self.grant {
+            Some(grant) => grant.reach(),
+            None if access::legacy(config) => sharing::Visibility::Integration,
+            None => sharing::Visibility::Chat,
+        }
+    }
+
+    /// How far this turn's file tools and shell reach. A registry no turn set up keeps to the
+    /// workspace under a preset.
+    fn files(&self, config: &Config) -> Option<&'static str> {
+        match self.grant {
+            Some(grant) => access::files::reach(&grant),
+            None if access::legacy(config) => Some("host"),
+            None => Some("workspace"),
+        }
+    }
 }
 
 /// A host tool name that a plugin tried to register.
@@ -1981,7 +2004,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
 
     if moves(&cli.command) && !cfg!(test) {
-        migrate::automatic(json);
+        migrate::automatic(json)?;
     }
 
     if schema_gated(&cli.command) {
@@ -2051,8 +2074,8 @@ fn recovers(command: &Command) -> bool {
 /// Whether COMMAND first moves a home from before 0.1.0-rc.7.
 ///
 /// Service commands are left alone, since the uninstaller runs `service uninstall` against the
-/// folder it is about to purge, and so are updates, which may install a release that knows only
-/// the old folder; reading the version, completing shells, and moving by hand need no move.
+/// folder it is about to purge, and so is a rollback, which goes back to the old layout. Reading
+/// the version, completing shells, and moving by hand need no move either.
 fn moves(command: &Command) -> bool {
     !matches!(
         command,
@@ -2060,8 +2083,7 @@ fn moves(command: &Command) -> bool {
             | Command::Completion { .. }
             | Command::Migrate(_)
             | Command::Service { .. }
-            | Command::Update(_)
-    )
+    ) && !matches!(command, Command::Update(options) if options.rollback)
 }
 
 fn schema_gated(command: &Command) -> bool {
@@ -2077,6 +2099,7 @@ fn schema_gated(command: &Command) -> bool {
 
 fn completion(shell: CompletionShell) -> std::io::Result<()> {
     let mut command = completion_command();
+
     let mut output = std::io::BufWriter::new(std::io::stdout().lock());
     let name = completion_name();
 

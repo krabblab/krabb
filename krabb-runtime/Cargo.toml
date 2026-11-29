@@ -17,6 +17,7 @@ crossterm.workspace = true
 krabb-process = { path = "../krabb-libs/process" }
 krabb-log.workspace = true
 krabb-core = { path = "../krabb-core" }
+krabb-bridge.workspace = true
 krabb-date.workspace = true
 krabb-file = { path = "../krabb-libs/file" }
 krabb-migrations = { path = "../krabb-libs/migrations" }

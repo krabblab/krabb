@@ -173,7 +173,6 @@ pub(crate) fn doctor_at(
                 "mode": if krabb_file::system() { "system" } else { "user" },
                 "account": krabb_file::system().then_some(crate::system::ACCOUNT),
                 "folders": crate::home::folders(root),
-                "layout": crate::migrate::hint(root),
                 "plugin_integrity": "valid",
                 "plugins": {
                     "directory_present": plugins_directory_present,
@@ -280,10 +279,6 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
         parts.insert(0, "Mode: system service".to_owned());
     }
 
-    if let Some(hint) = crate::migrate::hint(root) {
-        parts.push(format!("Layout: {hint}"));
-    }
-
     parts.extend([
         format!("Configuration: {configuration}"),
         format!("Plugins directory: {}", present(checks.plugins)),
@@ -330,7 +325,7 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
 
     if !checks.unranked.is_empty() {
         parts.push(format!(
-            "Channel roles: none set for {}, so everyone there only chats",
+            "Channel roles: none set for {}, so every sender there is a guest",
             checks.unranked.join(", ")
         ));
     }
@@ -416,7 +411,7 @@ mod tests {
         let text = doctor_text(Path::new("/home/owner/.krabb"), &open, 2, true);
 
         assert!(
-            text.contains("Channel roles: none set for telegram, so everyone there only chats")
+            text.contains("Channel roles: none set for telegram, so every sender there is a guest")
         );
 
         assert!(text.ends_with("`krabb config set channels.telegram.owner <your ID>`."), "{text}");

@@ -15,14 +15,17 @@ The policy covers every interface people, scripts, or plugins depend on:
 - plugin protocol messages and manifest keys
 - model-facing tool names and arguments
 
-**Pre-releases make no promise.** Anything that shipped only in a pre-release, such as
-`0.1.0-rc.1`, can change or disappear in the next release without a bridge.
+**A replaced interface keeps working through the next release.** This holds for every
+release, pre-releases included:
 
-**After a stable release, a replaced interface keeps working for one minor release.**
-
-1. **Release 0.N** introduces the replacement. The old form keeps working, warns once
+1. **Release N** introduces the replacement. The old form keeps working, warns once
    where a person can see it, and names its replacement.
-2. **Release 0.N+1** removes the old form.
+2. **Release N+1** still keeps the old form working.
+3. **Release N+2** removes it.
+
+For example, a flag replaced in 0.1.0-rc.7 still works in 0.1.0-rc.8 and goes in the
+release after, 0.1.0-rc.9 or 0.1.0. Its bridge's `Removed in` is `0.1.0-rc.9`, and 0.1.0
+counts as later, so whichever comes first removes it.
 
 A security fix may remove an interface at once; its release notes say so.
 
@@ -41,7 +44,9 @@ Two checks keep a plugin off a Krabb it cannot work with:
 ### Saved Data
 
 Changes to the data in a Krabb home are versioned migrations, never compatibility
-code in the read path.
+code in the read path. Migrations are the steps an update needs to reach the new
+version, not deprecations: every one is required, none can be skipped or postponed, and
+one that fails makes the update fail and roll back to the previous version.
 
 - **Steps:** each change is a `krabb-migrations` step that moves the home schema from
   `n` to `n + 1`. Steps run in order, each from a verified recovery point. One that
@@ -53,6 +58,9 @@ code in the read path.
 - **Raising the floor** retires the oldest steps. It counts as a deprecation, so the
   release before announces it in the ledger.
 - **Pre-releases** never set the floor.
+- **Moving the home** is a migration too: an update from before 0.1.0-rc.7 moves a home
+  kept in one folder into the folders each OS expects, and fails and rolls back if it
+  cannot.
 
 Stored names are part of the data format, not a bridge. For example, the session
 catalog keeps saving background tasks under `jobs`. Renaming a stored name is a
@@ -87,19 +95,12 @@ the entry in `deprecation.rs`, and the ledger row. Nothing deletes a bridge on i
 since removing one means deciding what the code without it does; the checks above only
 make sure the release cannot ship until someone has.
 
-### Pre-Release Bridges
-
-Pre-releases make no promise, so they need no bridge. A pre-release adds one only when
-dropping the old form at once would strand existing installs, and then for exactly one
-release: homes kept in one folder before 0.1.0-rc.7 move on their own at the first
-command, and the old layout reads only through 0.1.0-rc.7, so a move that failed still
-works for that release.
-
 ## Ledger
 
 | Bridge | Deprecated in | Removed in |
 | --- | --- | --- |
-| Homes kept in one folder before 0.1.0-rc.7 | 0.1.0-rc.7 | 0.1.0-rc.8 |
+
+No bridges are pending.
 
 ## Home Schema Floor
 

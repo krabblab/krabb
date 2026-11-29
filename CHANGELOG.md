@@ -7,7 +7,7 @@ Semantic Versioning.
 
 ### Added
 
-- Keep files in the folders each OS expects, and move older homes with `krabb migrate`.
+- Keep files in the folders each OS expects; updating moves older homes there.
 - Run Krabb as a system service under its own account with `krabb service install --system`.
 - Give your Krabb a name, personality, and writing style with `krabb hatch` or `/hatch`.
 - Get short progress updates while long replies and tasks run, set with `updates`.
@@ -74,6 +74,7 @@ Semantic Versioning.
 - Preserve supported rich formatting in channels, including streamed edits and scheduled messages.
 - Research user-supplied URLs with live Codex search and distinguish retrieval failures from missing pages.
 - Give agents file, Git, shell, browser, and desktop tools with access controls on every platform.
+- Keep each role's data in its own chat and its shell within its files level, using Landlock or the macOS sandbox.
 - Connect agents and tools through ACP, A2A, AG-UI, and MCP.
 - Save memories and organize data across conversations.
 - Run scheduled tasks once and deliver results independently to multiple chats.
@@ -82,3 +83,4 @@ Semantic Versioning.
 - Make contribloop recover from stale verification, commit-hook failures, and invalid PR metadata until checks pass.
 - Poll pending contribution CI every five minutes by default, configurable with `--ci-interval`.
 - Infer concise, single-word contribution branch names from the changes.
+- Set up plugins from environment variables with `setup --from-env`, without a terminal.

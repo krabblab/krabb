@@ -254,6 +254,17 @@ pub(super) fn conversation(session: &str, root: &Path) -> Result<PathBuf, Plugin
     Ok(path)
 }
 
+/// The folder of its own that a role with the `folder` files level works in for SESSION, kept
+/// with the runtime data of the shared WORKSPACE. It is a plain folder, so it needs no Git
+/// worktree setup.
+pub(super) fn folder(session: &str, workspace: &Path) -> Result<PathBuf, PluginError> {
+    if !super::state::valid(session) {
+        return Err("The conversation folder is unavailable.".into());
+    }
+
+    Ok(krabb_file::directory(workspace, &Path::new(".krabb/folders").join(session))?)
+}
+
 pub(super) fn media(workspace: &Path, channel: &str) -> std::io::Result<PathBuf> {
     let relative = media_path(workspace, channel);
     krabb_file::directory(workspace, &relative)

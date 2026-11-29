@@ -8,7 +8,10 @@ use crate::{Config, PluginError};
 
 #[derive(Debug, clap::Subcommand)]
 pub(crate) enum Command {
-    #[command(about = "Show each role's effective preset and admin level, globally and per place.")]
+    #[command(
+        about = "Show each role's preset, admin level, visibility, and files level, globally \
+                 and per place."
+    )]
     List,
     #[command(
         about = "Give a role a preset, and optionally an admin level, globally or in one place."
@@ -35,6 +38,8 @@ pub(crate) fn run(command: Command, root: &Path, json: bool) -> Result<(), Plugi
             let places = places(&config);
 
             if json {
+                let confined = confined();
+
                 let value: Vec<_> = places
                     .iter()
                     .map(|(place, grants)| {
@@ -43,6 +48,7 @@ pub(crate) fn run(command: Command, root: &Path, json: bool) -> Result<(), Plugi
                         .map(|grant| serde_json::json!({
                             "role": grant.role, "preset": grant.preset,
                             "elevation": grant.elevation, "visibility": grant.visibility,
+                            "files": grant.files, "limit": mark(grant, confined),
                         }))
                         .collect::<Vec<_>>()})
                     })
@@ -243,6 +249,20 @@ fn places(config: &Config) -> Vec<(String, Vec<Grant>)> {
 }
 
 fn listing(config: &Config, places: &[(String, Vec<Grant>)]) -> String {
+    listing_with(config, places, confined())
+}
+
+/// Whether a container or OS sandbox holds the shell to each role's file limit here.
+fn confined() -> bool {
+    matches!(
+        crate::permissions::Place::current(),
+        crate::permissions::Place::Container(_) | crate::permissions::Place::Sandbox(_)
+    )
+}
+
+/// The listing, with each role's file limit marked enforced when CONFINED, that is when a
+/// container or OS sandbox holds the shell to it, and advisory otherwise.
+fn listing_with(config: &Config, places: &[(String, Vec<Grant>)], confined: bool) -> String {
     let mut text = String::from("Access by role");
 
     if super::legacy(config) {
@@ -257,16 +277,43 @@ fn listing(config: &Config, places: &[(String, Vec<Grant>)]) -> String {
 
         for grant in grants {
             text.push_str(&format!(
-                "\n  {:<6}  {:<8}  admin {:<8}  sees {}",
+                "\n  {:<6}  {:<8}  admin {:<8}  sees {:<11}  {}",
                 grant.role.name(),
                 grant.preset.name(),
                 grant.elevation.name(),
-                grant.visibility.name()
+                grant.visibility.name(),
+                files(grant, confined)
             ));
+        }
+
+        if !confined && !super::legacy(config) {
+            text.push_str(
+                "\n  File limits are advisory: no container or OS sandbox is available, so \
+                 commands can open any file this user can.",
+            );
         }
     }
 
     text
+}
+
+/// GRANT's file limit and whether anything holds the shell to it.
+fn files(grant: &Grant, confined: bool) -> String {
+    match (grant.files, mark(grant, confined)) {
+        (Some(files), Some(mark)) => format!("files {files} ({mark})"),
+        _ => "no files".into(),
+    }
+}
+
+/// Whether GRANT's file limit is enforced, advisory, or lifted, or none without file tools.
+fn mark(grant: &Grant, confined: bool) -> Option<&'static str> {
+    grant.files?;
+
+    Some(match super::files::reach(grant) {
+        Some("host") => "unconfined",
+        _ if confined => "enforced",
+        _ => "advisory",
+    })
 }
 
 /// The configuration key that holds ROLE's setting in PLACE.

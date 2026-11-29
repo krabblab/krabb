@@ -27,12 +27,12 @@ krabb status [--json]
 krabb version [--json]
 krabb update [<version>] [-y|--yes] [--json]
 krabb update --rollback [-y|--yes] [--json]
-krabb migrate [--finish [-y|--yes] | --undo] [--json]
+krabb migrate [--finish [-y|--yes]] [--json]
 krabb completion <bash|fish|powershell|zsh>
 krabb plugin list [<page>] [--json]
-krabb plugin setup <id> [--no-activate] [--json]
+krabb plugin setup <id> [--no-activate] [--from-env] [--json]
 krabb plugin check <id> [--json]
-krabb <id> setup [--no-activate] [--json]
+krabb <id> setup [--no-activate] [--from-env] [--json]
 krabb plugin install <id>[@<version>|@latest]... [--source <path-or-url>] [--revision <rev>] [--link] [--unstable] [-y|--yes] [--json]
 krabb plugin versions <id> [--json]
 krabb plugin update [-y|--yes] [--json]
@@ -376,6 +376,7 @@ conversation: `/memory` and `/data` need the conversation's tool access, and `/s
 limited to local clients. `/hatch` changes Krabb everywhere, so only the CLI, the TUI, and the
 channel's configured `owner` can use it, and the same goes for changing access with
 `/access`; a change above a role's default states its risk and needs `confirm` at the end.
+[Access](access.md) explains roles, presets, and what each one allows.
 `/model <model>` affects only this conversation.
 `/session new` archives the earlier messages. `/session clear` deletes history only
 after the same sender repeats it with the four-digit code it returns, within two
@@ -816,11 +817,12 @@ their own.
 
 ### Moving An Older Home
 
-`krabb migrate` moves a home kept in one folder, such as `~/.config/krabb`, into the
-folders the OS expects, and restarts the service on them. The first command after
-updating from before 0.1.0-rc.7 does this on its own. `krabb migrate --finish` deletes
-the old folder once the moved home works, and `krabb migrate --undo` moves back. See
-[Storage](storage.md#moving-an-older-home) for each step.
+Updating from before 0.1.0-rc.7 moves a home kept in one folder, such as `~/.config/krabb`,
+into the folders the OS expects, and the update rolls back if it cannot. A Krabb installed
+over such a home without `krabb update` moves it at its first command, and
+`krabb migrate` does the same by hand. `krabb migrate --finish` deletes the old folder once
+the moved home works. See [Storage](storage.md#moving-an-older-home) for each step.
+
 ## Providers And Agent Interoperability
 
 Use `krabb plugin list` and `krabb doctor` to inspect installed capabilities.

@@ -333,3 +333,66 @@ fn a_home_reached_through_a_link_relocates_its_real_paths() {
 
     assert_eq!(moved.locate(Path::new("/elsewhere/a")), None);
 }
+
+#[test]
+fn a_move_leaves_a_marker_that_names_the_new_home_until_it_goes_back() {
+    let fixture = Fixture::new("marker");
+    let target = fixture.target(Os::Linux);
+    let record = copy(&fixture.legacy, &target).unwrap();
+
+    let marker = std::fs::read_to_string(fixture.legacy.join(krabb_file::MOVED)).unwrap();
+    let marker: Value = serde_json::from_str(&marker).unwrap();
+
+    assert_eq!(marker["to"], target.data().display().to_string());
+
+    back(target.data(), &record).unwrap();
+
+    assert!(!fixture.legacy.join(krabb_file::MOVED).exists());
+}
+
+#[test]
+fn only_a_home_from_before_the_layout_moves_during_an_update() {
+    let fixture = Fixture::new("older");
+    let target = fixture.target(Os::Linux);
+
+    assert!(older(&fixture.legacy, &fixture.legacy, &target));
+    assert!(!older(&fixture.root.join("elsewhere"), &fixture.legacy, &target));
+
+    std::fs::create_dir_all(target.data()).unwrap();
+
+    assert!(!older(&fixture.legacy, &fixture.legacy, &target));
+
+    std::fs::remove_dir_all(target.data()).unwrap();
+    std::fs::remove_dir_all(fixture.legacy.join("data")).unwrap();
+
+    assert!(!older(&fixture.legacy, &fixture.legacy, &target));
+}
+
+#[test]
+fn reverting_a_move_deletes_the_copy_and_its_marker() {
+    let fixture = Fixture::new("revert");
+    let target = fixture.target(Os::Linux);
+    let record = copy(&fixture.legacy, &target).unwrap();
+    let data = target.data().to_path_buf();
+
+    Update { data: data.clone(), record }.revert().unwrap();
+
+    assert!(!data.exists());
+    assert!(!fixture.legacy.join(krabb_file::MOVED).exists());
+    assert!(fixture.legacy.join("credentials.json").is_file());
+}
+
+#[test]
+fn each_rollback_sets_the_moved_home_aside_under_a_new_name() {
+    let fixture = Fixture::new("aside");
+    let target = fixture.target(Os::Linux);
+
+    let first = copy(&fixture.legacy, &target).unwrap();
+    let kept = back(target.data(), &first).unwrap();
+
+    let second = copy(&fixture.legacy, &target).unwrap();
+    let again = back(target.data(), &second).unwrap();
+
+    assert_ne!(kept, again);
+    assert!(kept.is_dir() && again.is_dir());
+}

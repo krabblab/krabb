@@ -24,6 +24,8 @@ See [shared setup](../../../krabb-docs/authentication.md#plugin-setup) for encry
 storage, daemon activation, environment overrides, and service configuration.
 The legacy `discord` keyring entry remains supported with `KRABB_KEYRING=1`.
 
+See [Access](../../../krabb-docs/access.md) for what each sender may do.
+
 ## Commands
 
 On its first poll the plugin registers Krabb's shared commands as Discord application

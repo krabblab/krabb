@@ -226,7 +226,12 @@ fn context_visibility_does_not_grant_another_chat_task_authority() {
         serde_json::from_value(json!({"data":["context"],"resources":["clients.viewer"]})).unwrap(),
     ]);
 
-    let scope = sharing::sources(&fixture.context.config, &viewer, sharing::Data::Context);
+    let scope = sharing::sources(
+        &fixture.context.config,
+        &viewer,
+        sharing::Data::Context,
+        sharing::Visibility::Integration,
+    );
 
     assert!(scope.contains(&Principal::Client("desktop".into())));
 
