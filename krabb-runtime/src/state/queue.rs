@@ -1,6 +1,20 @@
 use super::*;
 
 impl Store {
+    /// Marks the turn reserved for session ID as begun, in a saved change, so a crash after it
+    /// never puts its message back in the queue.
+    pub fn begin_turn(&mut self, id: &str) -> std::io::Result<()> {
+        if self.sessions.get(id).is_none_or(|session| session.starting.is_none()) {
+            return Ok(());
+        }
+
+        self.change(|store| {
+            if let Some(session) = store.sessions.get_mut(id) {
+                session.starting = None;
+            }
+        })
+    }
+
     /// Removes SENDER's queued message before its turn starts, and returns whether it was waiting.
     pub fn unqueue(&mut self, id: &str, request: &str, sender: &str) -> std::io::Result<bool> {
         let Some(session) = self.sessions.get(id) else {
@@ -139,6 +153,33 @@ mod tests {
     }
 
     #[test]
+    fn a_cancelled_or_begun_turn_never_returns_its_message_to_the_queue() {
+        let (root, mut store) = store("settled");
+
+        store.queue_with_roles("main", typed("1", "tui"), Vec::new()).unwrap();
+        store.reserve_next("main", "owner".into(), "tui").unwrap();
+        store.set_status("main", "cancelled").unwrap();
+
+        assert!(store.sessions["main"].queued.is_empty());
+        assert!(store.sessions["main"].starting.is_none());
+
+        store.set_status("main", "idle").unwrap();
+        store.queue_with_roles("main", typed("2", "tui"), Vec::new()).unwrap();
+        store.reserve_next("main", "owner".into(), "tui").unwrap();
+        store.begin_turn("main").unwrap();
+
+        let reloaded = Store::load(root.join("sessions.json")).unwrap();
+
+        assert!(reloaded.sessions["main"].starting.is_none(), "the start must be saved");
+
+        store.set_status("main", "idle").unwrap();
+
+        assert!(store.sessions["main"].queued.is_empty());
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn starts_queued_messages_in_order_and_only_when_idle() {
         let (root, mut store) = store("order");
 
@@ -155,8 +196,7 @@ mod tests {
         assert_eq!(first.id, "1");
         assert!(store.reserve_next("main", "b".into(), "tui").unwrap().is_none());
 
-        // The first turn begins, as `session.answer` marks it, and then settles.
-        store.sessions.get_mut("main").unwrap().starting = None;
+        store.begin_turn("main").unwrap();
         store.set_status("main", "idle").unwrap();
 
         let second = store.reserve_next("main", "b".into(), "tui").unwrap().unwrap();

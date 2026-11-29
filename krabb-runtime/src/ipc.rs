@@ -402,8 +402,6 @@ impl<'a> Reservation<'a> {
 
         session.reservation_active = true;
 
-        session.starting = None;
-
         Ok(Self {
             sessions: &state.sessions,
             id,
@@ -546,7 +544,6 @@ async fn session_answer(
             .ok_or((-32000, "Session reservation owner is unavailable.".to_owned()))?;
 
         session.reservation_active = true;
-        session.starting = None;
 
         Ok((session.model.clone(), session.workspace.clone(), owner))
     })();
@@ -655,6 +652,14 @@ async fn session_answer(
 
         None => super::media_root_at(&state.home),
     };
+
+    // From here the turn may run tools, so a crash must never put its message back in the queue.
+    if let Err(error) =
+        state.sessions.lock().map_err(lock).and_then(|mut store| store.begin_turn(id))
+    {
+        let message = super::diagnostic(super::sentence(error.to_string()));
+        return write_frame(output, IpcResponse::fail(request.id, -32000, message)).await;
+    }
 
     let mut failed_tool = None;
 
@@ -4006,7 +4011,7 @@ for line in sys.stdin:
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn tui_stream_failure_awaits_cleanup_and_finalizes_the_turn() {
+    async fn a_broken_stream_detaches_the_turn_and_still_saves_its_reply() {
         use tokio::io::AsyncWriteExt;
 
         let state = pending_tui_provider("stream").await;
@@ -4026,20 +4031,23 @@ for line in sys.stdin:
             json!({"id": "turn", "plugin": "fixture"}),
         );
 
-        assert!(
-            tokio::time::timeout(
-                Duration::from_secs(5),
-                super::session_answer(&request, &state, &mut output),
-            )
-            .await
-            .unwrap()
-            .is_err()
-        );
+        let release = async {
+            while !state.home.join("started-0").exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
 
-        tokio::time::timeout(Duration::from_secs(1), cancel.wait()).await.unwrap();
+            std::fs::write(state.home.join("release-0"), "").unwrap();
+        };
 
-        assert!(cancel.requested());
-        assert!(!state.cancels.lock().unwrap().contains_key("turn"));
+        let (answered, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(super::session_answer(&request, &state, &mut output), release)
+        })
+        .await
+        .unwrap();
+
+        let _ = answered;
+
+        assert!(!cancel.requested(), "a lost window must not cancel the turn");
 
         {
             let sessions = state.sessions.lock().unwrap();
@@ -4047,22 +4055,19 @@ for line in sys.stdin:
 
             assert_eq!(session.status, "idle");
             assert!(!session.reservation_active);
-            assert_eq!(session.messages.len(), 1);
+
+            let replies = session
+                .messages
+                .iter()
+                .filter(|message| {
+                    message.content.iter().any(|item| item.render() == "fresh answer")
+                })
+                .count();
+
+            assert_eq!(replies, 1, "the reply is saved once for the next window");
         }
 
-        let provider = state.plugins.get("fixture").await.unwrap();
-
-        let reply = tokio::time::timeout(
-            Duration::from_secs(5),
-            provider.call(krabb_core::types::Request::call(7, "generate", json!({}))),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-
-        assert_eq!(reply.result.unwrap()["text"], "fresh answer");
-
-        provider.stop().await.unwrap();
+        state.plugins.get("fixture").await.unwrap().stop().await.unwrap();
         std::fs::remove_dir_all(&state.home).unwrap();
     }
 

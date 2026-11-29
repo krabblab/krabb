@@ -1639,6 +1639,7 @@ impl Store {
             session.status = status.into();
             session.reservation_until = None;
             session.reservation_owner = None;
+            session.starting = None;
             session.updated = now();
 
             if let Some(delivery_id) = delivery_id
@@ -1803,7 +1804,9 @@ impl Store {
 
             session.status = status.into();
 
-            if status != "working" {
+            if status == "cancelled" {
+                session.starting = None;
+            } else if status != "working" {
                 session.reservation_until = None;
                 session.reservation_owner = None;
                 session.requeue_start();
@@ -1843,6 +1846,7 @@ impl Store {
                 session.status = "working".into();
                 session.reservation_until = Some(now().saturating_add(TUI_RESERVATION_TTL));
                 session.reservation_owner = Some(owner);
+                session.starting = None;
                 session.updated = now();
             }
         })

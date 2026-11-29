@@ -1673,8 +1673,8 @@ struct Turn<'a, R, W> {
     sequence: &'a mut u64,
 }
 
-/// Runs the saved turn of REQUEST under RESERVATION, handling input typed while it runs.
-/// How a turn ended, which decides whether the queue moves on.
+/// How a turn ended, which decides whether the queue moves on: an interrupted turn counts as
+/// answered, so Esc moves to the next message as a chat does.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Ended {
     Quit,
@@ -1682,6 +1682,7 @@ enum Ended {
     Failed,
 }
 
+/// Runs the saved turn of REQUEST under RESERVATION, handling input typed while it runs.
 async fn turn<R, W, C, F>(
     link: Turn<'_, R, W>,
     mut reservation: SessionReservation,
@@ -1919,7 +1920,7 @@ where
     output.write_all(b"> ").await?;
     output.flush().await?;
 
-    Ok(if request_succeeded { Ended::Answered } else { Ended::Failed })
+    Ok(if request_succeeded || interrupted { Ended::Answered } else { Ended::Failed })
 }
 
 fn workspace_root(home: &str, session_workspace: Option<&str>) -> PathBuf {
