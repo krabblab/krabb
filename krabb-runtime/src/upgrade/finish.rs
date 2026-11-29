@@ -70,6 +70,14 @@ pub(super) async fn run(
     let moved = crate::migrate::during_update(root)?;
     let home = moved.as_ref().map_or(root, |moved| moved.data());
 
+    // The daemon that starts on the moved home finds its copy of the recovery point not yet
+    // accepted; holding the lock there too tells it this activation still runs, not that an
+    // update died, which it would otherwise roll back.
+    let moved_finishing = match &moved {
+        Some(moved) => Some(lock_at(moved.data(), interrupted::FINISH_LOCK)?),
+        None => None,
+    };
+
     let started = complete(home, dir, &plan, start, &service, report, json).await;
 
     // The moved home's copy of the recovery point counts as accepted only once activation is
@@ -78,6 +86,9 @@ pub(super) async fn run(
         (Ok(()), Some(moved)) => crate::upgrade::accept_recovery(moved.data()),
         (started, _) => started,
     };
+
+    // Released before any revert, since Windows cannot delete a folder with a file open in it.
+    drop(moved_finishing);
 
     // The update that called this restores the previous release and its old folder when
     // activation fails, so the moved copy goes too, or a `KRABB_HOME` would follow its marker.
