@@ -39,6 +39,7 @@ use tokio::{
 
 use tracing::{debug, error, info, warn};
 
+mod access;
 mod accounting;
 mod agent;
 mod answer;
@@ -87,6 +88,7 @@ mod pdf;
 mod permissions;
 mod plugins;
 mod process;
+mod progress;
 mod recovery;
 mod releases;
 mod requirement;
@@ -137,6 +139,7 @@ mod status;
 mod storage;
 pub(crate) mod terminal;
 mod turns;
+mod typing;
 mod updates;
 mod upgrade;
 mod worktree;
@@ -222,8 +225,9 @@ const SCHEDULE_CALL_RANGE: u64 = 1 << 20;
 type WorkspaceLocks = Arc<AsyncMutex<HashMap<PathBuf, Arc<AsyncMutex<()>>>>>;
 const COMMAND_OUTPUT: usize = 2 * 1024 * 1024;
 /// Tools the host owns; plugins may not register these names.
-const HOST_TOOLS: [&str; 12] = [
+const HOST_TOOLS: [&str; 13] = [
     routing::NAME,
+    progress::NAME,
     tasks::CONTROLS[0],
     tasks::CONTROLS[1],
     tasks::CONTROLS[2],
@@ -361,6 +365,7 @@ impl Plugins {
 pub(crate) struct Live {
     hello: Hello,
     approvals: bool,
+    typing: Option<typing::Indicator>,
     process: Arc<AsyncMutex<Option<Process>>>,
     turns: Arc<turns::Turns>,
     restart_generation: Arc<std::sync::atomic::AtomicU64>,
@@ -414,6 +419,7 @@ impl Live {
         Self {
             hello: process.hello.clone(),
             approvals: process.approvals,
+            typing: process.typing,
             process: Arc::new(AsyncMutex::new(Some(process))),
             turns: Arc::default(),
             restart_generation: Arc::default(),
@@ -421,10 +427,11 @@ impl Live {
     }
 
     /// The same slot under a new version, so callers holding this one reach the new process.
-    fn successor(&self, hello: Hello, approvals: bool) -> Self {
+    fn successor(&self, hello: Hello, approvals: bool, typing: Option<typing::Indicator>) -> Self {
         Self {
             hello,
             approvals,
+            typing,
             process: Arc::clone(&self.process),
             turns: Arc::clone(&self.turns),
             restart_generation: Arc::clone(&self.restart_generation),
@@ -686,6 +693,8 @@ fn validate_registered_args(
     };
 
     let mut model_args = args.clone();
+
+    approval::purpose::take(&registry.specs, name, &mut model_args);
 
     if let Value::Object(values) = &mut model_args {
         values.remove("approve");
@@ -1099,6 +1108,13 @@ pub(crate) struct Config {
     shell: bool,
     approval: String,
     tools: bool,
+    updates: progress::Updates,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preset: Option<access::Preset>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    roles: BTreeMap<access::Role, access::RoleSetting>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    rules: Vec<access::rules::Rule>,
     #[serde(default)]
     scheduler: SchedulerConfig,
     inference: inference::Config,
@@ -1122,6 +1138,10 @@ impl Default for Config {
             shell: false,
             approval: "prompt".into(),
             tools: false,
+            updates: progress::Updates::default(),
+            preset: None,
+            roles: BTreeMap::new(),
+            rules: Vec::new(),
             scheduler: SchedulerConfig::default(),
             inference: inference::Config::default(),
             operations: operations::Config::default(),
@@ -1167,6 +1187,12 @@ struct ClientConfig {
     visibility: Option<Vec<sharing::Rule>>,
     #[serde(default)]
     approval: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    updates: Option<progress::Updates>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preset: Option<access::Preset>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    roles: BTreeMap<access::Role, access::RoleSetting>,
 }
 
 impl Default for ClientConfig {
@@ -1180,6 +1206,9 @@ impl Default for ClientConfig {
             worktree: false,
             visibility: None,
             approval: None,
+            updates: None,
+            preset: None,
+            roles: BTreeMap::new(),
         }
     }
 }
@@ -1194,14 +1223,29 @@ impl Config {
     }
 
     fn client_tools(&self, id: &str) -> bool {
-        self.clients.get(id).and_then(|client| client.tools).unwrap_or(id == client::TUI)
+        access::client(
+            self,
+            self.clients.get(id).and_then(|client| client.tools),
+            id == client::TUI,
+        )
     }
 
     fn client_shell(&self, id: &str) -> bool {
-        self.clients.get(id).and_then(|client| client.shell).unwrap_or(self.shell)
+        access::client(self, self.clients.get(id).and_then(|client| client.shell), self.shell)
     }
 
     fn validate(&self) -> Result<(), String> {
+        if self.rules.len() > access::rules::LIMIT {
+            return Err(format!("Keep at most {} rules.", access::rules::LIMIT));
+        }
+
+        if let Some(rule) = self.rules.iter().find(|rule| !rule.valid()) {
+            return Err(format!(
+                "Rule {} must be shell_run with a command or file_write with a path.",
+                rule.id
+            ));
+        }
+
         context::validate(self)?;
         self.inference.validate()?;
         self.operations.validate()?;
@@ -1302,10 +1346,16 @@ struct ChannelConfig {
     visibility: Option<Vec<sharing::Rule>>,
     #[serde(default)]
     approval: Option<String>,
-    #[serde(default)]
-    tools: bool,
-    #[serde(default)]
-    shell: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    updates: Option<progress::Updates>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tools: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shell: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preset: Option<access::Preset>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    roles: BTreeMap<access::Role, access::RoleSetting>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -1330,6 +1380,9 @@ struct Manifest {
     /// Whether a channel plugin shows `approval` prompts and reports their `callback`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     approvals: bool,
+    /// How long a channel's typing indicator lasts and whether the channel can clear it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    typing: Option<typing::Indicator>,
     #[serde(default)]
     commands: Vec<CommandSpec>,
     /// The schema of the plugin's saved state and the older ones it migrates when it starts.
@@ -1371,6 +1424,14 @@ impl Manifest {
 
         if let Some(state) = &self.state {
             state.validate()?;
+        }
+
+        if let Some(typing) = &self.typing {
+            if !self.capabilities.iter().any(|capability| capability == "channel") {
+                return Err("Only channel plugins declare a typing indicator.".into());
+            }
+
+            typing.validate()?;
         }
 
         let mut capabilities = self.capabilities.clone();
@@ -1851,6 +1912,8 @@ fn command_label(command: &Command) -> &'static str {
         Command::Hatch(_) => "hatch",
         Command::Doctor(_) => "doctor",
         Command::Config(_) => "config",
+        Command::Access { .. } => "access",
+        Command::Approval { .. } => "approval",
         Command::Worktree { .. } => "worktree",
         Command::Workspace { .. } => "workspace",
         Command::Status(_) => "status",
@@ -1907,6 +1970,8 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Command::Hatch(args) => hatch::run(args, &home(), json).await?,
         Command::Doctor(args) => doctor(args.fix, json)?,
         Command::Config(args) => config_command(args.command, &home(), json).await?,
+        Command::Access { command } => access::command::run(command, &home(), json)?,
+        Command::Approval { command } => access::rules::run(command, &home(), json).await?,
         Command::Worktree { command } => worktree::run(command, &home(), json).await?,
 
         Command::Workspace { path, owner } => {
@@ -2766,24 +2831,10 @@ fn allowed(policy: &ChannelConfig, event: &serde_json::Value, chat: &str) -> boo
         return false;
     }
 
-    let sender = event_id(&event["sender"]).unwrap_or_default();
-
-    let roles =
-        event["roles"].as_array().into_iter().flatten().filter_map(event_id).collect::<Vec<_>>();
-
     let restricted =
         policy.owner.is_some() || !policy.admin.is_empty() || !policy.member.is_empty();
 
-    !restricted
-        || policy.owner.as_deref() == Some(sender.as_str())
-        || policy
-            .admin
-            .iter()
-            .any(|value| value == &sender || roles.iter().any(|role| role == value))
-        || policy
-            .member
-            .iter()
-            .any(|value| value == &sender || roles.iter().any(|role| role == value))
+    !restricted || access::sender(policy, event).is_some()
 }
 
 fn tools_allowed(
@@ -2792,55 +2843,17 @@ fn tools_allowed(
     chat: &str,
     approvals: bool,
 ) -> bool {
-    if !approvals || !policy.tools || !allowed(policy, event, chat) {
-        return false;
-    }
-
-    if event["private"] != true {
-        return true;
-    }
-
-    let sender = event_id(&event["sender"]).unwrap_or_default();
-
-    let roles =
-        event["roles"].as_array().into_iter().flatten().filter_map(event_id).collect::<Vec<_>>();
-
-    policy.allow.iter().any(|value| value == chat)
-        || policy.owner.as_deref() == Some(sender.as_str())
-        || policy
-            .admin
-            .iter()
-            .any(|value| value == &sender || roles.iter().any(|role| role == value))
-        || policy
-            .member
-            .iter()
-            .any(|value| value == &sender || roles.iter().any(|role| role == value))
+    approvals && schedule_allowed(policy, event, chat)
 }
 
 fn schedule_allowed(policy: &ChannelConfig, event: &serde_json::Value, chat: &str) -> bool {
-    if !policy.tools || !allowed(policy, event, chat) {
+    if policy.tools != Some(true) || !allowed(policy, event, chat) {
         return false;
     }
 
-    if event["private"] != true {
-        return true;
-    }
-
-    let sender = event_id(&event["sender"]).unwrap_or_default();
-
-    let roles =
-        event["roles"].as_array().into_iter().flatten().filter_map(event_id).collect::<Vec<_>>();
-
-    policy.allow.iter().any(|value| value == chat)
-        || policy.owner.as_deref() == Some(sender.as_str())
-        || policy
-            .admin
-            .iter()
-            .any(|value| value == &sender || roles.iter().any(|role| role == value))
-        || policy
-            .member
-            .iter()
-            .any(|value| value == &sender || roles.iter().any(|role| role == value))
+    event["private"] != true
+        || policy.allow.iter().any(|value| value == chat)
+        || access::sender(policy, event).is_some()
 }
 
 fn channel_shell_allowed(
@@ -2850,7 +2863,7 @@ fn channel_shell_allowed(
     approvals: bool,
     shell_enabled: bool,
 ) -> bool {
-    shell_enabled || (policy.shell && tools_allowed(policy, event, chat, approvals))
+    shell_enabled || (policy.shell == Some(true) && tools_allowed(policy, event, chat, approvals))
 }
 
 fn mentions(text: &str, marker: &str) -> bool {

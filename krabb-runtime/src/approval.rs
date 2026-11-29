@@ -10,6 +10,10 @@ use serde_json::Value;
 use subtle::ConstantTimeEq;
 use tokio::sync::{oneshot, watch};
 
+pub(crate) mod facts;
+pub(crate) mod purpose;
+mod shell;
+
 const LIMIT: usize = 32;
 const LIFE: Duration = Duration::from_secs(300);
 const ID_BYTES: usize = 12;
@@ -25,11 +29,17 @@ pub(crate) struct Target {
     pub session: String,
     pub tool: String,
     pub args: Value,
+    /// The role of the person whose turn asked, under a preset; only that role or a higher one
+    /// may approve.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requester: Option<crate::access::Role>,
 }
 
 pub(crate) struct Challenge {
     pub approve: String,
     pub deny: String,
+    /// Approves and saves a lasting rule; a channel shows it only under a preset.
+    pub always: String,
     pub answer: oneshot::Receiver<bool>,
 }
 
@@ -38,10 +48,13 @@ pub(crate) struct View {
     pub id: String,
     pub target: Target,
     pub expires: u64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub summary: String,
 }
 
 struct Pending {
     target: Target,
+    summary: String,
     workspace: Option<String>,
     expires: u64,
     answer: oneshot::Sender<bool>,
@@ -52,21 +65,38 @@ pub(crate) struct Gate {
     key: [u8; 32],
     pending: BTreeMap<String, Pending>,
     decisions: Vec<(Target, Option<String>, bool, u64)>,
+    /// The "Always allow" rules in force, loaded at start and added to as people save them.
+    pub rules: Vec<crate::access::rules::Rule>,
+    /// Requests answered with "Always allow" whose rule the caller still has to save.
+    lasting: Vec<(String, Target)>,
 }
 
 impl Gate {
     pub fn new() -> io::Result<Self> {
         let mut key = [0_u8; 32];
         getrandom::fill(&mut key).map_err(io::Error::other)?;
-        Ok(Self { key, pending: BTreeMap::new(), decisions: Vec::new() })
+        Ok(Self {
+            key,
+            pending: BTreeMap::new(),
+            decisions: Vec::new(),
+            rules: Vec::new(),
+            lasting: Vec::new(),
+        })
     }
 
     #[cfg(test)]
     pub fn issue(&mut self, target: Target) -> io::Result<Challenge> {
-        self.issue_in(target, None)
+        self.issue_in(target, None, String::new())
     }
 
-    pub fn issue_in(&mut self, target: Target, workspace: Option<String>) -> io::Result<Challenge> {
+    /// Issues a challenge for TARGET in WORKSPACE. SUMMARY describes it for listings; the
+    /// challenge binds only the target, the workspace, and its expiry.
+    pub fn issue_in(
+        &mut self,
+        target: Target,
+        workspace: Option<String>,
+        summary: String,
+    ) -> io::Result<Challenge> {
         let now = now()?;
         let target_size = serde_json::to_vec(&target).map_err(io::Error::other)?.len();
 
@@ -89,11 +119,12 @@ impl Gate {
         let expires = now.saturating_add(LIFE.as_secs());
         let (answer, receiver) = oneshot::channel();
         let (completion, _) = watch::channel(());
-        let pending = Pending { target, workspace, expires, answer, completion };
+        let pending = Pending { target, summary, workspace, expires, answer, completion };
         let approve = token(&self.key, &id, &pending, b'a')?;
         let deny = token(&self.key, &id, &pending, b'd')?;
+        let always = token(&self.key, &id, &pending, b'l')?;
         self.pending.insert(id, pending);
-        Ok(Challenge { approve, deny, answer: receiver })
+        Ok(Challenge { approve, deny, always, answer: receiver })
     }
 
     #[cfg(test)]
@@ -151,7 +182,27 @@ impl Gate {
             return None;
         }
 
-        self.complete(id, action == b'a', now)
+        let target = pending.target.clone();
+        let answered = self.complete(id, action != b'd', now)?;
+
+        if action == b'l' {
+            self.lasting.push((id.to_owned(), target));
+        }
+
+        Some(answered)
+    }
+
+    /// A gate that starts with the saved RULES in force.
+    pub fn with_rules(rules: Vec<crate::access::rules::Rule>) -> io::Result<Self> {
+        Ok(Self { rules, ..Self::new()? })
+    }
+
+    /// Takes the request with ID if it was answered with "Always allow", so each answer saves
+    /// only its own rule, with its own approver's role.
+    pub fn lasting(&mut self, id: &str) -> Option<Target> {
+        let index = self.lasting.iter().position(|(answered, _)| answered == id)?;
+
+        Some(self.lasting.remove(index).1)
     }
 
     fn complete(&mut self, id: &str, approved: bool, now: u64) -> Option<bool> {
@@ -219,6 +270,7 @@ impl Gate {
                 id: id.clone(),
                 target: pending.target.clone(),
                 expires: pending.expires,
+                summary: pending.summary.clone(),
             })
             .collect())
     }
@@ -236,6 +288,16 @@ impl Gate {
         }
 
         self.complete(id, approved, now)
+    }
+
+    /// Approves the local request with ID and keeps it for a lasting rule, as "Always allow".
+    pub fn resolve_local_lasting(&mut self, id: &str) -> Option<bool> {
+        let target = self.pending.get(id)?.target.clone();
+        let resolved = self.resolve_local(id, true)?;
+
+        self.lasting.push((id.to_owned(), target));
+
+        Some(resolved)
     }
 }
 
@@ -282,6 +344,7 @@ fn decode(value: &str) -> Option<(&str, u8, [u8; MAC_BYTES])> {
     let action = match action {
         "a" => b'a',
         "d" => b'd',
+        "l" => b'l',
         _ => return None,
     };
 
@@ -315,6 +378,7 @@ mod tests {
             session: "telegram-8-thread-4".into(),
             tool: "write".into(),
             args: json!({"path": "note.txt", "text": "hello"}),
+            requester: None,
         }
     }
 
@@ -376,7 +440,8 @@ mod tests {
         destination.session = "another-conversation".into();
 
         for approved in [true, false] {
-            let challenge = gate.issue_in(source.clone(), workspace.clone()).unwrap();
+            let challenge =
+                gate.issue_in(source.clone(), workspace.clone(), String::new()).unwrap();
             let id = gate.list().unwrap()[0].id.clone();
 
             assert_eq!(gate.resolve_local(&id, approved), Some(approved));
@@ -393,7 +458,7 @@ mod tests {
 
         let mut cancelled = source;
         cancelled.args = serde_json::json!({"path": "cancelled.txt"});
-        let challenge = gate.issue_in(cancelled.clone(), workspace.clone()).unwrap();
+        let challenge = gate.issue_in(cancelled.clone(), workspace.clone(), String::new()).unwrap();
         let id = gate.list().unwrap()[0].id.clone();
         drop(challenge.answer);
 
@@ -562,7 +627,7 @@ mod tests {
         let mut gate = Gate::new().unwrap();
         let operation = target();
         let workspace = Some("/workspace".into());
-        let challenge = gate.issue_in(operation.clone(), workspace.clone()).unwrap();
+        let challenge = gate.issue_in(operation.clone(), workspace.clone(), String::new()).unwrap();
 
         assert_eq!(
             gate.resolve(
@@ -586,7 +651,7 @@ mod tests {
         gate.decisions[0].3 = 0;
 
         assert_eq!(gate.decision(&operation, &workspace, |_| true), None);
-        let challenge = gate.issue_in(operation.clone(), workspace.clone()).unwrap();
+        let challenge = gate.issue_in(operation.clone(), workspace.clone(), String::new()).unwrap();
 
         assert_eq!(
             gate.resolve(

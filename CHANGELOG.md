@@ -8,17 +8,25 @@ Semantic Versioning.
 ### Added
 
 - Give your Krabb a name, personality, and writing style with `krabb hatch` or `/hatch`.
+- Get short progress updates while long replies and tasks run, set with `updates`.
 - Keep Krabb honest and careful with a built-in charter that personalization cannot remove.
 - Ask Krabb why a capability is off and get the exact command that turns it on.
+- Choose a security preset for each role, channel, or client: chat, hardened, standard, or loose.
+- Answer an approval with Always allow to stop Krabb asking for the same action.
+- Let approved admin commands use sudo, with the sudoers rule offered by `krabb init`.
+- Answer approvals and save rules from the CLI with `krabb approval`.
 - Let Krabb read the GIFs, stickers, PDFs, and audio files you send in chat.
 - Attach files and clipboard images in the TUI by pasting a path or pressing Ctrl+V.
+- Select and copy text with the mouse in the TUI, and click to move the cursor or approve.
 - Let Krabb turn its own tools, shell, or approval on or off when you ask and approve.
+- See what each approval does in plain words, with Krabb's reason, before you decide.
 - Install official plugins from the plugin index without a source checkout.
 - List and install any published plugin version with `krabb plugin versions`.
 - Install pre-release plugins with `krabb plugin install --unstable`.
 - Recover interrupted home upgrades and `krabb update` runs automatically.
 - Update Krabb and every installed plugin with `krabb update`.
 - Uninstall Krabb with one script, and purge every trace of it with `--purge`.
+- Install any release with the installer attached to it, which installs that release.
 - Preview plugin state migrations and block updates that cannot read saved state.
 - Update busy plugins live without pausing other channels or conversations.
 - Revoke a plugin's secrets and grants on uninstall.
@@ -54,15 +62,16 @@ Semantic Versioning.
 - Allow daemon model requests to use the full five-minute turn budget.
 - Clear saved plugin keys through interactive setup.
 - Switch local and cloud Ollama hosts through interactive setup.
+- Use vLLM, llama.cpp, LM Studio, and other local inference servers with the `local` plugin.
 - Configure Slack conversations through interactive setup.
 - Display rich text and code panels in terminal conversations.
 - Control data visibility between integrations and isolate conversations with worktrees.
-- Show typing feedback on Discord, WhatsApp, Signal, and supported Slack threads.
+- Show typing on Discord, WhatsApp, Signal, and Slack threads, in human-like bursts where it can pause.
 - Isolate Git test fixtures from inherited hook and worktree settings so pre-commit
   checks cannot overwrite the contributor's branch, index, or Git configuration.
 - Preserve supported rich formatting in channels, including streamed edits and scheduled messages.
 - Research user-supplied URLs with live Codex search and distinguish retrieval failures from missing pages.
-- Give agents file, Git, shell, browser, and desktop tools with access controls.
+- Give agents file, Git, shell, browser, and desktop tools with access controls on every platform.
 - Connect agents and tools through ACP, A2A, AG-UI, and MCP.
 - Save memories and organize data across conversations.
 - Run scheduled tasks once and deliver results independently to multiple chats.

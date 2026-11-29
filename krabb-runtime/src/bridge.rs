@@ -318,7 +318,7 @@ pub(crate) async fn bridge_with_media(
                     &channel,
                     channel_id,
                     &event,
-                    &channel_policy,
+                    &access::effective(&plugins.config, channel_id, &channel_policy, &event),
                     approval_mode,
                     &approvals,
                     &sessions,
@@ -1024,7 +1024,8 @@ pub(crate) async fn bridge_with_media(
             }
 
             let delivery_id = format!("{channel_id}-{event_id}");
-            let effective_policy = channel_policy.clone();
+            let effective_policy =
+                access::effective(&plugins.config, channel_id, &channel_policy, &event);
 
             let turn_approval =
                 sharing::approval(&plugins.config, &sharing::principal(channel_id), approval_mode);
@@ -1098,12 +1099,12 @@ pub(crate) async fn bridge_with_media(
                 );
                 tokio::pin!(answer);
                 let mut output = StreamOutput::new();
-                let mut typing = true;
-                let mut activity = tokio::time::interval_at(
-                    tokio::time::Instant::now() + Duration::from_millis(500),
-                    Duration::from_secs(4),
-                );
-                activity.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                let mut indicating = true;
+                let started = tokio::time::Instant::now();
+                let mut rhythm =
+                    typing::Rhythm::new(channel.typing, getrandom::u64().unwrap_or_default());
+                let activity = tokio::time::sleep_until(started + typing::DELAY);
+                tokio::pin!(activity);
                 let mut ticker = tokio::time::interval_at(
                     tokio::time::Instant::now() + std::time::Duration::from_millis(500),
                     std::time::Duration::from_millis(500),
@@ -1115,7 +1116,7 @@ pub(crate) async fn bridge_with_media(
 
                         Some(notice) = stream_rx.recv() => {
                             match notice {
-                                StreamNotice::Approval { chat: approval_chat, thread: approval_thread, text, approve, deny, deadline, .. } => {
+                                StreamNotice::Approval { chat: approval_chat, thread: approval_thread, text, approve, deny, always, deadline, .. } => {
                                     if let Err(error) = wait_approval(
                                         &channel,
                                         channel_id,
@@ -1124,6 +1125,7 @@ pub(crate) async fn bridge_with_media(
                                         &text,
                                         &approve,
                                         &deny,
+                                        always.as_deref(),
                                         &approvals,
                                         &mut stream_call,
                                         deadline,
@@ -1133,9 +1135,18 @@ pub(crate) async fn bridge_with_media(
                                         approvals.lock().await.cancel(&approve);
                                         warn!(error = %diagnostic(sentence(error.to_string())), "Inline approval failed.");
                                     }
+
+                                    rhythm.resume(started.elapsed());
+                                    activity.as_mut().reset(tokio::time::Instant::now());
                                 }
 
                                 notice => {
+                                    if matches!(notice, StreamNotice::Text(_))
+                                        && rhythm.reply(started.elapsed())
+                                    {
+                                        activity.as_mut().reset(tokio::time::Instant::now());
+                                    }
+
                                     output.apply(notice);
 
                                     if output.ready()
@@ -1160,22 +1171,53 @@ pub(crate) async fn bridge_with_media(
                             }
                         }
 
-                        _ = activity.tick() => {
-                            if !typing {
+                        _ = &mut activity, if indicating => {
+                            let (beat, next) = rhythm.beat(started.elapsed());
+
+                            activity.as_mut().reset(started + next);
+
+                            if beat == typing::Beat::Rest {
                                 continue;
                             }
 
+                            let clear = beat == typing::Beat::Stop;
+
                             // `answer` observes the cancellation and settles its task; dropping it
                             // here could abandon a running action before its outcome is recorded.
-                            tokio::select! {
+                            let outcome = tokio::select! {
                                 biased;
-                                _ = stop.notified() => typing = false,
-                                _ = turn_cancel.cancelled() => typing = false,
-                                outcome = indicate_typing(&channel, channel_id, &chat, thread.as_deref(), &event, &mut stream_call) => typing = outcome != Typing::Unsupported,
+                                _ = stop.notified() => None,
+                                _ = turn_cancel.cancelled() => None,
+                                outcome = indicate_typing(&channel, channel_id, &chat, thread.as_deref(), &event, clear, &mut stream_call) => Some(outcome),
+                            };
+
+                            indicating = outcome != Some(Typing::Unsupported);
+
+                            // A stop cut short by cancellation may not have reached the channel,
+                            // so the indicator still counts as shown and gets the final clear.
+                            if clear
+                                && matches!(outcome, None | Some(Typing::Failed))
+                                && let Some(retry) = rhythm.missed(started.elapsed())
+                            {
+                                activity.as_mut().reset(started + retry);
                             }
                         }
                     }
                 };
+
+                if indicating && rhythm.clears() && (turn_cancel.requested() || stop.is_signaled())
+                {
+                    indicate_typing(
+                        &channel,
+                        channel_id,
+                        &chat,
+                        thread.as_deref(),
+                        &event,
+                        true,
+                        &mut stream_call,
+                    )
+                    .await;
+                }
 
                 offset = channels::intake::finish(intake, &sessions, channel_id).await?;
 

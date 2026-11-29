@@ -253,7 +253,7 @@ fn approval_text_discloses_complete_mutation_arguments() {
             }),
         ),
     ] {
-        let text = approval_text(name, &args);
+        let text = approval_text(name, &args, None);
 
         assert!(text.contains(&args.to_string()), "Incomplete {name} approval: {text}");
 
@@ -261,7 +261,7 @@ fn approval_text_discloses_complete_mutation_arguments() {
 
         other["different"] = serde_json::json!("second");
 
-        assert_ne!(text, approval_text(name, &other));
+        assert_ne!(text, approval_text(name, &other, None));
     }
 }
 
@@ -483,7 +483,8 @@ for line in sys.stdin:
 
                     if channel != "tui" {
                         let params =
-                            approval_params(channel, "7", None, &text, &approve, &deny).unwrap();
+                            approval_params(channel, "7", None, &text, &approve, &deny, None)
+                                .unwrap();
                         assert_eq!(params["text"], text);
                     }
 
@@ -689,6 +690,37 @@ for line in sys.stdin:
         }
     }
 
+    let params = serde_json::json!({
+        "name": "file_write", "workspace": root,
+        "args": {"path": "note.txt", "text": "hi", "purpose": "Save the note"}
+    });
+
+    let mut question = String::new();
+
+    let response = agent_tool_request(7, &params, &tools, &root, ApprovalMode::Prompt, |asked| {
+        question = asked.into();
+        true
+    })
+    .await
+    .unwrap();
+
+    let mut dispatched = response.result.unwrap();
+    let reviewed = serde_json::json!({"path": "note.txt", "text": "hi", "workspace": root});
+
+    dispatched.as_object_mut().unwrap().remove("approve");
+
+    assert_eq!(
+        question,
+        format!(
+            "Write the file note.txt (1 line, 2 bytes). It replaces any file already there.\n\
+                Krabb says: Save the note\nArguments: {reviewed}\nApprove?"
+        )
+    );
+
+    assert_eq!(dispatched, reviewed);
+
+    fs::remove_file(root.join("note.txt")).unwrap();
+
     let response = agent_tool_request(
         8,
         &serde_json::json!({"name": "x".repeat(APPROVAL_TEXT_LIMIT), "args": {}}),
@@ -881,4 +913,117 @@ async fn an_unanswered_approval_tells_the_model_nothing_ran() {
         tokio::join!(settings_change(&plugins, "telegram", &approvals, notices), review);
 
     assert_eq!(text, "The approval expired, so nothing ran. Ask again to retry.");
+}
+
+#[tokio::test]
+async fn only_an_approved_admin_command_may_elevate() {
+    let root = std::env::temp_dir().join(format!(
+        "krabb-elevate-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+
+    fs::create_dir_all(&root).unwrap();
+
+    let script = r#"
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request['method']
+    if method == 'hello':
+        result = {'protocol': {'major': 0, 'minor': 1}, 'id': 'tools',
+                  'version': '0.1.0', 'capabilities': ['tool']}
+    elif method == 'shell_run':
+        (root / 'dispatch.json').write_text(json.dumps(request['params']))
+        result = {'text': 'executed'}
+    elif method == 'shutdown':
+        result = {'ok': True}
+    else:
+        raise AssertionError(method)
+    print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}), flush=True)
+    if method == 'shutdown':
+        break
+"#;
+
+    let config: Config =
+        toml::from_str("preset = 'loose'\n[roles.owner]\nelevation = 'full'\n").unwrap();
+
+    let plugins = Plugins { config: Arc::new(config), ..Plugins::default() };
+
+    let process =
+        Process::start_with("python3", ["-u", "-c", script, root.to_str().unwrap()]).await.unwrap();
+
+    plugins.insert(Live::new(process)).await;
+
+    let sessions = Arc::new(Mutex::new(state::Store::default()));
+
+    sessions.lock().unwrap().ensure("session", "test").unwrap();
+    sessions.lock().unwrap().reserve("session", "test-turn".into()).unwrap();
+
+    let approvals = Arc::new(AsyncMutex::new(approval::Gate::new().unwrap()));
+
+    for (args, prompts, elevates) in [
+        (serde_json::json!({"command": "printf ok", "elevate": true}), false, false),
+        (serde_json::json!({"command": "sudo -n systemctl restart nginx"}), true, true),
+    ] {
+        let (notices, mut events) = tokio::sync::mpsc::channel(1);
+        let mut failed = None;
+
+        let operation = execute_tool(
+            &plugins,
+            1,
+            "shell_run",
+            args,
+            "fixture",
+            "test",
+            ApprovalMode::Prompt,
+            approvals.clone(),
+            "tui",
+            "7",
+            None,
+            "session",
+            &sessions,
+            Some(&root),
+            true,
+            false,
+            true,
+            notices,
+            tokio::time::Instant::now() + Duration::from_secs(5),
+            &mut failed,
+            None,
+            None,
+            0,
+        );
+
+        let review = async {
+            let Some(StreamNotice::Approval { approve, .. }) = events.recv().await else {
+                return false;
+            };
+
+            approvals.lock().await.resolve(&approve, "tui", "7", None, true);
+
+            true
+        };
+
+        let (result, prompted) =
+            tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(operation, review) })
+                .await
+                .unwrap();
+
+        assert_eq!(result.unwrap(), "executed");
+        assert_eq!(prompted, prompts);
+
+        let received: Value =
+            serde_json::from_str(&fs::read_to_string(root.join("dispatch.json")).unwrap()).unwrap();
+
+        assert_eq!(received.get("elevate").and_then(Value::as_bool), elevates.then_some(true));
+        assert_eq!(received["approve"], true, "a call the preset runs unasked is approved");
+    }
+
+    for (_, plugin) in plugins.all().await {
+        plugin.stop().await.unwrap();
+    }
+
+    fs::remove_dir_all(root).unwrap();
 }

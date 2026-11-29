@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::access::{Elevation, Preset, Role};
 use crate::style::{accent, dim};
 
 use crate::cli::{HatchArgs, InitArgs, PluginCommand, PluginInstall, ServiceAction};
@@ -15,12 +16,36 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 pub(crate) enum Step {
     Home,
     Provider,
+    Preset,
     Hatch,
     Channel,
     Service,
 }
 
-const ALL: [Step; 5] = [Step::Home, Step::Provider, Step::Hatch, Step::Channel, Step::Service];
+const ALL: [Step; 6] =
+    [Step::Home, Step::Provider, Step::Preset, Step::Hatch, Step::Channel, Step::Service];
+
+/// The presets init offers, standard first so Enter picks it, each with its one-line promise.
+const PRESETS: [(crate::access::Preset, &str); 4] = [
+    (
+        Preset::Standard,
+        "Standard: reads, web pages, workspace writes, and read-only commands run; the rest asks",
+    ),
+    (Preset::Hardened, "Hardened: only reads and web pages run; every change asks"),
+    (Preset::Loose, "Loose: everything runs except installs, admin rights, and settings changes"),
+    (Preset::Chat, "Chat: no tools; Krabb only talks"),
+];
+
+/// The admin levels init offers, none first so Enter keeps Krabb without admin rights.
+const ELEVATIONS: [(Elevation, &str); 4] = [
+    (Elevation::None, "No: Krabb replies with admin commands for you to run"),
+    (
+        Elevation::Packages,
+        "Packages: install and remove system packages, whose scripts run as root",
+    ),
+    (Elevation::Services, "Services: packages, plus start, stop, and restart services"),
+    (Elevation::Full, "Full: any command as root, which can change anything on this machine"),
+];
 
 /// An official plugin a step offers, with the label people choose it by and the key a flag
 /// names it with.
@@ -35,7 +60,7 @@ const fn offer(label: &'static str, id: &'static str) -> Offer {
     Offer { label, key: id, id, defaults: &[] }
 }
 
-const PROVIDERS: [Offer; 7] = [
+const PROVIDERS: [Offer; 8] = [
     offer("OpenAI", "openai"),
     offer("Anthropic", "anthropic"),
     offer("Gemini", "gemini"),
@@ -53,6 +78,7 @@ const PROVIDERS: [Offer; 7] = [
         id: "ollama",
         defaults: &[("KRABB_OLLAMA_HOST", "http://127.0.0.1:11434")],
     },
+    offer("Local Server", "local"),
 ];
 
 /// Places to talk to a Krabb: the terminal client first, then chat channels.
@@ -88,7 +114,10 @@ const LISTING: std::time::Duration = std::time::Duration::from_secs(30);
 /// Runs `krabb init`: the reset or plain home creation as before, or the guided steps.
 pub(crate) async fn run(args: InitArgs, json: bool) -> Result<(), Error> {
     let interactive = !json && crate::agent::interactive();
-    let guided = !args.steps.is_empty() || args.provider.is_some() || args.channel.is_some();
+    let guided = !args.steps.is_empty()
+        || args.provider.is_some()
+        || args.preset.is_some()
+        || args.channel.is_some();
 
     if args.force || (!guided && !interactive) {
         return crate::home::init(args.force, args.yes, json);
@@ -119,6 +148,7 @@ pub(crate) async fn run(args: InitArgs, json: bool) -> Result<(), Error> {
         let flow = match step {
             Step::Home => guide.home()?,
             Step::Provider => guide.provider(args.provider.as_deref()).await?,
+            Step::Preset => guide.preset(args.preset.as_deref())?,
             Step::Hatch => guide.hatch().await?,
             Step::Channel => guide.channel(args.channel.as_deref()).await?,
             Step::Service => guide.service()?,
@@ -152,6 +182,10 @@ fn plan(args: &InitArgs, interactive: bool) -> Result<Vec<Step>, String> {
         steps.push(Step::Provider);
     }
 
+    if args.preset.is_some() {
+        steps.push(Step::Preset);
+    }
+
     if args.channel.is_some() {
         steps.push(Step::Channel);
     }
@@ -169,6 +203,10 @@ fn plan(args: &InitArgs, interactive: bool) -> Result<Vec<Step>, String> {
 
     if let Some(id) = &args.provider {
         find(&PROVIDERS, id)?;
+    }
+
+    if let Some(name) = &args.preset {
+        preset(name)?;
     }
 
     if let Some(id) = args.channel.as_deref().filter(|id| *id != "none") {
@@ -192,6 +230,18 @@ fn plan(args: &InitArgs, interactive: bool) -> Result<Vec<Step>, String> {
     }
 
     Ok(steps)
+}
+
+/// The preset NAME names.
+fn preset(name: &str) -> Result<crate::access::Preset, String> {
+    use serde::Deserialize;
+    use serde::de::IntoDeserializer;
+
+    let parsed: Result<_, serde::de::value::Error> = Preset::deserialize(name.into_deserializer());
+
+    parsed.map_err(|_| {
+        format!("Unknown preset {name}, so use one of standard, hardened, loose, or chat.")
+    })
 }
 
 fn find<'a>(offers: &'a [Offer], key: &str) -> Result<&'a Offer, String> {
@@ -357,6 +407,102 @@ impl Guide {
         }
 
         Ok(Flow::Next)
+    }
+
+    /// Saves the security preset FLAG names, or asks for one with standard first. A home that
+    /// already has a preset keeps it unless the step was named.
+    fn preset(&mut self, flag: Option<&str>) -> Result<Flow, Error> {
+        self.require_home()?;
+        self.section("Security");
+
+        let current = crate::load_config_at(&self.root)?.preset;
+
+        if let Some(current) = current.filter(|_| flag.is_none() && !self.named(Step::Preset)) {
+            self.done(&format!("Security preset: {current}."));
+            return Ok(Flow::Next);
+        }
+
+        let chosen = match flag {
+            Some(name) => preset(name)?,
+            None if !self.interactive => Preset::Standard,
+
+            None => {
+                let mut options = PRESETS.map(|(_, line)| line).to_vec();
+
+                options.push("Not now: keep the current settings");
+
+                match self.ask("How much may Krabb do without asking?", &options)? {
+                    None => return Ok(Flow::Stop),
+
+                    Some(index) if index == PRESETS.len() => {
+                        self.note("Choose a preset later with `krabb init preset`.");
+                        return Ok(Flow::Next);
+                    }
+
+                    Some(index) => PRESETS[index].0,
+                }
+            }
+        };
+
+        crate::save_setting(&self.root, "preset", chosen.name().into())?;
+        self.done(&format!("Security preset: {chosen}."));
+
+        match self.interactive && cfg!(target_os = "linux") && chosen != Preset::Chat {
+            true => self.elevation(),
+            false => Ok(Flow::Next),
+        }
+    }
+
+    /// Asks how much admin power the owner's approved commands get, then shows the sudoers rule
+    /// that level needs in full and writes it only when the person agrees.
+    fn elevation(&mut self) -> Result<Flow, Error> {
+        let options = ELEVATIONS.map(|(_, line)| line);
+
+        let level = match self.ask("May approved commands use admin rights?", &options)? {
+            None => return Ok(Flow::Stop),
+            Some(index) => ELEVATIONS[index].0,
+        };
+
+        crate::access::command::save_elevation(&self.root, Role::Owner, level)?;
+        self.done(&format!("Owner admin level: {level}."));
+
+        let user = crate::access::sudo::user()?;
+        let found = crate::access::sudo::system;
+
+        let Some(rule) = crate::access::sudo::rule(&user, level, found)? else {
+            if level != Elevation::None {
+                self.note("No program this level covers is installed, so sudo needs no rule.");
+            }
+
+            return Ok(Flow::Next);
+        };
+
+        let path = crate::access::sudo::PATH;
+        let question = self.question(&format!("Write this rule to {path}?"));
+
+        eprintln!("{question}{rule}");
+
+        let options = ["Write it now: sudo asks for your password", "Not now"];
+
+        match crate::choice::pick(&options, 0)? {
+            None => Ok(Flow::Stop),
+
+            Some(0) => {
+                crate::access::sudo::install(&rule)?;
+                self.done(&format!("Wrote the sudo rule to {path}."));
+
+                Ok(Flow::Next)
+            }
+
+            Some(_) => {
+                self.note(&format!(
+                    "Admin commands reply with the command to run until the rule is in {path}. \
+                     Add it later with `krabb init preset`."
+                ));
+
+                Ok(Flow::Next)
+            }
+        }
     }
 
     async fn provider(&mut self, flag: Option<&str>) -> Result<Flow, Error> {
@@ -650,6 +796,50 @@ impl Guide {
         if offer.id == crate::client::TUI {
             return self.tui_approval();
         }
+
+        match self.interactive && kind == "channel" {
+            true => self.group_roles(offer.id),
+            false => Ok(Flow::Next),
+        }
+    }
+
+    /// Shows what each role may do in group chats on channel ID, and offers to change one.
+    fn group_roles(&mut self, id: &str) -> Result<Flow, Error> {
+        let grants = crate::access::command::here(&crate::load_config_at(&self.root)?, id);
+
+        self.note(&format!("In group chats: {}.", crate::access::command::summary(&grants)));
+
+        let roles = [Role::Admin, Role::Member, Role::Guest];
+        let mut options = roles.map(|role| role.name()).to_vec();
+
+        options.insert(0, "Keep these defaults");
+
+        let role = match self.ask("Change what a role may do?", &options)? {
+            None => return Ok(Flow::Stop),
+            Some(0) => return Ok(Flow::Next),
+            Some(index) => roles[index - 1],
+        };
+
+        let options = PRESETS.map(|(_, line)| line);
+
+        let preset = match self.ask(&format!("What may the {role} role do?"), &options)? {
+            None => return Ok(Flow::Stop),
+            Some(index) => PRESETS[index].0,
+        };
+
+        if let Some(risk) = crate::access::command::risk(role, preset, None) {
+            match self.ask(&risk, &["Keep the default", "Give it anyway"])? {
+                None => return Ok(Flow::Stop),
+                Some(0) => return Ok(Flow::Next),
+
+                Some(_) => {}
+            }
+        }
+
+        let key = crate::access::command::save(&self.root, id, role, preset, None)?;
+
+        self.done(&format!("Saved {key}: {preset}."));
+        self.note("Change roles later with `/access` in the chat or `krabb access set`.");
 
         Ok(Flow::Next)
     }

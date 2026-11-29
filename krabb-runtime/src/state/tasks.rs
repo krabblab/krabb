@@ -691,6 +691,42 @@ impl Store {
         Ok(ids)
     }
 
+    /// Delivers a short update from a running step through the task's notice path. An update
+    /// is dropped, not queued, while another notice is pending or when it cannot be published,
+    /// so a stale one never goes out late.
+    pub fn post_task_update(&mut self, id: &str, text: &str, model: bool) -> std::io::Result<()> {
+        let task = self.task(id)?;
+
+        if task.notice.is_some() || task.status != TaskStatus::Running {
+            return Ok(());
+        }
+
+        let stamp =
+            SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |value| value.as_nanos());
+        let notice = Notice { id: format!("{id}{UPDATE}{stamp}"), text: text.into(), model };
+        let update = notice.id.clone();
+
+        self.change(|store| {
+            if let Some(task) = store.tasks.get_mut(id) {
+                task.notice = Some(notice);
+            }
+        })?;
+
+        let published = self.publish_task_notice(id);
+
+        if published.is_err() {
+            self.change(|store| {
+                if let Some(task) = store.tasks.get_mut(id)
+                    && task.notice.as_ref().is_some_and(|notice| notice.id == update)
+                {
+                    task.notice = None;
+                }
+            })?;
+        }
+
+        published
+    }
+
     pub fn publish_task_notice(&mut self, id: &str) -> std::io::Result<()> {
         let task = self.task(id)?;
         let Some(notice) = task.notice.clone() else { return Ok(()) };
@@ -743,8 +779,14 @@ impl Store {
             }
 
             let task = store.tasks.get_mut(id).unwrap();
-            task.last_notice = crate::clip(notice.text, 2_000);
-            task.last_notified = now();
+
+            // Step updates keep the checkpoint pacing untouched, so a real checkpoint message
+            // that follows an update still goes out.
+            if !notice.id.contains(UPDATE) {
+                task.last_notice = crate::clip(notice.text, 2_000);
+                task.last_notified = now();
+            }
+
             task.notice = None;
 
             if task.status == TaskStatus::Reporting {
@@ -754,6 +796,9 @@ impl Store {
         })
     }
 }
+
+/// Marks the notice IDs of step updates.
+const UPDATE: &str = "-update-";
 
 fn host_receipt(store: &mut Store, session: &str, tool: &str, id: &str, text: &str) {
     use krabb_core::types::Content;

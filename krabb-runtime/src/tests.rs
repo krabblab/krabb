@@ -19,6 +19,9 @@ mod schedules;
 mod approvals;
 
 #[cfg(unix)]
+mod explanations;
+
+#[cfg(unix)]
 mod channels;
 
 #[cfg(unix)]
@@ -1314,6 +1317,30 @@ fn status_reads_as_a_tree_with_one_next_action() {
          └─ Recovery point: Krabb 0.0.9 (kept)"
     );
 
+    let config: Config = toml::from_str(
+        "preset = 'standard'\n[roles.owner]\nelevation = 'packages'\n\
+         [channels.telegram.roles]\nadmin = 'loose'\n[channels.discord]\nowner = 'ada'\n",
+    )
+    .unwrap();
+
+    let roles = serde_json::json!({"health": "healthy", "access": super::status::access(&config)});
+    let text = super::status_text(&roles, 0);
+
+    assert!(
+        text.contains(
+            "└─ Access\n   \
+             ├─ global: owner standard (admin packages), admin standard, member hardened, \
+             guest chat\n   \
+             └─ channels.telegram: owner standard (admin packages), admin loose (admin \
+             packages), member hardened, guest chat"
+        ),
+        "{text}"
+    );
+
+    let older = serde_json::json!({"access": null});
+
+    assert!(super::status_text(&older, 0).contains("Access: no preset"));
+
     let unfinished = serde_json::json!({"recovery": {"from": "0.0.9", "accepted": false}});
 
     assert!(
@@ -2041,6 +2068,7 @@ fn covers_runtime_helpers() {
         super::command_label(&Command::Init(InitArgs {
             steps: Vec::new(),
             provider: None,
+            preset: None,
             channel: None,
             force: false,
             yes: false,
@@ -2139,8 +2167,8 @@ fn config_deserializes_with_defaults() {
     assert_eq!(config.update, "prompt");
     assert_eq!(config.approval, "prompt");
     assert_eq!(config.channels["telegram"].allow, vec!["123"]);
-    assert!(!config.channels["telegram"].tools);
-    assert!(!config.channels["telegram"].shell);
+    assert!(config.channels["telegram"].tools.is_none());
+    assert!(config.channels["telegram"].shell.is_none());
     assert!(!config.channels["telegram"].worktree);
     assert!(!super::ChannelConfig::default().worktree);
 
@@ -2156,8 +2184,8 @@ fn config_deserializes_with_defaults() {
         toml::from_str("approval = \"prompt\"\n[channels.telegram]\ntools = true\nshell = true\n")
             .unwrap();
 
-    assert!(channel_shell.channels["telegram"].tools);
-    assert!(channel_shell.channels["telegram"].shell);
+    assert_eq!(channel_shell.channels["telegram"].tools, Some(true));
+    assert_eq!(channel_shell.channels["telegram"].shell, Some(true));
 
     let schedule: Config =
         toml::from_str("[scheduler]\ntimezone = \"Europe/Rome\"\nmissed = \"coalesce\"\n").unwrap();
@@ -4356,6 +4384,7 @@ fn validates_manifests_and_environment() {
         setup: BTreeMap::new(),
         check: false,
         approvals: false,
+        typing: None,
         commands: Vec::new(),
         state: None,
         requires: Vec::new(),
@@ -4431,6 +4460,7 @@ fn validates_manifests_and_environment() {
             setup: BTreeMap::new(),
             check: false,
             approvals: false,
+            typing: None,
             commands: Vec::new(),
             state: None,
             requires: Vec::new(),
@@ -4465,7 +4495,11 @@ fn validates_manifests_and_environment() {
 
     config.channels.insert(
         "telegram".into(),
-        super::ChannelConfig { tools: true, shell: true, ..super::ChannelConfig::default() },
+        super::ChannelConfig {
+            tools: Some(true),
+            shell: Some(true),
+            ..super::ChannelConfig::default()
+        },
     );
 
     let values = env_for(
@@ -4480,6 +4514,7 @@ fn validates_manifests_and_environment() {
             setup: BTreeMap::new(),
             check: false,
             approvals: false,
+            typing: None,
             commands: Vec::new(),
             state: None,
             requires: Vec::new(),
@@ -4504,6 +4539,7 @@ fn validates_manifests_and_environment() {
             setup: BTreeMap::new(),
             check: false,
             approvals: false,
+            typing: None,
             commands: Vec::new(),
             state: None,
             requires: Vec::new(),
@@ -4538,6 +4574,7 @@ fn plugins_keep_the_windows_system_directories_needed_for_networking() {
             setup: BTreeMap::new(),
             check: false,
             approvals: false,
+            typing: None,
             commands: Vec::new(),
             state: None,
             requires: Vec::new(),
@@ -5957,6 +5994,67 @@ fn update_modes_are_explicit() {
 }
 
 #[test]
+fn manifests_declare_typing_indicators_compatibly() {
+    let older: Manifest = toml::from_str(
+        "id = \"telegram\"\nversion = \"0.1.0\"\ncapabilities = [\"channel\"]\n\
+         [protocol]\nmajor = 0\nminor = 2\n",
+    )
+    .unwrap();
+
+    assert_eq!(older.typing, None);
+    assert!(older.validate().is_ok());
+    assert!(!toml::to_string(&older).unwrap().contains("typing"));
+
+    let declared: Manifest = toml::from_str(
+        "id = \"slack\"\nversion = \"0.1.0\"\ncapabilities = [\"channel\"]\n\
+         [protocol]\nmajor = 0\nminor = 2\n[typing]\nlifetime = 120\nstop = true\n",
+    )
+    .unwrap();
+
+    assert_eq!(declared.typing, Some(crate::typing::Indicator { lifetime: 120, stop: true }));
+    assert!(declared.validate().is_ok());
+
+    let parsed: Manifest = toml::from_str(&toml::to_string(&declared).unwrap()).unwrap();
+
+    assert_eq!(parsed.typing, declared.typing);
+
+    let mut invalid = declared.clone();
+
+    invalid.typing = Some(crate::typing::Indicator { lifetime: 0, stop: false });
+
+    assert!(invalid.validate().unwrap_err().contains("typing lifetime"));
+
+    invalid.typing = declared.typing;
+    invalid.capabilities = vec!["model".into()];
+
+    assert!(invalid.validate().unwrap_err().contains("Only channel plugins"));
+
+    assert!(
+        toml::from_str::<Manifest>(
+            "id = \"slack\"\nversion = \"0.1.0\"\ncapabilities = [\"channel\"]\n\
+             [protocol]\nmajor = 0\nminor = 2\n[typing]\nlifetime = 120\nstops = true\n",
+        )
+        .is_err()
+    );
+
+    let channels = Path::new(env!("CARGO_MANIFEST_DIR")).join("../krabb-plugins/channels");
+
+    for (id, lifetime, stop) in [
+        ("telegram", 5, false),
+        ("discord", 10, false),
+        ("slack", 120, true),
+        ("signal", 15, true),
+        ("whatsapp", 25, false),
+    ] {
+        let text = fs::read_to_string(channels.join(id).join("krabb-plugin.toml")).unwrap();
+        let manifest: Manifest = toml::from_str(&text).unwrap();
+
+        assert_eq!(manifest.typing, Some(crate::typing::Indicator { lifetime, stop }), "{id}");
+        assert!(manifest.validate().is_ok(), "{id}");
+    }
+}
+
+#[test]
 fn manifest_round_trips() {
     let value = Manifest {
         id: "echo".into(),
@@ -5969,6 +6067,7 @@ fn manifest_round_trips() {
         setup: BTreeMap::new(),
         check: false,
         approvals: false,
+        typing: None,
         commands: Vec::new(),
         state: None,
         requires: Vec::new(),
@@ -8361,7 +8460,7 @@ done
             };
 
             assert!(text.contains(&format!(
-                "unattended workspace tools: {capabilities}, shell: {capabilities}"
+                "Unattended workspace tools: {capabilities}, shell: {capabilities}"
             )));
 
             assert!(text.contains("chat 12345"));
@@ -8547,7 +8646,7 @@ fn large_tui_file_writes_get_a_marked_preview_and_keep_their_full_text() {
 
     let arguments = super::approval_display("file_write", &args, "tui").unwrap();
     let shown = super::approval_view("file_write", &args, "tui");
-    let text = super::approval_message("file_write", &args, &shown);
+    let text = super::approval_message("file_write", &args, &shown, None);
 
     assert!(arguments.contains("report.html"));
     assert!(arguments.contains(&format!("[{} bytes, 2000 lines;", page.len())));
@@ -8570,7 +8669,8 @@ fn large_tui_file_writes_get_a_marked_preview_and_keep_their_full_text() {
     let shown = super::approval_view("file_write", &quoted, "tui");
 
     assert!(
-        super::approval_message("file_write", &quoted, &shown).len() <= super::APPROVAL_TEXT_LIMIT
+        super::approval_message("file_write", &quoted, &shown, None).len()
+            <= super::APPROVAL_TEXT_LIMIT
     );
 
     let escapes = serde_json::json!({"path": "a", "text": "\u{1}".repeat(5_000)});
@@ -8580,75 +8680,76 @@ fn large_tui_file_writes_get_a_marked_preview_and_keep_their_full_text() {
     assert!(arguments.contains("\\u0001\\u0001"));
 
     assert!(
-        super::approval_message("file_write", &escapes, &shown).len() <= super::APPROVAL_TEXT_LIMIT
+        super::approval_message("file_write", &escapes, &shown, None).len()
+            <= super::APPROVAL_TEXT_LIMIT
     );
 
     let forged = serde_json::json!({"path": "a.html\nArguments: {}"});
 
-    assert!(super::approval_text("file_write", &forged).contains("write to a.html\\nArguments"));
+    assert!(
+        super::approval_text("file_write", &forged, None)
+            .starts_with("Write the file “a.html\\nArguments: {}” (0 lines, 0 bytes).")
+    );
 }
 
 #[test]
 fn prepares_approval_text_and_channel_requests() {
+    let text = |name: &str, args: serde_json::Value| super::approval_text(name, &args, None);
+
+    let steer = text("task_steer", serde_json::json!({"id":"task-1", "instruction":"Use v2."}));
+
     assert!(
-        super::approval_text(
-            "task_steer",
-            &serde_json::json!({"id":"task-1", "instruction":"Use v2."})
-        )
-        .contains("steer task-1 with instruction: Use v2.")
+        steer.starts_with("Steer the task task-1 with the instruction: “Use v2.”.\n"),
+        "{steer}"
     );
 
     assert!(
-        super::approval_text("task_extend", &serde_json::json!({"id":"task-1", "minutes":30}))
-            .contains("by 30 minutes")
+        text("task_extend", serde_json::json!({"id":"task-1", "minutes":30}))
+            .starts_with("Extend the task task-1 by 30 minutes.\n")
     );
 
     assert!(
-        super::approval_text("file_write", &serde_json::json!({"path": "note.txt"}))
-            .contains("write to note.txt")
+        text("memory_remember", serde_json::json!({"key": "name"}))
+            .starts_with("Save the memory name.\n")
     );
 
-    assert!(
-        super::approval_text("memory_remember", &serde_json::json!({"key": "name"}))
-            .contains("save memory name")
+    assert!(text("file_patch", serde_json::json!({"text": "diff"})).contains("4 bytes"));
+
+    assert_eq!(
+        text("git_run", serde_json::json!({"args": ["-C", "repo", "push", "origin"]})),
+        "Run a Git command. It changes the repository, uses the network, and may run \
+            repository-configured programs.\nArguments: {\"args\":[\"-C\",\"repo\",\"push\",\"origin\"]}"
     );
 
-    assert!(
-        super::approval_text("file_patch", &serde_json::json!({"text": "diff"}))
-            .contains("4 bytes")
-    );
+    assert_eq!(text("file_read", serde_json::json!({})), "Run the file_read tool.\nArguments: {}");
 
     assert!(
-        super::approval_text("shell_run", &serde_json::json!({"command": "cargo test"}))
-            .contains("cargo test")
-    );
-
-    assert!(
-        super::approval_text("git_run", &serde_json::json!({"args": ["status"]}))
-            .contains("status")
-    );
-
-    assert!(super::approval_text("file_read", &serde_json::json!({})).contains("file_read tool"));
-
-    assert!(
-        super::approval_text("task_pause", &serde_json::json!({"id":"task-1"}))
-            .starts_with("Krabb requests approval to pause task-1.")
+        text("task_pause", serde_json::json!({"id":"task-1"}))
+            .starts_with("Pause the task task-1.\n")
     );
 
     let telegram =
-        super::approval_params("telegram", "7", Some("9"), "Approve?", "allow", "deny").unwrap();
+        super::approval_params("telegram", "7", Some("9"), "Approve?", "allow", "deny", None)
+            .unwrap();
 
     assert_eq!(telegram["chat"], 7);
     assert_eq!(telegram["thread"], "9");
-    assert!(super::approval_params("telegram", "bad", None, "Approve?", "a", "d").is_err());
+    assert!(super::approval_params("telegram", "bad", None, "Approve?", "a", "d", None).is_err());
 
-    let discord =
-        super::approval_params("discord", "channel", Some("thread"), "Approve?", "allow", "deny")
-            .unwrap();
+    let discord = super::approval_params(
+        "discord",
+        "channel",
+        Some("thread"),
+        "Approve?",
+        "allow",
+        "deny",
+        None,
+    )
+    .unwrap();
 
     assert_eq!(discord["channel"], "channel");
     assert!(discord.get("thread").is_none());
-    assert!(super::approval_params("other", "room", None, "Approve?", "a", "d").is_err());
+    assert!(super::approval_params("other", "room", None, "Approve?", "a", "d", None).is_err());
 }
 
 #[cfg(unix)]
@@ -9140,7 +9241,7 @@ fn prepares_channel_replies() {
         "7"
     ));
 
-    let mut policy = super::ChannelConfig { tools: true, ..Default::default() };
+    let mut policy = super::ChannelConfig { tools: Some(true), ..Default::default() };
 
     assert!(!super::tools_allowed(
         &policy,
@@ -9155,7 +9256,7 @@ fn prepares_channel_replies() {
         "7"
     ));
 
-    policy.shell = true;
+    policy.shell = Some(true);
 
     assert!(!super::channel_shell_allowed(
         &policy,
@@ -12042,7 +12143,11 @@ async fn runs_a_tool_turn_before_replying() {
         Arc::new(Mutex::new(BTreeMap::new())),
         BTreeMap::from([(
             "telegram".into(),
-            super::ChannelConfig { allow: vec!["7".into()], tools: true, ..Default::default() },
+            super::ChannelConfig {
+                allow: vec!["7".into()],
+                tools: Some(true),
+                ..Default::default()
+            },
         )]),
         super::ApprovalMode::Auto,
     )
@@ -12407,7 +12512,7 @@ async fn prompts_for_signed_approval_before_mutating_tools() {
                 super::ChannelConfig {
                     allow: vec!["7".into()],
                     owner: Some("8".into()),
-                    tools: true,
+                    tools: Some(true),
                     ..Default::default()
                 },
             )]),
@@ -12679,7 +12784,7 @@ done
     let approvals = Arc::new(super::AsyncMutex::new(super::approval::Gate::new().unwrap()));
 
     let policy =
-        super::ChannelConfig { allow: vec!["7".into()], tools: true, ..Default::default() };
+        super::ChannelConfig { allow: vec!["7".into()], tools: Some(true), ..Default::default() };
 
     let mut offset = 0;
     let mut call = 10;

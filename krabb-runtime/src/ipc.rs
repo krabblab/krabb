@@ -23,10 +23,10 @@ use tokio::{
     time::{Duration, timeout},
 };
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use tokio::io::AsyncWriteExt;
 
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use super::{Cancellation, Stop, state::Store};
 
@@ -140,6 +140,8 @@ fn control_method(method: &str) -> bool {
             | "session.cancel"
             | "approval.resolve"
             | "approval.list"
+            | "approval.allow"
+            | "approval.forget"
             | "status"
             | "status.report"
     )
@@ -238,6 +240,8 @@ async fn handle(
         "command.run" => command(&request, &state).await,
         "approval.list" => approval_list(&request, &state).await,
         "approval.resolve" => approval_resolve(&request, &state).await,
+        "approval.allow" => approval_allow(&request, &state).await,
+        "approval.forget" => approval_forget(&request, &state).await,
 
         "session.cancel" => cancel(&request, &state).await,
         _ => dispatch(&request, &state)
@@ -1265,6 +1269,8 @@ async fn run_terminal_command(
 ) -> io::Result<String> {
     let mut process = terminal_shell(command)?;
 
+    strip_secrets(&mut process, std::env::vars_os().map(|(name, _)| name));
+
     #[cfg(windows)]
     let process_job = krabb_process::TerminalJob::new()?;
 
@@ -1277,7 +1283,7 @@ async fn run_terminal_command(
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     process.stdin(std::process::Stdio::piped());
 
     #[cfg(target_os = "linux")]
@@ -1289,7 +1295,7 @@ async fn run_terminal_command(
     #[cfg(unix)]
     let _containment = process_id.map(TerminalContainment::new);
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(b"\n").await?;
     }
@@ -1416,6 +1422,27 @@ impl Drop for TerminalContainment {
     }
 }
 
+fn strip_secrets(
+    process: &mut tokio::process::Command,
+    names: impl IntoIterator<Item = std::ffi::OsString>,
+) {
+    for name in names {
+        if name.to_str().is_some_and(secret_variable) {
+            process.env_remove(name);
+        }
+    }
+}
+
+fn secret_variable(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+
+    let suffix = ["_TOKEN", "_KEY", "_SECRET"].iter().any(|suffix| name.ends_with(suffix));
+
+    super::service::SERVICE_SECRETS.contains(&name.as_str())
+        || name == "KRABB_CREDENTIALS_KEY"
+        || (name.starts_with("KRABB_") && suffix)
+}
+
 async fn terminate_terminal_process(
     process_id: Option<u32>,
     child: &mut tokio::process::Child,
@@ -1451,14 +1478,36 @@ async fn stop_terminal_readers(
     let _ = stderr_task.await;
 }
 
-#[cfg(windows)]
-fn terminal_shell(command: &str) -> io::Result<tokio::process::Command> {
+#[cfg(any(windows, test))]
+fn windows_terminal_shell(command: &str) -> tokio::process::Command {
     let mut process = tokio::process::Command::new("cmd.exe");
+
     process.args(["/C", command]);
-    Ok(process)
+    process.env("NoDefaultCurrentDirectoryInExePath", "1");
+    process
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(test)]
+mod windows_terminal_environment {
+    #[test]
+    fn typed_cmd_never_runs_programs_from_the_current_directory() {
+        let process = super::windows_terminal_shell("findstr x");
+
+        let found = process.as_std().get_envs().any(|(name, value)| {
+            name == "NoDefaultCurrentDirectoryInExePath" && value == Some("1".as_ref())
+        });
+
+        assert!(found);
+        assert_eq!(process.as_std().get_program(), "cmd.exe");
+    }
+}
+
+#[cfg(windows)]
+fn terminal_shell(command: &str) -> io::Result<tokio::process::Command> {
+    Ok(windows_terminal_shell(command))
+}
+
+#[cfg(unix)]
 fn terminal_shell(command: &str) -> io::Result<tokio::process::Command> {
     let mut process = tokio::process::Command::new("sh");
     process.args(["-c", "IFS= read -r _; eval \"$1\"", "krabb-terminal", command]);
@@ -1466,11 +1515,11 @@ fn terminal_shell(command: &str) -> io::Result<tokio::process::Command> {
     Ok(process)
 }
 
-#[cfg(all(not(windows), not(target_os = "linux")))]
+#[cfg(not(any(unix, windows)))]
 fn terminal_shell(_command: &str) -> io::Result<tokio::process::Command> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
-        "Typed shell commands require descendant containment, available only on Linux and Windows.",
+        "Typed shell commands are unavailable on this platform.",
     ))
 }
 
@@ -1544,16 +1593,18 @@ async fn write_stream_notice<W>(
 where
     W: tokio::io::AsyncWrite + Unpin,
 {
-    let event = match notice {
-        super::StreamNotice::Text(text) => json!({"event": "text", "text": text}),
-        super::StreamNotice::Tool(name) => json!({"event": "tool", "name": name}),
-        super::StreamNotice::System(text) => json!({"event": "system", "text": text}),
+    use super::StreamNotice as Notice;
 
-        super::StreamNotice::Progress(text) => {
+    let event = match notice {
+        Notice::Text(text) => json!({"event": "text", "text": text}),
+        Notice::Tool(name) => json!({"event": "tool", "name": name}),
+        Notice::System(text) | Notice::Status(text) => json!({"event": "system", "text": text}),
+
+        Notice::Progress(text) => {
             json!({"event": "system", "text": text, "progress": true})
         }
 
-        super::StreamNotice::Approval { tool, arguments, command, text, approve, .. } => {
+        Notice::Approval { tool, arguments, command, text, approve, always, .. } => {
             let id = approve.split('.').next().unwrap_or_default();
             json!({
                 "event": "approval",
@@ -1561,7 +1612,8 @@ where
                 "text": text,
                 "tool": tool,
                 "arguments": arguments,
-                "command": command
+                "command": command,
+                "always": always.is_some()
             })
         }
     };
@@ -1603,10 +1655,27 @@ async fn approval_resolve(request: &IpcRequest, state: &State) -> IpcResponse {
         return IpcResponse::fail(request.id, -32602, "approval.resolve.approved is required.");
     };
 
-    match state.pending.lock().await.resolve_local(id, approved) {
-        Some(approved) => {
-            IpcResponse::ok(request.id, json!({"resolved": true, "approved": approved}))
-        }
+    let always = approved && request.params["always"] == true;
+
+    let resolved = match always {
+        true => state.pending.lock().await.resolve_local_lasting(id),
+        false => state.pending.lock().await.resolve_local(id, approved),
+    };
+
+    let owner = crate::access::Role::Owner;
+    let lasting = always && resolved == Some(true);
+    let saved = lasting && crate::save_lasting(&state.pending, owner, &state.home, id).await;
+    let source = answer_source(&request.params);
+
+    if let Some(approved) = resolved {
+        info!(approval = id, approved, always, saved, source, "Answered an approval locally.");
+    }
+
+    match resolved {
+        Some(approved) => IpcResponse::ok(
+            request.id,
+            json!({"resolved": true, "approved": approved, "saved": saved}),
+        ),
 
         None => IpcResponse::fail(
             request.id,
@@ -1614,6 +1683,90 @@ async fn approval_resolve(request: &IpcRequest, state: &State) -> IpcResponse {
             "Approval is no longer pending or its ID is invalid.",
         ),
     }
+}
+
+/// Who answered through the local API, for the log: the CLI names itself, and the TUI sends
+/// nothing.
+fn answer_source(params: &Value) -> &'static str {
+    match params["source"].as_str() {
+        Some("cli") => "cli",
+        _ => "tui",
+    }
+}
+
+/// Saves a rule ahead of time as the owner, with the same admin-level check as Always allow,
+/// and puts it in force at once.
+async fn approval_allow(request: &IpcRequest, state: &State) -> IpcResponse {
+    use crate::access::{Role, rules};
+
+    let params = &request.params;
+
+    let (Some(scope), Some(tool)) = (params["scope"].as_str(), params["tool"].as_str()) else {
+        return IpcResponse::fail(
+            request.id,
+            -32602,
+            "approval.allow.scope and tool are required.",
+        );
+    };
+
+    let config = match crate::load_config_at(&state.home) {
+        Ok(config) => config,
+        Err(error) => return IpcResponse::fail(request.id, -32000, error.to_string()),
+    };
+
+    let args = &params["args"];
+
+    let Some(rule) = rules::Rule::new(scope, tool, args, Role::Owner)
+        .filter(|_| rules::may_save(&config, scope, Role::Owner, tool, args))
+    else {
+        return IpcResponse::fail(
+            request.id,
+            -32602,
+            "A rule needs shell_run with a command, or file_write with a path.",
+        );
+    };
+
+    let mut gate = state.pending.lock().await;
+
+    if let Err(error) = rules::save(&state.home, &rule) {
+        return IpcResponse::fail(request.id, -32000, error.to_string());
+    }
+
+    gate.rules.retain(|known| known.id != rule.id);
+    gate.rules.push(rule.clone());
+
+    let source = answer_source(params);
+
+    info!(rule = %rule.id, scope, source, "Saved an always-allow rule ahead of time.");
+
+    IpcResponse::ok(request.id, json!({"rule": rule}))
+}
+
+/// Removes a rule from `config.toml` and from the rules in force, so Krabb asks again at once.
+async fn approval_forget(request: &IpcRequest, state: &State) -> IpcResponse {
+    let Some(id) = request.params["id"].as_str() else {
+        return IpcResponse::fail(request.id, -32602, "approval.forget.id is required.");
+    };
+
+    let mut gate = state.pending.lock().await;
+
+    let removed = match crate::access::rules::forget(&state.home, id) {
+        Ok(removed) => removed,
+        Err(error) => return IpcResponse::fail(request.id, -32000, error.to_string()),
+    };
+
+    let before = gate.rules.len();
+
+    gate.rules.retain(|rule| rule.id != id);
+
+    let removed = removed || gate.rules.len() < before;
+    let source = answer_source(&request.params);
+
+    if removed {
+        info!(rule = id, source, "Forgot an always-allow rule.");
+    }
+
+    IpcResponse::ok(request.id, json!({"id": id, "removed": removed}))
 }
 
 async fn capability_call(request: &IpcRequest, state: &State) -> IpcResponse {
@@ -2079,7 +2232,7 @@ fn dispatch(request: &IpcRequest, state: &State) -> io::Result<IpcResponse> {
 
         "config.selection.reload" => {
             let config =
-                super::load_config_at(&state.home).map_err(|error| invalid(&error.to_string()))?;
+                crate::load_config_at(&state.home).map_err(|error| invalid(&error.to_string()))?;
             config.validate().map_err(|error| invalid(&error))?;
             let policy = super::selection::Policy::new(&config);
 
@@ -2824,10 +2977,10 @@ fn lock<T>(_: std::sync::PoisonError<T>) -> io::Error {
 mod tests {
     use super::super::{Stop, state::Store};
     use super::{
-        FRAME, State, active, approval_list, approval_resolve, cancel as cancel_request,
-        capability_call, compaction_boundary, dispatch, is_client_disconnect,
-        last_interaction_was_compaction, load, plugins, run_terminal_command, unload,
-        write_stream_notice,
+        FRAME, State, active, approval_allow, approval_forget, approval_list, approval_resolve,
+        cancel as cancel_request, capability_call, compaction_boundary, dispatch,
+        is_client_disconnect, last_interaction_was_compaction, load, plugins, run_terminal_command,
+        unload, write_stream_notice,
     };
 
     use krabb_core::{
@@ -2869,7 +3022,7 @@ mod tests {
         state_at("")
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     #[tokio::test]
     async fn direct_terminal_command_streams_output_without_the_tools_plugin() {
         let (notices, mut receiver) = tokio::sync::mpsc::channel(8);
@@ -2905,7 +3058,7 @@ mod tests {
         assert_eq!(streamed, "firstsecond");
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     #[tokio::test]
     async fn terminal_command_deadline_covers_output_drain_and_kills_background_child() {
         let (notices, _receiver) = tokio::sync::mpsc::channel(8);
@@ -2925,7 +3078,7 @@ mod tests {
         assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     #[tokio::test]
     async fn terminal_command_cancellation_kills_background_child() {
         let (notices, _receiver) = tokio::sync::mpsc::channel(8);
@@ -3010,7 +3163,7 @@ mod tests {
         assert!(!continued, "detached command continued after the deadline");
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     #[tokio::test]
     async fn dropping_terminal_command_kills_descendants() {
         let (notices, _receiver) = tokio::sync::mpsc::channel(8);
@@ -3045,7 +3198,7 @@ mod tests {
         assert!(!continued, "detached command continued after its task was dropped");
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     #[tokio::test]
     async fn successful_terminal_command_kills_background_descendants() {
         let (notices, _receiver) = tokio::sync::mpsc::channel(8);
@@ -3077,23 +3230,70 @@ mod tests {
         assert!(!continued, "background descendant continued after successful command");
     }
 
-    #[cfg(all(not(windows), not(target_os = "linux")))]
+    #[test]
+    fn terminal_commands_drop_credential_variables() {
+        for name in [
+            "KRABB_TELEGRAM_TOKEN",
+            "KRABB_WHATSAPP_VERIFY",
+            "KRABB_SIGNAL_ACCOUNT",
+            "KRABB_CREDENTIALS_KEY",
+            "KRABB_EXAMPLE_TOKEN",
+            "krabb_example_key",
+            "KRABB_EXAMPLE_SECRET",
+        ] {
+            assert!(super::secret_variable(name), "{name} should be removed");
+        }
+
+        for name in ["PATH", "HOME", "KRABB_HOME", "KRABB_MODEL", "GITHUB_TOKEN"] {
+            assert!(!super::secret_variable(name), "{name} should be kept");
+        }
+
+        let mut process = tokio::process::Command::new("sh");
+
+        process.env("KRABB_EXAMPLE_TOKEN", "secret").env("KRABB_MODEL", "default");
+
+        super::strip_secrets(
+            &mut process,
+            ["KRABB_EXAMPLE_TOKEN", "KRABB_MODEL", "KRABB_SLACK_BOT_TOKEN"].map(Into::into),
+        );
+
+        let environment = process
+            .as_std()
+            .get_envs()
+            .map(|(name, value)| (name.to_owned(), value.map(ToOwned::to_owned)))
+            .collect::<std::collections::BTreeMap<_, _>>();
+
+        assert_eq!(environment[std::ffi::OsStr::new("KRABB_EXAMPLE_TOKEN")], None);
+        assert_eq!(environment[std::ffi::OsStr::new("KRABB_SLACK_BOT_TOKEN")], None);
+        assert_eq!(
+            environment[std::ffi::OsStr::new("KRABB_MODEL")],
+            Some(std::ffi::OsString::from("default"))
+        );
+    }
+
+    #[cfg(unix)]
     #[tokio::test]
-    async fn terminal_command_rejects_uncontained_execution() {
+    async fn terminal_command_runs_in_its_own_process_group() {
         let (notices, _receiver) = tokio::sync::mpsc::channel(8);
-        let result = run_terminal_command(
-            "exit 0",
+
+        let output = run_terminal_command(
+            "echo $$; ps -o pgid= -p $$",
             &std::env::temp_dir(),
             notices,
             Arc::new(crate::Cancellation::new()),
-            tokio::time::Instant::now() + Duration::from_secs(2),
+            tokio::time::Instant::now() + Duration::from_secs(5),
         )
-        .await;
+        .await
+        .unwrap();
 
-        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+        let lines = output.lines().map(str::trim).collect::<Vec<_>>();
+        let own = rustix::process::getpgrp().as_raw_pid().to_string();
+
+        assert_eq!(lines[0], lines[1]);
+        assert_ne!(lines[1], own);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     #[tokio::test]
     async fn terminal_command_retires_cancellation_after_cleanup_and_pins_reservation() {
         use tokio::io::AsyncWriteExt;
@@ -4211,6 +4411,7 @@ done"##;
                 text: "Krabb requests approval to run this shell command: rm foo.".into(),
                 approve: "approval-id.signature".into(),
                 deny: "deny-id.signature".into(),
+                always: None,
                 deadline: tokio::time::Instant::now(),
             },
         )
@@ -4228,7 +4429,8 @@ done"##;
                 "text": "Krabb requests approval to run this shell command: rm foo.",
                 "tool": "shell_run",
                 "arguments": "{\"command\":\"rm foo\"}",
-                "command": "rm foo"
+                "command": "rm foo",
+                "always": false
             })
         );
     }
@@ -6358,6 +6560,7 @@ for line in sys.stdin:
                 session: "telegram-7".into(),
                 tool: "file_write".into(),
                 args: json!({"path": "note.txt", "text": "approved"}),
+                requester: None,
             })
             .unwrap();
 
@@ -6375,6 +6578,55 @@ for line in sys.stdin:
 
         assert_eq!(resolved.result.unwrap()["approved"], true);
         assert!(challenge.answer.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn approving_with_always_saves_the_rule_as_the_owner() {
+        let state = state_at("approval-always");
+
+        crate::home::init_at(&state.home).unwrap();
+
+        let challenge = state
+            .pending
+            .lock()
+            .await
+            .issue(crate::approval::Target {
+                source: krabb_core::scope::Principal::Channel("telegram".into()),
+                channel: "telegram".into(),
+                chat: "7".into(),
+                thread: None,
+                session: "telegram-7".into(),
+                tool: "shell_run".into(),
+                args: json!({"command": "cargo test"}),
+                requester: None,
+            })
+            .unwrap();
+
+        let id = challenge.approve.split('.').next().unwrap().to_owned();
+
+        let request = IpcRequest::call(
+            1,
+            "secret",
+            "approval.resolve",
+            json!({"id": id, "approved": true, "always": true, "source": "cli"}),
+        );
+
+        let resolved = approval_resolve(&request, &state).await.result.unwrap();
+
+        assert_eq!(
+            (resolved["approved"].clone(), resolved["saved"].clone()),
+            (json!(true), json!(true))
+        );
+
+        assert!(challenge.answer.await.unwrap());
+
+        let rules = crate::load_config_at(&state.home).unwrap().rules;
+
+        assert_eq!(rules[0].scope, "telegram:7");
+        assert_eq!(rules[0].saved_by, crate::access::Role::Owner);
+        assert_eq!(state.pending.lock().await.rules, rules);
+
+        let _ = std::fs::remove_dir_all(&state.home);
     }
 
     #[tokio::test]
@@ -6409,6 +6661,63 @@ for line in sys.stdin:
         .await;
 
         assert_eq!(expired.error.unwrap().code, -32004);
+    }
+
+    #[tokio::test]
+    async fn rules_saved_or_forgotten_through_the_daemon_take_effect_at_once() {
+        let state = state_at("approval-rules");
+
+        crate::home::init_at(&state.home).unwrap();
+
+        let shell = json!({"command": "sudo apt install htop"});
+
+        let allow = IpcRequest::call(
+            1,
+            "secret",
+            "approval.allow",
+            json!({"scope": "telegram:7", "tool": "shell_run", "args": shell, "source": "cli"}),
+        );
+
+        let saved = approval_allow(&allow, &state).await.result.unwrap();
+        let id = saved["rule"]["id"].as_str().unwrap().to_owned();
+        let config = crate::load_config_at(&state.home).unwrap();
+
+        assert_eq!(saved["rule"]["saved_by"], "owner");
+        assert_eq!(config.rules.len(), 1);
+        assert_eq!(state.pending.lock().await.rules.len(), 1);
+
+        assert!(
+            !crate::access::rules::allowed(
+                &config,
+                &config.rules,
+                "telegram:7",
+                "shell_run",
+                &shell,
+                crate::access::Role::Owner,
+            ),
+            "an admin rule counts only while its saver's admin level covers the command"
+        );
+
+        let vague = IpcRequest::call(
+            2,
+            "secret",
+            "approval.allow",
+            json!({"scope": "tui", "tool": "web_fetch", "args": {"url": "https://x"}}),
+        );
+
+        assert!(approval_allow(&vague, &state).await.error.is_some());
+
+        let forget = IpcRequest::call(3, "secret", "approval.forget", json!({"id": id}));
+
+        assert_eq!(approval_forget(&forget, &state).await.result.unwrap()["removed"], true);
+        assert!(state.pending.lock().await.rules.is_empty());
+        assert!(crate::load_config_at(&state.home).unwrap().rules.is_empty());
+
+        let again = approval_forget(&forget, &state).await.result.unwrap();
+
+        assert_eq!(again["removed"], false);
+
+        let _ = std::fs::remove_dir_all(&state.home);
     }
 
     #[test]

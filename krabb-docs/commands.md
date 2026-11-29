@@ -5,8 +5,17 @@ Use this reference to find CLI, daemon, plugin, and terminal commands.
 ```text
 krabb help
 krabb --version
-krabb init [home] [provider] [hatch] [channel] [service] [--provider <id>] [--channel <id>|none]
+krabb init [home] [provider] [preset] [hatch] [channel] [service] [--provider <id>]
+           [--preset <preset>] [--channel <id>|none]
 krabb init --force [-y|--yes] [--json]
+krabb access list [--json]
+krabb access set <global|channel|client> <role> <preset> [--elevation <level>] [-y|--yes] [--json]
+krabb approval list [--json]
+krabb approval approve <id> [--always] [--json]
+krabb approval deny <id> [--json]
+krabb approval allow <place> <tool> (--command <text> | --path <path>) [--json]
+krabb approval rules [--json]
+krabb approval forget <id> [--json]
 krabb hatch [<what to change>...] [--name <text>] [--call <text>] [--personality <text>] [--voice <text>] [--writing <text>] [--work <text>] [--language <text>] [--notes <text>] [-y|--yes] [--json]
 krabb hatch --undo [-y|--yes] [--json]
 krabb doctor [--fix] [--json]
@@ -117,6 +126,12 @@ host. Saved host changes reload the plugin
 without reinstalling the service; remove any existing host environment override
 first. See the [Ollama guide](../krabb-plugins/intelligence/ollama/README.md).
 
+`krabb local models` lists the models the server offers. `krabb local setup` collects the
+server address: press Enter to keep `auto`, which finds
+a server running on its usual port, or enter an address such as
+`http://127.0.0.1:8000/v1`. See the
+[local server guide](../krabb-plugins/intelligence/local/README.md).
+
 Command discovery waits up to five seconds for concurrent metadata access. If the
 metadata remains locked or cannot be read, the command exits with an error;
 it does not report success without executing the requested plugin command.
@@ -124,7 +139,7 @@ An unknown command exits with an error that points to `krabb --help`, which also
 commands added by installed plugins.
 
 For the boundary between the core library, runtime, and plugins, see
-[Product Architecture](product.md#architecture-and-interfaces).
+[Architecture And Interfaces](../krabb-handbook/principles.md#architecture-and-interfaces).
 
 ## Shell Completion
 
@@ -318,10 +333,13 @@ You can enter another question while a response is running. The daemon saves it
 with a task ID and answers it after the active foreground turn settles. Esc
 interrupts the current turn and preserves separately queued requests.
 
-Typed `!command` shell execution requires `clients.tui.shell` and is supported on Linux
-and Windows. Other platforms reject typed shell commands because descendant containment
-is unavailable for this execution path. Esc waits for process cleanup before completing
-cancellation, and the next command receives a fresh cancellation token.
+Typed `!command` shell execution requires `clients.tui.shell` and runs on the host in the
+workspace, in its own process group on Linux and macOS and in a Job Object on Windows.
+Krabb removes its credential variables from the command's environment. Linux also blocks
+process-group and session changes. On macOS and other non-Linux Unix, a descendant that
+starts its own session or process group survives cancellation, and setuid programs keep
+their privileges. Esc waits for process cleanup before completing cancellation, and the
+next command receives a fresh cancellation token.
 
 ## Conversation Commands
 
@@ -341,7 +359,8 @@ WhatsApp have no menu; typed commands work the same way.
 | `/hatch [<what to change> \| undo]` | Change Krabb's name, personality, and writing style. |
 | `/task ...` | List or control background tasks. |
 | `/workspace` | Show whether this conversation has its own workspace. |
-| `/approvals` | List actions waiting for approval here. |
+| `/approvals` | List actions waiting for approval here, and each role's preset. |
+| `/access [<role> <preset> [<admin level>]]` | Show or change what each role may do in this channel. |
 | `/memory <query>` | Search memories available here. |
 | `/data [<database>]` | List saved databases, or one database's tables. |
 | `/plugin` | List the active plugins. |
@@ -353,7 +372,9 @@ the exceptions: they need the model, so send them again once the current reply f
 Channel users never gain local operator authority. Commands act only on the sender's own
 conversation: `/memory` and `/data` need the conversation's tool access, and `/schedule` is
 limited to local clients. `/hatch` changes Krabb everywhere, so only the CLI, the TUI, and the
-channel's configured `owner` can use it. `/model <model>` affects only this conversation.
+channel's configured `owner` can use it, and the same goes for changing access with
+`/access`; a change above a role's default states its risk and needs `confirm` at the end.
+`/model <model>` affects only this conversation.
 `/session new` archives the earlier messages. `/session clear` deletes history only
 after the same sender repeats it with the four-digit code it returns, within two
 minutes.
@@ -454,7 +475,7 @@ krabb plugin attach <id>
 ```
 
 Install accepts official IDs or one explicit source. An official ID installs the
-newest version in the [plugin index](plugins.md#official-plugin-index) that this
+newest version in the [plugin index](../krabb-handbook/plugins.md#official-plugin-index) that this
 host's protocol supports, from any directory, and follows new versions on
 `plugin update`. `<id>@<version>` installs and pins any published version at your
 own risk, including withdrawn ones; versions the host's protocol cannot load are
@@ -493,7 +514,7 @@ activation errors print their cause and return a failure exit status.
 Uninstall accepts multiple plugin IDs and confirms the batch once;
 the last model or channel plugin can require deleting dependent session or
 delivery state; `--force` with confirmation performs that purge. See
-[Plugins](plugins.md) for manifests, permissions, and update behavior.
+[Plugins](../krabb-handbook/plugins.md) for manifests, permissions, and update behavior.
 
 Uninstall waits for active work, including an in-flight channel poll, to settle.
 Idle channel retry backoff does not keep uninstall waiting across repeated restart
@@ -662,9 +683,10 @@ krabb init
 krabb status
 ```
 
-In a terminal, `krabb init` guides you through five steps, always in this order: `home`
+In a terminal, `krabb init` guides you through six steps, always in this order: `home`
 creates the home directory, starter configuration, and workspace instructions;
-`provider` installs, sets up, and selects an intelligence provider; `hatch` gives your
+`provider` installs, sets up, and selects an intelligence provider; `preset` asks how
+much Krabb may do without asking, with `standard` preselected; `hatch` gives your
 Krabb a personality; `channel` installs the terminal client or a chat channel and sets
 it up, and choosing the terminal also installs the `tools` plugin when it is missing, so
 your Krabb can read and save workspace files after you approve each change; and
@@ -673,8 +695,18 @@ as offline, the guide notes `krabb plugin install tools` and goes on. Choices us
 moved with the arrow keys, and Esc stops the guide, so `krabb init` continues later.
 Name steps to run only those, such as `krabb init home provider`. A finished step is
 skipped when you run every step, and offers a change when you name it. Without a
-terminal, `krabb init` creates only the home, and `--provider` and `--channel` answer
-their steps, as in `krabb init --provider ollama --channel none service`.
+terminal, `krabb init` creates only the home, and `--provider`, `--preset`, and
+`--channel` answer their steps, as in `krabb init --provider ollama --channel none service`.
+
+The `preset` step saves `preset` in `config.toml`: `standard` lets reads, web pages,
+workspace writes, and read-only shell commands run and asks for the rest; `hardened`
+asks for every change; `loose` asks only for installs, admin rights, and settings; and
+`chat` turns tools off. Without a terminal, the named step saves `standard` unless
+`--preset` names another. "Not now" keeps a home made before presets as it is, and
+`krabb doctor` then suggests choosing one. A home that has a preset keeps it unless you
+name the step. On Linux, the step then asks how much admin power approved commands get
+and offers the matching sudoers rule, shown in full before anything is written.
+[Roles and presets](configuration.md#roles-and-presets) covers roles.
 
 When the terminal is a place to talk but a home made before 0.1.0-rc.5 saved
 `approval = "off"`, which refuses every change the terminal's tools try, the `channel`
@@ -828,39 +860,7 @@ client instance checks the latest saved TUI request for active work on reopening
 Completed results come from the retained task; running or blocked work returns
 its actual state. A missing receipt does not authorize a fresh execution.
 
-Authenticated local clients can call `task.receipt` with
-`{"session":"tui-work","client":"tui","request":"saved-message-id"}`.
-The response has `found`; retained tasks also include `task: {id, state}`,
-`provider`, and nullable `text`. Text is exposed only for a verified reporting or
-completed result. When retention has removed the task, the response is
-`{"found":true,"expired":true,"task":{id,state}}` with no text, and answering or
-queueing that request ID again is refused instead of running it a second time.
-Lookup bypasses occupied work slots and plugin-update locks.
-`session.answer` accepts the same stable ID as optional `request`; a repeated
-accepted request returns its receipt or saved answer before provider discovery,
-with `done` true only when the saved answer is final.
-Without `request`, the host uses the conversation's saved last user message from
-that client as the identity, so a client that resends after a lost reply also
-receives the saved result instead of a second execution.
-Repeated reserved message appends are idempotent while the saved message remains;
-reusing its identity with different content is rejected.
-Unknown IDs must match the latest saved user message before admission. Reusing an
-accepted identity with a different provider is rejected.
-
-Receipt lookup uses the conversation's captured client identity and retained task
-records. Unknown IDs return `found: false`; conflicting legacy records require
-review. Lookup remains bounded by task retention. Conversational task discovery
-and controls belong to the originating conversation; existing context-sharing
-visibility grants do not grant task-control rights. Older daemons without receipt
-lookup retain their existing behavior.
-
-One-shot TUI requests keep temporary conversations when saved work, pending results,
-or uncertain effects still need them, and print a reopen command. The host's
-`session.cleanup` endpoint takes `id` and returns `deleted: false` while the client
-conversation is needed; otherwise it removes the idle conversation and private
-records. Ordinary deletion also rejects protected task state. If cleanup is
-unavailable or its result cannot be confirmed, the client reports that uncertainty
-and provides a command to check the conversation. It does not claim deletion or retention.
+See [Task IPC](../krabb-handbook/ipc.md#request-recovery) for the authenticated local API.
 
 ## Deferred Task Resume
 
@@ -877,15 +877,7 @@ Ask for status to see the saved resume time. Manual pause, immediate resume, or
 cancellation clears it; steering preserves it. Unknown timezones, ambiguous or
 nonexistent daylight-saving times, and past times do not change the task.
 
-Authenticated local clients can also call `task.defer` with `id` and
-`command: {id, revision, when: {at, timezone}}`. `at` is whole Unix seconds;
-`timezone` is a valid named zone or UTC offset. Use the current task revision and
-a stable command ID for retries. The response includes a durable receipt and
-current state. Repeating the request returns its retained receipt without
-rescheduling. `task.list` exposes the active `resume` time. These host controls
-bypass occupied execution slots and plugin-update locks; they do not call a model.
-Saved authority is revalidated before execution, and uncertain effects require
-review instead of automatic resume.
+See [Task IPC](../krabb-handbook/ipc.md#deferred-task-resume) for the authenticated local API.
 
 ## Task Inference Grants
 
@@ -895,30 +887,4 @@ to 24 hours, within the host
 `inference.task_ceiling_seconds` ceiling. The task's state does not change; resume it
 separately if it is paused or blocked.
 
-Authenticated local clients can inspect `task.list` and grant a larger cumulative
-inference ceiling with `task.budget`. The payload contains `id` and `grant`:
-
-```json
-{
-  "id": "task-123",
-  "grant": {
-    "id": "grant-123",
-    "revision": 4,
-    "sequence": 2,
-    "limit_millis": 7200000
-  }
-}
-```
-
-Use the task revision and sequence from the current listing and a stable grant ID
-for retries. The amount is the new total ceiling. Grants preserve confirmed use
-and unresolved exposure, fit the configured host ceiling, and leave pause/block
-state unchanged. A changed task, active reservation, untracked historical usage,
-terminal task, or conflicting request ID rejects the grant. Receipts survive restart;
-duplicate requests return the retained receipt. Receipt history holds 32 grants.
-If the proposed total exceeds `inference.task_seconds`, an administrator must first
-raise the host ceiling and restart the daemon to load that policy. This change
-alone does not raise the saved task's ceiling. Resume the saved task separately
-after reviewing the grant receipt. This API uses local
-daemon administrative authority and bypasses occupied work slots. Model task tools
-cannot call it. Conversational grant UI and usage reconciliation remain planned.
+See [Task IPC](../krabb-handbook/ipc.md#task-inference-grants) for the authenticated local API.

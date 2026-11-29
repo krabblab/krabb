@@ -27,11 +27,17 @@ for line in sys.stdin:
 "#;
 
 async fn prompted() -> Fixture {
+    prompted_under(None).await
+}
+
+/// A fixture whose tools ask first, under PRESET when one is given.
+async fn prompted_under(preset: Option<crate::access::Preset>) -> Fixture {
     let mut fixture = super::foreground::fixture();
 
     let mut config = fixture.context.config.clone();
 
     config.approval = "prompt".into();
+    config.preset = preset;
     config.clients.get_mut("desktop").unwrap().tools = Some(true);
     fixture.context.config = config.clone();
     fixture.context.plugins.config = Arc::new(config);
@@ -98,7 +104,14 @@ async fn pending() -> (Fixture, Arc<Live>, String) {
 }
 
 async fn pending_in(mode: &str) -> (Fixture, Arc<Live>, String) {
-    let mut fixture = prompted().await;
+    pending_under(mode, None).await
+}
+
+async fn pending_under(
+    mode: &str,
+    preset: Option<crate::access::Preset>,
+) -> (Fixture, Arc<Live>, String) {
+    let mut fixture = prompted_under(preset).await;
     let provider = fixture.provider(mode).await;
 
     let task = tokio::spawn(super::foreground::generate(
@@ -215,7 +228,15 @@ async fn a_pending_approval_survives_restart_and_runs_the_exact_action_once() {
     assert!(effects(&fixture).is_empty());
 
     assert_eq!(generated(&fixture), 2);
-    assert_eq!(notices_matching(&fixture, "Approval needed before running write"), 1);
+
+    assert_eq!(
+        notices_matching(
+            &fixture,
+            "Approval needed.\nRun the write tool.\nKrabb says: Save the note\nArguments: {\"path\""
+        ),
+        1
+    );
+
     assert_eq!(notices_matching(&fixture, &format!("Reply `/task approve {id}`")), 1);
 
     let path = fixture.context.home.join("data/sessions/index.json");
@@ -286,7 +307,31 @@ async fn a_pending_approval_survives_restart_and_runs_the_exact_action_once() {
         );
     }
 
-    assert_eq!(notices_matching(&fixture, "Approval needed before running write"), 1);
+    assert_eq!(
+        notices_matching(
+            &fixture,
+            "Approval needed.\nRun the write tool.\nKrabb says: Save the note\nArguments: {\"path\""
+        ),
+        1
+    );
+
+    provider.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn under_a_preset_an_approved_task_action_runs_once_without_asking_again() {
+    let preset = Some(crate::access::Preset::Hardened);
+    let (fixture, provider, id) = pending_under("approval", preset).await;
+
+    let worker = fixture.start();
+
+    reply(&fixture, "approve-1", "approve");
+
+    fixture.until(|store| store.tasks[&id].status == TaskStatus::Completed).await;
+    fixture.stop(worker).await;
+
+    assert_eq!(effects(&fixture).len(), 1);
+    assert_eq!(notices_matching(&fixture, "Approval needed.\nRun the write tool."), 1);
 
     provider.stop().await.unwrap();
 }
@@ -620,7 +665,14 @@ async fn a_live_approval_lost_with_its_turn_resumes_from_the_saved_proposal() {
 
     assert!(effects(&fixture).is_empty());
     assert_eq!(generated(&fixture), 1);
-    assert_eq!(notices_matching(&fixture, "Approval needed before running write"), 1);
+
+    assert_eq!(
+        notices_matching(
+            &fixture,
+            "Approval needed.\nRun the write tool.\nKrabb says: Save the note\nArguments: {\"path\""
+        ),
+        1
+    );
 
     reply(&fixture, "approve-live", "approve");
 

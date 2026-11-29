@@ -29,7 +29,7 @@ use crate::{
 const FRAME: usize = jsonl::MAX;
 /// Launch retries while a just-written plugin binary is still open for writing elsewhere,
 /// such as in a process forked during the write.
-const BUSY_RETRIES: u32 = 10;
+const BUSY_RETRIES: u32 = 100;
 const BUSY_DELAY: Duration = Duration::from_millis(20);
 const NOTES: usize = 256;
 const OUTPUT: usize = 32;
@@ -809,6 +809,8 @@ pub struct Process {
     path: PathBuf,
     args: Vec<OsString>,
     env: Option<Vec<(OsString, OsString)>>,
+    /// Whether the plugin's processes can never gain privileges, kept across restarts.
+    confined: bool,
 }
 
 struct Tree {
@@ -861,7 +863,17 @@ impl Process {
             .map(|(key, value)| (key.as_ref().to_os_string(), value.as_ref().to_os_string()))
             .collect::<Vec<_>>();
 
-        Self::start_owned(path, args, Some(env)).await
+        Self::start_owned(path, args, Some(env), false).await
+    }
+
+    /// Starts a plugin like [`Self::start_with_env`] whose processes can never gain privileges,
+    /// so an admin rule meant for approved commands cannot serve it.
+    pub async fn start_confined_with_env(
+        path: PathBuf,
+        args: Vec<OsString>,
+        env: Vec<(OsString, OsString)>,
+    ) -> Result<Self> {
+        Self::start_owned(path, args, Some(env), true).await
     }
 
     pub async fn start_with<I, S>(path: impl AsRef<std::path::Path>, args: I) -> Result<Self>
@@ -871,13 +883,14 @@ impl Process {
     {
         let path = path.as_ref().to_path_buf();
         let args = args.into_iter().map(|arg| arg.as_ref().to_os_string()).collect::<Vec<_>>();
-        Self::start_owned(path, args, None).await
+        Self::start_owned(path, args, None, false).await
     }
 
     async fn start_owned(
         path: PathBuf,
         args: Vec<OsString>,
         env: Option<Vec<(OsString, OsString)>>,
+        confined: bool,
     ) -> Result<Self> {
         #[cfg(unix)]
         let mut command = {
@@ -885,6 +898,14 @@ impl Process {
             krabb_process::isolate_session(command.as_std_mut());
             command
         };
+
+        #[cfg(target_os = "linux")]
+        if confined {
+            krabb_process::forbid_privileges(command.as_std_mut());
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        let _ = confined;
 
         #[cfg(not(unix))]
         let mut command = Command::new(&path);
@@ -988,6 +1009,7 @@ impl Process {
                 path,
                 args,
                 env,
+                confined,
             }),
 
             Err(error) => {
@@ -1413,8 +1435,13 @@ impl Process {
         stop_tree(&mut self.tree.child, self.tree.group).await;
         self.tree.group = None;
 
-        let replacement =
-            Self::start_owned(self.path.clone(), self.args.clone(), self.env.clone()).await?;
+        let replacement = Self::start_owned(
+            self.path.clone(),
+            self.args.clone(),
+            self.env.clone(),
+            self.confined,
+        )
+        .await?;
 
         *self = replacement;
         Ok(())
