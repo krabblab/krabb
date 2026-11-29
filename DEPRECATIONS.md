@@ -80,7 +80,6 @@ A bridge is any code that keeps an old interface working.
 | --- | --- | --- |
 | Homes kept in one folder before 0.1.0-rc.7 | 0.1.0-rc.7 | 0.1.0-rc.8 |
 
-
 ## Home Schema Floor
 
 | Release | Oldest home schema it updates from |

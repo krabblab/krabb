@@ -2048,11 +2048,20 @@ fn recovers(command: &Command) -> bool {
     )
 }
 
-/// Whether COMMAND first moves a home from before 0.1.0-rc.7; reading the version, completing
-/// shells, moving by hand, and rolling back to the old layout do not.
+/// Whether COMMAND first moves a home from before 0.1.0-rc.7.
+///
+/// Service commands are left alone, since the uninstaller runs `service uninstall` against the
+/// folder it is about to purge, and so are updates, which may install a release that knows only
+/// the old folder; reading the version, completing shells, and moving by hand need no move.
 fn moves(command: &Command) -> bool {
-    !matches!(command, Command::Version(_) | Command::Completion { .. } | Command::Migrate(_))
-        && !matches!(command, Command::Update(options) if options.rollback)
+    !matches!(
+        command,
+        Command::Version(_)
+            | Command::Completion { .. }
+            | Command::Migrate(_)
+            | Command::Service { .. }
+            | Command::Update(_)
+    )
 }
 
 fn schema_gated(command: &Command) -> bool {
