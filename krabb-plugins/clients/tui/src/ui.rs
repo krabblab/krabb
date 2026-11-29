@@ -689,48 +689,7 @@ where
 
             session = session_rx.recv(), if session_events_open => {
                 match session {
-                    Some(session) => {
-                        let renamed = app.pending_interactions.iter().any(
-                            |interaction| interaction.input.starts_with("/session rename "),
-                        );
-
-                        let created_input = app
-                            .pending_interactions
-                            .iter()
-                            .find(|interaction| {
-                                interaction.input.starts_with("/session create ")
-                                    || interaction.input.starts_with("/new ")
-                            })
-                            .map(|interaction| interaction.input.clone());
-
-                        if let Some(interaction) = app.pending_interactions.iter_mut().find(|interaction| {
-                            interaction.input.starts_with("/session rename ")
-                                || interaction.input.starts_with("/session create ")
-                                || interaction.input.starts_with("/new ")
-                        }) && (renamed || created_input.is_some()) {
-                            interaction.session = session.id.clone();
-                        }
-
-                        app.status = format!("Session {}", session_display_name(&session.id));
-
-                        if renamed {
-                            app.session = session.id;
-                            app.model = display_model(&session.model, app.model_available);
-
-                            app.workspace = session
-                                .workspace
-                                .unwrap_or_else(|| app.default_workspace.clone());
-                        } else if created_input.is_some() || app.session != session.id {
-                            app.restore_session(session);
-
-                            if let Some(input) = created_input {
-                                app.push_user(&input);
-                            }
-                        } else {
-                            app.refresh_session(session);
-                        }
-                    }
-
+                    Some(session) => app.apply_session(session),
                     None => session_events_open = false,
                 }
             }
@@ -763,80 +722,10 @@ where
 
             event = engine_event_rx.recv(), if engine_events_open => {
                 match event {
-                    Some(crate::EngineEvent::GenerationStarted) => {
-                        app.generation_active = true;
-                        app.generation_started = Some(Instant::now());
-                        app.interrupt_requested = false;
-                        app.generation_message = random_generation_message();
-                    }
-
-                    Some(crate::EngineEvent::CompactionStarted) => {
-                        app.begin_compaction();
-                    }
-
-                    Some(crate::EngineEvent::CompactionFinished) => {
-                        app.finish_compaction();
-                    }
-
-                    Some(crate::EngineEvent::CommandStarted(name)) => {
-                        app.running_command = Some((name, Instant::now()));
-                    }
-
-                    Some(crate::EngineEvent::CommandFinished) => {
-                        app.running_command = None;
-                    }
-
-                    Some(crate::EngineEvent::UserSaved(line)) => {
-                        app.mark_user_line_saved(&line);
-                    }
-
-                    Some(crate::EngineEvent::GenerationFinished { interrupted }) => {
-                        app.finish_generation(interrupted);
-                    }
-
-                    Some(crate::EngineEvent::AssistantText(text)) => {
-                        let interactions = app.push_assistant_text(text);
+                    Some(event) => {
+                        let interactions = app.apply_engine_event(event);
 
                         persist_interactions(&home, &mut app, interactions, host).await;
-                    }
-
-                    Some(crate::EngineEvent::SystemText(text)) => {
-                        app.push_system_output(&text);
-                    }
-
-                    Some(crate::EngineEvent::RequestFailed(text)) => {
-                        app.push_request_failure(&text);
-                    }
-
-                    Some(crate::EngineEvent::InputQueued { input, receipt }) => {
-                        app.queued_input(&input, &receipt, false)
-                    }
-
-                    Some(crate::EngineEvent::InputRejected { input, reason }) => {
-                        app.queued_input(&input, &reason, true)
-                    }
-
-                    Some(crate::EngineEvent::Queue(queue)) => app.queue = queue,
-
-                    Some(crate::EngineEvent::QueueStarted { id, text }) => {
-                        app.start_queued(&id, &text)
-                    }
-
-                    Some(crate::EngineEvent::ControlNotice(text)) => app.push_control_notice(&text),
-
-                    Some(crate::EngineEvent::SystemNotice(text)) => app.push_system(&text),
-
-                    Some(crate::EngineEvent::Approval { id, summary, notice }) => {
-                        app.issued.insert(id, summary);
-                        app.push_system(&notice);
-                    }
-
-                    Some(crate::EngineEvent::Progress(text)) => app.push_progress(&text),
-
-                    Some(crate::EngineEvent::DraftDiscarded) => app.discard_draft(),
-
-                    Some(crate::EngineEvent::AssistantFinished) => {
-                        app.finish_streamed_interactions();
                     }
 
                     None => engine_events_open = false,
@@ -4574,6 +4463,128 @@ impl App {
                 self.interaction_sequence,
             ),
         }
+    }
+
+    /// Shows SESSION, as the engine reports after a switch, a rename, or a new session.
+    fn apply_session(&mut self, session: SessionView) {
+        let renamed = self
+            .pending_interactions
+            .iter()
+            .any(|interaction| interaction.input.starts_with("/session rename "));
+
+        let created_input = self
+            .pending_interactions
+            .iter()
+            .find(|interaction| {
+                interaction.input.starts_with("/session create ")
+                    || interaction.input.starts_with("/new ")
+            })
+            .map(|interaction| interaction.input.clone());
+
+        if let Some(interaction) = self.pending_interactions.iter_mut().find(|interaction| {
+            interaction.input.starts_with("/session rename ")
+                || interaction.input.starts_with("/session create ")
+                || interaction.input.starts_with("/new ")
+        }) && (renamed || created_input.is_some())
+        {
+            interaction.session = session.id.clone();
+        }
+
+        self.status = format!("Session {}", session_display_name(&session.id));
+
+        if renamed {
+            self.session = session.id;
+            self.model = display_model(&session.model, self.model_available);
+
+            self.workspace = session.workspace.unwrap_or_else(|| self.default_workspace.clone());
+        } else if created_input.is_some() || self.session != session.id {
+            self.restore_session(session);
+
+            if let Some(input) = created_input {
+                self.push_user(&input);
+            }
+        } else {
+            self.refresh_session(session);
+        }
+    }
+
+    /// Applies EVENT from this session's engine; returns the replies it finished, to save.
+    fn apply_engine_event(&mut self, event: crate::EngineEvent) -> Vec<SavedInteraction> {
+        match event {
+            crate::EngineEvent::GenerationStarted => {
+                self.generation_active = true;
+                self.generation_started = Some(Instant::now());
+                self.interrupt_requested = false;
+                self.generation_message = random_generation_message();
+            }
+
+            crate::EngineEvent::CompactionStarted => {
+                self.begin_compaction();
+            }
+
+            crate::EngineEvent::CompactionFinished => {
+                self.finish_compaction();
+            }
+
+            crate::EngineEvent::CommandStarted(name) => {
+                self.running_command = Some((name, Instant::now()));
+            }
+
+            crate::EngineEvent::CommandFinished => {
+                self.running_command = None;
+            }
+
+            crate::EngineEvent::UserSaved(line) => {
+                self.mark_user_line_saved(&line);
+            }
+
+            crate::EngineEvent::GenerationFinished { interrupted } => {
+                self.finish_generation(interrupted);
+            }
+
+            crate::EngineEvent::AssistantText(text) => {
+                return self.push_assistant_text(text);
+            }
+
+            crate::EngineEvent::SystemText(text) => {
+                self.push_system_output(&text);
+            }
+
+            crate::EngineEvent::RequestFailed(text) => {
+                self.push_request_failure(&text);
+            }
+
+            crate::EngineEvent::InputQueued { input, receipt } => {
+                self.queued_input(&input, &receipt, false)
+            }
+
+            crate::EngineEvent::InputRejected { input, reason } => {
+                self.queued_input(&input, &reason, true)
+            }
+
+            crate::EngineEvent::Queue(queue) => self.queue = queue,
+
+            crate::EngineEvent::QueueStarted { id, text } => self.start_queued(&id, &text),
+
+            crate::EngineEvent::ControlNotice(text) => self.push_control_notice(&text),
+
+            crate::EngineEvent::SystemNotice(text) => self.push_system(&text),
+
+            crate::EngineEvent::Approval { id, summary, notice } => {
+                self.issued.insert(id, summary);
+                self.push_system(&notice);
+            }
+
+            crate::EngineEvent::Progress(text) => self.push_progress(&text),
+
+            crate::EngineEvent::DraftDiscarded => self.discard_draft(),
+
+            crate::EngineEvent::AssistantFinished => {
+                self.finish_streamed_interactions();
+            }
+        }
+
+        Vec::new()
     }
 
     fn restore_session(&mut self, session: SessionView) {
