@@ -165,7 +165,7 @@ impl Layout {
         // A home moved into the OS folders leaves a marker in its old folder, so a `KRABB_HOME`
         // still naming that folder, as services and updates from before the move do, finds
         // the home where it went.
-        let home = read("KRABB_HOME").filter(|home| !exists(&home.join(MOVED)));
+        let home = read("KRABB_HOME").filter(|home| !forwards(home, &exists));
 
         let mut layout = if let Some(home) = home {
             Self::single(&home, Origin::Home)
@@ -314,6 +314,23 @@ impl Layout {
 /// The marker a moved home leaves in its old folder, naming where it went.
 pub const MOVED: &str = "moved.json";
 
+/// Beside the marker once nothing can take the home back to its old folder: a move made by
+/// hand, or one whose old folder was deleted.
+pub const SETTLED: &str = "moved.settled";
+
+/// The recovery point an update keeps in the old folder while the home it moved can still go
+/// back; a Krabb from before the move that rolls back removes it.
+const KEPT_POINT: &str = "updates/recovery/point.json";
+
+/// Whether the old folder FOLDER sends `KRABB_HOME` on to where its home moved.
+///
+/// A rollback by a Krabb from before the move puts the old folder back without knowing the
+/// marker, but removes the recovery point, so forwarding ends there too.
+pub fn forwards(folder: &Path, exists: &impl Fn(&Path) -> bool) -> bool {
+    exists(&folder.join(MOVED))
+        && (exists(&folder.join(SETTLED)) || exists(&folder.join(KEPT_POINT)))
+}
+
 /// The home from before 0.1.0-rc.7 that has not moved yet, kept as one folder until a move
 /// takes it into the OS folders.
 ///
@@ -327,7 +344,10 @@ fn older_home(
     let legacy = legacy_root(read);
     let older = exists(&legacy.join("config.toml")) && exists(&legacy.join("data"));
 
-    (older && !exists(data)).then_some(legacy)
+    // A copy whose old folder stopped forwarding was rolled back, so the old folder is the home.
+    let stale = exists(&legacy.join(MOVED)) && !forwards(&legacy, exists);
+
+    (older && (!exists(data) || stale)).then_some(legacy)
 }
 
 /// Where Krabb kept every kind before this layout, and still does until a home is migrated.
@@ -573,7 +593,7 @@ mod tests {
 
     #[test]
     fn krabb_home_naming_a_moved_home_finds_where_it_went() {
-        let moved = ["/home/a/.config/krabb/moved.json"];
+        let moved = ["/home/a/.config/krabb/moved.json", "/home/a/.config/krabb/moved.settled"];
 
         let layout = resolve(
             Os::Linux,
@@ -583,6 +603,43 @@ mod tests {
 
         assert_eq!(layout.data(), Path::new("/home/a/.local/share/krabb"));
         assert_eq!(layout.origin(Kind::Data), Origin::Standard);
+
+        let updating = [
+            "/home/a/.config/krabb/moved.json",
+            "/home/a/.config/krabb/updates/recovery/point.json",
+        ];
+
+        let during = resolve(
+            Os::Linux,
+            &[("HOME", "/home/a"), ("KRABB_HOME", "/home/a/.config/krabb")],
+            &updating,
+        );
+
+        assert_eq!(during.origin(Kind::Data), Origin::Standard);
+    }
+
+    #[test]
+    fn an_old_folder_rolled_back_by_an_older_krabb_is_the_home_again() {
+        let rolled = [
+            "/home/a/.config/krabb/moved.json",
+            "/home/a/.config/krabb/config.toml",
+            "/home/a/.config/krabb/data",
+            "/home/a/.local/share/krabb",
+        ];
+
+        let pinned = resolve(
+            Os::Linux,
+            &[("HOME", "/home/a"), ("KRABB_HOME", "/home/a/.config/krabb")],
+            &rolled,
+        );
+
+        assert_eq!(pinned.data(), Path::new("/home/a/.config/krabb"));
+        assert_eq!(pinned.origin(Kind::Data), Origin::Home);
+
+        let unset = resolve(Os::Linux, &[("HOME", "/home/a")], &rolled);
+
+        assert_eq!(unset.data(), Path::new("/home/a/.config/krabb"));
+        assert_eq!(unset.origin(Kind::Data), Origin::Legacy);
     }
 
     #[test]

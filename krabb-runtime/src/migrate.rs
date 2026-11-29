@@ -24,6 +24,7 @@ const REBUILT: &[&str] = &[
     "ipc.port",
     ".plugins.lock",
     ".update.lock",
+    ".finish.lock",
     ".metadata.lock",
 ];
 
@@ -88,6 +89,8 @@ fn migrate(current: &Layout) -> Result<(String, Value), PluginError> {
         let _daemon = stopped(&legacy)?;
         let record = copy(&legacy, &target)?;
 
+        // No update keeps a way back to the old folder here, so it forwards for good.
+        krabb_file::save(legacy.join(krabb_file::SETTLED), b"{}")?;
         repair(target.data());
 
         Ok(record)
@@ -300,8 +303,18 @@ pub(crate) fn during_update(root: &Path) -> Result<Option<Update>, PluginError> 
     };
 
     let target = Layout::target();
+    let legacy = krabb_file::legacy_root(&read);
 
-    if !older(root, &krabb_file::legacy_root(&read), &target) {
+    // A Krabb from before the move rolled back to the old folder and left the copy behind;
+    // the old folder is the home again, so the copy is set aside and the move starts over.
+    if root == legacy && root.join(krabb_file::MOVED).exists() && !forwarded(root) {
+        let stale = aside(target.data(), "stale")?;
+
+        std::fs::rename(target.data(), &stale)?;
+        let _ = std::fs::remove_file(root.join(krabb_file::MOVED));
+    }
+
+    if !older(root, &legacy, &target) {
         return Ok(None);
     }
 
@@ -316,14 +329,18 @@ pub(crate) fn during_update(root: &Path) -> Result<Option<Update>, PluginError> 
             install_at(&service, true)?;
         }
 
-        crate::upgrade::accept_recovery(&data)
+        Ok(())
     })();
 
+    let moved = Update { data: data.clone(), record };
+
     if let Err(error) = switched {
-        let _ = back(&data, &record);
+        moved.revert()?;
 
         return Err(error);
     }
+
+    let Update { data, record } = moved;
 
     repair(&data);
 
@@ -341,11 +358,37 @@ impl Update {
         &self.data
     }
 
-    /// Sets the moved copy aside and drops the marker, so the old folder is the home again.
-    pub(crate) fn revert(self) {
-        let _ = back(&self.data, &self.record);
+    /// Deletes the moved copy and its marker, so the old folder, untouched since, is the home
+    /// again; a copy that cannot go is an error, since it would hide the old folder.
+    pub(crate) fn revert(self) -> Result<(), PluginError> {
+        let _ = std::fs::remove_file(self.record.from.join(krabb_file::MOVED));
+
+        // A daemon that started on the copy may still be stopping and holding files there.
+        let mut daemon = owner_lock(&self.data);
+
+        for _ in 0..50 {
+            if daemon.is_ok() {
+                break;
+            }
+
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            daemon = owner_lock(&self.data);
+        }
+
+        drop(daemon);
+
+        krabb_migrations::recovery::remove(&self.data).map_err(|error| -> PluginError {
+            format!(
+                "Could not delete the moved copy at {}: {}\nDelete it before updating again.",
+                self.data.display(),
+                sentence(error.to_string())
+            )
+            .into()
+        })?;
 
         repair(&self.record.from);
+
+        Ok(())
     }
 }
 
@@ -425,6 +468,17 @@ pub(crate) fn copy(legacy: &Path, target: &Layout) -> Result<Record, PluginError
 
     let relocation = Moved { from: legacy.to_path_buf(), layout: target.clone() };
 
+    // Releases staged for this update stay with the update that staged them in the old folder.
+    if let Ok(entries) = std::fs::read_dir(staging.join("updates")) {
+        for entry in entries.flatten() {
+            let staged = entry.file_name().to_string_lossy().starts_with('v');
+
+            if staged && entry.path().is_dir() {
+                krabb_migrations::recovery::remove(&entry.path())?;
+            }
+        }
+    }
+
     for relative in REBASED {
         rebase(&staging.join(relative), &relocation)?;
     }
@@ -468,16 +522,13 @@ fn back(data: &Path, record: &Record) -> Result<PathBuf, PluginError> {
         .into());
     }
 
-    let kept = sibling(data, "undone")?;
-
-    if std::fs::symlink_metadata(&kept).is_ok() {
-        return Err(format!("Move {} away before rolling back.", kept.display()).into());
-    }
+    let kept = aside(data, "undone")?;
 
     std::fs::rename(data, &kept)?;
 
     // Only this version reads the marker, and the home it pointed to is gone now.
     let _ = std::fs::remove_file(record.from.join(krabb_file::MOVED));
+    let _ = std::fs::remove_file(record.from.join(krabb_file::SETTLED));
 
     Ok(kept)
 }
@@ -498,9 +549,13 @@ fn remove_old(record: &Record, config: &Path) -> Result<(), PluginError> {
         }
     }
 
-    // Where config stays in the old folder, so does the marker, for a `KRABB_HOME` naming it.
-    if !keeps_config {
+    // Where config stays in the old folder, so does the marker, for a `KRABB_HOME` naming it;
+    // with the old recovery point gone, only the settled mark keeps it forwarding.
+    if keeps_config {
+        krabb_file::save(record.from.join(krabb_file::SETTLED), b"{}")?;
+    } else {
         let _ = std::fs::remove_file(record.from.join(krabb_file::MOVED));
+        let _ = std::fs::remove_file(record.from.join(krabb_file::SETTLED));
     }
 
     // Only an empty folder goes, so files someone added there by hand stay.
@@ -599,6 +654,26 @@ fn names(folder: &Path) -> std::io::Result<Vec<String>> {
     names.sort();
 
     Ok(names)
+}
+
+/// Whether the old folder ROOT still sends `KRABB_HOME` on to its moved home.
+fn forwarded(root: &Path) -> bool {
+    krabb_file::forwards(root, &|path: &Path| path.exists())
+}
+
+/// A free name beside PATH for setting it aside, such as `krabb.undone-1795930447`.
+fn aside(path: &Path, suffix: &str) -> Result<PathBuf, PluginError> {
+    let stamp = unix_seconds();
+
+    for attempt in 0..100 {
+        let candidate = sibling(path, &format!("{suffix}-{}", stamp + attempt))?;
+
+        if std::fs::symlink_metadata(&candidate).is_err() {
+            return Ok(candidate);
+        }
+    }
+
+    Err(format!("No free name beside {} to set it aside.", path.display()).into())
 }
 
 fn sibling(path: &Path, suffix: &str) -> Result<PathBuf, PluginError> {

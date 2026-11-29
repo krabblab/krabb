@@ -53,7 +53,9 @@ folder stays until `krabb migrate --finish` deletes it; on Linux its `config.tom
 to a version from before the move asks, then moves the home back first and keeps changes
 made since the move in a `<data>.undone` folder. A different `config.toml` already in
 the config folder is kept as `config.toml.replaced`. On Windows a link inside the home
-stops the move, since it cannot be copied as a link there.
+stops the move, since it cannot be copied as a link there. An update moves a home in the
+old default folder even when `KRABB_HOME` names it, as every service from before
+0.1.0-rc.7 does; a home anywhere else stays in its one folder.
 
 ## Inside The Home
 

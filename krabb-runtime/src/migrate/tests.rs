@@ -367,3 +367,32 @@ fn only_a_home_from_before_the_layout_moves_during_an_update() {
 
     assert!(!older(&fixture.legacy, &fixture.legacy, &target));
 }
+
+#[test]
+fn reverting_a_move_deletes_the_copy_and_its_marker() {
+    let fixture = Fixture::new("revert");
+    let target = fixture.target(Os::Linux);
+    let record = copy(&fixture.legacy, &target).unwrap();
+    let data = target.data().to_path_buf();
+
+    Update { data: data.clone(), record }.revert().unwrap();
+
+    assert!(!data.exists());
+    assert!(!fixture.legacy.join(krabb_file::MOVED).exists());
+    assert!(fixture.legacy.join("credentials.json").is_file());
+}
+
+#[test]
+fn each_rollback_sets_the_moved_home_aside_under_a_new_name() {
+    let fixture = Fixture::new("aside");
+    let target = fixture.target(Os::Linux);
+
+    let first = copy(&fixture.legacy, &target).unwrap();
+    let kept = back(target.data(), &first).unwrap();
+
+    let second = copy(&fixture.legacy, &target).unwrap();
+    let again = back(target.data(), &second).unwrap();
+
+    assert_ne!(kept, again);
+    assert!(kept.is_dir() && again.is_dir());
+}

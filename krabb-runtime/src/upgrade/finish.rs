@@ -72,14 +72,21 @@ pub(super) async fn run(
 
     let started = complete(home, dir, &plan, start, &service, report, json).await;
 
+    // The moved home's copy of the recovery point counts as accepted only once activation is
+    // proven, so an update interrupted before that is still rolled back.
+    let started = match (started, &moved) {
+        (Ok(()), Some(moved)) => crate::upgrade::accept_recovery(moved.data()),
+        (started, _) => started,
+    };
+
     // The update that called this restores the previous release and its old folder when
     // activation fails, so the moved copy goes too, or a `KRABB_HOME` would follow its marker.
-    if started.is_err()
-        && let Some(moved) = moved
-    {
+    if let (Err(error), Some(moved)) = (&started, moved) {
         let _ = service_action_with(&service, ServiceAction::Stop, ServiceReport::Silent);
 
-        moved.revert();
+        if let Err(revert) = moved.revert() {
+            return Err(format!("{error}\n{revert}").into());
+        }
     }
 
     started
