@@ -512,10 +512,13 @@ where
 
     let statusline = preferences.statusline;
     let typewriter = preferences.typewriter;
+    // Old terminals print escape sequences they do not know, so they get neither colors nor
+    // OSC 8 links.
+    let plain_terminal =
+        std::env::var("TERM").is_ok_and(|term| matches!(term.as_str(), "dumb" | "mono" | "vt100"));
     let theme_enabled = std::env::var("KRABB_TUI_THEME").as_deref() != Ok("off")
         && std::env::var_os("NO_COLOR").is_none()
-        && !std::env::var("TERM")
-            .is_ok_and(|term| matches!(term.as_str(), "dumb" | "mono" | "vt100"));
+        && !plain_terminal;
     let history_path = super::data::plugin_file(&home, "tui", "history.json");
     let history = super::data::load_history(&history_path);
 
@@ -582,7 +585,7 @@ where
         preferences_path,
         typewriter,
         theme_enabled,
-        hyperlinks: !std::env::var("TERM").is_ok_and(|term| term == "dumb"),
+        hyperlinks: !plain_terminal,
         generation_message: random_generation_message(),
         ..App::default()
     };

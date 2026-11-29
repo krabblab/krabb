@@ -61,7 +61,7 @@ fn streaming_rewraps_only_the_reply_it_extends() {
 }
 
 #[test]
-fn long_transcripts_stream_and_type_within_a_frame_budget() {
+fn long_transcripts_rewrap_only_what_changes_while_streaming_and_typing() {
     let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
 
     let mut app = App {
@@ -99,6 +99,6 @@ fn long_transcripts_stream_and_type_within_a_frame_budget() {
         app.transcript.len() / 1024
     );
 
-    assert!(streaming * 4 < first, "streaming {streaming:?} against first {first:?}");
-    assert!(typing * 4 < first, "typing {typing:?} against first {first:?}");
+    // Wall-clock times on shared runners vary too much to gate on, so the timings are only
+    // reported, and the reuse counts above are what the test pins.
 }

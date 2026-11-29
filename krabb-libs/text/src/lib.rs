@@ -167,13 +167,13 @@ impl Document {
                 }
 
                 Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => {
-                    doc.text.push_str(&text)
+                    doc.text.push_str(&cell_text(&open, &text))
                 }
 
                 Event::Code(text) => {
                     let start = doc.text.len();
 
-                    doc.text.push_str(&text);
+                    doc.text.push_str(&cell_text(&open, &text));
 
                     if !text.is_empty() && doc.spans.len() < 4096 {
                         doc.spans.push(Span { start, end: doc.text.len(), style: Style::Code });
@@ -322,6 +322,16 @@ fn boundary(text: &str, limit: usize) -> usize {
     }
 
     end
+}
+
+/// TEXT as it can sit in the document: inside a table, where tabs end cells, its own tabs
+/// become spaces so they cannot add a column.
+fn cell_text<'a, E>(open: &[(E, usize, Style)], text: &'a str) -> std::borrow::Cow<'a, str> {
+    if text.contains('\t') && open.iter().any(|(_, _, style)| *style == Style::Table) {
+        std::borrow::Cow::Owned(text.replace('\t', " "))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
 }
 
 fn newline(text: &mut String) {
@@ -588,6 +598,15 @@ mod tests {
         );
 
         assert_eq!(Document::plain("<https://example.com>"), "https://example.com");
+    }
+
+    #[test]
+    fn a_tab_inside_a_table_cell_cannot_add_a_column() {
+        let doc = Document::parse("| a | b |\n|---|---|\n| `x\ty` | 2 |", false);
+        let table = doc.spans.iter().find(|span| span.style == Style::Table).unwrap();
+        let rows = doc.text[table.start..table.end].lines().collect::<Vec<_>>();
+
+        assert!(rows.iter().all(|row| row.matches('\t').count() == 1), "{rows:?}");
     }
 
     #[test]

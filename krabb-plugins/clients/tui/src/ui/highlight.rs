@@ -35,6 +35,10 @@ struct Grammar {
     comment: &'static str,
     block: Option<(&'static str, &'static str)>,
     quotes: &'static [&'static str],
+    /// The quotes whose strings may run on to later lines.
+    multiline: &'static [&'static str],
+    /// The quotes whose strings take no backslash escapes.
+    literal: &'static [&'static str],
 }
 
 const RUST: Grammar = Grammar {
@@ -47,6 +51,8 @@ const RUST: Grammar = Grammar {
     comment: "//",
     block: Some(("/*", "*/")),
     quotes: &["\""],
+    multiline: &["\""],
+    literal: &[],
 };
 
 const PYTHON: Grammar = Grammar {
@@ -59,6 +65,8 @@ const PYTHON: Grammar = Grammar {
     comment: "#",
     block: None,
     quotes: &["\"\"\"", "'''", "\"", "'"],
+    multiline: &["\"\"\"", "'''"],
+    literal: &[],
 };
 
 const SCRIPT: Grammar = Grammar {
@@ -115,6 +123,8 @@ const SCRIPT: Grammar = Grammar {
     comment: "//",
     block: Some(("/*", "*/")),
     quotes: &["`", "\"", "'"],
+    multiline: &["`"],
+    literal: &[],
 };
 
 const SHELL: Grammar = Grammar {
@@ -125,16 +135,26 @@ const SHELL: Grammar = Grammar {
     comment: "#",
     block: None,
     quotes: &["\"", "'"],
+    multiline: &["\"", "'"],
+    literal: &["'"],
 };
 
-const JSON: Grammar =
-    Grammar { keywords: &["false", "null", "true"], comment: "", block: None, quotes: &["\""] };
+const JSON: Grammar = Grammar {
+    keywords: &["false", "null", "true"],
+    comment: "",
+    block: None,
+    quotes: &["\""],
+    multiline: &[],
+    literal: &[],
+};
 
 const TOML: Grammar = Grammar {
     keywords: &["false", "true"],
     comment: "#",
     block: None,
     quotes: &["\"\"\"", "'''", "\"", "'"],
+    multiline: &["\"\"\"", "'''"],
+    literal: &["'''", "'"],
 };
 
 const YAML: Grammar = Grammar {
@@ -142,6 +162,8 @@ const YAML: Grammar = Grammar {
     comment: "#",
     block: None,
     quotes: &["\"", "'"],
+    multiline: &[],
+    literal: &["'"],
 };
 
 const GO: Grammar = Grammar {
@@ -179,6 +201,8 @@ const GO: Grammar = Grammar {
     comment: "//",
     block: Some(("/*", "*/")),
     quotes: &["`", "\"", "'"],
+    multiline: &["`"],
+    literal: &["`"],
 };
 
 impl Language {
@@ -234,7 +258,9 @@ impl Language {
 /// What a line leaves open for the next one: a block comment or a multi-line string.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct State {
-    open: Option<(&'static str, Token)>,
+    /// What closes the string or comment an earlier line left open, its token, and whether a
+    /// backslash escapes the closing text.
+    open: Option<(&'static str, Token, bool)>,
 }
 
 /// The tokens of one LINE, given what earlier lines left open in STATE, which it updates.
@@ -253,10 +279,16 @@ pub(super) fn line(
     let mut tokens = Vec::new();
     let mut index = 0;
 
-    if let Some((close, token)) = state.open {
-        match line.find(close) {
+    if let Some((close, token, escapes)) = state.open {
+        let end = if token == Token::Comment {
+            line.find(close).map(|end| end + close.len())
+        } else {
+            closing(line, close, escapes)
+        };
+
+        match end {
             Some(end) => {
-                index = end + close.len();
+                index = end;
                 state.open = None;
             }
 
@@ -291,7 +323,7 @@ pub(super) fn line(
                 Some(end) => index += open.len() + end + close.len(),
 
                 None => {
-                    state.open = Some((close, Token::Comment));
+                    state.open = Some((close, Token::Comment, false));
                     index = line.len();
                 }
             }
@@ -300,15 +332,23 @@ pub(super) fn line(
             continue;
         }
 
-        if let Some(quote) = grammar.quotes.iter().find(|quote| rest.starts_with(**quote)) {
+        let raw = (language == Language::Rust).then(|| raw(rest)).flatten();
+
+        let quote = raw.map(|(open, close)| (open, close, false)).or_else(|| {
+            let quote = grammar.quotes.iter().find(|quote| rest.starts_with(**quote))?;
+
+            Some((quote.len(), *quote, !grammar.literal.contains(quote)))
+        });
+
+        if let Some((open, close, escapes)) = quote {
             let start = index;
-            let end = closing(&rest[quote.len()..], quote);
+            let multiline = raw.is_some() || grammar.multiline.contains(&close);
 
-            match end {
-                Some(end) => index += quote.len() + end,
+            match closing(&rest[open..], close, escapes) {
+                Some(end) => index += open + end,
 
-                None if quote.len() == 3 || *quote == "`" => {
-                    state.open = Some((*quote, Token::Text));
+                None if multiline => {
+                    state.open = Some((close, Token::Text, escapes));
                     index = line.len();
                 }
 
@@ -467,13 +507,15 @@ fn key(language: Language, line: &str, tokens: &mut Vec<(Range<usize>, Token)>) 
 }
 
 /// Where the string closed by QUOTE ends in TEXT, past the quote, skipping escapes.
-fn closing(text: &str, quote: &str) -> Option<usize> {
+/// Where the string in TEXT ends, just past QUOTE, skipping escaped characters when the
+/// string takes ESCAPES.
+fn closing(text: &str, quote: &str, escapes: bool) -> Option<usize> {
     let mut escaped = false;
 
     for (offset, character) in text.char_indices() {
         if escaped {
             escaped = false;
-        } else if character == '\\' && quote != "'''" {
+        } else if character == '\\' && escapes {
             escaped = true;
         } else if text[offset..].starts_with(quote) {
             return Some(offset + quote.len());
@@ -483,13 +525,27 @@ fn closing(text: &str, quote: &str) -> Option<usize> {
     None
 }
 
+/// A Rust raw string opening TEXT, such as `r#"`: the opening's length and what closes it.
+/// Up to three `#` are recognized, which covers nearly all real code.
+fn raw(text: &str) -> Option<(usize, &'static str)> {
+    const CLOSES: [&str; 4] = ["\"", "\"#", "\"##", "\"###"];
+
+    let rest = text.strip_prefix('r').or_else(|| text.strip_prefix("br"))?;
+    let hashes = rest.bytes().take_while(|byte| *byte == b'#').count();
+
+    let close = CLOSES.get(hashes)?;
+    let prefix = text.len() - rest.len();
+
+    rest[hashes..].starts_with('"').then_some((prefix + hashes + 1, *close))
+}
+
 /// The length of a Rust character literal at the start of TEXT, unlike a lifetime.
 fn character(text: &str) -> Option<usize> {
     let mut characters = text.char_indices().skip(1);
     let (_, first) = characters.next()?;
 
     if first == '\\' {
-        return text[2..].find('\'').map(|end| end + 3).filter(|end| *end <= 12);
+        return text.get(3..)?.find('\'').map(|end| end + 4).filter(|end| *end <= 12);
     }
 
     let (offset, quote) = characters.next()?;
@@ -523,6 +579,28 @@ mod tests {
             .filter(|(_, token)| *token == kind)
             .map(|(text, _)| text.as_str())
             .collect()
+    }
+
+    #[test]
+    fn strings_span_lines_only_where_the_language_allows_and_respect_escapes() {
+        let mut state = State::default();
+        let first = line(Language::Rust, &mut state, "let s = \"hello");
+        let next = line(Language::Rust, &mut state, "world\", \"x\");");
+
+        assert_eq!(first.last().unwrap().1, Token::Text);
+        assert_eq!(next[0], (0..6, Token::Text));
+
+        let raw = line(Language::Rust, &mut State::default(), "r#\"say \"hi\"\"# + 1");
+
+        assert_eq!(raw[0], (0..13, Token::Text));
+
+        let shell = line(Language::Shell, &mut State::default(), "echo 'C:\\dir\\' done");
+
+        assert!(shell.contains(&(5..14, Token::Text)), "{shell:?}");
+
+        let escaped = line(Language::Rust, &mut State::default(), "let c = '\\'';");
+
+        assert!(escaped.contains(&(8..12, Token::Text)), "{escaped:?}");
     }
 
     #[test]
@@ -601,7 +679,7 @@ mod tests {
 
     #[test]
     fn unterminated_strings_and_unicode_stay_in_bounds() {
-        let found = tokens("rust", "let s = \"open 界\nlet é = 'é';");
+        let found = tokens("py", "s = \"open 界\ne = 'é'");
 
         assert_eq!(of(&found, Token::Text), ["\"open 界", "'é'"]);
 

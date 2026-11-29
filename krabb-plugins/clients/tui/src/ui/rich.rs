@@ -22,6 +22,10 @@ const CELL_MIN: usize = 3;
 /// Links tagged in one render. Later links still show their address but open no link.
 const LINK_TAGS: usize = 256;
 
+/// The longest link target a terminal is asked to open. Each cell of a tagged link carries the
+/// target, so a longer one shows only its address.
+const LINK_TARGET: usize = 2048;
+
 type Segments = Vec<(String, Style)>;
 
 pub(super) fn render(source: &str, width: usize) -> Rows {
@@ -97,10 +101,7 @@ pub(super) fn render(source: &str, width: usize) -> Rows {
         let segments = segments(&document, &runs, &links, offset..end);
 
         // A blank line inside an item's range still separates it from what follows.
-        let item = items
-            .iter()
-            .filter(|item| end > offset && item.start <= offset && offset < item.end)
-            .max_by_key(|item| item.start);
+        let item = (end > offset).then(|| innermost(&items, offset)).flatten();
 
         rows.append(match item {
             Some(item) => {
@@ -134,7 +135,9 @@ fn segments(
 
         segments.push((visible(&document.text[run.start.max(range.start)..end]), *style));
 
-        let link = links.iter().position(|(span, _)| span.end == end && span.start < end);
+        let after = links.partition_point(|(span, _)| span.end < end);
+        let link = links.get(after).filter(|(span, _)| span.end == end && span.start < end);
+        let link = link.map(|_| after);
 
         if let Some(index) = link
             && run.end == end
@@ -418,6 +421,7 @@ fn tag_links(rows: &mut Rows, links: &[(Range<usize>, String)]) {
 
             if let Some(Color::Indexed(index)) = span.style.underline_color
                 && let Some((_, target)) = links.get(usize::from(index))
+                && openable(target)
             {
                 span.style.underline_color = None;
 
@@ -469,9 +473,9 @@ fn styles(document: &Document, links: &[(Range<usize>, String)]) -> Vec<(Range<u
     let mut runs = Vec::new();
 
     let style_at = |active: [usize; 7], offset: usize| {
-        let link = (active[6] > 0)
-            .then(|| links.iter().position(|(range, _)| range.contains(&offset)))
-            .flatten();
+        let after = links.partition_point(|(range, _)| range.end <= offset);
+        let inside = links.get(after).is_some_and(|(range, _)| range.contains(&offset));
+        let link = (active[6] > 0 && inside).then_some(after);
 
         style(active, link)
     };
@@ -549,12 +553,32 @@ pub(super) fn visible(text: &str) -> String {
     for character in text.chars() {
         match character {
             '\t' => visible.push_str("    "),
-            character if character.is_control() => visible.push('�'),
+            character if character.is_control() || reorders(character) => visible.push('�'),
             character => visible.push(character),
         }
     }
 
     visible
+}
+
+/// Whether CHARACTER changes the direction or joins of the text around it, so a label could
+/// show its address reversed or hide part of it.
+fn reorders(character: char) -> bool {
+    matches!(character, '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}')
+        || matches!(character, '\u{2066}'..='\u{2069}')
+}
+
+/// Whether a terminal may be asked to open TARGET: short, and free of direction controls.
+fn openable(target: &str) -> bool {
+    target.len() <= LINK_TARGET && !target.chars().any(reorders)
+}
+
+/// The deepest of ITEMS, sorted by start, that holds OFFSET. Later items start later, so the
+/// first one found walking back that still holds it is the deepest.
+fn innermost(items: &[Range<usize>], offset: usize) -> Option<&Range<usize>> {
+    let started = items.partition_point(|item| item.start <= offset);
+
+    items[..started].iter().rev().find(|item| offset < item.end)
 }
 
 #[cfg(test)]
@@ -567,6 +591,17 @@ mod tests {
             .map(|row| row.spans.iter().map(|span| span.content.as_ref()).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn an_overlong_or_reversed_link_shows_its_address_but_opens_nothing() {
+        let long = format!("https://example.com/{}", "a".repeat(LINK_TARGET));
+        let rows = render(&format!("[long]({long}) and [ok](https://example.com/ok)"), 80);
+
+        assert!(rows.links.iter().any(|link| link.target == "https://example.com/ok"));
+        assert!(rows.links.iter().all(|link| link.target.len() <= LINK_TARGET));
+        assert!(!openable("https://example.com/\u{202e}gpj.exe"));
+        assert_eq!(visible("label\u{202e}txt"), "label�txt");
     }
 
     #[test]
