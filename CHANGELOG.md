@@ -81,3 +81,4 @@ Semantic Versioning.
 - Make contribloop recover from stale verification, commit-hook failures, and invalid PR metadata until checks pass.
 - Poll pending contribution CI every five minutes by default, configurable with `--ci-interval`.
 - Infer concise, single-word contribution branch names from the changes.
+- Set up plugins from environment variables with `setup --from-env`, without a terminal.
