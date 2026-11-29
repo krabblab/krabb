@@ -189,7 +189,18 @@ pub(crate) fn before_rollback(
         return Err("Rollback cancelled; the home stays where it is.".into());
     }
 
-    with_service(root, || back_stopped(root, &record))?;
+    // The rollback puts back the service definition saved before the update and starts it, so
+    // here the service only stops; reinstalling would need the daemon beside this binary.
+    let service = service_path();
+
+    if service.is_file()
+        && serves(&service, root)
+        && service_manager_state()? == ServiceState::Active
+    {
+        service_action(&service, ServiceAction::Stop)?;
+    }
+
+    back_stopped(root, &record)?;
     repair(&record.from);
 
     Ok(Some(record.from))
