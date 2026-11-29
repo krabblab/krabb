@@ -324,9 +324,11 @@ pub(crate) fn during_update(root: &Path) -> Result<Option<Update>, PluginError> 
     let switched = (|| -> Result<(), PluginError> {
         let service = service_path();
 
-        // The definition names the home's folders, so it is written again for the new ones.
+        // The definition names the home's folders, so it is written again for the new ones,
+        // and the service manager reads it again, or it starts the daemon on the old folder.
         if service.is_file() && serves(&service, root) {
             install_at(&service, true)?;
+            crate::definition::reload(&service)?;
         }
 
         Ok(())
@@ -585,7 +587,7 @@ fn with_service<T>(
     let result = work();
 
     let installed = match (&result, serving) {
-        (Ok(_), true) => install_at(&path, true),
+        (Ok(_), true) => install_at(&path, true).and_then(|()| crate::definition::reload(&path)),
         _ => Ok(()),
     };
 
