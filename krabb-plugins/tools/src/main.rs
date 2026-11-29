@@ -2188,7 +2188,7 @@ fn search_confined(
                 }
 
                 if reserved(&entry.file_name().to_string_lossy())
-                    || state_home().is_some_and(|home| path.display.join(entry.file_name()) == home)
+                    || state_homes().contains(&path.display.join(entry.file_name()))
                 {
                     continue;
                 }
