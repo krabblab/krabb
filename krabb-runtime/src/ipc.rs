@@ -1887,7 +1887,12 @@ async fn capability_call(request: &IpcRequest, state: &State) -> IpcResponse {
         for (source, plugin) in &members.also {
             let request = Request::call(request.id, method, params.clone());
 
-            let Ok(Some(found)) = plugin.call(request).await.map(|response| response.result) else {
+            let answer =
+                tokio::time::timeout(crate::dispatch::ADDITIONAL_LIMIT, plugin.call(request));
+
+            let Ok(Ok(Some(found))) =
+                answer.await.map(|response| response.map(|response| response.result))
+            else {
                 continue;
             };
 

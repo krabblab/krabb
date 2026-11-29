@@ -209,6 +209,11 @@ mod tests {
         assert!(verdict(Expect::Object, &response(Some(json!([])), None)).is_err());
         assert!(verdict(Expect::Known, &refused).is_ok());
         assert_eq!(verdict(Expect::Known, &missing).unwrap_err(), "the method is not implemented");
-        assert!(verdict(Expect::Items, &refused).unwrap_err().contains("path is required"));
+        assert!(
+            verdict(Expect::Items, &refused)
+                .unwrap_err()
+                .to_lowercase()
+                .contains("path is required")
+        );
     }
 }

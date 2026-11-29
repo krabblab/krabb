@@ -582,7 +582,7 @@ composition.
 | Composition | Capabilities | Behavior |
 | --- | --- | --- |
 | `stack` | `channel`, `tool`, `mcp`, `client`, `resource`, `agent` | Every installed plugin contributes at once. |
-| `select` | `model`, `context`, `vision` | Each conversation uses one model plugin, chosen by the [model selection](configuration.md#provider-and-model-precedence); `context` and `vision` are features of that plugin. |
+| `select` | `model`, `context`, `vision` | Each conversation uses one model plugin, chosen by the [model selection](../krabb-docs/configuration.md#provider-and-model-precedence); `context` and `vision` are features of that plugin. |
 | `primary` | `memory`, `store`, `scheduler`, `speech`, `runner` | One primary plugin takes writes and commands. |
 
 With one plugin for a primary capability there is nothing to configure. Without
@@ -607,11 +607,13 @@ capability. Uninstalling a plugin drops it from the selection.
 
 The runtime resolves memory, store, scheduler, speech, and runner through the
 primary everywhere. `krabb memory`, `krabb data`, `krabb schedule`, and the TUI
-`/memory`, `/data`, and `/schedule` commands follow it; add `--plugin <id>` to
-reach another installed plugin of that capability. A plugin of the same
+`/memory`, `/data`, and `/schedule` commands follow it; on the CLI, add
+`--plugin <id>` to reach another installed plugin of that capability. A plugin of the same
 capability may provide the `memory` or `data` command, and the selection picks
 which one answers. A configured primary that is unavailable leaves the
-capability unavailable; Krabb never substitutes another plugin.
+capability unavailable; Krabb never substitutes another plugin. A runner starts
+external work for the owner, so only the plugin named `runner` serves it unless
+`[plugins.runner] primary` names another one.
 
 Memory and scheduler plugins combine. `also` adds plugins next to the primary:
 

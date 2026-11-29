@@ -78,13 +78,31 @@ pub(crate) async fn owner(plugins: &Plugins, id: u64) -> Option<(String, Arc<Liv
         return members.primary;
     }
 
+    let mut holders = Vec::new();
+
     for (scheduler_id, scheduler) in members.all() {
         if holds(scheduler, id).await {
-            return Some((scheduler_id.clone(), Arc::clone(scheduler)));
+            holders.push((scheduler_id.clone(), Arc::clone(scheduler)));
         }
     }
 
-    members.primary
+    chosen(holders, members.primary)
+}
+
+/// The scheduler a control for an ID reaches among its HOLDERS. Schedule IDs are only unique
+/// within one scheduler, so when several hold it the PRIMARY wins, and among additional ones
+/// alone none does, so a control never lands on a schedule the person did not mean.
+fn chosen<T>(holders: Vec<(String, T)>, primary: Option<(String, T)>) -> Option<(String, T)> {
+    match holders.len() {
+        0 => primary,
+        1 => holders.into_iter().next(),
+
+        _ => {
+            let primary = primary?;
+
+            holders.into_iter().find(|(id, _)| *id == primary.0)
+        }
+    }
 }
 
 async fn holds(scheduler: &Live, id: u64) -> bool {
@@ -124,6 +142,23 @@ async fn answer(scheduler: &Live, id: u64, method: &str, params: Value) -> Resul
 
 #[cfg(test)]
 mod tests {
+    fn holder(id: &str) -> (String, u8) {
+        (id.into(), 0)
+    }
+
+    #[test]
+    fn a_shared_schedule_id_reaches_the_primary_or_no_scheduler() {
+        let primary = Some(holder("scheduler"));
+
+        assert_eq!(super::chosen(Vec::new(), primary.clone()), primary);
+        assert_eq!(super::chosen(vec![holder("cron")], primary.clone()), Some(holder("cron")));
+
+        let shared = vec![holder("cron"), holder("scheduler")];
+
+        assert_eq!(super::chosen(shared, primary.clone()), primary);
+        assert_eq!(super::chosen(vec![holder("cron"), holder("timer")], primary), None);
+    }
+
     use super::*;
 
     #[test]

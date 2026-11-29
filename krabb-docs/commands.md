@@ -511,7 +511,7 @@ primary, and additional plugins. `plugin use <id> --for <capability>` selects
 the primary plugin for a `primary` capability, and `--also` adds a memory or
 scheduler plugin next to it. `plugin check <id> --for <capability>` runs that
 capability's read-only conformance probes; without `--for` it runs the plugin's
-connection test. See [Plugin Composition](plugins.md#plugin-composition).
+connection test. See [Plugin Composition](../krabb-handbook/plugins.md#plugin-composition).
 
 `plugin update` previews changes, then replaces changed plugins after
 confirmation, including reviewed changes to capabilities, permissions, secret names,

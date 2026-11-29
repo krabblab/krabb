@@ -2,6 +2,8 @@ use super::*;
 use krabb_core::operation::{self, Query, Receipt, Spec, Start};
 use state::TaskStatus;
 
+/// The plugin trusted as the runner unless the owner selects another one by name.
+pub(crate) const RUNNER: &str = "runner";
 const DECLARATIONS: usize = 16;
 const DECLARATION_BYTES: usize = 64 * 1024;
 
@@ -66,7 +68,23 @@ pub(crate) struct Catalog {
 }
 
 pub(crate) async fn discover(plugins: &Plugins) -> Result<BTreeMap<String, Offer>, PluginError> {
-    let Some((runner, plugin)) = plugins.find(Capability::Runner).await else {
+    // A runner starts external work on the owner's behalf, so a plugin that only claims the
+    // capability is not trusted with it until the owner selects it as the runner.
+    let selected = plugins
+        .config
+        .plugins
+        .get(Capability::Runner.name())
+        .is_some_and(|choice| choice.primary.is_some());
+
+    let found = if selected {
+        plugins.find(Capability::Runner).await
+    } else {
+        let plugin = plugins.get(RUNNER).await.filter(|plugin| plugin.supports(Capability::Runner));
+
+        plugin.map(|plugin| (RUNNER.to_owned(), plugin))
+    };
+
+    let Some((runner, plugin)) = found else {
         return Ok(BTreeMap::new());
     };
 

@@ -413,6 +413,19 @@ pub(crate) fn scoped_request(
 
 /// Reads every memory plugin: the primary's entries come first, and each additional plugin's
 /// entries carry their source. The rendered index stays within the usual context bound.
+/// The answer to a memory CALL, waiting at most the additional plugins' limit when the plugin
+/// is ADDITIONAL, so a slow one never stalls the turn.
+async fn bounded<F>(additional: bool, call: F) -> Option<Response>
+where
+    F: std::future::Future<Output = krabb_core::Result<Response>>,
+{
+    if !additional {
+        return call.await.ok();
+    }
+
+    tokio::time::timeout(crate::dispatch::ADDITIONAL_LIMIT, call).await.ok()?.ok()
+}
+
 pub(crate) async fn append_conversation_memory(
     plugins: &Plugins,
     messages: &mut Vec<Message>,
@@ -436,15 +449,15 @@ pub(crate) async fn append_conversation_memory(
     let mut answered = false;
 
     for (id, memory) in members.all() {
-        let response = memory.call(scoped_request(*call, "index", params.clone(), workspace)).await;
+        let additional = members.primary.as_ref().is_none_or(|(primary, _)| primary != id);
+        let request = scoped_request(*call, "index", params.clone(), workspace);
+        let response = bounded(additional, memory.call(request)).await;
 
         *call = call.saturating_add(1);
 
-        let Some(result) = response.ok().and_then(|response| response.result) else {
+        let Some(result) = response.and_then(|response| response.result) else {
             continue;
         };
-
-        let additional = members.primary.as_ref().is_none_or(|(primary, _)| primary != id);
 
         if !additional {
             learning = result["learning"].as_str().map(str::to_owned);
@@ -519,12 +532,12 @@ pub(crate) async fn append_memory_context_scopes(
         let additional = members.primary.as_ref().is_none_or(|(primary, _)| primary != id);
 
         for scope in scopes {
-            let response = memory
-                .call(Request::call(*call, "index", serde_json::json!({"scope": scope})))
-                .await;
+            let request = Request::call(*call, "index", serde_json::json!({"scope": scope}));
+            let response = bounded(additional, memory.call(request)).await;
+
             *call = call.saturating_add(1);
 
-            let Some(result) = response.ok().and_then(|response| response.result) else {
+            let Some(result) = response.and_then(|response| response.result) else {
                 continue;
             };
 

@@ -100,9 +100,14 @@ pub(crate) async fn plugin(
                         match composition::hold(&root, &manifest.id).await {
                             Ok(held) => notices.extend(held),
 
-                            Err(error) => {
-                                warn!(plugin = %id, error = %diagnostic(sentence(error.to_string())), "The current plugin selection could not be kept.");
-                            }
+                            // Without the saved selection the new plugin may take over, so the
+                            // person learns how to keep their choice rather than a log line.
+                            Err(error) => notices.push(format!(
+                                "Krabb could not keep the current plugin selection: {}.\nCheck it \
+                                 with `krabb plugin list` and keep a plugin with `krabb plugin use \
+                                 <id> --for <capability>`.",
+                                sentence(error.to_string())
+                            )),
                         }
 
                         if let Some(notice) =
@@ -285,9 +290,14 @@ pub(crate) async fn plugin(
 
                 match uninstall_plugin_at(&root, id, name.force).await {
                     Ok(outcome) => {
-                        if let Err(error) = composition::forget(&root, id).await {
-                            warn!(plugin = %id, error = %diagnostic(sentence(error.to_string())), "The removed plugin could not be dropped from the plugin selection.");
-                        }
+                        let forgotten = match composition::forget(&root, id).await {
+                            Ok(notices) => notices,
+
+                            Err(error) => {
+                                warn!(plugin = %id, error = %diagnostic(sentence(error.to_string())), "The removed plugin could not be dropped from the plugin selection.");
+                                Vec::new()
+                            }
+                        };
 
                         let version = outcome["version"]
                             .as_str()
@@ -297,6 +307,7 @@ pub(crate) async fn plugin(
                         let details = cleanup_failures(&outcome)
                             .into_iter()
                             .flat_map(|(error, next)| std::iter::once(error).chain(next))
+                            .chain(forgotten)
                             .collect();
 
                         display_rows

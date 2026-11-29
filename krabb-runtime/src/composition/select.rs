@@ -219,15 +219,22 @@ pub(crate) async fn hold(root: &Path, id: &str) -> Result<Vec<String>, PluginErr
     Ok(notices)
 }
 
-/// Drops a removed plugin from every selection.
-pub(crate) async fn forget(root: &Path, id: &str) -> Result<(), PluginError> {
+/// Drops a removed plugin from every selection, and names the capabilities whose primary it
+/// was, since another plugin now serves them.
+pub(crate) async fn forget(root: &Path, id: &str) -> Result<Vec<String>, PluginError> {
     let text = load_config_text(root)?;
     let config: Config = text.as_deref().map(toml::from_str).transpose()?.unwrap_or_default();
     let mut table = config.plugins.clone();
+    let mut notices = Vec::new();
 
-    for choice in table.values_mut() {
+    for (capability, choice) in &mut table {
         if choice.primary.as_deref() == Some(id) {
             choice.primary = None;
+
+            notices.push(format!(
+                "{id} was the {capability} plugin. Choose the next one with `krabb plugin use \
+                 <id> --for {capability}`, or Krabb uses the first installed one."
+            ));
         }
 
         choice.also.retain(|member| member != id);
@@ -239,7 +246,7 @@ pub(crate) async fn forget(root: &Path, id: &str) -> Result<(), PluginError> {
         save(root, text.as_deref(), &table).await?;
     }
 
-    Ok(())
+    Ok(notices)
 }
 
 /// Writes `[plugins]` without disturbing the rest of the file, then applies it to a running
@@ -257,6 +264,10 @@ async fn save(root: &Path, text: Option<&str>, table: &Table) -> Result<bool, Pl
 
     match control_at(RELOAD, json!({}), root).await {
         Ok(applied) => Ok(applied.is_some()),
+
+        // A daemon from before selections cannot reload them, so like a stopped daemon it reads
+        // the saved file when it next starts.
+        Err(error) if error.to_string().contains("Method not found") => Ok(false),
 
         Err(error) => {
             warn!(error = %crate::diagnostic(crate::sentence(error.to_string())), "Plugin selection was refused, restoring the previous configuration.");
@@ -315,6 +326,30 @@ mod tests {
             primary: primary.map(str::to_owned),
             also: also.iter().map(|id| (*id).to_owned()).collect(),
         }
+    }
+
+    #[tokio::test]
+    async fn removing_the_primary_drops_it_and_says_what_serves_next() {
+        let root = crate::tests::test_root("forget");
+
+        std::fs::create_dir_all(&root).unwrap();
+
+        std::fs::write(
+            root.join("config.toml"),
+            "name = \"Krabb\"\n\n[plugins.memory]\nprimary = \"zep\"\nalso = [\"memory\"]\n",
+        )
+        .unwrap();
+
+        let notices = forget(&root, "zep").await.unwrap();
+        let text = std::fs::read_to_string(root.join("config.toml")).unwrap();
+        let config: Config = toml::from_str(&text).unwrap();
+
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].contains("zep was the memory plugin"), "{notices:?}");
+        assert_eq!(config.plugins["memory"], choice(None, &["memory"]));
+        assert!(forget(&root, "other").await.unwrap().is_empty());
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

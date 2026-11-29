@@ -663,7 +663,7 @@ primary = "scheduler"
 Krabb rejects other capabilities, repeated IDs, and plugins that are not
 installed or do not declare the capability. `krabb plugin use <id> --for
 <capability> [--also]` edits this table, keeps the rest of the file, and applies
-it to a running daemon. See [Plugin Composition](plugins.md#plugin-composition).
+it to a running daemon. See [Plugin Composition](../krabb-handbook/plugins.md#plugin-composition).
 
 ## Update Policy
 

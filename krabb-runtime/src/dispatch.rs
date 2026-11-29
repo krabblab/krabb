@@ -2,6 +2,10 @@
 
 use crate::*;
 
+/// How long an additional plugin may take to answer a merged read before Krabb goes on
+/// without it.
+pub(crate) const ADDITIONAL_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn tool_with_registry(
     plugins: &Plugins,
@@ -373,11 +377,12 @@ pub(crate) async fn tool_with_registry(
             for (source, plugin) in &members.also {
                 let request = scoped_request(id, method, params.clone(), isolated);
 
-                let Ok(Some(result)) = registry
-                    .cleanup
-                    .call(Arc::clone(&plugin.process), request)
-                    .await
-                    .map(|response| response.result)
+                // One slow plugin must not stall every turn, so each answers within a limit.
+                let call = registry.cleanup.call(Arc::clone(&plugin.process), request);
+                let answer = tokio::time::timeout(ADDITIONAL_LIMIT, call).await;
+
+                let Ok(Ok(Some(result))) =
+                    answer.map(|response| response.map(|response| response.result))
                 else {
                     warn!(plugin = %source, "An additional memory plugin did not answer a search.");
                     continue;
