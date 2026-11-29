@@ -428,6 +428,9 @@ impl Live {
         request: Request,
         limit: std::time::Duration,
     ) -> Option<krabb_core::Result<Response>> {
+        let mut cancel =
+            request.id().map(|id| CancelPluginCall::new(Arc::clone(&self.process), id));
+
         let mut slot = self.process.lock().await;
 
         let Some(process) = slot.as_mut() else {
@@ -435,12 +438,21 @@ impl Live {
         };
 
         let request = messaging::prepare(request, &process.hello.formats);
+        let outcome = tokio::time::timeout(limit, process.call(request)).await;
 
-        match tokio::time::timeout(limit, process.call(request)).await {
+        // A restart drops whatever the call left behind, so a cancel note would be moot.
+        if let Some(cancel) = cancel.as_mut() {
+            cancel.disarm();
+        }
+
+        match outcome {
             Ok(result) => Some(result),
 
             Err(_) => {
-                let _ = process.restart().await;
+                if process.restart().await.is_ok() {
+                    self.restart_generation.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+
                 None
             }
         }

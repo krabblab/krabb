@@ -122,9 +122,10 @@ pub async fn reconcile(
     // installed, and otherwise from the one that served then, the primary.
     let official = Capability::Scheduler.official().unwrap_or_default();
 
-    let legacy = match plugins.get(official).await {
-        Some(_) => Some(official.to_owned()),
-        None => plugins.members(&Capability::Scheduler).await.primary.map(|(id, _)| id),
+    let legacy = if plugins.serves(&Capability::Scheduler, official).await {
+        Some(official.to_owned())
+    } else {
+        plugins.members(&Capability::Scheduler).await.primary.map(|(id, _)| id)
     };
 
     let pending: Vec<_> = match sessions.lock() {
