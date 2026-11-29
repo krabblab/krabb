@@ -16,8 +16,8 @@ its provider and whether a channel sender can use a capability.
 Use `krabb <id> setup` for persistent credentials. Nonempty plugin environment
 variables, such as `KRABB_TELEGRAM_TOKEN`, always override stored values.
 
-Krabb encrypts credentials in `credentials.json` under its home directory
-(usually `~/.config/krabb`). A new store gets a cryptographically random 256-bit
+Krabb encrypts credentials in `credentials.json` in its data folder
+(see [Storage](storage.md#folders)). A new store gets a cryptographically random 256-bit
 key. By default, the OS keyring holds that key when available. Otherwise Krabb
 creates a separate, protected `credentials.key` file. No passphrase needs to be
 invented, typed, or saved in shell history.

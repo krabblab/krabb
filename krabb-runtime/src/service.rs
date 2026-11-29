@@ -811,6 +811,11 @@ pub(crate) fn windows_service_install(
             .into());
         }
 
+        // A new record goes in the config folder, which may not exist yet.
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
         secure(path, definition.as_bytes())?;
 
         Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
@@ -834,6 +839,24 @@ pub(crate) fn windows_service_install(
     }
 
     Ok(())
+}
+
+/// The Windows service record: in the roaming config folder, or in the profile root where an
+/// older install left it, so that service keeps being found.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn windows_service_path(
+    user: &Path,
+    env: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> PathBuf {
+    let legacy = user.join("krabb-service.xml");
+
+    if legacy.is_file() {
+        return legacy;
+    }
+
+    let read = |name: &str| env(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+
+    krabb_file::Layout::standard(krabb_file::Os::Windows, &read).config().join("service.xml")
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -1601,7 +1624,7 @@ pub(crate) fn service_path() -> PathBuf {
 
     #[cfg(target_os = "windows")]
     {
-        user.join("krabb-service.xml")
+        windows_service_path(&user, |name| std::env::var_os(name))
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]

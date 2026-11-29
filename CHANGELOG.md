@@ -7,6 +7,7 @@ Semantic Versioning.
 
 ### Added
 
+- Keep files in the folders each OS expects, and move older homes with `krabb migrate`.
 - Give your Krabb a name, personality, and writing style with `krabb hatch` or `/hatch`.
 - Get short progress updates while long replies and tasks run, set with `updates`.
 - Keep Krabb honest and careful with a built-in charter that personalization cannot remove.

@@ -27,6 +27,7 @@ krabb status [--json]
 krabb version [--json]
 krabb update [<version>] [-y|--yes] [--json]
 krabb update --rollback [-y|--yes] [--json]
+krabb migrate [--finish [-y|--yes] | --undo] [--json]
 krabb completion <bash|fish|powershell|zsh>
 krabb plugin list [<page>] [--json]
 krabb plugin setup <id> [--no-activate] [--json]
@@ -221,6 +222,7 @@ installed:
 - `krabb hatch --undo`
 - `krabb import`
 - `krabb update` and `krabb update --rollback`
+- `krabb migrate --finish`
 - `krabb plugin install`, when it replaces installed plugins
 - `krabb plugin uninstall`
 - `krabb session delete`
@@ -804,6 +806,13 @@ retain the unprivileged identity when restoring the previous configuration.
 Private files remain accessible to the data-owning account after service writes.
 See [Workflows](workflows.md) for platform setup.
 
+
+### Moving An Older Home
+
+`krabb migrate` moves a home kept in one folder, such as `~/.config/krabb`, into the
+folders the OS expects, and restarts the service on them. `krabb migrate --finish` deletes
+the old folder once the moved home works, and `krabb migrate --undo` moves back. See
+[Storage](storage.md#moving-an-older-home) for each step.
 ## Providers And Agent Interoperability
 
 Use `krabb plugin list` and `krabb doctor` to inspect installed capabilities.
