@@ -20,6 +20,10 @@ pub enum Style {
     Heading(u8),
     Quote,
     Link(String),
+    /// A list item, from its indent and marker to its end.
+    Item,
+    /// A table, whose rows end at line breaks and whose cells end at tabs.
+    Table,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,8 +91,14 @@ impl Document {
                             lists.push(start);
                         }
 
+                        Tag::Table(_) => {
+                            newline(&mut doc.text);
+                            open.push((End::Table, doc.text.len(), Style::Table));
+                        }
+
                         Tag::Item => {
                             newline(&mut doc.text);
+                            open.push((End::Item, doc.text.len(), Style::Item));
                             doc.text.push_str(&"  ".repeat(lists.len().saturating_sub(1)));
 
                             if let Some(Some(number)) = lists.last_mut() {
@@ -157,13 +167,13 @@ impl Document {
                 }
 
                 Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => {
-                    doc.text.push_str(&text)
+                    doc.text.push_str(&cell_text(&open, &text))
                 }
 
                 Event::Code(text) => {
                     let start = doc.text.len();
 
-                    doc.text.push_str(&text);
+                    doc.text.push_str(&cell_text(&open, &text));
 
                     if !text.is_empty() && doc.spans.len() < 4096 {
                         doc.spans.push(Span { start, end: doc.text.len(), style: Style::Code });
@@ -312,6 +322,16 @@ fn boundary(text: &str, limit: usize) -> usize {
     }
 
     end
+}
+
+/// TEXT as it can sit in the document: inside a table, where tabs end cells, its own tabs
+/// become spaces so they cannot add a column.
+fn cell_text<'a, E>(open: &[(E, usize, Style)], text: &'a str) -> std::borrow::Cow<'a, str> {
+    if text.contains('\t') && open.iter().any(|(_, _, style)| *style == Style::Table) {
+        std::borrow::Cow::Owned(text.replace('\t', " "))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
 }
 
 fn newline(text: &mut String) {
@@ -578,6 +598,31 @@ mod tests {
         );
 
         assert_eq!(Document::plain("<https://example.com>"), "https://example.com");
+    }
+
+    #[test]
+    fn a_tab_inside_a_table_cell_cannot_add_a_column() {
+        let doc = Document::parse("| a | b |\n|---|---|\n| `x\ty` | 2 |", false);
+        let table = doc.spans.iter().find(|span| span.style == Style::Table).unwrap();
+        let rows = doc.text[table.start..table.end].lines().collect::<Vec<_>>();
+
+        assert!(rows.iter().all(|row| row.matches('\t').count() == 1), "{rows:?}");
+    }
+
+    #[test]
+    fn marks_list_items_and_tables_for_layout() {
+        let doc = Document::parse("- one\n  - [x] two\n\n| a | b |\n|---|---|\n| 1 | 2 |", false);
+
+        let text = |style: Style| {
+            doc.spans
+                .iter()
+                .filter(|span| span.style == style)
+                .map(|span| &doc.text[span.start..span.end])
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(text(Style::Item), ["• one\n  • [x] two\n", "  • [x] two"]);
+        assert_eq!(text(Style::Table), ["a\tb\n1\t2"]);
     }
 
     #[test]
