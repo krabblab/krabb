@@ -180,6 +180,7 @@ impl Store {
         self.change(|store| {
             let source = store.sessions.get_mut(session).unwrap();
             source.status = "cancelled".into();
+            source.starting = None;
 
             for task in store.tasks.values_mut().filter(|task| {
                 task.foreground

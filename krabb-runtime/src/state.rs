@@ -1,5 +1,6 @@
 pub(crate) mod dialog;
 mod journals;
+mod queue;
 mod replies;
 mod runs;
 mod tasks;
@@ -217,6 +218,9 @@ pub struct Session {
     pub reservation_owner: Option<String>,
     #[serde(skip)]
     pub(crate) reservation_active: bool,
+    /// The queued message a reservation moved into the conversation before its turn began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starting: Option<String>,
     #[serde(default)]
     pub inflight_roles: Vec<String>,
     #[serde(default)]
@@ -229,6 +233,22 @@ pub struct Session {
 }
 
 impl Session {
+    /// Puts a queued message whose turn never began back at the head of the queue, so a window
+    /// that crashed or a reservation that expired loses no message.
+    pub(crate) fn requeue_start(&mut self) {
+        let Some(id) = self.starting.take() else {
+            return;
+        };
+
+        let found = self.messages.iter().rposition(|message| message.id == id);
+
+        if let Some(index) = found.filter(|index| *index + 1 == self.messages.len()) {
+            let message = self.messages.remove(index);
+
+            self.queued.insert(0, message);
+        }
+    }
+
     fn new(id: String, model: String, kind: SessionKind, pinned: bool) -> Self {
         let now = now();
 
@@ -262,6 +282,7 @@ impl Session {
             reservation_until: None,
             reservation_owner: None,
             reservation_active: false,
+            starting: None,
             inflight_roles: Vec::new(),
             stream_delivery: None,
             phase: safe(),
@@ -1442,7 +1463,7 @@ impl Store {
         }) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::WouldBlock,
-                "Session queue is full, and no message was discarded.",
+                krabb_core::types::QUEUE_FULL,
             ));
         }
 
@@ -1618,6 +1639,7 @@ impl Store {
             session.status = status.into();
             session.reservation_until = None;
             session.reservation_owner = None;
+            session.starting = None;
             session.updated = now();
 
             if let Some(delivery_id) = delivery_id
@@ -1782,9 +1804,12 @@ impl Store {
 
             session.status = status.into();
 
-            if status != "working" {
+            if status == "cancelled" {
+                session.starting = None;
+            } else if status != "working" {
                 session.reservation_until = None;
                 session.reservation_owner = None;
+                session.requeue_start();
             }
 
             session.updated = now();
@@ -1805,7 +1830,11 @@ impl Store {
             ));
         }
 
-        if session.reservation_active || session.inflight.is_some() || session.status == "working" {
+        if session.reservation_active
+            || session.inflight.is_some()
+            || session.status == "working"
+            || !session.queued.is_empty()
+        {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::WouldBlock,
                 krabb_core::types::SESSION_BUSY,
@@ -1817,6 +1846,7 @@ impl Store {
                 session.status = "working".into();
                 session.reservation_until = Some(now().saturating_add(TUI_RESERVATION_TTL));
                 session.reservation_owner = Some(owner);
+                session.starting = None;
                 session.updated = now();
             }
         })
@@ -1846,6 +1876,7 @@ impl Store {
                     session.status = "idle".into();
                     session.reservation_until = None;
                     session.reservation_owner = None;
+                    session.requeue_start();
                     session.updated = current;
                 }
             }
@@ -2149,6 +2180,7 @@ impl Store {
                     reservation_until: None,
                     reservation_owner: None,
                     reservation_active: false,
+                    starting: None,
                     inflight_roles: Vec::new(),
                     stream_delivery: None,
                     phase: safe(),
@@ -4512,6 +4544,7 @@ mod tests {
                 reservation_until: None,
                 reservation_owner: None,
                 reservation_active: false,
+                starting: None,
                 inflight_roles: Vec::new(),
                 stream_delivery: None,
                 phase: "safe".into(),

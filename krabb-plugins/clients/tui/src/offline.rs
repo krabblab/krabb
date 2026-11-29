@@ -76,6 +76,7 @@ pub async fn control(home: &str, method: &str, params: Value) -> Result<Value> {
                 "status": session.status,
                 "inflight": session.status == "working",
                 "messages": session.messages,
+                "archived": session.archived,
                 "backend": "local"
             }))
         }

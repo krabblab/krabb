@@ -1,8 +1,13 @@
+#[cfg(test)]
+mod budget;
 mod copy;
+mod highlight;
+mod parked;
 mod pointer;
 mod reconnect;
 mod rich;
 mod selection;
+mod tabs;
 
 use krabb_core::{
     Result,
@@ -33,6 +38,7 @@ use ratatui::{
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs::File,
+    hash::{Hash, Hasher},
     ops::Range,
     path::PathBuf,
     sync::{
@@ -53,7 +59,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use pointer::ACTION_LABELS;
-use selection::{Joint, Mark, Rows, Selection};
+use selection::{Joint, Link, Mark, Rows, Selection};
 
 pub(super) const ACCENT_COLOR: Color = Color::Rgb(255, 111, 44);
 const TRANSCRIPT_LIMIT: usize = 512 * 1024;
@@ -74,6 +80,7 @@ const MESSAGE_GAP_ROWS: usize = 2;
 const GENERATION_FRAME_INTERVAL: Duration = Duration::from_millis(40);
 const TYPEWRITER_INTERVAL: Duration = Duration::from_millis(16);
 const SESSION_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
+const QUEUE_ROWS: usize = 3;
 /// Failed attempts, and saves kept, before a reply the daemon refuses is left unsaved.
 const SAVE_ATTEMPTS: u32 = 30;
 const UNSAVED_LIMIT: usize = 64;
@@ -85,6 +92,8 @@ const APPROVAL_LIFE: Duration = Duration::from_secs(300);
 const ESCAPE_GRACE: Duration = Duration::from_secs(1);
 /// Input events handled before the next redraw, so a burst of wheel ticks draws once.
 const EVENT_BATCH: usize = 64;
+/// How often tabs in the background check their session, slower than the one shown.
+const BACKGROUND_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const TYPEWRITER_BACKLOG: usize = 96;
 const TYPEWRITER_BURST: usize = 2;
 const TYPEWRITER_CATCHUP_BURST: usize = 12;
@@ -229,6 +238,9 @@ struct App {
     draft: Option<Draft>,
     transcript_generation: u64,
     transcript_layout: Option<TranscriptLayout>,
+    /// The last layout after the transcript changed, kept apart from the live one so nothing
+    /// maps the pointer through stale rows, while the next layout reuses its unchanged blocks.
+    reusable_layout: Option<TranscriptLayout>,
     reveal_queue: VecDeque<String>,
     reveal_bytes: usize,
     input: Vec<char>,
@@ -253,6 +265,8 @@ struct App {
     model: String,
     completed_system_messages: Vec<SavedSystemMessage>,
     pending_snapshot_messages: Vec<(String, String)>,
+    /// The session's queued messages, in the order their turns start.
+    queue: Vec<crate::queue::Queued>,
     /// The session and revision of the last snapshot applied, so polling skips unchanged ones.
     session_revision: Option<(String, String)>,
     model_available: bool,
@@ -303,6 +317,17 @@ struct App {
     /// When the last generation was interrupted, so a repeated Esc does not quit.
     interrupted_at: Option<Instant>,
     pointer: pointer::Pointer,
+    /// Whether to wrap links in OSC 8 sequences, so the terminal can open them.
+    hyperlinks: bool,
+    /// The open tabs, drawn as a bar once there are two, and which one is shown.
+    tab_labels: Vec<tabs::Label>,
+    current_tab: usize,
+    /// What a key or `/tab` asked for, which the loop carries out after the event.
+    tab_request: Option<tabs::Request>,
+    /// Set when a reply reaches this session while its tab is in the background.
+    unread: bool,
+    /// Set when an approval reaches this session while its tab is in the background.
+    waiting: bool,
 }
 
 struct TranscriptLayout {
@@ -310,7 +335,13 @@ struct TranscriptLayout {
     width: u16,
     rows: Vec<Line<'static>>,
     marks: Vec<Mark>,
+    links: Vec<Link>,
     messages: Vec<MessageLayout>,
+    /// The hash and rows of each message or loose line, so the next layout can reuse them.
+    blocks: Vec<(u64, Range<usize>)>,
+    /// How many blocks the last layout wrapped rather than reused.
+    #[cfg_attr(not(test), allow(dead_code))]
+    wrapped: usize,
     hovered_message: Option<usize>,
     hovered_rows: Option<Rows>,
 }
@@ -497,21 +528,17 @@ where
 
     let statusline = preferences.statusline;
     let typewriter = preferences.typewriter;
+    // Old terminals print escape sequences they do not know, so they get neither colors nor
+    // OSC 8 links.
+    let plain_terminal =
+        std::env::var("TERM").is_ok_and(|term| matches!(term.as_str(), "dumb" | "mono" | "vt100"));
     let theme_enabled = std::env::var("KRABB_TUI_THEME").as_deref() != Ok("off")
         && std::env::var_os("NO_COLOR").is_none()
-        && !std::env::var("TERM")
-            .is_ok_and(|term| matches!(term.as_str(), "dumb" | "mono" | "vt100"));
+        && !plain_terminal;
     let history_path = super::data::plugin_file(&home, "tui", "history.json");
     let history = super::data::load_history(&history_path);
 
-    let (
-        mut command_tx,
-        mut output_rx,
-        mut session_rx,
-        mut engine_event_rx,
-        mut interrupt_tx,
-        mut engine,
-    ) = spawn_engine(&home, &plugin, &model, &session, host);
+    let mut live = Live::new(spawn_engine(&home, &plugin, &model, &session, host));
 
     let (event_tx, mut event_rx) = mpsc::unbounded_channel();
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -567,19 +594,28 @@ where
         preferences_path,
         typewriter,
         theme_enabled,
+        hyperlinks: !plain_terminal,
         generation_message: random_generation_message(),
         ..App::default()
     };
 
     app.dismiss_approvals();
 
+    let (background_tx, mut background_rx) = mpsc::unbounded_channel();
+    let tabs_path = super::data::plugin_file(&home, "tui", "tabs.json");
+    let last_session_path = super::data::plugin_file(&home, "tui", "last-session.json");
+    let mut background_refresh = tokio::time::interval(BACKGROUND_REFRESH_INTERVAL);
+
+    background_refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut open_tabs = parked::Tabs::new(background_tx);
+
+    if let Some(saved) = tabs::load(&tabs_path) {
+        open_tabs.restore(saved, &app, &home, &plugin, &model, host).await;
+    }
+
     let mut buffer = [0_u8; 4096];
-    let mut engine_finished = false;
-    let mut session_events_open = true;
-    let mut engine_events_open = true;
     let mut quit = false;
     let mut closed = None;
-    let mut reconnect_at = None;
     let mut session_refresh = tokio::time::interval(SESSION_REFRESH_INTERVAL);
     let mut generation_refresh = tokio::time::interval(GENERATION_FRAME_INTERVAL);
     let mut statusline_refresh = tokio::time::interval(STATUSLINE_SCROLL_INTERVAL);
@@ -592,6 +628,34 @@ where
     let mut redraw = true;
 
     while !quit {
+        if let Some(request) = app.tab_request.take() {
+            open_tabs
+                .carry_out(
+                    request,
+                    &mut app,
+                    &mut live,
+                    &mut background_rx,
+                    &home,
+                    &plugin,
+                    &model,
+                    host,
+                )
+                .await;
+
+            let _ = tabs::save(&tabs_path, &open_tabs.saved(&app));
+
+            // Every tab's engine names its session as the last one when it starts, so the
+            // tab shown says so again.
+            let _ = super::data::save_last_session(&last_session_path, &app.session);
+        }
+
+        if open_tabs.dedupe(&mut app, &mut live, &mut background_rx, &home, host).await {
+            let _ = tabs::save(&tabs_path, &open_tabs.saved(&app));
+        }
+
+        app.tab_labels = open_tabs.labels(&app);
+        app.current_tab = open_tabs.current;
+
         if redraw {
             execute!(terminal.backend_mut(), terminal::BeginSynchronizedUpdate)?;
 
@@ -622,9 +686,9 @@ where
                     }
 
                     if (app.pointer.selection.is_some() && is_escape(&event))
-                        || !interrupt_generation(&event, &mut app, &interrupt_tx)
+                        || !interrupt_generation(&event, &mut app, &live.interrupt_tx)
                     {
-                        quit = handle_event(event, &mut app, &mut command_tx, engine_finished).await?;
+                        quit = handle_event(event, &mut app, &mut live.command_tx, live.engine_finished).await?;
                     }
 
                     if let Some(text) = app.pointer.copy.take() {
@@ -639,7 +703,7 @@ where
                     }
 
                     if std::mem::take(&mut app.engine_unreachable) {
-                        engine.abort();
+                        live.engine.abort();
                     }
 
                     persist_pending(&home, &mut app, host).await;
@@ -656,7 +720,8 @@ where
 
                     handled += 1;
 
-                    if !quit && handled < EVENT_BATCH {
+                    // Keys after a tab key belong to the tab it shows, so the batch ends there.
+                    if !quit && handled < EVENT_BATCH && app.tab_request.is_none() {
                         next = event_rx.try_recv().ok();
                     }
                 }
@@ -664,51 +729,10 @@ where
                 redraw = !moved_only || app.hover_changed();
             }
 
-            session = session_rx.recv(), if session_events_open => {
+            session = live.session_rx.recv(), if live.session_events_open => {
                 match session {
-                    Some(session) => {
-                        let renamed = app.pending_interactions.iter().any(
-                            |interaction| interaction.input.starts_with("/session rename "),
-                        );
-
-                        let created_input = app
-                            .pending_interactions
-                            .iter()
-                            .find(|interaction| {
-                                interaction.input.starts_with("/session create ")
-                                    || interaction.input.starts_with("/new ")
-                            })
-                            .map(|interaction| interaction.input.clone());
-
-                        if let Some(interaction) = app.pending_interactions.iter_mut().find(|interaction| {
-                            interaction.input.starts_with("/session rename ")
-                                || interaction.input.starts_with("/session create ")
-                                || interaction.input.starts_with("/new ")
-                        }) && (renamed || created_input.is_some()) {
-                            interaction.session = session.id.clone();
-                        }
-
-                        app.status = format!("Session {}", session_display_name(&session.id));
-
-                        if renamed {
-                            app.session = session.id;
-                            app.model = display_model(&session.model, app.model_available);
-
-                            app.workspace = session
-                                .workspace
-                                .unwrap_or_else(|| app.default_workspace.clone());
-                        } else if created_input.is_some() || app.session != session.id {
-                            app.restore_session(session);
-
-                            if let Some(input) = created_input {
-                                app.push_user(&input);
-                            }
-                        } else {
-                            app.refresh_session(session);
-                        }
-                    }
-
-                    None => session_events_open = false,
+                    Some(session) => app.apply_session(session),
+                    None => live.session_events_open = false,
                 }
             }
 
@@ -723,87 +747,30 @@ where
 
                 if let Ok(Some((session, revision))) =
                     poll_session(&home, &session_id, known, host).await
-                    && app.refresh_session(session)
                 {
-                    app.session_revision = revision.map(|revision| (session_id, revision));
+                    let startable = !session.working && !session.queue.is_empty();
+
+                    if app.refresh_session(session) {
+                        app.session_revision = revision.map(|revision| (session_id, revision));
+                    }
+
+                    if startable {
+                        let _ = live.wake_tx.send(());
+                    }
                 }
 
                 retry_unsaved(&home, &mut app, host).await;
             }
 
-            event = engine_event_rx.recv(), if engine_events_open => {
+            event = live.engine_event_rx.recv(), if live.engine_events_open => {
                 match event {
-                    Some(crate::EngineEvent::GenerationStarted) => {
-                        app.generation_active = true;
-                        app.generation_started = Some(Instant::now());
-                        app.interrupt_requested = false;
-                        app.generation_message = random_generation_message();
-                    }
-
-                    Some(crate::EngineEvent::CompactionStarted) => {
-                        app.begin_compaction();
-                    }
-
-                    Some(crate::EngineEvent::CompactionFinished) => {
-                        app.finish_compaction();
-                    }
-
-                    Some(crate::EngineEvent::CommandStarted(name)) => {
-                        app.running_command = Some((name, Instant::now()));
-                    }
-
-                    Some(crate::EngineEvent::CommandFinished) => {
-                        app.running_command = None;
-                    }
-
-                    Some(crate::EngineEvent::UserSaved(line)) => {
-                        app.mark_user_line_saved(&line);
-                    }
-
-                    Some(crate::EngineEvent::GenerationFinished { interrupted }) => {
-                        app.finish_generation(interrupted);
-                    }
-
-                    Some(crate::EngineEvent::AssistantText(text)) => {
-                        let interactions = app.push_assistant_text(text);
+                    Some(event) => {
+                        let interactions = app.apply_engine_event(event);
 
                         persist_interactions(&home, &mut app, interactions, host).await;
                     }
 
-                    Some(crate::EngineEvent::SystemText(text)) => {
-                        app.push_system_output(&text);
-                    }
-
-                    Some(crate::EngineEvent::RequestFailed(text)) => {
-                        app.push_request_failure(&text);
-                    }
-
-                    Some(crate::EngineEvent::InputQueued { input, receipt }) => {
-                        app.queued_input(&input, &receipt, false)
-                    }
-
-                    Some(crate::EngineEvent::InputRejected { input, reason }) => {
-                        app.queued_input(&input, &reason, true)
-                    }
-
-                    Some(crate::EngineEvent::ControlNotice(text)) => app.push_control_notice(&text),
-
-                    Some(crate::EngineEvent::SystemNotice(text)) => app.push_system(&text),
-
-                    Some(crate::EngineEvent::Approval { id, summary, notice }) => {
-                        app.issued.insert(id, summary);
-                        app.push_system(&notice);
-                    }
-
-                    Some(crate::EngineEvent::Progress(text)) => app.push_progress(&text),
-
-                    Some(crate::EngineEvent::DraftDiscarded) => app.discard_draft(),
-
-                    Some(crate::EngineEvent::AssistantFinished) => {
-                        app.finish_streamed_interactions();
-                    }
-
-                    None => engine_events_open = false,
+                    None => live.engine_events_open = false,
                 }
 
                 persist_pending(&home, &mut app, host).await;
@@ -819,10 +786,22 @@ where
 
             _ = statusline_refresh.tick() => {}
 
-            result = output_rx.read(&mut buffer), if !engine_finished => {
+            _ = background_refresh.tick() => {
+                redraw = open_tabs.poll(&home, host).await;
+            }
+
+            incoming = background_rx.recv() => {
+                // A background tab redraws the window only when its mark in the bar changes.
+                redraw = match incoming {
+                    Some((id, incoming)) => open_tabs.route(id, incoming, &mut app, &home, host).await,
+                    None => false,
+                };
+            }
+
+            result = live.output_rx.read(&mut buffer), if !live.engine_finished => {
                 match result {
                     Ok(0) => {
-                        engine_finished = true;
+                        live.engine_finished = true;
                         app.generation_active = false;
                         app.compaction_active = false;
                         app.reply_pending = false;
@@ -832,17 +811,17 @@ where
                         app.pending_clear = false;
                         app.context_output.clear();
 
-                        let failure = match (&mut engine).await {
+                        let failure = match (&mut live.engine).await {
                             Ok(Ok(())) => None,
                             Ok(Err(error)) => Some(error.to_string()),
                             Err(error) => Some(error.to_string()),
                         };
 
                         if let Some(error) = failure {
-                            session_events_open = false;
-                            engine_events_open = false;
+                            live.session_events_open = false;
+                            live.engine_events_open = false;
 
-                            reconnect_at = app
+                            live.reconnect_at = app
                                 .engine_failed(&error)
                                 .map(|delay| tokio::time::Instant::now() + delay);
 
@@ -870,8 +849,8 @@ where
                         let message = format!("\nOutput error: {error}");
                         app.capture_interaction_output(&message);
                         app.push_output(message);
-                        engine.abort();
-                        engine_finished = true;
+                        live.engine.abort();
+                        live.engine_finished = true;
                         app.generation_active = false;
                         app.compaction_active = false;
                         app.reply_pending = false;
@@ -885,36 +864,25 @@ where
                 }
             }
 
-            _ = sleep_until(reconnect_at), if engine_finished && reconnect_at.is_some() => {
-                reconnect_at = None;
+            _ = sleep_until(live.reconnect_at), if live.engine_finished && live.reconnect_at.is_some() => {
+                live.reconnect_at = None;
 
-                (
-                    command_tx,
-                    output_rx,
-                    session_rx,
-                    engine_event_rx,
-                    interrupt_tx,
-                    engine,
-                ) = spawn_engine(&home, &plugin, &model, &app.session, host);
-
-                engine_finished = false;
-                session_events_open = true;
-                engine_events_open = true;
+                live = Live::new(spawn_engine(&home, &plugin, &model, &app.session, host));
             }
         }
     }
 
-    if !engine_finished {
+    if !live.engine_finished {
         app.exiting = true;
         terminal.draw(|frame| draw(frame, &mut app))?;
-        let _ = command_tx.write_all(b"/quit\n").await;
+        let _ = live.command_tx.write_all(b"/quit\n").await;
 
-        if timeout(Duration::from_secs(2), &mut engine).await.is_err() {
-            engine.abort();
-            let _ = engine.await;
+        if timeout(Duration::from_secs(2), &mut live.engine).await.is_err() {
+            live.engine.abort();
+            let _ = live.engine.await;
         }
 
-        while let Ok(event) = engine_event_rx.try_recv() {
+        while let Ok(event) = live.engine_event_rx.try_recv() {
             match event {
                 crate::EngineEvent::AssistantText(text) => {
                     let interactions = app.push_assistant_text(text);
@@ -937,6 +905,10 @@ where
                 crate::EngineEvent::InputRejected { input, reason } => {
                     app.queued_input(&input, &reason, true)
                 }
+
+                crate::EngineEvent::Queue(queue) => app.queue = queue,
+
+                crate::EngineEvent::QueueStarted { .. } => {}
 
                 crate::EngineEvent::ControlNotice(text) => app.push_control_notice(&text),
 
@@ -964,7 +936,7 @@ where
         }
 
         loop {
-            let count = output_rx.read(&mut buffer).await?;
+            let count = live.output_rx.read(&mut buffer).await?;
 
             if count == 0 {
                 break;
@@ -982,6 +954,10 @@ where
     for (mut unsaved, _) in std::mem::take(&mut app.unsaved) {
         let _ = save(&home, &mut unsaved, host).await;
     }
+
+    let _ = tabs::save(&tabs_path, &open_tabs.saved(&app));
+    let _ = super::data::save_last_session(&last_session_path, &app.session);
+    open_tabs.quit(&mut app, &mut background_rx, &home, host).await;
 
     cancelled.store(true, Ordering::Relaxed);
     let _ = tokio::task::spawn_blocking(move || event_thread.join()).await;
@@ -1002,20 +978,60 @@ type EngineLink = (
     mpsc::UnboundedReceiver<SessionView>,
     mpsc::UnboundedReceiver<crate::EngineEvent>,
     mpsc::UnboundedSender<()>,
+    mpsc::UnboundedSender<()>,
     tokio::task::JoinHandle<Result<()>>,
 );
 
-/// Starts the session engine, returning its input, output, events, interrupt, and task.
+/// One session's engine and what the loop knows about it.
+struct Live {
+    command_tx: tokio::io::DuplexStream,
+    output_rx: tokio::io::DuplexStream,
+    session_rx: mpsc::UnboundedReceiver<SessionView>,
+    engine_event_rx: mpsc::UnboundedReceiver<crate::EngineEvent>,
+    interrupt_tx: mpsc::UnboundedSender<()>,
+    wake_tx: mpsc::UnboundedSender<()>,
+    engine: tokio::task::JoinHandle<Result<()>>,
+    engine_finished: bool,
+    session_events_open: bool,
+    engine_events_open: bool,
+    reconnect_at: Option<tokio::time::Instant>,
+}
+
+impl Live {
+    fn new(parts: EngineLink) -> Self {
+        let (command_tx, output_rx, session_rx, engine_event_rx, interrupt_tx, wake_tx, engine) =
+            parts;
+
+        Self {
+            command_tx,
+            output_rx,
+            session_rx,
+            engine_event_rx,
+            interrupt_tx,
+            wake_tx,
+            engine,
+            engine_finished: false,
+            session_events_open: true,
+            engine_events_open: true,
+            reconnect_at: None,
+        }
+    }
+}
+
+/// Starts the session engine, returning its input, output, events, interrupt, queue wake, and
+/// task.
 fn spawn_engine<C, F>(home: &str, plugin: &str, model: &str, session: &str, host: C) -> EngineLink
 where
     C: Fn(String, String, serde_json::Value) -> F + Copy + Send + Sync + 'static,
     F: std::future::Future<Output = Result<serde_json::Value>> + Send + 'static,
 {
     let (command_tx, command_rx) = duplex(16 * 1024);
+
     let (output_rx, response_tx) = duplex(64 * 1024);
     let (session_tx, session_rx) = mpsc::unbounded_channel();
     let (engine_event_tx, engine_event_rx) = mpsc::unbounded_channel();
     let (interrupt_tx, interrupt_rx) = mpsc::unbounded_channel();
+    let (wake_tx, wake_rx) = mpsc::unbounded_channel();
 
     let engine = tokio::spawn(crate::run_with(
         command_rx,
@@ -1033,11 +1049,12 @@ where
             engine: Some(engine_event_tx),
             streaming_host: Some(crate::daemon_streaming_control),
             stop_after_generation: false,
+            wake: Some(wake_rx),
         },
         interrupt_rx,
     ));
 
-    (command_tx, output_rx, session_rx, engine_event_rx, interrupt_tx, engine)
+    (command_tx, output_rx, session_rx, engine_event_rx, interrupt_tx, wake_tx, engine)
 }
 
 async fn load_session<C, F>(home: &str, id: &str, host: C) -> Result<SessionView>
@@ -1092,8 +1109,9 @@ fn session_view(id: &str, value: &serde_json::Value) -> Result<SessionView> {
     let workspace = value["workspace"].as_str().map(str::to_owned);
     let context_usage = serde_json::from_value(value["context_usage"].clone()).ok().flatten();
     let working = value["status"] == "working" || value["inflight"] == true;
+    let queue = crate::queue::parse(value);
 
-    Ok(SessionView { id: id.to_owned(), model, workspace, context_usage, messages, working })
+    Ok(SessionView { id: id.to_owned(), model, workspace, context_usage, messages, working, queue })
 }
 
 /// Saves INTERACTION, marking its user line saved first, so a retry appends only the rest.
@@ -1287,6 +1305,7 @@ pub(super) struct SessionView {
     pub(super) context_usage: Option<krabb_core::types::ContextUsage>,
     pub(super) messages: Vec<Message>,
     pub(super) working: bool,
+    pub(super) queue: Vec<crate::queue::Queued>,
 }
 
 fn display_model(model: &str, model_available: bool) -> String {
@@ -1500,6 +1519,11 @@ const TUI_COMMANDS: &[(&str, &str)] = &[
     ("/session unarchive <id>...|--all", "Restore archived sessions."),
     ("/session delete <id>...|--all", "Permanently delete sessions, optionally with -y or --deep."),
     ("/new <id>", "Create and switch to a session."),
+    ("/tab new", "Open a new session, or the one named, in a tab."),
+    ("/tab close", "Close this tab, or the tab numbered."),
+    ("/tab next", "Show the next tab."),
+    ("/tab prev", "Show the previous tab."),
+    ("/tab <n>|<name>", "Show the tab with this number or session."),
     ("/workspace", "Show, set, or reset this session's filesystem root."),
     ("/clear", "Clear this session's conversation."),
     ("/statusline", "Choose which details appear in the statusline, or reset them."),
@@ -1522,6 +1546,8 @@ fn command_options(home: &str, has_model: bool) -> Vec<(&'static str, &'static s
         commands.extend([
             ("/approval", "Show approval policy."),
             ("/approvals", "List pending tool approvals."),
+            ("/queue", "List queued messages."),
+            ("/unqueue <position>", "Cancel a queued message before it starts."),
             ("/approve <id>", "Approve a pending tool action."),
             ("/always <id>", "Approve it and stop asking for the same action here."),
             ("/deny <id>", "Deny a pending tool action."),
@@ -1795,6 +1821,11 @@ where
                 }
             }
 
+            if let Some(request) = tab_key(key) {
+                app.tab_request = Some(request);
+                return Ok(false);
+            }
+
             match key.code {
                 KeyCode::Char('c') if key.modifiers.contains(event::KeyModifiers::CONTROL) => {
                     return Ok(true);
@@ -1901,6 +1932,19 @@ where
 
                     let command = line.trim();
 
+                    // Tabs belong to this window, not to the session, so they work while it is
+                    // busy or reconnecting.
+                    if let Some(request) = tabs::parse(command) {
+                        match request {
+                            Ok(request) => app.tab_request = Some(request),
+                            Err(usage) => app.status = usage,
+                        }
+
+                        app.input.clear();
+                        app.cursor = 0;
+                        return Ok(false);
+                    }
+
                     if engine_finished && !matches!(command, "/quit" | "/exit") {
                         app.status = app.reconnect.status().into();
                         return Ok(false);
@@ -1908,9 +1952,13 @@ where
 
                     let busy = app.generation_active
                         || app.session_working
-                        || !app.pending_interactions.is_empty();
+                        || !app.pending_interactions.is_empty()
+                        || !app.queue.is_empty();
                     let ordinary = !command.starts_with('/') && !command.starts_with('!');
                     let is_task_command = krabb_core::task::command(command);
+                    let is_queue_command = command == "/queue"
+                        || command == "/unqueue"
+                        || command.starts_with("/unqueue ");
                     let is_live_control = (ordinary && !app.compaction_active)
                         || is_task_command
                         || matches!(
@@ -1920,6 +1968,7 @@ where
                         || command.starts_with("/approve ")
                         || command.starts_with("/always ")
                         || command.starts_with("/deny ")
+                        || is_queue_command
                         || command == "/animation"
                         || command == "/attach"
                         || command.starts_with("/attach ")
@@ -1995,6 +2044,7 @@ where
                             || command.starts_with("/deny ");
 
                     if !(is_task_command
+                        || is_queue_command
                         || busy && ordinary
                         || app.generation_active && is_approval
                         || matches!(line.as_str(), "/clear" | "/quit" | "/exit"))
@@ -2003,7 +2053,11 @@ where
                     }
 
                     app.transcript_scroll.follow_latest();
-                    app.push_user(&shown);
+
+                    if !(busy && ordinary) {
+                        app.push_user(&shown);
+                    }
+
                     app.remember_input(&line);
 
                     if line == "/history" || line.starts_with("/history ") {
@@ -2249,6 +2303,25 @@ where
     Ok(false)
 }
 
+/// The tab a key asks for: Ctrl+T opens one, Ctrl+W closes it, Ctrl+PageUp and Ctrl+PageDown
+/// move between them, and Alt+0 to Alt+9 jump to one.
+fn tab_key(key: event::KeyEvent) -> Option<tabs::Request> {
+    let control = key.modifiers.contains(KeyModifiers::CONTROL);
+
+    match key.code {
+        KeyCode::Char('t') if control => Some(tabs::Request::New(None)),
+        KeyCode::Char('w') if control => Some(tabs::Request::Close(None)),
+        KeyCode::PageUp if control => Some(tabs::Request::Previous),
+        KeyCode::PageDown if control => Some(tabs::Request::Next),
+
+        KeyCode::Char(digit) if key.modifiers.contains(KeyModifiers::ALT) => {
+            digit.to_digit(10).map(|number| tabs::Request::Go(number as usize))
+        }
+
+        _ => None,
+    }
+}
+
 /// Runs a clicked COMMAND exactly as if it were typed and sent, keeping the draft around it.
 async fn run_action<W>(
     command: &str,
@@ -2365,8 +2438,10 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         STATUSLINE_ITEMS.len().min(u16::MAX as usize) as u16
     } else if !approvals.is_empty() {
         3
+    } else if let Some(items) = suggestions.as_ref() {
+        items.len().min(7) as u16
     } else {
-        suggestions.as_ref().map_or(0, |items| items.len().min(7) as u16)
+        queue_rows(&app.queue).len() as u16
     };
 
     let is_working = app.generation_active
@@ -2385,6 +2460,18 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
 
     let input_scroll = app.input_scroll.offset.min(u16::MAX as usize) as u16;
 
+    // The bar appears once a second tab opens, so a single session looks as it always has.
+    let (bar_area, main_area) = if app.tab_labels.len() > 1 {
+        let rows = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(1), Constraint::Min(1)])
+            .split(frame.area());
+
+        (Some(rows[0]), rows[1])
+    } else {
+        (None, frame.area())
+    };
+
     let areas = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -2395,7 +2482,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             Constraint::Length(input_rows as u16 + 2),
             Constraint::Length(1),
         ])
-        .split(frame.area());
+        .split(main_area);
 
     let transcript_width = areas[0].width;
     let content_height = areas[0].height;
@@ -2457,6 +2544,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         _ => (..layout.rows.len(), None, layout.rows.len()..),
     };
 
+    let after_start = after.start;
     let hovered_lines = hovered.map_or(&[][..], |rows| rows.lines.as_slice());
     let hovered_marks = hovered.map_or(&[][..], |rows| rows.marks.as_slice());
     let total_rows = before.end + hovered_lines.len() + layout.rows[after.clone()].len();
@@ -2504,7 +2592,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         } else if app.compaction_active {
             "Compacting conversation  |  Please wait ".into()
         } else if app.generation_active {
-            "Approval commands only  |  /approvals  |  /approve <id>  |  Esc interrupt ".into()
+            "Enter queue  |  /queue  |  /approvals  |  /approve <id>  |  Esc interrupt ".into()
         } else if app.session_working {
             "Session busy  |  /approvals  |  /approve <id>  |  /deny <id> ".into()
         } else if !app.attachments.is_empty() {
@@ -2549,6 +2637,37 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         transcript,
         Rect::new(areas[0].x, areas[0].y, areas[0].width, transcript_height as u16),
     );
+
+    if app.hyperlinks {
+        let shown = before.end..before.end + hovered_lines.len();
+
+        let links = layout
+            .links
+            .iter()
+            .filter_map(|link| {
+                let row = if link.row < before.end {
+                    link.row
+                } else if link.row >= after_start {
+                    link.row - after_start + shown.end
+                } else {
+                    return None;
+                };
+
+                Some((row, link))
+            })
+            .chain(
+                hovered
+                    .into_iter()
+                    .flat_map(|rows| &rows.links)
+                    .map(|link| (link.row + shown.start, link)),
+            );
+
+        for (row, link) in links {
+            if let Some(y) = row.checked_sub(start).filter(|y| *y < transcript_height) {
+                rich::hyperlink(frame.buffer_mut(), transcript_area, y as u16, link);
+            }
+        }
+    }
 
     if let Some((first, last)) = app.pointer.selection.and_then(Selection::cells) {
         selection::highlight(
@@ -2734,6 +2853,19 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             let popup = List::new(items);
 
             frame.render_widget(popup, popup_area);
+        } else {
+            let style = if app.theme_enabled {
+                Style::default().fg(Color::DarkGray)
+            } else {
+                Style::default()
+            };
+
+            let rows = queue_rows(&app.queue)
+                .into_iter()
+                .map(|row| Line::from(vec![Span::styled("▌ ", style), Span::styled(row, style)]))
+                .collect::<Vec<_>>();
+
+            frame.render_widget(Paragraph::new(rows), popup_area);
         }
     }
 
@@ -2763,6 +2895,14 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         );
     }
 
+    if let Some(area) = bar_area {
+        let (line, targets) = tabs::bar(&app.tab_labels, app.current_tab, area);
+
+        frame.render_widget(Paragraph::new(line), area);
+
+        hits.extend(targets.into_iter().map(|(area, command)| pointer::Hit { area, command }));
+    }
+
     app.pointer.hits = hits;
     app.pointer.hovered =
         if app.pointer.dragging() { None } else { app.pointer.hit(app.mouse_position) };
@@ -2785,6 +2925,24 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             frame.set_cursor_position(cursor_position);
         }
     }
+}
+
+/// Shows the first queued messages with their positions, and how many more wait after them.
+fn queue_rows(queue: &[crate::queue::Queued]) -> Vec<String> {
+    let shown = if queue.len() > QUEUE_ROWS { QUEUE_ROWS - 1 } else { queue.len() };
+
+    let mut rows = queue
+        .iter()
+        .take(shown)
+        .enumerate()
+        .map(|(index, item)| format!("Queued {} · {}", index + 1, crate::queue::line(&item.text)))
+        .collect::<Vec<_>>();
+
+    if queue.len() > shown {
+        rows.push(format!("{} more queued · /queue lists them", queue.len() - shown));
+    }
+
+    rows
 }
 
 /// Shows the last copy notice at the top right of the input area until it goes.
@@ -3099,25 +3257,106 @@ fn wrap_transcript(transcript: &str, name: &str, width: u16) -> Vec<Line<'static
     wrap_transcript_layout(transcript, name, width).0.lines
 }
 
+#[cfg(test)]
 fn wrap_transcript_layout(transcript: &str, name: &str, width: u16) -> (Rows, Vec<MessageLayout>) {
-    let mut rows = Rows::default();
+    let layout = layout_transcript(transcript, name, width, None, false);
+    let rows = Rows { lines: layout.rows, marks: layout.marks, links: layout.links };
 
-    if width == 0 {
-        return (rows, Vec::new());
+    (rows, layout.messages)
+}
+
+/// Rows of an earlier layout that a new one can move instead of wrapping again, found by
+/// the hash of the text each block of rows shows.
+struct Reuse {
+    rows: Vec<Line<'static>>,
+    marks: Vec<Mark>,
+    links: Vec<Link>,
+    blocks: HashMap<u64, Vec<Range<usize>>>,
+}
+
+impl Reuse {
+    fn new(layout: TranscriptLayout) -> Self {
+        let mut blocks = HashMap::<u64, Vec<Range<usize>>>::new();
+
+        for (hash, rows) in layout.blocks.into_iter().rev() {
+            blocks.entry(hash).or_default().push(rows);
+        }
+
+        Self { rows: layout.rows, marks: layout.marks, links: layout.links, blocks }
     }
 
-    if transcript.is_empty() {
+    /// Moves the rows that showed the text hashed as HASH, if an earlier layout had them.
+    fn take(&mut self, hash: u64) -> Option<Rows> {
+        let range = self.blocks.get_mut(&hash)?.pop()?;
+        let first = self.links.partition_point(|link| link.row < range.start);
+        let last = self.links.partition_point(|link| link.row < range.end);
+
+        let links = self.links[first..last]
+            .iter()
+            .map(|link| Link { row: link.row - range.start, ..link.clone() })
+            .collect();
+
+        Some(Rows {
+            lines: self.rows[range.clone()].iter_mut().map(std::mem::take).collect(),
+            marks: self.marks[range].to_vec(),
+            links,
+        })
+    }
+}
+
+fn hash_of(parts: &[&str], flags: (bool, bool)) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+
+    parts.hash(&mut hasher);
+    flags.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Wraps TRANSCRIPT for WIDTH columns. Each message whose text PREVIOUS already wrapped at
+/// the same width keeps its rows, so a streamed reply re-wraps only itself. STRIP removes
+/// colors from the rows it wraps.
+fn layout_transcript(
+    transcript: &str,
+    name: &str,
+    width: u16,
+    previous: Option<TranscriptLayout>,
+    strip: bool,
+) -> TranscriptLayout {
+    let mut reuse = previous.filter(|layout| layout.width == width).map(Reuse::new);
+    let mut rows = Rows::default();
+    let mut blocks = Vec::new();
+    let mut messages = Vec::new();
+    let mut wrapped = 0;
+
+    let mut place = |rows: &mut Rows, hash: u64, wrap: &dyn Fn() -> Rows| {
+        let start = rows.len();
+
+        let block = reuse.as_mut().and_then(|reuse| reuse.take(hash)).unwrap_or_else(|| {
+            let mut block = wrap();
+
+            wrapped += 1;
+
+            if strip {
+                strip_transcript_colors(&mut block.lines);
+            }
+
+            block
+        });
+
+        rows.append(block);
+        blocks.push((hash, start..rows.len()));
+    };
+
+    if width > 0 && transcript.is_empty() {
         rows.hidden(Line::styled(
             "No messages in this session yet.",
             Style::default().fg(Color::DarkGray),
         ));
-
-        return (rows, Vec::new());
     }
 
-    let width = width as usize;
-    let mut messages = Vec::new();
-    let lines = transcript.lines().collect::<Vec<_>>();
+    let lines = if width == 0 { Vec::new() } else { transcript.lines().collect::<Vec<_>>() };
+
+    let columns = usize::from(width);
     let offset = |line: &str| line.as_ptr() as usize - transcript.as_ptr() as usize;
     let mut index = 0;
 
@@ -3161,31 +3400,27 @@ fn wrap_transcript_layout(transcript: &str, name: &str, width: u16) -> (Rows, Ve
                 body_end -= 1;
             }
 
-            let start = rows.len();
-
-            rows.append(wrap_rail_message(
-                title,
-                &lines[body_start..body_end],
-                name,
-                width,
-                is_user,
-                is_system,
-                false,
-            ));
-
-            let title = offset(line)..offset(line) + line.len();
+            let title_range = offset(line)..offset(line) + line.len();
 
             let body = if body_end > body_start {
                 let last = lines[body_end - 1];
 
                 offset(lines[body_start])..offset(last) + last.len()
             } else {
-                title.end..title.end
+                title_range.end..title_range.end
             };
+
+            let start = rows.len();
+            let hash = hash_of(&[title, &transcript[body.clone()]], (is_user, is_system));
+            let body_lines = &lines[body_start..body_end];
+
+            place(&mut rows, hash, &|| {
+                wrap_rail_message(title, body_lines, name, columns, is_user, is_system, false)
+            });
 
             messages.push(MessageLayout {
                 rows: start..rows.len(),
-                title,
+                title: title_range,
                 body,
                 is_user,
                 is_system,
@@ -3206,11 +3441,25 @@ fn wrap_transcript_layout(transcript: &str, name: &str, width: u16) -> (Rows, Ve
             continue;
         }
 
-        rows.append(wrap_transcript_line(line, name, width));
+        place(&mut rows, hash_of(&[line], (false, false)), &|| {
+            wrap_transcript_line(line, name, columns)
+        });
+
         index += 1;
     }
 
-    (rows, messages)
+    TranscriptLayout {
+        generation: 0,
+        width,
+        rows: rows.lines,
+        marks: rows.marks,
+        links: rows.links,
+        messages,
+        blocks,
+        wrapped,
+        hovered_message: None,
+        hovered_rows: None,
+    }
 }
 
 /// Wraps one message from the transcript on its own, as `wrap_transcript_layout` would.
@@ -3517,8 +3766,8 @@ fn wrap_code_block(lines: &[&str], language: &str, width: usize) -> Rows {
     let header_style = Style::default().fg(ACCENT_COLOR).add_modifier(Modifier::BOLD);
     let code_style = Style::default().fg(Color::Reset);
     let inner_width = width.saturating_sub(4);
-    let language = truncate_display_width(language, width.saturating_sub(5));
-    let header = format!("┌─ {language} ");
+    let label = truncate_display_width(language, width.saturating_sub(5));
+    let header = format!("┌─ {label} ");
     let header_width = UnicodeWidthStr::width(header.as_str());
 
     let mut rows = Rows::default();
@@ -3529,9 +3778,16 @@ fn wrap_code_block(lines: &[&str], language: &str, width: usize) -> Rows {
         Span::styled("┐", border_style),
     ]));
 
+    let shown = lines.iter().map(String::as_str).collect::<Vec<_>>();
+    let highlighting = highlight::Language::detect(language, &shown);
+    let mut state = highlight::State::default();
+
     for line in &lines {
-        for (index, fragment) in wrap_code_line(line, inner_width).into_iter().enumerate() {
-            let fragment_width = UnicodeWidthStr::width(fragment.as_str());
+        let pieces = highlight::pieces(highlighting, &mut state, line);
+
+        for (index, (spans, fragment_width)) in
+            wrap_code_line(line, &pieces, inner_width).into_iter().enumerate()
+        {
             let padding = " ".repeat(inner_width.saturating_sub(fragment_width));
             let joint = if index == 0 { Joint::Break } else { Joint::Glue };
 
@@ -3542,15 +3798,12 @@ fn wrap_code_block(lines: &[&str], language: &str, width: usize) -> Rows {
                 action: None,
             };
 
-            rows.push(
-                Line::from(vec![
-                    Span::styled("│ ", border_style),
-                    Span::styled(fragment, code_style),
-                    Span::styled(padding, code_style),
-                    Span::styled(" │", border_style),
-                ]),
-                mark,
-            );
+            let mut row = vec![Span::styled("│ ", border_style)];
+
+            row.extend(spans);
+            row.push(Span::styled(padding, code_style));
+            row.push(Span::styled(" │", border_style));
+            rows.push(Line::from(row), mark);
         }
     }
 
@@ -3580,29 +3833,43 @@ fn truncate_display_width(text: &str, width: usize) -> String {
     result
 }
 
-fn wrap_code_line(line: &str, width: usize) -> Vec<String> {
-    if line.is_empty() {
-        return vec![String::new()];
-    }
-
+/// Wraps LINE by grapheme into rows of WIDTH columns, keeping each piece's style, and
+/// returns each row's spans and width.
+fn wrap_code_line(
+    line: &str,
+    pieces: &[(Range<usize>, Style)],
+    width: usize,
+) -> Vec<(Vec<Span<'static>>, usize)> {
     let mut rows = Vec::new();
-    let mut fragment = String::new();
+    let mut spans = Vec::new();
     let mut columns = 0;
 
-    for grapheme in line.graphemes(true) {
-        let grapheme_width = UnicodeWidthStr::width(grapheme);
+    for (range, style) in pieces {
+        let mut fragment = String::new();
 
-        if columns > 0 && columns + grapheme_width > width {
-            rows.push(std::mem::take(&mut fragment));
-            columns = 0;
+        for grapheme in line[range.clone()].graphemes(true) {
+            let grapheme_width = UnicodeWidthStr::width(grapheme);
+
+            if columns > 0 && columns + grapheme_width > width {
+                if !fragment.is_empty() {
+                    spans.push(Span::styled(std::mem::take(&mut fragment), *style));
+                }
+
+                rows.push((std::mem::take(&mut spans), columns));
+                columns = 0;
+            }
+
+            fragment.push_str(grapheme);
+            columns += grapheme_width;
         }
 
-        fragment.push_str(grapheme);
-        columns += grapheme_width;
+        if !fragment.is_empty() {
+            spans.push(Span::styled(fragment, *style));
+        }
     }
 
-    if !fragment.is_empty() {
-        rows.push(fragment);
+    if !spans.is_empty() || rows.is_empty() {
+        rows.push((spans, columns));
     }
 
     rows
@@ -4343,12 +4610,135 @@ impl App {
         }
     }
 
+    /// Shows SESSION, as the engine reports after a switch, a rename, or a new session.
+    fn apply_session(&mut self, session: SessionView) {
+        let renamed = self
+            .pending_interactions
+            .iter()
+            .any(|interaction| interaction.input.starts_with("/session rename "));
+
+        let created_input = self
+            .pending_interactions
+            .iter()
+            .find(|interaction| {
+                interaction.input.starts_with("/session create ")
+                    || interaction.input.starts_with("/new ")
+            })
+            .map(|interaction| interaction.input.clone());
+
+        if let Some(interaction) = self.pending_interactions.iter_mut().find(|interaction| {
+            interaction.input.starts_with("/session rename ")
+                || interaction.input.starts_with("/session create ")
+                || interaction.input.starts_with("/new ")
+        }) && (renamed || created_input.is_some())
+        {
+            interaction.session = session.id.clone();
+        }
+
+        self.status = format!("Session {}", session_display_name(&session.id));
+
+        if renamed {
+            self.session = session.id;
+            self.model = display_model(&session.model, self.model_available);
+
+            self.workspace = session.workspace.unwrap_or_else(|| self.default_workspace.clone());
+        } else if created_input.is_some() || self.session != session.id {
+            self.restore_session(session);
+
+            if let Some(input) = created_input {
+                self.push_user(&input);
+            }
+        } else {
+            self.refresh_session(session);
+        }
+    }
+
+    /// Applies EVENT from this session's engine; returns the replies it finished, to save.
+    fn apply_engine_event(&mut self, event: crate::EngineEvent) -> Vec<SavedInteraction> {
+        match event {
+            crate::EngineEvent::GenerationStarted => {
+                self.generation_active = true;
+                self.generation_started = Some(Instant::now());
+                self.interrupt_requested = false;
+                self.generation_message = random_generation_message();
+            }
+
+            crate::EngineEvent::CompactionStarted => {
+                self.begin_compaction();
+            }
+
+            crate::EngineEvent::CompactionFinished => {
+                self.finish_compaction();
+            }
+
+            crate::EngineEvent::CommandStarted(name) => {
+                self.running_command = Some((name, Instant::now()));
+            }
+
+            crate::EngineEvent::CommandFinished => {
+                self.running_command = None;
+            }
+
+            crate::EngineEvent::UserSaved(line) => {
+                self.mark_user_line_saved(&line);
+            }
+
+            crate::EngineEvent::GenerationFinished { interrupted } => {
+                self.finish_generation(interrupted);
+            }
+
+            crate::EngineEvent::AssistantText(text) => {
+                return self.push_assistant_text(text);
+            }
+
+            crate::EngineEvent::SystemText(text) => {
+                self.push_system_output(&text);
+            }
+
+            crate::EngineEvent::RequestFailed(text) => {
+                self.push_request_failure(&text);
+            }
+
+            crate::EngineEvent::InputQueued { input, receipt } => {
+                self.queued_input(&input, &receipt, false)
+            }
+
+            crate::EngineEvent::InputRejected { input, reason } => {
+                self.queued_input(&input, &reason, true)
+            }
+
+            crate::EngineEvent::Queue(queue) => self.queue = queue,
+
+            crate::EngineEvent::QueueStarted { id, text } => self.start_queued(&id, &text),
+
+            crate::EngineEvent::ControlNotice(text) => self.push_control_notice(&text),
+
+            crate::EngineEvent::SystemNotice(text) => self.push_system(&text),
+
+            crate::EngineEvent::Approval { id, summary, notice } => {
+                self.issued.insert(id, summary);
+                self.push_system(&notice);
+            }
+
+            crate::EngineEvent::Progress(text) => self.push_progress(&text),
+
+            crate::EngineEvent::DraftDiscarded => self.discard_draft(),
+
+            crate::EngineEvent::AssistantFinished => {
+                self.finish_streamed_interactions();
+            }
+        }
+
+        Vec::new()
+    }
+
     fn restore_session(&mut self, session: SessionView) {
         self.session = session.id;
         self.model = display_model(&session.model, self.model_available);
         self.workspace = session.workspace.unwrap_or_else(|| self.default_workspace.clone());
         self.context_usage = session.context_usage;
         self.session_working = session.working;
+        self.queue = session.queue;
         self.transcript = render_messages(&session.messages, &self.name);
         self.draft = None;
         self.clear_transcript_selection();
@@ -4359,6 +4749,8 @@ impl App {
 
     /// Applies a polled snapshot, and returns whether it was applied rather than deferred.
     fn refresh_session(&mut self, session: SessionView) -> bool {
+        self.queue.clone_from(&session.queue);
+
         // A snapshot can lag behind locally streamed output until its delimiter is saved.
         if self.generation_active
             || self.reply_pending
@@ -4402,6 +4794,7 @@ impl App {
                 context_usage: session.context_usage,
                 messages: session.messages,
                 working: session.working,
+                queue: session.queue,
             });
         }
 
@@ -4550,26 +4943,20 @@ impl App {
             self.clear_transcript_selection();
         }
 
-        let (mut rows, messages) = wrap_transcript_layout(&self.transcript, &self.name, width);
+        let previous = self.transcript_layout.take().or_else(|| self.reusable_layout.take());
+        let strip = !self.theme_enabled;
+        let mut layout = layout_transcript(&self.transcript, &self.name, width, previous, strip);
 
-        if !self.theme_enabled {
-            strip_transcript_colors(&mut rows.lines);
-        }
-
-        self.transcript_layout = Some(TranscriptLayout {
-            generation: self.transcript_generation,
-            width,
-            rows: rows.lines,
-            marks: rows.marks,
-            messages,
-            hovered_message: None,
-            hovered_rows: None,
-        });
+        layout.generation = self.transcript_generation;
+        self.transcript_layout = Some(layout);
     }
 
     fn invalidate_transcript_layout(&mut self) {
         self.transcript_generation = self.transcript_generation.wrapping_add(1);
-        self.transcript_layout = None;
+
+        if let Some(layout) = self.transcript_layout.take() {
+            self.reusable_layout = Some(layout);
+        }
     }
 
     fn push_bot(&mut self, value: String) {
@@ -4729,6 +5116,15 @@ impl App {
             self.reply_system = false;
             self.approval_reply_pending = value == "Approval accepted.";
         }
+    }
+
+    /// Shows a queued message as sent when its turn starts here, and takes it off the queue.
+    fn start_queued(&mut self, id: &str, text: &str) {
+        self.queue.retain(|item| item.id != id);
+
+        self.transcript_scroll.follow_latest();
+        self.push_user(text);
+        self.begin_interaction(text);
     }
 
     fn queued_input(&mut self, input: &str, receipt: &str, rejected: bool) {
@@ -5023,6 +5419,7 @@ mod tests {
             context_usage: None,
             messages: Vec::new(),
             working: false,
+            queue: Vec::new(),
         };
 
         let mut busy = App { generation_active: true, ..Default::default() };
@@ -5191,6 +5588,7 @@ mod tests {
             context_usage: None,
             messages: Vec::new(),
             working: false,
+            queue: Vec::new(),
         });
 
         assert!(app.transcript.contains("Request failed"));
@@ -5263,6 +5661,7 @@ mod tests {
             context_usage: None,
             messages: Vec::new(),
             working: false,
+            queue: Vec::new(),
         });
 
         assert!(app.transcript.contains(error));
@@ -5297,6 +5696,7 @@ mod tests {
             context_usage: None,
             messages,
             working: false,
+            queue: Vec::new(),
         });
 
         assert!(app.transcript.contains(error));
@@ -5496,6 +5896,7 @@ mod tests {
             context_usage: None,
             messages: Vec::new(),
             working: false,
+            queue: Vec::new(),
         });
 
         assert!(app.transcript.contains(notice));
@@ -5515,6 +5916,7 @@ mod tests {
             context_usage: None,
             messages: vec![message],
             working: false,
+            queue: Vec::new(),
         });
 
         assert!(app.transcript.contains(notice));
@@ -6751,11 +7153,11 @@ mod tests {
             (0..12).find(|row| row_text(*row).contains(app.generation_message)).unwrap();
 
         assert!(row_text(status_row - 1).trim().is_empty());
-        assert!(row_text(status_row + 1).contains("Approval commands only"));
+        assert!(row_text(status_row + 1).contains("Enter queue  |  /queue"));
 
         let input_area = app.input_area.unwrap();
 
-        assert_eq!(terminal.backend().buffer()[(input_area.x, input_area.y)].symbol(), "A");
+        assert_eq!(terminal.backend().buffer()[(input_area.x, input_area.y)].symbol(), "E");
 
         let phrase_start = terminal
             .backend()
@@ -7082,15 +7484,9 @@ mod tests {
         assert!(rendered.iter().any(|row| row.contains("After the example.")));
         assert!(!rendered.iter().any(|row| row.contains("```")));
 
-        let code_row = rows
-            .iter()
-            .find(|row| row.spans.iter().any(|span| span.content.contains("const answer")))
-            .unwrap();
+        let code_row = rows.iter().find(|row| row_text(row).contains("const answer")).unwrap();
 
-        let code =
-            code_row.spans.iter().find(|span| span.content.contains("const answer")).unwrap();
-
-        assert_eq!(code.style.bg, None);
+        assert!(code_row.spans.iter().all(|span| span.style.bg.is_none()));
 
         let header_row = rows.iter().find(|row| row_text(row).contains("┌─ js ")).unwrap();
 
@@ -7112,9 +7508,9 @@ mod tests {
             .iter()
             .flat_map(|row| &row.spans)
             .filter(|span| {
-                span.style.fg == Some(Color::Reset)
-                    && !span.content.trim().is_empty()
-                    && !span.content.contains('│')
+                let border = ['│', '▌', '┌', '└'].iter().any(|edge| span.content.contains(*edge));
+
+                !span.content.trim().is_empty() && !border
             })
             .map(|span| span.content.as_ref())
             .collect::<String>();
@@ -7570,6 +7966,7 @@ mod tests {
             context_usage: None,
             messages: Vec::new(),
             working: false,
+            queue: Vec::new(),
         });
 
         assert_eq!(app.session, "fresh");
@@ -7587,6 +7984,7 @@ mod tests {
             context_usage: None,
             messages: Vec::new(),
             working: false,
+            queue: Vec::new(),
         });
 
         assert_eq!(app.model, "provider/model");
@@ -7619,6 +8017,7 @@ mod tests {
                 }],
             }],
             working: true,
+            queue: Vec::new(),
         });
 
         assert!(app.transcript.contains("message from the other TUI"));
@@ -7654,6 +8053,7 @@ mod tests {
                 }],
             }],
             working: false,
+            queue: Vec::new(),
         });
 
         assert!(app.transcript.contains("/compact"));
@@ -7686,6 +8086,7 @@ mod tests {
                 },
             ],
             working: false,
+            queue: Vec::new(),
         });
 
         assert_eq!(app.transcript.matches(reply).count(), 1);
@@ -7727,6 +8128,7 @@ mod tests {
                 context_usage: None,
                 messages: Vec::new(),
                 working: false,
+                queue: Vec::new(),
             });
 
             assert_eq!(app.transcript, transcript);
@@ -7761,6 +8163,7 @@ mod tests {
                 content: vec![krabb_core::types::Content::Text { text: "Previous reply".into() }],
             }],
             working: false,
+            queue: Vec::new(),
         });
 
         app.push_bot("Using session work.\n".into());
@@ -7982,7 +8385,7 @@ mod tests {
         .unwrap();
 
         assert!(app.input.is_empty());
-        assert!(app.transcript.contains("please wait"));
+        assert!(!app.transcript.contains("please wait"));
 
         let mut queued = [0; 64];
         let count = command_rx.read(&mut queued).await.unwrap();
@@ -8043,7 +8446,7 @@ mod tests {
         .unwrap();
 
         assert!(app.input.is_empty());
-        assert!(app.transcript.contains("You | "));
+        assert!(!app.transcript.contains("You | "));
         assert!(app.pending_interactions.is_empty());
 
         let mut queued = [0; 128];
@@ -8947,6 +9350,7 @@ mod tests {
             context_usage: None,
             messages: Vec::new(),
             working: false,
+            queue: Vec::new(),
         });
 
         assert_eq!(app.model, "unset");

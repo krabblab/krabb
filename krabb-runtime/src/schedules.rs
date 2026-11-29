@@ -1,6 +1,7 @@
 pub(crate) mod command;
 mod destinations;
 pub(crate) mod execution;
+pub(crate) mod owners;
 mod runs;
 pub(super) use destinations::{destination, parse, schema, update};
 pub(super) use runs::{destinations, publish};
@@ -113,10 +114,30 @@ pub async fn reconcile(
     stop: &Stop,
     call: &mut u64,
 ) {
+    let Some((scheduler_id, scheduler)) = plugins.find(Capability::Scheduler).await else {
+        return;
+    };
+
+    // Runs saved before schedulers were named came from Krabb's own scheduler when it is
+    // installed, and otherwise from the one that served then, the primary.
+    let official = Capability::Scheduler.official().unwrap_or_default();
+
+    let legacy = if plugins.serves(&Capability::Scheduler, official).await {
+        Some(official.to_owned())
+    } else {
+        plugins.members(&Capability::Scheduler).await.primary.map(|(id, _)| id)
+    };
+
     let pending: Vec<_> = match sessions.lock() {
-        Ok(store) => {
-            store.runs.values().filter(|run| !run.reported).map(|run| (run.job, run.id)).collect()
-        }
+        Ok(store) => store
+            .runs
+            .values()
+            .filter(|run| !run.reported)
+            .filter(|run| {
+                run.scheduler.as_deref().or(legacy.as_deref()) == Some(scheduler_id.as_str())
+            })
+            .map(|run| (run.job, run.id))
+            .collect(),
 
         Err(_) => return,
     };
@@ -124,10 +145,6 @@ pub async fn reconcile(
     if pending.is_empty() {
         return;
     }
-
-    let Some((_, scheduler)) = plugins.find(Capability::Scheduler).await else {
-        return;
-    };
 
     let start = (*call as usize) % pending.len();
 
