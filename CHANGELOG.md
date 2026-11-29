@@ -7,6 +7,7 @@ Semantic Versioning.
 
 ### Added
 
+- Open several sessions as tabs in the TUI, switched with keys, `/tab`, or a click.
 - Keep files in the folders each OS expects; updating moves older homes there.
 - Run Krabb as a system service under its own account with `krabb service install --system`.
 - Give your Krabb a name, personality, and writing style with `krabb hatch` or `/hatch`.
@@ -19,7 +20,9 @@ Semantic Versioning.
 - Answer approvals and save rules from the CLI with `krabb approval`.
 - Let Krabb read the GIFs, stickers, PDFs, and audio files you send in chat.
 - Attach files and clipboard images in the TUI by pasting a path or pressing Ctrl+V.
+- Queue several TUI messages while Krabb answers, like in a chat, and cancel any before it starts.
 - Select and copy text with the mouse in the TUI, and click to move the cursor or approve.
+- Render highlighted code, diffs, tables, task lists, and clickable links in the TUI.
 - Let Krabb turn its own tools, shell, or approval on or off when you ask and approve.
 - See what each approval does in plain words, with Krabb's reason, before you decide.
 - Install official plugins from the plugin index without a source checkout.
@@ -34,6 +37,7 @@ Semantic Versioning.
 - Revoke a plugin's secrets and grants on uninstall.
 - Guide setup prompts and test the connection after saving.
 - Rerun a plugin's connection test with `krabb plugin check`.
+- Choose which plugin serves memory, data, schedules, or speech with `krabb plugin use`.
 - Use shared slash commands in every channel and client.
 - Compact a conversation with `/compact` and answer again in chat channels with `/again`.
 - Show context use in `/status` and let Krabb explain how it works.

@@ -11,7 +11,17 @@ pub(crate) async fn plugin(
             setup::run(options, &home(), json).await?;
         }
 
-        PluginCommand::Check(args) => setup::check::command(&home(), &args.id, json).await?,
+        PluginCommand::Check(args) => match args.capability {
+            Some(capability) => {
+                composition::check_command(&home(), &args.id, &capability, json).await?
+            }
+
+            None => setup::check::command(&home(), &args.id, json).await?,
+        },
+
+        PluginCommand::Use(args) => {
+            composition::use_command(&home(), &args.id, &args.capability, args.also, json).await?
+        }
 
         PluginCommand::List(output) => {
             let root = home();
@@ -78,14 +88,32 @@ pub(crate) async fn plugin(
 
                 let pinned = source.version.clone();
 
-                let existing_version =
-                    read_manifest(&root.join("plugins").join(&id)).map(|manifest| manifest.version);
+                let existing = read_manifest(&root.join("plugins").join(&id));
+                let existing_version = existing.as_ref().map(|manifest| manifest.version.clone());
+                let declared = existing.map(|manifest| manifest.capabilities).unwrap_or_default();
 
                 let mut credentials_deferred = false;
 
                 match pin.and_then(|_| link(source, linked)) {
                     Ok(manifest) => {
                         drop(spinner);
+
+                        // A reinstall or update keeps the selection for what the plugin already
+                        // declared; only a capability it newly declares could be taken over.
+                        let held = composition::hold(&root, &manifest.id, &declared).await;
+
+                        match held {
+                            Ok(held) => notices.extend(held),
+
+                            // Without the saved selection the new plugin may take over, so the
+                            // person learns how to keep their choice rather than a log line.
+                            Err(error) => notices.push(format!(
+                                "Krabb could not keep the current plugin selection: {}.\nCheck it \
+                                 with `krabb plugin list` and keep a plugin with `krabb plugin use \
+                                 <id> --for <capability>`.",
+                                sentence(error.to_string())
+                            )),
+                        }
 
                         if let Some(notice) =
                             pinned.and_then(|version| index::notice(&root, &id, &version))
@@ -267,6 +295,15 @@ pub(crate) async fn plugin(
 
                 match uninstall_plugin_at(&root, id, name.force).await {
                     Ok(outcome) => {
+                        let forgotten = match composition::forget(&root, id).await {
+                            Ok(notices) => notices,
+
+                            Err(error) => {
+                                warn!(plugin = %id, error = %diagnostic(sentence(error.to_string())), "The removed plugin could not be dropped from the plugin selection.");
+                                Vec::new()
+                            }
+                        };
+
                         let version = outcome["version"]
                             .as_str()
                             .map(|version| format!("@v{version}"))
@@ -275,6 +312,7 @@ pub(crate) async fn plugin(
                         let details = cleanup_failures(&outcome)
                             .into_iter()
                             .flat_map(|(error, next)| std::iter::once(error).chain(next))
+                            .chain(forgotten)
                             .collect();
 
                         display_rows

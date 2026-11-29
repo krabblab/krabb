@@ -10,6 +10,7 @@ curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh
 ## Table Of Contents
 
 - [Start And Chat](#start-and-chat)
+- [Tabs](#tabs)
 - [Commands](#commands)
 - [Tools And Safety](#tools-and-safety)
 - [Preferences And History](#preferences-and-history)
@@ -44,6 +45,15 @@ messages for the latest accepted request, skipping control-only messages. Other
 retained tasks remain available through `/task`.
 
 Press Enter to send, Ctrl+O to add a line, and Escape or Ctrl+C to quit.
+While Krabb answers, Enter queues the message in the session's queue, as a chat
+channel would; queued messages appear above the input with their positions and
+start in order. A full queue says so and keeps the text in the input. Every TUI
+window on a session shows the same queue, and any open window starts the next
+message once the session is free. Quitting during a turn leaves it running;
+reopening the session shows its reply and the remaining queue once. Queued
+messages wait while no TUI window is open on the session, and the next window to
+open starts them. `/approvals` lists every waiting approval with who asked for it,
+and each can be approved or denied on its own, in any order.
 While Krabb is busy, Escape interrupts the turn or does nothing, so use Ctrl+C to quit.
 Shift+Enter and Alt+Enter also add a line where the terminal reports them, so
 Ctrl+O is the key that works everywhere. Use Up/Down for input history,
@@ -92,10 +102,37 @@ empty prompt removes the last one. Send them once Krabb's current turn ends. See
 [Media](../../../krabb-docs/media.md) for what Krabb reads.
 
 Assistant replies display bold, italic, strikethrough, headings, and inline code
-with terminal text styles. Code blocks appear in language-labeled panels, and
-links show their labels and URLs. Formatting stays readable while replies stream
-and when revisiting saved sessions. Terminal support determines how styles look;
-disabling colors preserves emphasis. Input and system command output remain literal.
+with terminal text styles. Code blocks appear in language-labeled panels, and a
+built-in highlighter colors keywords, strings, comments, and numbers in Rust, Python,
+JavaScript, TypeScript, shell, JSON, TOML, YAML, Go, and diffs. Other languages stay
+plain. Unified diffs show added lines in green and removed lines in red, even without
+a `diff` label.
+Tables keep their columns aligned inside borders and wrap long cells to fit the window.
+Nested bullet and numbered lists keep hanging indents, and task lists show `[✓]` or
+`[ ]`. Links show their label and address, and terminals that support OSC 8 open them
+on click, usually with Ctrl or Cmd held.
+Colors come from the terminal's own palette plus the Krabb Coral accent, so they read
+on light and dark themes. With `NO_COLOR` set, bold, italic, and underline still mark
+keywords, comments, and links.
+Formatting stays readable while replies stream and when revisiting saved sessions.
+Krabb wraps each message once and re-wraps only the one that changes, so long
+conversations and fast streaming stay smooth. Input and system command output remain
+literal.
+
+## Tabs
+
+Open up to ten sessions as tabs in one TUI. Ctrl+T opens a tab with a new session,
+Ctrl+W closes the current one, Ctrl+PageUp and Ctrl+PageDown move between them, and
+Alt+0 to Alt+9 jump to one. `/tab new [session]`, `/tab close [n]`, `/tab next`,
+`/tab prev`, `/tab <n>`, and `/tab <name>` do the same, and clicking a tab in the bar
+switches to it while its `×` closes it.
+
+The bar appears once a second tab opens and marks each one: `…` while it works, `•`
+for a reply that arrived while it was hidden, and `!` for an approval waiting there. A
+tab keeps its own input, draft, scroll position, and attachments. Tabs in the
+background keep receiving replies and approvals, and an approval there shows a notice
+in the tab you are looking at. Closing a tab never cancels its session's work, and the
+open tabs come back the next time the TUI starts.
 
 ## Commands
 
@@ -104,7 +141,10 @@ Use `/help` for commands available in the current session. Common commands:
 - `/status` shows the same status as `krabb status`, and `/plugin` lists plugins
   as `krabb plugin list` does.
 - `/approval`, `/approvals`, `/approve <id>`, and `/deny <id>` manage pending
-  approvals, including while a turn waits for one.
+  approvals, including while a turn waits for one. `/approvals` names who asked
+  and what each one does, and approvals can be decided one by one in any order.
+- `/queue` lists queued messages, and `/unqueue <position>` cancels one before it
+  starts.
 - `/session`, `/new`, `/model`, and `/workspace` manage conversation context.
 - `/deliveries`, `/retry`, and `/drop` inspect delivery state.
 - `/schedule`, `/memory`, and `/data` are available when their plugins are
