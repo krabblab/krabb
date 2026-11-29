@@ -34,8 +34,8 @@ the profile folder.
 ## Moving An Older Home
 
 Homes from before 0.1.0-rc.7 kept every kind in `~/.config/krabb`. The first command
-after updating moves such a home into the folders above, a service that runs from it
-included, and says so; `krabb migrate` does the same by hand. Moving takes these steps:
+after updating, other than `krabb update`, `krabb service`, and `krabb version`, moves
+such a home into the folders above, a service that runs from it included, and says so; `krabb migrate` does the same by hand. Moving takes these steps:
 
 1. It stops the service, if one runs from that home.
 2. It copies everything except locks and caches into a staging folder beside the new data
