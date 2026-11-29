@@ -379,7 +379,8 @@ pub(crate) fn needs(command: &str) -> Option<Elevation> {
 
     // The whole command runs outside the OS sandbox and able to gain privileges, so any other
     // part, even a read-only one, could read what the role's files level hides or use a broader
-    // sudo rule than the elevated part needs. Only package queries ride along.
+    // sudo rule than the elevated part needs. Only system package managers' queries ride along;
+    // user package managers such as cargo or go run project code even to answer a query.
     let carried = parsed
         .segments
         .iter()
@@ -425,11 +426,14 @@ fn level(single: &krabb_core::command::Parse, elevated: bool) -> Option<Elevatio
     }
 }
 
-/// Whether a command part only queries the package manager.
+/// Whether a command part only queries the system package manager.
 fn query(verdict: &krabb_core::command::Verdict) -> bool {
     use krabb_core::command::Action as Change;
 
-    verdict.packages.as_ref().is_some_and(|packages| packages.action == Change::Query)
+    verdict
+        .packages
+        .as_ref()
+        .is_some_and(|packages| packages.system && packages.action == Change::Query)
 }
 
 /// Package manager options that point it at other configuration, hooks, or roots.
