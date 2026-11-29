@@ -2,22 +2,22 @@
 
 use std::path::{Path, PathBuf};
 
+use krabb_file::Kind;
+
 use super::{Elevation, Files, Grant};
 
 /// The host-owned key that tells the tools plugin how far one call's file tools and shell
 /// reach. Only the host sets it, from the role of the turn's sender.
 pub(crate) const REACH: &str = "reach";
 
-/// The paths no file tool or confined command reaches below a folder it was granted: Krabb's
-/// home, apart from the workspace granted inside it, the credentials and their key, Codex's
-/// sign-in, and the user's SSH and GnuPG keys.
+/// The paths no file tool or confined command reaches below a folder it was granted: every
+/// folder of Krabb's home, apart from the workspace granted inside it, the folder a home from
+/// before the OS layout leaves behind, the credentials and their key, Codex's sign-in, and the
+/// user's SSH and GnuPG keys.
 pub(crate) fn hidden(root: &Path) -> Vec<PathBuf> {
-    let mut paths = vec![
-        root.to_path_buf(),
-        crate::credentials::path(root),
-        crate::credentials::key_path(root),
-    ];
+    let mut paths = home_folders(root);
 
+    paths.extend([crate::credentials::path(root), crate::credentials::key_path(root)]);
     paths.extend(crate::launch::codex_home());
 
     if let Some(home) = user_home() {
@@ -25,6 +25,28 @@ pub(crate) fn hidden(root: &Path) -> Vec<PathBuf> {
     }
 
     paths
+}
+
+/// Every distinct folder of the home whose data folder is ROOT. Config, logs, cache, and the
+/// daemon's token may live apart from data, and a moved home keeps its old copy, credentials
+/// included, until `krabb migrate --finish`.
+fn home_folders(root: &Path) -> Vec<PathBuf> {
+    let layout = krabb_file::Layout::of(root);
+    let legacy = krabb_file::legacy_root(&variable);
+
+    let mut folders = Vec::new();
+
+    for path in Kind::ALL.iter().map(|kind| layout.path(*kind).to_path_buf()).chain([legacy]) {
+        if !folders.contains(&path) {
+            folders.push(path);
+        }
+    }
+
+    folders
+}
+
+fn variable(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 
 /// The home folder of the user Krabb runs as, which the `home` files level reaches.
@@ -109,5 +131,22 @@ mod tests {
         assert!(hidden.contains(&root.to_path_buf()));
         assert!(hidden.iter().any(|path| path.ends_with("credentials.key")));
         assert!(hidden.iter().any(|path| path.ends_with(".ssh")));
+    }
+
+    #[test]
+    fn hides_every_folder_of_a_home_kept_in_one_folder_once() {
+        let root = Path::new("/srv/krabb");
+        let folders = home_folders(root);
+
+        for path in [root.to_path_buf(), root.join("cache"), root.join("run")] {
+            assert_eq!(folders.iter().filter(|folder| **folder == path).count(), 1);
+        }
+    }
+
+    #[test]
+    fn hides_the_copy_a_moved_home_leaves_behind() {
+        let legacy = krabb_file::legacy_root(&variable);
+
+        assert!(hidden(Path::new("/srv/krabb")).contains(&legacy));
     }
 }

@@ -46,7 +46,7 @@ commands read and write only the workspace and a private temporary folder (also 
 use IP networking but no new Unix socket or io_uring. The host's `reach` argument adds
 read access to the user's home (`home`) or the whole filesystem (`system`), or runs the
 call unconfined (`host`); the paths the host
-lists in `KRABB_HIDDEN`, or `KRABB_HOME` without that list, stay out of reach below every
+lists in `KRABB_HIDDEN`, or every folder of Krabb's home without that list, stay out of reach below every
 granted folder. Commands start in
 their own process group on Unix
 and in a Job Object on Windows. Linux also sets no-new-privileges and rejects process-group

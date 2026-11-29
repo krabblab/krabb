@@ -4375,6 +4375,40 @@ fn parses_native_config_get_and_set_commands() {
 }
 
 #[test]
+fn keeps_every_folder_of_a_split_home_from_the_tools_shell() {
+    let manifest = Manifest {
+        id: "tools".into(),
+        version: "0.1.0".into(),
+        protocol: Protocol::CURRENT,
+        capabilities: vec!["tool".into()],
+        permissions: Vec::new(),
+        variables: Vec::new(),
+        settings: Vec::new(),
+        setup: BTreeMap::new(),
+        check: false,
+        approvals: false,
+        typing: None,
+        commands: Vec::new(),
+        state: None,
+        requires: Vec::new(),
+        krabb: None,
+    };
+
+    let layout = krabb_file::Layout::current();
+    let values = env_for(&manifest, &Config::default(), layout.data()).unwrap();
+
+    let hidden = values
+        .iter()
+        .find(|(key, _)| key == "KRABB_HIDDEN")
+        .map(|(_, value)| serde_json::from_str::<Vec<PathBuf>>(value).unwrap())
+        .unwrap();
+
+    for kind in krabb_file::Kind::ALL {
+        assert!(hidden.iter().any(|path| path == layout.path(kind)), "{}", kind.name());
+    }
+}
+
+#[test]
 fn validates_manifests_and_environment() {
     let manifest = Manifest {
         id: "tools".into(),

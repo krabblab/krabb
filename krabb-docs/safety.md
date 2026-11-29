@@ -72,7 +72,8 @@ shells run in the first place available on the machine:
    macOS sandbox. Commands read and write the workspace, or the conversation's own folder,
    and a private temporary folder that is also their `HOME`; the `home` and `system` levels
    add read access to the user's home or the whole filesystem. They read system paths such
-   as `/usr`, `/bin`, `/lib`, and `/etc`. Krabb's home apart from the workspace, its
+   as `/usr`, `/bin`, `/lib`, and `/etc`. Every folder of Krabb's home (config, data, logs,
+   cache, and runtime) apart from the workspace, the old home a move leaves behind, its
    credentials and key, Codex's sign-in, and the user's SSH and GnuPG keys stay out of reach
    at every level. IP networking stays open, but new Unix sockets and io_uring are refused,
    so commands cannot ask a session bus, an SSH or GnuPG agent, or a container runtime to
