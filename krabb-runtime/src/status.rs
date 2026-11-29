@@ -92,6 +92,7 @@ pub(crate) fn status_with(
         "channels": channels,
         "plugins": installed,
         "plugin_states": states,
+        "capabilities": composition::summary(&config.plugins, &lock),
         "access": access,
         "recovery": upgrade::recovery(root),
         "recovered": upgrade::outcome(root),
@@ -412,6 +413,17 @@ pub(crate) fn status_text(value: &serde_json::Value, installed: usize) -> String
         (format!("Channels: {}", capability_text(&value["channels"])), Vec::new()),
         (format!("Plugins: {installed} installed"), plugins),
     ];
+
+    let capabilities = value["capabilities"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(composition::line)
+        .collect::<Vec<_>>();
+
+    if !capabilities.is_empty() {
+        parts.push(("Capabilities".into(), capabilities));
+    }
 
     match value.get("access") {
         Some(Value::Array(_)) => parts.push(("Access".into(), access_lines(&value["access"]))),
