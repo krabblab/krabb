@@ -255,6 +255,7 @@ mod tests {
         assert_eq!(count(&queued, "a"), 0);
 
         state.sessions.lock().unwrap().set_status("chat", "idle").unwrap();
+
         assert_eq!(start(&state)["message"]["id"], "a");
 
         let started = reload();

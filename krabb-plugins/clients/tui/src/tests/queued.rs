@@ -290,3 +290,62 @@ async fn the_interface_wakes_an_idle_engine_to_start_another_windows_queue() {
     input.write_all(b"/quit\n").await.unwrap();
     tokio::time::timeout(WAIT, engine).await.unwrap().unwrap().unwrap();
 }
+
+static FAILING: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+static FAILED: AtomicUsize = AtomicUsize::new(0);
+
+async fn failing(home: String, method: String, params: Value) -> krabb_core::Result<Value> {
+    match method.as_str() {
+        "session.answer" => {
+            FAILED.fetch_add(1, Ordering::SeqCst);
+            Err(krabb_core::Error::Denied("The model is not running".into()))
+        }
+
+        "session.next" => {
+            let Some(id) = FAILING.lock().unwrap().first().copied() else {
+                return Ok(json!({"message": null, "queue": []}));
+            };
+
+            FAILING.lock().unwrap().remove(0);
+
+            Ok(json!({"owner": "queued-owner", "queue": [], "message": {
+                "id": id, "session": "default", "role": "user", "sender": "tui",
+                "content": [{"kind": "text", "text": id}]
+            }}))
+        }
+
+        "session.get" => Ok(json!({
+            "id": "default", "model": "base", "status": "idle", "messages": [], "queue": [],
+        })),
+
+        _ => super::mock_control(home, method, params).await,
+    }
+}
+
+#[tokio::test]
+async fn a_failed_queued_turn_pauses_the_queue_instead_of_emptying_it() {
+    *FAILING.lock().unwrap() = vec!["first-queued", "second-queued"];
+
+    let (mut input, reader) = duplex(4096);
+    let (writer, _output) = duplex(64 * 1024);
+    let (_interrupt, interrupts) = tokio::sync::mpsc::unbounded_channel();
+    let (events, mut notifications) = tokio::sync::mpsc::unbounded_channel();
+
+    let engine = tokio::spawn(run_with(
+        reader,
+        writer,
+        config(),
+        failing,
+        EngineEvents { engine: Some(events), ..Default::default() },
+        interrupts,
+    ));
+
+    until(&mut notifications, |event| matches!(event, EngineEvent::RequestFailed(_))).await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+    assert_eq!(FAILED.load(Ordering::SeqCst), 1, "the queue went on after a failed turn");
+    assert_eq!(*FAILING.lock().unwrap(), ["second-queued"]);
+
+    input.write_all(b"/quit\n").await.unwrap();
+    tokio::time::timeout(WAIT, engine).await.unwrap().unwrap().unwrap();
+}

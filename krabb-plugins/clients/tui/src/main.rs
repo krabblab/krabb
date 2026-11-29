@@ -699,15 +699,38 @@ where
 
         let mut drain = !stop_after_generation;
 
+        // A queued turn that fails would fail the same way for every message behind it, so the
+        // queue waits until a turn succeeds or the person types again.
+        let mut paused = !model_plugin_available;
+
         loop {
             if std::mem::take(&mut drain)
+                && !paused
                 && let Some((owner, user)) = queue::next(&home, &session, host).await
             {
-                let reservation =
+                let mut reservation =
                     SessionReservation::new(home.clone(), session.clone(), owner, host);
                 let submitted = queue::text(&user);
 
-                messages = read_session_reserved(&home, &session, host).await?.messages;
+                messages = match read_session_reserved(&home, &session, host).await {
+                    Ok(snapshot) => snapshot.messages,
+
+                    Err(error) => {
+                        let _ = reservation.release().await;
+                        let message = format!("Queue paused: {}.", sentence(error.to_string()));
+
+                        announce(
+                            engine_events.as_ref(),
+                            &mut output,
+                            EngineEvent::SystemNotice(message),
+                            "\n> ",
+                        )
+                        .await?;
+
+                        paused = true;
+                        continue;
+                    }
+                };
 
                 if let Some(events) = &engine_events {
                     let _ = events.send(EngineEvent::QueueStarted {
@@ -716,7 +739,7 @@ where
                     });
                 }
 
-                if turn(
+                match turn(
                     Turn {
                         home: &home,
                         session: &session,
@@ -736,10 +759,11 @@ where
                 )
                 .await?
                 {
-                    break;
+                    Ended::Quit => break,
+                    Ended::Answered => drain = true,
+                    Ended::Failed => paused = true,
                 }
 
-                drain = true;
                 continue;
             }
 
@@ -756,6 +780,8 @@ where
             let Some(line) = incoming else {
                 break;
             };
+
+            paused = !model_plugin_available;
 
             let (line, attachments) = attachments::decode(&line)
                 .unwrap_or_else(|| (decode_terminal_input(&line), Vec::new()));
@@ -1440,6 +1466,7 @@ where
                             line,
                             &mut sequence,
                             engine_events.as_ref(),
+                            stop_after_generation,
                             host,
                         )
                         .await;
@@ -1596,7 +1623,7 @@ where
             let request_identity = user.id.clone();
             messages.push(user);
 
-            let quit = turn(
+            let ended = turn(
                 Turn {
                     home: &home,
                     session: &session,
@@ -1616,10 +1643,11 @@ where
             )
             .await?;
 
-            if quit || stop_after_generation {
+            if ended == Ended::Quit || stop_after_generation {
                 break;
             }
 
+            paused |= ended == Ended::Failed;
             drain = true;
             continue;
         }
@@ -1646,6 +1674,14 @@ struct Turn<'a, R, W> {
 }
 
 /// Runs the saved turn of REQUEST under RESERVATION, handling input typed while it runs.
+/// How a turn ended, which decides whether the queue moves on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Ended {
+    Quit,
+    Answered,
+    Failed,
+}
+
 async fn turn<R, W, C, F>(
     link: Turn<'_, R, W>,
     mut reservation: SessionReservation,
@@ -1653,7 +1689,7 @@ async fn turn<R, W, C, F>(
     submitted: String,
     terminal: bool,
     host: C,
-) -> krabb_core::Result<bool>
+) -> krabb_core::Result<Ended>
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
@@ -1712,10 +1748,13 @@ where
                 let command = command.trim();
 
                 if command == "/quit" || command == "/exit" {
-                    output.write_all(DETACHED.as_bytes()).await?;
-                    output.flush().await?;
+                    // A typed command stops with its connection; only a model turn keeps running.
+                    if !terminal {
+                        output.write_all(DETACHED.as_bytes()).await?;
+                        output.flush().await?;
+                    }
 
-                    return Ok(true);
+                    return Ok(Ended::Quit);
                 }
 
                 if let Some(text) =
@@ -1789,6 +1828,7 @@ where
                         command,
                         sequence,
                         engine_events.as_ref(),
+                        false,
                         host,
                     )
                     .await;
@@ -1879,7 +1919,7 @@ where
     output.write_all(b"> ").await?;
     output.flush().await?;
 
-    Ok(false)
+    Ok(if request_succeeded { Ended::Answered } else { Ended::Failed })
 }
 
 fn workspace_root(home: &str, session_workspace: Option<&str>) -> PathBuf {
@@ -4736,6 +4776,7 @@ const DETACHED: &str = "The turn keeps running in Krabb, and its reply is saved 
 
 /// Queues a message typed while the session is busy, as a chat channel would, or passes it to
 /// the running work on a daemon without a queue.
+#[allow(clippy::too_many_arguments)]
 async fn queue_input<C, F>(
     home: &str,
     session: &str,
@@ -4743,12 +4784,19 @@ async fn queue_input<C, F>(
     input: &str,
     sequence: &mut u64,
     events: Option<&mpsc::UnboundedSender<EngineEvent>>,
+    once: bool,
     host: C,
 ) -> EngineEvent
 where
     C: Fn(String, String, Value) -> F,
     F: Future<Output = krabb_core::Result<Value>>,
 {
+    // A one-shot run exits after its message, so no window would start it from the queue; the
+    // daemon task runs it on its own instead.
+    if once {
+        return enqueue_input(home, session, plugin, input, sequence, host).await;
+    }
+
     *sequence = sequence.saturating_add(1);
 
     match queue::add(home, session, queue::request(*sequence), input, &host).await {
@@ -4770,7 +4818,10 @@ where
 
         queue::Added::Failed(reason) => EngineEvent::InputRejected {
             input: input.into(),
-            reason: format!("The message was not queued: {reason}."),
+            reason: format!(
+                "Krabb could not confirm the message was queued: {reason}.\nCheck /queue before \
+                 sending it again."
+            ),
         },
     }
 }

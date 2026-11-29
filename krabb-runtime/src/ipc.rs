@@ -401,6 +401,7 @@ impl<'a> Reservation<'a> {
         }
 
         session.reservation_active = true;
+
         session.starting = None;
 
         Ok(Self {
