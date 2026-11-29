@@ -236,27 +236,6 @@ pub(crate) fn client(config: &Config, setting: Option<bool>, fallback: bool) -> 
     }
 }
 
-/// The grant for SENDER in INTEGRATION when no turn carries one, such as a slash command.
-pub(crate) fn caller(
-    config: &Config,
-    source: Principal,
-    integration: &str,
-    sender: Option<&str>,
-) -> Grant {
-    let origin = Origin {
-        source: Some(source),
-        integration: integration.into(),
-        chat: String::new(),
-        session: String::new(),
-        thread: None,
-        private: None,
-        sender: sender.map(str::to_owned),
-        roles: Vec::new(),
-    };
-
-    resolve(config, &origin)
-}
-
 /// The grant for the turn running in SESSION: its source, and the sender of the message the
 /// turn answers. A task or schedule runs with the role of the person who started it.
 pub(crate) fn turn(

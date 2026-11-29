@@ -752,13 +752,3 @@ fn a_task_runs_with_the_role_of_the_person_who_started_it() {
 
     assert_eq!((task.role, task.preset), (Role::Owner, Preset::Standard));
 }
-
-#[test]
-fn a_command_without_a_turn_takes_its_own_senders_role() {
-    let presets = config(&format!("preset = 'standard'\n{GROUP}"));
-    let source = Principal::Channel("discord".into());
-
-    assert_eq!(caller(&presets, source.clone(), "discord", Some("ada")).role, Role::Owner);
-    assert_eq!(caller(&presets, source.clone(), "discord", Some("eve")).role, Role::Guest);
-    assert_eq!(caller(&presets, source, "discord", None).role, Role::Guest);
-}

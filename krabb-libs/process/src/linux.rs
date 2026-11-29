@@ -135,47 +135,137 @@ fn process_group_filter() -> ([libc::sock_filter; 13], usize) {
     (filter, length)
 }
 
-/// A seccomp filter that refuses new Unix sockets with `EACCES`, so a confined command cannot ask
-/// a process outside its sandbox, such as a session bus, an SSH or GnuPG agent, or a container
-/// runtime, to act for it. Anonymous socket pairs still work.
+/// The longest sandbox filter `sandbox_filter` builds.
 #[cfg(target_os = "linux")]
-pub(crate) fn unix_socket_filter() -> ([libc::sock_filter; 12], usize) {
-    let statement = |code: u32, k: u32| libc::sock_filter { code: code as u16, jt: 0, jf: 0, k };
-    let jump = |k: u32, jt: u8, jf: u8| libc::sock_filter {
-        code: (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K) as u16,
-        jt,
-        jf,
-        k,
+const SANDBOX_FILTER: usize = 24;
+
+/// A seccomp filter for confined commands. It refuses new Unix sockets with `EACCES`, so a
+/// command cannot ask a process outside its sandbox, such as a session bus, an SSH or GnuPG
+/// agent, or a container runtime, to act for it, and io_uring, which opens sockets without the
+/// `socket` call. It also refuses the terminal ioctls that type into another program's input,
+/// and on x86_64 every x32 call, which nothing confined needs. Anonymous socket pairs still work.
+#[cfg(target_os = "linux")]
+pub(crate) fn sandbox_filter() -> ([libc::sock_filter; SANDBOX_FILTER], usize) {
+    const TIOCLINUX: u32 = 0x541c;
+
+    let load = (libc::BPF_LD | libc::BPF_W | libc::BPF_ABS) as u16;
+    let ret = (libc::BPF_RET | libc::BPF_K) as u16;
+    let equal = (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K) as u16;
+    let above = (libc::BPF_JMP | libc::BPF_JGE | libc::BPF_K) as u16;
+
+    let allow = libc::sock_filter { code: ret, jt: 0, jf: 0, k: libc::SECCOMP_RET_ALLOW };
+    let refuse = |errno: i32| libc::sock_filter {
+        code: ret,
+        jt: 0,
+        jf: 0,
+        k: libc::SECCOMP_RET_ERRNO | errno as u32,
     };
 
-    let load = libc::BPF_LD | libc::BPF_W | libc::BPF_ABS;
-    let ret = libc::BPF_RET | libc::BPF_K;
-    let allow = statement(ret, libc::SECCOMP_RET_ALLOW);
-    let argument = if cfg!(target_endian = "little") { 16 } else { 20 };
+    let little = cfg!(target_endian = "little");
+    let first = if little { 16 } else { 20 };
 
-    let sockets = std::iter::once(libc::SYS_socket as u32).chain(arch::COMPAT_SOCKET);
-    let count = 1 + arch::COMPAT_SOCKET.len();
+    let second = if little { 24 } else { 28 };
 
-    let mut filter = [allow; 12];
+    let mut filter = [allow; SANDBOX_FILTER];
+    let mut length = 0;
 
-    filter[0] = statement(load, 4);
-    filter[1] = jump(arch::AUDIT_ARCH, 1, 0);
-    filter[2] = statement(ret, libc::SECCOMP_RET_KILL_PROCESS);
-    filter[3] = statement(load, 0);
+    let mut push = |code: u16, jt: u8, jf: u8, k: u32| {
+        filter[length] = libc::sock_filter { code, jt, jf, k };
+        length += 1;
+    };
 
-    for (index, number) in sockets.enumerate() {
-        filter[4 + index] = jump(number, (count - index) as u8, 0);
+    push(load, 0, 0, 4);
+    push(equal, 1, 0, arch::AUDIT_ARCH);
+    push(ret, 0, 0, libc::SECCOMP_RET_KILL_PROCESS);
+    push(load, 0, 0, 0);
+
+    if cfg!(target_arch = "x86_64") {
+        push(above, 0, 1, 0x4000_0000);
+        push(refuse(libc::ENOSYS).code, 0, 0, refuse(libc::ENOSYS).k);
     }
 
-    let check = 5 + count;
+    for call in [libc::SYS_io_uring_setup, libc::SYS_io_uring_enter, libc::SYS_io_uring_register] {
+        push(equal, 0, 1, call as u32);
+        push(refuse(libc::ENOSYS).code, 0, 0, refuse(libc::ENOSYS).k);
+    }
 
-    filter[check - 1] = allow;
-    filter[check] = statement(load, argument);
-    filter[check + 1] = jump(libc::AF_UNIX as u32, 0, 1);
-    filter[check + 2] = statement(ret, libc::SECCOMP_RET_ERRNO | libc::EACCES as u32);
-    filter[check + 3] = allow;
+    push(equal, 0, 4, libc::SYS_socket as u32);
+    push(load, 0, 0, first);
+    push(equal, 0, 1, libc::AF_UNIX as u32);
+    push(refuse(libc::EACCES).code, 0, 0, refuse(libc::EACCES).k);
+    push(ret, 0, 0, libc::SECCOMP_RET_ALLOW);
 
-    (filter, check + 4)
+    push(equal, 0, 5, libc::SYS_ioctl as u32);
+    push(load, 0, 0, second);
+    push(equal, 1, 0, libc::TIOCSTI as u32);
+    push(equal, 0, 1, TIOCLINUX);
+    push(refuse(libc::EPERM).code, 0, 0, refuse(libc::EPERM).k);
+    push(ret, 0, 0, libc::SECCOMP_RET_ALLOW);
+
+    push(ret, 0, 0, libc::SECCOMP_RET_ALLOW);
+
+    (filter, length)
+}
+
+/// Drops every capability when the command runs as root and locks them out across exec, so a
+/// confined root command cannot load kernel modules, use raw sockets, or regain rights through
+/// set-user-ID programs. Other users have none to drop.
+#[cfg(target_os = "linux")]
+pub(crate) fn drop_capabilities() -> io::Result<()> {
+    const NOROOT: libc::c_ulong = 0x1 | 0x2;
+    const NO_AMBIENT: libc::c_ulong = 0x40 | 0x80;
+    const VERSION: u32 = 0x2008_0522;
+
+    #[repr(C)]
+    struct Header {
+        version: u32,
+        pid: libc::c_int,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Data {
+        effective: u32,
+        permitted: u32,
+        inheritable: u32,
+    }
+
+    // SAFETY: geteuid takes no arguments and cannot fail.
+    if unsafe { libc::geteuid() } != 0 {
+        return Ok(());
+    }
+
+    for capability in 0..64 {
+        // SAFETY: prctl takes only integers; unknown capabilities fail with EINVAL.
+        let result = unsafe { libc::prctl(libc::PR_CAPBSET_DROP, capability, 0, 0, 0) };
+
+        // SAFETY: errno is thread-local and valid right after prctl returns.
+        if result != 0 && unsafe { *libc::__errno_location() } != libc::EINVAL {
+            return Err(io::Error::last_os_error());
+        }
+    }
+
+    // SAFETY: prctl takes only integers here.
+    if unsafe { libc::prctl(libc::PR_SET_SECUREBITS, NOROOT | NO_AMBIENT, 0, 0, 0) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    let clear = libc::PR_CAP_AMBIENT_CLEAR_ALL as libc::c_ulong;
+
+    // SAFETY: prctl takes only integers here.
+    if unsafe { libc::prctl(libc::PR_CAP_AMBIENT, clear, 0, 0, 0) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    let mut header = Header { version: VERSION, pid: 0 };
+    let data = [Data { effective: 0, permitted: 0, inheritable: 0 }; 2];
+
+    // SAFETY: header and data are valid capability structures for the duration of the call.
+    if unsafe { libc::syscall(libc::SYS_capset, &mut header as *mut Header, data.as_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    Ok(())
 }
 
 /// Installs FILTER on the calling thread; it must already have no-new-privileges.
@@ -238,6 +328,21 @@ mod tests {
         }
 
         assert!(command.status().expect("spawn command").success());
+    }
+
+    #[test]
+    fn the_sandbox_filter_names_every_way_to_reach_outside() {
+        let (filter, length) = super::sandbox_filter();
+        let values = filter[..length].iter().map(|instruction| instruction.k).collect::<Vec<_>>();
+
+        for call in [libc::SYS_socket, libc::SYS_io_uring_setup, libc::SYS_ioctl] {
+            assert!(values.contains(&(call as u32)));
+        }
+
+        assert!(values.contains(&(libc::AF_UNIX as u32)));
+        assert!(values.contains(&(libc::TIOCSTI as u32)));
+        assert_eq!(values[2], libc::SECCOMP_RET_KILL_PROCESS);
+        assert_eq!(values[length - 1], libc::SECCOMP_RET_ALLOW);
     }
 
     #[test]

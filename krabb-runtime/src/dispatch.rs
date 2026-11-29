@@ -1358,6 +1358,7 @@ pub(crate) async fn execute_tool_with_registry(
             tools: tools_enabled,
             owner: false,
             origin: slash::Origin::Tool,
+            grant,
         };
 
         return Ok(ToolResult::text(slash::call(&host, &caller, &args).await?));

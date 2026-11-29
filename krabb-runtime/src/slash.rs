@@ -72,6 +72,9 @@ pub(crate) struct Caller<'a> {
     /// Whether this caller is the channel's configured owner.
     pub owner: bool,
     pub origin: Origin,
+    /// The role grant the command runs under: the sender's for a typed command, the turn's for a
+    /// command the model calls as a tool.
+    pub grant: access::Grant,
 }
 
 impl Caller<'_> {
@@ -89,6 +92,7 @@ struct Intake {
     sender: Option<String>,
     tools: bool,
     owner: bool,
+    grant: access::Grant,
 }
 
 impl Intake {
@@ -106,12 +110,14 @@ impl Intake {
             sharing::approval(&host.plugins.config, &sharing::principal(integration), mode);
 
         let sender = event_id(&event["sender"]);
+        let grant = access::event_grant(&host.plugins.config, integration, event);
 
         Ok(Self {
             session: session_id(integration, &chat, thread.as_deref()),
             owner: sender.is_some() && policy.owner == sender,
             sender,
             tools: tools_allowed(policy, event, &chat, approval.enabled()),
+            grant,
             id,
             chat,
             thread,
@@ -136,6 +142,7 @@ impl Intake {
             tools: self.tools,
             owner: self.owner,
             origin: Origin::Text,
+            grant: self.grant,
         }
     }
 
@@ -1276,9 +1283,7 @@ async fn read(
         .get(caller.session)
         .and_then(|session| session.isolated.clone());
 
-    // The command's own sender decides, not whoever's turn happens to be running.
-    let grant =
-        access::caller(&host.plugins.config, source.clone(), caller.integration, caller.sender);
+    let grant = caller.grant;
 
     let scope = origin::scope(&source, caller.session, caller.chat, caller.thread);
 

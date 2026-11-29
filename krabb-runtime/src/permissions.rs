@@ -101,8 +101,8 @@ impl Place {
                  network access; Krabb's home, its credentials, and the user's SSH and GnuPG keys \
                  stay out of reach{}",
                 match reach {
-                    Some("system") => "the whole filesystem",
-                    Some("home") => "the workspace and the user's home folder",
+                    Some("system") => "the workspace and, read-only, the whole filesystem",
+                    Some("home") => "the workspace and, read-only, the user's home folder",
                     _ => "only the workspace",
                 },
                 admin_note(admin)
@@ -553,7 +553,9 @@ mod tests {
 
         let home = Permissions { reach: Some("home"), ..confined };
 
-        assert!(render(&home).contains("reaches the workspace and the user's home folder"));
+        assert!(
+            render(&home).contains("reaches the workspace and, read-only, the user's home folder")
+        );
 
         let open = Permissions {
             shell: Shell::Available(Place::Sandbox("/work".into())),

@@ -65,14 +65,16 @@ Approved shell commands, Git operations, Git-backed patches, and typed TUI `!com
 shells run in the first place available on the machine:
 
 1. **Container.** A configured Docker or Podman container, described below.
-2. **OS sandbox.** Landlock on Linux 5.13 or later, or the built-in macOS sandbox. Commands
-   read and write only what the role's `files` level reaches, the workspace by default, and
-   a private temporary folder, which is their `HOME` unless the level reaches the user's
-   home. They read system paths such as `/usr`, `/bin`, `/lib`, and `/etc`. Krabb's home
-   apart from the workspace, its credentials and key, Codex's sign-in, and the user's SSH
-   and GnuPG keys stay out of reach at every level. IP networking stays open, but new Unix
-   sockets are refused, so commands cannot ask a session bus, an SSH or GnuPG agent, or a
-   container runtime to act for them. An approved admin command and `system` files with the
+2. **OS sandbox.** Landlock on Linux 5.13 or later on x86_64 and aarch64, or the built-in
+   macOS sandbox. Commands read and write the workspace, or the conversation's own folder,
+   and a private temporary folder that is also their `HOME`; the `home` and `system` levels
+   add read access to the user's home or the whole filesystem. They read system paths such
+   as `/usr`, `/bin`, `/lib`, and `/etc`. Krabb's home apart from the workspace, its
+   credentials and key, Codex's sign-in, and the user's SSH and GnuPG keys stay out of reach
+   at every level. IP networking stays open, but new Unix sockets and io_uring are refused,
+   so commands cannot ask a session bus, an SSH or GnuPG agent, or a container runtime to
+   act for them, and they cannot type into another program's terminal. When Krabb runs as
+   root, confined commands drop every capability first. An approved admin command and `system` files with the
    `full` admin level run outside the sandbox. Without a preset, the shell runs on the host
    as before until the owner picks one.
 3. **Host.** Commands run as the daemon's user. The workspace limit is advisory: commands

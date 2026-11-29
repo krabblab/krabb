@@ -52,20 +52,19 @@ pub(crate) const PROFILE: &str = r#"(version 1)
     (literal "/dev/zero")
     (literal "/dev/tty")
     (literal "/dev/dtracehelper")
-    (subpath "/dev/fd")
-    (regex #"^/dev/ttys[0-9]+$"))
+    (subpath "/dev/fd"))
 (allow file-read* file-write* (subpath (param "TEMP")))
 "#;
 
-/// The profile with one grant for each of GRANTED paths, passed as `GRANT<n>` parameters so no
-/// path is ever spliced into the profile text.
-pub(crate) fn profile(granted: usize) -> String {
+/// The profile with one grant for each granted path, passed as `GRANT<n>` parameters so no path
+/// is ever spliced into the profile text; WRITABLE says which of them commands may also write.
+pub(crate) fn profile(writable: &[bool]) -> String {
     let mut profile = PROFILE.to_owned();
 
-    for index in 0..granted {
-        profile.push_str(&format!(
-            "(allow file-read* file-write* (subpath (param \"GRANT{index}\")))\n"
-        ));
+    for (index, writable) in writable.iter().enumerate() {
+        let rights = if *writable { "file-read* file-write*" } else { "file-read*" };
+
+        profile.push_str(&format!("(allow {rights} (subpath (param \"GRANT{index}\")))\n"));
     }
 
     profile
@@ -90,6 +89,8 @@ mod tests {
     fn applies_profiles_on_this_mac() {
         assert!(available());
         assert!(PROFILE.starts_with("(version 1)\n(deny default)"));
-        assert!(profile(2).contains("(param \"GRANT1\")"));
+        assert!(
+            profile(&[true, false]).contains("(allow file-read* (subpath (param \"GRANT1\")))")
+        );
     }
 }

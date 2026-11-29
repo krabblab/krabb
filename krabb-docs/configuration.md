@@ -535,17 +535,19 @@ worktree.
 | --- | --- |
 | `folder` | A folder of the conversation's own: its worktree, or `folders/<session>` in Krabb's home |
 | `workspace` | The shared workspace |
-| `home` | The workspace and the user's home folder |
-| `system` | The whole filesystem |
+| `home` | The workspace, and reading the user's home folder |
+| `system` | The workspace, and reading the whole filesystem |
 
 `workspace` and wider levels share the whole workspace with the role, including other
 conversations' files and attachments, whatever its `visibility`; by default only the owner
 and admins get it. At every level, Krabb's home apart from the workspace, the credentials and their key,
 Codex's sign-in, and `~/.ssh` and `~/.gnupg` stay out of reach. Only `system` with the
-`full` admin level runs commands unconfined. File tools stay in the conversation's folder
-or the workspace. The OS sandbox grants whole folders, so under `home` and `system`,
-commands cannot create entries directly in a folder that leads to a hidden path, such as
-`~` or `~/.config`. Without a container or OS sandbox, file limits are advisory, and
+`full` admin level runs commands unconfined. Commands write only in the conversation's
+folder or the workspace, so no level can plant a login script or service unit that later
+runs outside the sandbox, and their `HOME` is a private temporary folder. File tools stay
+in the conversation's folder or the workspace. The OS sandbox grants whole folders, so
+under `home` and `system`, commands cannot list a folder that leads to a hidden path, such
+as `~` or `~/.config`, though they read the entries beside it. Without a container or OS sandbox, file limits are advisory, and
 `krabb access list` marks each role's limit as enforced, advisory, or unconfined.
 
 Without any `preset` or `roles` key, Krabb keeps its behavior from before presets: the

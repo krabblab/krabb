@@ -80,8 +80,9 @@ pub(crate) fn handled(abi: i64) -> Option<u64> {
     }
 }
 
-/// A ruleset that grants each GRANTED path fully, the system paths read-only, and a few devices.
-pub(crate) fn ruleset(granted: &[PathBuf], abi: i64) -> io::Result<OwnedFd> {
+/// A ruleset that grants each GRANTED path, fully or, when not writable, read-only, the system
+/// paths read-only, and a few devices.
+pub(crate) fn ruleset(granted: &[(PathBuf, bool)], abi: i64) -> io::Result<OwnedFd> {
     let handled = handled(abi)
         .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "Landlock is unavailable."))?;
 
@@ -104,8 +105,10 @@ pub(crate) fn ruleset(granted: &[PathBuf], abi: i64) -> io::Result<OwnedFd> {
     // SAFETY: The kernel returned a new descriptor that nothing else owns.
     let ruleset = unsafe { OwnedFd::from_raw_fd(fd as RawFd) };
 
-    for path in granted {
-        add(&ruleset, path, handled, true)?;
+    for (path, writable) in granted {
+        let access = if *writable { handled } else { READ & handled };
+
+        add(&ruleset, path, access, true)?;
     }
 
     for path in SYSTEM {
@@ -151,16 +154,18 @@ fn add(ruleset: &OwnedFd, path: &Path, access: u64, required: bool) -> io::Resul
 }
 
 /// Applies RULESET to the command after fork, so only the child and its descendants are confined.
-/// Landlock cannot stop a connection to a Unix socket, so a seccomp filter refuses new ones.
+/// Landlock cannot stop a connection to a Unix socket, so a seccomp filter refuses new ones, and a
+/// command running as root loses its capabilities first.
 pub(crate) fn restrict(command: &mut Command, ruleset: Arc<OwnedFd>) -> &mut Command {
-    let (mut sockets, length) = crate::linux::unix_socket_filter();
+    let (mut filter, length) = crate::linux::sandbox_filter();
 
     // SAFETY: The callback only makes async-signal-safe syscalls on a descriptor it owns and a
     // filter built before fork.
     unsafe {
         command.pre_exec(move || {
+            crate::linux::drop_capabilities()?;
             restrict_in_child(ruleset.as_raw_fd())?;
-            crate::linux::install(&mut sockets[..length])
+            crate::linux::install(&mut filter[..length])
         })
     }
 }
@@ -195,7 +200,7 @@ mod tests {
 
     #[test]
     fn refuses_a_ruleset_without_landlock() {
-        let error = ruleset(&["/".into()], -1).unwrap_err();
+        let error = ruleset(&[("/".into(), true)], -1).unwrap_err();
 
         assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
     }
@@ -206,6 +211,6 @@ mod tests {
             return;
         }
 
-        assert!(ruleset(&["/krabb-missing-root".into()], abi()).is_err());
+        assert!(ruleset(&[("/krabb-missing-root".into(), true)], abi()).is_err());
     }
 }

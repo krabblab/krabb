@@ -662,11 +662,7 @@ impl Bound<'_> {
             return Ok((Command::new(program), None));
         };
 
-        let mut confinement = krabb_process::Confinement::new(&bound.roots, &bound.reach.hidden)?;
-
-        if let Some(home) = &bound.reach.home {
-            confinement = confinement.home(home);
-        }
+        let confinement = krabb_process::Confinement::new(&bound.roots, &bound.reach.hidden)?;
 
         let command = Command::from(confinement.command(program));
 
@@ -3436,6 +3432,11 @@ mod tests {
         let public = run_at(format!("cat '{}'", base.join("readable").display()), "system").await;
 
         assert_eq!(public["stdout"], "public", "{public}");
+
+        let planted = run_at(format!("printf x > '{}'", base.join("planted").display()), "system");
+
+        assert_ne!(planted.await["status"], 0);
+        assert!(!base.join("planted").exists(), "a wider level must stay read-only");
 
         let open = run_at(format!("cat '{}'", home.join("credentials.json").display()), "host");
 

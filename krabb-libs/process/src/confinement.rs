@@ -39,7 +39,8 @@ impl Mechanism {
     }
 }
 
-#[cfg(target_os = "linux")]
+// Only these architectures have a seccomp filter that covers every way to open a Unix socket.
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
 fn detect() -> Option<Mechanism> {
     crate::landlock::handled(crate::landlock::abi()).map(|_| Mechanism::Landlock)
 }
@@ -49,7 +50,10 @@ fn detect() -> Option<Mechanism> {
     crate::seatbelt::available().then_some(Mechanism::Seatbelt)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(
+    all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")),
+    target_os = "macos"
+)))]
 fn detect() -> Option<Mechanism> {
     None
 }
@@ -61,8 +65,8 @@ pub fn supports(roots: &[PathBuf]) -> bool {
 }
 
 /// The folders a confined command that starts in ROOT reaches at the host's reach LEVEL:
-/// `workspace` (or none) only ROOT, `home` also the user's HOME, and `system` the whole
-/// filesystem, each minus the hidden paths; `host` runs unconfined, so it has no folders.
+/// `workspace` (or none) only ROOT, `home` also reads the user's HOME, and `system` reads the
+/// whole filesystem, each minus the hidden paths; `host` runs unconfined, so it has no folders.
 pub fn roots(level: Option<&str>, root: &Path, home: Option<&Path>) -> Option<Vec<PathBuf>> {
     let mut roots = vec![root.to_path_buf()];
 
@@ -97,11 +101,13 @@ fn resolve(path: &Path) -> PathBuf {
     }
 }
 
-/// What a sandbox grants for ROOTS: each root minus the HIDDEN paths below it. The first root,
-/// where commands start, is granted on purpose, so a hidden path at or above it does not narrow
+/// What a sandbox grants for ROOTS: each root minus the HIDDEN paths below it, with whether
+/// commands may write there. The first root, where commands start, is the only writable one, so
+/// a wider level never lets a command plant a login script or a service unit that later runs
+/// outside the sandbox. It is granted on purpose, so a hidden path at or above it does not narrow
 /// it: the workspace inside Krabb's home stays reachable while the rest of that home does not.
 /// Any other root inside a hidden path is left out whole.
-fn granted(roots: &[PathBuf], hidden: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
+fn granted(roots: &[PathBuf], hidden: &[PathBuf]) -> io::Result<Vec<(PathBuf, bool)>> {
     let mut parts = Vec::new();
 
     for (index, root) in roots.iter().enumerate() {
@@ -115,7 +121,9 @@ fn granted(roots: &[PathBuf], hidden: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
             .cloned()
             .collect::<Vec<_>>();
 
-        parts.extend(carve(root, &below)?);
+        let writable = index == 0;
+
+        parts.extend(carve(root, &below)?.into_iter().map(|part| (part, writable)));
     }
 
     parts.sort();
@@ -157,10 +165,9 @@ fn carve(root: &Path, hidden: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
 pub struct Confinement {
     roots: Vec<PathBuf>,
     temp: PathBuf,
-    home: Option<PathBuf>,
 
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    granted: Vec<PathBuf>,
+    granted: Vec<(PathBuf, bool)>,
 
     #[cfg(target_os = "linux")]
     ruleset: Arc<OwnedFd>,
@@ -200,32 +207,26 @@ impl Confinement {
     fn build(
         _: Mechanism,
         roots: Vec<PathBuf>,
-        granted: Vec<PathBuf>,
+        granted: Vec<(PathBuf, bool)>,
         temp: PathBuf,
     ) -> io::Result<Self> {
         let mut rules = granted.clone();
 
-        rules.push(temp.clone());
+        rules.push((temp.clone(), true));
 
         let ruleset = crate::landlock::ruleset(&rules, crate::landlock::abi())?;
 
-        Ok(Self { roots, temp, home: None, granted, ruleset: Arc::new(ruleset) })
+        Ok(Self { roots, temp, granted, ruleset: Arc::new(ruleset) })
     }
 
     #[cfg(not(target_os = "linux"))]
     fn build(
         _: Mechanism,
         roots: Vec<PathBuf>,
-        granted: Vec<PathBuf>,
+        granted: Vec<(PathBuf, bool)>,
         temp: PathBuf,
     ) -> io::Result<Self> {
-        Ok(Self { roots, temp, home: None, granted })
-    }
-
-    /// Names the user's HOME, which commands keep as their home when the sandbox reaches it.
-    pub fn home(mut self, home: &Path) -> Self {
-        self.home = home.canonicalize().ok();
-        self
+        Ok(Self { roots, temp, granted })
     }
 
     /// The folder commands start in.
@@ -237,32 +238,20 @@ impl Confinement {
         &self.temp
     }
 
-    /// A command for PROGRAM that runs inside this sandbox. Its home is the temporary folder,
-    /// unless the sandbox reaches the user's own home, whose settings programs then keep.
+    /// A command for PROGRAM that runs inside this sandbox with its temporary folder as home, so
+    /// programs can keep caches and settings even where the rest is read-only.
     pub fn command(&self, program: impl AsRef<OsStr>) -> Command {
         let mut command = self.wrap(program.as_ref());
 
-        let names: &[&str] = if self.reaches_home() {
-            &["TMPDIR", "TMP", "TEMP"]
-        } else {
-            &["TMPDIR", "TMP", "TEMP", "HOME"]
-        };
-
-        for name in names {
+        for name in ["TMPDIR", "TMP", "TEMP", "HOME"] {
             command.env(name, &self.temp);
         }
 
-        if !self.reaches_home() {
-            for name in ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"] {
-                command.env_remove(name);
-            }
+        for name in ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"] {
+            command.env_remove(name);
         }
 
         command
-    }
-
-    fn reaches_home(&self) -> bool {
-        self.home.as_ref().is_some_and(|home| self.roots.contains(home))
     }
 
     #[cfg(target_os = "linux")]
@@ -277,13 +266,15 @@ impl Confinement {
     fn wrap(&self, program: &OsStr) -> Command {
         let mut command = Command::new(crate::seatbelt::PROGRAM);
 
+        let writable = self.granted.iter().map(|(_, writable)| *writable).collect::<Vec<_>>();
+
         command
             .arg("-p")
-            .arg(crate::seatbelt::profile(self.granted.len()))
+            .arg(crate::seatbelt::profile(&writable))
             .arg("-D")
             .arg(define("TEMP", &self.temp));
 
-        for (index, path) in self.granted.iter().enumerate() {
+        for (index, (path, _)) in self.granted.iter().enumerate() {
             command.arg("-D").arg(define(&format!("GRANT{index}"), path));
         }
 
@@ -348,6 +339,12 @@ mod tests {
 
     use std::path::{Path, PathBuf};
 
+    #[cfg(target_os = "linux")]
+    fn euid() -> u32 {
+        // SAFETY: geteuid takes no arguments and cannot fail.
+        unsafe { libc::geteuid() }
+    }
+
     struct Folder(PathBuf);
 
     impl Folder {
@@ -406,24 +403,22 @@ mod tests {
 
         assert_eq!(
             parts,
-            vec![home.0.join(".config/editor"), workspace.clone(), home.0.join(".profile")]
+            vec![
+                (home.0.join(".config/editor"), false),
+                (workspace.clone(), true),
+                (home.0.join(".profile"), false),
+            ]
         );
 
-        assert_eq!(
-            super::granted(std::slice::from_ref(&workspace), &hidden).unwrap(),
-            vec![workspace.clone()]
-        );
+        let alone = super::granted(std::slice::from_ref(&workspace), &hidden).unwrap();
 
-        assert_eq!(
-            super::granted(std::slice::from_ref(&home.0), &[]).unwrap(),
-            vec![home.0.clone()]
-        );
+        assert_eq!(alone, vec![(workspace.clone(), true)]);
 
         let behind = super::granted(&[workspace.clone(), krabb.join("data")], &hidden).unwrap();
 
         assert_eq!(
             behind,
-            vec![workspace.clone()],
+            vec![(workspace, true)],
             "a later root inside a hidden path is left out"
         );
     }
@@ -493,14 +488,26 @@ mod tests {
         let socket = outside.0.join("agent.sock");
         let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
 
+        // Exit status 3 means the connection failed inside the sandbox, so a missing python3 or
+        // any other error cannot pass for a refusal.
         let connect = format!(
-            "python3 -c \"import socket; socket.socket(socket.AF_UNIX).connect('{}')\"",
+            "python3 -c \"import socket, sys\ntry:\n    socket.socket(socket.AF_UNIX).connect('{}')\nexcept OSError:\n    sys.exit(3)\"",
             socket.display()
         );
 
         let agent = run(&confinement, &root.0, &connect);
 
-        assert!(!agent.status.success(), "a Unix socket outside the sandbox answered");
+        assert_eq!(agent.status.code(), Some(3), "{}", String::from_utf8_lossy(&agent.stderr));
+
+        #[cfg(target_os = "linux")]
+        if euid() == 0 {
+            let status = run(&confinement, &root.0, "grep CapEff /proc/self/status");
+
+            assert!(
+                String::from_utf8_lossy(&status.stdout).trim().ends_with("0000000000000000"),
+                "a confined root command kept capabilities"
+            );
+        }
 
         drop(confinement);
 

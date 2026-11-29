@@ -308,6 +308,16 @@ async fn command(request: &IpcRequest, state: &State) -> IpcResponse {
         .client(client)
         .is_ok_and(|policy| policy.tools.load(std::sync::atomic::Ordering::Relaxed));
 
+    let grant = {
+        let Ok(store) = state.sessions.lock() else {
+            return IpcResponse::fail(request.id, -32000, super::state::POISONED);
+        };
+
+        let source = super::sharing::Principal::Client(client.into());
+
+        super::access::turn(&state.config, source, client, store.sessions.get(session))
+    };
+
     let caller = super::slash::Caller {
         integration: client,
         chat: session,
@@ -317,6 +327,7 @@ async fn command(request: &IpcRequest, state: &State) -> IpcResponse {
         tools,
         owner: false,
         origin: super::slash::Origin::Text,
+        grant,
     };
 
     match super::slash::run(&host, &caller, invocation).await {
@@ -1188,15 +1199,31 @@ async fn session_command(
 
     let workspace = workspace.as_deref().map(Path::new).unwrap_or(state.root.as_path());
 
-    let grant = {
-        let store = state.sessions.lock().map_err(lock)?;
+    let grant = state.sessions.lock().ok().map(|store| {
         let source = super::sharing::Principal::Client(client_id.into());
 
         super::access::turn(&state.config, source, client_id, store.sessions.get(id))
+    });
+
+    let Some(grant) = grant else {
+        return write_frame(output, IpcResponse::fail(request.id, -32000, super::state::POISONED))
+            .await;
     };
 
-    let folder = super::access::files::folder(&grant, id, Some(workspace), &state.home)
-        .map_err(|error| io::Error::other(error.to_string()))?;
+    let shell = state.client(client_id).is_ok_and(|client| client.shell.load(Ordering::Acquire));
+
+    let folder = match shell
+        .then(|| super::access::files::folder(&grant, id, Some(workspace), &state.home))
+    {
+        Some(Ok(folder)) => folder,
+        None => None,
+
+        Some(Err(error)) => {
+            let message = super::sentence(error.to_string());
+
+            return write_frame(output, IpcResponse::fail(request.id, -32000, message)).await;
+        }
+    };
 
     let workspace = folder.as_deref().unwrap_or(workspace);
     let cancel = super::cancellation(&state.cancels, id);
@@ -1634,12 +1661,7 @@ fn terminal_confinement(
     match krabb_process::roots(level, workspace, home.as_deref()) {
         Some(roots) if krabb_process::supports(&roots) => {
             let hidden = super::access::files::hidden(&state.home);
-            let confinement = krabb_process::Confinement::new(&roots, &hidden)?;
-
-            Ok(Some(match &home {
-                Some(home) => confinement.home(home),
-                None => confinement,
-            }))
+            krabb_process::Confinement::new(&roots, &hidden).map(Some)
         }
 
         _ => Ok(None),
