@@ -8,7 +8,10 @@ use crate::{Config, PluginError};
 
 #[derive(Debug, clap::Subcommand)]
 pub(crate) enum Command {
-    #[command(about = "Show each role's effective preset and admin level, globally and per place.")]
+    #[command(
+        about = "Show each role's preset, admin level, visibility, and files level, globally \
+                 and per place."
+    )]
     List,
     #[command(
         about = "Give a role a preset, and optionally an admin level, globally or in one place."

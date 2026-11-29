@@ -5,7 +5,7 @@ integration can read another integration's content. Worktrees are optional,
 default to `false`, and isolate each conversation from all visibility grants.
 Ordinary chat requires no Git setup.
 
-Under a [security preset](configuration.md#roles-and-presets), each role's `visibility`
+Under a [security preset](access.md), each role's `visibility`
 also applies: the default, `chat`, keeps a turn to its own conversation even when grants
 exist, `integration` follows the grants below, and `all` ignores them.
 

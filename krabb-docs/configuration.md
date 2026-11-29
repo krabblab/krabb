@@ -523,61 +523,10 @@ admin = { preset = "loose", visibility = "integration" }
 
 Unknown roles, values, and keys fail validation before the daemon starts.
 
-`visibility` decides where a turn's context, memory, records, file catalog, and schedules
-come from. `chat` keeps them to the current conversation. `integration` adds the other
-conversations of the same channel or client and the sources whose
-[visibility grants](sharing.md) reach it. `all` adds every source that is not in its own
-worktree.
-
-`files` decides where the shell, Git, and patches run:
-
-| Level | Reach |
-| --- | --- |
-| `folder` | A folder of the conversation's own: its worktree, or `.krabb/folders/<session>` in the workspace |
-| `workspace` | The shared workspace |
-| `home` | The workspace, and reading the user's home folder |
-| `system` | The workspace, and reading the whole filesystem |
-
-`workspace` and wider levels share the whole workspace with the role, including other
-conversations' files and attachments, whatever its `visibility`; by default only the owner
-and admins get it. At every level, Krabb's home apart from the workspace, the credentials
-and their key, Codex's sign-in, and `~/.ssh` and `~/.gnupg` stay out of reach. Only `system`
-with the `full` admin level runs commands unconfined. Commands write only in the
-conversation's folder or the workspace, so no level can plant a login script or service unit
-that later runs outside the sandbox, and their `HOME` is a private temporary folder. File
-tools stay in the conversation's folder or the workspace. The OS sandbox grants whole
-folders, so under `home` and `system`, commands cannot list a folder that leads to a hidden
-path, such as `~` or `~/.config`, though they read the entries beside it. Without a
-container or OS sandbox, file limits are advisory, and `krabb access list` marks each role's
-limit as enforced, advisory, or unconfined.
-
-Without any `preset` or `roles` key, Krabb keeps its behavior from before presets: the
-channel policy, `tools`, `shell`, and `approval` decide what runs. Once one is set, the
-role of the person who started the turn decides. Local clients such as the TUI are the
-owner; channel senders take the highest of `owner`, `admin`, and `member` that names
-them, and everyone else is a guest; ACP, AG-UI, and A2A callers are members. Defaults:
-owner and admin `standard`, member `hardened`, guest `chat`.
-
-| Action | `chat` | `hardened` | `standard` | `loose` |
-| --- | --- | --- | --- | --- |
-| Read files, search memory, fetch web pages | No tools | Runs | Runs | Runs |
-| Write files, read-only shell commands | No tools | Asks | Runs | Runs |
-| Delete, other shell commands, messages, schedules | No tools | Asks | Asks | Runs |
-| Install packages, admin rights, settings | No tools | Asks | Asks | Asks |
-
-Shell commands are read-only only when Krabb's classifier recognizes them as such; any
-command it cannot read, every `git` command, and tools Krabb does not know ask as other
-shell commands. Under a preset, `tools = false` or `shell = false` in a channel or client
-still turns that capability off, and `approval = "off"` still blocks every change. Actions
-that run without asking are logged.
-
-Commands that need admin rights always ask, and only within the role's `elevation`:
-`packages` allows system package changes such as `sudo apt install`, `services` also
-allows service changes such as `sudo systemctl restart`, and `full` allows any `sudo`
-command. A preset implies `none`, except `loose`, which implies `packages`. A command
-above the level does not run; Krabb replies with the exact command for the owner to run.
-When Krabb itself runs as root, package and service commands need their level without
-`sudo` too.
+[Access](access.md) explains what each role, preset, and lever allows, their defaults,
+how they combine, and which settings are risky. Without any `preset` or `roles` key, Krabb
+keeps its behavior from before presets: the channel policy, `tools`, `shell`, and
+`approval` decide what runs.
 
 On Linux, other commands can never gain privileges. An approved admin command within the
 role's level runs with `sudo` and no terminal, so sudo never waits for a password: it
