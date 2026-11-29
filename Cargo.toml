@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "krabb-core",
+    "krabb-libs/bridge",
     "krabb-libs/date",
     "krabb-libs/http",
     "krabb-libs/text",
@@ -61,6 +62,7 @@ krabb-openai = { path = "krabb-libs/openai" }
 krabb-text = { path = "krabb-libs/text" }
 krabb-test = { path = "krabb-libs/test" }
 base64 = "0.23"
+krabb-bridge = { path = "krabb-libs/bridge" }
 krabb-date = { path = "krabb-libs/date" }
 krabb-http = { path = "krabb-libs/http" }
 krabb-log = { path = "krabb-libs/logging" }

@@ -5,6 +5,7 @@ pub mod access;
 pub mod agent;
 pub mod client;
 pub mod command;
+pub mod composition;
 pub mod context;
 pub mod error;
 pub mod execution;
@@ -21,6 +22,7 @@ pub mod slash;
 pub mod task;
 pub mod types;
 
+pub use composition::Composition;
 pub use error::{Error, Result};
 pub use types::{Capability, Content, Event, Message, Role};
 

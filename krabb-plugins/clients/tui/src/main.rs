@@ -5,6 +5,7 @@ mod data;
 mod date;
 #[cfg(test)]
 mod offline;
+mod queue;
 mod recovery;
 mod transport;
 mod ui;
@@ -186,6 +187,11 @@ enum EngineEvent {
         input: String,
         reason: String,
     },
+    Queue(Vec<queue::Queued>),
+    QueueStarted {
+        id: String,
+        text: String,
+    },
     Progress(String),
     DraftDiscarded,
     AssistantFinished,
@@ -207,6 +213,20 @@ struct EngineEvents {
     engine: Option<mpsc::UnboundedSender<EngineEvent>>,
     streaming_host: Option<StreamingHost>,
     stop_after_generation: bool,
+    wake: Option<mpsc::UnboundedReceiver<()>>,
+}
+
+/// Waits for the interface to report that the session's queue may start, or forever.
+async fn woken(wake: &mut Option<mpsc::UnboundedReceiver<()>>) {
+    if let Some(receiver) = wake
+        && receiver.recv().await.is_some()
+    {
+        while receiver.try_recv().is_ok() {}
+
+        return;
+    }
+
+    std::future::pending::<()>().await
 }
 
 struct SessionReservation {
@@ -336,7 +356,7 @@ async fn run_one_shot(options: TuiOptions, prompt: String) -> krabb_core::Result
         .or_else(|| std::env::var("KRABB_MODEL").ok())
         .unwrap_or_else(|| DEFAULT_MODEL.into());
 
-    let home = std::env::var("KRABB_HOME").unwrap_or_else(|_| ".config/krabb".into());
+    let home = data_home();
 
     require_daemon(&home).await?;
 
@@ -385,7 +405,7 @@ async fn run_interactive(options: TuiOptions) -> krabb_core::Result<Option<Strin
         .or_else(|| std::env::var("KRABB_MODEL").ok())
         .unwrap_or_else(|| DEFAULT_MODEL.into());
 
-    let home = std::env::var("KRABB_HOME").unwrap_or_else(|_| ".config/krabb".into());
+    let home = data_home();
 
     require_daemon(&home).await?;
 
@@ -596,6 +616,7 @@ where
         engine: engine_events,
         streaming_host,
         stop_after_generation,
+        mut wake,
     } = events;
     let input = BufReader::new(input);
     let initial_session = ensure_session(&home, &session, &model, host).await?;
@@ -676,7 +697,92 @@ where
     let result = async {
         let mut lines = input.lines();
 
-        while let Some(line) = lines.next_line().await? {
+        let mut drain = !stop_after_generation;
+
+        // A queued turn that fails would fail the same way for every message behind it, so the
+        // queue waits until a turn succeeds or the person types again.
+        let mut paused = !model_plugin_available;
+
+        loop {
+            if std::mem::take(&mut drain)
+                && !paused
+                && let Some((owner, user)) = queue::next(&home, &session, host).await
+            {
+                let mut reservation =
+                    SessionReservation::new(home.clone(), session.clone(), owner, host);
+                let submitted = queue::text(&user);
+
+                messages = match read_session_reserved(&home, &session, host).await {
+                    Ok(snapshot) => snapshot.messages,
+
+                    Err(error) => {
+                        let _ = reservation.release().await;
+                        let message = format!("Queue paused: {}.", sentence(error.to_string()));
+
+                        announce(
+                            engine_events.as_ref(),
+                            &mut output,
+                            EngineEvent::SystemNotice(message),
+                            "\n> ",
+                        )
+                        .await?;
+
+                        paused = true;
+                        continue;
+                    }
+                };
+
+                if let Some(events) = &engine_events {
+                    let _ = events.send(EngineEvent::QueueStarted {
+                        id: user.id.clone(),
+                        text: submitted.clone(),
+                    });
+                }
+
+                match turn(
+                    Turn {
+                        home: &home,
+                        session: &session,
+                        plugin: &plugin,
+                        output: &mut output,
+                        lines: &mut lines,
+                        interrupt_rx: &mut interrupt_rx,
+                        engine_events: &engine_events,
+                        streaming_host,
+                        sequence: &mut sequence,
+                    },
+                    reservation,
+                    user.id,
+                    submitted,
+                    false,
+                    host,
+                )
+                .await?
+                {
+                    Ended::Quit => break,
+                    Ended::Answered => drain = true,
+                    Ended::Failed => paused = true,
+                }
+
+                continue;
+            }
+
+            let incoming = tokio::select! {
+                biased;
+                line = lines.next_line() => line?,
+
+                () = woken(&mut wake) => {
+                    drain = true;
+                    continue;
+                }
+            };
+
+            let Some(line) = incoming else {
+                break;
+            };
+
+            paused = !model_plugin_available;
+
             let (line, attachments) = attachments::decode(&line)
                 .unwrap_or_else(|| (decode_terminal_input(&line), Vec::new()));
             let _cleanup = attachments::Cleanup(&attachments);
@@ -684,6 +790,20 @@ where
 
             if line == "/quit" || line == "/exit" {
                 break;
+            }
+
+            if let Some(text) =
+                queue_command(&home, &session, line, engine_events.as_ref(), host).await
+            {
+                announce(
+                    engine_events.as_ref(),
+                    &mut output,
+                    EngineEvent::ControlNotice(text),
+                    "\n> ",
+                )
+                .await?;
+
+                continue;
             }
 
             if let Some(result) = task_message(&home, &session, line, &mut sequence, host).await {
@@ -1339,18 +1459,21 @@ where
                     if reply_to.is_none() && !line.starts_with('/') && !line.starts_with('!')
                         && attachments.is_empty()
                         && error.to_string().contains(krabb_core::types::SESSION_BUSY) {
-                        let event = enqueue_input(
+                        let event = queue_input(
                             &home,
                             &session,
                             &plugin,
                             line,
                             &mut sequence,
+                            engine_events.as_ref(),
+                            stop_after_generation,
                             host,
                         )
                         .await;
 
                         announce(engine_events.as_ref(), &mut output, event, "\n> ").await?;
 
+                        drain = true;
                         continue;
                     }
 
@@ -1500,214 +1623,33 @@ where
             let request_identity = user.id.clone();
             messages.push(user);
 
-            while interrupt_rx.try_recv().is_ok() {}
+            let ended = turn(
+                Turn {
+                    home: &home,
+                    session: &session,
+                    plugin: &plugin,
+                    output: &mut output,
+                    lines: &mut lines,
+                    interrupt_rx: &mut interrupt_rx,
+                    engine_events: &engine_events,
+                    streaming_host,
+                    sequence: &mut sequence,
+                },
+                reservation,
+                request_identity,
+                submitted.to_owned(),
+                terminal_command.is_some(),
+                host,
+            )
+            .await?;
 
-            if let Some(events) = &engine_events {
-                let _ = events.send(EngineEvent::UserSaved(submitted.into()));
-                let _ = events.send(EngineEvent::GenerationStarted);
-            }
-
-            let (method, params) = if terminal_command.is_some() {
-                (
-                    "session.command",
-                    serde_json::json!({"id": session, "owner": reservation.owner}),
-                )
-            } else {
-                ("session.answer", serde_json::json!({"id": session, "plugin": plugin,
-                    "client": client::TUI, "request":request_identity}))
-            };
-
-            let streaming_turn = streaming_host.is_some() && engine_events.is_some();
-            let response: Pin<
-                Box<dyn Future<Output = krabb_core::Result<Value>> + Send>,
-            > = match (streaming_host, engine_events.as_ref()) {
-                (Some(streaming_host), Some(events)) => {
-                    streaming_host(home.clone(), method.into(), params, events.clone())
-                }
-
-                _ => Box::pin(host(home.clone(), method.into(), params)),
-            };
-
-            tokio::pin!(response);
-            let (response, interrupted) = loop {
-                tokio::select! {
-                    biased;
-                    response = &mut response => break (response, false),
-
-                    incoming = lines.next_line() => {
-                        let Some(command) = incoming? else { break (Err(krabb_core::Error::Denied("Terminal input closed during generation".into())), true) };
-
-                        let command = decode_terminal_input(&command);
-                        let command = command.trim();
-
-                        if command == "/quit" || command == "/exit" {
-                            let _ = host(
-                                home.clone(),
-                                "session.cancel".into(),
-                                serde_json::json!({"id": session, "turn": true}),
-                            )
-                            .await;
-                            break (Err(krabb_core::Error::Denied("Generation interrupted".into())), true);
-                        }
-
-                        if let Some(result) =
-                            task_message(&home, &session, command, &mut sequence, host).await
-                        {
-                            let message = control_text(result);
-
-                            announce(
-                                engine_events.as_ref(),
-                                &mut output,
-                                EngineEvent::ControlNotice(message),
-                                "\n",
-                            )
-                            .await?;
-
-                            continue;
-                        }
-
-                        if command == "/approvals" || command.starts_with("/approve") || command.starts_with("/always") || command.starts_with("/deny") {
-                            let message = resolve_turn_approval(
-                                &home,
-                                &session,
-                                &reservation.owner,
-                                command,
-                                &mut sequence,
-                                engine_events.as_ref(),
-                                host,
-                            )
-                            .await;
-
-                            let reported = engine_events
-                                .as_ref()
-                                .is_some_and(|events| {
-                                    events
-                                        .send(EngineEvent::SystemNotice(
-                                            message.trim_end().to_owned(),
-                                        ))
-                                        .is_ok()
-                                });
-
-                            if !reported {
-                                output.write_all(message.as_bytes()).await?;
-                                output.flush().await?;
-                            }
-
-                            continue;
-                        }
-
-                        if !command.starts_with('/')
-                            && !command.starts_with('!')
-                            && !command.is_empty()
-                        {
-                            let event = enqueue_input(
-                                &home,
-                                &session,
-                                &plugin,
-                                command,
-                                &mut sequence,
-                                host,
-                            )
-                            .await;
-
-                            announce(engine_events.as_ref(), &mut output, event, "\n").await?;
-
-                            continue;
-                        }
-
-                        output.write_all(b"A turn is still running.\nUse /approvals, /approve \
-                                          <id>, /deny <id>, or Esc to cancel.\n").await?;
-                        output.flush().await?;
-                    }
-
-                    _ = interrupt_rx.recv(), if !interrupt_rx.is_closed() => {
-                        let _ = host(
-                            home.clone(),
-                            "session.cancel".into(),
-                            serde_json::json!({"id": session, "turn":true}),
-                        ).await;
-                        break (Err(krabb_core::Error::Denied("Generation interrupted".into())), true);
-                    }
-                }
-            };
-
-            let response = if response.is_err() && !interrupted && terminal_command.is_none() {
-                match recovery::lookup(&home, &session, &request_identity, host).await {
-                    Ok(Some(saved)) if recovery::useful(&saved) => Ok(saved),
-                    _ => response,
-                }
-            } else {
-                response
-            };
-
-            let _ = reservation.release().await;
-
-            let request_succeeded = response.is_ok();
-
-            match response {
-                Ok(value) => {
-                    if let Some(notice) = recovery::notice(&value) {
-                        announce(
-                            engine_events.as_ref(),
-                            &mut output,
-                            EngineEvent::ControlNotice(notice),
-                            "\n",
-                        )
-                        .await?;
-                    }
-
-                    let reply = value["text"].as_str().unwrap_or_default();
-
-                    let restored = value["recovered"] == true || value["replayed"] == true;
-
-                    if !reply.is_empty() && (!streaming_turn || restored) {
-                        if let Some(events) = &engine_events {
-                            let _ = events.send(EngineEvent::AssistantText(reply.to_owned()));
-                        } else {
-                            output.write_all(reply.as_bytes()).await?;
-                            output.write_all(b"\n").await?;
-                        }
-                    }
-                }
-
-                Err(error) => {
-                    if interrupted {
-                        output.write_all(b"Generation interrupted.\n").await?;
-                    } else if let Some(events) = &engine_events {
-                        let message = format!(
-                            "Request failed: {}.",
-                            sentence(error.to_string())
-                        );
-
-                        let _ = events.send(EngineEvent::RequestFailed(message));
-                    } else {
-                        output
-                            .write_all(format!("Request failed: {}.\n", sentence(error.to_string())).as_bytes())
-                            .await?;
-                    }
-                }
-            }
-
-            if request_succeeded
-                && streaming_turn
-                && let Some(events) = &engine_events
-            {
-                let _ = events.send(EngineEvent::AssistantFinished);
-            }
-
-            if let Some(events) = &engine_events {
-                let _ = events.send(EngineEvent::GenerationFinished { interrupted });
-            }
-
-            output.write_all(b"> ").await?;
-            output.flush().await?;
-
-            if stop_after_generation {
+            if ended == Ended::Quit || stop_after_generation {
                 break;
             }
 
+            paused |= ended == Ended::Failed;
+            drain = true;
             continue;
-
         }
 
         Ok::<(), krabb_core::Error>(())
@@ -1716,6 +1658,271 @@ where
 
     result?;
     Ok(())
+}
+
+/// Borrows what a running turn reads and writes, from the engine loop.
+struct Turn<'a, R, W> {
+    home: &'a String,
+    session: &'a String,
+    plugin: &'a String,
+    output: &'a mut W,
+    lines: &'a mut tokio::io::Lines<BufReader<R>>,
+    interrupt_rx: &'a mut mpsc::UnboundedReceiver<()>,
+    engine_events: &'a Option<mpsc::UnboundedSender<EngineEvent>>,
+    streaming_host: Option<StreamingHost>,
+    sequence: &'a mut u64,
+}
+
+/// How a turn ended, which decides whether the queue moves on: an interrupted turn counts as
+/// answered, so Esc moves to the next message as a chat does.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Ended {
+    Quit,
+    Answered,
+    Failed,
+}
+
+/// Runs the saved turn of REQUEST under RESERVATION, handling input typed while it runs.
+async fn turn<R, W, C, F>(
+    link: Turn<'_, R, W>,
+    mut reservation: SessionReservation,
+    request_identity: String,
+    submitted: String,
+    terminal: bool,
+    host: C,
+) -> krabb_core::Result<Ended>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+    C: Fn(String, String, Value) -> F + Copy + Send + Sync + 'static,
+    F: Future<Output = krabb_core::Result<Value>> + Send + 'static,
+{
+    let Turn {
+        home,
+        session,
+        plugin,
+        output,
+        lines,
+        interrupt_rx,
+        engine_events,
+        streaming_host,
+        sequence,
+    } = link;
+
+    while interrupt_rx.try_recv().is_ok() {}
+
+    if let Some(events) = &engine_events {
+        let _ = events.send(EngineEvent::UserSaved(submitted));
+        let _ = events.send(EngineEvent::GenerationStarted);
+    }
+
+    let (method, params) = if terminal {
+        ("session.command", serde_json::json!({"id": session, "owner": reservation.owner}))
+    } else {
+        (
+            "session.answer",
+            serde_json::json!({"id": session, "plugin": plugin,
+            "client": client::TUI, "request":request_identity}),
+        )
+    };
+
+    let streaming_turn = streaming_host.is_some() && engine_events.is_some();
+    let response: Pin<Box<dyn Future<Output = krabb_core::Result<Value>> + Send>> =
+        match (streaming_host, engine_events.as_ref()) {
+            (Some(streaming_host), Some(events)) => {
+                streaming_host(home.clone(), method.into(), params, events.clone())
+            }
+
+            _ => Box::pin(host(home.clone(), method.into(), params)),
+        };
+
+    tokio::pin!(response);
+    let (response, interrupted) = loop {
+        tokio::select! {
+            biased;
+            response = &mut response => break (response, false),
+
+            incoming = lines.next_line() => {
+                // Closed input means no one is left to see the next turn, so leave this one
+                // running as /quit does and start nothing more.
+                let Some(command) = incoming? else { return Ok(Ended::Quit) };
+
+                let command = decode_terminal_input(&command);
+                let command = command.trim();
+
+                if command == "/quit" || command == "/exit" {
+                    // A typed command stops with its connection; only a model turn keeps running.
+                    if !terminal {
+                        output.write_all(DETACHED.as_bytes()).await?;
+                        output.flush().await?;
+                    }
+
+                    return Ok(Ended::Quit);
+                }
+
+                if let Some(text) =
+                    queue_command(home, session, command, engine_events.as_ref(), host).await
+                {
+                    announce(
+                        engine_events.as_ref(),
+                        output,
+                        EngineEvent::ControlNotice(text),
+                        "\n",
+                    )
+                    .await?;
+
+                    continue;
+                }
+
+                if let Some(result) =
+                    task_message(home, session, command, sequence, host).await
+                {
+                    let message = control_text(result);
+
+                    announce(
+                        engine_events.as_ref(),
+                        output,
+                        EngineEvent::ControlNotice(message),
+                        "\n",
+                    )
+                    .await?;
+
+                    continue;
+                }
+
+                if command == "/approvals" || command.starts_with("/approve") || command.starts_with("/always") || command.starts_with("/deny") {
+                    let message = resolve_turn_approval(
+                        home,
+                        session,
+                        &reservation.owner,
+                        command,
+                        sequence,
+                        engine_events.as_ref(),
+                        host,
+                    )
+                    .await;
+
+                    let reported = engine_events
+                        .as_ref()
+                        .is_some_and(|events| {
+                            events
+                                .send(EngineEvent::SystemNotice(
+                                    message.trim_end().to_owned(),
+                                ))
+                                .is_ok()
+                        });
+
+                    if !reported {
+                        output.write_all(message.as_bytes()).await?;
+                        output.flush().await?;
+                    }
+
+                    continue;
+                }
+
+                if !command.starts_with('/')
+                    && !command.starts_with('!')
+                    && !command.is_empty()
+                {
+                    let event = queue_input(
+                        home,
+                        session,
+                        plugin,
+                        command,
+                        sequence,
+                        engine_events.as_ref(),
+                        false,
+                        host,
+                    )
+                    .await;
+
+                    announce(engine_events.as_ref(), output, event, "\n").await?;
+
+                    continue;
+                }
+
+                output.write_all(b"A turn is still running.\nUse /queue, /approvals, \
+                                  /approve <id>, /deny <id>, or Esc to cancel.\n").await?;
+                output.flush().await?;
+            }
+
+            _ = interrupt_rx.recv(), if !interrupt_rx.is_closed() => {
+                let _ = host(
+                    home.clone(),
+                    "session.cancel".into(),
+                    serde_json::json!({"id": session, "turn":true}),
+                ).await;
+                break (Err(krabb_core::Error::Denied("Generation interrupted".into())), true);
+            }
+        }
+    };
+
+    let response = if response.is_err() && !interrupted && !terminal {
+        match recovery::lookup(home, session, &request_identity, host).await {
+            Ok(Some(saved)) if recovery::useful(&saved) => Ok(saved),
+            _ => response,
+        }
+    } else {
+        response
+    };
+
+    let _ = reservation.release().await;
+
+    let request_succeeded = response.is_ok();
+
+    match response {
+        Ok(value) => {
+            if let Some(notice) = recovery::notice(&value) {
+                announce(engine_events.as_ref(), output, EngineEvent::ControlNotice(notice), "\n")
+                    .await?;
+            }
+
+            let reply = value["text"].as_str().unwrap_or_default();
+
+            let restored = value["recovered"] == true || value["replayed"] == true;
+
+            if !reply.is_empty() && (!streaming_turn || restored) {
+                if let Some(events) = &engine_events {
+                    let _ = events.send(EngineEvent::AssistantText(reply.to_owned()));
+                } else {
+                    output.write_all(reply.as_bytes()).await?;
+                    output.write_all(b"\n").await?;
+                }
+            }
+        }
+
+        Err(error) => {
+            if interrupted {
+                output.write_all(b"Generation interrupted.\n").await?;
+            } else if let Some(events) = &engine_events {
+                let message = format!("Request failed: {}.", sentence(error.to_string()));
+
+                let _ = events.send(EngineEvent::RequestFailed(message));
+            } else {
+                output
+                    .write_all(
+                        format!("Request failed: {}.\n", sentence(error.to_string())).as_bytes(),
+                    )
+                    .await?;
+            }
+        }
+    }
+
+    if request_succeeded
+        && streaming_turn
+        && let Some(events) = &engine_events
+    {
+        let _ = events.send(EngineEvent::AssistantFinished);
+    }
+
+    if let Some(events) = &engine_events {
+        let _ = events.send(EngineEvent::GenerationFinished { interrupted });
+    }
+
+    output.write_all(b"> ").await?;
+    output.flush().await?;
+
+    Ok(if request_succeeded || interrupted { Ended::Answered } else { Ended::Failed })
 }
 
 fn workspace_root(home: &str, session_workspace: Option<&str>) -> PathBuf {
@@ -1815,7 +2022,17 @@ where
     let workspace = value["workspace"].as_str().map(str::to_owned);
     let context_usage = serde_json::from_value(value["context_usage"].clone()).ok().flatten();
     let working = value["status"] == "working" || value["inflight"] == true;
-    Ok(ui::SessionView { id: id.to_owned(), model, workspace, context_usage, messages, working })
+    let queue = queue::parse(&value);
+
+    Ok(ui::SessionView {
+        id: id.to_owned(),
+        model,
+        workspace,
+        context_usage,
+        messages,
+        working,
+        queue,
+    })
 }
 
 fn send_session_view(
@@ -2190,6 +2407,7 @@ fn command_help(home: &str, has_model: bool, daemon: bool) -> String {
         ("/plugin [page]", "Browse installed plugins."),
         ("/session help", "Show session commands."),
         ("/new <id>", "Create and switch to a session."),
+        ("/tab new|close|next|prev|<n>|<name>", "Open, close, or switch session tabs."),
         ("/workspace [path|reset]", "Show or change this session's filesystem root."),
         ("/clear", "Clear this session's conversation."),
         ("/statusline [reset]", "Choose which details appear in the bottom statusline."),
@@ -2391,6 +2609,22 @@ async fn local_aware(home: String, method: String, params: Value) -> krabb_core:
 
         Err(error) => Err(error.into_core()),
     }
+}
+
+/// The data folder of the home the host named, or of this user's own home.
+fn data_home() -> String {
+    std::env::var("KRABB_HOME")
+        .unwrap_or_else(|_| krabb_file::Layout::current().data().display().to_string())
+}
+
+/// Where RELATIVE, as a one-folder home names it, lives for the home whose data is HOME.
+fn located(home: &str, relative: &str) -> PathBuf {
+    krabb_file::Layout::of(std::path::Path::new(home)).locate(relative)
+}
+
+/// The daemon's NAME file in its runtime folder, or beside the data of a home from before it.
+fn daemon_file(home: &str, name: &str) -> PathBuf {
+    krabb_file::existing(located(home, &format!("run/{name}")), PathBuf::from(home).join(name))
 }
 
 async fn require_daemon(home: &str) -> krabb_core::Result<()> {
@@ -2976,7 +3210,7 @@ where
         Err(error) => error,
     };
 
-    let directory = PathBuf::from(home).join("logs/schedules");
+    let directory = located(home, "logs/schedules");
     let prefix = format!("{selector}-");
     let entries = match std::fs::read_dir(&directory) {
         Ok(entries) => entries,
@@ -3006,7 +3240,7 @@ fn read_schedule_history(
     id: u64,
     page: usize,
 ) -> Result<(Vec<Value>, usize, PathBuf), String> {
-    let directory = PathBuf::from(home).join("logs/schedules");
+    let directory = located(home, "logs/schedules");
     let suffix = format!("-{id}.jsonl");
     let path = match std::fs::read_dir(&directory) {
         Ok(entries) => entries
@@ -3437,13 +3671,10 @@ fn parse_schedule_add(input: &str, home: &str) -> Result<(Value, String), String
         return Err("--on-failure continue requires a recurring schedule.".into());
     }
 
-    let configured_timezone =
-        std::fs::read_to_string(std::path::Path::new(home).join("config.toml"))
-            .ok()
-            .and_then(|source| toml::from_str::<toml::Value>(&source).ok())
-            .and_then(|config| {
-                config.get("scheduler")?.get("timezone")?.as_str().map(str::to_owned)
-            });
+    let configured_timezone = std::fs::read_to_string(located(home, "config.toml"))
+        .ok()
+        .and_then(|source| toml::from_str::<toml::Value>(&source).ok())
+        .and_then(|config| config.get("scheduler")?.get("timezone")?.as_str().map(str::to_owned));
 
     let timezone = timezone.or(configured_timezone);
 
@@ -3609,7 +3840,7 @@ fn schedule_now() -> u64 {
 
 fn configured_tui_tools(home: &str) -> bool {
     has_capability(home, "tool")
-        && std::fs::read_to_string(std::path::Path::new(home).join("config.toml"))
+        && std::fs::read_to_string(located(home, "config.toml"))
             .ok()
             .and_then(|text| toml::from_str::<Value>(&text).ok())
             .and_then(|config| config["clients"]["tui"]["tools"].as_bool())
@@ -3617,7 +3848,7 @@ fn configured_tui_tools(home: &str) -> bool {
 }
 
 fn configured_tui_shell(home: &str) -> bool {
-    std::fs::read_to_string(std::path::Path::new(home).join("config.toml"))
+    std::fs::read_to_string(located(home, "config.toml"))
         .ok()
         .and_then(|text| toml::from_str::<Value>(&text).ok())
         .and_then(|config| {
@@ -4558,6 +4789,89 @@ where
     }
 }
 
+const DETACHED: &str = "The turn keeps running in Krabb, and its reply is saved in the session.\n";
+
+/// Queues a message typed while the session is busy, as a chat channel would, or passes it to
+/// the running work on a daemon without a queue.
+#[allow(clippy::too_many_arguments)]
+async fn queue_input<C, F>(
+    home: &str,
+    session: &str,
+    plugin: &str,
+    input: &str,
+    sequence: &mut u64,
+    events: Option<&mpsc::UnboundedSender<EngineEvent>>,
+    once: bool,
+    host: C,
+) -> EngineEvent
+where
+    C: Fn(String, String, Value) -> F,
+    F: Future<Output = krabb_core::Result<Value>>,
+{
+    // A one-shot run exits after its message, so no window would start it from the queue; the
+    // daemon task runs it on its own instead.
+    if once {
+        return enqueue_input(home, session, plugin, input, sequence, host).await;
+    }
+
+    *sequence = sequence.saturating_add(1);
+
+    match queue::add(home, session, queue::request(*sequence), input, &host).await {
+        queue::Added::Queued { position, queue } => {
+            if let Some(events) = events {
+                let _ = events.send(EngineEvent::Queue(queue));
+            }
+
+            EngineEvent::InputQueued { input: input.into(), receipt: queue::receipt(position) }
+        }
+
+        queue::Added::Full => {
+            EngineEvent::InputRejected { input: input.into(), reason: queue::FULL.into() }
+        }
+
+        queue::Added::Unsupported => {
+            enqueue_input(home, session, plugin, input, sequence, host).await
+        }
+
+        queue::Added::Failed(reason) => EngineEvent::InputRejected {
+            input: input.into(),
+            reason: format!(
+                "Krabb could not confirm the message was queued: {reason}.\nCheck /queue before \
+                 sending it again."
+            ),
+        },
+    }
+}
+
+/// Lists or cancels queued messages, leaving other text unhandled.
+async fn queue_command<C, F>(
+    home: &str,
+    session: &str,
+    command: &str,
+    events: Option<&mpsc::UnboundedSender<EngineEvent>>,
+    host: C,
+) -> Option<String>
+where
+    C: Fn(String, String, Value) -> F + Copy,
+    F: Future<Output = krabb_core::Result<Value>>,
+{
+    let (text, queue) = if command == "/queue" {
+        queue::list(home, session, host).await
+    } else {
+        let position = command
+            .strip_prefix("/unqueue")
+            .filter(|rest| rest.is_empty() || rest.starts_with(' '))?;
+
+        queue::remove(home, session, position, host).await
+    };
+
+    if let (Some(events), Some(queue)) = (events, queue) {
+        let _ = events.send(EngineEvent::Queue(queue));
+    }
+
+    Some(text)
+}
+
 fn printable(event: &EngineEvent) -> &str {
     match event {
         EngineEvent::InputQueued { receipt, .. } => receipt,
@@ -4714,24 +5028,18 @@ async fn control_as(
     events: Option<mpsc::UnboundedSender<EngineEvent>>,
     unattended: bool,
 ) -> std::result::Result<Value, ControlError> {
-    let token = tokio::fs::read_to_string(krabb_file::location(
-        std::path::Path::new(home),
-        "run/ipc.token",
-        "ipc.token",
-    ))
-    .await
-    .map_err(unavailable_before_delivery)?;
+    let token = tokio::fs::read_to_string(daemon_file(home, "ipc.token"))
+        .await
+        .map_err(unavailable_before_delivery)?;
 
-    let port = tokio::fs::read_to_string(krabb_file::location(
-        std::path::Path::new(home),
-        "run/ipc.port",
-        "ipc.port",
-    ))
-    .await
-    .map_err(unavailable_before_delivery)?
-    .trim()
-    .parse::<u16>()
-    .map_err(|error| krabb_core::Error::Denied(format!("The daemon port is invalid: {error}.")))?;
+    let port = tokio::fs::read_to_string(daemon_file(home, "ipc.port"))
+        .await
+        .map_err(unavailable_before_delivery)?
+        .trim()
+        .parse::<u16>()
+        .map_err(|error| {
+            krabb_core::Error::Denied(format!("The daemon port is invalid: {error}."))
+        })?;
 
     let streaming_turn = matches!(method, "session.answer" | "session.command");
     let negotiate = method == "session.answer";
@@ -5063,6 +5371,23 @@ fn format_approval(value: &Value) -> String {
     format!("Approvals: {mode}.\n> ")
 }
 
+/// Who asked for an approval, in words: the requester's role and the channel or client it came
+/// from, such as "asked by the member in telegram".
+fn asker(target: &Value) -> Option<String> {
+    let source = target["source"].as_str()?;
+
+    let place = source
+        .strip_prefix("channels.")
+        .or_else(|| source.strip_prefix("clients."))
+        .or_else(|| source.strip_prefix("agents."))
+        .unwrap_or(source);
+
+    Some(match target["requester"].as_str() {
+        Some(role) => format!("asked by the {role} in {place}"),
+        None => format!("asked in {place}"),
+    })
+}
+
 fn format_approvals(value: &Value) -> String {
     let Some(items) = value["items"].as_array() else {
         return "Pending approvals: none.\n> ".into();
@@ -5079,6 +5404,11 @@ fn format_approvals(value: &Value) -> String {
             let target = &item["target"];
             let tool = target["tool"].as_str().unwrap_or("tool");
             let session = target["session"].as_str().unwrap_or("unknown session");
+            let session = match asker(target) {
+                Some(asker) => format!("{session}, {asker}"),
+                None => session.to_owned(),
+            };
+
             let mut args = target["args"].clone();
 
             let text = args
@@ -5548,6 +5878,8 @@ fn reply_command(line: &str) -> Option<Option<(&str, &str)>> {
 
 #[cfg(test)]
 mod tests {
+    mod queued;
+
     mod replies;
 
     use serde_json::json;
@@ -7476,6 +7808,83 @@ mod tests {
 
         assert_eq!(response, "Approval accepted.\n");
         assert_eq!(sequence, 2);
+    }
+
+    const FIRST: &str = "0123456789abcdef01234567";
+    const SECOND: &str = "1123456789abcdef01234567";
+    const THIRD: &str = "2123456789abcdef01234567";
+
+    static WAITING: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+
+    async fn many_control(
+        home: String,
+        method: String,
+        params: serde_json::Value,
+    ) -> krabb_core::Result<serde_json::Value> {
+        match method.as_str() {
+            "approval.list" => {
+                let items = WAITING
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(|id| json!({"id": id, "target": {"session": "tui-main", "tool": "write"}}))
+                    .collect::<Vec<_>>();
+
+                Ok(json!({"items": items}))
+            }
+
+            "approval.resolve" => {
+                let id = params["id"].as_str().unwrap_or_default().to_owned();
+
+                WAITING.lock().unwrap().retain(|waiting| *waiting != id);
+                Ok(json!({"resolved": true, "approved": params["approved"]}))
+            }
+
+            _ => mock_control(home, method, params).await,
+        }
+    }
+
+    #[tokio::test]
+    async fn several_approvals_are_decided_one_by_one_in_any_order() {
+        *WAITING.lock().unwrap() = vec![FIRST, SECOND, THIRD];
+
+        let decide = |command: String| {
+            let mut local = 0;
+
+            async move {
+                super::resolve_turn_approval(
+                    "/tmp/krabb",
+                    "tui-main",
+                    "reservation",
+                    &command,
+                    &mut local,
+                    None,
+                    many_control,
+                )
+                .await
+            }
+        };
+
+        assert_eq!(decide(format!("/deny {THIRD}")).await, "Approval denied.\n");
+        assert_eq!(decide(format!("/approve {FIRST}")).await, "Approval accepted.\n");
+        assert_eq!(*WAITING.lock().unwrap(), vec![SECOND]);
+    }
+
+    #[test]
+    fn each_pending_approval_names_who_asked_in_words() {
+        let value = json!({"items": [
+            {"id": FIRST, "target": {
+                "session": "telegram-7", "tool": "write", "source": "channels.telegram",
+                "requester": "member"
+            }},
+            {"id": SECOND, "target": {"session": "tui-main", "tool": "shell_run", "source": "clients.tui"}}
+        ]});
+
+        let text = super::format_approvals(&value);
+
+        assert!(text.contains("telegram-7, asked by the member in telegram"), "{text}");
+        assert!(text.contains("tui-main, asked in tui"), "{text}");
+        assert!(!text.contains("channels."), "{text}");
     }
 
     async fn busy_append_control(

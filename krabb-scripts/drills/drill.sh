@@ -244,6 +244,81 @@ install_service() {
     test ! -e "$path"
 }
 
+# Installs Krabb for everyone and runs it as a system service under its own account, then
+# uninstalls the service and checks the data stays.
+install_system() {
+    local bin=/usr/local/bin config logs owner state unit
+
+    sudo install -m 0755 "$KRABB_PREFIX/bin/krabb" "$KRABB_PREFIX/bin/krabb-daemon" "$bin/"
+
+    # A clean environment, as an administrator's sudo gives, so no per-user home leaks in.
+    as_admin() {
+        sudo env -i PATH="$bin:/usr/bin:/bin:/usr/sbin:/sbin" "$bin/krabb" "$@" < /dev/null
+    }
+
+    unit=$(as_admin --json service install --system | jq -r .path) ||
+        fail "The system service did not install."
+
+    as_admin --json init > /dev/null || fail "The system home was not created."
+    as_admin service start > /dev/null || fail "The system service did not start."
+
+    for _ in $(seq 1 60); do
+        state=$(as_admin --json status | jq -r .daemon)
+        [ "$state" = running ] && break
+        sleep 1
+    done
+
+    [ "$state" = running ] || fail "The system daemon is $state, not running."
+    [ "$(as_admin --json doctor | jq -r .mode)" = system ] || fail "Doctor did not report system mode."
+
+    config=$(as_admin --json doctor | jq -r .folders.config.path)/config.toml
+
+    if [ "$RUNNER_OS" = macOS ]; then
+        owner=$(sudo stat -f %Su "$config")
+    else
+        owner=$(sudo stat -c %U "$config")
+    fi
+
+    [ "$owner" = "$(as_admin --json doctor | jq -r .account)" ] ||
+        fail "The system config belongs to $owner, not the service account."
+
+    logs=$(as_admin --json doctor | jq -r .folders.state.path)/logs
+
+    if [ "$RUNNER_OS" = macOS ]; then
+        owner=$(sudo stat -f %Su "$logs")
+    else
+        owner=$(sudo stat -c %U "$logs")
+    fi
+
+    [ "$owner" != root ] || fail "The system log folder belongs to root."
+
+    as_admin service stop > /dev/null
+    as_admin service uninstall --yes > /dev/null
+
+    sudo test ! -e "$unit" || fail "Uninstall left $unit."
+    sudo test -f "$config" || fail "Uninstall removed the system config."
+
+    # The later uninstall drill checks the per-user install, which these must not shadow.
+    sudo rm -f "$bin/krabb" "$bin/krabb-daemon"
+}
+
+# Makes a home in the one-folder layout from before 0.1.0-rc.7 and checks the first command
+# moves it into the OS folders.
+install_layout() {
+    local base="$RUNNER_TEMP/layout" legacy data
+
+    legacy="$base/.config/krabb"
+
+    env HOME="$base" XDG_CONFIG_HOME= KRABB_HOME="$legacy" krabb --json init < /dev/null > /dev/null ||
+        fail "The one-folder home was not created."
+
+    data=$(env -u KRABB_HOME HOME="$base" XDG_CONFIG_HOME= krabb --json doctor < /dev/null |
+        jq -r .folders.data.path) || fail "Doctor failed after the move."
+
+    [ "$data" != "$legacy" ] || fail "The first command left the home in $legacy."
+    [ -f "$data/migrated.json" ] || fail "The moved home has no record of the move."
+}
+
 install_uninstall() {
     local path left
     runner_systemd
@@ -313,14 +388,15 @@ update_broken() {
     printf '%s  %s\n' "$(digest "$broken/$name.tar.gz")" "$name.tar.gz" > "$broken/SHA256SUMS"
 }
 
+# The home sits where every Krabb before 0.1.0-rc.7 kept it, as one folder, so the update
+# has to move it and the rollback has to move it back.
 update_home() {
-    local user="$RUNNER_TEMP/user"
+    local user="$RUNNER_TEMP/user" config
     mkdir -p "$user"
 
     {
         echo "KRABB_RUNNER_HOME=$HOME"
         echo "HOME=$user"
-        echo "KRABB_HOME=$user/.krabb"
         echo "KRABB_PREFIX=$user/.local"
     } >> "$GITHUB_ENV"
 
@@ -328,11 +404,14 @@ update_home() {
 
     if [ "$RUNNER_OS" = Linux ]; then
         KRABB_RUNNER_HOME=$HOME enable_systemd
+        config=$XDG_CONFIG_HOME
         echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
-        echo "XDG_CONFIG_HOME=$XDG_CONFIG_HOME" >> "$GITHUB_ENV"
     else
-        echo "XDG_CONFIG_HOME=$user/.config" >> "$GITHUB_ENV"
+        config="$user/.config"
     fi
+
+    echo "XDG_CONFIG_HOME=$config" >> "$GITHUB_ENV"
+    echo "KRABB_HOME=$config/krabb" >> "$GITHUB_ENV"
 }
 
 update_previous() {
@@ -434,6 +513,11 @@ update_candidate() {
 
     has_session update-drill || fail "The session did not survive the update."
 
+    [ -f "$KRABB_HOME/moved.json" ] || fail "The update did not move the one-folder home."
+
+    [ "$(krabb --json doctor < /dev/null | jq -r .folders.data.path)" != "$KRABB_HOME" ] ||
+        fail "The updated Krabb still keeps its data in $KRABB_HOME."
+
     krabb --json plugin attach "$detached" < /dev/null > /dev/null
     ready | jq -e --arg id "$detached" 'index($id) != null' > /dev/null ||
         fail "The detached plugin $detached did not attach again."
@@ -466,6 +550,31 @@ update_rollback() {
 
     krabb --json status < /dev/null | jq -e '.recovery == null' > /dev/null ||
         fail "The recovery point remains after the rollback."
+
+    [ ! -e "$KRABB_HOME/moved.json" ] || fail "The rollback left the home in its new folders."
+}
+
+# Runs the unattended provisioning guide's script in a fresh home of its own, with a fixture
+# Telegram token and the credential key in a file, since a runner has no unlocked keyring,
+# so a step that would ask a question, or lose its JSON, fails the drill.
+install_provision() {
+    local home="$RUNNER_TEMP/provision" health
+
+    env KRABB_HOME="$home" KRABB_KEYRING=0 KRABB_PROVISION_INSTALL=0 KRABB_PROVISION_SERVICE=0 \
+        KRABB_PLUGINS=telegram KRABB_OWNER_TELEGRAM=123456789 \
+        KRABB_TELEGRAM_TOKEN=123456:fixture-token \
+        bash krabb-scripts/provision.sh || fail "The provisioning script did not finish."
+
+    health=$(KRABB_HOME="$home" KRABB_KEYRING=0 krabb --json plugin list < /dev/null |
+        jq -r '.items[] | select(.id == "telegram") | .health')
+
+    [ "$health" = configured ] || fail "Provisioning left Telegram $health, not configured."
+
+    grep -q '^owner = "123456789"' "$home/config.toml" ||
+        fail "Provisioning did not save the Telegram owner."
+
+    grep -q '^preset = "standard"' "$home/config.toml" ||
+        fail "Provisioning did not save the preset."
 }
 
 main() {
@@ -482,7 +591,10 @@ main() {
         shell) install_shell ;;
         daemon) install_daemon ;;
         service) install_service ;;
+        system) install_system ;;
+        layout) install_layout ;;
         uninstall) install_uninstall ;;
+        provision) install_provision ;;
         update-serve) update_serve ;;
         broken) update_broken ;;
         update-home) update_home ;;

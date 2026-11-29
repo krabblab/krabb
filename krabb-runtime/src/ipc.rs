@@ -1,4 +1,5 @@
 mod attach;
+mod queue;
 mod requests;
 mod tasks;
 
@@ -50,6 +51,10 @@ mod controls;
 #[cfg(all(test, unix))]
 #[path = "tests/selection.rs"]
 mod selection_tests;
+
+#[cfg(all(test, unix))]
+#[path = "tests/composition.rs"]
+mod composition_tests;
 
 pub fn token() -> io::Result<String> {
     let mut bytes = [0_u8; 32];
@@ -137,6 +142,8 @@ fn control_method(method: &str) -> bool {
             | "task.control"
             | "task.message"
             | "session.enqueue"
+            | "session.queue"
+            | "session.unqueue"
             | "session.cancel"
             | "approval.resolve"
             | "approval.list"
@@ -308,6 +315,16 @@ async fn command(request: &IpcRequest, state: &State) -> IpcResponse {
         .client(client)
         .is_ok_and(|policy| policy.tools.load(std::sync::atomic::Ordering::Relaxed));
 
+    let grant = {
+        let Ok(store) = state.sessions.lock() else {
+            return IpcResponse::fail(request.id, -32000, super::state::POISONED);
+        };
+
+        let source = super::sharing::Principal::Client(client.into());
+
+        super::access::turn(&state.config, source, client, store.sessions.get(session))
+    };
+
     let caller = super::slash::Caller {
         integration: client,
         chat: session,
@@ -317,6 +334,7 @@ async fn command(request: &IpcRequest, state: &State) -> IpcResponse {
         tools,
         owner: false,
         origin: super::slash::Origin::Text,
+        grant,
     };
 
     match super::slash::run(&host, &caller, invocation).await {
@@ -612,12 +630,20 @@ async fn session_answer(
 
     let mut messages = super::turn_messages(id, &state.home, messages);
 
+    let reach = {
+        let store = state.sessions.lock().map_err(lock)?;
+
+        super::access::turn(&state.config, source.clone(), client_id, store.sessions.get(id))
+            .reach()
+    };
+
     if !policy.worktree {
         super::context::append(
             &mut messages,
             &*state.sessions.lock().map_err(lock)?,
             id,
-            &super::sharing::sources(&state.config, &source, super::sharing::Data::Context),
+            &super::sharing::sources(&state.config, &source, super::sharing::Data::Context, reach),
+            reach,
             &state.config,
         );
     }
@@ -630,6 +656,7 @@ async fn session_answer(
         &mut messages,
         &memory_scope,
         &source,
+        reach,
         if policy.worktree { workspace.as_deref() } else { None },
         &mut call_id,
     )
@@ -649,6 +676,14 @@ async fn session_answer(
 
         None => super::media_root_at(&state.home),
     };
+
+    // From here the turn may run tools, so a crash must never put its message back in the queue.
+    if let Err(error) =
+        state.sessions.lock().map_err(lock).and_then(|mut store| store.begin_turn(id))
+    {
+        let message = super::diagnostic(super::sentence(error.to_string()));
+        return write_frame(output, IpcResponse::fail(request.id, -32000, message)).await;
+    }
 
     let mut failed_tool = None;
 
@@ -681,9 +716,9 @@ async fn session_answer(
         None,
     );
 
-    // A stalled client stops receiving frames, since a timed-out write may have left one
-    // partial, but its turn still finishes and saves the answer for receipt recovery; a
-    // disconnected client cancels the turn.
+    // A stalled or disconnected client stops receiving frames, since a failed write may have
+    // left one partial, but its turn still finishes and saves the answer, as a chat's would;
+    // only an explicit cancellation stops it.
     let mut stalled = false;
 
     let result = async {
@@ -699,17 +734,9 @@ async fn session_answer(
                         continue;
                     }
 
-                    match write_stream_notice(output, request.id, notice).await {
-                        Ok(()) => {}
-                        Err(error) if error.kind() == io::ErrorKind::TimedOut => stalled = true,
-
-                        Err(error) => {
-                            receiver.close();
-                            cancel.request();
-                            let _ = answer.await;
-
-                            return Err(error);
-                        }
+                    if let Err(error) = write_stream_notice(output, request.id, notice).await {
+                        detached(id, &error);
+                        stalled = true;
                     }
                 }
             }
@@ -720,20 +747,13 @@ async fn session_answer(
                 continue;
             }
 
-            match write_stream_notice(output, request.id, notice).await {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::TimedOut => stalled = true,
-
-                Err(error) => {
-                    receiver.close();
-                    cancel.request();
-
-                    return Err(error);
-                }
+            if let Err(error) = write_stream_notice(output, request.id, notice).await {
+                detached(id, &error);
+                stalled = true;
             }
         }
 
-        Ok(result)
+        Ok::<_, io::Error>(result)
     }
     .await;
 
@@ -826,6 +846,13 @@ async fn session_answer(
     }
 
     written
+}
+
+fn detached(session: &str, error: &io::Error) {
+    if !is_client_disconnect(error.kind()) && error.kind() != io::ErrorKind::TimedOut {
+        warn!(session, error = %super::diagnostic(super::sentence(error.to_string())),
+            "A client stopped receiving its turn, which continues.");
+    }
 }
 
 async fn session_compact(
@@ -1178,14 +1205,55 @@ async fn session_command(
     };
 
     let workspace = workspace.as_deref().map(Path::new).unwrap_or(state.root.as_path());
+
+    let grant = state.sessions.lock().ok().map(|store| {
+        let source = super::sharing::Principal::Client(client_id.into());
+
+        super::access::turn(&state.config, source, client_id, store.sessions.get(id))
+    });
+
+    let Some(grant) = grant else {
+        return write_frame(output, IpcResponse::fail(request.id, -32000, super::state::POISONED))
+            .await;
+    };
+
+    let shell = state.client(client_id).is_ok_and(|client| client.shell.load(Ordering::Acquire));
+
+    let folder = match shell.then(|| super::access::files::folder(&grant, id, Some(workspace))) {
+        Some(Ok(folder)) => folder,
+        None => None,
+
+        Some(Err(error)) => {
+            let message = super::sentence(error.to_string());
+
+            return write_frame(output, IpcResponse::fail(request.id, -32000, message)).await;
+        }
+    };
+
+    let workspace = folder.as_deref().unwrap_or(workspace);
     let cancel = super::cancellation(&state.cancels, id);
 
     let result = async {
-        let text = if state.client(client_id)?.shell.load(Ordering::Acquire) {
+        let shell = state.client(client_id)?.shell.load(Ordering::Acquire);
+
+        let contained =
+            matches!(super::permissions::Place::current(), super::permissions::Place::Container(_));
+
+        let text = if shell && contained {
+            let caller = (client_id, id, grant);
+
+            contained_command(state, caller, request.id, &command, workspace, &cancel)
+                .await
+                .unwrap_or_else(|error| {
+                    format!("Command failed: {}", super::sentence(error.to_string()))
+                })
+        } else if shell {
             let (notices, mut receiver) = tokio::sync::mpsc::channel(8);
+            let confinement = terminal_confinement(state, &grant, workspace)?;
             let command_task = run_terminal_command(
                 &command,
                 workspace,
+                confinement.as_ref(),
                 notices,
                 Arc::clone(&cancel),
                 tokio::time::Instant::now() + super::TURN_LIMIT,
@@ -1223,7 +1291,7 @@ async fn session_command(
             format!(
                 "Shell access is disabled in the running daemon. Enable `clients.{client_id}.shell` \
                  in {}.",
-                state.home.join("config.toml").display()
+                crate::home::at(&state.home, "config.toml").display()
             )
         };
 
@@ -1263,11 +1331,12 @@ async fn session_command(
 async fn run_terminal_command(
     command: &str,
     workspace: &Path,
+    confinement: Option<&krabb_process::Confinement>,
     notices: tokio::sync::mpsc::Sender<super::StreamNotice>,
     cancel: Arc<super::Cancellation>,
     deadline: tokio::time::Instant,
 ) -> io::Result<String> {
-    let mut process = terminal_shell(command)?;
+    let mut process = terminal_shell(command, confinement)?;
 
     strip_secrets(&mut process, std::env::vars_os().map(|(name, _)| name));
 
@@ -1502,21 +1571,136 @@ mod windows_terminal_environment {
     }
 }
 
+/// Runs a typed command through the tools plugin's `shell_run`, so it runs in the same container
+/// as the model's commands. Its output arrives once the command ends, and a cancelled call
+/// restarts the plugin, which removes the container.
+async fn contained_command(
+    state: &State,
+    (client, id, grant): (&str, &str, super::access::Grant),
+    call: u64,
+    command: &str,
+    workspace: &Path,
+    cancel: &super::Cancellation,
+) -> io::Result<String> {
+    let source = super::sharing::Principal::Client(client.into());
+
+    let registry = super::ToolRegistry {
+        owners: BTreeMap::from([("shell_run".to_owned(), "tools".to_owned())]),
+        source: Some(source.clone()),
+        grant: Some(grant),
+        ..super::ToolRegistry::default()
+    };
+
+    let scope = super::origin::scope(&source, id, id, None);
+    let turn = format!("{id}:command");
+    let mut failed = None;
+
+    let run = super::tool_with_registry(
+        &state.plugins,
+        &registry,
+        call,
+        "shell_run",
+        json!({"command": command}),
+        true,
+        Some(workspace),
+        &scope,
+        id,
+        &turn,
+        &mut failed,
+    );
+
+    let result = tokio::select! {
+        result = run => Some(result),
+        _ = cancel.cancelled() => None,
+    };
+
+    registry.cleanup.finish().await.map_err(|error| io::Error::other(error.to_string()))?;
+
+    let Some(result) = result else {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "Shell command was interrupted."));
+    };
+
+    let result = result.map_err(|error| io::Error::other(error.to_string()))?;
+    let value = serde_json::from_str::<Value>(&super::tool_result_text(&result))
+        .map_err(|error| io::Error::other(error.to_string()))?;
+
+    Ok(contained_text(&value))
+}
+
+/// A `shell_run` result as a typed command shows it: the output, then the status when it failed.
+fn contained_text(value: &Value) -> String {
+    let mut text = [&value["stdout"], &value["stderr"]]
+        .into_iter()
+        .filter_map(Value::as_str)
+        .collect::<String>();
+
+    if value["status"] != 0 {
+        let status =
+            value["status"].as_i64().map_or_else(|| "terminated".into(), |code| code.to_string());
+
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+
+        text.push_str(&format!("Process exited with status {status}."));
+    }
+
+    if value["truncated"] == true {
+        text.push_str("\n[output truncated]");
+    }
+
+    text
+}
+
+/// The sandbox a typed command under GRANT runs in: the same folders a `shell_run` call from
+/// that client reaches, or none when the machine has no sandbox or the role runs unconfined.
+fn terminal_confinement(
+    state: &State,
+    grant: &super::access::Grant,
+    workspace: &Path,
+) -> io::Result<Option<krabb_process::Confinement>> {
+    let level = super::access::files::reach(grant);
+
+    let home = super::access::files::user_home();
+
+    match krabb_process::roots(level, workspace, home.as_deref()) {
+        Some(roots) if krabb_process::supports(&roots) => {
+            let hidden = super::access::files::hidden(&state.home);
+            krabb_process::Confinement::new(&roots, &hidden).map(Some)
+        }
+
+        _ => Ok(None),
+    }
+}
+
 #[cfg(windows)]
-fn terminal_shell(command: &str) -> io::Result<tokio::process::Command> {
+fn terminal_shell(
+    command: &str,
+    _: Option<&krabb_process::Confinement>,
+) -> io::Result<tokio::process::Command> {
     Ok(windows_terminal_shell(command))
 }
 
 #[cfg(unix)]
-fn terminal_shell(command: &str) -> io::Result<tokio::process::Command> {
-    let mut process = tokio::process::Command::new("sh");
+fn terminal_shell(
+    command: &str,
+    confinement: Option<&krabb_process::Confinement>,
+) -> io::Result<tokio::process::Command> {
+    let mut process = match confinement {
+        Some(confinement) => tokio::process::Command::from(confinement.command("sh")),
+        None => tokio::process::Command::new("sh"),
+    };
+
     process.args(["-c", "IFS= read -r _; eval \"$1\"", "krabb-terminal", command]);
     process.process_group(0);
     Ok(process)
 }
 
 #[cfg(not(any(unix, windows)))]
-fn terminal_shell(_command: &str) -> io::Result<tokio::process::Command> {
+fn terminal_shell(
+    _: &str,
+    _: Option<&krabb_process::Confinement>,
+) -> io::Result<tokio::process::Command> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "Typed shell commands are unavailable on this platform.",
@@ -1816,12 +2000,48 @@ async fn capability_call(request: &IpcRequest, state: &State) -> IpcResponse {
         );
     }
 
-    let Some((_, plugin)) = state.plugins.find(capability).await else {
-        return IpcResponse::fail(
-            request.id,
-            -32000,
-            "The requested capability plugin is not loaded.",
-        );
+    let target = match request.params.get("plugin") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(id)) => Some(id.as_str()),
+
+        Some(_) => {
+            return IpcResponse::fail(request.id, -32602, "capability.call.plugin must be an ID.");
+        }
+    };
+
+    let plugins = &state.plugins;
+    let members = plugins.members(&capability).await;
+    let merged = target.is_none() && !members.also.is_empty();
+
+    if merged && service == "scheduler" && method == "list" {
+        return match crate::schedules::owners::list(plugins, request.id, "list", params.clone())
+            .await
+        {
+            Ok(value) => IpcResponse::ok(request.id, value),
+            Err(error) => IpcResponse::fail(request.id, -32000, error),
+        };
+    }
+
+    let chosen = match target {
+        Some(id) => plugins.named(&capability, id).await.map(|plugin| (id.to_owned(), plugin)),
+
+        None if merged && service == "scheduler" && method != "add" => {
+            match params["id"].as_u64() {
+                Some(id) => crate::schedules::owners::owner(plugins, id).await,
+                None => members.primary.clone(),
+            }
+            .ok_or_else(|| "The requested capability plugin is not loaded.".into())
+        }
+
+        None => members
+            .primary
+            .clone()
+            .ok_or_else(|| "The requested capability plugin is not loaded.".into()),
+    };
+
+    let plugin = match chosen {
+        Ok((_, plugin)) => plugin,
+        Err(error) => return IpcResponse::fail(request.id, -32000, error),
     };
 
     let result = match plugin.call(Request::call(request.id, method, params.clone())).await {
@@ -1839,6 +2059,36 @@ async fn capability_call(request: &IpcRequest, state: &State) -> IpcResponse {
 
         Err(error) => return IpcResponse::fail(request.id, -32000, error.to_string()),
     };
+
+    let mut result = result;
+
+    let items = result.get_mut("items").filter(|_| service == "memory");
+
+    if let Some(items) = items.and_then(Value::as_array_mut) {
+        for entry in items.iter_mut() {
+            *entry = crate::sourced(std::mem::take(entry), None);
+        }
+    }
+
+    // Memory reads also search every additional memory plugin, each entry naming its source.
+    if merged && service == "memory" && matches!(method, "index" | "search") {
+        for (source, plugin) in &members.also {
+            let request = Request::call(request.id, method, params.clone());
+            let answer = plugin.call_within(request, crate::dispatch::ADDITIONAL_LIMIT).await;
+
+            let Some(Ok(Some(found))) =
+                answer.map(|response| response.map(|response| response.result))
+            else {
+                continue;
+            };
+
+            let items = found["items"].as_array().into_iter().flatten();
+            let items =
+                items.map(|entry| crate::sourced(entry.clone(), Some(source.as_str()))).collect();
+
+            crate::merge_items(&mut result, items);
+        }
+    }
 
     if serde_json::to_vec(&result).map_or(true, |value| value.len().saturating_add(1024) > FRAME) {
         return IpcResponse::fail(
@@ -2212,6 +2462,9 @@ fn dispatch(request: &IpcRequest, state: &State) -> io::Result<IpcResponse> {
         "task.control" => tasks::control(&request.params, state)?,
         "task.message" => tasks::message(&request.params, state)?,
         "session.enqueue" => tasks::enqueue(&request.params, state)?,
+        "session.queue" => queue::add(&request.params, state)?,
+        "session.unqueue" => queue::remove(&request.params, state)?,
+        "session.next" => queue::next(&request.params, state)?,
 
         "status" => {
             json!({
@@ -2237,6 +2490,21 @@ fn dispatch(request: &IpcRequest, state: &State) -> io::Result<IpcResponse> {
             let policy = super::selection::Policy::new(&config);
 
             *state.plugins.selection.lock().map_err(lock)? = Some(policy);
+            json!({"applied": true})
+        }
+
+        "config.plugins.reload" => {
+            let config =
+                super::load_config_at(&state.home).map_err(|error| invalid(&error.to_string()))?;
+            config.validate().map_err(|error| invalid(&error))?;
+
+            let installed =
+                super::load_lock_at(&state.home).map_err(|error| invalid(&error.to_string()))?;
+            super::composition::validate_installed(&config.plugins, &installed)
+                .map_err(|error| invalid(&error))?;
+
+            *state.plugins.composition.lock().map_err(lock)? = Some(config.plugins);
+            state.plugins.changed.notify_waiters();
             json!({"applied": true})
         }
 
@@ -2761,13 +3029,16 @@ pub(crate) fn delivery(item: &super::state::Delivery) -> Value {
 pub(crate) fn detail(session: &super::state::Session) -> Value {
     let mut messages = Vec::new();
     let mut truncated = false;
+    let queue = queue::view(session);
+    let reserved =
+        serde_json::to_vec(&queue).map_or(FRAME, |bytes| bytes.len()).saturating_add(DETAIL_LIMIT);
 
     for item in session.messages.iter().rev() {
         let item = message_value(item);
         messages.push(item);
 
         if serde_json::to_vec(&messages)
-            .map_or(true, |bytes| bytes.len().saturating_add(DETAIL_LIMIT) > FRAME)
+            .map_or(true, |bytes| bytes.len().saturating_add(reserved) > FRAME)
         {
             messages.pop();
 
@@ -2779,6 +3050,7 @@ pub(crate) fn detail(session: &super::state::Session) -> Value {
     messages.reverse();
     let mut value = summary(session);
     value["messages"] = Value::Array(messages);
+    value["queue"] = queue;
     value["workspace"] =
         session.workspace.as_ref().map_or(Value::Null, |path| Value::String(path.clone()));
 
@@ -2852,10 +3124,8 @@ pub async fn call(
     params: Value,
 ) -> io::Result<Value> {
     let home = home.as_ref();
-    let token = std::fs::read_to_string(krabb_file::location(home, "run/ipc.token", "ipc.token"))?
-        .trim()
-        .to_owned();
-    let port = std::fs::read_to_string(krabb_file::location(home, "run/ipc.port", "ipc.port"))?
+    let token = std::fs::read_to_string(address(home, "ipc.token"))?.trim().to_owned();
+    let port = std::fs::read_to_string(address(home, "ipc.port"))?
         .trim()
         .parse::<u16>()
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
@@ -2879,6 +3149,11 @@ pub async fn call(
         (_, Some(error)) => Err(io::Error::new(io::ErrorKind::PermissionDenied, error.message)),
         _ => Err(io::Error::new(io::ErrorKind::InvalidData, "IPC response was empty.")),
     }
+}
+
+/// The daemon's NAME file in its runtime folder, or beside the data of a home from before it.
+fn address(home: &std::path::Path, name: &str) -> std::path::PathBuf {
+    krabb_file::existing(crate::home::at(home, &format!("run/{name}")), home.join(name))
 }
 
 fn to_io(error: krabb_core::Error) -> io::Error {
@@ -3030,6 +3305,7 @@ mod tests {
         let command = run_terminal_command(
             "printf first; sleep 0.05; printf second",
             &workspace,
+            None,
             notices,
             Arc::new(crate::Cancellation::new()),
             tokio::time::Instant::now() + Duration::from_secs(5),
@@ -3067,6 +3343,7 @@ mod tests {
             run_terminal_command(
                 "sleep 30 &",
                 &std::env::temp_dir(),
+                None,
                 notices,
                 Arc::new(crate::Cancellation::new()),
                 tokio::time::Instant::now() + Duration::from_millis(100),
@@ -3087,6 +3364,7 @@ mod tests {
         let command = run_terminal_command(
             "sleep 30 &",
             &workspace,
+            None,
             notices,
             Arc::clone(&cancel),
             tokio::time::Instant::now() + Duration::from_secs(5),
@@ -3119,6 +3397,7 @@ mod tests {
         let output = run_terminal_command(
             &command,
             &std::env::temp_dir(),
+            None,
             notices,
             Arc::new(crate::Cancellation::new()),
             tokio::time::Instant::now() + Duration::from_secs(2),
@@ -3146,6 +3425,7 @@ mod tests {
             run_terminal_command(
                 &command,
                 &std::env::temp_dir(),
+                None,
                 notices,
                 Arc::new(crate::Cancellation::new()),
                 tokio::time::Instant::now() + Duration::from_millis(100),
@@ -3180,6 +3460,7 @@ mod tests {
             run_terminal_command(
                 &command,
                 &workspace,
+                None,
                 notices,
                 Arc::new(crate::Cancellation::new()),
                 tokio::time::Instant::now() + Duration::from_secs(5),
@@ -3215,6 +3496,7 @@ mod tests {
         run_terminal_command(
             &command,
             &std::env::temp_dir(),
+            None,
             notices,
             Arc::new(crate::Cancellation::new()),
             tokio::time::Instant::now() + Duration::from_secs(2),
@@ -3279,6 +3561,7 @@ mod tests {
         let output = run_terminal_command(
             "echo $$; ps -o pgid= -p $$",
             &std::env::temp_dir(),
+            None,
             notices,
             Arc::new(crate::Cancellation::new()),
             tokio::time::Instant::now() + Duration::from_secs(5),
@@ -3291,6 +3574,65 @@ mod tests {
 
         assert_eq!(lines[0], lines[1]);
         assert_ne!(lines[1], own);
+    }
+
+    #[test]
+    fn a_contained_command_shows_its_output_and_a_failed_status() {
+        let done = json!({"status": 0, "stdout": "ok\n", "stderr": "", "truncated": false});
+        let failed = json!({"status": 2, "stdout": "", "stderr": "missing", "truncated": true});
+
+        assert_eq!(super::contained_text(&done), "ok\n");
+
+        assert_eq!(
+            super::contained_text(&failed),
+            "missing\nProcess exited with status 2.\n[output truncated]"
+        );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[tokio::test]
+    async fn terminal_command_stays_in_the_os_sandbox() {
+        let base = std::env::temp_dir()
+            .join(format!("krabb-terminal-sandbox-{}", super::token().unwrap()));
+        let root = base.join("workspace");
+        let home = base.join("home");
+
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("credentials.json"), "secret-token").unwrap();
+
+        if !krabb_process::supports(std::slice::from_ref(&root)) {
+            assert_eq!(std::env::consts::OS, "linux", "the macOS sandbox is unavailable");
+            let _ = std::fs::remove_dir_all(&base);
+            return;
+        }
+
+        let confinement = krabb_process::Confinement::new(
+            std::slice::from_ref(&root),
+            std::slice::from_ref(&home),
+        )
+        .unwrap();
+        let (notices, _receiver) = tokio::sync::mpsc::channel(8);
+
+        let output = run_terminal_command(
+            &format!(
+                "printf inside > note; cat note; cat '{}' || printf ' denied'",
+                home.join("credentials.json").display()
+            ),
+            &root,
+            Some(&confinement),
+            notices,
+            Arc::new(crate::Cancellation::new()),
+            tokio::time::Instant::now() + Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+
+        assert!(output.contains("inside"), "{output}");
+        assert!(output.contains("denied"), "{output}");
+        assert!(!output.contains("secret-token"));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[cfg(unix)]
@@ -4001,7 +4343,7 @@ for line in sys.stdin:
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn tui_stream_failure_awaits_cleanup_and_finalizes_the_turn() {
+    async fn a_broken_stream_detaches_the_turn_and_still_saves_its_reply() {
         use tokio::io::AsyncWriteExt;
 
         let state = pending_tui_provider("stream").await;
@@ -4021,20 +4363,23 @@ for line in sys.stdin:
             json!({"id": "turn", "plugin": "fixture"}),
         );
 
-        assert!(
-            tokio::time::timeout(
-                Duration::from_secs(5),
-                super::session_answer(&request, &state, &mut output),
-            )
-            .await
-            .unwrap()
-            .is_err()
-        );
+        let release = async {
+            while !state.home.join("started-0").exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
 
-        tokio::time::timeout(Duration::from_secs(1), cancel.wait()).await.unwrap();
+            std::fs::write(state.home.join("release-0"), "").unwrap();
+        };
 
-        assert!(cancel.requested());
-        assert!(!state.cancels.lock().unwrap().contains_key("turn"));
+        let (answered, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(super::session_answer(&request, &state, &mut output), release)
+        })
+        .await
+        .unwrap();
+
+        let _ = answered;
+
+        assert!(!cancel.requested(), "a lost window must not cancel the turn");
 
         {
             let sessions = state.sessions.lock().unwrap();
@@ -4042,22 +4387,19 @@ for line in sys.stdin:
 
             assert_eq!(session.status, "idle");
             assert!(!session.reservation_active);
-            assert_eq!(session.messages.len(), 1);
+
+            let replies = session
+                .messages
+                .iter()
+                .filter(|message| {
+                    message.content.iter().any(|item| item.render() == "fresh answer")
+                })
+                .count();
+
+            assert_eq!(replies, 1, "the reply is saved once for the next window");
         }
 
-        let provider = state.plugins.get("fixture").await.unwrap();
-
-        let reply = tokio::time::timeout(
-            Duration::from_secs(5),
-            provider.call(krabb_core::types::Request::call(7, "generate", json!({}))),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-
-        assert_eq!(reply.result.unwrap()["text"], "fresh answer");
-
-        provider.stop().await.unwrap();
+        state.plugins.get("fixture").await.unwrap().stop().await.unwrap();
         std::fs::remove_dir_all(&state.home).unwrap();
     }
 
@@ -4335,7 +4677,7 @@ done"##;
         std::fs::remove_dir_all(&state.home).unwrap();
     }
 
-    fn test_store_path(label: &str) -> PathBuf {
+    pub(super) fn test_store_path(label: &str) -> PathBuf {
         let thread = std::thread::current()
             .name()
             .unwrap_or("test")

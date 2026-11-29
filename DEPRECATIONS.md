@@ -15,14 +15,17 @@ The policy covers every interface people, scripts, or plugins depend on:
 - plugin protocol messages and manifest keys
 - model-facing tool names and arguments
 
-**Pre-releases make no promise.** Anything that shipped only in a pre-release, such as
-`0.1.0-rc.1`, can change or disappear in the next release without a bridge.
+**A replaced interface keeps working through the next release.** This holds for every
+release, pre-releases included:
 
-**After a stable release, a replaced interface keeps working for one minor release.**
-
-1. **Release 0.N** introduces the replacement. The old form keeps working, warns once
+1. **Release N** introduces the replacement. The old form keeps working, warns once
    where a person can see it, and names its replacement.
-2. **Release 0.N+1** removes the old form.
+2. **Release N+1** still keeps the old form working.
+3. **Release N+2** removes it.
+
+For example, a flag replaced in 0.1.0-rc.7 still works in 0.1.0-rc.8 and goes in the
+release after, 0.1.0-rc.9 or 0.1.0. Its bridge's `Removed in` is `0.1.0-rc.9`, and 0.1.0
+counts as later, so whichever comes first removes it.
 
 A security fix may remove an interface at once; its release notes say so.
 
@@ -41,7 +44,9 @@ Two checks keep a plugin off a Krabb it cannot work with:
 ### Saved Data
 
 Changes to the data in a Krabb home are versioned migrations, never compatibility
-code in the read path.
+code in the read path. Migrations are the steps an update needs to reach the new
+version, not deprecations: every one is required, none can be skipped or postponed, and
+one that fails makes the update fail and roll back to the previous version.
 
 - **Steps:** each change is a `krabb-migrations` step that moves the home schema from
   `n` to `n + 1`. Steps run in order, each from a verified recovery point. One that
@@ -53,6 +58,9 @@ code in the read path.
 - **Raising the floor** retires the oldest steps. It counts as a deprecation, so the
   release before announces it in the ledger.
 - **Pre-releases** never set the floor.
+- **Moving the home** is a migration too: an update from before 0.1.0-rc.7 moves a home
+  kept in one folder into the folders each OS expects, and fails and rolls back if it
+  cannot.
 
 Stored names are part of the data format, not a bridge. For example, the session
 catalog keeps saving background tasks under `jobs`. Renaming a stored name is a
@@ -69,10 +77,23 @@ A bridge is any code that keeps an old interface working.
 
 - **Placement:** each bridge lives in one named place, such as an alias table or a
   migration step, never scattered through the code that serves the current interface.
+- **Marking:** the bridge's code is marked `#[deprecated(since = …, note = …)]`, with
+  `#[allow(deprecated)]` where Krabb itself still calls it, and a
+  `krabb_bridge::bridge!("<bridge>", removed_in: "<release>")` line beside it.
 - **Registration:** each bridge is registered in `krabb-runtime/src/deprecation.rs`
   with the release that removes it, and listed below.
-- **Enforcement:** a test fails once Krabb's version reaches that release, or when a
-  registered bridge is missing from this ledger. The bridge then goes in that release.
+- **Enforcement:** three checks stop a release that still carries a bridge it should
+  remove. `make bump` refuses to set that version, `bridge!` stops the build once the
+  version reaches it, and a test fails when a registered bridge is late or missing from
+  this ledger.
+
+### Removal
+
+The release that reaches a bridge's `Removed in` removes it, in the same pull request
+as the version bump: the `#[deprecated]` code and the calls to it, the `bridge!` line,
+the entry in `deprecation.rs`, and the ledger row. Nothing deletes a bridge on its own,
+since removing one means deciding what the code without it does; the checks above only
+make sure the release cannot ship until someone has.
 
 ## Ledger
 

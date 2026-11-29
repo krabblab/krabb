@@ -146,7 +146,7 @@ pub(crate) fn reload(path: &Path) -> Result<(), PluginError> {
     {
         let _ = path;
         let output = command_output(
-            std::process::Command::new("systemctl").args(["--user", "daemon-reload"]),
+            std::process::Command::new("systemctl").args(systemctl(&["daemon-reload"])),
         )?;
 
         if !output.status.success() {
@@ -157,7 +157,14 @@ pub(crate) fn reload(path: &Path) -> Result<(), PluginError> {
     #[cfg(target_os = "windows")]
     install(path, &std::fs::read_to_string(path)?)?;
 
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    // launchd keeps a loaded job's old copy, relaunching it with the old environment, so the
+    // job is unloaded and the next start loads the file as it is now; a job not loaded is fine.
+    #[cfg(target_os = "macos")]
+    {
+        let _ = command_output(std::process::Command::new("launchctl").arg("unload").arg(path))?;
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     let _ = path;
 
     Ok(())

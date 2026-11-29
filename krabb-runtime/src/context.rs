@@ -33,10 +33,11 @@ pub(super) fn append(
     store: &state::Store,
     current: &str,
     scope: &[sharing::Principal],
+    reach: sharing::Visibility,
     config: &Config,
 ) {
     if let Some(owner) = store.sessions.get(current).and_then(sharing::session_principal) {
-        permissions(messages, current, &owner, config);
+        permissions(messages, current, &owner, reach, config);
     }
 
     append_with_owner(messages, store, current, scope, config, None);
@@ -49,8 +50,10 @@ pub(super) fn origin(
     origin: &crate::origin::Origin,
     config: &Config,
 ) {
-    permissions(messages, current, &origin.source(), config);
-    let scope = sharing::sources(config, &origin.source(), sharing::Data::Context);
+    let reach = crate::access::resolve(config, origin).reach();
+
+    permissions(messages, current, &origin.source(), reach, config);
+    let scope = sharing::sources(config, &origin.source(), sharing::Data::Context, reach);
     append_with_owner(messages, store, current, &scope, config, Some(&origin.session));
 }
 
@@ -260,9 +263,11 @@ fn permissions(
     messages: &mut Vec<Message>,
     current: &str,
     recipient: &sharing::Principal,
+    reach: sharing::Visibility,
     config: &Config,
 ) {
-    let policies = sharing::sources(config, recipient, sharing::Data::Permissions).into_iter()
+    let policies = sharing::sources(config, recipient, sharing::Data::Permissions, reach)
+        .into_iter()
         .filter(|source| source != recipient)
         .filter_map(|source| {
             let (tools, shell, approval) = match &source {
@@ -540,7 +545,13 @@ mod tests {
         let telegram = sharing::Principal::Channel("telegram".into());
         let mut messages = Vec::new();
 
-        permissions(&mut messages, "telegram-chat", &telegram, &config);
+        permissions(
+            &mut messages,
+            "telegram-chat",
+            &telegram,
+            sharing::Visibility::Integration,
+            &config,
+        );
 
         let text = messages[0].content[0].render();
 

@@ -15,10 +15,15 @@ const UNSUPPORTED: &str = "this platform runs shell commands only in a container
 
 const INVALID: &str = "KRABB_SANDBOX_RUNTIME or KRABB_SANDBOX_IMAGE is invalid.";
 
-/// Where the tools plugin runs approved shell commands.
+const ADVISORY: &str = "No container or OS sandbox is available, so the workspace limit is \
+                        advisory: commands can open any file this user can";
+
+/// Where the tools plugin runs approved shell commands: a container, then an OS sandbox, then
+/// the host.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Place {
     Host { root: bool },
+    Sandbox(PathBuf),
     Container(String),
     Plugin(String),
     Unsupported,
@@ -27,9 +32,19 @@ pub(crate) enum Place {
 
 impl Place {
     /// Mirrors the tools plugin's sandbox settings, on a host that may or may not support
-    /// uncontained commands.
-    pub(crate) fn of(runtime: Option<&str>, image: Option<&str>, host: bool, root: bool) -> Self {
-        let uncontained = if host { Self::Host { root } } else { Self::Unsupported };
+    /// uncontained commands, with SANDBOX naming the folder an OS sandbox would confine.
+    pub(crate) fn of(
+        runtime: Option<&str>,
+        image: Option<&str>,
+        host: bool,
+        root: bool,
+        sandbox: Option<&Path>,
+    ) -> Self {
+        let uncontained = match sandbox {
+            Some(folder) => Self::Sandbox(folder.to_path_buf()),
+            None if host => Self::Host { root },
+            None => Self::Unsupported,
+        };
 
         match runtime {
             None | Some("off") if image.is_some() => Self::Invalid,
@@ -48,28 +63,49 @@ impl Place {
         let runtime = value("KRABB_SANDBOX_RUNTIME");
         let image = value("KRABB_SANDBOX_IMAGE");
         let host = cfg!(any(unix, windows));
+        let workspace = home::workspace_root();
+        let sandbox =
+            krabb_process::supports(std::slice::from_ref(&workspace)).then_some(&*workspace);
 
-        Self::of(runtime.as_deref(), image.as_deref(), host, root())
+        Self::of(runtime.as_deref(), image.as_deref(), host, root(), sandbox)
     }
 
     /// Where commands run. ADMIN is the turn's admin level under a preset, so the model
     /// learns which approved commands sudo can run.
-    fn text(&self, admin: Option<access::Elevation>) -> String {
+    fn text(&self, admin: Option<access::Elevation>, reach: Option<&str>) -> String {
         match self {
-            Self::Host { root: true } => "on the host as root, starting in the workspace".into(),
+            Self::Host { root: true } => {
+                format!("on the host as root, starting in the workspace. {ADVISORY}")
+            }
 
             Self::Host { root: false } => format!(
-                "on the host as Krabb's own user, starting in the workspace{}",
-                match admin.filter(|level| *level != access::Elevation::None) {
-                    _ if !cfg!(target_os = "linux") => String::new(),
+                "on the host as Krabb's own user, starting in the workspace. {ADVISORY}{}",
+                admin_note(admin)
+            ),
 
-                    Some(level) => format!(
-                        ". Only admin commands within the {level} admin level can use sudo, each \
-                         after approval"
-                    ),
+            Self::Sandbox(_) if reach == Some("host") && admin.is_none() => format!(
+                "on the host as Krabb's own user, starting in the workspace. The OS sandbox \
+                 applies once the owner picks a security preset; until then the workspace limit \
+                 is advisory and commands can open any file this user can{}",
+                admin_note(admin)
+            ),
 
-                    None => ". Commands cannot gain privileges, so sudo does not work".into(),
-                }
+            Self::Sandbox(_) if reach == Some("host") => format!(
+                "on the host as Krabb's own user without an OS sandbox, because this role has \
+                 system files and full admin rights{}",
+                admin_note(admin)
+            ),
+
+            Self::Sandbox(_) => format!(
+                "in an OS sandbox that reaches {}, a temporary folder, and system programs, with \
+                 network access; Krabb's home, its credentials, and the user's SSH and GnuPG keys \
+                 stay out of reach{}",
+                match reach {
+                    Some("system") => "the workspace and, read-only, the whole filesystem",
+                    Some("home") => "the workspace and, read-only, the user's home folder",
+                    _ => "only the workspace",
+                },
+                admin_note(admin)
             ),
 
             Self::Container(runtime) => format!(
@@ -80,6 +116,22 @@ impl Place {
             Self::Plugin(owner) => format!("through the {owner} plugin"),
             Self::Unsupported | Self::Invalid => String::new(),
         }
+    }
+}
+
+/// What sudo can do for the turn's commands, given its ADMIN level under a preset.
+fn admin_note(admin: Option<access::Elevation>) -> String {
+    if !cfg!(target_os = "linux") {
+        return String::new();
+    }
+
+    match admin.filter(|level| *level != access::Elevation::None) {
+        Some(level) => format!(
+            ". Only admin commands within the {level} admin level can use sudo, each after \
+             approval, and they run outside any OS sandbox"
+        ),
+
+        None => ". Commands cannot gain privileges, so sudo does not work".into(),
     }
 }
 
@@ -136,6 +188,7 @@ pub(crate) struct Policy {
     pub fix: Option<String>,
     pub section: Option<String>,
     pub admin: Option<access::Elevation>,
+    pub reach: Option<&'static str>,
 }
 
 pub(crate) struct Permissions {
@@ -148,6 +201,7 @@ pub(crate) struct Permissions {
     pub asking: Asking,
     pub section: Option<String>,
     pub admin: Option<access::Elevation>,
+    pub reach: Option<&'static str>,
 }
 
 impl Permissions {
@@ -186,6 +240,7 @@ impl Permissions {
             asking: policy.asking,
             section: policy.section,
             admin: policy.admin,
+            reach: policy.reach,
         }
     }
 
@@ -245,7 +300,7 @@ impl Permissions {
             (Shell::Available(_), Err(reason)) => format!("no, because {reason}"),
 
             (Shell::Available(place), Ok(gate)) => {
-                format!("available {gate}, {}.", place.text(self.admin))
+                format!("available {gate}, {}.", place.text(self.admin, self.reach))
             }
         }
     }
@@ -309,6 +364,7 @@ mod tests {
             fix: None,
             section: None,
             admin: None,
+            reach: None,
         }
     }
 
@@ -323,6 +379,7 @@ mod tests {
             asking: Asking::Prompt,
             section: Some("channels.telegram".into()),
             admin: None,
+            reach: None,
         }
     }
 
@@ -383,21 +440,38 @@ mod tests {
 
     #[test]
     fn mirrors_the_tools_plugin_sandbox_settings() {
-        assert_eq!(Place::of(None, None, true, false), Place::Host { root: false });
-        assert_eq!(Place::of(Some("off"), None, true, true), Place::Host { root: true });
-        assert_eq!(Place::of(None, None, false, false), Place::Unsupported);
+        let folder = Path::new("/work");
+
+        assert_eq!(Place::of(None, None, true, false, None), Place::Host { root: false });
+        assert_eq!(Place::of(Some("off"), None, true, true, None), Place::Host { root: true });
+        assert_eq!(Place::of(None, None, false, false, None), Place::Unsupported);
+
+        assert_eq!(Place::of(None, None, true, false, Some(folder)), Place::Sandbox(folder.into()));
+        assert_eq!(
+            Place::of(Some("off"), None, true, true, Some(folder)),
+            Place::Sandbox(folder.into())
+        );
 
         assert_eq!(
-            Place::of(Some("podman"), Some("alpine:3"), false, false),
+            Place::of(Some("podman"), Some("alpine:3"), false, false, None),
             Place::Container("podman".into())
         );
 
-        assert_eq!(Place::of(Some("docker"), None, true, false), Place::Invalid);
-        assert_eq!(Place::of(Some("docker"), Some("-x"), true, false), Place::Invalid);
-        assert_eq!(Place::of(Some("lxc"), Some("alpine"), true, false), Place::Invalid);
-        assert_eq!(Place::of(None, Some("alpine"), true, false), Place::Invalid);
-        assert_eq!(Place::of(Some("off"), Some("alpine"), true, false), Place::Invalid);
+        assert_eq!(
+            Place::of(Some("docker"), Some("alpine:3"), true, false, Some(folder)),
+            Place::Container("docker".into())
+        );
+
+        assert_eq!(Place::of(Some("docker"), None, true, false, Some(folder)), Place::Invalid);
+        assert_eq!(Place::of(Some("docker"), Some("-x"), true, false, None), Place::Invalid);
+        assert_eq!(Place::of(Some("lxc"), Some("alpine"), true, false, None), Place::Invalid);
+        assert_eq!(Place::of(None, Some("alpine"), true, false, None), Place::Invalid);
+        assert_eq!(Place::of(Some("off"), Some("alpine"), true, false, None), Place::Invalid);
         assert!(!matches!(Place::current(), Place::Plugin(_)));
+
+        if cfg!(windows) {
+            assert!(!matches!(Place::current(), Place::Sandbox(_)));
+        }
     }
 
     #[test]
@@ -422,13 +496,14 @@ mod tests {
     fn names_the_admin_level_that_may_use_sudo() {
         let packages = Permissions {
             admin: Some(access::Elevation::Packages),
+            reach: None,
             ..telegram(ApprovalMode::Prompt)
         };
 
         assert!(
             render(&packages).contains(
                 "Only admin commands within the packages admin level can use sudo, each after \
-                 approval."
+                 approval, and they run outside any OS sandbox."
             ),
             "{}",
             render(&packages)
@@ -451,10 +526,51 @@ mod tests {
 
         assert!(text.contains(
             "- Shell commands: available without asking, on the host as root, starting in the \
-             workspace.\n"
+             workspace. No container or OS sandbox is available, so the workspace limit is \
+             advisory: commands can open any file this user can.\n"
         ));
 
         assert!(!text.contains("sudo"));
+
+        let host = Permissions {
+            shell: Shell::Available(Place::Host { root: false }),
+            ..telegram(ApprovalMode::Auto)
+        };
+
+        assert!(render(&host).contains("as Krabb's own user, starting in the workspace"));
+        assert!(render(&host).contains("so the workspace limit is advisory"));
+
+        let confined = Permissions {
+            shell: Shell::Available(Place::Sandbox("/work".into())),
+            ..telegram(ApprovalMode::Auto)
+        };
+
+        assert!(render(&confined).contains(
+            "- Shell commands: available without asking, in an OS sandbox that reaches only the \
+             workspace, a temporary folder, and system programs, with network access; Krabb's \
+             home, its credentials, and the user's SSH and GnuPG keys stay out of reach"
+        ));
+
+        let home = Permissions { reach: Some("home"), ..confined };
+
+        assert!(
+            render(&home).contains("reaches the workspace and, read-only, the user's home folder")
+        );
+
+        let open = Permissions {
+            shell: Shell::Available(Place::Sandbox("/work".into())),
+            reach: Some("host"),
+            admin: Some(access::Elevation::Full),
+            ..telegram(ApprovalMode::Auto)
+        };
+
+        assert!(
+            render(&open).contains("without an OS sandbox, because this role has system files")
+        );
+
+        let legacy = Permissions { admin: None, ..open };
+
+        assert!(render(&legacy).contains("The OS sandbox applies once the owner picks a security"));
 
         let contained = Permissions {
             shell: Shell::Available(Place::Container("docker".into())),

@@ -1,8 +1,93 @@
 # Storage
 
-Krabb separates installation settings, durable service data, runtime files,
-diagnostics, and conversation workspaces. `KRABB_HOME` defaults to
-`$XDG_CONFIG_HOME/krabb` or `$HOME/.config/krabb`; an explicit override wins.
+Krabb keeps five kinds of files, each in the folder your OS expects for it, so backups,
+dotfile syncs, and cleanups treat each kind the right way.
+
+## Folders
+
+| Kind | Holds | Linux | macOS | Windows |
+| --- | --- | --- | --- | --- |
+| config | `config.toml`, `plugins.lock` | `$XDG_CONFIG_HOME/krabb`, or `~/.config/krabb` | `~/Library/Application Support/Krabb` | `%APPDATA%\Krabb` |
+| data | Sessions, memory, credentials, plugins, the workspace | `$XDG_DATA_HOME/krabb`, or `~/.local/share/krabb` | `~/Library/Application Support/Krabb` | `%LOCALAPPDATA%\Krabb` |
+| state | `logs/` | `$XDG_STATE_HOME/krabb`, or `~/.local/state/krabb` | `~/Library/Logs/Krabb` | `%LOCALAPPDATA%\Krabb` |
+| cache | Files Krabb can download again | `$XDG_CACHE_HOME/krabb`, or `~/.cache/krabb` | `~/Library/Caches/Krabb` | `%LOCALAPPDATA%\Krabb\cache` |
+| runtime | The daemon's lock, address, and token | `run/` in state | `~/Library/Application Support/Krabb/run` | `%LOCALAPPDATA%\Krabb\run` |
+
+The first of these that is set decides each folder:
+
+1. `KRABB_CONFIG_DIR`, `KRABB_DATA_DIR`, `KRABB_STATE_DIR`, `KRABB_CACHE_DIR`, or
+   `KRABB_RUNTIME_DIR` moves that one kind.
+2. `KRABB_HOME` keeps every kind in one folder, laid out as below, for containers, tests,
+   and portable installs.
+3. A home from before this layout, in `~/.config/krabb`, stays in use as one folder until
+   you move it with `krabb migrate`.
+4. The OS standard folder in the table. `XDG_*` variables count only when they are
+   absolute paths. The runtime folder ignores `XDG_RUNTIME_DIR` and `TMPDIR`, which a
+   service and a shell often see differently, so every command finds the same daemon.
+
+`krabb doctor` and `krabb status` print each folder and what set it. Credentials stay in
+data, never beside `config.toml`, and their encryption key is kept in the OS keyring when
+one is available. The service gets the same folders, since `krabb service install` writes
+them into its definition. On Windows that definition is kept in `%APPDATA%\Krabb`, not in
+the profile folder.
+
+## System Install
+
+`sudo krabb service install --system` installs Krabb for a whole machine: a service run by
+its own account, `krabb` (`_krabb` on macOS), with the system folders:
+
+| Kind | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| config | `/etc/krabb` | `/Library/Application Support/Krabb` | `%ProgramData%\Krabb` |
+| data | `/var/lib/krabb` | `/Library/Application Support/Krabb` | `%ProgramData%\Krabb` |
+| state | `/var/log/krabb` | `/Library/Logs/Krabb` | `%ProgramData%\Krabb` |
+| cache | `/var/cache/krabb` | `/Library/Caches/Krabb` | `%ProgramData%\Krabb\cache` |
+| runtime | `/run/krabb` | `/Library/Application Support/Krabb/run` | `%ProgramData%\Krabb\run` |
+
+Install Krabb for everyone first, such as with `KRABB_PREFIX=/usr/local` for the
+installer, since the service account cannot enter a person's home. The install creates the
+account when it is missing and gives it the folders, which only it can open. On Linux the
+unit lives in `/etc/systemd/system`, runs with `ProtectSystem=strict`, and logs to the
+journal; on macOS it is a LaunchDaemon in `/Library/LaunchDaemons`. The service keeps its
+credential key in a file only the account can read, since a system keyring needs a person
+to unlock it; save secrets with `sudo krabb <id> setup`, which runs as the account, rather
+than in the environment of the install.
+
+An administrator's `sudo krabb` commands use the system home whenever one is installed, and
+run as the service account, so every file they write stays the service's; installing the
+service and updating Krabb keep the administrator's rights. `KRABB_<KIND>_DIR` and
+`KRABB_HOME` still move each folder, and `krabb doctor` reports `Mode: system service`.
+`krabb service uninstall` removes the service and keeps every folder.
+
+## Moving An Older Home
+
+Homes from before 0.1.0-rc.7 kept every kind in `~/.config/krabb`. Moving one into the
+folders above is a required step of the update to this layout: `krabb update` moves it
+while the daemon is stopped, and if the move fails the update fails and the previous
+version comes back with its home. A Krabb installed over an older home without `krabb
+update` moves it at its first command other than `krabb service` and `krabb version`, and
+that command stops if the move fails; `krabb migrate` does the same by hand.
+
+1. It copies everything except locks and caches into a staging folder beside the new data
+   folder, and checks the copy byte for byte. Paths that Krabb saved inside the home, such
+   as each session's worktree, are rewritten, and Git is pointed at the moved worktrees.
+2. One rename makes the copy the home, and a `moved.json` marker in the old folder names
+   where it went, so a `KRABB_HOME` that still names the old folder finds the new ones.
+3. The service is installed again for the new folders and started.
+
+An interrupted move leaves the old home in use, and the next try starts over. The old
+folder stays until `krabb migrate --finish` deletes it; on Linux its `config.toml` and
+`plugins.lock` stay, since that folder is the config folder. `krabb update --rollback`
+to a version from before the move asks, then moves the home back first and keeps changes
+made since the move in a `<data>.undone` folder. A different `config.toml` already in
+the config folder is kept as `config.toml.replaced`. On Windows a link inside the home
+stops the move, since it cannot be copied as a link there. An update moves a home in the
+old default folder even when `KRABB_HOME` names it, as every service from before
+0.1.0-rc.7 does; a home anywhere else stays in its one folder.
+
+## Inside The Home
+
+With `KRABB_HOME`, or in a home from before this layout, every kind sits in one folder:
 
 ```text
 KRABB_HOME/

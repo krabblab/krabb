@@ -389,7 +389,7 @@ impl Guide {
     }
 
     fn require_home(&self) -> Result<(), Error> {
-        if crate::home::regular_file_present(&self.root.join("config.toml")) {
+        if crate::home::regular_file_present(&crate::home::at(&self.root, "config.toml")) {
             Ok(())
         } else {
             Err("Krabb is not initialized.\nCreate it with `krabb init home`.".into())
@@ -399,7 +399,7 @@ impl Guide {
     fn home(&mut self) -> Result<Flow, Error> {
         self.section("Home");
 
-        if crate::home::regular_file_present(&self.root.join("config.toml")) {
+        if crate::home::regular_file_present(&crate::home::at(&self.root, "config.toml")) {
             self.done(&format!("Home is ready at {}.", self.root.display()));
         } else {
             crate::home::init_at(&self.root)?;
@@ -589,7 +589,7 @@ impl Guide {
 
         self.note(&format!(
             "Saved in {} for every conversation without a choice of its own.",
-            self.root.join("config.toml").display()
+            crate::home::at(&self.root, "config.toml").display()
         ));
 
         self.overridden(provider, &model)?;
@@ -898,6 +898,13 @@ impl Guide {
     fn service(&mut self) -> Result<Flow, Error> {
         self.require_home()?;
         self.section("Service");
+
+        // Setup runs as the service account there, which cannot manage the system service.
+        if krabb_file::system() {
+            self.note("Manage the system service with `sudo krabb service start` or `stop`.");
+            return Ok(Flow::Next);
+        }
+
         self.service_at(&crate::service::service_path())
     }
 

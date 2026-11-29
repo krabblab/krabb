@@ -30,6 +30,9 @@ mod tasks;
 #[cfg(unix)]
 mod isolation;
 
+#[cfg(unix)]
+mod visibility;
+
 use super::{
     ARCHIVE_LIMIT, BANNER, BANNER_COLUMNS, Cancellation, Cli, Command, CommandSpec,
     CompletionShell, Config, DeliveryCli, DeliveryCommand, DoctorArgs, Fork, Id, InitArgs,
@@ -5012,6 +5015,26 @@ fn windows_service_uses_an_unprivileged_account_from_creation() {
 }
 
 #[test]
+fn windows_service_record_leaves_the_profile_root_unless_an_older_install_is_there() {
+    let user = std::env::temp_dir().join(format!("krabb-windows-record-{}", std::process::id()));
+
+    let roaming = user.join("Roaming").into_os_string();
+
+    std::fs::create_dir_all(&user).unwrap();
+
+    let path =
+        super::windows_service_path(&user, |name| (name == "APPDATA").then(|| roaming.clone()));
+
+    assert_eq!(path, user.join("Roaming").join("Krabb").join("service.xml"));
+
+    std::fs::write(user.join("krabb-service.xml"), "<service/>").unwrap();
+
+    assert_eq!(super::windows_service_path(&user, |_| None), user.join("krabb-service.xml"));
+
+    std::fs::remove_dir_all(user).unwrap();
+}
+
+#[test]
 fn windows_service_private_state_includes_external_memory_and_its_lock() {
     let parent = Path::new("external");
 
@@ -5479,7 +5502,11 @@ async fn manages_service_definition() {
     );
 
     #[cfg(not(windows))]
-    service_at(&path, ServiceCommand::Install(super::ServiceInstall { force: false })).unwrap();
+    service_at(
+        &path,
+        ServiceCommand::Install(super::ServiceInstall { force: false, system: false }),
+    )
+    .unwrap();
 
     #[cfg(windows)]
     fs::write(&path, super::service_text(&daemon_executable().unwrap(), &[])).unwrap();
@@ -5489,7 +5516,7 @@ async fn manages_service_definition() {
     assert!(
         super::service_at_with_status(
             &path,
-            ServiceCommand::Install(super::ServiceInstall { force: false }),
+            ServiceCommand::Install(super::ServiceInstall { force: false, system: false }),
             |_, _| panic!("an existing definition must not reach the service manager"),
             || panic!("an existing definition must not query the service manager"),
             false,
@@ -5503,7 +5530,11 @@ async fn manages_service_definition() {
 
     #[cfg(not(windows))]
     {
-        service_at(&path, ServiceCommand::Install(super::ServiceInstall { force: true })).unwrap();
+        service_at(
+            &path,
+            ServiceCommand::Install(super::ServiceInstall { force: true, system: false }),
+        )
+        .unwrap();
 
         assert!(!copy.exists(), "a reinstall without secrets must not keep an older copy");
 
@@ -5758,9 +5789,12 @@ fn rejects_a_symlink_service_definition() {
 
     std::os::unix::fs::symlink(&target, &path).unwrap();
 
-    let error = service_at(&path, ServiceCommand::Install(super::ServiceInstall { force: false }))
-        .unwrap_err()
-        .to_string();
+    let error = service_at(
+        &path,
+        ServiceCommand::Install(super::ServiceInstall { force: false, system: false }),
+    )
+    .unwrap_err()
+    .to_string();
 
     assert!(error.contains("symbolic link"));
     assert!(!target.exists());
@@ -6168,6 +6202,7 @@ fn plugin_commands_reserve_native_names_and_detect_duplicates() {
         super::validate_commands(
             &root,
             "second",
+            &[],
             &[CommandSpec {
                 name: "login".into(),
                 description: "Log in.".into(),
@@ -6181,6 +6216,7 @@ fn plugin_commands_reserve_native_names_and_detect_duplicates() {
         super::validate_commands(
             &root,
             "third-party",
+            &[],
             &[CommandSpec {
                 name: "memory".into(),
                 description: "Shadow Krabb memory.".into(),
@@ -6194,6 +6230,7 @@ fn plugin_commands_reserve_native_names_and_detect_duplicates() {
         super::validate_commands(
             &root,
             "sqlite",
+            &["store".to_owned()],
             &[CommandSpec {
                 name: "data".into(),
                 description: "Manage structured SQLite data.".into(),
@@ -6206,7 +6243,22 @@ fn plugin_commands_reserve_native_names_and_detect_duplicates() {
     assert!(
         super::validate_commands(
             &root,
+            "zep",
+            &["memory".to_owned()],
+            &[CommandSpec {
+                name: "memory".into(),
+                description: "Search and manage memories.".into(),
+                interactive: false,
+            }]
+        )
+        .is_ok()
+    );
+
+    assert!(
+        super::validate_commands(
+            &root,
             "memory",
+            &["memory".to_owned()],
             &[CommandSpec {
                 name: "memory".into(),
                 description: "Search and manage memories.".into(),
@@ -6220,6 +6272,7 @@ fn plugin_commands_reserve_native_names_and_detect_duplicates() {
         super::validate_commands(
             &root,
             "tui",
+            &["client".to_owned()],
             &[CommandSpec {
                 name: "tui".into(),
                 description: "Open the terminal interface.".into(),
@@ -6233,6 +6286,7 @@ fn plugin_commands_reserve_native_names_and_detect_duplicates() {
         super::validate_commands(
             &root,
             "second",
+            &[],
             &[CommandSpec {
                 name: "status".into(),
                 description: "Shadow status.".into(),
@@ -6514,6 +6568,7 @@ fn krabb_owned_plugin_commands_are_conditional_native_commands() {
         super::validate_commands(
             &root,
             "third-party",
+            &[],
             &[CommandSpec {
                 name: "memory".into(),
                 description: "Shadow memory.".into(),
@@ -6527,6 +6582,7 @@ fn krabb_owned_plugin_commands_are_conditional_native_commands() {
         super::validate_commands(
             &root,
             "third-party",
+            &[],
             &[CommandSpec {
                 name: "data".into(),
                 description: "Shadow SQLite data.".into(),
@@ -6722,7 +6778,7 @@ fn cli_exposes_global_modes_and_aliases() {
     assert!(matches!(
         cli.command,
         Command::Service {
-            command: ServiceCommand::Install(super::ServiceInstall { force: true })
+            command: ServiceCommand::Install(super::ServiceInstall { force: true, system: false })
         }
     ));
 
@@ -8237,6 +8293,7 @@ done
                             &super::sharing::principal(channel),
                             "owner-session",
                             super::sharing::Data::Schedules,
+                            super::sharing::Visibility::Integration,
                         )
                         .unwrap()
                     }

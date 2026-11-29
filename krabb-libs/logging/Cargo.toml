@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 krabb-date.workspace = true
+krabb-file = { path = "../file" }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 serde_json.workspace = true

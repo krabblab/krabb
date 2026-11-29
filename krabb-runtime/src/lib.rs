@@ -51,6 +51,7 @@ mod choice;
 mod cli;
 mod clients;
 mod compaction;
+mod composition;
 mod context;
 #[cfg(test)]
 mod context_tests;
@@ -80,6 +81,7 @@ mod locks;
 pub(crate) mod logging;
 mod media;
 mod messaging;
+mod migrate;
 mod onboard;
 mod operations;
 mod origin;
@@ -137,6 +139,7 @@ mod sources;
 pub(crate) mod state;
 mod status;
 mod storage;
+mod system;
 pub(crate) mod terminal;
 mod turns;
 mod typing;
@@ -295,6 +298,10 @@ impl Cancellation {
 pub(crate) struct Plugins {
     config: Arc<Config>,
     selection: Arc<Mutex<Option<selection::Policy>>>,
+    /// The `[plugins]` table after a reload, which replaces the one in `config`.
+    composition: Arc<Mutex<Option<composition::Table>>>,
+    /// The scheduler a schedule loop serves, so its tasks finish where they were claimed.
+    owner: Option<Arc<str>>,
     items: Arc<RwLock<BTreeMap<String, Arc<Live>>>>,
     detached: Arc<RwLock<BTreeSet<String>>>,
     /// Why each plugin that the daemon could not start failed, redacted and bounded.
@@ -317,9 +324,32 @@ struct ToolRegistry {
     cleanup: process::Cleanup,
     route: Arc<routing::State>,
     source: Option<sharing::Principal>,
+    grant: Option<access::Grant>,
     execution: state::SessionKind,
     run: Option<krabb_core::task::Run>,
     restart: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl ToolRegistry {
+    /// How far this turn's data reaches. A registry no turn set up stays within its own
+    /// conversation under a preset, so a missed path cannot widen what a role sees.
+    fn reach(&self, config: &Config) -> sharing::Visibility {
+        match self.grant {
+            Some(grant) => grant.reach(),
+            None if access::legacy(config) => sharing::Visibility::Integration,
+            None => sharing::Visibility::Chat,
+        }
+    }
+
+    /// How far this turn's file tools and shell reach. A registry no turn set up keeps to the
+    /// workspace under a preset.
+    fn files(&self, config: &Config) -> Option<&'static str> {
+        match self.grant {
+            Some(grant) => access::files::reach(&grant),
+            None if access::legacy(config) => Some("host"),
+            None => Some("workspace"),
+        }
+    }
 }
 
 /// A host tool name that a plugin tried to register.
@@ -332,6 +362,8 @@ impl Default for Plugins {
         Self {
             config: Arc::new(Config::default()),
             selection: Arc::new(Mutex::new(None)),
+            composition: Arc::new(Mutex::new(None)),
+            owner: None,
             items: Arc::new(RwLock::new(BTreeMap::new())),
             detached: Arc::new(RwLock::new(BTreeSet::new())),
             failures: Arc::new(RwLock::new(BTreeMap::new())),
@@ -413,6 +445,44 @@ impl Drop for CancelPluginCall {
 }
 
 impl Live {
+    /// Calls the plugin within LIMIT, counted from when the call is sent rather than while it
+    /// waits behind another caller. A call that runs out restarts the plugin under the lock it
+    /// already holds, so its late answer is never read as the reply to a later call.
+    pub(crate) async fn call_within(
+        &self,
+        request: Request,
+        limit: std::time::Duration,
+    ) -> Option<krabb_core::Result<Response>> {
+        let mut cancel =
+            request.id().map(|id| CancelPluginCall::new(Arc::clone(&self.process), id));
+
+        let mut slot = self.process.lock().await;
+
+        let Some(process) = slot.as_mut() else {
+            return Some(Err(krabb_core::Error::Protocol("Plugin is stopped.".into())));
+        };
+
+        let request = messaging::prepare(request, &process.hello.formats);
+        let outcome = tokio::time::timeout(limit, process.call(request)).await;
+
+        // A restart drops whatever the call left behind, so a cancel note would be moot.
+        if let Some(cancel) = cancel.as_mut() {
+            cancel.disarm();
+        }
+
+        match outcome {
+            Ok(result) => Some(result),
+
+            Err(_) => {
+                if process.restart().await.is_ok() {
+                    self.restart_generation.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+
+                None
+            }
+        }
+    }
+
     fn new(process: impl Into<Process>) -> Self {
         let process = process.into();
 
@@ -514,6 +584,10 @@ impl Plugins {
     }
 
     async fn find(&self, capability: Capability) -> Option<(String, Arc<Live>)> {
+        if capability.composition() == krabb_core::Composition::Primary {
+            return self.primary(capability).await;
+        }
+
         self.items
             .read()
             .await
@@ -1126,6 +1200,8 @@ pub(crate) struct Config {
     visibility: Vec<sharing::Rule>,
     #[serde(default)]
     clients: BTreeMap<String, ClientConfig>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    plugins: composition::Table,
 }
 
 impl Default for Config {
@@ -1148,6 +1224,7 @@ impl Default for Config {
             channels: BTreeMap::new(),
             visibility: Vec::new(),
             clients: BTreeMap::new(),
+            plugins: BTreeMap::new(),
         }
     }
 }
@@ -1250,6 +1327,7 @@ impl Config {
         self.inference.validate()?;
         self.operations.validate()?;
         selection::validate(self.provider.as_deref(), self.model.as_deref())?;
+        composition::validate(&self.plugins)?;
 
         for (id, channel) in &self.channels {
             if !valid(id) {
@@ -1617,6 +1695,22 @@ pub async fn cli() -> ExitCode {
 
     let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
 
+    if let Command::Service { command: ServiceCommand::Install(install) } = &cli.command
+        && install.system
+    {
+        krabb_file::use_system();
+    }
+
+    system::detect();
+
+    if krabb_file::system() && access::superuser() {
+        krabb_file::skip_file_logs();
+    }
+
+    if let Some(code) = system::as_account(&cli.command) {
+        return code;
+    }
+
     let runtime_command_args = match &cli.command {
         Command::Memory(command_args) | Command::Tui(command_args) => {
             Some((command_args.args.as_slice(), true))
@@ -1930,6 +2024,7 @@ fn command_label(command: &Command) -> &'static str {
         Command::Validate(_) => "validate",
         Command::Import(_) => "import",
         Command::Update(_) => "update",
+        Command::Migrate(_) => "migrate",
         Command::External(args) => match args.first().map(String::as_str) {
             Some("session") => "session",
             Some("delivery") => "delivery",
@@ -1959,6 +2054,10 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // must never restore or start; recovery itself is tested on temporary homes.
     if recovers(&cli.command) && !cfg!(test) {
         upgrade::before_command(&home(), &service_path(), json).await?;
+    }
+
+    if moves(&cli.command) && !cfg!(test) {
+        migrate::automatic(json)?;
     }
 
     if schema_gated(&cli.command) {
@@ -2009,6 +2108,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Command::Validate(args) => validate_krabfile(args, json)?,
         Command::Import(args) => import_krabfile(args, json)?,
         Command::Update(options) => upgrade::run(options, &home(), json).await?,
+        Command::Migrate(args) => migrate::run(args, json).await?,
         Command::External(args) => external_command(args, json).await?,
     }
 
@@ -2018,7 +2118,25 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 /// `update` settles an interrupted update itself, and version or completion output must not
 /// wait on one.
 fn recovers(command: &Command) -> bool {
-    !matches!(command, Command::Version(_) | Command::Completion { .. } | Command::Update(_))
+    !matches!(
+        command,
+        Command::Version(_) | Command::Completion { .. } | Command::Update(_) | Command::Migrate(_)
+    )
+}
+
+/// Whether COMMAND first moves a home from before 0.1.0-rc.7.
+///
+/// Service commands are left alone, since the uninstaller runs `service uninstall` against the
+/// folder it is about to purge, and so is a rollback, which goes back to the old layout. Reading
+/// the version, completing shells, and moving by hand need no move either.
+fn moves(command: &Command) -> bool {
+    !matches!(
+        command,
+        Command::Version(_)
+            | Command::Completion { .. }
+            | Command::Migrate(_)
+            | Command::Service { .. }
+    ) && !matches!(command, Command::Update(options) if options.rollback)
 }
 
 fn schema_gated(command: &Command) -> bool {
@@ -2034,6 +2152,7 @@ fn schema_gated(command: &Command) -> bool {
 
 fn completion(shell: CompletionShell) -> std::io::Result<()> {
     let mut command = completion_command();
+
     let mut output = std::io::BufWriter::new(std::io::stdout().lock());
     let name = completion_name();
 
@@ -2262,23 +2381,32 @@ async fn append_installed_memory_context(
     scope: &str,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let lock = load_lock_at(root)?;
-    let memory = lock
-        .plugins
-        .iter()
-        .find(|(_, entry)| entry.capabilities.iter().any(|capability| capability == "memory"));
-
-    let Some((id, _)) = memory else {
-        return Ok(());
-    };
-
     let config = load_config_at(root)?;
+    let members = composition::installed(&Capability::Memory, &config.plugins, &lock);
+
+    if members.all().next().is_none() {
+        return Ok(());
+    }
 
     config
         .validate()
         .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { error.into() })?;
 
-    let plugins = Plugins::default();
-    load_plugin(root, id, Some(Capability::Memory), false, &config, &plugins).await?;
+    let plugins = Plugins { config: Arc::new(config.clone()), ..Plugins::default() };
+
+    for id in members.all() {
+        let loaded = load_plugin(root, id, Some(Capability::Memory), false, &config, &plugins);
+
+        // The primary must answer, while an additional plugin that fails to start only
+        // leaves its own entries out.
+        if let Err(error) = loaded.await {
+            if members.primary == Some(id) {
+                return Err(error);
+            }
+
+            warn!(plugin = %id, error = %diagnostic(sentence(error.to_string())), "An additional memory plugin did not start.");
+        }
+    }
 
     let mut call = 1;
     append_memory_context(&plugins, messages, scope, &mut call).await;
@@ -2380,7 +2508,7 @@ fn setting_value(raw: &str) -> Result<toml_edit::Value, toml_edit::TomlError> {
 }
 
 fn save_setting(root: &Path, key: &str, value: toml_edit::Value) -> Result<Config, PluginError> {
-    let path = root.join("config.toml");
+    let path = crate::home::at(root, "config.toml");
     let text = load_config_text(root)?.ok_or("Configuration was not found.")?;
     let parts = key.split('.').collect::<Vec<_>>();
 
@@ -2554,7 +2682,8 @@ fn serves(service: &Path, root: &Path) -> bool {
 /// Restarts the daemon through its service manager, which starts the new process even when
 /// the caller is the daemon itself. Returns false when no active service manages it.
 fn restart_service(root: &Path) -> Result<bool, PluginError> {
-    if !service_managed(root)? {
+    // A system daemon runs as its own account, which may not control the system manager.
+    if !service_managed(root)? || krabb_file::system() {
         return Ok(false);
     }
 
@@ -2609,15 +2738,23 @@ async fn restart_daemon(root: &Path) -> Result<bool, PluginError> {
         return Err("The daemon did not stop, refusing to start a second instance.".into());
     }
 
-    let executable = daemon_executable()?;
-    std::process::Command::new(executable)
-        .env("KRABB_HOME", root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+    // The system manager starts a system daemon again by itself, a few seconds later.
+    let attempts = if krabb_file::system() {
+        300
+    } else {
+        let executable = daemon_executable()?;
 
-    for _ in 0..100 {
+        std::process::Command::new(executable)
+            .envs(crate::home::child_variables(root))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+
+        100
+    };
+
+    for _ in 0..attempts {
         if control_at("status", serde_json::json!({}), root).await?.is_some() {
             return Ok(true);
         }
@@ -3362,7 +3499,7 @@ fn load_config_text(root: &Path) -> Result<Option<String>, PluginError> {
 
     let _lock = metadata_lock(root)?;
 
-    load_metadata(&root.join("config.toml"), LOCK_LIMIT)?
+    load_metadata(&crate::home::at(root, "config.toml"), LOCK_LIMIT)?
         .map(String::from_utf8)
         .transpose()
         .map_err(Into::into)
@@ -3382,7 +3519,7 @@ fn load_lock_at(root: &Path) -> Result<Lock, Box<dyn std::error::Error + Send + 
 
     let _lock = metadata_lock(root)?;
 
-    let Some(bytes) = load_metadata(&root.join("plugins.lock"), LOCK_LIMIT)? else {
+    let Some(bytes) = load_metadata(&crate::home::at(root, "plugins.lock"), LOCK_LIMIT)? else {
         return Ok(Lock::default());
     };
 
@@ -3398,7 +3535,7 @@ fn save_lock_at(root: &Path, lock: &Lock) -> Result<(), Box<dyn std::error::Erro
         return Err("Plugin lock exceeds the size limit.".into());
     }
 
-    secure(root.join("plugins.lock"), bytes)?;
+    secure(crate::home::at(root, "plugins.lock"), bytes)?;
 
     Ok(())
 }
@@ -3431,9 +3568,10 @@ fn list_at(
     let plugin_root = root.join("plugins");
     let mut rows = Vec::new();
 
-    let states = load_lock_at(root)
-        .map(|lock| status::plugin_states(root, &lock, runtime))
-        .unwrap_or_default();
+    let lock = load_lock_at(root).unwrap_or_default();
+    let states = status::plugin_states(root, &lock, runtime);
+    let table = load_config_at(root).map(|config| config.plugins).unwrap_or_default();
+    let capabilities = composition::summary(&table, &lock);
 
     if plugin_root.exists() {
         for entry in std::fs::read_dir(&plugin_root)? {
@@ -3462,12 +3600,17 @@ fn list_at(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
                 "items": rows,
+                "capabilities": capabilities,
             }))?
         );
     } else if rows.is_empty() {
         println!("{NO_PLUGINS}");
     } else {
         println!("{}", format_plugin_list(&rows, page)?);
+
+        let lines = capabilities.iter().map(composition::line).collect::<Vec<_>>();
+
+        println!("\nCapabilities\n{}", format_tree_list(&lines));
     }
 
     Ok(())

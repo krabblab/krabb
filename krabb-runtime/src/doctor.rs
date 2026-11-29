@@ -49,7 +49,7 @@ pub(crate) fn doctor_at(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     schema::check(root)?;
 
-    let config_path = root.join("config.toml");
+    let config_path = crate::home::at(root, "config.toml");
     let plugins_path = root.join("plugins");
     let workspace_path = root.join("workspace");
     let krab_path = root.join("data/system/KRAB.md");
@@ -170,6 +170,9 @@ pub(crate) fn doctor_at(
                 },
                 "health": health,
                 "home": root,
+                "mode": if krabb_file::system() { "system" } else { "user" },
+                "account": krabb_file::system().then_some(crate::system::ACCOUNT),
+                "folders": crate::home::folders(root),
                 "plugin_integrity": "valid",
                 "plugins": {
                     "directory_present": plugins_directory_present,
@@ -270,8 +273,13 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
 
     let headline = if healthy { "is healthy" } else { "needs repair" };
 
-    let mut parts = vec![
-        format!("Home: {}", root.display()),
+    let mut parts = crate::home::folder_lines(&crate::home::folders(root));
+
+    if krabb_file::system() {
+        parts.insert(0, "Mode: system service".to_owned());
+    }
+
+    parts.extend([
         format!("Configuration: {configuration}"),
         format!("Plugins directory: {}", present(checks.plugins)),
         format!("Workspace: {}", present(checks.workspace)),
@@ -282,7 +290,7 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
             Protocol::CURRENT.major,
             Protocol::CURRENT.minor
         ),
-    ];
+    ]);
 
     let programs = if checks.missing.is_empty() {
         "found".to_owned()
@@ -317,7 +325,7 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
 
     if !checks.unranked.is_empty() {
         parts.push(format!(
-            "Channel roles: none set for {}, so everyone there only chats",
+            "Channel roles: none set for {}, so every sender there is a guest",
             checks.unranked.join(", ")
         ));
     }
@@ -403,7 +411,7 @@ mod tests {
         let text = doctor_text(Path::new("/home/owner/.krabb"), &open, 2, true);
 
         assert!(
-            text.contains("Channel roles: none set for telegram, so everyone there only chats")
+            text.contains("Channel roles: none set for telegram, so every sender there is a guest")
         );
 
         assert!(text.ends_with("`krabb config set channels.telegram.owner <your ID>`."), "{text}");

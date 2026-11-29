@@ -294,7 +294,7 @@ pub(super) fn inspect(krabb: &Path, root: &Path) -> Result<Inspection, PluginErr
     let output = command_output(
         std::process::Command::new(krabb)
             .args(["update", "--inspect", "--json"])
-            .env("KRABB_HOME", root),
+            .envs(crate::home::child_variables(root)),
     )?;
 
     if !output.status.success() {

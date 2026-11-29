@@ -56,12 +56,12 @@ pub fn retain(home: &Path) -> std::io::Result<()> {
     let month = std::time::Duration::from_secs(30 * 24 * 60 * 60);
 
     for relative in ["logs", "logs/debug", "logs/schedules"] {
-        let directory = krabb_file::directory(home, Path::new(relative))?;
+        let directory = crate::home::folder(home, relative)?;
 
         krabb_file::trim(&directory, 64 * 1024 * 1024, 1_000, month)?;
     }
 
-    let directory = krabb_file::directory(home, Path::new("cache"))?;
+    let directory = crate::home::folder(home, "cache")?;
 
     krabb_file::trim(&directory, 256 * 1024 * 1024, 1_000, month)
 }

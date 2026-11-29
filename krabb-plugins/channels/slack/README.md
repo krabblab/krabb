@@ -116,6 +116,8 @@ tab, and the conversation ID entered during setup. For service diagnostics:
 journalctl --user -u krabb.service -n 100 --no-pager
 ```
 
+See [Access](../../../krabb-docs/access.md) for what each sender may do.
+
 ## Workspace Channels
 
 Enable each conversation explicitly. Installing the app into a Slack workspace

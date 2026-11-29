@@ -116,6 +116,9 @@ pub(crate) enum Command {
     #[command(about = "Update Krabb and the plugins it needs, or roll back the last update.")]
     Update(upgrade::Options),
 
+    #[command(about = "Move a home kept in one folder into the folders your OS expects.")]
+    Migrate(migrate::Args),
+
     #[command(about = "Export the local configuration and plugin lock.")]
     Export(KrabfileExport),
     #[command(about = "Validate a Krabfile without changing local state.")]
@@ -165,8 +168,10 @@ pub(crate) struct KrabfileImport {
 pub(crate) enum PluginCommand {
     #[command(about = "Securely configure an installed plugin's secrets and settings.")]
     Setup(setup::Options),
-    #[command(about = "Test an installed plugin's connection with its saved settings.")]
-    Check(Id),
+    #[command(about = "Test an installed plugin's connection, or its conformance with --for.")]
+    Check(PluginCheck),
+    #[command(about = "Select the primary plugin for a capability, or add one with --also.")]
+    Use(PluginUse),
     #[command(about = "List installed plugins.")]
     List(ListOutput),
     #[command(visible_alias = "add", about = "Install and activate one or more plugins.")]
@@ -188,6 +193,28 @@ pub(crate) enum PluginCommand {
         about = "Uninstall one or more plugins."
     )]
     Remove(PluginUninstall),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct PluginCheck {
+    #[arg(help = "Identifier.")]
+    pub(crate) id: String,
+    #[arg(
+        long = "for",
+        value_name = "CAPABILITY",
+        help = "Run the conformance suite for a capability."
+    )]
+    pub(crate) capability: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct PluginUse {
+    #[arg(help = "Identifier.")]
+    pub(crate) id: String,
+    #[arg(long = "for", value_name = "CAPABILITY", help = "Capability the plugin serves.")]
+    pub(crate) capability: String,
+    #[arg(long, help = "Add the plugin next to the primary instead of replacing it.")]
+    pub(crate) also: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -365,6 +392,8 @@ pub(crate) struct ConfigSet {
 pub(crate) struct ServiceInstall {
     #[arg(long, help = "Replace an existing service definition.")]
     pub(crate) force: bool,
+    #[arg(long, help = "Install a system service run by its own account, as an administrator.")]
+    pub(crate) system: bool,
 }
 
 #[derive(Debug, Args)]

@@ -27,18 +27,20 @@ krabb status [--json]
 krabb version [--json]
 krabb update [<version>] [-y|--yes] [--json]
 krabb update --rollback [-y|--yes] [--json]
+krabb migrate [--finish [-y|--yes]] [--json]
 krabb completion <bash|fish|powershell|zsh>
 krabb plugin list [<page>] [--json]
-krabb plugin setup <id> [--no-activate] [--json]
-krabb plugin check <id> [--json]
-krabb <id> setup [--no-activate] [--json]
+krabb plugin setup <id> [--no-activate] [--from-env] [--json]
+krabb plugin check <id> [--for <capability>] [--json]
+krabb plugin use <id> --for <capability> [--also] [--json]
+krabb <id> setup [--no-activate] [--from-env] [--json]
 krabb plugin install <id>[@<version>|@latest]... [--source <path-or-url>] [--revision <rev>] [--link] [--unstable] [-y|--yes] [--json]
 krabb plugin versions <id> [--json]
 krabb plugin update [-y|--yes] [--json]
 krabb plugin uninstall <id>... [-y|--yes] [--force] [--json]
 krabb plugin detach <id> [--json]
 krabb plugin attach <id> [--json]
-krabb memory <status|search|list|show|remember|edit|forget|audit|converge|learning|help> [arguments...]
+krabb memory <status|search|list|show|remember|edit|forget|audit|converge|learning|help> [--plugin <id>] [arguments...]
 krabb session new <id> [--model <name>] [--json]
 krabb session list [<page>] [--json]
 krabb session show <id> [--json]
@@ -221,6 +223,7 @@ installed:
 - `krabb hatch --undo`
 - `krabb import`
 - `krabb update` and `krabb update --rollback`
+- `krabb migrate --finish`
 - `krabb plugin install`, when it replaces installed plugins
 - `krabb plugin uninstall`
 - `krabb session delete`
@@ -307,7 +310,7 @@ panels using terminal styles. Links retain visible URLs. Formatting also applies
 to streamed replies and saved history; `--once` keeps its plain output behavior.
 
 The TUI supports `/help`, `/status`, `/model`, `/session`, `/workspace`,
-`/approvals`, `/schedule`, `/memory`, `/data`, and `/plugin`. Use `/help` for
+`/approvals`, `/queue`, `/schedule`, `/memory`, `/data`, and `/plugin`. Use `/help` for
 the commands available in the current session. `/data value` manages simple
 session-scoped values; `/data database`, `/data table`, and `/data column`
 manage structured records. `/store` remains as a compatibility alias. See the
@@ -329,9 +332,12 @@ conversation. Exact commands also work while the model is busy or unavailable:
 Only the saved action runs after approval, and cancellation discards it. Task
 results still arrive in the conversation where work began.
 
-You can enter another question while a response is running. The daemon saves it
-with a task ID and answers it after the active foreground turn settles. Esc
-interrupts the current turn and preserves separately queued requests.
+You can keep typing while a response is running. Like a chat channel, the TUI
+queues each message in the session's bounded queue, shows its position, and starts
+it after the turns ahead of it. `/queue` lists queued messages and
+`/unqueue <position>` cancels one before it starts. Esc interrupts the current turn
+and keeps the queue; closing the TUI leaves the turn running, and reopening it shows
+the reply and the remaining queue.
 
 Typed `!command` shell execution requires `clients.tui.shell` and runs on the host in the
 workspace, in its own process group on Linux and macOS and in a Job Object on Windows.
@@ -374,6 +380,7 @@ conversation: `/memory` and `/data` need the conversation's tool access, and `/s
 limited to local clients. `/hatch` changes Krabb everywhere, so only the CLI, the TUI, and the
 channel's configured `owner` can use it, and the same goes for changing access with
 `/access`; a change above a role's default states its risk and needs `confirm` at the end.
+[Access](access.md) explains roles, presets, and what each one allows.
 `/model <model>` affects only this conversation.
 `/session new` archives the earlier messages. `/session clear` deletes history only
 after the same sender repeats it with the four-digit code it returns, within two
@@ -466,6 +473,8 @@ an update.
 
 ```sh
 krabb plugin list [page]
+krabb plugin check <id> --for <capability>
+krabb plugin use <id> --for <capability> [--also]
 krabb plugin install <id>[@<version>|@latest]... [--source <path-or-url>] [--revision <rev>] [--link] [--unstable]
 krabb plugin versions <id>
 krabb plugin update
@@ -502,6 +511,13 @@ the current application log file. Update previews also show the failure reason.
 `plugin list` shows each plugin's state from `krabb status`, with the reason a
 plugin failed to start and its next step, plus credential setup commands. A plugin
 whose binary is gone is `missing`; with no daemon to ask, the TUI shows `installed`.
+
+`plugin list` and `krabb status` also show each capability's composition,
+primary, and additional plugins. `plugin use <id> --for <capability>` selects
+the primary plugin for a `primary` capability, and `--also` adds a memory or
+scheduler plugin next to it. `plugin check <id> --for <capability>` runs that
+capability's read-only conformance probes; without `--for` it runs the plugin's
+connection test. See [Plugin Composition](../krabb-handbook/plugins.md#plugin-composition).
 
 `plugin update` previews changes, then replaces changed plugins after
 confirmation, including reviewed changes to capabilities, permissions, secret names,
@@ -564,14 +580,16 @@ client. Worktrees exclude all visibility grants. See
 ## Memory
 
 The memory plugin provides `krabb memory status|search|list|show|remember|edit|forget|audit|converge|learning`.
-Use `krabb memory help` for syntax. Learning defaults to `guided`; autonomous
+Use `krabb memory help` for syntax. `krabb memory` reaches the primary memory
+plugin; `--plugin <id>` reaches another installed memory plugin. Learning defaults to `guided`; autonomous
 learning is opt-in. See the
 [Memory plugin guide](../krabb-plugins/memory/README.md) for scopes and record
 behavior.
 
 ## Structured Data
 
-When SQLite is installed, `krabb data` exposes commands to create and inspect
+When SQLite is installed, `krabb data` reaches the primary store plugin, or the
+one `--plugin <id>` names, and exposes commands to create and inspect
 logical databases and tables, and insert, query, update, and delete structured
 records. The TUI offers the same operations through `/data`; those commands
 share the active TUI session's data with the agent. CLI data uses a separate
@@ -620,6 +638,9 @@ messages from entering the queue. JSON mode requires `--yes` for cleanup.
 ## Scheduling
 
 The scheduler plugin adds `krabb schedule add|list|history|update|run|retry|pause|resume|remove`.
+New schedules go to the primary scheduler. With additional schedulers, `list`
+merges every scheduler's schedules and names the owner, and controls reach the
+owner. `--plugin <id>` sends any action to one scheduler.
 Explicit CLI additions authorize immediate activation. Model-generated scheduling
 proposals follow the turn's approval policy before activation; `off` blocks them.
 Agent schedule tools use the conversation's `schedules` scope: own tasks by default,
@@ -803,6 +824,22 @@ service; this stops the service, so run `krabb service start` afterward. Failed 
 retain the unprivileged identity when restoring the previous configuration.
 Private files remain accessible to the data-owning account after service writes.
 See [Workflows](workflows.md) for platform setup.
+
+
+### System Service
+
+`sudo krabb service install --system` installs a system service run by its own account,
+with the system folders in [Storage](storage.md#system-install). Later `sudo krabb`
+commands, `service start`, `stop`, and `uninstall` included, find the system install on
+their own.
+
+### Moving An Older Home
+
+Updating from before 0.1.0-rc.7 moves a home kept in one folder, such as `~/.config/krabb`,
+into the folders the OS expects, and the update rolls back if it cannot. A Krabb installed
+over such a home without `krabb update` moves it at its first command, and
+`krabb migrate` does the same by hand. `krabb migrate --finish` deletes the old folder once
+the moved home works. See [Storage](storage.md#moving-an-older-home) for each step.
 
 ## Providers And Agent Interoperability
 

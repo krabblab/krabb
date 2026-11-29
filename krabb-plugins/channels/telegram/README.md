@@ -27,7 +27,8 @@ connection. Send the bot a direct message to test the reply.
 
 See [shared setup](../../../krabb-docs/authentication.md#plugin-setup) for encrypted
 storage, daemon activation, environment overrides, and service configuration;
-see [channel policy](../../../krabb-docs/configuration.md#channel-policy) for group access.
+see [channel policy](../../../krabb-docs/configuration.md#channel-policy) for group access;
+see [Access](../../../krabb-docs/access.md) for what each sender may do.
 The legacy `telegram` keyring entry remains supported with `KRABB_KEYRING=1`.
 
 ## Commands

@@ -119,11 +119,23 @@ jobs:
         name: Run The Host Shell
         run: ${{ env.KRABB_DRILL }} shell
 
+      - if: matrix.os != 'windows'
+        name: Provision Unattended
+        run: bash krabb-scripts/drills/drill.sh provision
+
       - name: Start, Stop, And Restart The Daemon
         run: ${{ env.KRABB_DRILL }} daemon
 
       - name: Run Krabb As A Service
         run: ${{ env.KRABB_DRILL }} service
+
+      - if: matrix.os != 'windows'
+        name: Run Krabb As A System Service
+        run: ${{ env.KRABB_DRILL }} system
+
+      - if: matrix.os != 'windows'
+        name: Move A Home From Before rc.7
+        run: ${{ env.KRABB_DRILL }} layout
 
       - name: Uninstall And Purge
         run: ${{ env.KRABB_DRILL }} uninstall

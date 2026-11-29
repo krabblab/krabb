@@ -516,6 +516,7 @@ async fn nonterminal_setup_fails_before_writing() {
         Options {
             id: "telegram".into(),
             no_activate: true,
+            from_env: false,
             defaults: BTreeMap::new(),
             guided: false,
         },
@@ -1042,6 +1043,71 @@ fn described(name: &str, prompt: Prompt, saved: bool, default: Option<&str>) -> 
     field.saved = saved;
 
     field
+}
+
+#[test]
+fn environment_values_pass_the_same_checks_and_every_missing_one_is_named() {
+    let required = Prompt { required: true, ..Prompt::default() };
+    let integer = Prompt { kind: Kind::Integer, ..Prompt::default() };
+
+    let mut token = Field::secret("KRABB_SETUP_TOKEN".into());
+    let mut other = Field::secret("KRABB_SETUP_OTHER".into());
+
+    token.prompt = required.clone();
+    other.prompt = required;
+
+    let fields = vec![
+        token,
+        described("KRABB_SETUP_LENGTH", integer.clone(), false, Some("4096")),
+        described("KRABB_SETUP_HOST", Prompt::default(), true, None),
+    ];
+
+    let given = BTreeMap::from([("KRABB_SETUP_TOKEN", "synthetic-secret")]);
+    let answers = environment(&fields, |name| Ok(given.get(name).map(|value| value.to_string())));
+    let answers = answers.unwrap();
+
+    assert_eq!(answers.values["KRABB_SETUP_TOKEN"], "synthetic-secret");
+    assert_eq!(answers.values["KRABB_SETUP_LENGTH"], "4096");
+    assert_eq!(answers.kept, ["KRABB_SETUP_HOST"]);
+
+    let both = vec![fields[0].clone(), other];
+    let missing = environment(&both, |_| Ok(None)).unwrap_err().to_string();
+
+    assert!(missing.contains("KRABB_SETUP_TOKEN, KRABB_SETUP_OTHER"), "{missing}");
+
+    let length = [described("KRABB_SETUP_LENGTH", integer, false, None)];
+
+    let invalid =
+        environment(&length, |_| Ok(Some("lots-of-secret".into()))).unwrap_err().to_string();
+
+    assert!(invalid.starts_with("KRABB_SETUP_LENGTH: "), "{invalid}");
+    assert!(!invalid.contains("lots-of-secret"), "a refused value must never be echoed");
+}
+
+#[tokio::test]
+async fn values_from_the_environment_are_saved_and_never_reported() {
+    let root = fixture("telegram", &["KRABB_SETUP_A"], vec![]);
+    let fields = super::fields(&root, "telegram").unwrap();
+    let secret = "synthetic-environment-secret";
+
+    let answers = environment(&fields, |_| Ok(Some(secret.into()))).unwrap();
+
+    let options = Options {
+        id: "telegram".into(),
+        no_activate: true,
+        from_env: true,
+        defaults: BTreeMap::new(),
+        guided: false,
+    };
+
+    let report = super::save(&options, &root, true, &fields, answers, false).await.unwrap();
+    let saved = crate::credentials::read(&path(&root), &crate::credentials::key_path(&root));
+
+    assert_eq!(saved.unwrap()["KRABB_SETUP_A"], secret);
+    assert!(!report.to_string().contains(secret), "{report}");
+    assert_eq!(report["changes"][0]["name"], "KRABB_SETUP_A");
+
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

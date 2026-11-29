@@ -327,10 +327,10 @@ fn stale(bytes: &[u8], error: Error) -> Result<Arc<Index>, Error> {
 /// The offline copy of one index location, so another index is never used in its place.
 fn cache(home: &Path, location: &str) -> PathBuf {
     if location == INDEX {
-        return home.join(format!("{CACHE}.json"));
+        return crate::home::at(home, &format!("{CACHE}.json"));
     }
 
-    home.join(format!("{CACHE}-{}.json", &crate::digest::sha256(location)[..16]))
+    crate::home::at(home, &format!("{CACHE}-{}.json", &crate::digest::sha256(location)[..16]))
 }
 
 fn parse_index(bytes: &[u8], local: bool) -> Result<Index, Error> {

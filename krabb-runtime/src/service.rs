@@ -112,8 +112,29 @@ pub(crate) fn service_environment_from(
     environment: &BTreeMap<String, String>,
 ) -> Result<Vec<(String, String)>, Box<dyn std::error::Error + Send + Sync>> {
     let mut values = vec![("KRABB_HOME".into(), service_path_value(root.clone())?)];
+    let layout = krabb_file::Layout::of(&root);
+
+    let system = krabb_file::system();
+
+    // A system service has no person's keyring to unlock, so its key stays in a private file.
+    if system {
+        values.push(("KRABB_SYSTEM".into(), "1".into()));
+        values.push(("KRABB_KEYRING".into(), "0".into()));
+    }
+
+    // `KRABB_HOME` alone would keep every kind in the data folder, so a split home names
+    // each folder too; those variables win over it, and `KRABB_HOME` still identifies the home.
+    if !layout.is_single() {
+        for (name, path) in layout.variables() {
+            values.push((name.into(), service_path_value(path.to_path_buf())?));
+        }
+    }
 
     for name in SERVICE_VARIABLES {
+        if system && *name == "KRABB_KEYRING" {
+            continue;
+        }
+
         if let Some(value) = environment.get(*name) {
             let value = PathBuf::from(value);
 
@@ -135,7 +156,11 @@ pub(crate) fn service_environment_from(
         }
     }
 
-    if !environment.contains_key("KRABB_CODEX_HOME")
+    // The administrator's home is out of the service account's reach, so a system service
+    // keeps Codex's sign-in and finds programs in the system folders only.
+    if system && !environment.contains_key("KRABB_CODEX_HOME") {
+        values.push(("KRABB_CODEX_HOME".into(), service_path_value(root.join("codex"))?));
+    } else if !environment.contains_key("KRABB_CODEX_HOME")
         && let Some(home) = environment.get("HOME").or_else(|| environment.get("USERPROFILE"))
     {
         values.push((
@@ -150,7 +175,9 @@ pub(crate) fn service_environment_from(
         values.push(("KRABB_CODEX_BINARY".into(), binary.display().to_string()));
     }
 
-    if cfg!(not(windows)) {
+    if system && cfg!(unix) {
+        values.push(("PATH".into(), "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin".into()));
+    } else if cfg!(not(windows)) {
         values.push(("PATH".into(), search_path(environment)));
     }
 
@@ -190,7 +217,9 @@ pub(crate) fn service_environment_from(
         }
     }
 
-    for name in names {
+    // An administrator's secrets would be saved as root, which the service cannot read; a
+    // system install takes them through `sudo krabb <id> setup`, run as its account.
+    for name in names.into_iter().filter(|_| !system) {
         if let Some(value) = environment.get(&name)
             && !value.trim().is_empty()
         {
@@ -529,6 +558,12 @@ pub(crate) fn install_at(
     }
 
     let executable = daemon_executable()?;
+
+    #[cfg(unix)]
+    if krabb_file::system() {
+        system_ready(&executable)?;
+    }
+
     let environment = service_environment(path)?;
 
     if let Some(parent) = path.parent() {
@@ -802,6 +837,11 @@ pub(crate) fn windows_service_install(
             .into());
         }
 
+        // A new record goes in the config folder, which may not exist yet.
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
         secure(path, definition.as_bytes())?;
 
         Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
@@ -827,11 +867,34 @@ pub(crate) fn windows_service_install(
     Ok(())
 }
 
+/// The Windows service record: in the roaming config folder, or in the profile root where an
+/// older install left it, so that service keeps being found.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn windows_service_path(
+    user: &Path,
+    env: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> PathBuf {
+    let legacy = user.join("krabb-service.xml");
+
+    if legacy.is_file() {
+        return legacy;
+    }
+
+    let read = |name: &str| env(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+
+    krabb_file::Layout::standard(krabb_file::Os::Windows, &read).config().join("service.xml")
+}
+
 #[cfg(any(target_os = "windows", test))]
 pub(crate) fn windows_service_private(name: &str, path: &Path) -> Vec<PathBuf> {
     match name {
         name if [
             "KRABB_HOME",
+            "KRABB_CONFIG_DIR",
+            "KRABB_DATA_DIR",
+            "KRABB_STATE_DIR",
+            "KRABB_CACHE_DIR",
+            "KRABB_RUNTIME_DIR",
             "KRABB_CREDENTIALS",
             "KRABB_CREDENTIALS_KEY",
             "KRABB_TIMER",
@@ -1247,18 +1310,9 @@ pub(crate) fn service_action_with(
 
     #[cfg(target_os = "linux")]
     let (program, args): (&str, Vec<String>) = match action {
-        ServiceAction::Start => (
-            "systemctl",
-            vec!["--user".into(), "enable".into(), "--now".into(), "krabb.service".into()],
-        ),
-        ServiceAction::Stop => (
-            "systemctl",
-            vec!["--user".into(), "disable".into(), "--now".into(), "krabb.service".into()],
-        ),
-
-        ServiceAction::Restart => {
-            ("systemctl", vec!["--user".into(), "restart".into(), "krabb.service".into()])
-        }
+        ServiceAction::Start => ("systemctl", systemctl(&["enable", "--now", "krabb.service"])),
+        ServiceAction::Stop => ("systemctl", systemctl(&["disable", "--now", "krabb.service"])),
+        ServiceAction::Restart => ("systemctl", systemctl(&["restart", "krabb.service"])),
     };
 
     #[cfg(target_os = "macos")]
@@ -1272,15 +1326,7 @@ pub(crate) fn service_action_with(
         }
 
         ServiceAction::Restart => {
-            let uid = command_output(std::process::Command::new("id").arg("-u"))?;
-
-            if !uid.status.success() {
-                return Err(
-                    "Could not restart the service because the current user is unknown.".into()
-                );
-            }
-
-            let domain = format!("gui/{}", String::from_utf8_lossy(&uid.stdout).trim());
+            let domain = launchd_domain()?;
 
             if previous == ServiceState::NotInstalled {
                 ("launchctl", vec!["bootstrap".into(), domain, path.display().to_string()])
@@ -1449,11 +1495,10 @@ pub(crate) fn service_manager_state()
 -> Result<ServiceState, Box<dyn std::error::Error + Send + Sync>> {
     #[cfg(target_os = "linux")]
     {
-        let output = command_output(std::process::Command::new("systemctl").args([
-            "--user",
-            "is-active",
-            "krabb.service",
-        ]))?;
+        let output = command_output(
+            std::process::Command::new("systemctl")
+                .args(systemctl(&["is-active", "krabb.service"])),
+        )?;
 
         linux_service_state(
             output.status.success(),
@@ -1464,16 +1509,7 @@ pub(crate) fn service_manager_state()
 
     #[cfg(target_os = "macos")]
     {
-        let uid = std::process::Command::new("id").arg("-u").output()?;
-
-        if !uid.status.success() {
-            return Err(
-                "Could not read the service status because the current user is unknown.".into()
-            );
-        }
-
-        let target =
-            format!("gui/{}/{MACOS_SERVICE_LABEL}", String::from_utf8_lossy(&uid.stdout).trim());
+        let target = format!("{}/{MACOS_SERVICE_LABEL}", launchd_domain()?);
         let output =
             command_output(std::process::Command::new("launchctl").args(["print", &target]))?;
 
@@ -1566,7 +1602,61 @@ pub(crate) fn linux_service_state(
     }
 }
 
+/// Checks a system install can run EXECUTABLE, then creates its account and folders.
+#[cfg(unix)]
+fn system_ready(executable: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    if !crate::access::superuser() {
+        return Err("Install the system service as an administrator, such as with \
+                    `sudo krabb service install --system`."
+            .into());
+    }
+
+    // The service account cannot enter a person's home, which the service also hides.
+    if ["/root", "/home", "/Users"].iter().any(|home| executable.starts_with(home)) {
+        return Err(format!(
+            "The service account cannot run {}.\nInstall Krabb for everyone first, such as \
+             with `KRABB_PREFIX=/usr/local` for the installer.",
+            executable.display()
+        )
+        .into());
+    }
+
+    let (uid, gid) = crate::system::ensure_account()?;
+
+    crate::system::prepare(uid, gid)?;
+
+    Ok(())
+}
+
+/// `systemctl` arguments for the user's manager, or the system's for a system install.
+#[cfg(target_os = "linux")]
+pub(crate) fn systemctl(args: &[&str]) -> Vec<String> {
+    let scope = (!krabb_file::system()).then_some("--user");
+
+    scope.into_iter().chain(args.iter().copied()).map(str::to_owned).collect()
+}
+
+/// The launchd domain the service runs in: the user's session, or the system's.
+#[cfg(target_os = "macos")]
+pub(crate) fn launchd_domain() -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    if krabb_file::system() {
+        return Ok("system".into());
+    }
+
+    let uid = command_output(std::process::Command::new("id").arg("-u"))?;
+
+    if !uid.status.success() {
+        return Err("Could not reach the service because the current user is unknown.".into());
+    }
+
+    Ok(format!("gui/{}", String::from_utf8_lossy(&uid.stdout).trim()))
+}
+
 pub(crate) fn service_path() -> PathBuf {
+    if krabb_file::system() {
+        return crate::system::unit_path();
+    }
+
     let user = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
@@ -1587,7 +1677,7 @@ pub(crate) fn service_path() -> PathBuf {
 
     #[cfg(target_os = "windows")]
     {
-        user.join("krabb-service.xml")
+        windows_service_path(&user, |name| std::env::var_os(name))
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
@@ -1606,6 +1696,16 @@ pub(crate) fn service_text(executable: &Path, environment: &[(String, String)]) 
             .map(|(name, value)| format!("Environment=\"{name}={}\"\n", systemd(value)))
             .collect::<String>();
 
+        if krabb_file::system() {
+            let executable = executable.replace('\\', "\\\\").replace('"', "\\\"");
+
+            return crate::system::systemd_unit(
+                &executable,
+                &environment,
+                &crate::system::writable(),
+            );
+        }
+
         format!(
             "[Unit]\nDescription=Krabb agent\nAfter=network-online.target\nStartLimitIntervalSec=0\n\n[Service]\nExecStart=\"{}\"\n{}Restart=always\nRestartSec=5s\n\n[Install]\nWantedBy=default.target\n",
             executable.replace('\\', "\\\\").replace('"', "\\\""),
@@ -1621,6 +1721,14 @@ pub(crate) fn service_text(executable: &Path, environment: &[(String, String)]) 
                 format!("<key>{}</key><string>{}</string>", xml(name.into()), xml(value.clone()))
             })
             .collect::<String>();
+
+        if krabb_file::system() {
+            return crate::system::launchd_daemon(
+                MACOS_SERVICE_LABEL,
+                &xml(executable),
+                &environment,
+            );
+        }
 
         format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>{}</string><key>ProgramArguments</key><array><string>{}</string></array><key>EnvironmentVariables</key><dict>{}</dict><key>RunAtLoad</key><true/><key>KeepAlive</key><true/></dict></plist>\n",
