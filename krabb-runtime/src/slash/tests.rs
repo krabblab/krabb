@@ -931,3 +931,42 @@ async fn hatch_answers_file_problems_without_showing_host_paths() {
     assert!(reply.ends_with("Nothing changed."), "{reply}");
     assert!(!directory.join("KRAB.md").exists());
 }
+
+#[tokio::test]
+async fn only_the_owner_changes_access_from_the_chat_and_confirms_any_risk() {
+    let fixture = Fixture::new("slash-access");
+
+    crate::home::init_at(&fixture.root).unwrap();
+    crate::save_setting(&fixture.root, "channels.telegram.owner", "7".into()).unwrap();
+
+    let session = "telegram-7";
+    let owner = hatch_caller(session, Origin::Text);
+    let admin = Caller { tools: true, ..caller(session, Origin::Text) };
+
+    assert!(send(&fixture, &admin, "/access admin loose confirm").await.contains("not available"));
+
+    assert!(
+        send(&fixture, &owner, "/access").await.starts_with("Access in telegram: owner standard, ")
+    );
+
+    let risky = send(&fixture, &owner, "/access admin loose").await;
+
+    assert!(risky.contains("more than its default"), "{risky}");
+    assert!(risky.ends_with("Send /access admin loose confirm to go ahead."), "{risky}");
+    assert_eq!(crate::load_config_at(&fixture.root).unwrap().channels["telegram"].roles.len(), 0);
+
+    let model = hatch_caller(session, Origin::Tool);
+    let refused = send(&fixture, &model, "/access admin loose confirm").await;
+
+    assert!(refused.starts_with("Only the owner can change access"), "{refused}");
+    assert!(send(&fixture, &owner, "/access root loose").await.contains("Unknown role root"));
+
+    let saved = send(&fixture, &owner, "/access admin loose confirm").await;
+
+    assert!(saved.starts_with("Saved channels.telegram.roles.admin."), "{saved}");
+
+    let config = crate::load_config_at(&fixture.root).unwrap();
+    let grants = crate::access::command::here(&config, "telegram");
+
+    assert_eq!(grants[1].preset, crate::access::Preset::Loose);
+}

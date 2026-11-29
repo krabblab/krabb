@@ -2,6 +2,10 @@
 
 use crate::*;
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "notices pass through small bounded channels, so a larger slot costs little"
+)]
 pub(crate) enum StreamNotice {
     Text(String),
     Tool(String),
@@ -18,6 +22,8 @@ pub(crate) enum StreamNotice {
         text: String,
         approve: String,
         deny: String,
+        /// The "Always allow" token, offered only under a preset.
+        always: Option<String>,
         deadline: tokio::time::Instant,
     },
 }
@@ -483,6 +489,20 @@ pub(crate) async fn answer_with_registry(
         permissions::Asking::Unavailable
     };
 
+    let admin = match access::legacy(&plugins.config) {
+        true => None,
+
+        false => {
+            let store = sessions.lock().map_err(|_| state::POISONED)?;
+            let source = registry.source.clone().unwrap_or_else(|| sharing::principal(channel));
+
+            Some(
+                access::turn(&plugins.config, source, channel, store.sessions.get(session))
+                    .elevation,
+            )
+        }
+    };
+
     let policy = permissions::Policy {
         approval: approval_mode,
         asking,
@@ -490,6 +510,7 @@ pub(crate) async fn answer_with_registry(
         place: permissions::Place::current(),
         fix,
         section,
+        admin,
     };
 
     let permissions = permissions::Permissions::offered(&specs, &registry.owners, policy);
@@ -1750,9 +1771,10 @@ fn grants(
     match source {
         sharing::Principal::Channel(id) => {
             let section = config.channels.get(id).cloned().unwrap_or_default();
-            let sender = tools_enabled || schedule_enabled || !section.tools;
+            let tools = section.tools == Some(true);
+            let sender = tools_enabled || schedule_enabled || !tools;
 
-            context::Grants { tools: section.tools, shell: section.shell, sender }
+            context::Grants { tools, shell: section.shell == Some(true), sender }
         }
 
         sharing::Principal::Client(id) => {
@@ -1773,9 +1795,10 @@ mod tests {
     fn reads_the_setting_that_turned_tools_off_for_a_source() {
         let mut config = Config::default();
 
-        config
-            .channels
-            .insert("telegram".into(), ChannelConfig { tools: true, ..ChannelConfig::default() });
+        config.channels.insert(
+            "telegram".into(),
+            ChannelConfig { tools: Some(true), ..ChannelConfig::default() },
+        );
 
         let telegram = sharing::Principal::Channel("telegram".into());
         let stranger = grants(&config, &telegram, false, false);

@@ -225,9 +225,18 @@ impl Verified {
     pub(crate) async fn start(self) -> Result<Process, PluginError> {
         let Self { expected, capability, manifest, capabilities, commands, image, env } = self;
 
-        let mut process =
-            Process::start_with_env(&image.binary, std::iter::empty::<&std::ffi::OsStr>(), env)
-                .await?;
+        let env = env
+            .into_iter()
+            .map(|(key, value)| (key.into(), value.into()))
+            .collect::<Vec<(std::ffi::OsString, std::ffi::OsString)>>();
+
+        let mut process = match expected.as_str() {
+            "tools" => {
+                Process::start_with_env(&image.binary, std::iter::empty::<&str>(), env).await?
+            }
+
+            _ => Process::start_confined_with_env(&image.binary, env).await?,
+        };
 
         process.image = Some(image);
         process.approvals = manifest.approvals;
@@ -685,9 +694,13 @@ pub(crate) fn env_for(
 
     if manifest.id == "tools" {
         ensure_root(&mut values, root);
-        let shell_enabled = config.tui_shell()
+        let shell_enabled = !access::legacy(config)
+            || config.tui_shell()
             || (config.tools && config.shell)
-            || config.channels.values().any(|channel| channel.tools && channel.shell);
+            || config
+                .channels
+                .values()
+                .any(|channel| channel.tools == Some(true) && channel.shell == Some(true));
         values.push(("KRABB_SHELL".into(), if shell_enabled { "on" } else { "off" }.into()));
 
         for name in ["KRABB_SANDBOX_RUNTIME", "KRABB_SANDBOX_IMAGE"] {

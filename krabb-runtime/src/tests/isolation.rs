@@ -212,6 +212,7 @@ async fn local_resolution_wakes_a_pending_approval() {
         session: "telegram-7".into(),
         tool: "write".into(),
         args: serde_json::json!({}),
+        requester: None,
     };
 
     let challenge = approvals.lock().await.issue(target.clone()).unwrap();
@@ -248,6 +249,7 @@ async fn local_resolution_wakes_a_pending_approval() {
             "write a note",
             &challenge.approve,
             &challenge.deny,
+            None,
             &gate,
             &mut 1,
             tokio::time::Instant::now() + Duration::from_secs(10),
@@ -300,7 +302,7 @@ async fn approved_channel_resumes_while_another_approval_is_pending() {
                 channel.into(),
                 ChannelConfig {
                     provider: Some(provider.into()),
-                    tools: true,
+                    tools: Some(true),
                     owner: Some("8".into()),
                     ..Default::default()
                 },
