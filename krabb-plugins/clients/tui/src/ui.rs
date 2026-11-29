@@ -7233,15 +7233,9 @@ mod tests {
         assert!(rendered.iter().any(|row| row.contains("After the example.")));
         assert!(!rendered.iter().any(|row| row.contains("```")));
 
-        let code_row = rows
-            .iter()
-            .find(|row| row.spans.iter().any(|span| span.content.contains("const answer")))
-            .unwrap();
+        let code_row = rows.iter().find(|row| row_text(row).contains("const answer")).unwrap();
 
-        let code =
-            code_row.spans.iter().find(|span| span.content.contains("const answer")).unwrap();
-
-        assert_eq!(code.style.bg, None);
+        assert!(code_row.spans.iter().all(|span| span.style.bg.is_none()));
 
         let header_row = rows.iter().find(|row| row_text(row).contains("┌─ js ")).unwrap();
 
@@ -7263,9 +7257,9 @@ mod tests {
             .iter()
             .flat_map(|row| &row.spans)
             .filter(|span| {
-                span.style.fg == Some(Color::Reset)
-                    && !span.content.trim().is_empty()
-                    && !span.content.contains('│')
+                let border = ['│', '▌', '┌', '└'].iter().any(|edge| span.content.contains(*edge));
+
+                !span.content.trim().is_empty() && !border
             })
             .map(|span| span.content.as_ref())
             .collect::<String>();

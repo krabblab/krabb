@@ -96,9 +96,10 @@ pub(super) fn render(source: &str, width: usize) -> Rows {
         let end = blocks.get(next).map_or(line_end, |span| line_end.min(span.start));
         let segments = segments(&document, &runs, &links, offset..end);
 
+        // A blank line inside an item's range still separates it from what follows.
         let item = items
             .iter()
-            .filter(|item| item.start <= offset && offset < item.end)
+            .filter(|item| end > offset && item.start <= offset && offset < item.end)
             .max_by_key(|item| item.start);
 
         rows.append(match item {
@@ -759,7 +760,7 @@ mod tests {
         assert_eq!(
             text(&rows),
             "• first item\n  wraps here\n  ◦ nested point\n    1. deep\n\
-             • [✓] done\n• [ ] todo\n\n3. three\n4. four"
+             • [✓] done\n• [ ] todo\n3. three\n4. four"
         );
 
         assert_eq!(rows.marks[1].skip, 2);
