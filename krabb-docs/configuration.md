@@ -168,7 +168,11 @@ The default update mode is `prompt`, approval is `prompt`, shell execution is
 disabled, and visibility exports nothing by default. Conversations use the plain
 workspace with ownership filtering; Git worktrees are an explicit opt-in.
 
-Approved shell commands run directly on the host unless a container sandbox is configured.
+Approved shell commands run in a configured container, then in the OS sandbox (Landlock on
+Linux 5.13 or later, the built-in sandbox on macOS), then on the host: Krabb uses the first
+one available. The OS sandbox needs no setup and limits commands to the role's `files`
+level, the workspace by default, and a temporary folder. On the host the workspace limit
+is advisory. See [Shell Placement](safety.md#shell-placement).
 Set `KRABB_SANDBOX_RUNTIME` to `docker` or `podman`
 and `KRABB_SANDBOX_IMAGE` to an image already present in the local runtime.
 Krabb does not pull images. The sandbox disables networking, makes its root
@@ -407,7 +411,7 @@ All Krabb configuration variables use the `KRABB_` prefix:
 | `KRABB_A2A_RPC_ORIGIN` | Explicit trusted RPC origin when different from the configured agent card origin |
 | `KRABB_A2A_TOKEN` | Optional bearer token bound to the configured A2A origin or explicit RPC mapping |
 | `KRABB_AG_UI_LISTEN` | Loopback AG-UI address; defaults to `127.0.0.1:8787` |
-| `KRABB_SANDBOX_RUNTIME` | `docker`, `podman`, or `off`; optional shell sandbox that takes precedence over the host shell |
+| `KRABB_SANDBOX_RUNTIME` | `docker`, `podman`, or `off`; optional shell container that takes precedence over the OS sandbox and the host shell |
 | `KRABB_SANDBOX_IMAGE` | Locally available image used by the shell sandbox |
 
 Without `KRABB_MODEL`, new host and TUI sessions select `default`. Each intelligence
@@ -517,9 +521,35 @@ member = "standard"
 admin = { preset = "loose", visibility = "integration" }
 ```
 
-Unknown roles, values, and keys fail validation before the daemon starts. `visibility`
-and `files` are saved and listed but not applied yet: today every role's file tools and
-shell reach the workspace, and each conversation sees only its own data.
+Unknown roles, values, and keys fail validation before the daemon starts.
+
+`visibility` decides where a turn's context, memory, records, file catalog, and schedules
+come from. `chat` keeps them to the current conversation. `integration` adds the other
+conversations of the same channel or client and the sources whose
+[visibility grants](sharing.md) reach it. `all` adds every source that is not in its own
+worktree.
+
+`files` decides where the shell, Git, and patches run:
+
+| Level | Reach |
+| --- | --- |
+| `folder` | A folder of the conversation's own: its worktree, or `.krabb/folders/<session>` in the workspace |
+| `workspace` | The shared workspace |
+| `home` | The workspace, and reading the user's home folder |
+| `system` | The workspace, and reading the whole filesystem |
+
+`workspace` and wider levels share the whole workspace with the role, including other
+conversations' files and attachments, whatever its `visibility`; by default only the owner
+and admins get it. At every level, Krabb's home apart from the workspace, the credentials
+and their key, Codex's sign-in, and `~/.ssh` and `~/.gnupg` stay out of reach. Only `system`
+with the `full` admin level runs commands unconfined. Commands write only in the
+conversation's folder or the workspace, so no level can plant a login script or service unit
+that later runs outside the sandbox, and their `HOME` is a private temporary folder. File
+tools stay in the conversation's folder or the workspace. The OS sandbox grants whole
+folders, so under `home` and `system`, commands cannot list a folder that leads to a hidden
+path, such as `~` or `~/.config`, though they read the entries beside it. Without a
+container or OS sandbox, file limits are advisory, and `krabb access list` marks each role's
+limit as enforced, advisory, or unconfined.
 
 Without any `preset` or `roles` key, Krabb keeps its behavior from before presets: the
 channel policy, `tools`, `shell`, and `approval` decide what runs. Once one is set, the
@@ -565,8 +595,8 @@ not work inside them.
 `krabb doctor` reports whether the rule is there. On macOS, Homebrew installs need no
 admin rights, and on Windows, winget installs follow the same approval rule.
 
-`krabb access list` shows each role's effective preset, admin level, and visibility,
-globally and for every configured channel and client. `krabb access set telegram admin
+`krabb access list` shows each role's effective preset, admin level, visibility, and
+files level, globally and for every configured channel and client. `krabb access set telegram admin
 loose` saves one; `--elevation services` adds an admin level. Giving a role more than its
 default states the risk in one line and asks once; `--yes` skips the question. Restart the
 service to apply a change. The owner can do the same from the chat with `/access admin loose`,

@@ -59,6 +59,29 @@ Confined Unix file writes preserve existing regular files’ ordinary permission
 bits, including executable bits. New files use mode `0600`; replacement files
 do not inherit set-user-ID, set-group-ID, or sticky bits.
 
+### Shell Placement
+
+Approved shell commands, Git operations, Git-backed patches, and typed TUI `!command`
+shells run in the first place available on the machine:
+
+1. **Container.** A configured Docker or Podman container, described below.
+2. **OS sandbox.** Landlock on Linux 5.13 or later on x86_64 and aarch64, or the built-in
+   macOS sandbox. Commands read and write the workspace, or the conversation's own folder,
+   and a private temporary folder that is also their `HOME`; the `home` and `system` levels
+   add read access to the user's home or the whole filesystem. They read system paths such
+   as `/usr`, `/bin`, `/lib`, and `/etc`. Krabb's home apart from the workspace, its
+   credentials and key, Codex's sign-in, and the user's SSH and GnuPG keys stay out of reach
+   at every level. IP networking stays open, but new Unix sockets and io_uring are refused,
+   so commands cannot ask a session bus, an SSH or GnuPG agent, or a container runtime to
+   act for them, and they cannot type into another program's terminal. When Krabb runs as
+   root, confined commands drop every capability first. An approved admin command and
+   `system` files with the `full` admin level run outside the sandbox. Without a preset, the
+   shell runs on the host as before until the owner picks one.
+3. **Host.** Commands run as the daemon's user. The workspace limit is advisory: commands
+   can reach any file that user can, and Krabb says so in the model's permission summary.
+
+Windows has no OS sandbox, so it uses a container or the host.
+
 ### Approval Prompts
 
 Every approval, in Telegram, Discord, any other channel that shows approvals, the
@@ -90,7 +113,7 @@ commands away from the host filesystem and network. Set
 `KRABB_SANDBOX_IMAGE` to an image already available locally. Krabb mounts
 only the active workspace writable, uses a read-only container root, drops
 Linux capabilities, disables networking, and applies bounded resource limits.
-Without a configured sandbox, approved commands run on the host as the daemon's user.
+Without a configured container, approved commands use the OS sandbox or the host.
 The tools plugin creates each container before starting its command and records the
 ID in the host's private tracking directory. The host force-removes tracked containers
 after stopping the plugin, before completing restart or acknowledging cancellation.

@@ -101,6 +101,9 @@ async fn plugin_main() -> krabb_core::Result<()> {
     };
 
     let sandbox = Sandbox::from_env()?;
+
+    let reach = Reach::from_env()?;
+
     let policy = Arc::new(Policy { shell, root: Some(root) });
 
     serve_with(
@@ -115,7 +118,12 @@ async fn plugin_main() -> krabb_core::Result<()> {
         move |request| {
             let policy = Arc::clone(&policy);
             let sandbox = sandbox.clone();
-            async move { call_with_sandbox(&policy, request, sandbox.as_ref()).await }
+            let reach = reach.clone();
+
+            async move {
+                let placement = placement(sandbox.as_ref(), reach.as_ref());
+                call_with_sandbox(&policy, request, placement).await
+            }
         },
     )
     .await
@@ -123,13 +131,13 @@ async fn plugin_main() -> krabb_core::Result<()> {
 
 #[cfg(test)]
 async fn call(policy: &Policy, request: Request) -> krabb_core::Result<Option<Response>> {
-    Box::pin(call_with_sandbox(policy, request, None)).await
+    Box::pin(call_with_sandbox(policy, request, Placement::Host)).await
 }
 
 async fn call_with_sandbox(
     policy: &Policy,
     request: Request,
-    sandbox: Option<&Sandbox>,
+    placement: Placement<'_>,
 ) -> krabb_core::Result<Option<Response>> {
     let (id, method, params) = match request {
         Request::Call { id, method, params, .. } => (id, method, params),
@@ -239,9 +247,9 @@ async fn call_with_sandbox(
         "file_patch" => {
             policy.shell(params["approve"].as_bool() == Some(true))?;
 
-            if let Placement::Container(_) = placement(sandbox) {
-                return Err(denied("Use the sandboxed shell tool for Git-backed patches"));
-            }
+            let reach = placement
+                .reach()
+                .map_err(|_| denied("Use the sandboxed shell tool for Git-backed patches"))?;
 
             if params["approve"].as_bool() != Some(true) {
                 return Err(denied("Patch approval is required"));
@@ -250,8 +258,9 @@ async fn call_with_sandbox(
             let text = params["text"].as_str().ok_or_else(|| denied("patch.text is required"))?;
             let workspace = workspace(params["workspace"].as_str())?;
             let root = file_at(policy, ".", workspace.as_deref())?;
+            let bound = reach.and_then(|reach| reach.bound(&root, params["reach"].as_str()));
             patch_paths_at(policy, text, workspace.as_deref())?;
-            let checked = apply(&root, text, true)
+            let checked = apply_at(&root, text, true, bound.as_ref())
                 .await
                 .map_err(|error| denied(format!("Patch check failed: {error}")))?;
 
@@ -262,7 +271,7 @@ async fn call_with_sandbox(
                 )));
             }
 
-            let applied = apply(&root, text, false)
+            let applied = apply_at(&root, text, false, bound.as_ref())
                 .await
                 .map_err(|error| denied(format!("Patch failed: {error}")))?;
 
@@ -280,9 +289,9 @@ async fn call_with_sandbox(
             let approved = params["approve"].as_bool() == Some(true);
             policy.shell(approved)?;
 
-            if let Placement::Container(_) = placement(sandbox) {
-                return Err(denied("Use the sandboxed shell tool for Git operations"));
-            }
+            let reach = placement
+                .reach()
+                .map_err(|_| denied("Use the sandboxed shell tool for Git operations"))?;
 
             if !approved {
                 return Err(denied("Git execution approval is required"));
@@ -317,8 +326,10 @@ async fn call_with_sandbox(
             }
 
             let root = file_at(policy, ".", workspace.as_deref())?;
-            let output =
-                git(&args, &root).await.map_err(|error| denied(format!("Git failed: {error}")))?;
+            let bound = reach.and_then(|reach| reach.bound(&root, params["reach"].as_str()));
+            let output = git_at(&args, &root, bound.as_ref())
+                .await
+                .map_err(|error| denied(format!("Git failed: {error}")))?;
             command_output(&output)
         }
 
@@ -330,7 +341,7 @@ async fn call_with_sandbox(
             let root = file_at(policy, ".", workspace.as_deref())?;
             let elevate = params["elevate"].as_bool() == Some(true);
 
-            let output = shell_with(command, &root, sandbox, elevate)
+            let output = shell_with(command, &root, placement, elevate, params["reach"].as_str())
                 .await
                 .map_err(|error| denied(format!("Shell failed: {error}")))?;
 
@@ -453,7 +464,7 @@ fn response(id: u64, result: serde_json::Value) -> krabb_core::Result<Option<Res
 
 #[cfg(test)]
 async fn shell(command: &str, root: &Path) -> std::io::Result<std::process::Output> {
-    shell_with(command, root, None, false).await
+    shell_with(command, root, Placement::Host, false, None).await
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -595,15 +606,96 @@ impl Sandbox {
     }
 }
 
-#[derive(Debug, Eq, PartialEq)]
+/// The OS sandbox on this machine and the paths it keeps out of reach below any folder a call
+/// is granted.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Reach {
+    hidden: Vec<PathBuf>,
+    home: Option<PathBuf>,
+}
+
+impl Reach {
+    /// The sandbox, when this machine has one and the host started the plugin, hiding what the
+    /// host listed in `KRABB_HIDDEN` or, without that list, Krabb's home. A list that does not
+    /// parse stops the plugin rather than hiding less.
+    fn from_env() -> krabb_core::Result<Option<Self>> {
+        if krabb_process::Mechanism::current().is_none() {
+            return Ok(None);
+        }
+
+        let hidden = match std::env::var("KRABB_HIDDEN") {
+            Ok(value) => serde_json::from_str::<Vec<PathBuf>>(&value)
+                .map_err(|_| denied("KRABB_HIDDEN is not a list of paths"))?,
+
+            Err(_) => match std::env::var_os("KRABB_HOME") {
+                Some(home) => vec![PathBuf::from(home)],
+                None => return Ok(None),
+            },
+        };
+
+        let home = std::env::var_os("KRABB_USER_HOME").map(PathBuf::from);
+
+        Ok(Some(Self { hidden, home }))
+    }
+
+    /// The bounds of a call that starts in ROOT at the host-owned LEVEL; `host`, which the host
+    /// sets only for `system` files with full admin rights, runs unconfined.
+    fn bound(&self, root: &Path, level: Option<&str>) -> Option<Bound<'_>> {
+        krabb_process::roots(level, root, self.home.as_deref())
+            .map(|roots| Bound { reach: self, roots })
+    }
+}
+
+/// The folders one call's confined commands reach, the first being where they start.
+#[derive(Debug)]
+struct Bound<'a> {
+    reach: &'a Reach,
+    roots: Vec<PathBuf>,
+}
+
+impl Bound<'_> {
+    fn command(
+        bound: Option<&Self>,
+        program: &str,
+    ) -> std::io::Result<(Command, Option<krabb_process::Confinement>)> {
+        let Some(bound) = bound else {
+            return Ok((Command::new(program), None));
+        };
+
+        let confinement = krabb_process::Confinement::new(&bound.roots, &bound.reach.hidden)?;
+
+        let command = Command::from(confinement.command(program));
+
+        Ok((command, Some(confinement)))
+    }
+}
+
+/// Where shell commands run: a container, then an OS sandbox, then the host.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Placement<'a> {
     Container(&'a Sandbox),
+    Sandbox(&'a Reach),
     Host,
 }
 
-fn placement(sandbox: Option<&Sandbox>) -> Placement<'_> {
+impl<'a> Placement<'a> {
+    /// The OS sandbox for host-run Git, or an error inside a container.
+    fn reach(self) -> Result<Option<&'a Reach>, &'a Sandbox> {
+        match self {
+            Self::Container(sandbox) => Err(sandbox),
+            Self::Sandbox(reach) => Ok(Some(reach)),
+            Self::Host => Ok(None),
+        }
+    }
+}
+
+fn placement<'a>(sandbox: Option<&'a Sandbox>, reach: Option<&'a Reach>) -> Placement<'a> {
     if let Some(sandbox) = sandbox {
         return Placement::Container(sandbox);
+    }
+
+    if let Some(reach) = reach {
+        return Placement::Sandbox(reach);
     }
 
     Placement::Host
@@ -615,29 +707,43 @@ fn placement(sandbox: Option<&Sandbox>) -> Placement<'_> {
 async fn shell_with(
     command: &str,
     root: &Path,
-    sandbox: Option<&Sandbox>,
+    placement: Placement<'_>,
     elevate: bool,
+    level: Option<&str>,
 ) -> std::io::Result<std::process::Output> {
-    match placement(sandbox) {
+    match placement {
         Placement::Container(sandbox) => sandbox_shell(command, root, sandbox).await,
-        Placement::Host => host_shell(command, root, elevate).await,
+
+        Placement::Sandbox(reach) if !elevate => {
+            host_shell(command, root, reach.bound(root, level).as_ref(), false).await
+        }
+
+        // An OS sandbox forbids gaining privileges, so an approved admin command, already
+        // capped by the role's admin level, runs outside it or sudo could never work.
+        Placement::Sandbox(_) | Placement::Host => host_shell(command, root, None, elevate).await,
     }
 }
 
 async fn host_shell(
     command: &str,
     root: &Path,
+    bound: Option<&Bound<'_>>,
     elevate: bool,
 ) -> std::io::Result<std::process::Output> {
     #[cfg(windows)]
-    let process = windows_shell(command, root);
+    let (mut process, _confinement) = {
+        let (process, confinement) = Bound::command(bound, "cmd")?;
+        (windows_shell(process, command), confinement)
+    };
 
     #[cfg(not(windows))]
-    let process = {
-        let mut process = Command::new("sh");
-        process.args(["-c", command]).current_dir(root);
-        process
+    let (mut process, _confinement) = {
+        let (mut process, confinement) = Bound::command(bound, "sh")?;
+        process.args(["-c", command]);
+        (process, confinement)
     };
+
+    process.current_dir(root);
 
     #[cfg(target_os = "linux")]
     if elevate {
@@ -679,10 +785,8 @@ fn sudo_note(command: &str) -> String {
 }
 
 #[cfg(any(windows, test))]
-fn windows_shell(command: &str, root: &Path) -> Command {
-    let mut process = Command::new("cmd");
-
-    process.args(["/C", command]).current_dir(root);
+fn windows_shell(mut process: Command, command: &str) -> Command {
+    process.args(["/C", command]);
     process.env("NoDefaultCurrentDirectoryInExePath", "1");
     process
 }
@@ -691,7 +795,7 @@ fn windows_shell(command: &str, root: &Path) -> Command {
 mod windows_shell_environment {
     #[test]
     fn cmd_never_runs_programs_from_the_workspace_directory() {
-        let process = super::windows_shell("findstr x", std::path::Path::new("."));
+        let process = super::windows_shell(tokio::process::Command::new("cmd"), "findstr x");
 
         let found = process.as_std().get_envs().any(|(name, value)| {
             name == "NoDefaultCurrentDirectoryInExePath" && value == Some("1".as_ref())
@@ -806,8 +910,11 @@ const DISABLED_HOOKS: &str = "NUL";
 #[cfg(not(windows))]
 const DISABLED_HOOKS: &str = "/dev/null";
 
-fn git_command(args: &[String]) -> Command {
-    let mut process = Command::new("git");
+fn git_command(
+    args: &[String],
+    bound: Option<&Bound<'_>>,
+) -> std::io::Result<(Command, Option<krabb_process::Confinement>)> {
+    let (mut process, confinement) = Bound::command(bound, "git")?;
 
     process.args(["--no-pager", "--no-optional-locks", "-c"]);
     process.arg(format!("core.hooksPath={DISABLED_HOOKS}"));
@@ -835,18 +942,37 @@ fn git_command(args: &[String]) -> Command {
     process.env_remove("GIT_EDITOR");
     process.env_remove("GIT_SEQUENCE_EDITOR");
     process.env_remove("GIT_ASKPASS");
-    process
+    Ok((process, confinement))
 }
 
+#[cfg(test)]
 async fn git(args: &[String], root: &Path) -> std::io::Result<std::process::Output> {
-    let mut process = git_command(args);
+    git_at(args, root, None).await
+}
+
+async fn git_at(
+    args: &[String],
+    root: &Path,
+    bound: Option<&Bound<'_>>,
+) -> std::io::Result<std::process::Output> {
+    let (mut process, _confinement) = git_command(args, bound)?;
 
     process.current_dir(root);
     contained(process, None).await
 }
 
+#[cfg(test)]
 async fn apply(root: &Path, text: &str, check: bool) -> std::io::Result<std::process::Output> {
-    let mut command = git_command(&["apply".into()]);
+    apply_at(root, text, check, None).await
+}
+
+async fn apply_at(
+    root: &Path,
+    text: &str,
+    check: bool,
+    bound: Option<&Bound<'_>>,
+) -> std::io::Result<std::process::Output> {
+    let (mut command, _confinement) = git_command(&["apply".into()], bound)?;
 
     command.arg("--whitespace=error");
 
@@ -2245,8 +2371,9 @@ mod tests {
     mod git;
 
     use super::{
-        ENTRY_LIMIT, Policy, Sandbox, Shell, apply, call, confined, denied, fetch_url_parse, file,
-        git, list_confined, patch_paths, public_ip, search, shell, shell_with, tool_specs,
+        ENTRY_LIMIT, Placement, Policy, Reach, Sandbox, Shell, apply, call, call_with_sandbox,
+        confined, denied, fetch_url_parse, file, git, list_confined, patch_paths, placement,
+        public_ip, search, shell, shell_with, tool_specs,
     };
 
     use krabb_core::types::{Request, Response};
@@ -2510,7 +2637,12 @@ mod tests {
             image: "local/tool:latest".into(),
         };
 
-        assert!(shell_with("touch host-marker", &root, Some(&sandbox), false).await.is_err());
+        assert!(
+            shell_with("touch host-marker", &root, Placement::Container(&sandbox), false, None)
+                .await
+                .is_err()
+        );
+
         assert!(!root.join("host-marker").exists());
 
         let _ = fs::remove_dir_all(root);
@@ -2538,7 +2670,10 @@ mod tests {
         let sandbox =
             Sandbox { runtime: runtime.display().to_string(), image: "local/tool:latest".into() };
 
-        let output = shell_with("printf sandboxed", &root, Some(&sandbox), false).await.unwrap();
+        let output =
+            shell_with("printf sandboxed", &root, Placement::Container(&sandbox), false, None)
+                .await
+                .unwrap();
 
         assert_eq!(String::from_utf8_lossy(&output.stdout), "sandboxed");
         assert!(!root.join("host-marker").exists());
@@ -3202,8 +3337,192 @@ mod tests {
     fn shell_placement_prefers_a_configured_container() {
         let sandbox = Sandbox::parse(Some("docker"), Some("local/tool:latest")).unwrap().unwrap();
 
-        assert_eq!(super::placement(Some(&sandbox)), super::Placement::Container(&sandbox));
-        assert_eq!(super::placement(None), super::Placement::Host);
+        let reach = Reach { hidden: vec!["/home/user/.ssh".into()], home: None };
+
+        assert_eq!(placement(Some(&sandbox), Some(&reach)), Placement::Container(&sandbox));
+        assert_eq!(placement(Some(&sandbox), None), Placement::Container(&sandbox));
+        assert_eq!(placement(None, Some(&reach)), Placement::Sandbox(&reach));
+        assert_eq!(placement(None, None), Placement::Host);
+        assert_eq!(Placement::Container(&sandbox).reach(), Err(&sandbox));
+        assert_eq!(Placement::Sandbox(&reach).reach(), Ok(Some(&reach)));
+        assert_eq!(Placement::Host.reach(), Ok(None));
+    }
+
+    #[test]
+    fn each_level_adds_its_folders_and_only_host_runs_unconfined() {
+        let reach = Reach { hidden: Vec::new(), home: Some("/home/ada".into()) };
+        let root = Path::new("/work");
+        let roots = |level| reach.bound(root, level).map(|bound| bound.roots);
+
+        assert_eq!(roots(None), Some(vec![root.to_path_buf()]));
+        assert_eq!(roots(Some("workspace")), Some(vec![root.to_path_buf()]));
+        assert_eq!(roots(Some("system")), Some(vec![root.to_path_buf(), "/".into()]));
+        assert_eq!(roots(Some("host")), None);
+
+        assert_eq!(roots(Some("home")), Some(vec![root.to_path_buf(), "/home/ada".into()]));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[tokio::test]
+    async fn os_sandbox_keeps_shell_and_git_inside_the_workspace() {
+        let base = test_root("krabb-tools-confined");
+        let root = base.join("workspace");
+        let home = base.join("home");
+        let _ = fs::remove_dir_all(&base);
+
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join("credentials.json"), "secret-token").unwrap();
+
+        let reach = Reach { hidden: vec![home.clone()], home: None };
+
+        if krabb_process::Mechanism::current().is_none() {
+            assert_eq!(std::env::consts::OS, "linux", "the macOS sandbox is unavailable");
+
+            eprintln!("Landlock is unavailable; skipping the OS sandbox test.");
+            return;
+        }
+
+        fs::write(base.join("readable"), "public").unwrap();
+
+        let policy = Policy { shell: Shell::On, ..policy(&root) };
+
+        let run_at = |command: String, level: &'static str| {
+            let policy = policy.clone();
+            let reach = reach.clone();
+
+            async move {
+                let request = Request::call(
+                    1,
+                    "shell_run",
+                    json!({"command": command, "approve": true, "reach": level}),
+                );
+
+                call_with_sandbox(&policy, request, Placement::Sandbox(&reach))
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .result
+                    .unwrap()
+            }
+        };
+
+        let run = |command: String| run_at(command, "workspace");
+        let written = run("printf inside > note && cat note".into()).await;
+
+        assert_eq!(written["status"], 0, "{written}");
+        assert_eq!(written["stdout"], "inside");
+
+        let secret = run(format!("cat '{}'", home.join("credentials.json").display())).await;
+
+        assert_ne!(secret["status"], 0);
+        assert!(!secret["stdout"].as_str().unwrap().contains("secret-token"));
+
+        let outside = run(format!("printf x > '{}'", base.join("escaped").display())).await;
+
+        assert_ne!(outside["status"], 0);
+        assert!(!base.join("escaped").exists());
+
+        let credentials = format!("cat '{}'", home.join("credentials.json").display());
+        let wide = run_at(credentials, "system").await;
+
+        assert_ne!(wide["status"], 0);
+        assert!(!wide["stdout"].as_str().unwrap().contains("secret-token"));
+
+        let public = run_at(format!("cat '{}'", base.join("readable").display()), "system").await;
+
+        assert_eq!(public["stdout"], "public", "{public}");
+
+        let planted = run_at(format!("printf x > '{}'", base.join("planted").display()), "system");
+
+        assert_ne!(planted.await["status"], 0);
+        assert!(!base.join("planted").exists(), "a wider level must stay read-only");
+
+        let open = run_at(format!("cat '{}'", home.join("credentials.json").display()), "host");
+
+        assert_eq!(open.await["stdout"], "secret-token");
+
+        if cfg!(target_os = "linux") {
+            assert_git_runs_confined(&policy, &reach, &root).await;
+        }
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[tokio::test]
+    async fn a_member_shell_in_its_conversation_folder_cannot_read_another_channel() {
+        let base = test_root("krabb-tools-folders");
+        let own = base.join("folders/telegram-1");
+        let other = base.join("folders/discord-2");
+        let _ = fs::remove_dir_all(&base);
+
+        fs::create_dir_all(&own).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("plan.txt"), "discord plan").unwrap();
+
+        if krabb_process::Mechanism::current().is_none() {
+            assert_eq!(std::env::consts::OS, "linux", "the macOS sandbox is unavailable");
+
+            return;
+        }
+
+        let reach = Reach { hidden: vec![base.join("credentials.json")], home: None };
+        let policy = Policy { shell: Shell::On, ..policy(&base) };
+        let command = format!("cat '{}'", other.join("plan.txt").display());
+
+        let params = json!({
+            "command": command, "approve": true, "reach": "workspace",
+            "workspace": own.display().to_string()
+        });
+
+        let output = call_with_sandbox(
+            &policy,
+            Request::call(1, "shell_run", params),
+            Placement::Sandbox(&reach),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .result
+        .unwrap();
+
+        assert_ne!(output["status"], 0, "{output}");
+        assert!(!output["stdout"].as_str().unwrap().contains("discord plan"));
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    async fn assert_git_runs_confined(policy: &Policy, reach: &Reach, root: &Path) {
+        assert!(git(&["init".into()], root).await.unwrap().status.success());
+
+        let status = call_with_sandbox(
+            policy,
+            Request::call(2, "git_run", json!({"args": ["status"], "approve": true})),
+            Placement::Sandbox(reach),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .result
+        .unwrap();
+
+        assert_eq!(status["status"], 0, "{status}");
+
+        let patch = "diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+patched\n";
+
+        let patched = call_with_sandbox(
+            policy,
+            Request::call(3, "file_patch", json!({"text": patch, "approve": true})),
+            Placement::Sandbox(reach),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(patched.result.unwrap()["ok"], true);
+        assert_eq!(fs::read_to_string(root.join("new.txt")).unwrap(), "patched\n");
     }
 
     #[cfg(unix)]
@@ -3247,8 +3566,8 @@ mod tests {
         let status = fs::read_to_string("/proc/self/status").unwrap();
         let inherited = status.lines().find(|line| line.starts_with("NoNewPrivs")).unwrap();
 
-        let elevated = shell_with(probe, &root, None, true).await.unwrap();
-        let locked = shell_with(probe, &root, None, false).await.unwrap();
+        let elevated = shell_with(probe, &root, Placement::Host, true, None).await.unwrap();
+        let locked = shell_with(probe, &root, Placement::Host, false, None).await.unwrap();
 
         assert!(elevated.status.success(), "{}", String::from_utf8_lossy(&elevated.stderr));
 
@@ -3399,7 +3718,7 @@ mod tests {
                 super::call_with_sandbox(
                     &policy,
                     Request::call(2, name, json!({"args": ["diff"], "approve": true})),
-                    Some(&sandbox),
+                    Placement::Container(&sandbox),
                 )
                 .await
                 .is_err()

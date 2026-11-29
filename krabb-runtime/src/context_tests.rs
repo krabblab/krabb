@@ -98,7 +98,13 @@ fn chat_context_is_directional_bounded_and_excludes_worktrees() {
         &mut messages,
         &store,
         "telegram-1",
-        &sharing::sources(&config, &sharing::principal("telegram"), sharing::Data::Context),
+        &sharing::sources(
+            &config,
+            &sharing::principal("telegram"),
+            sharing::Data::Context,
+            sharing::Visibility::Integration,
+        ),
+        sharing::Visibility::Integration,
         &config,
     );
 
@@ -110,7 +116,15 @@ fn chat_context_is_directional_bounded_and_excludes_worktrees() {
     assert!(!text.contains("unconfigured"));
 
     messages.clear();
-    context::append(&mut messages, &store, "telegram-1", &[], &config);
+
+    context::append(
+        &mut messages,
+        &store,
+        "telegram-1",
+        &[],
+        sharing::Visibility::Integration,
+        &config,
+    );
 
     assert!(messages.is_empty());
 
@@ -119,6 +133,7 @@ fn chat_context_is_directional_bounded_and_excludes_worktrees() {
         &store,
         "tui-main",
         &[sharing::principal("telegram"), sharing::principal("old")],
+        sharing::Visibility::Integration,
         &config,
     );
 
@@ -136,6 +151,7 @@ fn chat_context_is_directional_bounded_and_excludes_worktrees() {
         &store,
         "tui-main",
         &[sharing::principal("telegram"), sharing::principal("old")],
+        sharing::Visibility::Integration,
         &config,
     );
 
@@ -153,6 +169,7 @@ fn memory_and_data_scopes_are_independent_and_worktrees_override_them() {
         own,
         false,
         sharing::Data::Memory,
+        sharing::Visibility::Integration,
     );
 
     assert!(sharing::visible(&params, own));
@@ -170,6 +187,7 @@ fn memory_and_data_scopes_are_independent_and_worktrees_override_them() {
         own,
         false,
         sharing::Data::Memory,
+        sharing::Visibility::Integration,
     );
 
     assert!(sharing::visible(&params, "tui:main"));
@@ -177,8 +195,14 @@ fn memory_and_data_scopes_are_independent_and_worktrees_override_them() {
     assert!(!sharing::visible(&params, "provider:old:3"));
     assert!(sharing::visible(&params, "global"));
 
-    let params =
-        sharing::params(&config, &sharing::principal("telegram"), own, true, sharing::Data::Memory);
+    let params = sharing::params(
+        &config,
+        &sharing::principal("telegram"),
+        own,
+        true,
+        sharing::Data::Memory,
+        sharing::Visibility::Integration,
+    );
 
     assert!(!sharing::visible(&params, "tui:main"));
     assert!(!sharing::visible(&params, "global"));
@@ -189,7 +213,8 @@ fn memory_and_data_scopes_are_independent_and_worktrees_override_them() {
             &sharing::principal("telegram"),
             own,
             false,
-            sharing::Data::Records
+            sharing::Data::Records,
+            sharing::Visibility::Integration
         ),
         "tui:main"
     ));

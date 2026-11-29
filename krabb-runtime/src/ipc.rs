@@ -308,6 +308,16 @@ async fn command(request: &IpcRequest, state: &State) -> IpcResponse {
         .client(client)
         .is_ok_and(|policy| policy.tools.load(std::sync::atomic::Ordering::Relaxed));
 
+    let grant = {
+        let Ok(store) = state.sessions.lock() else {
+            return IpcResponse::fail(request.id, -32000, super::state::POISONED);
+        };
+
+        let source = super::sharing::Principal::Client(client.into());
+
+        super::access::turn(&state.config, source, client, store.sessions.get(session))
+    };
+
     let caller = super::slash::Caller {
         integration: client,
         chat: session,
@@ -317,6 +327,7 @@ async fn command(request: &IpcRequest, state: &State) -> IpcResponse {
         tools,
         owner: false,
         origin: super::slash::Origin::Text,
+        grant,
     };
 
     match super::slash::run(&host, &caller, invocation).await {
@@ -612,12 +623,20 @@ async fn session_answer(
 
     let mut messages = super::turn_messages(id, &state.home, messages);
 
+    let reach = {
+        let store = state.sessions.lock().map_err(lock)?;
+
+        super::access::turn(&state.config, source.clone(), client_id, store.sessions.get(id))
+            .reach()
+    };
+
     if !policy.worktree {
         super::context::append(
             &mut messages,
             &*state.sessions.lock().map_err(lock)?,
             id,
-            &super::sharing::sources(&state.config, &source, super::sharing::Data::Context),
+            &super::sharing::sources(&state.config, &source, super::sharing::Data::Context, reach),
+            reach,
             &state.config,
         );
     }
@@ -630,6 +649,7 @@ async fn session_answer(
         &mut messages,
         &memory_scope,
         &source,
+        reach,
         if policy.worktree { workspace.as_deref() } else { None },
         &mut call_id,
     )
@@ -1178,14 +1198,55 @@ async fn session_command(
     };
 
     let workspace = workspace.as_deref().map(Path::new).unwrap_or(state.root.as_path());
+
+    let grant = state.sessions.lock().ok().map(|store| {
+        let source = super::sharing::Principal::Client(client_id.into());
+
+        super::access::turn(&state.config, source, client_id, store.sessions.get(id))
+    });
+
+    let Some(grant) = grant else {
+        return write_frame(output, IpcResponse::fail(request.id, -32000, super::state::POISONED))
+            .await;
+    };
+
+    let shell = state.client(client_id).is_ok_and(|client| client.shell.load(Ordering::Acquire));
+
+    let folder = match shell.then(|| super::access::files::folder(&grant, id, Some(workspace))) {
+        Some(Ok(folder)) => folder,
+        None => None,
+
+        Some(Err(error)) => {
+            let message = super::sentence(error.to_string());
+
+            return write_frame(output, IpcResponse::fail(request.id, -32000, message)).await;
+        }
+    };
+
+    let workspace = folder.as_deref().unwrap_or(workspace);
     let cancel = super::cancellation(&state.cancels, id);
 
     let result = async {
-        let text = if state.client(client_id)?.shell.load(Ordering::Acquire) {
+        let shell = state.client(client_id)?.shell.load(Ordering::Acquire);
+
+        let contained =
+            matches!(super::permissions::Place::current(), super::permissions::Place::Container(_));
+
+        let text = if shell && contained {
+            let caller = (client_id, id, grant);
+
+            contained_command(state, caller, request.id, &command, workspace, &cancel)
+                .await
+                .unwrap_or_else(|error| {
+                    format!("Command failed: {}", super::sentence(error.to_string()))
+                })
+        } else if shell {
             let (notices, mut receiver) = tokio::sync::mpsc::channel(8);
+            let confinement = terminal_confinement(state, &grant, workspace)?;
             let command_task = run_terminal_command(
                 &command,
                 workspace,
+                confinement.as_ref(),
                 notices,
                 Arc::clone(&cancel),
                 tokio::time::Instant::now() + super::TURN_LIMIT,
@@ -1263,11 +1324,12 @@ async fn session_command(
 async fn run_terminal_command(
     command: &str,
     workspace: &Path,
+    confinement: Option<&krabb_process::Confinement>,
     notices: tokio::sync::mpsc::Sender<super::StreamNotice>,
     cancel: Arc<super::Cancellation>,
     deadline: tokio::time::Instant,
 ) -> io::Result<String> {
-    let mut process = terminal_shell(command)?;
+    let mut process = terminal_shell(command, confinement)?;
 
     strip_secrets(&mut process, std::env::vars_os().map(|(name, _)| name));
 
@@ -1502,21 +1564,136 @@ mod windows_terminal_environment {
     }
 }
 
+/// Runs a typed command through the tools plugin's `shell_run`, so it runs in the same container
+/// as the model's commands. Its output arrives once the command ends, and a cancelled call
+/// restarts the plugin, which removes the container.
+async fn contained_command(
+    state: &State,
+    (client, id, grant): (&str, &str, super::access::Grant),
+    call: u64,
+    command: &str,
+    workspace: &Path,
+    cancel: &super::Cancellation,
+) -> io::Result<String> {
+    let source = super::sharing::Principal::Client(client.into());
+
+    let registry = super::ToolRegistry {
+        owners: BTreeMap::from([("shell_run".to_owned(), "tools".to_owned())]),
+        source: Some(source.clone()),
+        grant: Some(grant),
+        ..super::ToolRegistry::default()
+    };
+
+    let scope = super::origin::scope(&source, id, id, None);
+    let turn = format!("{id}:command");
+    let mut failed = None;
+
+    let run = super::tool_with_registry(
+        &state.plugins,
+        &registry,
+        call,
+        "shell_run",
+        json!({"command": command}),
+        true,
+        Some(workspace),
+        &scope,
+        id,
+        &turn,
+        &mut failed,
+    );
+
+    let result = tokio::select! {
+        result = run => Some(result),
+        _ = cancel.cancelled() => None,
+    };
+
+    registry.cleanup.finish().await.map_err(|error| io::Error::other(error.to_string()))?;
+
+    let Some(result) = result else {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "Shell command was interrupted."));
+    };
+
+    let result = result.map_err(|error| io::Error::other(error.to_string()))?;
+    let value = serde_json::from_str::<Value>(&super::tool_result_text(&result))
+        .map_err(|error| io::Error::other(error.to_string()))?;
+
+    Ok(contained_text(&value))
+}
+
+/// A `shell_run` result as a typed command shows it: the output, then the status when it failed.
+fn contained_text(value: &Value) -> String {
+    let mut text = [&value["stdout"], &value["stderr"]]
+        .into_iter()
+        .filter_map(Value::as_str)
+        .collect::<String>();
+
+    if value["status"] != 0 {
+        let status =
+            value["status"].as_i64().map_or_else(|| "terminated".into(), |code| code.to_string());
+
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+
+        text.push_str(&format!("Process exited with status {status}."));
+    }
+
+    if value["truncated"] == true {
+        text.push_str("\n[output truncated]");
+    }
+
+    text
+}
+
+/// The sandbox a typed command under GRANT runs in: the same folders a `shell_run` call from
+/// that client reaches, or none when the machine has no sandbox or the role runs unconfined.
+fn terminal_confinement(
+    state: &State,
+    grant: &super::access::Grant,
+    workspace: &Path,
+) -> io::Result<Option<krabb_process::Confinement>> {
+    let level = super::access::files::reach(grant);
+
+    let home = super::access::files::user_home();
+
+    match krabb_process::roots(level, workspace, home.as_deref()) {
+        Some(roots) if krabb_process::supports(&roots) => {
+            let hidden = super::access::files::hidden(&state.home);
+            krabb_process::Confinement::new(&roots, &hidden).map(Some)
+        }
+
+        _ => Ok(None),
+    }
+}
+
 #[cfg(windows)]
-fn terminal_shell(command: &str) -> io::Result<tokio::process::Command> {
+fn terminal_shell(
+    command: &str,
+    _: Option<&krabb_process::Confinement>,
+) -> io::Result<tokio::process::Command> {
     Ok(windows_terminal_shell(command))
 }
 
 #[cfg(unix)]
-fn terminal_shell(command: &str) -> io::Result<tokio::process::Command> {
-    let mut process = tokio::process::Command::new("sh");
+fn terminal_shell(
+    command: &str,
+    confinement: Option<&krabb_process::Confinement>,
+) -> io::Result<tokio::process::Command> {
+    let mut process = match confinement {
+        Some(confinement) => tokio::process::Command::from(confinement.command("sh")),
+        None => tokio::process::Command::new("sh"),
+    };
+
     process.args(["-c", "IFS= read -r _; eval \"$1\"", "krabb-terminal", command]);
     process.process_group(0);
     Ok(process)
 }
 
 #[cfg(not(any(unix, windows)))]
-fn terminal_shell(_command: &str) -> io::Result<tokio::process::Command> {
+fn terminal_shell(
+    _: &str,
+    _: Option<&krabb_process::Confinement>,
+) -> io::Result<tokio::process::Command> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "Typed shell commands are unavailable on this platform.",
@@ -3030,6 +3207,7 @@ mod tests {
         let command = run_terminal_command(
             "printf first; sleep 0.05; printf second",
             &workspace,
+            None,
             notices,
             Arc::new(crate::Cancellation::new()),
             tokio::time::Instant::now() + Duration::from_secs(5),
@@ -3067,6 +3245,7 @@ mod tests {
             run_terminal_command(
                 "sleep 30 &",
                 &std::env::temp_dir(),
+                None,
                 notices,
                 Arc::new(crate::Cancellation::new()),
                 tokio::time::Instant::now() + Duration::from_millis(100),
@@ -3087,6 +3266,7 @@ mod tests {
         let command = run_terminal_command(
             "sleep 30 &",
             &workspace,
+            None,
             notices,
             Arc::clone(&cancel),
             tokio::time::Instant::now() + Duration::from_secs(5),
@@ -3119,6 +3299,7 @@ mod tests {
         let output = run_terminal_command(
             &command,
             &std::env::temp_dir(),
+            None,
             notices,
             Arc::new(crate::Cancellation::new()),
             tokio::time::Instant::now() + Duration::from_secs(2),
@@ -3146,6 +3327,7 @@ mod tests {
             run_terminal_command(
                 &command,
                 &std::env::temp_dir(),
+                None,
                 notices,
                 Arc::new(crate::Cancellation::new()),
                 tokio::time::Instant::now() + Duration::from_millis(100),
@@ -3180,6 +3362,7 @@ mod tests {
             run_terminal_command(
                 &command,
                 &workspace,
+                None,
                 notices,
                 Arc::new(crate::Cancellation::new()),
                 tokio::time::Instant::now() + Duration::from_secs(5),
@@ -3215,6 +3398,7 @@ mod tests {
         run_terminal_command(
             &command,
             &std::env::temp_dir(),
+            None,
             notices,
             Arc::new(crate::Cancellation::new()),
             tokio::time::Instant::now() + Duration::from_secs(2),
@@ -3279,6 +3463,7 @@ mod tests {
         let output = run_terminal_command(
             "echo $$; ps -o pgid= -p $$",
             &std::env::temp_dir(),
+            None,
             notices,
             Arc::new(crate::Cancellation::new()),
             tokio::time::Instant::now() + Duration::from_secs(5),
@@ -3291,6 +3476,65 @@ mod tests {
 
         assert_eq!(lines[0], lines[1]);
         assert_ne!(lines[1], own);
+    }
+
+    #[test]
+    fn a_contained_command_shows_its_output_and_a_failed_status() {
+        let done = json!({"status": 0, "stdout": "ok\n", "stderr": "", "truncated": false});
+        let failed = json!({"status": 2, "stdout": "", "stderr": "missing", "truncated": true});
+
+        assert_eq!(super::contained_text(&done), "ok\n");
+
+        assert_eq!(
+            super::contained_text(&failed),
+            "missing\nProcess exited with status 2.\n[output truncated]"
+        );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[tokio::test]
+    async fn terminal_command_stays_in_the_os_sandbox() {
+        let base = std::env::temp_dir()
+            .join(format!("krabb-terminal-sandbox-{}", super::token().unwrap()));
+        let root = base.join("workspace");
+        let home = base.join("home");
+
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("credentials.json"), "secret-token").unwrap();
+
+        if !krabb_process::supports(std::slice::from_ref(&root)) {
+            assert_eq!(std::env::consts::OS, "linux", "the macOS sandbox is unavailable");
+            let _ = std::fs::remove_dir_all(&base);
+            return;
+        }
+
+        let confinement = krabb_process::Confinement::new(
+            std::slice::from_ref(&root),
+            std::slice::from_ref(&home),
+        )
+        .unwrap();
+        let (notices, _receiver) = tokio::sync::mpsc::channel(8);
+
+        let output = run_terminal_command(
+            &format!(
+                "printf inside > note; cat note; cat '{}' || printf ' denied'",
+                home.join("credentials.json").display()
+            ),
+            &root,
+            Some(&confinement),
+            notices,
+            Arc::new(crate::Cancellation::new()),
+            tokio::time::Instant::now() + Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+
+        assert!(output.contains("inside"), "{output}");
+        assert!(output.contains("denied"), "{output}");
+        assert!(!output.contains("secret-token"));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[cfg(unix)]
