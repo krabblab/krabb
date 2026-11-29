@@ -231,9 +231,9 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
     let color = crate::style::colors();
 
     if options.from_env {
-        let answers = environment(&fields, |name| std::env::var(name).ok())?;
+        let answers = environment(&fields, variable)?;
 
-        return save(&options, root, json, &fields, answers, color).await;
+        return save(&options, root, json, &fields, answers, color).await.map(drop);
     }
 
     if !fields.is_empty() {
@@ -251,10 +251,21 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
 
     let answers = collect(&fields, |field, error| prompt(field, color, error))?;
 
-    save(&options, root, json, &fields, answers, color).await
+    save(&options, root, json, &fields, answers, color).await.map(drop)
 }
 
-/// Saves ANSWERS for FIELDS, activates them, and reports what changed, never a value.
+/// The value of variable NAME, or an error for one that is set but not text, so it is never
+/// mistaken for unset.
+fn variable(name: &str) -> Result<Option<String>, String> {
+    match std::env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(format!("{name}: must be UTF-8 text.")),
+    }
+}
+
+/// Saves ANSWERS for FIELDS, activates them, and reports what changed, never a value; the
+/// report is returned too.
 async fn save(
     options: &Options,
     root: &Path,
@@ -262,7 +273,7 @@ async fn save(
     fields: &[Field],
     answers: Answers,
     color: bool,
-) -> Result<(), Error> {
+) -> Result<Value, Error> {
     let destination = path(root);
     let key = super::credentials::key_path(root);
     let preference = super::credentials::preference()?;
@@ -318,7 +329,7 @@ async fn save(
         );
     }
 
-    Ok(())
+    Ok(result)
 }
 
 /// Saves the answers in the service's credential copy too, when the installed service reads one,
@@ -377,12 +388,15 @@ async fn finish(root: &Path, id: &str, destination: &Path, offline: bool) -> Val
 /// Answers for FIELDS taken from each one's own environment variable through READ, checked as
 /// typed answers are. A missing variable keeps the saved value or the default; every required
 /// one without either is named together, so a script learns all of them at once.
-fn environment(fields: &[Field], read: impl Fn(&str) -> Option<String>) -> Result<Answers, Error> {
+fn environment(
+    fields: &[Field],
+    read: impl Fn(&str) -> Result<Option<String>, String>,
+) -> Result<Answers, Error> {
     let mut answers = Answers::default();
     let mut missing = Vec::new();
 
     for field in fields {
-        let value = read(&field.name).unwrap_or_default();
+        let value = read(&field.name)?.unwrap_or_default();
         let unset = value.is_empty();
 
         match resolve(field, value) {

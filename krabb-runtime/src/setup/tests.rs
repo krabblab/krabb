@@ -1063,7 +1063,7 @@ fn environment_values_pass_the_same_checks_and_every_missing_one_is_named() {
     ];
 
     let given = BTreeMap::from([("KRABB_SETUP_TOKEN", "synthetic-secret")]);
-    let answers = environment(&fields, |name| given.get(name).map(|value| value.to_string()));
+    let answers = environment(&fields, |name| Ok(given.get(name).map(|value| value.to_string())));
     let answers = answers.unwrap();
 
     assert_eq!(answers.values["KRABB_SETUP_TOKEN"], "synthetic-secret");
@@ -1071,20 +1071,26 @@ fn environment_values_pass_the_same_checks_and_every_missing_one_is_named() {
     assert_eq!(answers.kept, ["KRABB_SETUP_HOST"]);
 
     let both = vec![fields[0].clone(), other];
-    let missing = environment(&both, |_| None).unwrap_err().to_string();
+    let missing = environment(&both, |_| Ok(None)).unwrap_err().to_string();
 
     assert!(missing.contains("KRABB_SETUP_TOKEN, KRABB_SETUP_OTHER"), "{missing}");
 
     let length = [described("KRABB_SETUP_LENGTH", integer, false, None)];
-    let invalid = environment(&length, |_| Some("lots-of-secret".into())).unwrap_err().to_string();
+
+    let invalid =
+        environment(&length, |_| Ok(Some("lots-of-secret".into()))).unwrap_err().to_string();
 
     assert!(invalid.starts_with("KRABB_SETUP_LENGTH: "), "{invalid}");
     assert!(!invalid.contains("lots-of-secret"), "a refused value must never be echoed");
 }
 
 #[tokio::test]
-async fn setup_from_the_environment_needs_no_terminal() {
-    let root = fixture("telegram", &["KRABB_SETUP_UNSET_FOR_TEST"], vec![]);
+async fn values_from_the_environment_are_saved_and_never_reported() {
+    let root = fixture("telegram", &["KRABB_SETUP_A"], vec![]);
+    let fields = super::fields(&root, "telegram").unwrap();
+    let secret = "synthetic-environment-secret";
+
+    let answers = environment(&fields, |_| Ok(Some(secret.into()))).unwrap();
 
     let options = Options {
         id: "telegram".into(),
@@ -1094,7 +1100,12 @@ async fn setup_from_the_environment_needs_no_terminal() {
         guided: false,
     };
 
-    run(options, &root, true).await.unwrap();
+    let report = super::save(&options, &root, true, &fields, answers, false).await.unwrap();
+    let saved = crate::credentials::read(&path(&root), &crate::credentials::key_path(&root));
+
+    assert_eq!(saved.unwrap()["KRABB_SETUP_A"], secret);
+    assert!(!report.to_string().contains(secret), "{report}");
+    assert_eq!(report["changes"][0]["name"], "KRABB_SETUP_A");
 
     fs::remove_dir_all(root).unwrap();
 }

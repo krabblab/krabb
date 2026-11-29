@@ -80,17 +80,6 @@ shown as you type.
 | Enter, with a default | Uses the displayed default. |
 | Enter, on an optional secret | Skips it. |
 | `-` | Clears the saved value so the default or nothing applies; required fields refuse it. |
-
-Without a terminal, `--from-env` reads each declared secret and setting from the
-environment variable of the same name, such as `KRABB_TELEGRAM_TOKEN`, instead of
-asking. Values pass the same checks as typed answers and are saved the same way. An
-unset variable keeps the saved value or the default; when a required one has neither,
-setup fails with exit code 1 and names every missing variable. Values are never taken
-as arguments, printed, or logged, and `--json` reports only which names changed:
-
-```sh
-KRABB_TELEGRAM_TOKEN="$TOKEN" krabb telegram setup --from-env --json
-```
 | Escape or Ctrl-C | Cancels without saving anything. |
 
 Invalid input explains what is expected and asks again, keeping earlier answers;
@@ -100,6 +89,17 @@ kept, cleared, or not set, without showing values. Cleared and skipped secrets
 are omitted from the plugin environment; plugins that require authentication
 still need valid credentials to operate. Environment overrides continue to take
 precedence and must be removed separately.
+
+Without a terminal, `--from-env` reads each declared secret and setting from the
+environment variable of the same name, such as `KRABB_TELEGRAM_TOKEN`, instead of
+asking. Values pass the same checks as typed answers and are saved the same way. An
+unset variable keeps the saved value or the default, and `-` clears as when typed; when a required one has neither,
+setup fails with exit code 1 and names every missing variable. Values are never taken
+as arguments, printed, or logged, and `--json` reports only which names changed:
+
+```sh
+KRABB_TELEGRAM_TOKEN="$TOKEN" krabb telegram setup --from-env --json
+```
 
 Telegram, Discord, Slack, WhatsApp, Signal, OpenAI, Anthropic, Gemini, OpenRouter,
 Ollama, and Codex then run a connection test with the saved values and report
