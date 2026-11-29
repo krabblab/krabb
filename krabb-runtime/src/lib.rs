@@ -138,6 +138,7 @@ mod sources;
 pub(crate) mod state;
 mod status;
 mod storage;
+mod system;
 pub(crate) mod terminal;
 mod turns;
 mod typing;
@@ -1618,6 +1619,18 @@ pub async fn cli() -> ExitCode {
 
     let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
 
+    if let Command::Service { command: ServiceCommand::Install(install) } = &cli.command
+        && install.system
+    {
+        krabb_file::use_system();
+    }
+
+    system::detect();
+
+    if let Some(code) = system::as_account(&cli.command) {
+        return code;
+    }
+
     let runtime_command_args = match &cli.command {
         Command::Memory(command_args) | Command::Tui(command_args) => {
             Some((command_args.args.as_slice(), true))
@@ -2560,7 +2573,8 @@ fn serves(service: &Path, root: &Path) -> bool {
 /// Restarts the daemon through its service manager, which starts the new process even when
 /// the caller is the daemon itself. Returns false when no active service manages it.
 fn restart_service(root: &Path) -> Result<bool, PluginError> {
-    if !service_managed(root)? {
+    // A system daemon runs as its own account, which may not control the system manager.
+    if !service_managed(root)? || krabb_file::system() {
         return Ok(false);
     }
 

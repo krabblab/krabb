@@ -5499,7 +5499,11 @@ async fn manages_service_definition() {
     );
 
     #[cfg(not(windows))]
-    service_at(&path, ServiceCommand::Install(super::ServiceInstall { force: false })).unwrap();
+    service_at(
+        &path,
+        ServiceCommand::Install(super::ServiceInstall { force: false, system: false }),
+    )
+    .unwrap();
 
     #[cfg(windows)]
     fs::write(&path, super::service_text(&daemon_executable().unwrap(), &[])).unwrap();
@@ -5509,7 +5513,7 @@ async fn manages_service_definition() {
     assert!(
         super::service_at_with_status(
             &path,
-            ServiceCommand::Install(super::ServiceInstall { force: false }),
+            ServiceCommand::Install(super::ServiceInstall { force: false, system: false }),
             |_, _| panic!("an existing definition must not reach the service manager"),
             || panic!("an existing definition must not query the service manager"),
             false,
@@ -5523,7 +5527,11 @@ async fn manages_service_definition() {
 
     #[cfg(not(windows))]
     {
-        service_at(&path, ServiceCommand::Install(super::ServiceInstall { force: true })).unwrap();
+        service_at(
+            &path,
+            ServiceCommand::Install(super::ServiceInstall { force: true, system: false }),
+        )
+        .unwrap();
 
         assert!(!copy.exists(), "a reinstall without secrets must not keep an older copy");
 
@@ -5778,9 +5786,12 @@ fn rejects_a_symlink_service_definition() {
 
     std::os::unix::fs::symlink(&target, &path).unwrap();
 
-    let error = service_at(&path, ServiceCommand::Install(super::ServiceInstall { force: false }))
-        .unwrap_err()
-        .to_string();
+    let error = service_at(
+        &path,
+        ServiceCommand::Install(super::ServiceInstall { force: false, system: false }),
+    )
+    .unwrap_err()
+    .to_string();
 
     assert!(error.contains("symbolic link"));
     assert!(!target.exists());
@@ -6742,7 +6753,7 @@ fn cli_exposes_global_modes_and_aliases() {
     assert!(matches!(
         cli.command,
         Command::Service {
-            command: ServiceCommand::Install(super::ServiceInstall { force: true })
+            command: ServiceCommand::Install(super::ServiceInstall { force: true, system: false })
         }
     ));
 

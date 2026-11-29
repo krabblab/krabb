@@ -125,5 +125,9 @@ jobs:
       - name: Run Krabb As A Service
         run: ${{ env.KRABB_DRILL }} service
 
+      - if: matrix.os != 'windows'
+        name: Run Krabb As A System Service
+        run: ${{ env.KRABB_DRILL }} system
+
       - name: Uninstall And Purge
         run: ${{ env.KRABB_DRILL }} uninstall

@@ -1,5 +1,20 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static SYSTEM: AtomicBool = AtomicBool::new(false);
+
+/// Makes this process use the system-wide home, as a system service and its administrator do.
+pub fn use_system() {
+    SYSTEM.store(true, Ordering::Relaxed);
+}
+
+/// Whether this process uses the system-wide home: after [`use_system`], or with
+/// `KRABB_SYSTEM=1`, which the system service sets.
+pub fn system() -> bool {
+    SYSTEM.load(Ordering::Relaxed)
+        || std::env::var_os("KRABB_SYSTEM").is_some_and(|value| value == "1")
+}
 
 /// Keep existing state usable until an offline migration moves it to the current layout.
 pub fn location(root: &Path, relative: &str, legacy: &str) -> PathBuf {
@@ -71,6 +86,8 @@ pub enum Origin {
     Legacy,
     /// The OS standard location.
     Standard,
+    /// The OS standard location for a system-wide install.
+    System,
 }
 
 impl Origin {
@@ -80,6 +97,7 @@ impl Origin {
             Self::Home => "KRABB_HOME",
             Self::Legacy => "legacy home",
             Self::Standard => "OS standard",
+            Self::System => "system",
         }
     }
 }
@@ -127,7 +145,60 @@ impl Layout {
 
     /// The layout this process uses, from its environment and the files already there.
     pub fn current() -> Self {
+        if system() {
+            return Self::resolve_system(Os::current(), |name| std::env::var_os(name));
+        }
+
         Self::resolve(Os::current(), |name| std::env::var_os(name), Path::exists)
+    }
+
+    /// The system-wide layout on OS, where `KRABB_<KIND>_DIR` and `KRABB_HOME` still win.
+    pub fn resolve_system(os: Os, env: impl Fn(&str) -> Option<OsString>) -> Self {
+        let read = |name: &str| env(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+
+        let mut layout = match read("KRABB_HOME") {
+            Some(home) => Self::single(&home, Origin::Home),
+            None => Self::system_standard(os, &read),
+        };
+
+        layout.apply_variables(&read);
+        layout
+    }
+
+    /// The OS folders for a system-wide install, run by its own service account.
+    pub fn system_standard(os: Os, read: &impl Fn(&str) -> Option<PathBuf>) -> Self {
+        let paths = match os {
+            Os::Linux => [
+                PathBuf::from("/etc/krabb"),
+                PathBuf::from("/var/lib/krabb"),
+                PathBuf::from("/var/log/krabb"),
+                PathBuf::from("/var/cache/krabb"),
+                PathBuf::from("/run/krabb"),
+            ],
+
+            Os::Macos => {
+                let support = PathBuf::from("/Library/Application Support/Krabb");
+
+                [
+                    support.clone(),
+                    support.clone(),
+                    PathBuf::from("/Library/Logs/Krabb"),
+                    PathBuf::from("/Library/Caches/Krabb"),
+                    support.join("run"),
+                ]
+            }
+
+            Os::Windows => {
+                let data = read("ProgramData")
+                    .or_else(|| read("PROGRAMDATA"))
+                    .unwrap_or_else(|| PathBuf::from("C:\\ProgramData"))
+                    .join("Krabb");
+
+                [data.clone(), data.clone(), data.clone(), data.join("cache"), data.join("run")]
+            }
+        };
+
+        Self { paths, origins: [Origin::System; 5] }
     }
 
     /// The folders a home from before this layout moves to, from this process's variables.
@@ -176,14 +247,17 @@ impl Layout {
             }
         };
 
+        layout.apply_variables(&read);
+        layout
+    }
+
+    fn apply_variables(&mut self, read: &impl Fn(&str) -> Option<PathBuf>) {
         for kind in Kind::ALL {
             if let Some(path) = read(kind.variable()) {
-                layout.paths[kind.index()] = path;
-                layout.origins[kind.index()] = Origin::Variable;
+                self.paths[kind.index()] = path;
+                self.origins[kind.index()] = Origin::Variable;
             }
         }
-
-        layout
     }
 
     /// The OS standard folders, ignoring `KRABB_HOME`, overrides, and older homes.
@@ -536,6 +610,39 @@ mod tests {
         );
 
         assert_eq!(standard.locate("plugins/x"), Path::new("/h/.local/share/krabb/plugins/x"));
+    }
+
+    #[test]
+    fn a_system_install_uses_each_os_system_folders_and_keeps_overrides() {
+        let none = |_: &str| None;
+        let linux = Layout::resolve_system(Os::Linux, none);
+
+        assert_eq!(
+            paths(&linux),
+            ["/etc/krabb", "/var/lib/krabb", "/var/log/krabb", "/var/cache/krabb", "/run/krabb"]
+        );
+        assert!(Kind::ALL.iter().all(|kind| linux.origin(*kind) == Origin::System));
+        assert!(!linux.is_single());
+
+        let macos = Layout::resolve_system(Os::Macos, none);
+
+        assert_eq!(macos.config(), Path::new("/Library/Application Support/Krabb"));
+        assert_eq!(macos.state(), Path::new("/Library/Logs/Krabb"));
+        assert_eq!(macos.cache(), Path::new("/Library/Caches/Krabb"));
+
+        let windows = Layout::resolve_system(Os::Windows, |name| {
+            (name == "ProgramData").then(|| OsString::from("D:\\Data"))
+        });
+
+        assert_eq!(windows.data(), Path::new("D:\\Data").join("Krabb"));
+
+        let moved = Layout::resolve_system(Os::Linux, |name| {
+            (name == "KRABB_DATA_DIR").then(|| OsString::from("/srv/krabb"))
+        });
+
+        assert_eq!(moved.data(), Path::new("/srv/krabb"));
+        assert_eq!(moved.origin(Kind::Data), Origin::Variable);
+        assert_eq!(moved.config(), Path::new("/etc/krabb"));
     }
 
     #[test]

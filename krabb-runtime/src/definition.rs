@@ -146,7 +146,7 @@ pub(crate) fn reload(path: &Path) -> Result<(), PluginError> {
     {
         let _ = path;
         let output = command_output(
-            std::process::Command::new("systemctl").args(["--user", "daemon-reload"]),
+            std::process::Command::new("systemctl").args(systemctl(&["daemon-reload"])),
         )?;
 
         if !output.status.success() {

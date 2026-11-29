@@ -170,6 +170,8 @@ pub(crate) fn doctor_at(
                 },
                 "health": health,
                 "home": root,
+                "mode": if krabb_file::system() { "system" } else { "user" },
+                "account": krabb_file::system().then_some(crate::system::ACCOUNT),
                 "folders": crate::home::folders(root),
                 "plugin_integrity": "valid",
                 "plugins": {
@@ -272,6 +274,10 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
     let headline = if healthy { "is healthy" } else { "needs repair" };
 
     let mut parts = crate::home::folder_lines(&crate::home::folders(root));
+
+    if krabb_file::system() {
+        parts.insert(0, "Mode: system service".to_owned());
+    }
 
     parts.extend([
         format!("Configuration: {configuration}"),

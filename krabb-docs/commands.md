@@ -807,6 +807,13 @@ Private files remain accessible to the data-owning account after service writes.
 See [Workflows](workflows.md) for platform setup.
 
 
+### System Service
+
+`sudo krabb service install --system` installs a system service run by its own account,
+with the system folders in [Storage](storage.md#system-install). Later `sudo krabb`
+commands, `service start`, `stop`, and `uninstall` included, find the system install on
+their own.
+
 ### Moving An Older Home
 
 `krabb migrate` moves a home kept in one folder, such as `~/.config/krabb`, into the
