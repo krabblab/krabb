@@ -586,7 +586,9 @@ composition.
 | `primary` | `memory`, `store`, `scheduler`, `speech`, `runner` | One primary plugin takes writes and commands. |
 
 With one plugin for a primary capability there is nothing to configure. Without
-a selection the first plugin by ID serves, as before composition existed.
+a selection Krabb's own plugin serves when installed (`memory`, `sqlite`, `scheduler`,
+`whisper`, `runner`), and otherwise the first plugin by ID, so installing or updating
+another plugin never takes a capability over.
 Installing a second plugin for a primary capability never takes over: Krabb
 saves the current one as the primary and prints how to select the new one.
 

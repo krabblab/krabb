@@ -5,6 +5,10 @@ use super::*;
 
 /// Pages searched in each scheduler for a schedule's owner.
 const OWNER_PAGES: u64 = 64;
+
+/// How long finding the scheduler that holds a schedule may take in all, so one scheduler
+/// that reports endless pages cannot stall the turn.
+const OWNER_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 const OWNER_CALL: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Joins one list page from each scheduler; every item names the scheduler that holds it.
@@ -78,20 +82,26 @@ pub(crate) async fn owner(plugins: &Plugins, id: u64) -> Option<(String, Arc<Liv
         return members.primary;
     }
 
-    let mut holders = Vec::new();
+    let search = async {
+        let mut holders = Vec::new();
 
-    for (scheduler_id, scheduler) in members.all() {
-        if holds(scheduler, id).await {
-            holders.push((scheduler_id.clone(), Arc::clone(scheduler)));
+        for (scheduler_id, scheduler) in members.all() {
+            if holds(scheduler, id).await {
+                holders.push((scheduler_id.clone(), Arc::clone(scheduler)));
+            }
         }
-    }
+
+        holders
+    };
+
+    let holders = tokio::time::timeout(OWNER_LIMIT, search).await.unwrap_or_default();
 
     chosen(holders, members.primary)
 }
 
-/// The scheduler a control for an ID reaches among its HOLDERS. Schedule IDs are only unique
-/// within one scheduler, so when several hold it the PRIMARY wins, and among additional ones
-/// alone none does, so a control never lands on a schedule the person did not mean.
+/// The scheduler a control for an ID reaches among the schedulers holding it. Schedule IDs are
+/// only unique within one scheduler, so when several hold it the primary wins, and among
+/// additional ones alone none does, so a control never lands on a schedule no one meant.
 fn chosen<T>(holders: Vec<(String, T)>, primary: Option<(String, T)>) -> Option<(String, T)> {
     match holders.len() {
         0 => primary,
@@ -127,11 +137,11 @@ async fn holds(scheduler: &Live, id: u64) -> bool {
 }
 
 async fn answer(scheduler: &Live, id: u64, method: &str, params: Value) -> Result<Value, String> {
-    let response =
-        tokio::time::timeout(OWNER_CALL, scheduler.call(Request::call(id, method, params)))
-            .await
-            .map_err(|_| format!("Scheduler {method} call timed out."))?
-            .map_err(|error| error.to_string())?;
+    let response = scheduler
+        .call_within(Request::call(id, method, params), OWNER_CALL)
+        .await
+        .ok_or_else(|| format!("Scheduler {method} call timed out."))?
+        .map_err(|error| error.to_string())?;
 
     if let Some(error) = response.error {
         return Err(error.message);
@@ -142,6 +152,8 @@ async fn answer(scheduler: &Live, id: u64, method: &str, params: Value) -> Resul
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     fn holder(id: &str) -> (String, u8) {
         (id.into(), 0)
     }
@@ -158,8 +170,6 @@ mod tests {
         assert_eq!(super::chosen(shared, primary.clone()), primary);
         assert_eq!(super::chosen(vec![holder("cron"), holder("timer")], primary), None);
     }
-
-    use super::*;
 
     #[test]
     fn merged_pages_name_their_scheduler_and_add_up() {

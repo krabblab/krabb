@@ -118,15 +118,16 @@ pub async fn reconcile(
         return;
     };
 
-    let primary = plugins.members(&Capability::Scheduler).await.primary.map(|(id, _)| id);
-
     let pending: Vec<_> = match sessions.lock() {
         Ok(store) => store
             .runs
             .values()
             .filter(|run| !run.reported)
+            // Runs saved before schedulers were named all came from Krabb's own scheduler.
             .filter(|run| {
-                run.scheduler.as_ref().or(primary.as_ref()).is_some_and(|id| *id == scheduler_id)
+                let owner = run.scheduler.as_deref().or(Capability::Scheduler.official());
+
+                owner == Some(scheduler_id.as_str())
             })
             .map(|run| (run.job, run.id))
             .collect(),

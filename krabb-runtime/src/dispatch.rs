@@ -71,9 +71,11 @@ pub(crate) async fn tool_with_registry(
     if let Some(action) = name.strip_prefix("schedule_")
         && action != "propose"
     {
+        // A schedule with an ID stays with the scheduler holding it, while a new one always goes
+        // to the primary, even in a run an additional scheduler started.
         let (plugin_id, plugin) = match args["id"].as_u64() {
             Some(schedule) => schedules::owners::owner(plugins, schedule).await,
-            None => plugins.find(Capability::Scheduler).await,
+            None => plugins.members(&Capability::Scheduler).await.primary,
         }
         .ok_or("The scheduler plugin is not installed.")?;
         let (method, params) = match action {
@@ -371,6 +373,12 @@ pub(crate) async fn tool_with_registry(
 
         let mut value =
             response.result.ok_or_else(|| "The memory plugin returned no result.".to_owned())?;
+
+        if let Some(items) = value.get_mut("items").and_then(serde_json::Value::as_array_mut) {
+            for entry in items.iter_mut() {
+                *entry = sourced(std::mem::take(entry), None);
+            }
+        }
 
         // Searches read every memory plugin; writes stay with the primary.
         if method == "search" {

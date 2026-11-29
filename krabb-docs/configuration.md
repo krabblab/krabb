@@ -645,7 +645,8 @@ preserving private files and data. For clients, add `--client`. See the
 
 `[plugins.<capability>]` selects plugins for a capability whose composition is
 `primary`: `memory`, `store`, `scheduler`, `speech`, or `runner`. With one plugin,
-or with no table, nothing needs configuring and the first plugin by ID serves.
+or with no table, nothing needs configuring: Krabb's own plugin serves when installed, and
+otherwise the first plugin by ID.
 
 ```toml
 [plugins.memory]

@@ -1882,16 +1882,20 @@ async fn capability_call(request: &IpcRequest, state: &State) -> IpcResponse {
 
     let mut result = result;
 
+    if let Some(items) = result.get_mut("items").and_then(Value::as_array_mut) {
+        for entry in items.iter_mut() {
+            *entry = crate::sourced(std::mem::take(entry), None);
+        }
+    }
+
     // Memory reads also search every additional memory plugin, each entry naming its source.
     if merged && service == "memory" && matches!(method, "index" | "search") {
         for (source, plugin) in &members.also {
             let request = Request::call(request.id, method, params.clone());
+            let answer = plugin.call_within(request, crate::dispatch::ADDITIONAL_LIMIT).await;
 
-            let answer =
-                tokio::time::timeout(crate::dispatch::ADDITIONAL_LIMIT, plugin.call(request));
-
-            let Ok(Ok(Some(found))) =
-                answer.await.map(|response| response.map(|response| response.result))
+            let Some(Ok(Some(found))) =
+                answer.map(|response| response.map(|response| response.result))
             else {
                 continue;
             };

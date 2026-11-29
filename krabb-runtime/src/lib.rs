@@ -420,6 +420,23 @@ impl Drop for CancelPluginCall {
 }
 
 impl Live {
+    /// Calls the plugin within LIMIT. A call that runs out restarts the plugin, so its late
+    /// answer is never read as the reply to a later call that reuses the same ID.
+    pub(crate) async fn call_within(
+        &self,
+        request: Request,
+        limit: std::time::Duration,
+    ) -> Option<krabb_core::Result<Response>> {
+        match tokio::time::timeout(limit, self.call(request)).await {
+            Ok(result) => Some(result),
+
+            Err(_) => {
+                let _ = self.restart().await;
+                None
+            }
+        }
+    }
+
     fn new(process: impl Into<Process>) -> Self {
         let process = process.into();
 
@@ -2291,7 +2308,17 @@ async fn append_installed_memory_context(
     let plugins = Plugins { config: Arc::new(config.clone()), ..Plugins::default() };
 
     for id in members.all() {
-        load_plugin(root, id, Some(Capability::Memory), false, &config, &plugins).await?;
+        let loaded = load_plugin(root, id, Some(Capability::Memory), false, &config, &plugins);
+
+        // The primary must answer, while an additional plugin that fails to start only
+        // leaves its own entries out.
+        if let Err(error) = loaded.await {
+            if members.primary == Some(id) {
+                return Err(error);
+            }
+
+            warn!(plugin = %id, error = %diagnostic(sentence(error.to_string())), "An additional memory plugin did not start.");
+        }
     }
 
     let mut call = 1;

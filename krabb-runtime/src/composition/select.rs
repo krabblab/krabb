@@ -175,7 +175,9 @@ pub(crate) async fn hold(root: &Path, id: &str) -> Result<Vec<String>, PluginErr
             continue;
         };
 
-        if capability.composition() != Composition::Primary {
+        // A runner is trusted by name or by an explicit choice, so holding one here would
+        // grant trust no one gave; resolution already keeps `runner` serving.
+        if capability.composition() != Composition::Primary || capability == Capability::Runner {
             continue;
         }
 
@@ -188,7 +190,7 @@ pub(crate) async fn hold(root: &Path, id: &str) -> Result<Vec<String>, PluginErr
             .map(|(other, _)| other.as_str())
             .collect::<Vec<_>>();
 
-        let Some(first) = others.first() else {
+        let Some(current) = super::resolve(&capability, &config.plugins, &others).primary else {
             continue;
         };
 
@@ -198,7 +200,7 @@ pub(crate) async fn hold(root: &Path, id: &str) -> Result<Vec<String>, PluginErr
             continue;
         }
 
-        let current = choice.primary.get_or_insert_with(|| (*first).to_owned()).clone();
+        let current = choice.primary.get_or_insert_with(|| current.to_owned()).clone();
 
         let also = if capability.additional() {
             format!(", or add it with `krabb plugin use {id} --for {name} --also`")
@@ -233,7 +235,7 @@ pub(crate) async fn forget(root: &Path, id: &str) -> Result<Vec<String>, PluginE
 
             notices.push(format!(
                 "{id} was the {capability} plugin. Choose the next one with `krabb plugin use \
-                 <id> --for {capability}`, or Krabb uses the first installed one."
+                 <id> --for {capability}`, or Krabb's own {capability} plugin serves when installed."
             ));
         }
 

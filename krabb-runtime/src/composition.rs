@@ -107,7 +107,7 @@ pub(crate) fn validate_installed(table: &Table, lock: &Lock) -> Result<(), Strin
 }
 
 /// Resolves the members among `candidates`, the plugins declaring the capability in ID order.
-/// Without a configured primary the first candidate serves, as before composition existed; a
+/// Without a configured primary, Krabb's own plugin serves, or else the first candidate; a
 /// configured primary that is unavailable leaves the capability without one, never another.
 pub(crate) fn resolve<'a>(
     capability: &Capability,
@@ -122,7 +122,16 @@ pub(crate) fn resolve<'a>(
 
     let primary = match choice.and_then(|choice| choice.primary.as_deref()) {
         Some(id) => candidates.iter().copied().find(|candidate| *candidate == id),
-        None => candidates.first().copied(),
+
+        None => {
+            let official = capability.official();
+
+            candidates
+                .iter()
+                .copied()
+                .find(|candidate| Some(*candidate) == official)
+                .or_else(|| candidates.first().copied())
+        }
     };
 
     let also = choice
@@ -320,6 +329,25 @@ impl Plugins {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_a_selection_krabbs_own_plugin_serves_before_an_earlier_id() {
+        let first = |capability, candidates: &[&'static str]| {
+            resolve(&capability, &Table::new(), candidates).primary
+        };
+
+        assert_eq!(first(Capability::Memory, &["aaa", "memory"]), Some("memory"));
+        assert_eq!(first(Capability::Runner, &["aaa", "runner"]), Some("runner"));
+        assert_eq!(first(Capability::Store, &["aaa", "sqlite"]), Some("sqlite"));
+        assert_eq!(first(Capability::Memory, &["aaa", "zep"]), Some("aaa"));
+
+        let chosen = Table::from([(
+            "memory".to_owned(),
+            Choice { primary: Some("aaa".into()), also: Vec::new() },
+        )]);
+
+        assert_eq!(resolve(&Capability::Memory, &chosen, &["aaa", "memory"]).primary, Some("aaa"));
+    }
 
     fn table(text: &str) -> Table {
         #[derive(Deserialize)]

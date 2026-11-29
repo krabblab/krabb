@@ -97,7 +97,14 @@ pub(crate) async fn plugin(
                     Ok(manifest) => {
                         drop(spinner);
 
-                        match composition::hold(&root, &manifest.id).await {
+                        // A reinstall or update keeps the selection as it stands; only a new
+                        // plugin could take a capability over.
+                        let held = match existing_version {
+                            Some(_) => Ok(Vec::new()),
+                            None => composition::hold(&root, &manifest.id).await,
+                        };
+
+                        match held {
                             Ok(held) => notices.extend(held),
 
                             // Without the saved selection the new plugin may take over, so the

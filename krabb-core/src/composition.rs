@@ -86,6 +86,19 @@ impl Capability {
         }
     }
 
+    /// Krabb's own plugin for a primary capability. Without a selection it serves before any
+    /// other, so installing or updating a third-party plugin never takes the capability over.
+    pub const fn official(&self) -> Option<&'static str> {
+        match self {
+            Self::Memory => Some("memory"),
+            Self::Store => Some("sqlite"),
+            Self::Scheduler => Some("scheduler"),
+            Self::Speech => Some("whisper"),
+            Self::Runner => Some("runner"),
+            _ => None,
+        }
+    }
+
     /// Whether additional plugins can join the primary: memory reads merge and each schedule
     /// stays with the scheduler that holds it. Other primary capabilities have one provider.
     pub const fn additional(&self) -> bool {

@@ -159,7 +159,9 @@ async fn schedules_list_from_every_scheduler_and_controls_reach_the_owner() {
 
     let pause = |id: u64| json!({"service": "scheduler", "method": "pause", "params": {"id": id}});
 
-    assert_eq!(call(&state, pause(22)).await.result.unwrap()["owner"], "cron");
+    // Without a selection Krabb's own scheduler serves alone.
+
+    assert_eq!(call(&state, pause(22)).await.result.unwrap()["owner"], "scheduler");
 
     let listed = json!({"service": "scheduler", "method": "list", "params": {"page": 1}});
     let single = call(&state, listed.clone()).await.result.unwrap();

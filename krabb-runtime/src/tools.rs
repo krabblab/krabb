@@ -411,21 +411,18 @@ pub(crate) fn scoped_request(
     }
 }
 
-/// Reads every memory plugin: the primary's entries come first, and each additional plugin's
-/// entries carry their source. The rendered index stays within the usual context bound.
-/// The answer to a memory CALL, waiting at most the additional plugins' limit when the plugin
-/// is ADDITIONAL, so a slow one never stalls the turn.
-async fn bounded<F>(additional: bool, call: F) -> Option<Response>
-where
-    F: std::future::Future<Output = krabb_core::Result<Response>>,
-{
+/// The answer to a memory request, waiting at most the additional plugins' limit when the
+/// plugin is an additional one, so a slow one never stalls the turn.
+async fn bounded(additional: bool, memory: &Live, request: Request) -> Option<Response> {
     if !additional {
-        return call.await.ok();
+        return memory.call(request).await.ok();
     }
 
-    tokio::time::timeout(crate::dispatch::ADDITIONAL_LIMIT, call).await.ok()?.ok()
+    memory.call_within(request, crate::dispatch::ADDITIONAL_LIMIT).await?.ok()
 }
 
+/// Reads every memory plugin: the primary's entries come first, and each additional plugin's
+/// entries carry their source. The rendered index stays within the usual context bound.
 pub(crate) async fn append_conversation_memory(
     plugins: &Plugins,
     messages: &mut Vec<Message>,
@@ -451,7 +448,7 @@ pub(crate) async fn append_conversation_memory(
     for (id, memory) in members.all() {
         let additional = members.primary.as_ref().is_none_or(|(primary, _)| primary != id);
         let request = scoped_request(*call, "index", params.clone(), workspace);
-        let response = bounded(additional, memory.call(request)).await;
+        let response = bounded(additional, memory, request).await;
 
         *call = call.saturating_add(1);
 
@@ -493,8 +490,13 @@ pub(crate) fn merge_items(value: &mut Value, items: Vec<Value>) {
 
 /// Marks an entry from an additional memory plugin with the plugin it came from.
 pub(crate) fn sourced(mut entry: Value, source: Option<&str>) -> Value {
-    if let (Some(source), Value::Object(values)) = (source, &mut entry) {
-        values.insert("source".into(), source.into());
+    // Only the host names where an entry came from; a plugin's own label could pose as another.
+    if let Value::Object(values) = &mut entry {
+        values.remove("source");
+
+        if let Some(source) = source {
+            values.insert("source".into(), source.into());
+        }
     }
 
     entry
@@ -533,7 +535,7 @@ pub(crate) async fn append_memory_context_scopes(
 
         for scope in scopes {
             let request = Request::call(*call, "index", serde_json::json!({"scope": scope}));
-            let response = bounded(additional, memory.call(request)).await;
+            let response = bounded(additional, memory, request).await;
 
             *call = call.saturating_add(1);
 
