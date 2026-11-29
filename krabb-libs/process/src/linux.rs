@@ -348,6 +348,61 @@ mod tests {
     }
 
     #[test]
+    fn a_sandboxed_thread_has_no_capabilities_and_no_way_to_reach_outside() {
+        // Filters and capabilities belong to the thread, so a thread of its own keeps the rest of
+        // the test process untouched.
+        let outcome = std::thread::spawn(|| {
+            super::drop_capabilities().expect("drop capabilities");
+
+            // SAFETY: prctl with PR_SET_NO_NEW_PRIVS takes no pointers.
+            assert_eq!(unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) }, 0);
+
+            let (mut filter, length) = super::sandbox_filter();
+
+            super::install(&mut filter[..length]).expect("install the sandbox filter");
+
+            let refused = |result: libc::c_long| {
+                // SAFETY: errno is thread-local and valid right after the syscall returns.
+                (result, unsafe { *libc::__errno_location() })
+            };
+
+            // SAFETY: These calls take only integers and are refused by the filter.
+            let unix = refused(unsafe {
+                libc::syscall(libc::SYS_socket, libc::AF_UNIX, libc::SOCK_STREAM, 0)
+            });
+
+            // SAFETY: A null parameter block is never read, since the filter refuses the call.
+            let uring = refused(unsafe {
+                libc::syscall(libc::SYS_io_uring_setup, 1, std::ptr::null_mut::<libc::c_void>())
+            });
+
+            // SAFETY: The terminal ioctl is refused before it reads its argument.
+            let typed = refused(unsafe {
+                libc::syscall(libc::SYS_ioctl, 0, libc::TIOCSTI, std::ptr::null::<u8>())
+            });
+
+            // SAFETY: An IP socket is allowed; its descriptor is closed right away.
+            let ip = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) };
+
+            if ip >= 0 {
+                // SAFETY: ip is a descriptor this thread just opened.
+                unsafe { libc::close(ip) };
+            }
+
+            (unix, uring, typed, ip >= 0)
+        })
+        .join()
+        .unwrap();
+
+        let (unix, uring, typed, ip) = outcome;
+
+        assert_eq!(unix, (-1, libc::EACCES));
+        assert_eq!(uring, (-1, libc::ENOSYS));
+        assert_eq!(typed, (-1, libc::EPERM));
+        assert!(ip, "IP networking stays open");
+    }
+
+    #[test]
     fn the_sandbox_filter_names_every_way_to_reach_outside() {
         let (filter, length) = super::sandbox_filter();
         let values = filter[..length].iter().map(|instruction| instruction.k).collect::<Vec<_>>();
