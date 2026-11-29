@@ -247,7 +247,7 @@ install_service() {
 # Installs Krabb for everyone and runs it as a system service under its own account, then
 # uninstalls the service and checks the data stays.
 install_system() {
-    local bin=/usr/local/bin config owner state unit
+    local bin=/usr/local/bin config logs owner state unit
 
     sudo install -m 0755 "$KRABB_PREFIX/bin/krabb" "$KRABB_PREFIX/bin/krabb-daemon" "$bin/"
 
@@ -281,6 +281,16 @@ install_system() {
 
     [ "$owner" = "$(as_admin --json doctor | jq -r .account)" ] ||
         fail "The system config belongs to $owner, not the service account."
+
+    logs=$(as_admin --json doctor | jq -r .folders.state.path)/logs
+
+    if [ "$RUNNER_OS" = macOS ]; then
+        owner=$(sudo stat -f %Su "$logs")
+    else
+        owner=$(sudo stat -c %U "$logs")
+    fi
+
+    [ "$owner" != root ] || fail "The system log folder belongs to root."
 
     as_admin service stop > /dev/null
     as_admin service uninstall --yes > /dev/null

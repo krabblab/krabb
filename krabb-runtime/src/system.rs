@@ -84,6 +84,15 @@ fn run_as_account() -> Option<std::process::ExitCode> {
 
     let layout = krabb_file::Layout::current();
 
+    if !layout.data().is_dir() {
+        let missing = format!(
+            "{} is missing; run `sudo krabb service install --system`",
+            layout.data().display()
+        );
+
+        return fail(&missing);
+    }
+
     // Std clears root's extra groups when it sets the user, so only the account's rights remain.
     let status = std::process::Command::new(executable)
         .args(std::env::args_os().skip(1))
@@ -93,6 +102,7 @@ fn run_as_account() -> Option<std::process::ExitCode> {
         .env("KRABB_SYSTEM", "1")
         .env("KRABB_KEYRING", "0")
         .env("HOME", layout.data())
+        .env("KRABB_CODEX_HOME", layout.data().join("codex"))
         .status();
 
     match status {

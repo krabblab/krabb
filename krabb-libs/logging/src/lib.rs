@@ -264,7 +264,7 @@ impl LogFile {
 
         // With no home to resolve, the folder would be relative to wherever the process runs,
         // such as an agent's workspace, so such a process logs to standard error only.
-        if !home.is_absolute() {
+        if !home.is_absolute() || !krabb_file::file_logs() {
             return None;
         }
 

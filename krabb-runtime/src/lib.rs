@@ -1627,6 +1627,10 @@ pub async fn cli() -> ExitCode {
 
     system::detect();
 
+    if krabb_file::system() && access::superuser() {
+        krabb_file::skip_file_logs();
+    }
+
     if let Some(code) = system::as_account(&cli.command) {
         return code;
     }

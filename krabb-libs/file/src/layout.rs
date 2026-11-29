@@ -9,6 +9,19 @@ pub fn use_system() {
     SYSTEM.store(true, Ordering::Relaxed);
 }
 
+static NO_FILE_LOGS: AtomicBool = AtomicBool::new(false);
+
+/// Keeps this process's log out of the log folder, as for an administrator's commands on a
+/// system home, whose files the service account could not write after them.
+pub fn skip_file_logs() {
+    NO_FILE_LOGS.store(true, Ordering::Relaxed);
+}
+
+/// Whether this process may write its log to the log folder.
+pub fn file_logs() -> bool {
+    !NO_FILE_LOGS.load(Ordering::Relaxed)
+}
+
 /// Whether this process uses the system-wide home: after [`use_system`], or with
 /// `KRABB_SYSTEM=1`, which the system service sets.
 pub fn system() -> bool {

@@ -6,7 +6,12 @@ mod layout;
 mod ownership;
 mod space;
 pub use directory::{confined, directory, workspace_state};
-pub use layout::{Kind, Layout, Origin, Os, existing, legacy_root, location, system, use_system};
+
+pub use layout::{
+    Kind, Layout, Origin, Os, existing, file_logs, legacy_root, location, skip_file_logs, system,
+    use_system,
+};
+
 pub use ownership::Ownership;
 pub use space::available;
 
