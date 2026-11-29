@@ -135,6 +135,69 @@ fn process_group_filter() -> ([libc::sock_filter; 13], usize) {
     (filter, length)
 }
 
+/// A seccomp filter that refuses new Unix sockets with `EACCES`, so a confined command cannot ask
+/// a process outside its sandbox, such as a session bus, an SSH or GnuPG agent, or a container
+/// runtime, to act for it. Anonymous socket pairs still work.
+#[cfg(target_os = "linux")]
+pub(crate) fn unix_socket_filter() -> ([libc::sock_filter; 12], usize) {
+    let statement = |code: u32, k: u32| libc::sock_filter { code: code as u16, jt: 0, jf: 0, k };
+    let jump = |k: u32, jt: u8, jf: u8| libc::sock_filter {
+        code: (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K) as u16,
+        jt,
+        jf,
+        k,
+    };
+
+    let load = libc::BPF_LD | libc::BPF_W | libc::BPF_ABS;
+    let ret = libc::BPF_RET | libc::BPF_K;
+    let allow = statement(ret, libc::SECCOMP_RET_ALLOW);
+    let argument = if cfg!(target_endian = "little") { 16 } else { 20 };
+
+    let sockets = std::iter::once(libc::SYS_socket as u32).chain(arch::COMPAT_SOCKET);
+    let count = 1 + arch::COMPAT_SOCKET.len();
+
+    let mut filter = [allow; 12];
+
+    filter[0] = statement(load, 4);
+    filter[1] = jump(arch::AUDIT_ARCH, 1, 0);
+    filter[2] = statement(ret, libc::SECCOMP_RET_KILL_PROCESS);
+    filter[3] = statement(load, 0);
+
+    for (index, number) in sockets.enumerate() {
+        filter[4 + index] = jump(number, (count - index) as u8, 0);
+    }
+
+    let check = 5 + count;
+
+    filter[check - 1] = allow;
+    filter[check] = statement(load, argument);
+    filter[check + 1] = jump(libc::AF_UNIX as u32, 0, 1);
+    filter[check + 2] = statement(ret, libc::SECCOMP_RET_ERRNO | libc::EACCES as u32);
+    filter[check + 3] = allow;
+
+    (filter, check + 4)
+}
+
+/// Installs FILTER on the calling thread; it must already have no-new-privileges.
+#[cfg(target_os = "linux")]
+pub(crate) fn install(filter: &mut [libc::sock_filter]) -> io::Result<()> {
+    let mut program = libc::sock_fprog { len: filter.len() as u16, filter: filter.as_mut_ptr() };
+
+    // SAFETY: program points to a valid sock_fprog with a live filter array.
+    if unsafe {
+        libc::prctl(
+            libc::PR_SET_SECCOMP,
+            libc::SECCOMP_MODE_FILTER,
+            &mut program as *mut libc::sock_fprog,
+        )
+    } != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+
+    Ok(())
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::{process_group_filter, restrict_process_group, restrict_process_group_in_child};

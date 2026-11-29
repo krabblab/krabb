@@ -26,3 +26,4 @@ pub const AUDIT_ARCH: u32 = 0xc000_0008;
 pub const AUDIT_ARCH: u32 = 0xc000_0102;
 
 pub const COMPAT_SYSCALLS: [u32; 0] = [];
+pub const COMPAT_SOCKET: [u32; 0] = [];

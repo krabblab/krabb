@@ -151,9 +151,18 @@ fn add(ruleset: &OwnedFd, path: &Path, access: u64, required: bool) -> io::Resul
 }
 
 /// Applies RULESET to the command after fork, so only the child and its descendants are confined.
+/// Landlock cannot stop a connection to a Unix socket, so a seccomp filter refuses new ones.
 pub(crate) fn restrict(command: &mut Command, ruleset: Arc<OwnedFd>) -> &mut Command {
-    // SAFETY: The callback only makes async-signal-safe syscalls on a descriptor it owns.
-    unsafe { command.pre_exec(move || restrict_in_child(ruleset.as_raw_fd())) }
+    let (mut sockets, length) = crate::linux::unix_socket_filter();
+
+    // SAFETY: The callback only makes async-signal-safe syscalls on a descriptor it owns and a
+    // filter built before fork.
+    unsafe {
+        command.pre_exec(move || {
+            restrict_in_child(ruleset.as_raw_fd())?;
+            crate::linux::install(&mut sockets[..length])
+        })
+    }
 }
 
 fn restrict_in_child(ruleset: RawFd) -> io::Result<()> {

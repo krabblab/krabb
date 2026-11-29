@@ -4,13 +4,16 @@ use std::process::{Command, Stdio};
 
 pub(crate) const PROGRAM: &str = "/usr/bin/sandbox-exec";
 
-/// Denies everything except running programs, the network, reading the system's runtime paths,
-/// and reading and writing the TEMP parameter; `profile` adds the granted folders.
+/// Denies everything except running programs, IP networking and name lookups but no other Unix
+/// socket, reading the system's runtime paths, and reading and writing the TEMP parameter;
+/// `profile` adds the granted folders.
 pub(crate) const PROFILE: &str = r#"(version 1)
 (deny default)
 (allow process-exec process-fork process-info* pseudo-tty sysctl-read user-preference-read)
 (allow signal (target same-sandbox))
-(allow network*)
+(allow network-outbound (remote ip))
+(allow network-bind network-inbound (local ip))
+(allow network-outbound (literal "/private/var/run/mDNSResponder"))
 (allow mach-lookup
     (global-name "com.apple.system.opendirectoryd.libinfo")
     (global-name "com.apple.system.DirectoryService.libinfo_v1")

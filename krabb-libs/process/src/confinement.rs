@@ -476,6 +476,18 @@ mod tests {
         assert!(!moved.status.success());
         assert!(root.0.join("note").exists());
 
+        let socket = outside.0.join("agent.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+
+        let connect = format!(
+            "python3 -c \"import socket; socket.socket(socket.AF_UNIX).connect('{}')\"",
+            socket.display()
+        );
+
+        let agent = run(&confinement, &root.0, &connect);
+
+        assert!(!agent.status.success(), "a Unix socket outside the sandbox answered");
+
         drop(confinement);
 
         assert!(!temp.exists());
