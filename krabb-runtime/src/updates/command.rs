@@ -506,6 +506,7 @@ pub(crate) fn load_update_preview_snapshot_at(
             base_version: candidate.base_version,
             source_path: destination,
             binary,
+            _unpacked: None,
         };
 
         std::fs::write(
@@ -536,6 +537,9 @@ pub(crate) struct UpdateCandidate {
     pub(crate) base_version: String,
     pub(crate) source_path: PathBuf,
     pub(crate) binary: PathBuf,
+    /// The unpacked download SOURCE_PATH lies in, which is deleted when the last copy goes, so
+    /// the preview can still copy the plugin out of it.
+    pub(crate) _unpacked: Option<std::sync::Arc<SourceRoot>>,
 }
 
 pub(crate) struct UpdatePreviewSnapshot {
@@ -605,6 +609,7 @@ pub(crate) fn inspect_update(
         base_version: entry.version.clone(),
         source_path: source.path.clone(),
         binary,
+        _unpacked: Some(std::sync::Arc::new(source)),
     })
 }
 
@@ -691,6 +696,7 @@ pub(crate) fn load_update_candidate_at(
         base_version: record.base_version,
         source_path: root.to_path_buf(),
         binary,
+        _unpacked: None,
     }))
 }
 
