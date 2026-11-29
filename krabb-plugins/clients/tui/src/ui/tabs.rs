@@ -103,8 +103,12 @@ pub(super) fn bar(
     let mut hits = Vec::new();
     let mut column = area.x;
 
+    // Names shrink as tabs are added, so ten of them still fit an ordinary window.
+    let share = usize::from(area.width) / labels.len().max(1);
+    let limit = share.saturating_sub(7).clamp(3, 18);
+
     for (number, label) in labels.iter().enumerate() {
-        let name = truncated(&label.name, 18);
+        let name = truncated(&label.name, limit);
         let text = format!(" {number} {name} {} ", label.mark.symbol());
         let width = unicode_width::UnicodeWidthStr::width(text.as_str()) as u16;
 
@@ -184,6 +188,10 @@ mod tests {
         ];
 
         let (line, hits) = bar(&labels, 1, Rect::new(0, 0, 80, 1));
+        let (narrow, _) = bar(&labels, 0, Rect::new(0, 0, 20, 1));
+        let narrow = narrow.spans.iter().map(|span| span.content.as_ref()).collect::<String>();
+
+        assert_eq!(narrow, " 0 ma…   × 1 wo… ! ×");
         let text = line.spans.iter().map(|span| span.content.as_ref()).collect::<String>();
 
         assert_eq!(text, " 0 main   × 1 work ! ×");

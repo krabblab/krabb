@@ -92,6 +92,8 @@ const APPROVAL_LIFE: Duration = Duration::from_secs(300);
 const ESCAPE_GRACE: Duration = Duration::from_secs(1);
 /// Input events handled before the next redraw, so a burst of wheel ticks draws once.
 const EVENT_BATCH: usize = 64;
+/// How often tabs in the background check their session, slower than the one shown.
+const BACKGROUND_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const TYPEWRITER_BACKLOG: usize = 96;
 const TYPEWRITER_BURST: usize = 2;
 const TYPEWRITER_CATCHUP_BURST: usize = 12;
@@ -601,6 +603,10 @@ where
 
     let (background_tx, mut background_rx) = mpsc::unbounded_channel();
     let tabs_path = super::data::plugin_file(&home, "tui", "tabs.json");
+    let last_session_path = super::data::plugin_file(&home, "tui", "last-session.json");
+    let mut background_refresh = tokio::time::interval(BACKGROUND_REFRESH_INTERVAL);
+
+    background_refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut open_tabs = parked::Tabs::new(background_tx);
 
     if let Some(saved) = tabs::load(&tabs_path) {
@@ -636,6 +642,14 @@ where
                 )
                 .await;
 
+            let _ = tabs::save(&tabs_path, &open_tabs.saved(&app));
+
+            // Every tab's engine names its session as the last one when it starts, so the
+            // tab shown says so again.
+            let _ = super::data::save_last_session(&last_session_path, &app.session);
+        }
+
+        if open_tabs.dedupe(&mut app, &mut live, &mut background_rx, &home, host).await {
             let _ = tabs::save(&tabs_path, &open_tabs.saved(&app));
         }
 
@@ -706,7 +720,8 @@ where
 
                     handled += 1;
 
-                    if !quit && handled < EVENT_BATCH {
+                    // Keys after a tab key belong to the tab it shows, so the batch ends there.
+                    if !quit && handled < EVENT_BATCH && app.tab_request.is_none() {
                         next = event_rx.try_recv().ok();
                     }
                 }
@@ -770,6 +785,10 @@ where
             }
 
             _ = statusline_refresh.tick() => {}
+
+            _ = background_refresh.tick() => {
+                redraw = open_tabs.poll(&home, host).await;
+            }
 
             incoming = background_rx.recv() => {
                 // A background tab redraws the window only when its mark in the bar changes.
@@ -937,7 +956,8 @@ where
     }
 
     let _ = tabs::save(&tabs_path, &open_tabs.saved(&app));
-    open_tabs.quit().await;
+    let _ = super::data::save_last_session(&last_session_path, &app.session);
+    open_tabs.quit(&home, host).await;
 
     cancelled.store(true, Ordering::Relaxed);
     let _ = tokio::task::spawn_blocking(move || event_thread.join()).await;
@@ -962,8 +982,6 @@ type EngineLink = (
     tokio::task::JoinHandle<Result<()>>,
 );
 
-/// Starts the session engine, returning its input, output, events, interrupt, queue wake, and
-/// task.
 /// One session's engine and what the loop knows about it.
 struct Live {
     command_tx: tokio::io::DuplexStream,
@@ -1000,6 +1018,8 @@ impl Live {
     }
 }
 
+/// Starts the session engine, returning its input, output, events, interrupt, queue wake, and
+/// task.
 fn spawn_engine<C, F>(home: &str, plugin: &str, model: &str, session: &str, host: C) -> EngineLink
 where
     C: Fn(String, String, serde_json::Value) -> F + Copy + Send + Sync + 'static,
@@ -1498,7 +1518,11 @@ const TUI_COMMANDS: &[(&str, &str)] = &[
     ("/session unarchive <id>...|--all", "Restore archived sessions."),
     ("/session delete <id>...|--all", "Permanently delete sessions, optionally with -y or --deep."),
     ("/new <id>", "Create and switch to a session."),
-    ("/tab new|close|next|prev|<n>|<name>", "Open, close, or switch session tabs."),
+    ("/tab new", "Open a new session, or the one named, in a tab."),
+    ("/tab close", "Close this tab, or the tab numbered."),
+    ("/tab next", "Show the next tab."),
+    ("/tab prev", "Show the previous tab."),
+    ("/tab <n>|<name>", "Show the tab with this number or session."),
     ("/workspace", "Show, set, or reset this session's filesystem root."),
     ("/clear", "Clear this session's conversation."),
     ("/statusline", "Choose which details appear in the statusline, or reset them."),
@@ -2278,7 +2302,6 @@ where
     Ok(false)
 }
 
-/// Runs a clicked COMMAND exactly as if it were typed and sent, keeping the draft around it.
 /// The tab a key asks for: Ctrl+T opens one, Ctrl+W closes it, Ctrl+PageUp and Ctrl+PageDown
 /// move between them, and Alt+0 to Alt+9 jump to one.
 fn tab_key(key: event::KeyEvent) -> Option<tabs::Request> {
@@ -2298,6 +2321,7 @@ fn tab_key(key: event::KeyEvent) -> Option<tabs::Request> {
     }
 }
 
+/// Runs a clicked COMMAND exactly as if it were typed and sent, keeping the draft around it.
 async fn run_action<W>(
     command: &str,
     app: &mut App,

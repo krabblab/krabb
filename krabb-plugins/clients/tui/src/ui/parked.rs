@@ -310,12 +310,12 @@ async fn apply<C, F>(
     F: std::future::Future<Output = krabb_core::Result<serde_json::Value>>,
 {
     match incoming {
+        // Only assistant text marks a reply; output also carries the engine's prompt.
         Incoming::Output(text) => {
             view.engine_ready();
 
             let interactions = view.push_assistant_output(text);
 
-            view.unread = true;
             persist_interactions(home, view, interactions, host).await;
         }
 
@@ -406,14 +406,29 @@ impl Tabs {
         let mut slots = Vec::new();
         let mut current = None;
 
+        let mut seen = std::collections::HashSet::new();
+
         for session in saved.sessions.iter().take(tabs::LIMIT) {
-            if *session == app.session && current.is_none() {
+            if !seen.insert(session.clone()) {
+                continue;
+            }
+
+            if *session == app.session {
                 current = Some(slots.len());
                 slots.push(None);
                 continue;
             }
 
-            // A session deleted or archived since then just no longer opens.
+            // A session deleted or archived since then no longer opens; opening would make it
+            // again.
+            let found =
+                host(home.to_owned(), "session.get".into(), serde_json::json!({"id": session}))
+                    .await;
+
+            if !found.is_ok_and(|value| value.is_object() && value["archived"] != true) {
+                continue;
+            }
+
             let id = self.next_id;
 
             if let Ok(parked) =
@@ -566,11 +581,14 @@ impl Tabs {
             target_live.reconnect_at = Some(tokio::time::Instant::now());
         }
 
+        // A reply that arrived while the tab was hidden shows at once, not typed out again.
+        app.reveal_all();
         app.exchange(&mut view);
         std::mem::swap(live, &mut target_live);
 
         app.unread = false;
         app.waiting = false;
+        app.pointer.selection = None;
 
         self.slots[self.current] =
             Some(Parked::park(self.current_id, view, target_live, self.tx.clone()));
@@ -605,9 +623,78 @@ impl Tabs {
             self.current -= 1;
         }
 
-        let (_, live) = parked.resume().await;
+        let (mut view, live) = parked.resume().await;
 
+        flush(home, &mut view, host).await;
         release(live);
+    }
+
+    /// Closes any other tab that shows the session APP shows, as after `/session switch`
+    /// there; returns whether one closed.
+    pub(super) async fn dedupe<C, F>(
+        &mut self,
+        app: &mut App,
+        live: &mut Live,
+        rx: &mut mpsc::UnboundedReceiver<(u64, Incoming)>,
+        home: &str,
+        host: C,
+    ) -> bool
+    where
+        C: Fn(String, String, serde_json::Value) -> F + Copy,
+        F: std::future::Future<Output = krabb_core::Result<serde_json::Value>>,
+    {
+        let mut closed = false;
+
+        while let Some(index) = (0..self.slots.len()).find(|index| {
+            (0..*index)
+                .any(|earlier| self.view(earlier, app).session == self.view(*index, app).session)
+                && *index != self.current
+        }) {
+            self.close(index, app, live, rx, home, host).await;
+            closed = true;
+        }
+
+        closed
+    }
+
+    /// Checks each background tab's session, as the shown one does every second; returns
+    /// whether a mark changed.
+    pub(super) async fn poll<C, F>(&mut self, home: &str, host: C) -> bool
+    where
+        C: Fn(String, String, serde_json::Value) -> F + Copy,
+        F: std::future::Future<Output = krabb_core::Result<serde_json::Value>>,
+    {
+        let mut changed = false;
+
+        for parked in self.slots.iter_mut().flatten() {
+            let view = &mut parked.app;
+            let session = view.session.clone();
+            let before = view.mark();
+
+            let known = view
+                .session_revision
+                .as_ref()
+                .filter(|(id, _)| *id == session)
+                .map(|(_, revision)| revision.clone());
+
+            if let Ok(Some((snapshot, revision))) = poll_session(home, &session, known, host).await
+            {
+                let startable = !snapshot.working && !snapshot.queue.is_empty();
+
+                if view.refresh_session(snapshot) {
+                    view.session_revision = revision.map(|revision| (session, revision));
+                }
+
+                if startable {
+                    let _ = parked.live.wake_tx.send(());
+                }
+            }
+
+            retry_unsaved(home, view, host).await;
+            changed |= view.mark() != before;
+        }
+
+        changed
     }
 
     /// Applies INCOMING to the background tab ID; returns whether its mark changed.
@@ -640,13 +727,31 @@ impl Tabs {
     }
 
     /// Stops every background engine as the TUI quits; their sessions' work goes on.
-    pub(super) async fn quit(self) {
+    pub(super) async fn quit<C, F>(self, home: &str, host: C)
+    where
+        C: Fn(String, String, serde_json::Value) -> F + Copy,
+        F: std::future::Future<Output = krabb_core::Result<serde_json::Value>>,
+    {
         for parked in self.slots.into_iter().flatten() {
-            let (_, live) = parked.resume().await;
+            let (mut view, live) = parked.resume().await;
 
+            flush(home, &mut view, host).await;
             release(live);
         }
     }
+}
+
+/// Saves what VIEW still holds unsaved, as the shown tab does when the TUI quits.
+async fn flush<C, F>(home: &str, view: &mut App, host: C)
+where
+    C: Fn(String, String, serde_json::Value) -> F + Copy,
+    F: std::future::Future<Output = krabb_core::Result<serde_json::Value>>,
+{
+    for (mut unsaved, _) in std::mem::take(&mut view.unsaved) {
+        let _ = save(home, &mut unsaved, host).await;
+    }
+
+    drop(crate::attachments::Cleanup(&view.attachments));
 }
 
 /// A new session's ID for a new tab, such as `tui-3f9a2c`.
@@ -723,7 +828,7 @@ mod tests {
         }
 
         async fn close(self) {
-            self.tabs.quit().await;
+            self.tabs.quit(&self.home, host).await;
             release(self.live);
 
             let _ = std::fs::remove_dir_all(self.root);
@@ -830,8 +935,16 @@ mod tests {
     #[tokio::test]
     async fn saved_tabs_reopen_around_the_session_shown() {
         let mut window = Window::new("restore").await;
+        let ensure = serde_json::json!({"id": "tui-work", "model": "model"});
+
+        crate::offline::control(&window.home, "session.ensure", ensure).await.unwrap();
         let saved = tabs::Saved {
-            sessions: vec!["tui-work".into(), "tui-main".into(), "tui-gone!".into()],
+            sessions: vec![
+                "tui-work".into(),
+                "tui-main".into(),
+                "tui-gone".into(),
+                "tui-work".into(),
+            ],
             current: 1,
         };
 
@@ -879,6 +992,42 @@ mod tests {
         handle_event(page, &mut app, &mut command_tx, false).await.unwrap();
 
         assert_eq!(app.tab_request, None);
+    }
+
+    #[tokio::test]
+    async fn a_tab_switched_to_a_session_open_elsewhere_closes_the_other() {
+        let mut window = Window::new("dedupe").await;
+
+        window.ask(tabs::Request::New(Some("tui-work".into()))).await;
+        window.ask(tabs::Request::Go(0)).await;
+
+        // As after `/session switch work` in the tab shown.
+        window.app.session = "tui-work".into();
+
+        let Window { home, app, live, tabs, rx, .. } = &mut window;
+
+        assert!(tabs.dedupe(app, live, rx, home, host).await);
+        assert_eq!(tabs.labels(app).len(), 1);
+        assert_eq!(window.app.session, "tui-work");
+
+        window.close().await;
+    }
+
+    #[tokio::test]
+    async fn tab_commands_run_past_the_command_picker() {
+        let mut app = App {
+            input: "/tab new".chars().collect(),
+            cursor: 8,
+            command_options: TUI_COMMANDS.to_vec(),
+            ..App::default()
+        };
+
+        let (mut command_tx, _command_rx) = tokio::io::duplex(1024);
+        let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+        handle_event(enter, &mut app, &mut command_tx, false).await.unwrap();
+
+        assert_eq!(app.tab_request, Some(tabs::Request::New(None)));
     }
 
     #[test]
