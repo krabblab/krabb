@@ -32,20 +32,28 @@ pub(super) fn add(params: &Value, state: &State) -> io::Result<Value> {
     let request: Addition =
         serde_json::from_value(params.clone()).map_err(|error| invalid(&error.to_string()))?;
 
-    if request.request.is_empty()
-        || request.request.len() > crate::META_LIMIT
+    if !identity(&request.request)
         || request.text.trim().is_empty()
         || request.text.len() > crate::TEXT_LIMIT
     {
         return Err(invalid("Invalid queued message."));
     }
 
+    // Only TUI windows drain the queue, so a message another client left at its head would hold
+    // the session forever.
+    if request.client != krabb_core::client::TUI {
+        return Err(invalid("Only the TUI can queue messages."));
+    }
+
     let mut store = state.sessions.lock().map_err(lock)?;
 
     owned(&store, state, &request.id, &request.client)?;
 
-    let started =
-        store.sessions[&request.id].messages.iter().any(|message| message.id == request.request);
+    let started = store.sessions[&request.id].messages.iter().any(|message| {
+        message.id == request.request
+            && message.role == Role::User
+            && message.sender.as_deref() == Some(request.client.as_str())
+    });
 
     if !started {
         let message = Message {
@@ -80,7 +88,7 @@ pub(super) fn remove(params: &Value, state: &State) -> io::Result<Value> {
 
     owned(&store, state, &request.id, &request.client)?;
 
-    let cancelled = store.unqueue(&request.id, &request.request)?;
+    let cancelled = store.unqueue(&request.id, &request.request, &request.client)?;
 
     Ok(json!({
         "id": request.id,
@@ -110,6 +118,14 @@ pub(super) fn next(params: &Value, state: &State) -> io::Result<Value> {
             "queue": queue}),
         None => json!({"id": request.id, "message": null, "queue": queue}),
     })
+}
+
+/// Whether REQUEST is a request identity a client may choose: short, and only letters, digits,
+/// and `-`, `_`, `.`, or `:`.
+fn identity(request: &str) -> bool {
+    !request.is_empty()
+        && request.len() <= 128
+        && request.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte))
 }
 
 /// The queued messages of a session in the order their turns start.

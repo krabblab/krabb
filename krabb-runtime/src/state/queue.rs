@@ -1,8 +1,8 @@
 use super::*;
 
 impl Store {
-    /// Removes a queued message before its turn starts, and returns whether it was waiting.
-    pub fn unqueue(&mut self, id: &str, request: &str) -> std::io::Result<bool> {
+    /// Removes SENDER's queued message before its turn starts, and returns whether it was waiting.
+    pub fn unqueue(&mut self, id: &str, request: &str, sender: &str) -> std::io::Result<bool> {
         let Some(session) = self.sessions.get(id) else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
@@ -10,7 +10,10 @@ impl Store {
             ));
         };
 
-        if !session.queued.iter().any(|message| message.id == request) {
+        let own =
+            |message: &Message| message.id == request && message.sender.as_deref() == Some(sender);
+
+        if !session.queued.iter().any(own) {
             return Ok(false);
         }
 
@@ -28,7 +31,8 @@ impl Store {
     }
 
     /// Reserves an idle session for OWNER and moves the queue's first message from SENDER into
-    /// the conversation in one saved change, so a crash leaves it either waiting or started.
+    /// the conversation in one saved change. If the reservation ends before its turn begins, the
+    /// message goes back to the head of the queue.
     pub fn reserve_next(
         &mut self,
         id: &str,
@@ -77,6 +81,7 @@ impl Store {
             session.status = "working".into();
             session.reservation_until = Some(now().saturating_add(TUI_RESERVATION_TTL));
             session.reservation_owner = Some(owner);
+            session.starting = Some(message.id.clone());
             session.updated = now();
         })?;
 
@@ -113,6 +118,27 @@ mod tests {
     }
 
     #[test]
+    fn a_message_whose_turn_never_began_goes_back_to_the_head_of_the_queue() {
+        let (root, mut store) = store("requeue");
+
+        store.queue_with_roles("main", typed("1", "tui"), Vec::new()).unwrap();
+        store.queue_with_roles("main", typed("2", "tui"), Vec::new()).unwrap();
+
+        assert_eq!(store.reserve_next("main", "owner".into(), "tui").unwrap().unwrap().id, "1");
+
+        store.set_status("main", "idle").unwrap();
+
+        let session = &store.sessions["main"];
+        let queued = session.queued.iter().map(|message| message.id.as_str()).collect::<Vec<_>>();
+
+        assert_eq!(queued, ["1", "2"]);
+        assert!(!session.messages.iter().any(|message| message.id == "1"));
+        assert!(!store.unqueue("main", "2", "other").unwrap(), "only its sender may cancel it");
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn starts_queued_messages_in_order_and_only_when_idle() {
         let (root, mut store) = store("order");
 
@@ -129,6 +155,8 @@ mod tests {
         assert_eq!(first.id, "1");
         assert!(store.reserve_next("main", "b".into(), "tui").unwrap().is_none());
 
+        // The first turn begins, as `session.answer` marks it, and then settles.
+        store.sessions.get_mut("main").unwrap().starting = None;
         store.set_status("main", "idle").unwrap();
 
         let second = store.reserve_next("main", "b".into(), "tui").unwrap().unwrap();
@@ -156,10 +184,10 @@ mod tests {
         store.queue_with_roles("main", typed("2", "tui"), Vec::new()).unwrap();
         store.reserve_next("main", "a".into(), "tui").unwrap();
 
-        assert!(!store.unqueue("main", "1").unwrap());
-        assert!(store.unqueue("main", "2").unwrap());
-        assert!(!store.unqueue("main", "2").unwrap());
-        assert!(store.unqueue("missing", "2").is_err());
+        assert!(!store.unqueue("main", "1", "tui").unwrap());
+        assert!(store.unqueue("main", "2", "tui").unwrap());
+        assert!(!store.unqueue("main", "2", "tui").unwrap());
+        assert!(store.unqueue("missing", "2", "tui").is_err());
 
         assert!(
             Store::load(root.join("sessions.json")).unwrap().sessions["main"].queued.is_empty()

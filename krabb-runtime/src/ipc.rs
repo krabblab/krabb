@@ -401,6 +401,7 @@ impl<'a> Reservation<'a> {
         }
 
         session.reservation_active = true;
+        session.starting = None;
 
         Ok(Self {
             sessions: &state.sessions,
@@ -544,6 +545,7 @@ async fn session_answer(
             .ok_or((-32000, "Session reservation owner is unavailable.".to_owned()))?;
 
         session.reservation_active = true;
+        session.starting = None;
 
         Ok((session.model.clone(), session.workspace.clone(), owner))
     })();

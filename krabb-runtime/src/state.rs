@@ -218,6 +218,9 @@ pub struct Session {
     pub reservation_owner: Option<String>,
     #[serde(skip)]
     pub(crate) reservation_active: bool,
+    /// The queued message a reservation moved into the conversation before its turn began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starting: Option<String>,
     #[serde(default)]
     pub inflight_roles: Vec<String>,
     #[serde(default)]
@@ -230,6 +233,22 @@ pub struct Session {
 }
 
 impl Session {
+    /// Puts a queued message whose turn never began back at the head of the queue, so a window
+    /// that crashed or a reservation that expired loses no message.
+    pub(crate) fn requeue_start(&mut self) {
+        let Some(id) = self.starting.take() else {
+            return;
+        };
+
+        let found = self.messages.iter().rposition(|message| message.id == id);
+
+        if let Some(index) = found.filter(|index| *index + 1 == self.messages.len()) {
+            let message = self.messages.remove(index);
+
+            self.queued.insert(0, message);
+        }
+    }
+
     fn new(id: String, model: String, kind: SessionKind, pinned: bool) -> Self {
         let now = now();
 
@@ -263,6 +282,7 @@ impl Session {
             reservation_until: None,
             reservation_owner: None,
             reservation_active: false,
+            starting: None,
             inflight_roles: Vec::new(),
             stream_delivery: None,
             phase: safe(),
@@ -1786,6 +1806,7 @@ impl Store {
             if status != "working" {
                 session.reservation_until = None;
                 session.reservation_owner = None;
+                session.requeue_start();
             }
 
             session.updated = now();
@@ -1851,6 +1872,7 @@ impl Store {
                     session.status = "idle".into();
                     session.reservation_until = None;
                     session.reservation_owner = None;
+                    session.requeue_start();
                     session.updated = current;
                 }
             }
@@ -2154,6 +2176,7 @@ impl Store {
                     reservation_until: None,
                     reservation_owner: None,
                     reservation_active: false,
+                    starting: None,
                     inflight_roles: Vec::new(),
                     stream_delivery: None,
                     phase: safe(),
@@ -4485,6 +4508,7 @@ mod tests {
                 reservation_until: None,
                 reservation_owner: None,
                 reservation_active: false,
+                starting: None,
                 inflight_roles: Vec::new(),
                 stream_delivery: None,
                 phase: "safe".into(),
