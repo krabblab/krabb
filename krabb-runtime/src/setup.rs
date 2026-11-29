@@ -233,7 +233,8 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
     if options.from_env {
         let answers = environment(&fields, variable)?;
 
-        return save(&options, root, json, &fields, answers, color).await.map(drop);
+        // Boxed so the CLI future stays shallow enough for the compiler to lay out.
+        return Box::pin(save(&options, root, json, &fields, answers, color)).await.map(drop);
     }
 
     if !fields.is_empty() {
@@ -251,7 +252,7 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
 
     let answers = collect(&fields, |field, error| prompt(field, color, error))?;
 
-    save(&options, root, json, &fields, answers, color).await.map(drop)
+    Box::pin(save(&options, root, json, &fields, answers, color)).await.map(drop)
 }
 
 /// The value of variable NAME, or an error for one that is set but not text, so it is never
