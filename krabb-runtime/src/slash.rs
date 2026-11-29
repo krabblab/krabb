@@ -1268,19 +1268,19 @@ async fn read(
 ) -> Result<Value, PluginError> {
     let source = sharing::principal(caller.integration);
 
-    let (workspace, reach) = {
+    let (workspace, grant) = {
         let store = host.sessions.lock().map_err(|_| state::POISONED)?;
         let session = store.sessions.get(caller.session);
         let grant = access::turn(&host.plugins.config, source.clone(), caller.integration, session);
 
-        (session.and_then(|session| session.isolated.clone()), grant.reach())
+        (session.and_then(|session| session.isolated.clone()), grant)
     };
 
     let scope = origin::scope(&source, caller.session, caller.chat, caller.thread);
 
     let registry = ToolRegistry {
         source: Some(source.clone()),
-        reach: Some(reach),
+        grant: Some(grant),
         ..ToolRegistry::default()
     };
 

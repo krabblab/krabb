@@ -54,35 +54,122 @@ fn detect() -> Option<Mechanism> {
     None
 }
 
-/// Whether commands can be confined to ROOT on this machine while HOME stays out of reach.
-pub fn supports(root: &Path, home: &Path) -> bool {
-    Mechanism::current().is_some() && separate(root, home)
+/// Whether commands can be confined to ROOTS on this machine: it has an OS sandbox and every
+/// root exists.
+pub fn supports(roots: &[PathBuf]) -> bool {
+    Mechanism::current().is_some() && roots.iter().all(|root| root.canonicalize().is_ok())
 }
 
-fn separate(root: &Path, home: &Path) -> bool {
-    let Ok(root) = root.canonicalize() else {
-        return false;
-    };
+/// The folders a confined command that starts in ROOT reaches at the host's reach LEVEL:
+/// `workspace` (or none) only ROOT, `home` also the user's home, and `system` the whole
+/// filesystem, each minus the hidden paths; `host` runs unconfined, so it has no folders.
+pub fn roots(level: Option<&str>, root: &Path) -> Option<Vec<PathBuf>> {
+    let mut roots = vec![root.to_path_buf()];
 
-    let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+    match level {
+        Some("host") => return None,
+        Some("system") => roots.push(PathBuf::from("/")),
 
-    !home.starts_with(root)
+        Some("home") => {
+            let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+
+            roots.extend(home.map(PathBuf::from));
+        }
+
+        _ => {}
+    }
+
+    Some(roots)
 }
 
-/// A sandbox that lets commands read and write only a root folder and a private temporary
+/// PATH with its longest existing prefix resolved, so a hidden file that does not exist yet
+/// still names the folder it would appear in.
+fn resolve(path: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut prefix = path;
+
+    loop {
+        if let Ok(real) = prefix.canonicalize() {
+            return rest.iter().rev().fold(real, |path, part| path.join(part));
+        }
+
+        let (Some(parent), Some(name)) = (prefix.parent(), prefix.file_name()) else {
+            return path.to_path_buf();
+        };
+
+        rest.push(name.to_owned());
+        prefix = parent;
+    }
+}
+
+/// What a sandbox grants for ROOTS: each root minus the HIDDEN paths below it. A hidden path
+/// at or above a root does not narrow that root, since the root was granted on purpose, so the
+/// workspace inside Krabb's home stays reachable while the rest of that home does not.
+fn granted(roots: &[PathBuf], hidden: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
+    let mut parts = Vec::new();
+
+    for root in roots {
+        let below = hidden
+            .iter()
+            .filter(|path| path.starts_with(root) && *path != root)
+            .cloned()
+            .collect::<Vec<_>>();
+
+        parts.extend(carve(root, root, &below)?);
+    }
+
+    parts.sort();
+    parts.dedup();
+    Ok(parts)
+}
+
+/// The parts of ROOT a sandbox can grant whole while every HIDDEN path stays out of reach: ROOT
+/// itself when it holds none of them, otherwise each entry beside the way to one. A symbolic
+/// link counts as its target, since the sandbox follows it, and one that leaves BASE is left out
+/// so carving never reaches further than granting BASE whole would.
+fn carve(base: &Path, root: &Path, hidden: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
+    if !hidden.iter().any(|path| path.starts_with(root)) {
+        return Ok(vec![root.to_path_buf()]);
+    }
+
+    let mut parts = Vec::new();
+
+    for entry in std::fs::read_dir(root)? {
+        let Ok(target) = entry?.path().canonicalize() else {
+            continue;
+        };
+
+        let outside = !target.starts_with(base) || target == root;
+
+        if outside || hidden.iter().any(|path| target.starts_with(path)) {
+            continue;
+        }
+
+        parts.extend(carve(base, &target, hidden)?);
+    }
+
+    Ok(parts)
+}
+
+/// A sandbox that lets commands read and write only some folders and a private temporary
 /// folder, and read the system paths needed to run programs.
 #[derive(Debug)]
 pub struct Confinement {
-    root: PathBuf,
+    roots: Vec<PathBuf>,
     temp: PathBuf,
+
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    granted: Vec<PathBuf>,
 
     #[cfg(target_os = "linux")]
     ruleset: Arc<OwnedFd>,
 }
 
 impl Confinement {
-    /// Prepares a sandbox for ROOT, refusing when the system has none or ROOT contains HOME.
-    pub fn new(root: &Path, home: &Path) -> io::Result<Self> {
+    /// Prepares a sandbox that reaches ROOTS, the first being where commands start, and keeps
+    /// every HIDDEN path below them out of reach. It refuses when the system has no sandbox or a
+    /// root is missing.
+    pub fn new(roots: &[PathBuf], hidden: &[PathBuf]) -> io::Result<Self> {
         let Some(mechanism) = Mechanism::current() else {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -90,17 +177,16 @@ impl Confinement {
             ));
         };
 
-        if !separate(root, home) {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "The sandbox root contains Krabb's home.",
-            ));
+        if roots.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "A sandbox needs a folder."));
         }
 
-        let root = root.canonicalize()?;
+        let roots = roots.iter().map(|root| root.canonicalize()).collect::<io::Result<Vec<_>>>()?;
+        let hidden = hidden.iter().map(|path| resolve(path)).collect::<Vec<_>>();
+        let granted = granted(&roots, &hidden)?;
         let temp = temp()?;
 
-        let confinement = Self::build(mechanism, root, temp.clone());
+        let confinement = Self::build(mechanism, roots, granted, temp.clone());
 
         if confinement.is_err() {
             let _ = std::fs::remove_dir_all(&temp);
@@ -110,38 +196,68 @@ impl Confinement {
     }
 
     #[cfg(target_os = "linux")]
-    fn build(_: Mechanism, root: PathBuf, temp: PathBuf) -> io::Result<Self> {
-        let ruleset = crate::landlock::ruleset(&root, &temp, crate::landlock::abi())?;
+    fn build(
+        _: Mechanism,
+        roots: Vec<PathBuf>,
+        granted: Vec<PathBuf>,
+        temp: PathBuf,
+    ) -> io::Result<Self> {
+        let mut rules = granted.clone();
 
-        Ok(Self { root, temp, ruleset: Arc::new(ruleset) })
+        rules.push(temp.clone());
+
+        let ruleset = crate::landlock::ruleset(&rules, crate::landlock::abi())?;
+
+        Ok(Self { roots, temp, granted, ruleset: Arc::new(ruleset) })
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn build(_: Mechanism, root: PathBuf, temp: PathBuf) -> io::Result<Self> {
-        Ok(Self { root, temp })
+    fn build(
+        _: Mechanism,
+        roots: Vec<PathBuf>,
+        granted: Vec<PathBuf>,
+        temp: PathBuf,
+    ) -> io::Result<Self> {
+        Ok(Self { roots, temp, granted })
     }
 
+    /// The folder commands start in.
     pub fn root(&self) -> &Path {
-        &self.root
+        &self.roots[0]
     }
 
     pub fn temp(&self) -> &Path {
         &self.temp
     }
 
-    /// A command for PROGRAM that runs inside this sandbox with its temporary folder as home.
+    /// A command for PROGRAM that runs inside this sandbox. Its home is the temporary folder,
+    /// unless the sandbox reaches the user's own home, whose settings programs then keep.
     pub fn command(&self, program: impl AsRef<OsStr>) -> Command {
         let mut command = self.wrap(program.as_ref());
 
-        for name in ["TMPDIR", "TMP", "TEMP", "HOME"] {
+        let names: &[&str] = if self.reaches_home() {
+            &["TMPDIR", "TMP", "TEMP"]
+        } else {
+            &["TMPDIR", "TMP", "TEMP", "HOME"]
+        };
+
+        for name in names {
             command.env(name, &self.temp);
         }
 
-        for name in ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"] {
-            command.env_remove(name);
+        if !self.reaches_home() {
+            for name in ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"] {
+                command.env_remove(name);
+            }
         }
 
         command
+    }
+
+    fn reaches_home(&self) -> bool {
+        std::env::var_os("HOME")
+            .and_then(|home| Path::new(&home).canonicalize().ok())
+            .is_some_and(|home| self.roots.contains(&home))
     }
 
     #[cfg(target_os = "linux")]
@@ -158,13 +274,15 @@ impl Confinement {
 
         command
             .arg("-p")
-            .arg(crate::seatbelt::PROFILE)
+            .arg(crate::seatbelt::profile(self.granted.len()))
             .arg("-D")
-            .arg(define("ROOT", &self.root))
-            .arg("-D")
-            .arg(define("TEMP", &self.temp))
-            .arg(program);
+            .arg(define("TEMP", &self.temp));
 
+        for (index, path) in self.granted.iter().enumerate() {
+            command.arg("-D").arg(define(&format!("GRANT{index}"), path));
+        }
+
+        command.arg(program);
         command
     }
 
@@ -221,7 +339,7 @@ fn temp() -> io::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Confinement, Mechanism, define, separate, supports};
+    use super::{Confinement, Mechanism, define, supports};
 
     use std::path::{Path, PathBuf};
 
@@ -253,15 +371,47 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_home_inside_the_root_unconfinable() {
-        let root = Folder::new("nested");
-        let home = root.0.join("home");
+    fn refuses_missing_or_absent_roots() {
+        let root = Folder::new("missing");
 
-        assert!(!separate(&root.0, &home));
-        assert!(!separate(&root.0.join("missing"), Path::new("/elsewhere")));
-        assert!(!supports(&root.0, &root.0));
-        assert!(Confinement::new(&root.0, &home).is_err());
-        assert_eq!(define("ROOT", Path::new("/a b")), "ROOT=/a b");
+        assert!(!supports(&[root.0.join("missing")]));
+        assert!(Confinement::new(&[], &[]).is_err());
+        assert!(Confinement::new(&[root.0.join("missing")], &[]).is_err());
+        assert_eq!(define("TEMP", Path::new("/a b")), "TEMP=/a b");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn grants_everything_beside_the_hidden_paths_and_nothing_outside() {
+        let home = Folder::new("carve");
+        let outside = Folder::new("carve-outside");
+        let krabb = home.0.join(".config/krabb");
+        let workspace = krabb.join("workspace");
+
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(home.0.join(".config/editor")).unwrap();
+        std::fs::create_dir_all(home.0.join("notes")).unwrap();
+        std::fs::write(home.0.join(".profile"), "x").unwrap();
+        std::os::unix::fs::symlink(&krabb, home.0.join("shortcut")).unwrap();
+        std::os::unix::fs::symlink(&outside.0, home.0.join("away")).unwrap();
+
+        let hidden = vec![krabb.clone(), super::resolve(&home.0.join("notes/key.pem"))];
+        let parts = super::granted(&[home.0.clone(), workspace.clone()], &hidden).unwrap();
+
+        assert_eq!(
+            parts,
+            vec![home.0.join(".config/editor"), workspace.clone(), home.0.join(".profile")]
+        );
+
+        assert_eq!(
+            super::granted(std::slice::from_ref(&workspace), &hidden).unwrap(),
+            vec![workspace]
+        );
+
+        assert_eq!(
+            super::granted(std::slice::from_ref(&home.0), &[]).unwrap(),
+            vec![home.0.clone()]
+        );
     }
 
     #[test]
@@ -286,9 +436,11 @@ mod tests {
         std::fs::write(&credentials, "secret").unwrap();
         std::fs::write(outside.0.join("note"), "outside").unwrap();
 
-        assert!(supports(&root.0, &home.0));
+        assert!(supports(std::slice::from_ref(&root.0)));
 
-        let confinement = Confinement::new(&root.0, &home.0).unwrap();
+        let confinement =
+            Confinement::new(std::slice::from_ref(&root.0), std::slice::from_ref(&home.0)).unwrap();
+
         let temp = confinement.temp().to_path_buf();
 
         assert_eq!(confinement.root(), root.0);

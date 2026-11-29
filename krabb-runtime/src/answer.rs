@@ -375,7 +375,7 @@ pub(crate) async fn answer_with_registry(
 
         let source = registry.source.clone().unwrap_or_else(|| sharing::principal(channel));
 
-        registry.reach = Some(access::turn(&plugins.config, source, channel, current).reach());
+        registry.grant = Some(access::turn(&plugins.config, source, channel, current));
     }
 
     registry.route.pace.send_replace(progress::Pace::new(
@@ -495,19 +495,7 @@ pub(crate) async fn answer_with_registry(
         permissions::Asking::Unavailable
     };
 
-    let admin = match access::legacy(&plugins.config) {
-        true => None,
-
-        false => {
-            let store = sessions.lock().map_err(|_| state::POISONED)?;
-            let source = registry.source.clone().unwrap_or_else(|| sharing::principal(channel));
-
-            Some(
-                access::turn(&plugins.config, source, channel, store.sessions.get(session))
-                    .elevation,
-            )
-        }
-    };
+    let admin = registry.grant.filter(|grant| !grant.legacy).map(|grant| grant.elevation);
 
     let policy = permissions::Policy {
         approval: approval_mode,
@@ -517,6 +505,7 @@ pub(crate) async fn answer_with_registry(
         fix,
         section,
         admin,
+        reach: registry.files(&plugins.config),
     };
 
     let permissions = permissions::Permissions::offered(&specs, &registry.owners, policy);

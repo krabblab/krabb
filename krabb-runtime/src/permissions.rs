@@ -16,7 +16,7 @@ const UNSUPPORTED: &str = "this platform runs shell commands only in a container
 const INVALID: &str = "KRABB_SANDBOX_RUNTIME or KRABB_SANDBOX_IMAGE is invalid.";
 
 const ADVISORY: &str = "No container or OS sandbox is available, so the workspace limit is \
-                        advisory: commands can reach any file this user can";
+                        advisory: commands can open any file this user can";
 
 /// Where the tools plugin runs approved shell commands: a container, then an OS sandbox, then
 /// the host.
@@ -64,29 +64,40 @@ impl Place {
         let image = value("KRABB_SANDBOX_IMAGE");
         let host = cfg!(any(unix, windows));
         let workspace = home::workspace_root();
-        let sandbox = krabb_process::supports(&workspace, &home::home()).then_some(&*workspace);
+        let sandbox =
+            krabb_process::supports(std::slice::from_ref(&workspace)).then_some(&*workspace);
 
         Self::of(runtime.as_deref(), image.as_deref(), host, root(), sandbox)
     }
 
     /// Where commands run. ADMIN is the turn's admin level under a preset, so the model
     /// learns which approved commands sudo can run.
-    fn text(&self, admin: Option<access::Elevation>) -> String {
+    fn text(&self, admin: Option<access::Elevation>, reach: Option<&str>) -> String {
         match self {
             Self::Host { root: true } => {
                 format!("on the host as root, starting in the workspace. {ADVISORY}")
             }
 
             Self::Host { root: false } => format!(
-                "on the host as Krabb's own user, starting in the workspace{}. {ADVISORY}",
+                "on the host as Krabb's own user, starting in the workspace. {ADVISORY}{}",
                 admin_note(admin)
             ),
 
-            Self::Sandbox(folder) => format!(
-                "in an OS sandbox limited to {}, where commands read and write only that folder \
-                 and a temporary folder, read system programs, and keep network access; Krabb's \
-                 home and other folders are out of reach{}",
-                folder.display(),
+            Self::Sandbox(_) if reach == Some("host") => format!(
+                "on the host as Krabb's own user without an OS sandbox, because this role has \
+                 system files and full admin rights{}",
+                admin_note(admin)
+            ),
+
+            Self::Sandbox(_) => format!(
+                "in an OS sandbox that reaches {}, a temporary folder, and system programs, with \
+                 network access; Krabb's home, its credentials, and the user's SSH and GnuPG keys \
+                 stay out of reach{}",
+                match reach {
+                    Some("system") => "the whole filesystem",
+                    Some("home") => "the workspace and the user's home folder",
+                    _ => "only the workspace",
+                },
                 admin_note(admin)
             ),
 
@@ -109,7 +120,7 @@ fn admin_note(admin: Option<access::Elevation>) -> String {
 
     match admin.filter(|level| *level != access::Elevation::None) {
         Some(level) => format!(
-            ". Only admin commands within the {level} admin level can use sudo, each after \\
+            ". Only admin commands within the {level} admin level can use sudo, each after \
              approval, and they run outside any OS sandbox"
         ),
 
@@ -170,6 +181,7 @@ pub(crate) struct Policy {
     pub fix: Option<String>,
     pub section: Option<String>,
     pub admin: Option<access::Elevation>,
+    pub reach: Option<&'static str>,
 }
 
 pub(crate) struct Permissions {
@@ -182,6 +194,7 @@ pub(crate) struct Permissions {
     pub asking: Asking,
     pub section: Option<String>,
     pub admin: Option<access::Elevation>,
+    pub reach: Option<&'static str>,
 }
 
 impl Permissions {
@@ -220,6 +233,7 @@ impl Permissions {
             asking: policy.asking,
             section: policy.section,
             admin: policy.admin,
+            reach: policy.reach,
         }
     }
 
@@ -279,7 +293,7 @@ impl Permissions {
             (Shell::Available(_), Err(reason)) => format!("no, because {reason}"),
 
             (Shell::Available(place), Ok(gate)) => {
-                format!("available {gate}, {}.", place.text(self.admin))
+                format!("available {gate}, {}.", place.text(self.admin, self.reach))
             }
         }
     }
@@ -343,6 +357,7 @@ mod tests {
             fix: None,
             section: None,
             admin: None,
+            reach: None,
         }
     }
 
@@ -357,6 +372,7 @@ mod tests {
             asking: Asking::Prompt,
             section: Some("channels.telegram".into()),
             admin: None,
+            reach: None,
         }
     }
 
@@ -473,13 +489,14 @@ mod tests {
     fn names_the_admin_level_that_may_use_sudo() {
         let packages = Permissions {
             admin: Some(access::Elevation::Packages),
+            reach: None,
             ..telegram(ApprovalMode::Prompt)
         };
 
         assert!(
             render(&packages).contains(
                 "Only admin commands within the packages admin level can use sudo, each after \
-                 approval."
+                 approval, and they run outside any OS sandbox."
             ),
             "{}",
             render(&packages)
@@ -503,7 +520,7 @@ mod tests {
         assert!(text.contains(
             "- Shell commands: available without asking, on the host as root, starting in the \
              workspace. No container or OS sandbox is available, so the workspace limit is \
-             advisory: commands can reach any file this user can.\n"
+             advisory: commands can open any file this user can.\n"
         ));
 
         assert!(!text.contains("sudo"));
@@ -522,11 +539,24 @@ mod tests {
         };
 
         assert!(render(&confined).contains(
-            "- Shell commands: available without asking, in an OS sandbox limited to /work, \
-             where commands read and write only that folder and a temporary folder, read system \
-             programs, and keep network access; Krabb's home and other folders are out of \
-             reach.\n"
+            "- Shell commands: available without asking, in an OS sandbox that reaches only the \
+             workspace, a temporary folder, and system programs, with network access; Krabb's \
+             home, its credentials, and the user's SSH and GnuPG keys stay out of reach"
         ));
+
+        let home = Permissions { reach: Some("home"), ..confined };
+
+        assert!(render(&home).contains("reaches the workspace and the user's home folder"));
+
+        let open = Permissions {
+            shell: Shell::Available(Place::Sandbox("/work".into())),
+            reach: Some("host"),
+            ..telegram(ApprovalMode::Auto)
+        };
+
+        assert!(
+            render(&open).contains("without an OS sandbox, because this role has system files")
+        );
 
         let contained = Permissions {
             shell: Shell::Available(Place::Container("docker".into())),

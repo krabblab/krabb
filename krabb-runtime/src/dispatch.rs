@@ -392,7 +392,7 @@ pub(crate) async fn tool_with_registry(
     if id_plugin == "tools"
         && let serde_json::Value::Object(values) = &mut args
     {
-        host_arguments(values, approve, workspace);
+        host_arguments(values, approve, workspace, registry.files(&plugins.config));
     } else if !args.is_object() {
         return Err("Tool arguments must be an object.".into());
     }
@@ -646,6 +646,7 @@ pub(crate) async fn execute_tool_with_registry(
 
     if let Some(values) = args.as_object_mut() {
         values.remove(access::ELEVATE);
+        values.remove(access::files::REACH);
     }
 
     let purpose = approval::purpose::take(&registry.specs, name, &mut args);
@@ -1515,9 +1516,15 @@ fn host_arguments(
     values: &mut serde_json::Map<String, serde_json::Value>,
     approve: bool,
     workspace: Option<&Path>,
+    reach: Option<&str>,
 ) {
     values.insert("approve".into(), serde_json::Value::Bool(approve));
     values.remove("workspace");
+    values.remove(access::files::REACH);
+
+    if let Some(reach) = reach {
+        values.insert(access::files::REACH.into(), reach.into());
+    }
 
     if let Some(workspace) = workspace {
         values
@@ -2096,20 +2103,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn host_arguments_replace_a_model_supplied_workspace() {
-        let mut values = serde_json::json!({"path": "a", "workspace": "/", "approve": true})
-            .as_object()
-            .cloned()
-            .unwrap();
+    fn host_arguments_replace_a_model_supplied_workspace_and_reach() {
+        let mut values =
+            serde_json::json!({"path": "a", "workspace": "/", "approve": true, "reach": "host"})
+                .as_object()
+                .cloned()
+                .unwrap();
 
-        host_arguments(&mut values, false, None);
+        host_arguments(&mut values, false, None, None);
 
         assert_eq!(values.get("approve"), Some(&serde_json::Value::Bool(false)));
         assert!(!values.contains_key("workspace"));
+        assert!(!values.contains_key("reach"));
 
-        host_arguments(&mut values, true, Some(Path::new("/work")));
+        host_arguments(&mut values, true, Some(Path::new("/work")), Some("home"));
 
         assert_eq!(values["workspace"], "/work");
+        assert_eq!(values["reach"], "home");
     }
 
     #[test]

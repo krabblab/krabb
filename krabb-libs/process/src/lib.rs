@@ -1,7 +1,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod confinement;
-pub use confinement::{Confinement, Mechanism, supports};
+pub use confinement::{Confinement, Mechanism, roots, supports};
 
 mod program;
 pub use program::program;

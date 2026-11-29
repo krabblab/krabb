@@ -7,7 +7,7 @@ use std::{
         fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
         unix::{fs::OpenOptionsExt, process::CommandExt},
     },
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
     sync::Arc,
 };
@@ -80,8 +80,8 @@ pub(crate) fn handled(abi: i64) -> Option<u64> {
     }
 }
 
-/// A ruleset that grants ROOT and TEMP fully, the system paths read-only, and a few devices.
-pub(crate) fn ruleset(root: &Path, temp: &Path, abi: i64) -> io::Result<OwnedFd> {
+/// A ruleset that grants each GRANTED path fully, the system paths read-only, and a few devices.
+pub(crate) fn ruleset(granted: &[PathBuf], abi: i64) -> io::Result<OwnedFd> {
     let handled = handled(abi)
         .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "Landlock is unavailable."))?;
 
@@ -104,7 +104,7 @@ pub(crate) fn ruleset(root: &Path, temp: &Path, abi: i64) -> io::Result<OwnedFd>
     // SAFETY: The kernel returned a new descriptor that nothing else owns.
     let ruleset = unsafe { OwnedFd::from_raw_fd(fd as RawFd) };
 
-    for path in [root, temp] {
+    for path in granted {
         add(&ruleset, path, handled, true)?;
     }
 
@@ -174,8 +174,6 @@ fn restrict_in_child(ruleset: RawFd) -> io::Result<()> {
 mod tests {
     use super::{abi, handled, ruleset};
 
-    use std::path::Path;
-
     #[test]
     fn maps_each_abi_to_the_rights_it_restricts() {
         assert_eq!(handled(-1), None);
@@ -188,7 +186,7 @@ mod tests {
 
     #[test]
     fn refuses_a_ruleset_without_landlock() {
-        let error = ruleset(Path::new("/"), Path::new("/"), -1).unwrap_err();
+        let error = ruleset(&["/".into()], -1).unwrap_err();
 
         assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
     }
@@ -199,6 +197,6 @@ mod tests {
             return;
         }
 
-        assert!(ruleset(Path::new("/krabb-missing-root"), Path::new("/"), abi()).is_err());
+        assert!(ruleset(&["/krabb-missing-root".into()], abi()).is_err());
     }
 }

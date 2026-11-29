@@ -1192,9 +1192,7 @@ async fn session_command(
     let result = async {
         let text = if state.client(client_id)?.shell.load(Ordering::Acquire) {
             let (notices, mut receiver) = tokio::sync::mpsc::channel(8);
-            let confinement = krabb_process::supports(&state.root, &state.home)
-                .then(|| krabb_process::Confinement::new(&state.root, &state.home))
-                .transpose()?;
+            let confinement = terminal_confinement(state, client_id, id, workspace)?;
             let command_task = run_terminal_command(
                 &command,
                 workspace,
@@ -1513,6 +1511,34 @@ mod windows_terminal_environment {
 
         assert!(found);
         assert_eq!(process.as_std().get_program(), "cmd.exe");
+    }
+}
+
+/// The sandbox a typed command in session ID runs in: the same folders a `shell_run` call from
+/// that client reaches, or none when the machine has no sandbox or the role runs unconfined.
+fn terminal_confinement(
+    state: &State,
+    client: &str,
+    id: &str,
+    workspace: &Path,
+) -> io::Result<Option<krabb_process::Confinement>> {
+    let grant = {
+        let store = state.sessions.lock().map_err(|_| io::Error::other(super::state::POISONED))?;
+        let source = super::sharing::Principal::Client(client.into());
+
+        super::access::turn(&state.config, source, client, store.sessions.get(id))
+    };
+
+    let level = super::access::files::reach(&grant);
+
+    match krabb_process::roots(level, workspace) {
+        Some(roots) if krabb_process::supports(&roots) => {
+            let hidden = super::access::files::hidden(&state.home);
+
+            krabb_process::Confinement::new(&roots, &hidden).map(Some)
+        }
+
+        _ => Ok(None),
     }
 }
 
@@ -3340,13 +3366,17 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join("credentials.json"), "secret-token").unwrap();
 
-        if !krabb_process::supports(&root, &home) {
+        if !krabb_process::supports(std::slice::from_ref(&root)) {
             assert_eq!(std::env::consts::OS, "linux", "the macOS sandbox is unavailable");
             let _ = std::fs::remove_dir_all(&base);
             return;
         }
 
-        let confinement = krabb_process::Confinement::new(&root, &home).unwrap();
+        let confinement = krabb_process::Confinement::new(
+            std::slice::from_ref(&root),
+            std::slice::from_ref(&home),
+        )
+        .unwrap();
         let (notices, _receiver) = tokio::sync::mpsc::channel(8);
 
         let output = run_terminal_command(

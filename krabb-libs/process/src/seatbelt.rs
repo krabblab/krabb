@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 pub(crate) const PROGRAM: &str = "/usr/bin/sandbox-exec";
 
 /// Denies everything except running programs, the network, reading the system's runtime paths,
-/// and reading and writing the ROOT and TEMP parameters.
+/// and reading and writing the TEMP parameter; `profile` adds the granted folders.
 pub(crate) const PROFILE: &str = r#"(version 1)
 (deny default)
 (allow process-exec process-fork process-info* pseudo-tty sysctl-read user-preference-read)
@@ -51,8 +51,22 @@ pub(crate) const PROFILE: &str = r#"(version 1)
     (literal "/dev/dtracehelper")
     (subpath "/dev/fd")
     (regex #"^/dev/ttys[0-9]+$"))
-(allow file-read* file-write* (subpath (param "ROOT")) (subpath (param "TEMP")))
+(allow file-read* file-write* (subpath (param "TEMP")))
 "#;
+
+/// The profile with one grant for each of GRANTED paths, passed as `GRANT<n>` parameters so no
+/// path is ever spliced into the profile text.
+pub(crate) fn profile(granted: usize) -> String {
+    let mut profile = PROFILE.to_owned();
+
+    for index in 0..granted {
+        profile.push_str(&format!(
+            "(allow file-read* file-write* (subpath (param \"GRANT{index}\")))\n"
+        ));
+    }
+
+    profile
+}
 
 /// Whether sandbox-exec can apply a profile here; it cannot inside another sandbox.
 pub(crate) fn available() -> bool {
@@ -67,12 +81,12 @@ pub(crate) fn available() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{PROFILE, available};
+    use super::{PROFILE, available, profile};
 
     #[test]
     fn applies_profiles_on_this_mac() {
         assert!(available());
         assert!(PROFILE.starts_with("(version 1)\n(deny default)"));
-        assert!(PROFILE.contains("(param \"ROOT\")"));
+        assert!(profile(2).contains("(param \"GRANT1\")"));
     }
 }

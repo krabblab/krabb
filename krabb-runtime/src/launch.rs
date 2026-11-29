@@ -696,6 +696,13 @@ pub(crate) fn env_for(
                 .any(|channel| channel.tools == Some(true) && channel.shell == Some(true));
         values.push(("KRABB_SHELL".into(), if shell_enabled { "on" } else { "off" }.into()));
 
+        let hidden = access::files::hidden(root)
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>();
+
+        values.push(("KRABB_HIDDEN".into(), serde_json::to_string(&hidden)?));
+
         for name in ["KRABB_SANDBOX_RUNTIME", "KRABB_SANDBOX_IMAGE"] {
             if let Some(value) = std::env::var_os(name) {
                 values.push((name.into(), value.to_string_lossy().into_owned()));

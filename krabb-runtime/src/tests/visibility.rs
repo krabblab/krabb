@@ -34,13 +34,13 @@ async fn search(config: &str, sender: &str) -> String {
     let mut plugins = registry([process]).await;
     let config: Config = toml::from_str(config).unwrap();
     let event = serde_json::json!({"sender": sender, "chat": "group", "private": false});
-    let reach = crate::access::event_grant(&config, "telegram", &event).reach();
+    let grant = crate::access::event_grant(&config, "telegram", &event);
 
     plugins.config = Arc::new(config);
 
     let registry = super::super::ToolRegistry {
         source: Some(super::super::sharing::principal("telegram")),
-        reach: Some(reach),
+        grant: Some(grant),
         ..super::super::ToolRegistry::default()
     };
 
@@ -75,6 +75,7 @@ async fn a_member_never_reads_the_owners_private_memory() {
     let widened = format!(
         "{PRESET}\n[channels.telegram.roles]\nmember = {{ visibility = \"integration\" }}\n"
     );
+
     let member = search(&widened, "bob").await;
 
     assert!(member.contains("owner secret"), "{member}");
