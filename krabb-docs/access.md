@@ -158,9 +158,10 @@ When settings meet, the first of these that applies decides:
 4. **The most specific setting.** For each role: its setting in a channel or client, then
    that place's `preset`, then the role in the global `[roles]`, then the top-level
    `preset`, then the role's default. A `preset` outside `[roles]` is the owner's preset
-   and a cap for the other roles, which take the lower of it and their own default, so
-   `preset = "loose"` changes only the owner and `preset = "chat"` limits everyone. A
-   role's own `files` or `elevation` wins over its preset's. `tools = false`,
+   and a cap for the other roles, which take the lower of it and their `[roles]` preset or
+   default, so `preset = "loose"` changes only the owner and `preset = "chat"` limits every
+   role without a setting of its own. A role set explicitly, in `[roles]` or in a channel
+   or client, is never capped, and its own `files` or `elevation` wins over its preset's. `tools = false`,
    `shell = false`, and `approval = "off"` in a channel or client still narrow it.
 5. **Visibility.** What the turn may read follows the role's `visibility`.
 
@@ -279,4 +280,4 @@ Use this only on a machine you are ready to rebuild.
 - `krabb approval list`, `approve`, `deny`, `allow`, `rules`, and `forget` answer approvals
   and manage Always allow rules without a chat.
 - `krabb doctor` reports the shell placement, whether the sudoers rule is there, and each
-  channel that names no owner, admin, or member, where everyone only chats.
+  channel that names no owner, admin, or member, where every sender is a guest.
