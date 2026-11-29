@@ -392,6 +392,8 @@ pub(crate) struct ConfigSet {
 pub(crate) struct ServiceInstall {
     #[arg(long, help = "Replace an existing service definition.")]
     pub(crate) force: bool,
+    #[arg(long, help = "Install a system service run by its own account, as an administrator.")]
+    pub(crate) system: bool,
 }
 
 #[derive(Debug, Args)]

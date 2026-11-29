@@ -244,6 +244,64 @@ install_service() {
     test ! -e "$path"
 }
 
+# Installs Krabb for everyone and runs it as a system service under its own account, then
+# uninstalls the service and checks the data stays.
+install_system() {
+    local bin=/usr/local/bin config logs owner state unit
+
+    sudo install -m 0755 "$KRABB_PREFIX/bin/krabb" "$KRABB_PREFIX/bin/krabb-daemon" "$bin/"
+
+    # A clean environment, as an administrator's sudo gives, so no per-user home leaks in.
+    as_admin() {
+        sudo env -i PATH="$bin:/usr/bin:/bin:/usr/sbin:/sbin" "$bin/krabb" "$@" < /dev/null
+    }
+
+    unit=$(as_admin --json service install --system | jq -r .path) ||
+        fail "The system service did not install."
+
+    as_admin --json init > /dev/null || fail "The system home was not created."
+    as_admin service start > /dev/null || fail "The system service did not start."
+
+    for _ in $(seq 1 60); do
+        state=$(as_admin --json status | jq -r .daemon)
+        [ "$state" = running ] && break
+        sleep 1
+    done
+
+    [ "$state" = running ] || fail "The system daemon is $state, not running."
+    [ "$(as_admin --json doctor | jq -r .mode)" = system ] || fail "Doctor did not report system mode."
+
+    config=$(as_admin --json doctor | jq -r .folders.config.path)/config.toml
+
+    if [ "$RUNNER_OS" = macOS ]; then
+        owner=$(sudo stat -f %Su "$config")
+    else
+        owner=$(sudo stat -c %U "$config")
+    fi
+
+    [ "$owner" = "$(as_admin --json doctor | jq -r .account)" ] ||
+        fail "The system config belongs to $owner, not the service account."
+
+    logs=$(as_admin --json doctor | jq -r .folders.state.path)/logs
+
+    if [ "$RUNNER_OS" = macOS ]; then
+        owner=$(sudo stat -f %Su "$logs")
+    else
+        owner=$(sudo stat -c %U "$logs")
+    fi
+
+    [ "$owner" != root ] || fail "The system log folder belongs to root."
+
+    as_admin service stop > /dev/null
+    as_admin service uninstall --yes > /dev/null
+
+    sudo test ! -e "$unit" || fail "Uninstall left $unit."
+    sudo test -f "$config" || fail "Uninstall removed the system config."
+
+    # The later uninstall drill checks the per-user install, which these must not shadow.
+    sudo rm -f "$bin/krabb" "$bin/krabb-daemon"
+}
+
 # Makes a home in the one-folder layout from before 0.1.0-rc.7 and checks the first command
 # moves it into the OS folders.
 install_layout() {
@@ -533,6 +591,7 @@ main() {
         shell) install_shell ;;
         daemon) install_daemon ;;
         service) install_service ;;
+        system) install_system ;;
         layout) install_layout ;;
         uninstall) install_uninstall ;;
         provision) install_provision ;;

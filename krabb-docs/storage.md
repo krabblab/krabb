@@ -31,6 +31,34 @@ one is available. The service gets the same folders, since `krabb service instal
 them into its definition. On Windows that definition is kept in `%APPDATA%\Krabb`, not in
 the profile folder.
 
+## System Install
+
+`sudo krabb service install --system` installs Krabb for a whole machine: a service run by
+its own account, `krabb` (`_krabb` on macOS), with the system folders:
+
+| Kind | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| config | `/etc/krabb` | `/Library/Application Support/Krabb` | `%ProgramData%\Krabb` |
+| data | `/var/lib/krabb` | `/Library/Application Support/Krabb` | `%ProgramData%\Krabb` |
+| state | `/var/log/krabb` | `/Library/Logs/Krabb` | `%ProgramData%\Krabb` |
+| cache | `/var/cache/krabb` | `/Library/Caches/Krabb` | `%ProgramData%\Krabb\cache` |
+| runtime | `/run/krabb` | `/Library/Application Support/Krabb/run` | `%ProgramData%\Krabb\run` |
+
+Install Krabb for everyone first, such as with `KRABB_PREFIX=/usr/local` for the
+installer, since the service account cannot enter a person's home. The install creates the
+account when it is missing and gives it the folders, which only it can open. On Linux the
+unit lives in `/etc/systemd/system`, runs with `ProtectSystem=strict`, and logs to the
+journal; on macOS it is a LaunchDaemon in `/Library/LaunchDaemons`. The service keeps its
+credential key in a file only the account can read, since a system keyring needs a person
+to unlock it; save secrets with `sudo krabb <id> setup`, which runs as the account, rather
+than in the environment of the install.
+
+An administrator's `sudo krabb` commands use the system home whenever one is installed, and
+run as the service account, so every file they write stays the service's; installing the
+service and updating Krabb keep the administrator's rights. `KRABB_<KIND>_DIR` and
+`KRABB_HOME` still move each folder, and `krabb doctor` reports `Mode: system service`.
+`krabb service uninstall` removes the service and keeps every folder.
+
 ## Moving An Older Home
 
 Homes from before 0.1.0-rc.7 kept every kind in `~/.config/krabb`. Moving one into the

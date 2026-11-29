@@ -898,6 +898,13 @@ impl Guide {
     fn service(&mut self) -> Result<Flow, Error> {
         self.require_home()?;
         self.section("Service");
+
+        // Setup runs as the service account there, which cannot manage the system service.
+        if krabb_file::system() {
+            self.note("Manage the system service with `sudo krabb service start` or `stop`.");
+            return Ok(Flow::Next);
+        }
+
         self.service_at(&crate::service::service_path())
     }
 

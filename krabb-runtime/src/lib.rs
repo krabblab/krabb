@@ -139,6 +139,7 @@ mod sources;
 pub(crate) mod state;
 mod status;
 mod storage;
+mod system;
 pub(crate) mod terminal;
 mod turns;
 mod typing;
@@ -1694,6 +1695,22 @@ pub async fn cli() -> ExitCode {
 
     let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
 
+    if let Command::Service { command: ServiceCommand::Install(install) } = &cli.command
+        && install.system
+    {
+        krabb_file::use_system();
+    }
+
+    system::detect();
+
+    if krabb_file::system() && access::superuser() {
+        krabb_file::skip_file_logs();
+    }
+
+    if let Some(code) = system::as_account(&cli.command) {
+        return code;
+    }
+
     let runtime_command_args = match &cli.command {
         Command::Memory(command_args) | Command::Tui(command_args) => {
             Some((command_args.args.as_slice(), true))
@@ -2665,7 +2682,8 @@ fn serves(service: &Path, root: &Path) -> bool {
 /// Restarts the daemon through its service manager, which starts the new process even when
 /// the caller is the daemon itself. Returns false when no active service manages it.
 fn restart_service(root: &Path) -> Result<bool, PluginError> {
-    if !service_managed(root)? {
+    // A system daemon runs as its own account, which may not control the system manager.
+    if !service_managed(root)? || krabb_file::system() {
         return Ok(false);
     }
 
@@ -2720,15 +2738,23 @@ async fn restart_daemon(root: &Path) -> Result<bool, PluginError> {
         return Err("The daemon did not stop, refusing to start a second instance.".into());
     }
 
-    let executable = daemon_executable()?;
-    std::process::Command::new(executable)
-        .envs(crate::home::child_variables(root))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+    // The system manager starts a system daemon again by itself, a few seconds later.
+    let attempts = if krabb_file::system() {
+        300
+    } else {
+        let executable = daemon_executable()?;
 
-    for _ in 0..100 {
+        std::process::Command::new(executable)
+            .envs(crate::home::child_variables(root))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+
+        100
+    };
+
+    for _ in 0..attempts {
         if control_at("status", serde_json::json!({}), root).await?.is_some() {
             return Ok(true);
         }
