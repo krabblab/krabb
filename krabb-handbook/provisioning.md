@@ -59,7 +59,10 @@ bash krabb-scripts/provision.sh
 
 Pass secrets through the environment of the script only, never as arguments: `setup` takes
 no secret on its command line, and its output and logs never show one. The script needs
-`curl` for the install and `jq` to read Krabb's JSON. On Windows, run the same commands in
+`curl` for the install and `jq` to read Krabb's JSON. Secrets are encrypted with a key kept
+in the OS keyring; on a machine with no unlocked keyring, such as a headless Mac or a CI
+runner, set `KRABB_KEYRING=0` to keep the key in a private file instead; `service install` keeps
+the setting for the service. On Windows, run the same commands in
 PowerShell with `$env:KRABB_TELEGRAM_TOKEN` set; the drill covers Linux and macOS.
 
 ## Steps That Need A Person
