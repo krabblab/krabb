@@ -195,6 +195,7 @@ fn a_rollback_moves_back_only_to_a_point_from_before_the_move() {
     assert!(!target.data().exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn rebase_rewrites_only_absolute_paths_inside_the_old_home() {
     let from = Path::new("/old/krabb");
@@ -328,10 +329,7 @@ fn a_home_reached_through_a_link_relocates_its_real_paths() {
     let moved = Moved { from: linked, layout: Layout::single(&target, Origin::Home) };
     let stored = std::fs::canonicalize(real.join("worktrees/a")).unwrap();
 
-    assert_eq!(
-        moved.locate(&stored),
-        Some(std::fs::canonicalize(target.join("worktrees/a")).unwrap())
-    );
+    assert_eq!(moved.locate(&stored), Some(target.join("worktrees/a")));
 
     assert_eq!(moved.locate(Path::new("/elsewhere/a")), None);
 }

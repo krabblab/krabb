@@ -3061,10 +3061,12 @@ fn load_catalog(path: &Path) -> std::io::Result<Store> {
         moved.as_ref().and_then(|moved| moved.locate(stored)).unwrap_or_else(|| stored.clone())
     };
 
+    let canonical = |path: PathBuf| std::fs::canonicalize(&path).unwrap_or(path);
+
     let isolated = index
         .isolated
         .iter()
-        .map(|(id, stored)| (id.clone(), relocate(stored)))
+        .map(|(id, stored)| (id.clone(), canonical(relocate(stored))))
         .collect::<BTreeMap<_, _>>();
 
     for (id, key) in index.sessions {
@@ -3091,7 +3093,8 @@ fn load_catalog(path: &Path) -> std::io::Result<Store> {
 
         let stored = (session.isolated.clone(), session.directory.clone());
 
-        session.isolated = session.isolated.as_ref().map(relocate);
+        // A worktree path is kept canonical, as the catalog checks it.
+        session.isolated = session.isolated.as_ref().map(relocate).map(canonical);
         session.directory = session.directory.as_ref().map(relocate);
 
         if (&session.isolated, &session.directory) != (&stored.0, &stored.1) {

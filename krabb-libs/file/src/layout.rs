@@ -432,7 +432,11 @@ mod tests {
     }
 
     fn paths(layout: &Layout) -> Vec<String> {
-        Kind::ALL.iter().map(|kind| layout.path(*kind).display().to_string()).collect()
+        // Windows joins with backslashes, so expectations use one separator everywhere.
+        Kind::ALL
+            .iter()
+            .map(|kind| layout.path(*kind).display().to_string().replace('\\', "/"))
+            .collect()
     }
 
     #[test]
