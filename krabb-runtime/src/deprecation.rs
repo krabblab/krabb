@@ -10,8 +10,7 @@ pub(crate) struct Bridge {
 }
 
 /// Every bridge in the code; DEPRECATIONS.md lists the same ones.
-pub(crate) const BRIDGES: &[Bridge] =
-    &[Bridge { what: "Homes kept in one folder before 0.1.0-rc.7", removed_in: "0.1.0-rc.8" }];
+pub(crate) const BRIDGES: &[Bridge] = &[];
 
 mod tests {
     use super::*;
@@ -25,14 +24,7 @@ mod tests {
 
         for bridge in BRIDGES {
             assert!(
-                crate::releases::valid_version(bridge.removed_in),
-                "{} names an invalid removal release.",
-                bridge.what
-            );
-
-            assert_eq!(
-                crate::releases::compare(crate::VERSION, bridge.removed_in),
-                std::cmp::Ordering::Less,
+                krabb_bridge::before(crate::VERSION, bridge.removed_in),
                 "Remove the bridge for {}: it was due in {}.",
                 bridge.what,
                 bridge.removed_in

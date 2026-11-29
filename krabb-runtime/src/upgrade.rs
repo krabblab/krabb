@@ -36,7 +36,7 @@ pub(super) struct Options {
     )]
     version: Option<String>,
     #[arg(long, conflicts_with = "version", help = "Restore the retained recovery point.")]
-    rollback: bool,
+    pub(crate) rollback: bool,
     #[arg(short, long, help = "Apply without a confirmation prompt.")]
     yes: bool,
     #[arg(long, hide = true, value_name = "DIRECTORY", conflicts_with_all = ["version", "rollback"])]
@@ -103,6 +103,15 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
 /// When the retained recovery point was taken, if there is one.
 pub(crate) fn recovery_created(root: &Path) -> Result<Option<u64>, PluginError> {
     Ok(snapshot::load(root)?.map(|point| point.created))
+}
+
+/// Marks the retained recovery point accepted, as the update that took it does once the new
+/// version works.
+pub(crate) fn accept_recovery(root: &Path) -> Result<(), PluginError> {
+    match snapshot::load(root)? {
+        Some(mut point) => snapshot::accept(root, &mut point),
+        None => Ok(()),
+    }
 }
 
 /// Deletes the retained recovery point, which then can no longer be rolled back to.

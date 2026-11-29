@@ -36,11 +36,8 @@ const REBASED: &[&str] =
 #[derive(clap::Args, Debug)]
 pub(crate) struct Args {
     /// Delete the old folder once the moved home works.
-    #[arg(long, conflicts_with = "undo")]
-    finish: bool,
-    /// Put the home back in its old folder.
     #[arg(long)]
-    undo: bool,
+    finish: bool,
     /// Confirm deleting the old folder without asking.
     #[arg(long, short = 'y')]
     yes: bool,
@@ -57,8 +54,6 @@ pub(crate) struct Record {
 pub(crate) async fn run(args: Args, json: bool) -> Result<(), PluginError> {
     let (message, value) = if args.finish {
         finish(&Layout::current(), args.yes, json)?
-    } else if args.undo {
-        undo(&Layout::current())?
     } else {
         migrate(&Layout::current())?
     };
@@ -77,7 +72,7 @@ fn migrate(current: &Layout) -> Result<(String, Value), PluginError> {
         return Err(match load(current.data())? {
             Some(record) => format!(
                 "This home already moved from {}.\nDelete the old folder with \
-                 `krabb migrate --finish`, or move back with `krabb migrate --undo`.",
+                 `krabb migrate --finish`.",
                 record.from.display()
             ),
             None => "This home already uses its own folders, so there is nothing to move.".into(),
@@ -100,7 +95,7 @@ fn migrate(current: &Layout) -> Result<(String, Value), PluginError> {
 
     let message = format!(
         "Moved the Krabb home from {} to:\n{}\nThe old folder stays until you delete it with \
-         `krabb migrate --finish`; `krabb migrate --undo` moves back.",
+         `krabb migrate --finish`.",
         legacy.display(),
         crate::home::folder_lines(&crate::home::folders(target.data())).join("\n"),
     );
@@ -162,34 +157,11 @@ fn finish(current: &Layout, yes: bool, json: bool) -> Result<(String, Value), Pl
     Ok((message, value))
 }
 
-fn undo(current: &Layout) -> Result<(String, Value), PluginError> {
-    let data = current.data().to_path_buf();
-    let record = load(&data)?.ok_or("No move is waiting to be undone.")?;
-
-    let kept = with_service(&data, || {
-        let kept = back_stopped(&data, &record)?;
-
-        repair(&record.from);
-
-        Ok(kept)
-    })?;
-
-    let message = format!(
-        "Moved the Krabb home back to {}.\nChanges made since the move are kept in {}.",
-        record.from.display(),
-        kept.display()
-    );
-
-    let value = serde_json::json!({"status": "undone", "home": record.from, "kept": kept});
-
-    Ok((message, value))
-}
-
 /// Moves the home back before `krabb update --rollback` restores a version from before it.
 ///
 /// It asks first, since the rollback then needs no question of its own, and runs before the
 /// update locks inside data are taken. Returns the old folder, whose recovery point the
-/// rollback then uses, or `None` when the home stays or the person declined.
+/// rollback then uses, or `None` when the home stays.
 pub(crate) fn before_rollback(
     root: &Path,
     point: u64,
@@ -283,65 +255,106 @@ pub(crate) fn relocation(data: &Path) -> std::io::Result<Option<Moved>> {
     Ok(record.map(|record| Moved { from: record.from, layout: Layout::of(data) }))
 }
 
-/// Moves a home from before 0.1.0-rc.7 before a command opens it, so nobody keeps the old
-/// layout past this release; the old layout reads only until 0.1.0-rc.8.
+/// Moves a home from before 0.1.0-rc.7 before a command opens it, as when Krabb was installed
+/// over it without `krabb update`, which moves it itself.
 ///
-/// A failure leaves the old home in use and says how to retry, and a home moved back with
-/// `--undo` stays where it is until then.
-pub(crate) fn automatic(json: bool) {
+/// The move is required, so a failure stops the command; nothing has changed then, and the
+/// next command tries again.
+pub(crate) fn automatic(json: bool) -> Result<(), PluginError> {
     let current = Layout::current();
 
     if current.origin(Kind::Data) != Origin::Legacy {
-        return;
-    }
-
-    let declined = sibling(Layout::target().data(), "undone").is_ok_and(|kept| kept.exists());
-
-    if declined {
-        return;
+        return Ok(());
     }
 
     // Standard error only, so a command's JSON output stays one document.
     eprintln!("Moving the Krabb home into the folders your OS expects...");
 
-    match migrate(&current) {
-        Ok((message, _)) if !json => eprintln!("{message}"),
-
-        Ok(_) => {}
-
-        Err(error) => eprintln!(
-            "Could not move the Krabb home: {}\nIt keeps working where it is until 0.1.0-rc.8; \
-             retry with `krabb migrate`.",
+    let (message, _) = migrate(&current).map_err(|error| -> PluginError {
+        format!(
+            "Could not move the Krabb home, which this version needs: {}\nNothing was changed; \
+             fix the cause and run the command again.",
             sentence(error.to_string())
-        ),
+        )
+        .into()
+    })?;
+
+    if !json {
+        eprintln!("{message}");
     }
+
+    Ok(())
 }
 
-/// What `krabb doctor` says about the layout of the home whose data is ROOT: an older home
-/// still to move, or a `KRABB_HOME` that names the folder a home moved out of.
-pub(crate) fn hint(root: &Path) -> Option<String> {
-    let current = Layout::of(root);
-
-    if current.origin(Kind::Data) == Origin::Legacy {
-        return Some(
-            "kept in one folder from before 0.1.0-rc.7; move it with `krabb migrate`, which \
-             0.1.0-rc.8 requires"
-                .into(),
-        );
-    }
-
+/// Moves ROOT during an update to this release, when it is a home from before 0.1.0-rc.7, and
+/// returns its new data folder.
+///
+/// The update runs it while the daemon is stopped, before the service starts again, so a
+/// failure fails the update, which then puts the previous release and its home back. The
+/// update that called it keeps naming the old folder afterwards, which the marker forwards.
+pub(crate) fn during_update(root: &Path) -> Result<Option<Update>, PluginError> {
     let read = |name: &str| {
         let value = std::env::var_os(name).filter(|value| !value.is_empty())?;
 
         (name != "KRABB_HOME").then(|| PathBuf::from(value))
     };
 
-    let old = krabb_file::legacy_root(&read);
-    let named = current.origin(Kind::Data) == Origin::Home && current.data() == old;
+    let target = Layout::target();
 
-    (named && Layout::target().data().is_dir()).then(|| {
-        format!("KRABB_HOME names {}, which the home moved out of; unset it", old.display())
-    })
+    if !older(root, &krabb_file::legacy_root(&read), &target) {
+        return Ok(None);
+    }
+
+    let record = copy(root, &target)?;
+    let data = target.data().to_path_buf();
+
+    let switched = (|| -> Result<(), PluginError> {
+        let service = service_path();
+
+        // The definition names the home's folders, so it is written again for the new ones.
+        if service.is_file() && serves(&service, root) {
+            install_at(&service, true)?;
+        }
+
+        crate::upgrade::accept_recovery(&data)
+    })();
+
+    if let Err(error) = switched {
+        let _ = back(&data, &record);
+
+        return Err(error);
+    }
+
+    repair(&data);
+
+    Ok(Some(Update { data, record }))
+}
+
+/// A home an update moved, which goes back if the update fails after the move.
+pub(crate) struct Update {
+    data: PathBuf,
+    record: Record,
+}
+
+impl Update {
+    pub(crate) fn data(&self) -> &Path {
+        &self.data
+    }
+
+    /// Sets the moved copy aside and drops the marker, so the old folder is the home again.
+    pub(crate) fn revert(self) {
+        let _ = back(&self.data, &self.record);
+
+        repair(&self.record.from);
+    }
+}
+
+/// Whether ROOT is a home from before 0.1.0-rc.7 at LEGACY that has not moved to TARGET yet.
+fn older(root: &Path, legacy: &Path, target: &Layout) -> bool {
+    root == legacy
+        && root.join("config.toml").is_file()
+        && root.join("data").is_dir()
+        && std::fs::symlink_metadata(target.data()).is_err()
 }
 
 pub(crate) fn load(data: &Path) -> Result<Option<Record>, PluginError> {
@@ -421,6 +434,15 @@ pub(crate) fn copy(legacy: &Path, target: &Layout) -> Result<Record, PluginError
     krabb_file::save(staging.join(RECORD), serde_json::to_vec_pretty(&record)?)?;
     std::fs::rename(&staging, data)?;
 
+    let marker = serde_json::to_vec_pretty(&serde_json::json!({"to": data}))?;
+
+    if let Err(error) = krabb_file::save(legacy.join(krabb_file::MOVED), marker) {
+        let _ = std::fs::rename(data, &staging);
+        let _ = krabb_migrations::recovery::remove(&staging);
+
+        return Err(error.into());
+    }
+
     Ok(record)
 }
 
@@ -449,10 +471,13 @@ fn back(data: &Path, record: &Record) -> Result<PathBuf, PluginError> {
     let kept = sibling(data, "undone")?;
 
     if std::fs::symlink_metadata(&kept).is_ok() {
-        return Err(format!("Move {} away before undoing the move.", kept.display()).into());
+        return Err(format!("Move {} away before rolling back.", kept.display()).into());
     }
 
     std::fs::rename(data, &kept)?;
+
+    // Only this version reads the marker, and the home it pointed to is gone now.
+    let _ = std::fs::remove_file(record.from.join(krabb_file::MOVED));
 
     Ok(kept)
 }
@@ -471,6 +496,11 @@ fn remove_old(record: &Record, config: &Path) -> Result<(), PluginError> {
         if std::fs::symlink_metadata(&path).is_ok() {
             krabb_migrations::recovery::remove(&path)?;
         }
+    }
+
+    // Where config stays in the old folder, so does the marker, for a `KRABB_HOME` naming it.
+    if !keeps_config {
+        let _ = std::fs::remove_file(record.from.join(krabb_file::MOVED));
     }
 
     // Only an empty folder goes, so files someone added there by hand stay.

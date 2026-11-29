@@ -132,8 +132,11 @@ impl Layout {
 
     /// The folders a home from before this layout moves to, from this process's variables.
     pub fn target() -> Self {
-        // Reporting every path as present rules out the older home, and nothing else.
-        Self::resolve(Os::current(), |name| std::env::var_os(name), |_| true)
+        // Reporting every path as present rules out the older home, and `KRABB_HOME` there
+        // still names the folder being moved, not the one it moves to.
+        let env = |name: &str| (name != "KRABB_HOME").then(|| std::env::var_os(name)).flatten();
+
+        Self::resolve(Os::current(), env, |_| true)
     }
 
     /// The layout of the home whose data folder is ROOT.
@@ -159,12 +162,16 @@ impl Layout {
     ) -> Self {
         let read = |name: &str| env(name).filter(|value| !value.is_empty()).map(PathBuf::from);
 
-        let mut layout = if let Some(home) = read("KRABB_HOME") {
+        // A home moved into the OS folders leaves a marker in its old folder, so a `KRABB_HOME`
+        // still naming that folder, as services and updates from before the move do, finds
+        // the home where it went.
+        let home = read("KRABB_HOME").filter(|home| !exists(&home.join(MOVED)));
+
+        let mut layout = if let Some(home) = home {
             Self::single(&home, Origin::Home)
         } else {
             let standard = Self::standard(os, &read);
 
-            #[allow(deprecated)]
             let older = older_home(&read, &exists, standard.data());
 
             match older {
@@ -304,13 +311,14 @@ impl Layout {
     }
 }
 
-krabb_bridge::bridge!("Homes kept in one folder before 0.1.0-rc.7", removed_in: "0.1.0-rc.8");
+/// The marker a moved home leaves in its old folder, naming where it went.
+pub const MOVED: &str = "moved.json";
 
-/// The home from before 0.1.0-rc.7, while nothing has moved it yet, kept as one folder.
+/// The home from before 0.1.0-rc.7 that has not moved yet, kept as one folder until a move
+/// takes it into the OS folders.
 ///
 /// An older home always has its `data` folder; config alone is what a finished move leaves in
 /// `~/.config/krabb` on Linux, which is the new config folder.
-#[deprecated(since = "0.1.0-rc.7", note = "0.1.0-rc.8 opens only homes that moved")]
 fn older_home(
     read: &impl Fn(&str) -> Option<PathBuf>,
     exists: &impl Fn(&Path) -> bool,
@@ -561,6 +569,20 @@ mod tests {
         );
 
         assert_eq!(standard.locate("plugins/x"), Path::new("/h/.local/share/krabb/plugins/x"));
+    }
+
+    #[test]
+    fn krabb_home_naming_a_moved_home_finds_where_it_went() {
+        let moved = ["/home/a/.config/krabb/moved.json"];
+
+        let layout = resolve(
+            Os::Linux,
+            &[("HOME", "/home/a"), ("KRABB_HOME", "/home/a/.config/krabb")],
+            &moved,
+        );
+
+        assert_eq!(layout.data(), Path::new("/home/a/.local/share/krabb"));
+        assert_eq!(layout.origin(Kind::Data), Origin::Standard);
     }
 
     #[test]

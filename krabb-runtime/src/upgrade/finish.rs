@@ -66,11 +66,40 @@ pub(super) async fn run(
 
     drop(offline_lock(root)?);
 
-    if start {
-        carry(root, &plan.detached)?;
-        service_action_with(&service, ServiceAction::Start, ServiceReport::nested(json))?;
+    // A home from before 0.1.0-rc.7 moves as part of this update, so a failed move fails it.
+    let moved = crate::migrate::during_update(root)?;
+    let home = moved.as_ref().map_or(root, |moved| moved.data());
 
-        let missing = missing(&plan.attached, &ready(root).await?);
+    let started = complete(home, dir, &plan, start, &service, report, json).await;
+
+    // The update that called this restores the previous release and its old folder when
+    // activation fails, so the moved copy goes too, or a `KRABB_HOME` would follow its marker.
+    if started.is_err()
+        && let Some(moved) = moved
+    {
+        let _ = service_action_with(&service, ServiceAction::Stop, ServiceReport::Silent);
+
+        moved.revert();
+    }
+
+    started
+}
+
+/// Starts the service on HOME when START asks, and writes the report that proves activation.
+async fn complete(
+    home: &Path,
+    dir: &Path,
+    plan: &stage::Plan,
+    start: bool,
+    service: &Path,
+    mut report: Report,
+    json: bool,
+) -> Result<(), PluginError> {
+    if start {
+        carry(home, &plan.detached)?;
+        service_action_with(service, ServiceAction::Start, ServiceReport::nested(json))?;
+
+        let missing = missing(&plan.attached, &ready(home).await?);
 
         if !missing.is_empty() {
             eprintln!(

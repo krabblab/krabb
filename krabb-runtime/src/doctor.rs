@@ -171,7 +171,6 @@ pub(crate) fn doctor_at(
                 "health": health,
                 "home": root,
                 "folders": crate::home::folders(root),
-                "layout": crate::migrate::hint(root),
                 "plugin_integrity": "valid",
                 "plugins": {
                     "directory_present": plugins_directory_present,
@@ -273,10 +272,6 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
     let headline = if healthy { "is healthy" } else { "needs repair" };
 
     let mut parts = crate::home::folder_lines(&crate::home::folders(root));
-
-    if let Some(hint) = crate::migrate::hint(root) {
-        parts.push(format!("Layout: {hint}"));
-    }
 
     parts.extend([
         format!("Configuration: {configuration}"),

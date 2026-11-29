@@ -33,30 +33,27 @@ the profile folder.
 
 ## Moving An Older Home
 
-Homes from before 0.1.0-rc.7 kept every kind in `~/.config/krabb`. The first command
-after updating, other than `krabb update`, `krabb service`, and `krabb version`, moves
-such a home into the folders above, a service that runs from it included, and says so; `krabb migrate` does the same by hand. Moving takes these steps:
+Homes from before 0.1.0-rc.7 kept every kind in `~/.config/krabb`. Moving one into the
+folders above is a required step of the update to this layout: `krabb update` moves it
+while the daemon is stopped, and if the move fails the update fails and the previous
+version comes back with its home. A Krabb installed over an older home without `krabb
+update` moves it at its first command other than `krabb service` and `krabb version`, and
+that command stops if the move fails; `krabb migrate` does the same by hand.
 
-1. It stops the service, if one runs from that home.
-2. It copies everything except locks and caches into a staging folder beside the new data
+1. It copies everything except locks and caches into a staging folder beside the new data
    folder, and checks the copy byte for byte. Paths that Krabb saved inside the home, such
    as each session's worktree, are rewritten, and Git is pointed at the moved worktrees.
-3. One rename makes the copy the home, then the service is installed again for the new
-   folders and started.
+2. One rename makes the copy the home, and a `moved.json` marker in the old folder names
+   where it went, so a `KRABB_HOME` that still names the old folder finds the new ones.
+3. The service is installed again for the new folders and started.
 
-A move that fails or is interrupted leaves the old home in use, and the next command tries
-again. The old layout keeps working through 0.1.0-rc.7 only: 0.1.0-rc.8 opens no home
-until it has moved, and `krabb doctor` says when one still needs to.
-
-The old folder stays until `krabb migrate --finish` deletes it; on Linux its
-`config.toml` and `plugins.lock` stay, since that folder is the config folder.
-`krabb migrate --undo` moves back, keeps changes made since the move in a
-`<data>.undone` folder, and keeps the home where it is until 0.1.0-rc.8. `krabb update
---rollback` to a version from before the move asks, then moves back first. A different
-`config.toml` already in the config folder is kept as `config.toml.replaced`. On Windows
-a link inside the home stops the move, since it cannot be copied as a link there. If you
-set `KRABB_HOME` to `~/.config/krabb` yourself, unset it once the home moved; `krabb
-doctor` reminds you.
+An interrupted move leaves the old home in use, and the next try starts over. The old
+folder stays until `krabb migrate --finish` deletes it; on Linux its `config.toml` and
+`plugins.lock` stay, since that folder is the config folder. `krabb update --rollback`
+to a version from before the move asks, then moves the home back first and keeps changes
+made since the move in a `<data>.undone` folder. A different `config.toml` already in
+the config folder is kept as `config.toml.replaced`. On Windows a link inside the home
+stops the move, since it cannot be copied as a link there.
 
 ## Inside The Home
 

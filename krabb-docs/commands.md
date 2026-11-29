@@ -27,7 +27,7 @@ krabb status [--json]
 krabb version [--json]
 krabb update [<version>] [-y|--yes] [--json]
 krabb update --rollback [-y|--yes] [--json]
-krabb migrate [--finish [-y|--yes] | --undo] [--json]
+krabb migrate [--finish [-y|--yes]] [--json]
 krabb completion <bash|fish|powershell|zsh>
 krabb plugin list [<page>] [--json]
 krabb plugin setup <id> [--no-activate] [--json]
@@ -809,11 +809,12 @@ See [Workflows](workflows.md) for platform setup.
 
 ### Moving An Older Home
 
-`krabb migrate` moves a home kept in one folder, such as `~/.config/krabb`, into the
-folders the OS expects, and restarts the service on them. The first command after
-updating from before 0.1.0-rc.7 does this on its own. `krabb migrate --finish` deletes
-the old folder once the moved home works, and `krabb migrate --undo` moves back. See
-[Storage](storage.md#moving-an-older-home) for each step.
+Updating from before 0.1.0-rc.7 moves a home kept in one folder, such as `~/.config/krabb`,
+into the folders the OS expects, and the update rolls back if it cannot. A Krabb installed
+over such a home without `krabb update` moves it at its first command, and
+`krabb migrate` does the same by hand. `krabb migrate --finish` deletes the old folder once
+the moved home works. See [Storage](storage.md#moving-an-older-home) for each step.
+
 ## Providers And Agent Interoperability
 
 Use `krabb plugin list` and `krabb doctor` to inspect installed capabilities.

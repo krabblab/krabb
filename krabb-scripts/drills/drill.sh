@@ -330,14 +330,15 @@ update_broken() {
     printf '%s  %s\n' "$(digest "$broken/$name.tar.gz")" "$name.tar.gz" > "$broken/SHA256SUMS"
 }
 
+# The home sits where every Krabb before 0.1.0-rc.7 kept it, as one folder, so the update
+# has to move it and the rollback has to move it back.
 update_home() {
-    local user="$RUNNER_TEMP/user"
+    local user="$RUNNER_TEMP/user" config
     mkdir -p "$user"
 
     {
         echo "KRABB_RUNNER_HOME=$HOME"
         echo "HOME=$user"
-        echo "KRABB_HOME=$user/.krabb"
         echo "KRABB_PREFIX=$user/.local"
     } >> "$GITHUB_ENV"
 
@@ -345,11 +346,14 @@ update_home() {
 
     if [ "$RUNNER_OS" = Linux ]; then
         KRABB_RUNNER_HOME=$HOME enable_systemd
+        config=$XDG_CONFIG_HOME
         echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
-        echo "XDG_CONFIG_HOME=$XDG_CONFIG_HOME" >> "$GITHUB_ENV"
     else
-        echo "XDG_CONFIG_HOME=$user/.config" >> "$GITHUB_ENV"
+        config="$user/.config"
     fi
+
+    echo "XDG_CONFIG_HOME=$config" >> "$GITHUB_ENV"
+    echo "KRABB_HOME=$config/krabb" >> "$GITHUB_ENV"
 }
 
 update_previous() {
@@ -451,6 +455,11 @@ update_candidate() {
 
     has_session update-drill || fail "The session did not survive the update."
 
+    [ -f "$KRABB_HOME/moved.json" ] || fail "The update did not move the one-folder home."
+
+    [ "$(krabb --json doctor < /dev/null | jq -r .folders.data.path)" != "$KRABB_HOME" ] ||
+        fail "The updated Krabb still keeps its data in $KRABB_HOME."
+
     krabb --json plugin attach "$detached" < /dev/null > /dev/null
     ready | jq -e --arg id "$detached" 'index($id) != null' > /dev/null ||
         fail "The detached plugin $detached did not attach again."
@@ -483,6 +492,8 @@ update_rollback() {
 
     krabb --json status < /dev/null | jq -e '.recovery == null' > /dev/null ||
         fail "The recovery point remains after the rollback."
+
+    [ ! -e "$KRABB_HOME/moved.json" ] || fail "The rollback left the home in its new folders."
 }
 
 main() {
