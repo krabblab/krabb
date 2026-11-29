@@ -534,3 +534,65 @@ async fn refuses_previews_and_snapshots_that_change_after_confirmation() {
     assert_eq!(load_lock_at(&fixture.root).unwrap().plugins["memory"].version, "0.1.0");
     assert_eq!(plugins.get("memory").await.unwrap().hello.version, "0.1.0");
 }
+
+#[cfg(unix)]
+#[test]
+fn an_update_from_a_downloaded_source_keeps_it_until_the_preview_copies_it() {
+    let root = crate::tests::test_root("downloaded-update");
+    let repo = root.join("repo");
+
+    init_at(&root).unwrap();
+    fs::create_dir_all(repo.join("bin")).unwrap();
+
+    let git = |args: &[&str]| {
+        let status = crate::git_command().arg("-C").arg(&repo).args(args).status().unwrap();
+
+        assert!(status.success(), "git {args:?} failed");
+    };
+
+    let version = |version: &str| {
+        fs::write(
+            repo.join("krabb-plugin.toml"),
+            format!("id='memory'\nversion='{version}'\nprotocol={{major=0,minor=1}}\ncapabilities=['memory']\n"),
+        )
+        .unwrap();
+
+        crate::tests::write_test_plugin(
+            &repo.join("bin").join(plugin_name("memory")),
+            "memory",
+            "memory",
+            version,
+        );
+    };
+
+    version("0.1.0");
+    git(&["init", "-q"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["config", "user.name", "Krabb Test"]);
+    git(&["config", "commit.gpgsign", "false"]);
+    git(&["add", "."]);
+    git(&["commit", "-qm", "first"]);
+
+    // A cloned source lives in a folder that goes when the source is dropped.
+    let source = Source {
+        id: "memory".into(),
+        source: Some(format!("git+file://{}", repo.display())),
+        revision: None,
+        version: None,
+        yes: true,
+    };
+
+    link_at(source, false, &root).unwrap();
+
+    version("0.2.0");
+    git(&["add", "."]);
+    git(&["commit", "-qm", "second"]);
+
+    assert!(preview_updates_at_inner(&root, true, false).unwrap());
+
+    let snapshot = load_update_preview_snapshot_at(&root).unwrap();
+
+    assert_eq!(snapshot.candidates["memory"].manifest.version, "0.2.0");
+
+    let _ = fs::remove_dir_all(root);
+}
