@@ -433,14 +433,18 @@ fn loads(single: &krabb_core::command::Parse) -> bool {
     args.clone().any(unbound) || names.iter().any(|name| local(name))
 }
 
-/// Whether a command part only queries the system package manager.
+/// Whether a command part only queries the system package manager, with no redirect, variable,
+/// outside path, or anything else that could make it write, load code, or read hidden files.
 fn query(verdict: &krabb_core::command::Verdict) -> bool {
-    use krabb_core::command::Action as Change;
+    use krabb_core::command::{Action as Change, Reason};
 
-    verdict
-        .packages
-        .as_ref()
-        .is_some_and(|packages| packages.system && packages.action == Change::Query)
+    let plain = verdict.reasons.iter().all(|reason| matches!(reason, Reason::Acts(..)));
+
+    plain
+        && verdict
+            .packages
+            .as_ref()
+            .is_some_and(|packages| packages.system && packages.action == Change::Query)
 }
 
 /// Package manager options that point it at other configuration, hooks, or roots.

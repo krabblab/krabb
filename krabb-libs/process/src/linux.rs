@@ -252,11 +252,14 @@ pub(crate) fn drop_capabilities() -> io::Result<()> {
         // SAFETY: prctl takes only integers here.
         let current = unsafe { libc::prctl(libc::PR_GET_SECUREBITS, 0, 0, 0, 0) };
 
+        if current < 0 {
+            return Err(io::Error::last_os_error());
+        }
+
         let wanted = current | NOROOT | NO_AMBIENT;
 
         // SAFETY: prctl takes only integers here.
         if bounded
-            && current >= 0
             && wanted != current
             && unsafe { libc::prctl(libc::PR_SET_SECUREBITS, wanted, 0, 0, 0) } != 0
         {
