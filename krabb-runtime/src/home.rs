@@ -22,18 +22,118 @@ pub(crate) fn valid(id: &str) -> bool {
         && id.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
+/// The data folder of this process's home; every other kind is found from it with [`at`].
 pub(crate) fn home() -> PathBuf {
-    std::env::var_os("KRABB_HOME").map(PathBuf::from).unwrap_or_else(|| {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                std::env::var_os("HOME")
-                    .or_else(|| std::env::var_os("USERPROFILE"))
-                    .map_or_else(|| PathBuf::from("."), PathBuf::from)
-                    .join(".config")
-            })
-            .join(NAME)
-    })
+    krabb_file::Layout::current().data().to_path_buf()
+}
+
+/// Where RELATIVE, as a one-folder home names it, lives for the home whose data is ROOT.
+pub(crate) fn at(root: &Path, relative: &str) -> PathBuf {
+    krabb_file::Layout::of(root).locate(relative)
+}
+
+/// Creates the private folder RELATIVE names for ROOT's home, wherever its kind lives.
+pub(crate) fn folder(root: &Path, relative: &str) -> std::io::Result<PathBuf> {
+    let path = at(root, relative);
+
+    match path.strip_prefix(root) {
+        Ok(inner) => krabb_file::directory(root, inner),
+
+        Err(_) => {
+            ensure_real_directory(&path)?;
+            private(&path)?;
+
+            Ok(path)
+        }
+    }
+}
+
+/// Each folder of ROOT's home and what set it, as `krabb doctor` and `krabb status` report it.
+pub(crate) fn folders(root: &Path) -> serde_json::Value {
+    let layout = krabb_file::Layout::of(root);
+
+    krabb_file::Kind::ALL
+        .iter()
+        .map(|kind| {
+            let source = match layout.origin(*kind) {
+                krabb_file::Origin::Variable => kind.variable(),
+                origin => origin.name(),
+            };
+
+            let folder = serde_json::json!({"path": layout.path(*kind), "source": source});
+
+            (kind.name().to_owned(), folder)
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+/// One line per folder in FOLDERS, as [`folders`] reports them; a home kept in one folder is
+/// one line.
+pub(crate) fn folder_lines(folders: &serde_json::Value) -> Vec<String> {
+    let single = krabb_file::Kind::ALL.iter().all(|kind| {
+        matches!(folders[kind.name()]["source"].as_str(), Some("KRABB_HOME" | "legacy home"))
+    });
+
+    if single && let Some(path) = folders["data"]["path"].as_str() {
+        return vec![format!("Home: {path}")];
+    }
+
+    krabb_file::Kind::ALL
+        .iter()
+        .filter_map(|kind| {
+            let folder = &folders[kind.name()];
+            let path = folder["path"].as_str()?;
+
+            let source = folder["source"].as_str().unwrap_or_default();
+
+            Some(format!("{} folder: {path} ({source})", capitalized(kind.name())))
+        })
+        .collect()
+}
+
+fn capitalized(word: &str) -> String {
+    let mut letters = word.chars();
+
+    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+}
+
+/// Creates the config folder of ROOT's home when it lives apart from the data folder.
+pub(crate) fn config_folder(root: &Path) -> std::io::Result<()> {
+    let layout = krabb_file::Layout::of(root);
+    let config = layout.config();
+
+    if config != root {
+        ensure_real_directory(config)?;
+        private(config)?;
+    }
+
+    Ok(())
+}
+
+/// The variables a child process needs to find ROOT's home as this process does.
+///
+/// A one-folder home needs only `KRABB_HOME`; a split one also names each folder, since
+/// those variables win over `KRABB_HOME`.
+pub(crate) fn child_variables(root: &Path) -> Vec<(&'static str, PathBuf)> {
+    let layout = krabb_file::Layout::of(root);
+    let mut variables = vec![("KRABB_HOME", root.to_path_buf())];
+
+    if !layout.is_single() {
+        variables.extend(layout.variables().into_iter().map(|(name, path)| (name, path.into())));
+    }
+
+    variables
+}
+
+#[cfg(unix)]
+pub(crate) fn private(path: &Path) -> std::io::Result<()> {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+}
+
+#[cfg(not(unix))]
+pub(crate) fn private(_: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 pub(crate) fn workspace_root_at(home_root: &Path) -> PathBuf {
@@ -55,7 +155,7 @@ pub(crate) fn init(
 
     let reset_existing = force && root.exists();
 
-    if regular_file_present(&root.join("config.toml")) && !force {
+    if regular_file_present(&crate::home::at(&root, "config.toml")) && !force {
         if json {
             println!(
                 "{}",
@@ -142,12 +242,13 @@ pub(crate) fn init_at_with_force(
 
 pub(crate) fn initialize_home(root: &Path, force_config: bool) -> std::io::Result<()> {
     ensure_real_directory(root)?;
+    config_folder(root)?;
     ensure_real_directory(&root.join("plugins"))?;
     ensure_real_directory(&root.join("data"))?;
     ensure_real_directory(&root.join("data/schedules"))?;
-    ensure_real_directory(&root.join("logs"))?;
-    ensure_real_directory(&root.join("logs/debug"))?;
-    ensure_real_directory(&root.join("logs/schedules"))?;
+    ensure_real_directory(&crate::home::at(root, "logs"))?;
+    ensure_real_directory(&crate::home::at(root, "logs/debug"))?;
+    ensure_real_directory(&crate::home::at(root, "logs/schedules"))?;
 
     for relative in [
         "run",
@@ -158,7 +259,7 @@ pub(crate) fn initialize_home(root: &Path, force_config: bool) -> std::io::Resul
         "data/workspaces",
         "worktrees",
     ] {
-        krabb_file::directory(root, Path::new(relative))?;
+        folder(root, relative)?;
     }
 
     let workspace = root.join("workspace");
@@ -171,9 +272,9 @@ pub(crate) fn initialize_home(root: &Path, force_config: bool) -> std::io::Resul
             root.join("plugins").as_path(),
             root.join("data").as_path(),
             root.join("data/schedules").as_path(),
-            root.join("logs").as_path(),
-            root.join("logs/debug").as_path(),
-            root.join("logs/schedules").as_path(),
+            crate::home::at(root, "logs").as_path(),
+            crate::home::at(root, "logs/debug").as_path(),
+            crate::home::at(root, "logs/schedules").as_path(),
             workspace.as_path(),
         ] {
             let mut permissions = std::fs::metadata(directory)?.permissions();
@@ -184,7 +285,7 @@ pub(crate) fn initialize_home(root: &Path, force_config: bool) -> std::io::Resul
 
     {
         let _lock = metadata_lock(root)?;
-        let config_path = root.join("config.toml");
+        let config_path = crate::home::at(root, "config.toml");
         let existing = load_metadata(&config_path, LOCK_LIMIT)?;
 
         if force_config || existing.is_none() {
@@ -325,8 +426,33 @@ pub(crate) fn reset_home(root: &Path) -> std::io::Result<()> {
         }
     }
 
+    reset_apart(root)?;
+
     drop(metadata);
     initialize_home(root, true)
+}
+
+/// Clears what a split home keeps outside its data folder: the plugin lock, logs, and cache.
+///
+/// The runtime folder keeps the daemon lock this reset holds, and the config is rewritten.
+fn reset_apart(root: &Path) -> std::io::Result<()> {
+    for relative in ["plugins.lock", "logs", "cache"] {
+        let path = at(root, relative);
+
+        if path.starts_with(root) {
+            continue;
+        }
+
+        match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_dir() => std::fs::remove_dir_all(&path)?,
+            Ok(_) => std::fs::remove_file(&path)?,
+
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+
+    Ok(())
 }
 
 pub(crate) fn directory_present(path: &Path) -> bool {
@@ -356,6 +482,38 @@ fn already(root: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_lines_name_each_folder_of_a_split_home_and_one_home_otherwise() {
+        let single = folders(Path::new("/srv/krabb"));
+
+        assert_eq!(folder_lines(&single), ["Home: /srv/krabb"]);
+        assert_eq!(
+            single["cache"]["path"],
+            Path::new("/srv/krabb").join("cache").display().to_string()
+        );
+
+        assert_eq!(single["config"]["source"], "KRABB_HOME");
+
+        let split = serde_json::json!({
+            "config": {"path": "/c", "source": "OS standard"},
+            "data": {"path": "/d", "source": "KRABB_DATA_DIR"},
+            "state": {"path": "/s", "source": "OS standard"},
+            "cache": {"path": "/k", "source": "OS standard"},
+            "runtime": {"path": "/r", "source": "OS standard"},
+        });
+
+        assert_eq!(
+            folder_lines(&split),
+            [
+                "Config folder: /c (OS standard)",
+                "Data folder: /d (KRABB_DATA_DIR)",
+                "State folder: /s (OS standard)",
+                "Cache folder: /k (OS standard)",
+                "Runtime folder: /r (OS standard)",
+            ]
+        );
+    }
 
     #[test]
     fn an_existing_home_names_its_missing_step() {

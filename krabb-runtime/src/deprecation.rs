@@ -24,14 +24,7 @@ mod tests {
 
         for bridge in BRIDGES {
             assert!(
-                crate::releases::valid_version(bridge.removed_in),
-                "{} names an invalid removal release.",
-                bridge.what
-            );
-
-            assert_eq!(
-                crate::releases::compare(crate::VERSION, bridge.removed_in),
-                std::cmp::Ordering::Less,
+                krabb_bridge::before(crate::VERSION, bridge.removed_in),
                 "Remove the bridge for {}: it was due in {}.",
                 bridge.what,
                 bridge.removed_in

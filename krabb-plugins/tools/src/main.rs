@@ -1620,24 +1620,39 @@ fn file_at(policy: &Policy, path: &str, workspace: Option<&Path>) -> krabb_core:
 
     protect(&clean, &root)?;
 
-    if state(&clean, &root, state_home()) {
+    if state(&clean, &root, state_homes()) {
         return Err(denied("Krabb state is not a workspace file"));
     }
 
     if clean.starts_with(&root) { Ok(clean) } else { Err(denied("Path leaves the workspace")) }
 }
 
-fn state_home() -> Option<&'static Path> {
-    static HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
+/// Every folder of the host's home: config and logs may live apart from data, and none of
+/// them is a workspace file even when the workspace contains them.
+fn state_homes() -> &'static [PathBuf] {
+    static HOMES: OnceLock<Vec<PathBuf>> = OnceLock::new();
 
-    HOME.get_or_init(|| {
-        std::env::var_os("KRABB_HOME").and_then(|home| std::fs::canonicalize(home).ok())
+    HOMES.get_or_init(|| {
+        if std::env::var_os("KRABB_HOME").is_none() {
+            return Vec::new();
+        }
+
+        let layout = krabb_file::Layout::current();
+
+        krabb_file::Kind::ALL
+            .iter()
+            .map(|kind| {
+                let path = layout.path(*kind);
+
+                // A folder made later, such as the cache, is hidden as well.
+                std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+            })
+            .collect()
     })
-    .as_deref()
 }
 
-fn state(path: &Path, root: &Path, home: Option<&Path>) -> bool {
-    home.is_some_and(|home| path.starts_with(home) && !root.starts_with(home))
+fn state(path: &Path, root: &Path, homes: &[PathBuf]) -> bool {
+    homes.iter().any(|home| path.starts_with(home) && !root.starts_with(home))
 }
 
 fn reserved(name: &str) -> bool {
@@ -2243,7 +2258,7 @@ fn search_confined(
 
                 let name = OsString::from(entry_name.as_ref());
 
-                if state_home().is_some_and(|home| path.display.join(&name) == home) {
+                if state_homes().contains(&path.display.join(&name)) {
                     continue;
                 }
 
@@ -2299,7 +2314,7 @@ fn search_confined(
                 }
 
                 if reserved(&entry.file_name().to_string_lossy())
-                    || state_home().is_some_and(|home| path.display.join(entry.file_name()) == home)
+                    || state_homes().contains(&path.display.join(entry.file_name()))
                 {
                     continue;
                 }
@@ -2459,10 +2474,15 @@ mod tests {
     fn rejects_krabb_state_inside_a_wider_workspace() {
         let home = Path::new("/home/user/.config/krabb");
 
-        assert!(super::state(&home.join("credentials.key"), Path::new("/home/user"), Some(home)));
-        assert!(!super::state(&home.join("workspace/a"), &home.join("workspace"), Some(home)));
-        assert!(!super::state(Path::new("/home/user/a"), Path::new("/home/user"), Some(home)));
-        assert!(!super::state(&home.join("credentials.key"), Path::new("/home/user"), None));
+        let homes = [home.to_path_buf()];
+        let config = Path::new("/home/user/.config/krabb");
+        let split = [home.to_path_buf(), config.to_path_buf()];
+
+        assert!(super::state(&home.join("credentials.key"), Path::new("/home/user"), &homes));
+        assert!(!super::state(&home.join("workspace/a"), &home.join("workspace"), &homes));
+        assert!(!super::state(Path::new("/home/user/a"), Path::new("/home/user"), &homes));
+        assert!(!super::state(&home.join("credentials.key"), Path::new("/home/user"), &[]));
+        assert!(super::state(&config.join("config.toml"), Path::new("/home/user"), &split));
     }
 
     #[cfg(unix)]

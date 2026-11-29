@@ -260,7 +260,13 @@ struct LogFile {
 
 impl LogFile {
     fn open(format: Format, mode: Mode, capture: bool) -> Option<Self> {
-        let home = application_home();
+        let home = state_folder();
+
+        // With no home to resolve, the folder would be relative to wherever the process runs,
+        // such as an agent's workspace, so such a process logs to standard error only.
+        if !home.is_absolute() {
+            return None;
+        }
 
         let directory = home.join("logs");
 
@@ -350,21 +356,11 @@ pub fn application_log_path() -> PathBuf {
         _ => "log",
     };
 
-    application_log_path_at(&application_home(), &date_stamp(), extension)
+    application_log_path_at(&state_folder(), &date_stamp(), extension)
 }
 
-fn application_home() -> PathBuf {
-    std::env::var_os("KRABB_HOME").map(PathBuf::from).unwrap_or_else(|| {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                std::env::var_os("HOME")
-                    .or_else(|| std::env::var_os("USERPROFILE"))
-                    .map_or_else(|| PathBuf::from("."), PathBuf::from)
-                    .join(".config")
-            })
-            .join("krabb")
-    })
+fn state_folder() -> PathBuf {
+    krabb_file::Layout::current().state().to_path_buf()
 }
 
 fn application_log_path_at(home: &Path, date: &str, extension: &str) -> PathBuf {

@@ -316,8 +316,45 @@ def plan(arguments, root=ROOT, meta=None):
         meta = meta or metadata(root)
         selected = [component for component in found.values() if changed(component, meta, root)]
 
-    return [(component, following(component.version, arguments.unstable, arguments.version))
-            for component in selected]
+    bumps = [(component, following(component.version, arguments.unstable, arguments.version))
+             for component in selected]
+
+    for component, version in bumps:
+        if component.name == KRABB:
+            refuse_due(version, root)
+
+    return bumps
+
+
+def bridges(root=ROOT):
+    """The ledger in DEPRECATIONS.md, as (bridge, release that removes it) pairs."""
+
+    try:
+        text = (root / 'DEPRECATIONS.md').read_text()
+    except FileNotFoundError:
+        return []
+
+    ledger = text.split('## Ledger', 1)[-1].split('\n## ', 1)[0]
+    rows = []
+
+    for line in ledger.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip('|').split('|')]
+
+        if len(cells) == 3 and VERSION.match(cells[2]):
+            rows.append((cells[0], cells[2]))
+
+    return rows
+
+
+def refuse_due(version, root=ROOT):
+    """Stops a Krabb bump to VERSION while a bridge it must remove is still there."""
+
+    due = [what for what, removed in bridges(root) if order(removed) <= order(version)]
+
+    if due:
+        raise Failure(f"Krabb {version} must remove these bridges first: {'; '.join(due)}. "
+                      'Delete each one with its #[deprecated] code, its bridge! line, its '
+                      'entry in krabb-runtime/src/deprecation.rs, and its DEPRECATIONS.md row.')
 
 
 def apply(bumps, root=ROOT, today=None):

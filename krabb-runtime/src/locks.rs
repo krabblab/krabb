@@ -11,7 +11,7 @@ pub(crate) fn owner_lock(root: &Path) -> std::io::Result<DaemonLock> {
         None
     };
 
-    let directory = krabb_file::directory(root, Path::new("run"))?;
+    let directory = crate::home::folder(root, "run")?;
     let mut lock = lock_at(&directory, "daemon.lock")?;
 
     lock._legacy = legacy;
@@ -41,7 +41,10 @@ pub(crate) fn offline_lock(root: &Path) -> std::io::Result<DaemonLock> {
 }
 
 pub(crate) fn metadata_lock(root: &Path) -> std::io::Result<DaemonLock> {
-    lock_at_timeout(root, ".metadata.lock", std::time::Duration::from_secs(5))
+    // Config may live apart from data, and this lock guards it, so it sits beside config.
+    let config = krabb_file::Layout::of(root).config().to_path_buf();
+
+    lock_at_timeout(&config, ".metadata.lock", std::time::Duration::from_secs(5))
 }
 
 pub(crate) fn lock_at(root: &Path, name: &str) -> std::io::Result<DaemonLock> {

@@ -747,8 +747,10 @@ pub(crate) fn env_for(
 }
 
 pub(crate) fn ensure_home(values: &mut Vec<(String, String)>, root: &Path) {
-    if !values.iter().any(|(name, _)| name == "KRABB_HOME") {
-        values.push(("KRABB_HOME".into(), root.display().to_string()));
+    for (name, path) in crate::home::child_variables(root) {
+        if !values.iter().any(|(present, _)| present == name) {
+            values.push((name.into(), path.display().to_string()));
+        }
     }
 }
 

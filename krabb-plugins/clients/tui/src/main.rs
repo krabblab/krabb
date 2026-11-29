@@ -356,7 +356,7 @@ async fn run_one_shot(options: TuiOptions, prompt: String) -> krabb_core::Result
         .or_else(|| std::env::var("KRABB_MODEL").ok())
         .unwrap_or_else(|| DEFAULT_MODEL.into());
 
-    let home = std::env::var("KRABB_HOME").unwrap_or_else(|_| ".config/krabb".into());
+    let home = data_home();
 
     require_daemon(&home).await?;
 
@@ -405,7 +405,7 @@ async fn run_interactive(options: TuiOptions) -> krabb_core::Result<Option<Strin
         .or_else(|| std::env::var("KRABB_MODEL").ok())
         .unwrap_or_else(|| DEFAULT_MODEL.into());
 
-    let home = std::env::var("KRABB_HOME").unwrap_or_else(|_| ".config/krabb".into());
+    let home = data_home();
 
     require_daemon(&home).await?;
 
@@ -2611,6 +2611,22 @@ async fn local_aware(home: String, method: String, params: Value) -> krabb_core:
     }
 }
 
+/// The data folder of the home the host named, or of this user's own home.
+fn data_home() -> String {
+    std::env::var("KRABB_HOME")
+        .unwrap_or_else(|_| krabb_file::Layout::current().data().display().to_string())
+}
+
+/// Where RELATIVE, as a one-folder home names it, lives for the home whose data is HOME.
+fn located(home: &str, relative: &str) -> PathBuf {
+    krabb_file::Layout::of(std::path::Path::new(home)).locate(relative)
+}
+
+/// The daemon's NAME file in its runtime folder, or beside the data of a home from before it.
+fn daemon_file(home: &str, name: &str) -> PathBuf {
+    krabb_file::existing(located(home, &format!("run/{name}")), PathBuf::from(home).join(name))
+}
+
 async fn require_daemon(home: &str) -> krabb_core::Result<()> {
     control(home, "status", serde_json::json!({})).await.map(|_| ()).map_err(|error| match error {
         ControlError::Unavailable(_) => krabb_core::Error::Denied(
@@ -3194,7 +3210,7 @@ where
         Err(error) => error,
     };
 
-    let directory = PathBuf::from(home).join("logs/schedules");
+    let directory = located(home, "logs/schedules");
     let prefix = format!("{selector}-");
     let entries = match std::fs::read_dir(&directory) {
         Ok(entries) => entries,
@@ -3224,7 +3240,7 @@ fn read_schedule_history(
     id: u64,
     page: usize,
 ) -> Result<(Vec<Value>, usize, PathBuf), String> {
-    let directory = PathBuf::from(home).join("logs/schedules");
+    let directory = located(home, "logs/schedules");
     let suffix = format!("-{id}.jsonl");
     let path = match std::fs::read_dir(&directory) {
         Ok(entries) => entries
@@ -3655,13 +3671,10 @@ fn parse_schedule_add(input: &str, home: &str) -> Result<(Value, String), String
         return Err("--on-failure continue requires a recurring schedule.".into());
     }
 
-    let configured_timezone =
-        std::fs::read_to_string(std::path::Path::new(home).join("config.toml"))
-            .ok()
-            .and_then(|source| toml::from_str::<toml::Value>(&source).ok())
-            .and_then(|config| {
-                config.get("scheduler")?.get("timezone")?.as_str().map(str::to_owned)
-            });
+    let configured_timezone = std::fs::read_to_string(located(home, "config.toml"))
+        .ok()
+        .and_then(|source| toml::from_str::<toml::Value>(&source).ok())
+        .and_then(|config| config.get("scheduler")?.get("timezone")?.as_str().map(str::to_owned));
 
     let timezone = timezone.or(configured_timezone);
 
@@ -3827,7 +3840,7 @@ fn schedule_now() -> u64 {
 
 fn configured_tui_tools(home: &str) -> bool {
     has_capability(home, "tool")
-        && std::fs::read_to_string(std::path::Path::new(home).join("config.toml"))
+        && std::fs::read_to_string(located(home, "config.toml"))
             .ok()
             .and_then(|text| toml::from_str::<Value>(&text).ok())
             .and_then(|config| config["clients"]["tui"]["tools"].as_bool())
@@ -3835,7 +3848,7 @@ fn configured_tui_tools(home: &str) -> bool {
 }
 
 fn configured_tui_shell(home: &str) -> bool {
-    std::fs::read_to_string(std::path::Path::new(home).join("config.toml"))
+    std::fs::read_to_string(located(home, "config.toml"))
         .ok()
         .and_then(|text| toml::from_str::<Value>(&text).ok())
         .and_then(|config| {
@@ -5015,24 +5028,18 @@ async fn control_as(
     events: Option<mpsc::UnboundedSender<EngineEvent>>,
     unattended: bool,
 ) -> std::result::Result<Value, ControlError> {
-    let token = tokio::fs::read_to_string(krabb_file::location(
-        std::path::Path::new(home),
-        "run/ipc.token",
-        "ipc.token",
-    ))
-    .await
-    .map_err(unavailable_before_delivery)?;
+    let token = tokio::fs::read_to_string(daemon_file(home, "ipc.token"))
+        .await
+        .map_err(unavailable_before_delivery)?;
 
-    let port = tokio::fs::read_to_string(krabb_file::location(
-        std::path::Path::new(home),
-        "run/ipc.port",
-        "ipc.port",
-    ))
-    .await
-    .map_err(unavailable_before_delivery)?
-    .trim()
-    .parse::<u16>()
-    .map_err(|error| krabb_core::Error::Denied(format!("The daemon port is invalid: {error}.")))?;
+    let port = tokio::fs::read_to_string(daemon_file(home, "ipc.port"))
+        .await
+        .map_err(unavailable_before_delivery)?
+        .trim()
+        .parse::<u16>()
+        .map_err(|error| {
+            krabb_core::Error::Denied(format!("The daemon port is invalid: {error}."))
+        })?;
 
     let streaming_turn = matches!(method, "session.answer" | "session.command");
     let negotiate = method == "session.answer";

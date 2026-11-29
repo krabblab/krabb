@@ -5015,6 +5015,26 @@ fn windows_service_uses_an_unprivileged_account_from_creation() {
 }
 
 #[test]
+fn windows_service_record_leaves_the_profile_root_unless_an_older_install_is_there() {
+    let user = std::env::temp_dir().join(format!("krabb-windows-record-{}", std::process::id()));
+
+    let roaming = user.join("Roaming").into_os_string();
+
+    std::fs::create_dir_all(&user).unwrap();
+
+    let path =
+        super::windows_service_path(&user, |name| (name == "APPDATA").then(|| roaming.clone()));
+
+    assert_eq!(path, user.join("Roaming").join("Krabb").join("service.xml"));
+
+    std::fs::write(user.join("krabb-service.xml"), "<service/>").unwrap();
+
+    assert_eq!(super::windows_service_path(&user, |_| None), user.join("krabb-service.xml"));
+
+    std::fs::remove_dir_all(user).unwrap();
+}
+
+#[test]
 fn windows_service_private_state_includes_external_memory_and_its_lock() {
     let parent = Path::new("external");
 

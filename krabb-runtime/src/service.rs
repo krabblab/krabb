@@ -112,6 +112,15 @@ pub(crate) fn service_environment_from(
     environment: &BTreeMap<String, String>,
 ) -> Result<Vec<(String, String)>, Box<dyn std::error::Error + Send + Sync>> {
     let mut values = vec![("KRABB_HOME".into(), service_path_value(root.clone())?)];
+    let layout = krabb_file::Layout::of(&root);
+
+    // `KRABB_HOME` alone would keep every kind in the data folder, so a split home names
+    // each folder too; those variables win over it, and `KRABB_HOME` still identifies the home.
+    if !layout.is_single() {
+        for (name, path) in layout.variables() {
+            values.push((name.into(), service_path_value(path.to_path_buf())?));
+        }
+    }
 
     for name in SERVICE_VARIABLES {
         if let Some(value) = environment.get(*name) {
@@ -802,6 +811,11 @@ pub(crate) fn windows_service_install(
             .into());
         }
 
+        // A new record goes in the config folder, which may not exist yet.
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
         secure(path, definition.as_bytes())?;
 
         Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
@@ -827,11 +841,34 @@ pub(crate) fn windows_service_install(
     Ok(())
 }
 
+/// The Windows service record: in the roaming config folder, or in the profile root where an
+/// older install left it, so that service keeps being found.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn windows_service_path(
+    user: &Path,
+    env: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> PathBuf {
+    let legacy = user.join("krabb-service.xml");
+
+    if legacy.is_file() {
+        return legacy;
+    }
+
+    let read = |name: &str| env(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+
+    krabb_file::Layout::standard(krabb_file::Os::Windows, &read).config().join("service.xml")
+}
+
 #[cfg(any(target_os = "windows", test))]
 pub(crate) fn windows_service_private(name: &str, path: &Path) -> Vec<PathBuf> {
     match name {
         name if [
             "KRABB_HOME",
+            "KRABB_CONFIG_DIR",
+            "KRABB_DATA_DIR",
+            "KRABB_STATE_DIR",
+            "KRABB_CACHE_DIR",
+            "KRABB_RUNTIME_DIR",
             "KRABB_CREDENTIALS",
             "KRABB_CREDENTIALS_KEY",
             "KRABB_TIMER",
@@ -1587,7 +1624,7 @@ pub(crate) fn service_path() -> PathBuf {
 
     #[cfg(target_os = "windows")]
     {
-        user.join("krabb-service.xml")
+        windows_service_path(&user, |name| std::env::var_os(name))
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]

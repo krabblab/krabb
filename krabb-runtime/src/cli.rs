@@ -116,6 +116,9 @@ pub(crate) enum Command {
     #[command(about = "Update Krabb and the plugins it needs, or roll back the last update.")]
     Update(upgrade::Options),
 
+    #[command(about = "Move a home kept in one folder into the folders your OS expects.")]
+    Migrate(migrate::Args),
+
     #[command(about = "Export the local configuration and plugin lock.")]
     Export(KrabfileExport),
     #[command(about = "Validate a Krabfile without changing local state.")]

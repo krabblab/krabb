@@ -85,6 +85,7 @@ pub(crate) fn status_with(
 
     Ok(serde_json::json!({
         "version": VERSION,
+        "folders": crate::home::folders(root),
         "health": health,
         "health_details": health_details,
         "daemon": daemon,
@@ -423,6 +424,12 @@ pub(crate) fn status_text(value: &serde_json::Value, installed: usize) -> String
 
     if !capabilities.is_empty() {
         parts.push(("Capabilities".into(), capabilities));
+    }
+
+    let folders = crate::home::folder_lines(&value["folders"]);
+
+    if folders.len() > 1 {
+        parts.push(("Folders".into(), folders));
     }
 
     match value.get("access") {

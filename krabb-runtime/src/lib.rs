@@ -81,6 +81,7 @@ mod locks;
 pub(crate) mod logging;
 mod media;
 mod messaging;
+mod migrate;
 mod onboard;
 mod operations;
 mod origin;
@@ -2006,6 +2007,7 @@ fn command_label(command: &Command) -> &'static str {
         Command::Validate(_) => "validate",
         Command::Import(_) => "import",
         Command::Update(_) => "update",
+        Command::Migrate(_) => "migrate",
         Command::External(args) => match args.first().map(String::as_str) {
             Some("session") => "session",
             Some("delivery") => "delivery",
@@ -2035,6 +2037,10 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // must never restore or start; recovery itself is tested on temporary homes.
     if recovers(&cli.command) && !cfg!(test) {
         upgrade::before_command(&home(), &service_path(), json).await?;
+    }
+
+    if moves(&cli.command) && !cfg!(test) {
+        migrate::automatic(json)?;
     }
 
     if schema_gated(&cli.command) {
@@ -2085,6 +2091,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Command::Validate(args) => validate_krabfile(args, json)?,
         Command::Import(args) => import_krabfile(args, json)?,
         Command::Update(options) => upgrade::run(options, &home(), json).await?,
+        Command::Migrate(args) => migrate::run(args, json).await?,
         Command::External(args) => external_command(args, json).await?,
     }
 
@@ -2094,7 +2101,25 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 /// `update` settles an interrupted update itself, and version or completion output must not
 /// wait on one.
 fn recovers(command: &Command) -> bool {
-    !matches!(command, Command::Version(_) | Command::Completion { .. } | Command::Update(_))
+    !matches!(
+        command,
+        Command::Version(_) | Command::Completion { .. } | Command::Update(_) | Command::Migrate(_)
+    )
+}
+
+/// Whether COMMAND first moves a home from before 0.1.0-rc.7.
+///
+/// Service commands are left alone, since the uninstaller runs `service uninstall` against the
+/// folder it is about to purge, and so is a rollback, which goes back to the old layout. Reading
+/// the version, completing shells, and moving by hand need no move either.
+fn moves(command: &Command) -> bool {
+    !matches!(
+        command,
+        Command::Version(_)
+            | Command::Completion { .. }
+            | Command::Migrate(_)
+            | Command::Service { .. }
+    ) && !matches!(command, Command::Update(options) if options.rollback)
 }
 
 fn schema_gated(command: &Command) -> bool {
@@ -2110,6 +2135,7 @@ fn schema_gated(command: &Command) -> bool {
 
 fn completion(shell: CompletionShell) -> std::io::Result<()> {
     let mut command = completion_command();
+
     let mut output = std::io::BufWriter::new(std::io::stdout().lock());
     let name = completion_name();
 
@@ -2465,7 +2491,7 @@ fn setting_value(raw: &str) -> Result<toml_edit::Value, toml_edit::TomlError> {
 }
 
 fn save_setting(root: &Path, key: &str, value: toml_edit::Value) -> Result<Config, PluginError> {
-    let path = root.join("config.toml");
+    let path = crate::home::at(root, "config.toml");
     let text = load_config_text(root)?.ok_or("Configuration was not found.")?;
     let parts = key.split('.').collect::<Vec<_>>();
 
@@ -2696,7 +2722,7 @@ async fn restart_daemon(root: &Path) -> Result<bool, PluginError> {
 
     let executable = daemon_executable()?;
     std::process::Command::new(executable)
-        .env("KRABB_HOME", root)
+        .envs(crate::home::child_variables(root))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -3447,7 +3473,7 @@ fn load_config_text(root: &Path) -> Result<Option<String>, PluginError> {
 
     let _lock = metadata_lock(root)?;
 
-    load_metadata(&root.join("config.toml"), LOCK_LIMIT)?
+    load_metadata(&crate::home::at(root, "config.toml"), LOCK_LIMIT)?
         .map(String::from_utf8)
         .transpose()
         .map_err(Into::into)
@@ -3467,7 +3493,7 @@ fn load_lock_at(root: &Path) -> Result<Lock, Box<dyn std::error::Error + Send + 
 
     let _lock = metadata_lock(root)?;
 
-    let Some(bytes) = load_metadata(&root.join("plugins.lock"), LOCK_LIMIT)? else {
+    let Some(bytes) = load_metadata(&crate::home::at(root, "plugins.lock"), LOCK_LIMIT)? else {
         return Ok(Lock::default());
     };
 
@@ -3483,7 +3509,7 @@ fn save_lock_at(root: &Path, lock: &Lock) -> Result<(), Box<dyn std::error::Erro
         return Err("Plugin lock exceeds the size limit.".into());
     }
 
-    secure(root.join("plugins.lock"), bytes)?;
+    secure(crate::home::at(root, "plugins.lock"), bytes)?;
 
     Ok(())
 }

@@ -36,7 +36,7 @@ pub(super) struct Options {
     )]
     version: Option<String>,
     #[arg(long, conflicts_with = "version", help = "Restore the retained recovery point.")]
-    rollback: bool,
+    pub(crate) rollback: bool,
     #[arg(short, long, help = "Apply without a confirmation prompt.")]
     yes: bool,
     #[arg(long, hide = true, value_name = "DIRECTORY", conflicts_with_all = ["version", "rollback"])]
@@ -58,6 +58,20 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
 
     ensure_real_directory(root)?;
 
+    // A version from before the home moved knows only the old folder, so the home goes back
+    // first, before this process holds any lock inside the folder that moves.
+    let back = match snapshot::load(root)?.filter(|_| options.rollback) {
+        Some(point) => {
+            idle(root)?;
+            crate::migrate::before_rollback(root, point.created, options.yes, json)?
+        }
+
+        None => None,
+    };
+
+    let moved = back.is_some();
+    let root = back.as_deref().unwrap_or(root);
+
     let _lock = lock_at(root, ".update.lock").map_err(|error| -> PluginError {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             "Another Krabb update is running.".into()
@@ -72,7 +86,7 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
             return Err(interrupted::BUSY.into());
         };
 
-        snapshot::rollback(root, &service_path(), options.yes, json).await?;
+        snapshot::rollback(root, &service_path(), options.yes || moved, json).await?;
 
         // A cancelled rollback keeps its recovery point, and with it what status reports.
         if snapshot::load(root)?.is_none() {
@@ -86,9 +100,46 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
     update(root, options.version, options.yes, json).await
 }
 
+/// When the retained recovery point was taken, if there is one.
+pub(crate) fn recovery_created(root: &Path) -> Result<Option<u64>, PluginError> {
+    Ok(snapshot::load(root)?.map(|point| point.created))
+}
+
+/// Marks the retained recovery point accepted, as the update that took it does once the new
+/// version works.
+pub(crate) fn accept_recovery(root: &Path) -> Result<(), PluginError> {
+    match snapshot::load(root)? {
+        Some(mut point) => snapshot::accept(root, &mut point),
+        None => Ok(()),
+    }
+}
+
+/// Deletes the retained recovery point, which then can no longer be rolled back to.
+pub(crate) fn forget_recovery(root: &Path) -> Result<(), PluginError> {
+    krabb_migrations::recovery::remove(&snapshot::store(root))?;
+
+    Ok(())
+}
+
 /// Retained recovery point for `krabb status`.
 pub(super) fn recovery(root: &Path) -> Option<serde_json::Value> {
     snapshot::summary(root)
+}
+
+/// Fails while another update or an activation still works in ROOT; the locks are released
+/// again, so the folder they sit in can move.
+fn idle(root: &Path) -> Result<(), PluginError> {
+    let _update = lock_at(root, ".update.lock").map_err(|error| -> PluginError {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            "Another Krabb update is running.".into()
+        } else {
+            error.into()
+        }
+    })?;
+
+    interrupted::held(root, interrupted::FINISH_LOCK)?.ok_or(interrupted::BUSY)?;
+
+    Ok(())
 }
 
 fn inspect(root: &Path) -> Result<(), PluginError> {
@@ -404,7 +455,7 @@ async fn refresh(root: &Path, krabb: &Path) -> Refresh {
 
     let status = tokio::process::Command::new(krabb)
         .args(["plugin", "update"])
-        .env("KRABB_HOME", root)
+        .envs(crate::home::child_variables(root))
         .stdin(std::process::Stdio::inherit())
         .stdout(std::process::Stdio::inherit())
         .stderr(std::process::Stdio::inherit())
@@ -459,7 +510,7 @@ async fn activate(
 
     let mut command = tokio::process::Command::new(&binaries[0]);
 
-    command.arg("update").arg("--finish").arg(&staged.dir).env("KRABB_HOME", root);
+    command.arg("update").arg("--finish").arg(&staged.dir).envs(crate::home::child_variables(root));
 
     if start {
         command.arg("--start");

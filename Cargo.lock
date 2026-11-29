@@ -1987,6 +1987,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "krabb-bridge"
+version = "0.1.0-rc.6"
+
+[[package]]
 name = "krabb-core"
 version = "0.1.0-rc.6"
 dependencies = [
@@ -2040,6 +2044,7 @@ name = "krabb-log"
 version = "0.1.0-rc.6"
 dependencies = [
  "krabb-date",
+ "krabb-file",
  "serde_json",
  "tokio",
  "tokio-tungstenite",
@@ -2463,6 +2468,7 @@ dependencies = [
  "image",
  "jiff",
  "keyring",
+ "krabb-bridge",
  "krabb-core",
  "krabb-date",
  "krabb-file",
