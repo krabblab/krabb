@@ -420,18 +420,27 @@ impl Drop for CancelPluginCall {
 }
 
 impl Live {
-    /// Calls the plugin within LIMIT. A call that runs out restarts the plugin, so its late
-    /// answer is never read as the reply to a later call that reuses the same ID.
+    /// Calls the plugin within LIMIT, counted from when the call is sent rather than while it
+    /// waits behind another caller. A call that runs out restarts the plugin under the lock it
+    /// already holds, so its late answer is never read as the reply to a later call.
     pub(crate) async fn call_within(
         &self,
         request: Request,
         limit: std::time::Duration,
     ) -> Option<krabb_core::Result<Response>> {
-        match tokio::time::timeout(limit, self.call(request)).await {
+        let mut slot = self.process.lock().await;
+
+        let Some(process) = slot.as_mut() else {
+            return Some(Err(krabb_core::Error::Protocol("Plugin is stopped.".into())));
+        };
+
+        let request = messaging::prepare(request, &process.hello.formats);
+
+        match tokio::time::timeout(limit, process.call(request)).await {
             Ok(result) => Some(result),
 
             Err(_) => {
-                let _ = self.restart().await;
+                let _ = process.restart().await;
                 None
             }
         }

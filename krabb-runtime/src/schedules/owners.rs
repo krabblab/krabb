@@ -55,14 +55,17 @@ pub(crate) async fn list(
     if members.also.is_empty() {
         let (_, scheduler) = members.primary.ok_or("The scheduler plugin is not installed.")?;
 
-        return answer(&scheduler, id, method, params).await;
+        return answer(&scheduler, id, method, params, false).await;
     }
 
     let mut pages = Vec::new();
     let mut failure = None;
 
     for (scheduler_id, scheduler) in members.all() {
-        match answer(scheduler, id, method, params.clone()).await {
+        let additional =
+            members.primary.as_ref().is_none_or(|(primary, _)| primary != scheduler_id);
+
+        match answer(scheduler, id, method, params.clone(), additional).await {
             Ok(value) => pages.push((scheduler_id.clone(), value)),
             Err(error) => failure = Some(error),
         }
@@ -82,19 +85,19 @@ pub(crate) async fn owner(plugins: &Plugins, id: u64) -> Option<(String, Arc<Liv
         return members.primary;
     }
 
-    let search = async {
-        let mut holders = Vec::new();
+    // A deadline between pages, rather than cutting a call short, so no answer is left
+    // waiting on a plugin's pipe.
+    let deadline = tokio::time::Instant::now() + OWNER_LIMIT;
+    let mut holders = Vec::new();
 
-        for (scheduler_id, scheduler) in members.all() {
-            if holds(scheduler, id).await {
-                holders.push((scheduler_id.clone(), Arc::clone(scheduler)));
-            }
+    for (scheduler_id, scheduler) in members.all() {
+        let additional =
+            members.primary.as_ref().is_none_or(|(primary, _)| primary != scheduler_id);
+
+        if holds(scheduler, id, additional, deadline).await {
+            holders.push((scheduler_id.clone(), Arc::clone(scheduler)));
         }
-
-        holders
-    };
-
-    let holders = tokio::time::timeout(OWNER_LIMIT, search).await.unwrap_or_default();
+    }
 
     chosen(holders, members.primary)
 }
@@ -115,10 +118,20 @@ fn chosen<T>(holders: Vec<(String, T)>, primary: Option<(String, T)>) -> Option<
     }
 }
 
-async fn holds(scheduler: &Live, id: u64) -> bool {
+async fn holds(
+    scheduler: &Live,
+    id: u64,
+    additional: bool,
+    deadline: tokio::time::Instant,
+) -> bool {
     for page in 1..=OWNER_PAGES {
-        let Ok(value) = answer(scheduler, page, "list", serde_json::json!({"page": page})).await
-        else {
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+
+        let params = serde_json::json!({"page": page});
+
+        let Ok(value) = answer(scheduler, page, "list", params, additional).await else {
             return false;
         };
 
@@ -136,12 +149,24 @@ async fn holds(scheduler: &Live, id: u64) -> bool {
     false
 }
 
-async fn answer(scheduler: &Live, id: u64, method: &str, params: Value) -> Result<Value, String> {
-    let response = scheduler
-        .call_within(Request::call(id, method, params), OWNER_CALL)
-        .await
-        .ok_or_else(|| format!("Scheduler {method} call timed out."))?
-        .map_err(|error| error.to_string())?;
+/// SCHEDULER's answer to METHOD. Only an ADDITIONAL scheduler is restarted when it runs out of
+/// time; the primary keeps its runs in flight and only reports the timeout.
+async fn answer(
+    scheduler: &Live,
+    id: u64,
+    method: &str,
+    params: Value,
+    additional: bool,
+) -> Result<Value, String> {
+    let request = Request::call(id, method, params);
+    let timed_out = || format!("Scheduler {method} call timed out.");
+
+    let response = if additional {
+        scheduler.call_within(request, OWNER_CALL).await.ok_or_else(timed_out)?
+    } else {
+        tokio::time::timeout(OWNER_CALL, scheduler.call(request)).await.map_err(|_| timed_out())?
+    }
+    .map_err(|error| error.to_string())?;
 
     if let Some(error) = response.error {
         return Err(error.message);

@@ -118,16 +118,22 @@ pub async fn reconcile(
         return;
     };
 
+    // Runs saved before schedulers were named came from Krabb's own scheduler when it is
+    // installed, and otherwise from the one that served then, the primary.
+    let official = Capability::Scheduler.official().unwrap_or_default();
+
+    let legacy = match plugins.get(official).await {
+        Some(_) => Some(official.to_owned()),
+        None => plugins.members(&Capability::Scheduler).await.primary.map(|(id, _)| id),
+    };
+
     let pending: Vec<_> = match sessions.lock() {
         Ok(store) => store
             .runs
             .values()
             .filter(|run| !run.reported)
-            // Runs saved before schedulers were named all came from Krabb's own scheduler.
             .filter(|run| {
-                let owner = run.scheduler.as_deref().or(Capability::Scheduler.official());
-
-                owner == Some(scheduler_id.as_str())
+                run.scheduler.as_deref().or(legacy.as_deref()) == Some(scheduler_id.as_str())
             })
             .map(|run| (run.job, run.id))
             .collect(),

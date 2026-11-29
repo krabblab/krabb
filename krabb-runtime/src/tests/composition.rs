@@ -60,7 +60,7 @@ async fn call(state: &State, params: Value) -> IpcResponse {
 }
 
 #[tokio::test]
-async fn without_a_selection_the_first_plugin_serves_as_before() {
+async fn without_a_selection_krabbs_own_plugin_or_the_first_serves() {
     let plugins = Plugins::default();
 
     plugins.insert(plugin("memory", "memory", &[("search", memory("tea"))]).await).await;

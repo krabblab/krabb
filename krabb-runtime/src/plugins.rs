@@ -88,8 +88,9 @@ pub(crate) async fn plugin(
 
                 let pinned = source.version.clone();
 
-                let existing_version =
-                    read_manifest(&root.join("plugins").join(&id)).map(|manifest| manifest.version);
+                let existing = read_manifest(&root.join("plugins").join(&id));
+                let existing_version = existing.as_ref().map(|manifest| manifest.version.clone());
+                let declared = existing.map(|manifest| manifest.capabilities).unwrap_or_default();
 
                 let mut credentials_deferred = false;
 
@@ -97,12 +98,9 @@ pub(crate) async fn plugin(
                     Ok(manifest) => {
                         drop(spinner);
 
-                        // A reinstall or update keeps the selection as it stands; only a new
-                        // plugin could take a capability over.
-                        let held = match existing_version {
-                            Some(_) => Ok(Vec::new()),
-                            None => composition::hold(&root, &manifest.id).await,
-                        };
+                        // A reinstall or update keeps the selection for what the plugin already
+                        // declared; only a capability it newly declares could be taken over.
+                        let held = composition::hold(&root, &manifest.id, &declared).await;
 
                         match held {
                             Ok(held) => notices.extend(held),

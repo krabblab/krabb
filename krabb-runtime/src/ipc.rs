@@ -1882,7 +1882,9 @@ async fn capability_call(request: &IpcRequest, state: &State) -> IpcResponse {
 
     let mut result = result;
 
-    if let Some(items) = result.get_mut("items").and_then(Value::as_array_mut) {
+    let items = result.get_mut("items").filter(|_| service == "memory");
+
+    if let Some(items) = items.and_then(Value::as_array_mut) {
         for entry in items.iter_mut() {
             *entry = crate::sourced(std::mem::take(entry), None);
         }

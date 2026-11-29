@@ -359,7 +359,7 @@ mod tests {
     }
 
     #[test]
-    fn without_configuration_the_first_plugin_serves_as_before() {
+    fn without_configuration_krabbs_own_plugin_or_the_first_serves() {
         let members = resolve(&Capability::Memory, &Table::new(), &["memory", "zep"]);
 
         assert_eq!(members, Members { primary: Some("memory"), also: vec![] });

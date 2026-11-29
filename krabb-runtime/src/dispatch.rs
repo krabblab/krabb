@@ -386,10 +386,9 @@ pub(crate) async fn tool_with_registry(
                 let request = scoped_request(id, method, params.clone(), isolated);
 
                 // One slow plugin must not stall every turn, so each answers within a limit.
-                let call = registry.cleanup.call(Arc::clone(&plugin.process), request);
-                let answer = tokio::time::timeout(ADDITIONAL_LIMIT, call).await;
+                let answer = plugin.call_within(request, ADDITIONAL_LIMIT).await;
 
-                let Ok(Ok(Some(result))) =
+                let Some(Ok(Some(result))) =
                     answer.map(|response| response.map(|response| response.result))
                 else {
                     warn!(plugin = %source, "An additional memory plugin did not answer a search.");

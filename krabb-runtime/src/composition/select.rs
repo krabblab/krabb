@@ -158,7 +158,13 @@ fn report(
 
 /// Keeps the current primary when a newly installed plugin provides the same capability, and
 /// returns how to select the new one.
-pub(crate) async fn hold(root: &Path, id: &str) -> Result<Vec<String>, PluginError> {
+/// Keeps the plugin that serves each primary capability ID now declares, other than those in
+/// DECLARED, which an earlier version already had, so installing ID never takes one over.
+pub(crate) async fn hold(
+    root: &Path,
+    id: &str,
+    declared: &[String],
+) -> Result<Vec<String>, PluginError> {
     let lock = load_lock_at(root)?;
 
     let Some(entry) = lock.plugins.get(id) else {
@@ -170,7 +176,7 @@ pub(crate) async fn hold(root: &Path, id: &str) -> Result<Vec<String>, PluginErr
     let mut table = config.plugins.clone();
     let mut notices = Vec::new();
 
-    for name in &entry.capabilities {
+    for name in entry.capabilities.iter().filter(|name| !declared.contains(name)) {
         let Some(capability) = Capability::parse(name) else {
             continue;
         };
