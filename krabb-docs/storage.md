@@ -11,7 +11,7 @@ dotfile syncs, and cleanups treat each kind the right way.
 | data | Sessions, memory, credentials, plugins, the workspace | `$XDG_DATA_HOME/krabb`, or `~/.local/share/krabb` | `~/Library/Application Support/Krabb` | `%LOCALAPPDATA%\Krabb` |
 | state | `logs/` | `$XDG_STATE_HOME/krabb`, or `~/.local/state/krabb` | `~/Library/Logs/Krabb` | `%LOCALAPPDATA%\Krabb` |
 | cache | Files Krabb can download again | `$XDG_CACHE_HOME/krabb`, or `~/.cache/krabb` | `~/Library/Caches/Krabb` | `%LOCALAPPDATA%\Krabb\cache` |
-| runtime | The daemon's lock, address, and token | `$XDG_RUNTIME_DIR/krabb`, or `run/` in state | `$TMPDIR/krabb` | `%LOCALAPPDATA%\Krabb\run` |
+| runtime | The daemon's lock, address, and token | `run/` in state | `~/Library/Application Support/Krabb/run` | `%LOCALAPPDATA%\Krabb\run` |
 
 The first of these that is set decides each folder:
 
@@ -22,7 +22,8 @@ The first of these that is set decides each folder:
 3. A home from before this layout, in `~/.config/krabb`, stays in use as one folder until
    you move it with `krabb migrate`.
 4. The OS standard folder in the table. `XDG_*` variables count only when they are
-   absolute paths.
+   absolute paths. The runtime folder ignores `XDG_RUNTIME_DIR` and `TMPDIR`, which a
+   service and a shell often see differently, so every command finds the same daemon.
 
 `krabb doctor` and `krabb status` print each folder and what set it. Credentials stay in
 data, never beside `config.toml`, and their encryption key is kept in the OS keyring when
@@ -46,7 +47,9 @@ over. The old folder stays until `krabb migrate --finish` deletes it; on Linux i
 `config.toml` and `plugins.lock` stay, since that folder is the config folder.
 `krabb migrate --undo` moves back and keeps changes made since the move in a
 `<data>.undone` folder, and `krabb update --rollback` to a version from before the move
-moves back first.
+asks, then moves back first. A different `config.toml` already in the config folder is
+kept as `config.toml.replaced`. On Windows a link inside the home stops the move, since
+it cannot be copied as a link there.
 
 ## Inside The Home
 

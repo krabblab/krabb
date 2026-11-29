@@ -80,6 +80,7 @@ pub(super) fn create(
             Some(folder) => {
                 recovery::save(&folder, &directory.join("config"), &CONFIG.map(str::to_owned))?
             }
+
             None => Vec::new(),
         };
 

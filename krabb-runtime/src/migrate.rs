@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use krabb_file::{Kind, Layout, Origin, Os};
+use krabb_file::{Kind, Layout, Origin};
 
 use crate::*;
 
@@ -87,8 +87,7 @@ fn migrate(current: &Layout) -> Result<(String, Value), PluginError> {
 
     let legacy = current.data().to_path_buf();
 
-    // Without the older home, the same variables give the folders it moves to.
-    let target = Layout::resolve(Os::current(), |name| std::env::var_os(name), |_| true);
+    let target = Layout::target();
 
     let record = with_service(&legacy, || {
         let _daemon = stopped(&legacy)?;
@@ -117,7 +116,27 @@ fn migrate(current: &Layout) -> Result<(String, Value), PluginError> {
 
 fn finish(current: &Layout, yes: bool, json: bool) -> Result<(String, Value), PluginError> {
     let record = load(current.data())?.ok_or("No move is waiting to be finished.")?;
-    let question = format!("Delete the old Krabb folder at {}?", record.from.display());
+
+    // The record decides what gets deleted, so it may name only the old home and its entries.
+    let read =
+        |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+    let plain = |name: &String| {
+        let mut parts = Path::new(name).components();
+
+        matches!((parts.next(), parts.next()), (Some(std::path::Component::Normal(_)), None))
+    };
+
+    if record.from != krabb_file::legacy_root(&read) || !record.moved.iter().all(plain) {
+        return Err("The record of the home move does not match the old home, so nothing was \
+                    deleted."
+            .into());
+    }
+
+    let question = format!(
+        "Delete the old Krabb folder at {}, including its workspace and anything changed there \
+         since the move?",
+        record.from.display()
+    );
 
     if !confirm_action(yes, json, &question)? {
         return Ok(("Kept the old folder.".into(), serde_json::json!({"status": "cancelled"})));
@@ -137,10 +156,8 @@ fn undo(current: &Layout) -> Result<(String, Value), PluginError> {
     let record = load(&data)?.ok_or("No move is waiting to be undone.")?;
 
     let kept = with_service(&data, || {
-        let daemon = stopped(&data)?;
-        let kept = back(&data, &record)?;
+        let kept = back_stopped(&data, &record)?;
 
-        drop(daemon);
         repair(&record.from);
 
         Ok(kept)
@@ -159,8 +176,15 @@ fn undo(current: &Layout) -> Result<(String, Value), PluginError> {
 
 /// Moves the home back before `krabb update --rollback` restores a version from before it.
 ///
-/// Returns the old folder, whose recovery point the rollback then uses.
-pub(crate) fn before_rollback(root: &Path, point: u64) -> Result<Option<PathBuf>, PluginError> {
+/// It asks first, since the rollback then needs no question of its own, and runs before the
+/// update locks inside data are taken. Returns the old folder, whose recovery point the
+/// rollback then uses, or `None` when the home stays or the person declined.
+pub(crate) fn before_rollback(
+    root: &Path,
+    point: u64,
+    yes: bool,
+    json: bool,
+) -> Result<Option<PathBuf>, PluginError> {
     let Some(record) = load(root)? else {
         return Ok(None);
     };
@@ -169,10 +193,30 @@ pub(crate) fn before_rollback(root: &Path, point: u64) -> Result<Option<PathBuf>
         return Ok(None);
     }
 
-    back(root, &record)?;
+    let question = format!(
+        "That version uses only the old folder, so the rollback moves the home back to {}. \
+         Roll back?",
+        record.from.display()
+    );
+
+    if !confirm_action(yes, json, &question)? {
+        return Err("Rollback cancelled; the home stays where it is.".into());
+    }
+
+    with_service(root, || back_stopped(root, &record))?;
     repair(&record.from);
 
     Ok(Some(record.from))
+}
+
+/// Sets DATA aside once no daemon owns it.
+///
+/// The lock is released before the rename, since Windows cannot rename a folder with a file
+/// open inside it.
+fn back_stopped(data: &Path, record: &Record) -> Result<PathBuf, PluginError> {
+    drop(stopped(data)?);
+
+    back(data, record)
 }
 
 pub(crate) fn load(data: &Path) -> Result<Option<Record>, PluginError> {
@@ -201,7 +245,7 @@ pub(crate) fn copy(legacy: &Path, target: &Layout) -> Result<Record, PluginError
     }
 
     crate::home::ensure_real_directory(&staging)?;
-    private(&staging)?;
+    crate::home::private(&staging)?;
 
     // A folder inside data is copied into the staging folder, so the rename moves it too.
     let place = |path: &Path| match path.strip_prefix(data) {
@@ -230,14 +274,19 @@ pub(crate) fn copy(legacy: &Path, target: &Layout) -> Result<Record, PluginError
 
         let source = legacy.join(&name);
 
+        set_aside(&source, &destination)?;
         copy_tree(&source, &destination)?;
-        verify(&source, &destination)?;
+
+        // Running clients keep appending to logs, and a log that differs loses nothing.
+        if name != "logs" {
+            verify(&source, &destination)?;
+        }
 
         moved.push(name);
     }
 
     for relative in REBASED {
-        rebase(&staging.join(relative), legacy, data)?;
+        rebase(&staging.join(relative), legacy, target)?;
     }
 
     let record = Record { from: legacy.to_path_buf(), moved, created: unix_seconds() };
@@ -246,6 +295,18 @@ pub(crate) fn copy(legacy: &Path, target: &Layout) -> Result<Record, PluginError
     std::fs::rename(&staging, data)?;
 
     Ok(record)
+}
+
+/// Renames a different file already at DESTINATION, such as a config in `KRABB_CONFIG_DIR`,
+/// so the move never overwrites it.
+fn set_aside(source: &Path, destination: &Path) -> Result<(), PluginError> {
+    if !destination.is_file() || same_bytes(source, destination)? {
+        return Ok(());
+    }
+
+    std::fs::rename(destination, sibling(destination, "replaced")?)?;
+
+    Ok(())
 }
 
 /// Sets DATA aside and returns where, so the old folder in RECORD is the home again.
@@ -398,7 +459,6 @@ fn copy_tree(source: &Path, destination: &Path) -> std::io::Result<()> {
 
     if metadata.is_dir() {
         std::fs::create_dir_all(destination)?;
-        std::fs::set_permissions(destination, metadata.permissions())?;
 
         for entry in std::fs::read_dir(source)? {
             let name = entry?.file_name();
@@ -406,7 +466,8 @@ fn copy_tree(source: &Path, destination: &Path) -> std::io::Result<()> {
             copy_tree(&source.join(&name), &destination.join(&name))?;
         }
 
-        return Ok(());
+        // Applied last, so a read-only folder still receives its contents.
+        return std::fs::set_permissions(destination, metadata.permissions());
     }
 
     if let Some(parent) = destination.parent() {
@@ -427,10 +488,13 @@ fn link(source: &Path, destination: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, destination)
 }
 
-// Windows needs a privilege to create links, and a home keeps none of its own there.
+// Windows needs a privilege to create links, so one stops the move rather than being lost.
 #[cfg(not(unix))]
-fn link(_: &Path, _: &Path) -> std::io::Result<()> {
-    Ok(())
+fn link(source: &Path, _: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::other(format!(
+        "{} is a link, so replace it with what it points to before moving the home.",
+        source.display()
+    )))
 }
 
 /// Checks that DESTINATION holds everything SOURCE does, byte for byte.
@@ -492,8 +556,9 @@ fn same_bytes(left: &Path, right: &Path) -> std::io::Result<bool> {
     }
 }
 
-/// Rewrites paths under FROM to TO in the JSON state at PATH, a file or a folder of them.
-fn rebase(path: &Path, from: &Path, to: &Path) -> Result<(), PluginError> {
+/// Rewrites paths under FROM to their place in TO in the JSON state at PATH, a file or a
+/// folder of them.
+fn rebase(path: &Path, from: &Path, to: &Layout) -> Result<(), PluginError> {
     let Ok(metadata) = std::fs::symlink_metadata(path) else {
         return Ok(());
     };
@@ -523,12 +588,15 @@ fn rebase(path: &Path, from: &Path, to: &Path) -> Result<(), PluginError> {
     Ok(())
 }
 
-fn rebase_value(value: &mut Value, from: &Path, to: &Path) -> bool {
+fn rebase_value(value: &mut Value, from: &Path, to: &Layout) -> bool {
     match value {
         Value::String(text) => match Path::new(text.as_str()).strip_prefix(from) {
             Ok(inner) if Path::new(text.as_str()).is_absolute() => {
-                let moved =
-                    if inner.as_os_str().is_empty() { to.to_path_buf() } else { to.join(inner) };
+                let moved = if inner.as_os_str().is_empty() {
+                    to.data().to_path_buf()
+                } else {
+                    to.locate(inner)
+                };
 
                 *text = moved.display().to_string();
 
@@ -548,16 +616,6 @@ fn rebase_value(value: &mut Value, from: &Path, to: &Path) -> bool {
 
         _ => false,
     }
-}
-
-#[cfg(unix)]
-fn private(path: &Path) -> std::io::Result<()> {
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
-}
-
-#[cfg(not(unix))]
-fn private(_: &Path) -> std::io::Result<()> {
-    Ok(())
 }
 
 #[cfg(test)]

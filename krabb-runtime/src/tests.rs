@@ -5014,6 +5014,7 @@ fn windows_service_uses_an_unprivileged_account_from_creation() {
 #[test]
 fn windows_service_record_leaves_the_profile_root_unless_an_older_install_is_there() {
     let user = std::env::temp_dir().join(format!("krabb-windows-record-{}", std::process::id()));
+
     let roaming = user.join("Roaming").into_os_string();
 
     std::fs::create_dir_all(&user).unwrap();

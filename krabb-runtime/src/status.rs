@@ -414,8 +414,10 @@ pub(crate) fn status_text(value: &serde_json::Value, installed: usize) -> String
         (format!("Plugins: {installed} installed"), plugins),
     ];
 
-    if value["folders"].is_object() {
-        parts.push(("Folders".into(), crate::home::folder_lines(&value["folders"])));
+    let folders = crate::home::folder_lines(&value["folders"]);
+
+    if folders.len() > 1 {
+        parts.push(("Folders".into(), folders));
     }
 
     match value.get("access") {

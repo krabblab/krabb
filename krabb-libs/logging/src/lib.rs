@@ -262,6 +262,12 @@ impl LogFile {
     fn open(format: Format, mode: Mode, capture: bool) -> Option<Self> {
         let home = state_folder();
 
+        // With no home to resolve, the folder would be relative to wherever the process runs,
+        // such as an agent's workspace, so such a process logs to standard error only.
+        if !home.is_absolute() {
+            return None;
+        }
+
         let directory = home.join("logs");
 
         create_private_dir(&directory).ok()?;

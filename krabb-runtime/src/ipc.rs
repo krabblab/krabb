@@ -2881,14 +2881,7 @@ pub async fn call(
 
 /// The daemon's NAME file in its runtime folder, or beside the data of a home from before it.
 fn address(home: &std::path::Path, name: &str) -> std::path::PathBuf {
-    let current = crate::home::at(home, &format!("run/{name}"));
-    let legacy = home.join(name);
-
-    if std::fs::symlink_metadata(&current).is_err() && std::fs::symlink_metadata(&legacy).is_ok() {
-        legacy
-    } else {
-        current
-    }
+    krabb_file::existing(crate::home::at(home, &format!("run/{name}")), home.join(name))
 }
 
 fn to_io(error: krabb_core::Error) -> io::Error {

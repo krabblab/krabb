@@ -2406,14 +2406,7 @@ fn located(home: &str, relative: &str) -> PathBuf {
 
 /// The daemon's NAME file in its runtime folder, or beside the data of a home from before it.
 fn daemon_file(home: &str, name: &str) -> PathBuf {
-    let current = located(home, &format!("run/{name}"));
-    let legacy = std::path::Path::new(home).join(name);
-
-    if std::fs::symlink_metadata(&current).is_err() && std::fs::symlink_metadata(&legacy).is_ok() {
-        legacy
-    } else {
-        current
-    }
+    krabb_file::existing(located(home, &format!("run/{name}")), PathBuf::from(home).join(name))
 }
 
 async fn require_daemon(home: &str) -> krabb_core::Result<()> {
@@ -3460,13 +3453,10 @@ fn parse_schedule_add(input: &str, home: &str) -> Result<(Value, String), String
         return Err("--on-failure continue requires a recurring schedule.".into());
     }
 
-    let configured_timezone =
-        std::fs::read_to_string(std::path::Path::new(home).join("config.toml"))
-            .ok()
-            .and_then(|source| toml::from_str::<toml::Value>(&source).ok())
-            .and_then(|config| {
-                config.get("scheduler")?.get("timezone")?.as_str().map(str::to_owned)
-            });
+    let configured_timezone = std::fs::read_to_string(located(home, "config.toml"))
+        .ok()
+        .and_then(|source| toml::from_str::<toml::Value>(&source).ok())
+        .and_then(|config| config.get("scheduler")?.get("timezone")?.as_str().map(str::to_owned));
 
     let timezone = timezone.or(configured_timezone);
 
@@ -3632,7 +3622,7 @@ fn schedule_now() -> u64 {
 
 fn configured_tui_tools(home: &str) -> bool {
     has_capability(home, "tool")
-        && std::fs::read_to_string(std::path::Path::new(home).join("config.toml"))
+        && std::fs::read_to_string(located(home, "config.toml"))
             .ok()
             .and_then(|text| toml::from_str::<Value>(&text).ok())
             .and_then(|config| config["clients"]["tui"]["tools"].as_bool())
@@ -3640,7 +3630,7 @@ fn configured_tui_tools(home: &str) -> bool {
 }
 
 fn configured_tui_shell(home: &str) -> bool {
-    std::fs::read_to_string(std::path::Path::new(home).join("config.toml"))
+    std::fs::read_to_string(located(home, "config.toml"))
         .ok()
         .and_then(|text| toml::from_str::<Value>(&text).ok())
         .and_then(|config| {

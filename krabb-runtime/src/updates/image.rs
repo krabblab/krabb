@@ -9,7 +9,7 @@ pub(crate) struct Image {
 
 impl Image {
     pub fn new(home: &Path, source: &Path) -> Result<Self, PluginError> {
-        let parent = crate::home::at(&home, "run/plugin-images");
+        let parent = home.join("run/plugin-images");
         std::fs::create_dir_all(&parent)?;
 
         if !parent.canonicalize()?.starts_with(home.canonicalize()?) {
@@ -38,7 +38,7 @@ impl Image {
         home: &Path,
         remove: impl Fn(&Path) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
-        let parent = crate::home::at(&home, "run/plugin-images");
+        let parent = home.join("run/plugin-images");
 
         if !parent.exists() {
             return Ok(());

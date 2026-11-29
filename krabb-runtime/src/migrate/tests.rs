@@ -1,4 +1,5 @@
 use super::*;
+use krabb_file::Os;
 
 struct Fixture {
     root: PathBuf,
@@ -81,6 +82,7 @@ fn moves_a_one_folder_home_into_the_linux_folders() {
         index["sessions"][0]["isolated"],
         target.data().join("worktrees/a").display().to_string()
     );
+
     assert_eq!(index["sessions"][0]["name"], "keep me");
 
     assert!(fixture.legacy.join("credentials.json").is_file());
@@ -184,10 +186,10 @@ fn a_rollback_moves_back_only_to_a_point_from_before_the_move() {
     let target = fixture.target(Os::Linux);
     let record = copy(&fixture.legacy, &target).unwrap();
 
-    assert_eq!(before_rollback(target.data(), record.created + 1).unwrap(), None);
+    assert_eq!(before_rollback(target.data(), record.created + 1, true, false).unwrap(), None);
     assert!(target.data().is_dir());
 
-    let from = before_rollback(target.data(), record.created - 1).unwrap();
+    let from = before_rollback(target.data(), record.created - 1, true, false).unwrap();
 
     assert_eq!(from.as_deref(), Some(fixture.legacy.as_path()));
     assert!(!target.data().exists());
@@ -196,7 +198,7 @@ fn a_rollback_moves_back_only_to_a_point_from_before_the_move() {
 #[test]
 fn rebase_rewrites_only_absolute_paths_inside_the_old_home() {
     let from = Path::new("/old/krabb");
-    let to = Path::new("/new/krabb");
+    let to = Layout::single(Path::new("/new/krabb"), Origin::Home);
 
     let mut value = serde_json::json!({
         "inside": "/old/krabb/worktrees/a",
@@ -206,11 +208,68 @@ fn rebase_rewrites_only_absolute_paths_inside_the_old_home() {
         "list": ["/old/krabb/b", 1],
     });
 
-    assert!(rebase_value(&mut value, from, to));
+    assert!(rebase_value(&mut value, from, &to));
 
     assert_eq!(value["inside"], "/new/krabb/worktrees/a");
     assert_eq!(value["itself"], "/new/krabb");
     assert_eq!(value["outside"], "/old/krabbx/a");
     assert_eq!(value["text"], "old/krabb/a");
     assert_eq!(value["list"][0], "/new/krabb/b");
+}
+
+#[test]
+fn a_different_config_already_in_the_config_folder_is_kept_aside() {
+    let fixture = Fixture::new("aside");
+    let config = fixture.root.join("config");
+    let home = fixture.root.join("home").into_os_string();
+    let named = config.clone().into_os_string();
+
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("config.toml"), "name = \"other\"\n").unwrap();
+
+    let target = Layout::resolve(
+        Os::Linux,
+        |name| match name {
+            "HOME" => Some(home.clone()),
+            "KRABB_CONFIG_DIR" => Some(named.clone()),
+            _ => None,
+        },
+        |_| true,
+    );
+
+    copy(&fixture.legacy, &target).unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(config.join("config.toml")).unwrap(),
+        "preset = \"standard\"\n"
+    );
+
+    assert_eq!(
+        std::fs::read_to_string(config.join("config.toml.replaced")).unwrap(),
+        "name = \"other\"\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_only_folder_still_receives_its_contents() {
+    let fixture = Fixture::new("readonly");
+    let folder = fixture.legacy.join("data/locked");
+
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("kept"), "yes").unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+
+    let target = fixture.target(Os::Linux);
+    let result = copy(&fixture.legacy, &target);
+
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let moved = target.data().join("data/locked");
+
+    result.unwrap();
+
+    assert_eq!(std::fs::read_to_string(moved.join("kept")).unwrap(), "yes");
+
+    std::fs::set_permissions(&moved, std::fs::Permissions::from_mode(0o700)).unwrap();
 }

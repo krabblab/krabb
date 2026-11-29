@@ -3,9 +3,11 @@ use std::path::{Path, PathBuf};
 
 /// Keep existing state usable until an offline migration moves it to the current layout.
 pub fn location(root: &Path, relative: &str, legacy: &str) -> PathBuf {
-    let current = root.join(relative);
-    let previous = root.join(legacy);
+    existing(root.join(relative), root.join(legacy))
+}
 
+/// CURRENT, unless only PREVIOUS is there, as a file an older Krabb left behind.
+pub fn existing(current: PathBuf, previous: PathBuf) -> PathBuf {
     if std::fs::symlink_metadata(&current).is_err() && std::fs::symlink_metadata(&previous).is_ok()
     {
         previous
@@ -128,6 +130,12 @@ impl Layout {
         Self::resolve(Os::current(), |name| std::env::var_os(name), Path::exists)
     }
 
+    /// The folders a home from before this layout moves to, from this process's variables.
+    pub fn target() -> Self {
+        // Reporting every path as present rules out the older home, and nothing else.
+        Self::resolve(Os::current(), |name| std::env::var_os(name), |_| true)
+    }
+
     /// The layout of the home whose data folder is ROOT.
     ///
     /// A root other than this process's own, such as one a test or a command names, keeps
@@ -187,9 +195,10 @@ impl Layout {
             Os::Linux => {
                 let state = xdg("XDG_STATE_HOME", ".local/state").join("krabb");
 
-                let runtime = read("XDG_RUNTIME_DIR")
-                    .filter(|path| path.is_absolute())
-                    .map_or_else(|| state.join("run"), |path| path.join("krabb"));
+                // The daemon's lock lives here, so it must not depend on `XDG_RUNTIME_DIR`,
+                // which ssh, cron, and `sudo -u` shells lack while the service has it: two
+                // folders would let two daemons own one home.
+                let runtime = state.join("run");
 
                 [
                     xdg("XDG_CONFIG_HOME", ".config").join("krabb"),
@@ -204,9 +213,9 @@ impl Layout {
                 let library = home.join("Library");
                 let support = library.join("Application Support").join("Krabb");
 
-                let runtime = read("TMPDIR")
-                    .filter(|path| path.is_absolute())
-                    .map_or_else(|| support.join("run"), |path| path.join("krabb"));
+                // `$TMPDIR` differs between a login shell and a launchd job, and macOS deletes
+                // old files there, so the daemon's lock and address stay with data.
+                let runtime = support.join("run");
 
                 [
                     support.clone(),
@@ -296,7 +305,10 @@ impl Layout {
 
 /// Where Krabb kept every kind before this layout, and still does until a home is migrated.
 pub fn legacy_root(read: &impl Fn(&str) -> Option<PathBuf>) -> PathBuf {
-    read("XDG_CONFIG_HOME").unwrap_or_else(|| user_home(read).join(".config")).join("krabb")
+    read("XDG_CONFIG_HOME")
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| user_home(read).join(".config"))
+        .join("krabb")
 }
 
 fn user_home(read: &impl Fn(&str) -> Option<PathBuf>) -> PathBuf {
@@ -306,6 +318,7 @@ fn user_home(read: &impl Fn(&str) -> Option<PathBuf>) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use std::collections::BTreeMap;
 
     #[test]
@@ -382,7 +395,7 @@ mod tests {
                 "/x/data/krabb",
                 "/x/state/krabb",
                 "/home/a/.cache/krabb",
-                "/run/user/1000/krabb",
+                "/x/state/krabb/run",
             ]
         );
     }
@@ -399,7 +412,7 @@ mod tests {
                 "/Users/a/Library/Application Support/Krabb",
                 "/Users/a/Library/Logs/Krabb",
                 "/Users/a/Library/Caches/Krabb",
-                "/var/folders/x/T/krabb",
+                "/Users/a/Library/Application Support/Krabb/run",
             ]
         );
     }
@@ -498,18 +511,22 @@ mod tests {
         assert_eq!(standard.locate("config.toml"), Path::new("/h/.config/krabb/config.toml"));
         assert_eq!(standard.locate(".metadata.lock"), Path::new("/h/.config/krabb/.metadata.lock"));
         assert_eq!(standard.locate("logs/debug"), Path::new("/h/.local/state/krabb/logs/debug"));
+
         assert_eq!(
             standard.locate("cache/plugin-index"),
             Path::new("/h/.cache/krabb/plugin-index")
         );
+
         assert_eq!(
             standard.locate("run/ipc.token"),
             Path::new("/h/.local/state/krabb/run/ipc.token")
         );
+
         assert_eq!(
             standard.locate("credentials.json"),
             Path::new("/h/.local/share/krabb/credentials.json")
         );
+
         assert_eq!(standard.locate("plugins/x"), Path::new("/h/.local/share/krabb/plugins/x"));
     }
 

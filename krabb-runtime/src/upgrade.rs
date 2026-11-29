@@ -58,6 +58,16 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
 
     ensure_real_directory(root)?;
 
+    // A version from before the home moved knows only the old folder, so the home goes back
+    // first, before this process holds any lock inside the folder that moves.
+    let back = match snapshot::load(root)?.filter(|_| options.rollback) {
+        Some(point) => crate::migrate::before_rollback(root, point.created, options.yes, json)?,
+        None => None,
+    };
+
+    let moved = back.is_some();
+    let root = back.as_deref().unwrap_or(root);
+
     let _lock = lock_at(root, ".update.lock").map_err(|error| -> PluginError {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             "Another Krabb update is running.".into()
@@ -72,13 +82,7 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
             return Err(interrupted::BUSY.into());
         };
 
-        // A version from before the home moved knows only the old folder, so it goes back.
-        let created = snapshot::load(root)?.map(|point| point.created);
-        let moved = created.map(|created| crate::migrate::before_rollback(root, created));
-        let moved = moved.transpose()?.flatten();
-        let root = moved.as_deref().unwrap_or(root);
-
-        snapshot::rollback(root, &service_path(), options.yes, json).await?;
+        snapshot::rollback(root, &service_path(), options.yes || moved, json).await?;
 
         // A cancelled rollback keeps its recovery point, and with it what status reports.
         if snapshot::load(root)?.is_none() {

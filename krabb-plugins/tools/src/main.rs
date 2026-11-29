@@ -1515,7 +1515,12 @@ fn state_homes() -> &'static [PathBuf] {
 
         krabb_file::Kind::ALL
             .iter()
-            .filter_map(|kind| std::fs::canonicalize(layout.path(*kind)).ok())
+            .map(|kind| {
+                let path = layout.path(*kind);
+
+                // A folder made later, such as the cache, is hidden as well.
+                std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+            })
             .collect()
     })
 }
