@@ -244,6 +244,23 @@ install_service() {
     test ! -e "$path"
 }
 
+# Makes a home in the one-folder layout from before 0.1.0-rc.7 and checks the first command
+# moves it into the OS folders.
+install_layout() {
+    local base="$RUNNER_TEMP/layout" legacy data
+
+    legacy="$base/.config/krabb"
+
+    env HOME="$base" XDG_CONFIG_HOME= KRABB_HOME="$legacy" krabb --json init < /dev/null > /dev/null ||
+        fail "The one-folder home was not created."
+
+    data=$(env -u KRABB_HOME HOME="$base" XDG_CONFIG_HOME= krabb --json doctor < /dev/null |
+        jq -r .folders.data.path) || fail "Doctor failed after the move."
+
+    [ "$data" != "$legacy" ] || fail "The first command left the home in $legacy."
+    [ -f "$data/migrated.json" ] || fail "The moved home has no record of the move."
+}
+
 install_uninstall() {
     local path left
     runner_systemd
@@ -482,6 +499,7 @@ main() {
         shell) install_shell ;;
         daemon) install_daemon ;;
         service) install_service ;;
+        layout) install_layout ;;
         uninstall) install_uninstall ;;
         update-serve) update_serve ;;
         broken) update_broken ;;

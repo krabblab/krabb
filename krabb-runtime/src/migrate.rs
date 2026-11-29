@@ -283,6 +283,67 @@ pub(crate) fn relocation(data: &Path) -> std::io::Result<Option<Moved>> {
     Ok(record.map(|record| Moved { from: record.from, layout: Layout::of(data) }))
 }
 
+/// Moves a home from before 0.1.0-rc.7 before a command opens it, so nobody keeps the old
+/// layout past this release; the old layout reads only until 0.1.0-rc.8.
+///
+/// A failure leaves the old home in use and says how to retry, and a home moved back with
+/// `--undo` stays where it is until then.
+pub(crate) fn automatic(json: bool) {
+    let current = Layout::current();
+
+    if current.origin(Kind::Data) != Origin::Legacy {
+        return;
+    }
+
+    let declined = sibling(Layout::target().data(), "undone").is_ok_and(|kept| kept.exists());
+
+    if declined {
+        return;
+    }
+
+    // Standard error only, so a command's JSON output stays one document.
+    eprintln!("Moving the Krabb home into the folders your OS expects...");
+
+    match migrate(&current) {
+        Ok((message, _)) if !json => eprintln!("{message}"),
+
+        Ok(_) => {}
+
+        Err(error) => eprintln!(
+            "Could not move the Krabb home: {}\nIt keeps working where it is until 0.1.0-rc.8; \
+             retry with `krabb migrate`.",
+            sentence(error.to_string())
+        ),
+    }
+}
+
+/// What `krabb doctor` says about the layout of the home whose data is ROOT: an older home
+/// still to move, or a `KRABB_HOME` that names the folder a home moved out of.
+pub(crate) fn hint(root: &Path) -> Option<String> {
+    let current = Layout::of(root);
+
+    if current.origin(Kind::Data) == Origin::Legacy {
+        return Some(
+            "kept in one folder from before 0.1.0-rc.7; move it with `krabb migrate`, which \
+             0.1.0-rc.8 requires"
+                .into(),
+        );
+    }
+
+    let read = |name: &str| {
+        let value = std::env::var_os(name).filter(|value| !value.is_empty())?;
+
+        (name != "KRABB_HOME").then(|| PathBuf::from(value))
+    };
+
+    let old = krabb_file::legacy_root(&read);
+    let named = current.origin(Kind::Data) == Origin::Home && current.data() == old;
+
+    (named && Layout::target().data().is_dir()).then(|| {
+        format!("KRABB_HOME names {}, which the home moved out of; unset it", old.display())
+    })
+}
+
 pub(crate) fn load(data: &Path) -> Result<Option<Record>, PluginError> {
     let Some(bytes) = krabb_file::load(data.join(RECORD), RECORD_LIMIT)? else {
         return Ok(None);

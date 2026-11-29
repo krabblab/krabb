@@ -33,7 +33,9 @@ the profile folder.
 
 ## Moving An Older Home
 
-`krabb migrate` moves a home kept in `~/.config/krabb` into the folders above:
+Homes from before 0.1.0-rc.7 kept every kind in `~/.config/krabb`. The first command
+after updating moves such a home into the folders above, a service that runs from it
+included, and says so; `krabb migrate` does the same by hand. Moving takes these steps:
 
 1. It stops the service, if one runs from that home.
 2. It copies everything except locks and caches into a staging folder beside the new data
@@ -42,14 +44,19 @@ the profile folder.
 3. One rename makes the copy the home, then the service is installed again for the new
    folders and started.
 
-An interrupted move leaves the old home in use, and running `krabb migrate` again starts
-over. The old folder stays until `krabb migrate --finish` deletes it; on Linux its
+A move that fails or is interrupted leaves the old home in use, and the next command tries
+again. The old layout keeps working through 0.1.0-rc.7 only: 0.1.0-rc.8 opens no home
+until it has moved, and `krabb doctor` says when one still needs to.
+
+The old folder stays until `krabb migrate --finish` deletes it; on Linux its
 `config.toml` and `plugins.lock` stay, since that folder is the config folder.
-`krabb migrate --undo` moves back and keeps changes made since the move in a
-`<data>.undone` folder, and `krabb update --rollback` to a version from before the move
-asks, then moves back first. A different `config.toml` already in the config folder is
-kept as `config.toml.replaced`. On Windows a link inside the home stops the move, since
-it cannot be copied as a link there.
+`krabb migrate --undo` moves back, keeps changes made since the move in a
+`<data>.undone` folder, and keeps the home where it is until 0.1.0-rc.8. `krabb update
+--rollback` to a version from before the move asks, then moves back first. A different
+`config.toml` already in the config folder is kept as `config.toml.replaced`. On Windows
+a link inside the home stops the move, since it cannot be copied as a link there. If you
+set `KRABB_HOME` to `~/.config/krabb` yourself, unset it once the home moved; `krabb
+doctor` reminds you.
 
 ## Inside The Home
 

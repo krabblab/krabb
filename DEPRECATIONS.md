@@ -78,8 +78,8 @@ A bridge is any code that keeps an old interface working.
 
 | Bridge | Deprecated in | Removed in |
 | --- | --- | --- |
+| Homes kept in one folder before 0.1.0-rc.7 | 0.1.0-rc.7 | 0.1.0-rc.8 |
 
-No bridges are pending.
 
 ## Home Schema Floor
 

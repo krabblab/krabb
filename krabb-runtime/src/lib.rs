@@ -1963,6 +1963,10 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         upgrade::before_command(&home(), &service_path(), json).await?;
     }
 
+    if moves(&cli.command) && !cfg!(test) {
+        migrate::automatic(json);
+    }
+
     if schema_gated(&cli.command) {
         schema::check(&home())?;
     }
@@ -2025,6 +2029,13 @@ fn recovers(command: &Command) -> bool {
         command,
         Command::Version(_) | Command::Completion { .. } | Command::Update(_) | Command::Migrate(_)
     )
+}
+
+/// Whether COMMAND first moves a home from before 0.1.0-rc.7; reading the version, completing
+/// shells, moving by hand, and rolling back to the old layout do not.
+fn moves(command: &Command) -> bool {
+    !matches!(command, Command::Version(_) | Command::Completion { .. } | Command::Migrate(_))
+        && !matches!(command, Command::Update(options) if options.rollback)
 }
 
 fn schema_gated(command: &Command) -> bool {
