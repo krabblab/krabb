@@ -143,7 +143,7 @@ fn grants(root: &Path, id: &str) -> Result<usize, PluginError> {
     let config: Config = toml::from_str(&rendered)?;
 
     config.validate().map_err(|error| -> PluginError { error.into() })?;
-    secure(root.join("config.toml"), rendered.as_bytes())?;
+    secure(crate::home::at(&root, "config.toml"), rendered.as_bytes())?;
     info!(plugin = id, grants = removed, "Plugin sharing grants revoked.");
 
     Ok(removed)
@@ -162,7 +162,7 @@ pub(super) fn restored(root: &Path, id: &str) -> Result<usize, PluginError> {
     let removed = unshare(&mut document, id);
 
     if removed > 0 {
-        secure(root.join("config.toml"), document.to_string().as_bytes())?;
+        secure(crate::home::at(&root, "config.toml"), document.to_string().as_bytes())?;
         info!(plugin = id, grants = removed, "Restored plugin sharing grants revoked again.");
     }
 

@@ -183,7 +183,7 @@ pub(crate) fn import_krabfile_at_mode(
 
     validate_krabfile_spec(&file, &path)?;
 
-    let destination = root.join("config.toml");
+    let destination = crate::home::at(&root, "config.toml");
 
     let previous_config = load_config_text(root)?;
 
@@ -199,8 +199,18 @@ pub(crate) fn import_krabfile_at_mode(
     init_at(root)?;
 
     let backup = super::temp("krabb-import")?;
-    let saved = ["plugins.lock".to_owned(), "plugins".to_owned()];
-    let entries = krabb_migrations::recovery::save(root, &backup.join("home"), &saved);
+    // The lock sits with config, which may be apart from the plugins in data.
+    let config = krabb_file::Layout::of(root).config().to_path_buf();
+    let lock = ["plugins.lock".to_owned()];
+
+    let entries =
+        krabb_migrations::recovery::save(root, &backup.join("home"), &["plugins".to_owned()])
+            .and_then(|home| {
+                Ok((
+                    home,
+                    krabb_migrations::recovery::save(&config, &backup.join("config"), &lock)?,
+                ))
+            });
 
     let entries = match entries {
         Ok(entries) => entries,
@@ -270,7 +280,8 @@ pub(crate) fn import_krabfile_at_mode(
         Err(_) => {
             let _lock = metadata_lock(root)?;
 
-            krabb_migrations::recovery::restore(root, &backup.join("home"), &entries)
+            krabb_migrations::recovery::restore(root, &backup.join("home"), &entries.0)?;
+            krabb_migrations::recovery::restore(&config, &backup.join("config"), &entries.1)
         }
     };
 

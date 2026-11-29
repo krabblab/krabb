@@ -1223,7 +1223,7 @@ async fn session_command(
             format!(
                 "Shell access is disabled in the running daemon. Enable `clients.{client_id}.shell` \
                  in {}.",
-                state.home.join("config.toml").display()
+                crate::home::at(&state.home, "config.toml").display()
             )
         };
 
@@ -2852,10 +2852,8 @@ pub async fn call(
     params: Value,
 ) -> io::Result<Value> {
     let home = home.as_ref();
-    let token = std::fs::read_to_string(krabb_file::location(home, "run/ipc.token", "ipc.token"))?
-        .trim()
-        .to_owned();
-    let port = std::fs::read_to_string(krabb_file::location(home, "run/ipc.port", "ipc.port"))?
+    let token = std::fs::read_to_string(address(home, "ipc.token"))?.trim().to_owned();
+    let port = std::fs::read_to_string(address(home, "ipc.port"))?
         .trim()
         .parse::<u16>()
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
@@ -2878,6 +2876,18 @@ pub async fn call(
         (Some(value), _) => Ok(value),
         (_, Some(error)) => Err(io::Error::new(io::ErrorKind::PermissionDenied, error.message)),
         _ => Err(io::Error::new(io::ErrorKind::InvalidData, "IPC response was empty.")),
+    }
+}
+
+/// The daemon's NAME file in its runtime folder, or beside the data of a home from before it.
+fn address(home: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let current = crate::home::at(home, &format!("run/{name}"));
+    let legacy = home.join(name);
+
+    if std::fs::symlink_metadata(&current).is_err() && std::fs::symlink_metadata(&legacy).is_ok() {
+        legacy
+    } else {
+        current
     }
 }
 

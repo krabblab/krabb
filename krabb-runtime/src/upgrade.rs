@@ -404,7 +404,7 @@ async fn refresh(root: &Path, krabb: &Path) -> Refresh {
 
     let status = tokio::process::Command::new(krabb)
         .args(["plugin", "update"])
-        .env("KRABB_HOME", root)
+        .envs(crate::home::child_variables(root))
         .stdin(std::process::Stdio::inherit())
         .stdout(std::process::Stdio::inherit())
         .stderr(std::process::Stdio::inherit())
@@ -459,7 +459,7 @@ async fn activate(
 
     let mut command = tokio::process::Command::new(&binaries[0]);
 
-    command.arg("update").arg("--finish").arg(&staged.dir).env("KRABB_HOME", root);
+    command.arg("update").arg("--finish").arg(&staged.dir).envs(crate::home::child_variables(root));
 
     if start {
         command.arg("--start");

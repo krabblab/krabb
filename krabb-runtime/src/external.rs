@@ -349,7 +349,7 @@ pub(crate) async fn tui_command(
         .env_clear()
         .arg("--krabb-cli")
         .args(args)
-        .env("KRABB_HOME", root)
+        .envs(crate::home::child_variables(root))
         .env("KRABB_NAME", &config.name)
         .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|value| ("LLVM_PROFILE_FILE", value)))
         .envs(DISPLAY.iter().filter_map(|name| std::env::var_os(name).map(|value| (name, value))))
@@ -421,7 +421,7 @@ pub(crate) async fn require_tui_daemon(
     Err(format!(
         "The Krabb service is running but not answering yet.\nIf the keychain asks for \
          access, choose Always Allow; otherwise see the log in {}.",
-        root.join("logs").display()
+        crate::home::at(&root, "logs").display()
     )
     .into())
 }

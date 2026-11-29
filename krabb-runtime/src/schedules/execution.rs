@@ -1269,7 +1269,7 @@ pub(crate) fn schedule_log_filename(name: &str, task_id: u64) -> String {
 }
 
 pub(crate) fn schedule_log_path(home_root: &Path, task_id: u64) -> std::io::Result<PathBuf> {
-    let directory = home_root.join("logs/schedules");
+    let directory = crate::home::at(&home_root, "logs/schedules");
     let suffix = format!("-{task_id}.jsonl");
     let entries = match std::fs::read_dir(&directory) {
         Ok(entries) => entries,
@@ -1362,7 +1362,7 @@ pub(crate) fn scheduler_log(
     let task_id = task["id"].as_u64().unwrap_or_default();
     let run_id = task["run_id"].as_u64();
     let name = task["name"].as_str().unwrap_or_default();
-    let directory = home_root.join("logs/schedules");
+    let directory = crate::home::at(&home_root, "logs/schedules");
     let filename = schedule_log_filename(name, task_id);
     let path = directory.join(filename);
     let legacy = directory.join(format!("{task_id}.jsonl"));

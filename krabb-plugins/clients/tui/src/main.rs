@@ -336,7 +336,7 @@ async fn run_one_shot(options: TuiOptions, prompt: String) -> krabb_core::Result
         .or_else(|| std::env::var("KRABB_MODEL").ok())
         .unwrap_or_else(|| DEFAULT_MODEL.into());
 
-    let home = std::env::var("KRABB_HOME").unwrap_or_else(|_| ".config/krabb".into());
+    let home = data_home();
 
     require_daemon(&home).await?;
 
@@ -385,7 +385,7 @@ async fn run_interactive(options: TuiOptions) -> krabb_core::Result<Option<Strin
         .or_else(|| std::env::var("KRABB_MODEL").ok())
         .unwrap_or_else(|| DEFAULT_MODEL.into());
 
-    let home = std::env::var("KRABB_HOME").unwrap_or_else(|_| ".config/krabb".into());
+    let home = data_home();
 
     require_daemon(&home).await?;
 
@@ -2393,6 +2393,29 @@ async fn local_aware(home: String, method: String, params: Value) -> krabb_core:
     }
 }
 
+/// The data folder of the home the host named, or of this user's own home.
+fn data_home() -> String {
+    std::env::var("KRABB_HOME")
+        .unwrap_or_else(|_| krabb_file::Layout::current().data().display().to_string())
+}
+
+/// Where RELATIVE, as a one-folder home names it, lives for the home whose data is HOME.
+fn located(home: &str, relative: &str) -> PathBuf {
+    krabb_file::Layout::of(std::path::Path::new(home)).locate(relative)
+}
+
+/// The daemon's NAME file in its runtime folder, or beside the data of a home from before it.
+fn daemon_file(home: &str, name: &str) -> PathBuf {
+    let current = located(home, &format!("run/{name}"));
+    let legacy = std::path::Path::new(home).join(name);
+
+    if std::fs::symlink_metadata(&current).is_err() && std::fs::symlink_metadata(&legacy).is_ok() {
+        legacy
+    } else {
+        current
+    }
+}
+
 async fn require_daemon(home: &str) -> krabb_core::Result<()> {
     control(home, "status", serde_json::json!({})).await.map(|_| ()).map_err(|error| match error {
         ControlError::Unavailable(_) => krabb_core::Error::Denied(
@@ -2976,7 +2999,7 @@ where
         Err(error) => error,
     };
 
-    let directory = PathBuf::from(home).join("logs/schedules");
+    let directory = located(home, "logs/schedules");
     let prefix = format!("{selector}-");
     let entries = match std::fs::read_dir(&directory) {
         Ok(entries) => entries,
@@ -3006,7 +3029,7 @@ fn read_schedule_history(
     id: u64,
     page: usize,
 ) -> Result<(Vec<Value>, usize, PathBuf), String> {
-    let directory = PathBuf::from(home).join("logs/schedules");
+    let directory = located(home, "logs/schedules");
     let suffix = format!("-{id}.jsonl");
     let path = match std::fs::read_dir(&directory) {
         Ok(entries) => entries
@@ -4714,24 +4737,18 @@ async fn control_as(
     events: Option<mpsc::UnboundedSender<EngineEvent>>,
     unattended: bool,
 ) -> std::result::Result<Value, ControlError> {
-    let token = tokio::fs::read_to_string(krabb_file::location(
-        std::path::Path::new(home),
-        "run/ipc.token",
-        "ipc.token",
-    ))
-    .await
-    .map_err(unavailable_before_delivery)?;
+    let token = tokio::fs::read_to_string(daemon_file(home, "ipc.token"))
+        .await
+        .map_err(unavailable_before_delivery)?;
 
-    let port = tokio::fs::read_to_string(krabb_file::location(
-        std::path::Path::new(home),
-        "run/ipc.port",
-        "ipc.port",
-    ))
-    .await
-    .map_err(unavailable_before_delivery)?
-    .trim()
-    .parse::<u16>()
-    .map_err(|error| krabb_core::Error::Denied(format!("The daemon port is invalid: {error}.")))?;
+    let port = tokio::fs::read_to_string(daemon_file(home, "ipc.port"))
+        .await
+        .map_err(unavailable_before_delivery)?
+        .trim()
+        .parse::<u16>()
+        .map_err(|error| {
+            krabb_core::Error::Denied(format!("The daemon port is invalid: {error}."))
+        })?;
 
     let streaming_turn = matches!(method, "session.answer" | "session.command");
     let negotiate = method == "session.answer";

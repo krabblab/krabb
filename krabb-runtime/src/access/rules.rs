@@ -211,7 +211,7 @@ fn edit(
     root: &Path,
     change: impl FnOnce(&mut toml_edit::ArrayOfTables) -> Result<bool, PluginError>,
 ) -> Result<(), PluginError> {
-    let path = root.join("config.toml");
+    let path = crate::home::at(&root, "config.toml");
     let text = crate::load_config_text(root)?.ok_or("Configuration was not found.")?;
     let mut document = text.parse::<toml_edit::DocumentMut>()?;
 

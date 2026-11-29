@@ -19,6 +19,7 @@ const INVALID: &str = "The record of plugins uninstalled since the update is inv
 const PLUGINS_LOCK: &str = ".plugins.lock";
 const PLUGINS_WAIT: Duration = Duration::from_secs(30);
 const EXCLUDED: &[&str] = &["media", "workspaces"];
+const CONFIG: [&str; 2] = ["config.toml", "plugins.lock"];
 
 /// Recovery point record; a binary restored from it must be able to read it.
 #[derive(Debug, Deserialize, Serialize)]
@@ -30,6 +31,9 @@ pub(super) struct Point {
     pub service: bool,
     pub binaries: Vec<Saved>,
     pub home: Vec<Entry>,
+    /// `config.toml` and `plugins.lock`, when they live in a config folder apart from data.
+    #[serde(default)]
+    pub config: Vec<Entry>,
     /// The service definition before the update, when one was installed.
     #[serde(default)]
     pub definition: Option<Saved>,
@@ -71,6 +75,14 @@ pub(super) fn create(
         recovery::remove(&directory)?;
 
         let home = recovery::save(root, &directory.join("home"), &paths(root)?)?;
+
+        let config = match separate_config(root) {
+            Some(folder) => {
+                recovery::save(&folder, &directory.join("config"), &CONFIG.map(str::to_owned))?
+            }
+            None => Vec::new(),
+        };
+
         let mut saved = Vec::with_capacity(binaries.len());
 
         for (index, path) in binaries.iter().enumerate() {
@@ -100,6 +112,7 @@ pub(super) fn create(
             service,
             binaries: saved,
             home,
+            config,
             definition,
         };
 
@@ -166,6 +179,10 @@ pub(super) async fn restore_with(
     }
 
     recovery::restore(root, &directory.join("home"), &point.home)?;
+
+    if let Some(folder) = separate_config(root).filter(|_| !point.config.is_empty()) {
+        recovery::restore(&folder, &directory.join("config"), &point.config)?;
+    }
 
     if let Some(saved) = &point.definition
         && put_back(&directory, saved, service)?
@@ -341,10 +358,19 @@ fn write(root: &Path, point: &Point) -> Result<(), PluginError> {
     Ok(())
 }
 
+/// The config folder of ROOT's home, when it is apart from the data folder.
+fn separate_config(root: &Path) -> Option<PathBuf> {
+    let layout = krabb_file::Layout::of(root);
+
+    (layout.config() != root).then(|| layout.config().to_path_buf())
+}
+
 pub(super) fn paths(root: &Path) -> Result<Vec<String>, PluginError> {
-    let mut paths = ["config.toml", "plugins.lock", krabb_migrations::MARKER, "plugins"]
-        .map(str::to_owned)
-        .to_vec();
+    let mut paths = vec![krabb_migrations::MARKER.to_owned(), "plugins".to_owned()];
+
+    if separate_config(root).is_none() {
+        paths.extend(CONFIG.map(str::to_owned));
+    }
 
     match std::fs::read_dir(root.join("data")) {
         Ok(entries) => {

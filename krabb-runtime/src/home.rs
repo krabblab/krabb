@@ -22,18 +22,55 @@ pub(crate) fn valid(id: &str) -> bool {
         && id.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
+/// The data folder of this process's home; every other kind is found from it with [`at`].
 pub(crate) fn home() -> PathBuf {
-    std::env::var_os("KRABB_HOME").map(PathBuf::from).unwrap_or_else(|| {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                std::env::var_os("HOME")
-                    .or_else(|| std::env::var_os("USERPROFILE"))
-                    .map_or_else(|| PathBuf::from("."), PathBuf::from)
-                    .join(".config")
-            })
-            .join(NAME)
-    })
+    krabb_file::Layout::current().data().to_path_buf()
+}
+
+/// Where RELATIVE, as a one-folder home names it, lives for the home whose data is ROOT.
+pub(crate) fn at(root: &Path, relative: &str) -> PathBuf {
+    krabb_file::Layout::of(root).locate(relative)
+}
+
+/// Creates the private folder RELATIVE names for ROOT's home, wherever its kind lives.
+pub(crate) fn folder(root: &Path, relative: &str) -> std::io::Result<PathBuf> {
+    let path = at(root, relative);
+
+    match path.strip_prefix(root) {
+        Ok(inner) => krabb_file::directory(root, inner),
+
+        Err(_) => {
+            ensure_real_directory(&path)?;
+            private(&path)?;
+
+            Ok(path)
+        }
+    }
+}
+
+/// The variables a child process needs to find ROOT's home as this process does.
+///
+/// A one-folder home needs only `KRABB_HOME`; a split one also names each folder, since
+/// those variables win over `KRABB_HOME`.
+pub(crate) fn child_variables(root: &Path) -> Vec<(&'static str, PathBuf)> {
+    let layout = krabb_file::Layout::of(root);
+    let mut variables = vec![("KRABB_HOME", root.to_path_buf())];
+
+    if !layout.is_single() {
+        variables.extend(layout.variables().into_iter().map(|(name, path)| (name, path.into())));
+    }
+
+    variables
+}
+
+#[cfg(unix)]
+fn private(path: &Path) -> std::io::Result<()> {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+}
+
+#[cfg(not(unix))]
+fn private(_: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 pub(crate) fn workspace_root_at(home_root: &Path) -> PathBuf {
@@ -55,7 +92,7 @@ pub(crate) fn init(
 
     let reset_existing = force && root.exists();
 
-    if regular_file_present(&root.join("config.toml")) && !force {
+    if regular_file_present(&crate::home::at(&root, "config.toml")) && !force {
         if json {
             println!(
                 "{}",
@@ -142,12 +179,13 @@ pub(crate) fn init_at_with_force(
 
 pub(crate) fn initialize_home(root: &Path, force_config: bool) -> std::io::Result<()> {
     ensure_real_directory(root)?;
+    folder(root, ".metadata.lock")?;
     ensure_real_directory(&root.join("plugins"))?;
     ensure_real_directory(&root.join("data"))?;
     ensure_real_directory(&root.join("data/schedules"))?;
-    ensure_real_directory(&root.join("logs"))?;
-    ensure_real_directory(&root.join("logs/debug"))?;
-    ensure_real_directory(&root.join("logs/schedules"))?;
+    ensure_real_directory(&crate::home::at(&root, "logs"))?;
+    ensure_real_directory(&crate::home::at(&root, "logs/debug"))?;
+    ensure_real_directory(&crate::home::at(&root, "logs/schedules"))?;
 
     for relative in [
         "run",
@@ -158,7 +196,7 @@ pub(crate) fn initialize_home(root: &Path, force_config: bool) -> std::io::Resul
         "data/workspaces",
         "worktrees",
     ] {
-        krabb_file::directory(root, Path::new(relative))?;
+        folder(root, relative)?;
     }
 
     let workspace = root.join("workspace");
@@ -171,9 +209,9 @@ pub(crate) fn initialize_home(root: &Path, force_config: bool) -> std::io::Resul
             root.join("plugins").as_path(),
             root.join("data").as_path(),
             root.join("data/schedules").as_path(),
-            root.join("logs").as_path(),
-            root.join("logs/debug").as_path(),
-            root.join("logs/schedules").as_path(),
+            crate::home::at(&root, "logs").as_path(),
+            crate::home::at(&root, "logs/debug").as_path(),
+            crate::home::at(&root, "logs/schedules").as_path(),
             workspace.as_path(),
         ] {
             let mut permissions = std::fs::metadata(directory)?.permissions();
@@ -184,7 +222,7 @@ pub(crate) fn initialize_home(root: &Path, force_config: bool) -> std::io::Resul
 
     {
         let _lock = metadata_lock(root)?;
-        let config_path = root.join("config.toml");
+        let config_path = crate::home::at(&root, "config.toml");
         let existing = load_metadata(&config_path, LOCK_LIMIT)?;
 
         if force_config || existing.is_none() {

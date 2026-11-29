@@ -2040,6 +2040,7 @@ name = "krabb-log"
 version = "0.1.0-rc.6"
 dependencies = [
  "krabb-date",
+ "krabb-file",
  "serde_json",
  "tokio",
  "tokio-tungstenite",

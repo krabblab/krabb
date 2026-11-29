@@ -252,7 +252,7 @@ pub(crate) fn clipboard() -> Result<Attachment, String> {
 
     let nonce = nonce.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     let directory = std::env::var_os("KRABB_HOME")
-        .map(|home| PathBuf::from(home).join("run"))
+        .map(|home| krabb_file::Layout::of(Path::new(&home)).runtime().to_path_buf())
         .unwrap_or_else(std::env::temp_dir);
     let path = directory.join(format!("clipboard-{nonce}.png"));
 
