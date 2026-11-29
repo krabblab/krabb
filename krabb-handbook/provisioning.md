@@ -30,11 +30,10 @@ ask a question fails instead of waiting.
 5. **Plugins.** For each plugin in `KRABB_PLUGINS`, `krabb --json plugin install <id>
    --yes`. A channel's owner comes from `KRABB_OWNER_<ID>`, such as
    `KRABB_OWNER_TELEGRAM`, through `krabb --json config set channels.<id>.owner=…`. A
-   plugin that needs setup runs `krabb --json <id> setup --from-env --no-activate`, which
+   plugin with secrets or settings runs `krabb --json <id> setup --from-env --no-activate`, which
    reads each of its secrets and settings from the variable of the same name, such as
    `KRABB_TELEGRAM_TOKEN`. When its connection check fails, the script warns and goes on.
-   A plugin that is already set up is left as it is, so a new token needs
-   `krabb <id> setup --from-env` run again.
+   Running the script again saves new values, such as a rotated token, and keeps the rest.
 6. **Service.** `krabb --json service install` and `krabb --json service start`. Set
    `KRABB_PROVISION_SERVICE=0` to skip them, for example in a container that runs
    `krabb-daemon` itself.

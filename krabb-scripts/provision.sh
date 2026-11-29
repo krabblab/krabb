@@ -37,7 +37,7 @@ krabb_json() {
     krabb --json "$@" > /dev/null || fail "$@"
 }
 
-# Installs plugin ID, then sets it up from the environment when it still needs setup.
+# Installs plugin ID, then saves its secrets and settings from the environment when it has any.
 plugin() {
     local id=$1 owner list report
 
@@ -51,9 +51,10 @@ plugin() {
     fi
 
     # Captured first, so a failing list stops the script instead of reading as "no setup".
+    # Health is no guide here: an exported secret already counts as set up, but is not saved.
     list=$(krabb --json plugin list) || fail plugin list
 
-    if jq -e --arg id "$id" '.items[] | select(.id == $id and .health == "needs setup")' \
+    if jq -e --arg id "$id" '.items[] | select(.id == $id and .setup_command != null)' \
         <<< "$list" > /dev/null; then
         step "Set up the $id plugin from the environment"
         report=$(krabb --json "$id" setup --from-env --no-activate) || fail "$id" setup
