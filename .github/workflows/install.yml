@@ -129,5 +129,9 @@ jobs:
         name: Run Krabb As A System Service
         run: ${{ env.KRABB_DRILL }} system
 
+      - if: matrix.os != 'windows'
+        name: Move A Home From Before rc.7
+        run: ${{ env.KRABB_DRILL }} layout
+
       - name: Uninstall And Purge
         run: ${{ env.KRABB_DRILL }} uninstall

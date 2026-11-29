@@ -173,6 +173,7 @@ pub(crate) fn doctor_at(
                 "mode": if krabb_file::system() { "system" } else { "user" },
                 "account": krabb_file::system().then_some(crate::system::ACCOUNT),
                 "folders": crate::home::folders(root),
+                "layout": crate::migrate::hint(root),
                 "plugin_integrity": "valid",
                 "plugins": {
                     "directory_present": plugins_directory_present,
@@ -277,6 +278,10 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
 
     if krabb_file::system() {
         parts.insert(0, "Mode: system service".to_owned());
+    }
+
+    if let Some(hint) = crate::migrate::hint(root) {
+        parts.push(format!("Layout: {hint}"));
     }
 
     parts.extend([

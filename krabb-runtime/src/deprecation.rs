@@ -10,7 +10,8 @@ pub(crate) struct Bridge {
 }
 
 /// Every bridge in the code; DEPRECATIONS.md lists the same ones.
-pub(crate) const BRIDGES: &[Bridge] = &[];
+pub(crate) const BRIDGES: &[Bridge] =
+    &[Bridge { what: "Homes kept in one folder before 0.1.0-rc.7", removed_in: "0.1.0-rc.8" }];
 
 mod tests {
     use super::*;

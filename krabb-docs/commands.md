@@ -817,7 +817,8 @@ their own.
 ### Moving An Older Home
 
 `krabb migrate` moves a home kept in one folder, such as `~/.config/krabb`, into the
-folders the OS expects, and restarts the service on them. `krabb migrate --finish` deletes
+folders the OS expects, and restarts the service on them. The first command after
+updating from before 0.1.0-rc.7 does this on its own. `krabb migrate --finish` deletes
 the old folder once the moved home works, and `krabb migrate --undo` moves back. See
 [Storage](storage.md#moving-an-older-home) for each step.
 ## Providers And Agent Interoperability
