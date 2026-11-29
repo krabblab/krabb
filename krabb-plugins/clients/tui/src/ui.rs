@@ -2,10 +2,12 @@
 mod budget;
 mod copy;
 mod highlight;
+mod parked;
 mod pointer;
 mod reconnect;
 mod rich;
 mod selection;
+mod tabs;
 
 use krabb_core::{
     Result,
@@ -90,6 +92,8 @@ const APPROVAL_LIFE: Duration = Duration::from_secs(300);
 const ESCAPE_GRACE: Duration = Duration::from_secs(1);
 /// Input events handled before the next redraw, so a burst of wheel ticks draws once.
 const EVENT_BATCH: usize = 64;
+/// How often tabs in the background check their session, slower than the one shown.
+const BACKGROUND_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const TYPEWRITER_BACKLOG: usize = 96;
 const TYPEWRITER_BURST: usize = 2;
 const TYPEWRITER_CATCHUP_BURST: usize = 12;
@@ -315,6 +319,15 @@ struct App {
     pointer: pointer::Pointer,
     /// Whether to wrap links in OSC 8 sequences, so the terminal can open them.
     hyperlinks: bool,
+    /// The open tabs, drawn as a bar once there are two, and which one is shown.
+    tab_labels: Vec<tabs::Label>,
+    current_tab: usize,
+    /// What a key or `/tab` asked for, which the loop carries out after the event.
+    tab_request: Option<tabs::Request>,
+    /// Set when a reply reaches this session while its tab is in the background.
+    unread: bool,
+    /// Set when an approval reaches this session while its tab is in the background.
+    waiting: bool,
 }
 
 struct TranscriptLayout {
@@ -525,15 +538,7 @@ where
     let history_path = super::data::plugin_file(&home, "tui", "history.json");
     let history = super::data::load_history(&history_path);
 
-    let (
-        mut command_tx,
-        mut output_rx,
-        mut session_rx,
-        mut engine_event_rx,
-        mut interrupt_tx,
-        mut wake_tx,
-        mut engine,
-    ) = spawn_engine(&home, &plugin, &model, &session, host);
+    let mut live = Live::new(spawn_engine(&home, &plugin, &model, &session, host));
 
     let (event_tx, mut event_rx) = mpsc::unbounded_channel();
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -596,13 +601,21 @@ where
 
     app.dismiss_approvals();
 
+    let (background_tx, mut background_rx) = mpsc::unbounded_channel();
+    let tabs_path = super::data::plugin_file(&home, "tui", "tabs.json");
+    let last_session_path = super::data::plugin_file(&home, "tui", "last-session.json");
+    let mut background_refresh = tokio::time::interval(BACKGROUND_REFRESH_INTERVAL);
+
+    background_refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut open_tabs = parked::Tabs::new(background_tx);
+
+    if let Some(saved) = tabs::load(&tabs_path) {
+        open_tabs.restore(saved, &app, &home, &plugin, &model, host).await;
+    }
+
     let mut buffer = [0_u8; 4096];
-    let mut engine_finished = false;
-    let mut session_events_open = true;
-    let mut engine_events_open = true;
     let mut quit = false;
     let mut closed = None;
-    let mut reconnect_at = None;
     let mut session_refresh = tokio::time::interval(SESSION_REFRESH_INTERVAL);
     let mut generation_refresh = tokio::time::interval(GENERATION_FRAME_INTERVAL);
     let mut statusline_refresh = tokio::time::interval(STATUSLINE_SCROLL_INTERVAL);
@@ -615,6 +628,34 @@ where
     let mut redraw = true;
 
     while !quit {
+        if let Some(request) = app.tab_request.take() {
+            open_tabs
+                .carry_out(
+                    request,
+                    &mut app,
+                    &mut live,
+                    &mut background_rx,
+                    &home,
+                    &plugin,
+                    &model,
+                    host,
+                )
+                .await;
+
+            let _ = tabs::save(&tabs_path, &open_tabs.saved(&app));
+
+            // Every tab's engine names its session as the last one when it starts, so the
+            // tab shown says so again.
+            let _ = super::data::save_last_session(&last_session_path, &app.session);
+        }
+
+        if open_tabs.dedupe(&mut app, &mut live, &mut background_rx, &home, host).await {
+            let _ = tabs::save(&tabs_path, &open_tabs.saved(&app));
+        }
+
+        app.tab_labels = open_tabs.labels(&app);
+        app.current_tab = open_tabs.current;
+
         if redraw {
             execute!(terminal.backend_mut(), terminal::BeginSynchronizedUpdate)?;
 
@@ -645,9 +686,9 @@ where
                     }
 
                     if (app.pointer.selection.is_some() && is_escape(&event))
-                        || !interrupt_generation(&event, &mut app, &interrupt_tx)
+                        || !interrupt_generation(&event, &mut app, &live.interrupt_tx)
                     {
-                        quit = handle_event(event, &mut app, &mut command_tx, engine_finished).await?;
+                        quit = handle_event(event, &mut app, &mut live.command_tx, live.engine_finished).await?;
                     }
 
                     if let Some(text) = app.pointer.copy.take() {
@@ -662,7 +703,7 @@ where
                     }
 
                     if std::mem::take(&mut app.engine_unreachable) {
-                        engine.abort();
+                        live.engine.abort();
                     }
 
                     persist_pending(&home, &mut app, host).await;
@@ -679,7 +720,8 @@ where
 
                     handled += 1;
 
-                    if !quit && handled < EVENT_BATCH {
+                    // Keys after a tab key belong to the tab it shows, so the batch ends there.
+                    if !quit && handled < EVENT_BATCH && app.tab_request.is_none() {
                         next = event_rx.try_recv().ok();
                     }
                 }
@@ -687,51 +729,10 @@ where
                 redraw = !moved_only || app.hover_changed();
             }
 
-            session = session_rx.recv(), if session_events_open => {
+            session = live.session_rx.recv(), if live.session_events_open => {
                 match session {
-                    Some(session) => {
-                        let renamed = app.pending_interactions.iter().any(
-                            |interaction| interaction.input.starts_with("/session rename "),
-                        );
-
-                        let created_input = app
-                            .pending_interactions
-                            .iter()
-                            .find(|interaction| {
-                                interaction.input.starts_with("/session create ")
-                                    || interaction.input.starts_with("/new ")
-                            })
-                            .map(|interaction| interaction.input.clone());
-
-                        if let Some(interaction) = app.pending_interactions.iter_mut().find(|interaction| {
-                            interaction.input.starts_with("/session rename ")
-                                || interaction.input.starts_with("/session create ")
-                                || interaction.input.starts_with("/new ")
-                        }) && (renamed || created_input.is_some()) {
-                            interaction.session = session.id.clone();
-                        }
-
-                        app.status = format!("Session {}", session_display_name(&session.id));
-
-                        if renamed {
-                            app.session = session.id;
-                            app.model = display_model(&session.model, app.model_available);
-
-                            app.workspace = session
-                                .workspace
-                                .unwrap_or_else(|| app.default_workspace.clone());
-                        } else if created_input.is_some() || app.session != session.id {
-                            app.restore_session(session);
-
-                            if let Some(input) = created_input {
-                                app.push_user(&input);
-                            }
-                        } else {
-                            app.refresh_session(session);
-                        }
-                    }
-
-                    None => session_events_open = false,
+                    Some(session) => app.apply_session(session),
+                    None => live.session_events_open = false,
                 }
             }
 
@@ -754,92 +755,22 @@ where
                     }
 
                     if startable {
-                        let _ = wake_tx.send(());
+                        let _ = live.wake_tx.send(());
                     }
                 }
 
                 retry_unsaved(&home, &mut app, host).await;
             }
 
-            event = engine_event_rx.recv(), if engine_events_open => {
+            event = live.engine_event_rx.recv(), if live.engine_events_open => {
                 match event {
-                    Some(crate::EngineEvent::GenerationStarted) => {
-                        app.generation_active = true;
-                        app.generation_started = Some(Instant::now());
-                        app.interrupt_requested = false;
-                        app.generation_message = random_generation_message();
-                    }
-
-                    Some(crate::EngineEvent::CompactionStarted) => {
-                        app.begin_compaction();
-                    }
-
-                    Some(crate::EngineEvent::CompactionFinished) => {
-                        app.finish_compaction();
-                    }
-
-                    Some(crate::EngineEvent::CommandStarted(name)) => {
-                        app.running_command = Some((name, Instant::now()));
-                    }
-
-                    Some(crate::EngineEvent::CommandFinished) => {
-                        app.running_command = None;
-                    }
-
-                    Some(crate::EngineEvent::UserSaved(line)) => {
-                        app.mark_user_line_saved(&line);
-                    }
-
-                    Some(crate::EngineEvent::GenerationFinished { interrupted }) => {
-                        app.finish_generation(interrupted);
-                    }
-
-                    Some(crate::EngineEvent::AssistantText(text)) => {
-                        let interactions = app.push_assistant_text(text);
+                    Some(event) => {
+                        let interactions = app.apply_engine_event(event);
 
                         persist_interactions(&home, &mut app, interactions, host).await;
                     }
 
-                    Some(crate::EngineEvent::SystemText(text)) => {
-                        app.push_system_output(&text);
-                    }
-
-                    Some(crate::EngineEvent::RequestFailed(text)) => {
-                        app.push_request_failure(&text);
-                    }
-
-                    Some(crate::EngineEvent::InputQueued { input, receipt }) => {
-                        app.queued_input(&input, &receipt, false)
-                    }
-
-                    Some(crate::EngineEvent::InputRejected { input, reason }) => {
-                        app.queued_input(&input, &reason, true)
-                    }
-
-                    Some(crate::EngineEvent::Queue(queue)) => app.queue = queue,
-
-                    Some(crate::EngineEvent::QueueStarted { id, text }) => {
-                        app.start_queued(&id, &text)
-                    }
-
-                    Some(crate::EngineEvent::ControlNotice(text)) => app.push_control_notice(&text),
-
-                    Some(crate::EngineEvent::SystemNotice(text)) => app.push_system(&text),
-
-                    Some(crate::EngineEvent::Approval { id, summary, notice }) => {
-                        app.issued.insert(id, summary);
-                        app.push_system(&notice);
-                    }
-
-                    Some(crate::EngineEvent::Progress(text)) => app.push_progress(&text),
-
-                    Some(crate::EngineEvent::DraftDiscarded) => app.discard_draft(),
-
-                    Some(crate::EngineEvent::AssistantFinished) => {
-                        app.finish_streamed_interactions();
-                    }
-
-                    None => engine_events_open = false,
+                    None => live.engine_events_open = false,
                 }
 
                 persist_pending(&home, &mut app, host).await;
@@ -855,10 +786,22 @@ where
 
             _ = statusline_refresh.tick() => {}
 
-            result = output_rx.read(&mut buffer), if !engine_finished => {
+            _ = background_refresh.tick() => {
+                redraw = open_tabs.poll(&home, host).await;
+            }
+
+            incoming = background_rx.recv() => {
+                // A background tab redraws the window only when its mark in the bar changes.
+                redraw = match incoming {
+                    Some((id, incoming)) => open_tabs.route(id, incoming, &mut app, &home, host).await,
+                    None => false,
+                };
+            }
+
+            result = live.output_rx.read(&mut buffer), if !live.engine_finished => {
                 match result {
                     Ok(0) => {
-                        engine_finished = true;
+                        live.engine_finished = true;
                         app.generation_active = false;
                         app.compaction_active = false;
                         app.reply_pending = false;
@@ -868,17 +811,17 @@ where
                         app.pending_clear = false;
                         app.context_output.clear();
 
-                        let failure = match (&mut engine).await {
+                        let failure = match (&mut live.engine).await {
                             Ok(Ok(())) => None,
                             Ok(Err(error)) => Some(error.to_string()),
                             Err(error) => Some(error.to_string()),
                         };
 
                         if let Some(error) = failure {
-                            session_events_open = false;
-                            engine_events_open = false;
+                            live.session_events_open = false;
+                            live.engine_events_open = false;
 
-                            reconnect_at = app
+                            live.reconnect_at = app
                                 .engine_failed(&error)
                                 .map(|delay| tokio::time::Instant::now() + delay);
 
@@ -906,8 +849,8 @@ where
                         let message = format!("\nOutput error: {error}");
                         app.capture_interaction_output(&message);
                         app.push_output(message);
-                        engine.abort();
-                        engine_finished = true;
+                        live.engine.abort();
+                        live.engine_finished = true;
                         app.generation_active = false;
                         app.compaction_active = false;
                         app.reply_pending = false;
@@ -921,37 +864,25 @@ where
                 }
             }
 
-            _ = sleep_until(reconnect_at), if engine_finished && reconnect_at.is_some() => {
-                reconnect_at = None;
+            _ = sleep_until(live.reconnect_at), if live.engine_finished && live.reconnect_at.is_some() => {
+                live.reconnect_at = None;
 
-                (
-                    command_tx,
-                    output_rx,
-                    session_rx,
-                    engine_event_rx,
-                    interrupt_tx,
-                    wake_tx,
-                    engine,
-                ) = spawn_engine(&home, &plugin, &model, &app.session, host);
-
-                engine_finished = false;
-                session_events_open = true;
-                engine_events_open = true;
+                live = Live::new(spawn_engine(&home, &plugin, &model, &app.session, host));
             }
         }
     }
 
-    if !engine_finished {
+    if !live.engine_finished {
         app.exiting = true;
         terminal.draw(|frame| draw(frame, &mut app))?;
-        let _ = command_tx.write_all(b"/quit\n").await;
+        let _ = live.command_tx.write_all(b"/quit\n").await;
 
-        if timeout(Duration::from_secs(2), &mut engine).await.is_err() {
-            engine.abort();
-            let _ = engine.await;
+        if timeout(Duration::from_secs(2), &mut live.engine).await.is_err() {
+            live.engine.abort();
+            let _ = live.engine.await;
         }
 
-        while let Ok(event) = engine_event_rx.try_recv() {
+        while let Ok(event) = live.engine_event_rx.try_recv() {
             match event {
                 crate::EngineEvent::AssistantText(text) => {
                     let interactions = app.push_assistant_text(text);
@@ -1005,7 +936,7 @@ where
         }
 
         loop {
-            let count = output_rx.read(&mut buffer).await?;
+            let count = live.output_rx.read(&mut buffer).await?;
 
             if count == 0 {
                 break;
@@ -1023,6 +954,10 @@ where
     for (mut unsaved, _) in std::mem::take(&mut app.unsaved) {
         let _ = save(&home, &mut unsaved, host).await;
     }
+
+    let _ = tabs::save(&tabs_path, &open_tabs.saved(&app));
+    let _ = super::data::save_last_session(&last_session_path, &app.session);
+    open_tabs.quit(&mut app, &mut background_rx, &home, host).await;
 
     cancelled.store(true, Ordering::Relaxed);
     let _ = tokio::task::spawn_blocking(move || event_thread.join()).await;
@@ -1047,6 +982,42 @@ type EngineLink = (
     tokio::task::JoinHandle<Result<()>>,
 );
 
+/// One session's engine and what the loop knows about it.
+struct Live {
+    command_tx: tokio::io::DuplexStream,
+    output_rx: tokio::io::DuplexStream,
+    session_rx: mpsc::UnboundedReceiver<SessionView>,
+    engine_event_rx: mpsc::UnboundedReceiver<crate::EngineEvent>,
+    interrupt_tx: mpsc::UnboundedSender<()>,
+    wake_tx: mpsc::UnboundedSender<()>,
+    engine: tokio::task::JoinHandle<Result<()>>,
+    engine_finished: bool,
+    session_events_open: bool,
+    engine_events_open: bool,
+    reconnect_at: Option<tokio::time::Instant>,
+}
+
+impl Live {
+    fn new(parts: EngineLink) -> Self {
+        let (command_tx, output_rx, session_rx, engine_event_rx, interrupt_tx, wake_tx, engine) =
+            parts;
+
+        Self {
+            command_tx,
+            output_rx,
+            session_rx,
+            engine_event_rx,
+            interrupt_tx,
+            wake_tx,
+            engine,
+            engine_finished: false,
+            session_events_open: true,
+            engine_events_open: true,
+            reconnect_at: None,
+        }
+    }
+}
+
 /// Starts the session engine, returning its input, output, events, interrupt, queue wake, and
 /// task.
 fn spawn_engine<C, F>(home: &str, plugin: &str, model: &str, session: &str, host: C) -> EngineLink
@@ -1055,6 +1026,7 @@ where
     F: std::future::Future<Output = Result<serde_json::Value>> + Send + 'static,
 {
     let (command_tx, command_rx) = duplex(16 * 1024);
+
     let (output_rx, response_tx) = duplex(64 * 1024);
     let (session_tx, session_rx) = mpsc::unbounded_channel();
     let (engine_event_tx, engine_event_rx) = mpsc::unbounded_channel();
@@ -1547,6 +1519,11 @@ const TUI_COMMANDS: &[(&str, &str)] = &[
     ("/session unarchive <id>...|--all", "Restore archived sessions."),
     ("/session delete <id>...|--all", "Permanently delete sessions, optionally with -y or --deep."),
     ("/new <id>", "Create and switch to a session."),
+    ("/tab new", "Open a new session, or the one named, in a tab."),
+    ("/tab close", "Close this tab, or the tab numbered."),
+    ("/tab next", "Show the next tab."),
+    ("/tab prev", "Show the previous tab."),
+    ("/tab <n>|<name>", "Show the tab with this number or session."),
     ("/workspace", "Show, set, or reset this session's filesystem root."),
     ("/clear", "Clear this session's conversation."),
     ("/statusline", "Choose which details appear in the statusline, or reset them."),
@@ -1844,6 +1821,11 @@ where
                 }
             }
 
+            if let Some(request) = tab_key(key) {
+                app.tab_request = Some(request);
+                return Ok(false);
+            }
+
             match key.code {
                 KeyCode::Char('c') if key.modifiers.contains(event::KeyModifiers::CONTROL) => {
                     return Ok(true);
@@ -1949,6 +1931,19 @@ where
                     let line = app.input.iter().collect::<String>();
 
                     let command = line.trim();
+
+                    // Tabs belong to this window, not to the session, so they work while it is
+                    // busy or reconnecting.
+                    if let Some(request) = tabs::parse(command) {
+                        match request {
+                            Ok(request) => app.tab_request = Some(request),
+                            Err(usage) => app.status = usage,
+                        }
+
+                        app.input.clear();
+                        app.cursor = 0;
+                        return Ok(false);
+                    }
 
                     if engine_finished && !matches!(command, "/quit" | "/exit") {
                         app.status = app.reconnect.status().into();
@@ -2308,6 +2303,25 @@ where
     Ok(false)
 }
 
+/// The tab a key asks for: Ctrl+T opens one, Ctrl+W closes it, Ctrl+PageUp and Ctrl+PageDown
+/// move between them, and Alt+0 to Alt+9 jump to one.
+fn tab_key(key: event::KeyEvent) -> Option<tabs::Request> {
+    let control = key.modifiers.contains(KeyModifiers::CONTROL);
+
+    match key.code {
+        KeyCode::Char('t') if control => Some(tabs::Request::New(None)),
+        KeyCode::Char('w') if control => Some(tabs::Request::Close(None)),
+        KeyCode::PageUp if control => Some(tabs::Request::Previous),
+        KeyCode::PageDown if control => Some(tabs::Request::Next),
+
+        KeyCode::Char(digit) if key.modifiers.contains(KeyModifiers::ALT) => {
+            digit.to_digit(10).map(|number| tabs::Request::Go(number as usize))
+        }
+
+        _ => None,
+    }
+}
+
 /// Runs a clicked COMMAND exactly as if it were typed and sent, keeping the draft around it.
 async fn run_action<W>(
     command: &str,
@@ -2446,6 +2460,18 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
 
     let input_scroll = app.input_scroll.offset.min(u16::MAX as usize) as u16;
 
+    // The bar appears once a second tab opens, so a single session looks as it always has.
+    let (bar_area, main_area) = if app.tab_labels.len() > 1 {
+        let rows = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(1), Constraint::Min(1)])
+            .split(frame.area());
+
+        (Some(rows[0]), rows[1])
+    } else {
+        (None, frame.area())
+    };
+
     let areas = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -2456,7 +2482,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             Constraint::Length(input_rows as u16 + 2),
             Constraint::Length(1),
         ])
-        .split(frame.area());
+        .split(main_area);
 
     let transcript_width = areas[0].width;
     let content_height = areas[0].height;
@@ -2867,6 +2893,14 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             usize::from(input_scroll),
             range,
         );
+    }
+
+    if let Some(area) = bar_area {
+        let (line, targets) = tabs::bar(&app.tab_labels, app.current_tab, area);
+
+        frame.render_widget(Paragraph::new(line), area);
+
+        hits.extend(targets.into_iter().map(|(area, command)| pointer::Hit { area, command }));
     }
 
     app.pointer.hits = hits;
@@ -4574,6 +4608,128 @@ impl App {
                 self.interaction_sequence,
             ),
         }
+    }
+
+    /// Shows SESSION, as the engine reports after a switch, a rename, or a new session.
+    fn apply_session(&mut self, session: SessionView) {
+        let renamed = self
+            .pending_interactions
+            .iter()
+            .any(|interaction| interaction.input.starts_with("/session rename "));
+
+        let created_input = self
+            .pending_interactions
+            .iter()
+            .find(|interaction| {
+                interaction.input.starts_with("/session create ")
+                    || interaction.input.starts_with("/new ")
+            })
+            .map(|interaction| interaction.input.clone());
+
+        if let Some(interaction) = self.pending_interactions.iter_mut().find(|interaction| {
+            interaction.input.starts_with("/session rename ")
+                || interaction.input.starts_with("/session create ")
+                || interaction.input.starts_with("/new ")
+        }) && (renamed || created_input.is_some())
+        {
+            interaction.session = session.id.clone();
+        }
+
+        self.status = format!("Session {}", session_display_name(&session.id));
+
+        if renamed {
+            self.session = session.id;
+            self.model = display_model(&session.model, self.model_available);
+
+            self.workspace = session.workspace.unwrap_or_else(|| self.default_workspace.clone());
+        } else if created_input.is_some() || self.session != session.id {
+            self.restore_session(session);
+
+            if let Some(input) = created_input {
+                self.push_user(&input);
+            }
+        } else {
+            self.refresh_session(session);
+        }
+    }
+
+    /// Applies EVENT from this session's engine; returns the replies it finished, to save.
+    fn apply_engine_event(&mut self, event: crate::EngineEvent) -> Vec<SavedInteraction> {
+        match event {
+            crate::EngineEvent::GenerationStarted => {
+                self.generation_active = true;
+                self.generation_started = Some(Instant::now());
+                self.interrupt_requested = false;
+                self.generation_message = random_generation_message();
+            }
+
+            crate::EngineEvent::CompactionStarted => {
+                self.begin_compaction();
+            }
+
+            crate::EngineEvent::CompactionFinished => {
+                self.finish_compaction();
+            }
+
+            crate::EngineEvent::CommandStarted(name) => {
+                self.running_command = Some((name, Instant::now()));
+            }
+
+            crate::EngineEvent::CommandFinished => {
+                self.running_command = None;
+            }
+
+            crate::EngineEvent::UserSaved(line) => {
+                self.mark_user_line_saved(&line);
+            }
+
+            crate::EngineEvent::GenerationFinished { interrupted } => {
+                self.finish_generation(interrupted);
+            }
+
+            crate::EngineEvent::AssistantText(text) => {
+                return self.push_assistant_text(text);
+            }
+
+            crate::EngineEvent::SystemText(text) => {
+                self.push_system_output(&text);
+            }
+
+            crate::EngineEvent::RequestFailed(text) => {
+                self.push_request_failure(&text);
+            }
+
+            crate::EngineEvent::InputQueued { input, receipt } => {
+                self.queued_input(&input, &receipt, false)
+            }
+
+            crate::EngineEvent::InputRejected { input, reason } => {
+                self.queued_input(&input, &reason, true)
+            }
+
+            crate::EngineEvent::Queue(queue) => self.queue = queue,
+
+            crate::EngineEvent::QueueStarted { id, text } => self.start_queued(&id, &text),
+
+            crate::EngineEvent::ControlNotice(text) => self.push_control_notice(&text),
+
+            crate::EngineEvent::SystemNotice(text) => self.push_system(&text),
+
+            crate::EngineEvent::Approval { id, summary, notice } => {
+                self.issued.insert(id, summary);
+                self.push_system(&notice);
+            }
+
+            crate::EngineEvent::Progress(text) => self.push_progress(&text),
+
+            crate::EngineEvent::DraftDiscarded => self.discard_draft(),
+
+            crate::EngineEvent::AssistantFinished => {
+                self.finish_streamed_interactions();
+            }
+        }
+
+        Vec::new()
     }
 
     fn restore_session(&mut self, session: SessionView) {
