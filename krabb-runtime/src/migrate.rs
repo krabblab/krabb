@@ -85,7 +85,7 @@ fn migrate(current: &Layout) -> Result<(String, Value), PluginError> {
 
     let target = Layout::target();
 
-    let record = with_service(&legacy, || {
+    let record = with_service(&legacy, &target, || {
         let _daemon = stopped(&legacy)?;
         let record = copy(&legacy, &target)?;
 
@@ -335,11 +335,8 @@ pub(crate) fn during_update(root: &Path) -> Result<Option<Update>, PluginError> 
     let switched = (|| -> Result<(), PluginError> {
         let service = service_path();
 
-        // The definition names the home's folders, so it is written again for the new ones,
-        // and the service manager reads it again, or it starts the daemon on the old folder.
         if service.is_file() && serves(&service, root) {
-            install_at(&service, true)?;
-            crate::definition::reload(&service)?;
+            move_service(&service, root, &target)?;
         }
 
         Ok(())
@@ -579,12 +576,11 @@ fn remove_old(record: &Record, config: &Path) -> Result<(), PluginError> {
     Ok(())
 }
 
-/// Stops the service that serves ROOT for WORK, then reinstalls and starts it as it was.
-///
-/// The service definition names the home's folders, so it is written again from the layout
-/// this process now resolves.
+/// Stops the service that serves ROOT for WORK, which moves the home to TARGET, then writes its
+/// definition for the new folders and starts it as it was.
 fn with_service<T>(
     root: &Path,
+    target: &Layout,
     work: impl FnOnce() -> Result<T, PluginError>,
 ) -> Result<T, PluginError> {
     let path = service_path();
@@ -598,7 +594,7 @@ fn with_service<T>(
     let result = work();
 
     let installed = match (&result, serving) {
-        (Ok(_), true) => install_at(&path, true).and_then(|()| crate::definition::reload(&path)),
+        (Ok(_), true) => move_service(&path, root, target),
         _ => Ok(()),
     };
 
@@ -609,6 +605,56 @@ fn with_service<T>(
 
     installed?;
     result
+}
+
+/// Writes the service definition at PATH again for the home that moved from FROM to TARGET,
+/// and makes the service manager read it, or it starts the daemon on the old folder.
+///
+/// Every variable the definition set stays, such as an Ollama host added by hand; only
+/// `KRABB_HOME` and paths inside the old folder, such as `KRABB_CREDENTIALS`, move with the
+/// home. A definition Krabb did not write is installed again from this process instead.
+fn move_service(path: &Path, from: &Path, target: &Layout) -> Result<(), PluginError> {
+    if let Some(environment) = crate::definition::environment(path) {
+        let moved = Moved { from: from.to_path_buf(), layout: target.clone() };
+
+        if crate::definition::rewrite(path, &relocated(&environment, &moved, target))? {
+            return Ok(());
+        }
+    }
+
+    install_at(path, true)?;
+    crate::definition::reload(path)
+}
+
+/// ENVIRONMENT for the home MOVED took to TARGET: the folder variables replace any it had.
+fn relocated(
+    environment: &[(String, String)],
+    moved: &Moved,
+    target: &Layout,
+) -> Vec<(String, String)> {
+    let folders = target.variables();
+    let folder = |name: &str| folders.iter().any(|(variable, _)| *variable == name);
+
+    let mut values = environment
+        .iter()
+        .filter(|(name, _)| !folder(name))
+        .map(|(name, value)| {
+            let value = if name == "KRABB_HOME" {
+                target.data().display().to_string()
+            } else {
+                moved
+                    .locate(Path::new(value))
+                    .map_or_else(|| value.clone(), |path| path.display().to_string())
+            };
+
+            (name.clone(), value)
+        })
+        .collect::<Vec<_>>();
+
+    values.extend(
+        folders.iter().map(|(name, path)| ((*name).to_owned(), path.display().to_string())),
+    );
+    values
 }
 
 fn stopped(root: &Path) -> Result<DaemonLock, PluginError> {
