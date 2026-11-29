@@ -383,6 +383,12 @@ mod tests {
         assert!(Kind::ALL.iter().all(|kind| defaults.origin(*kind) == Origin::Standard));
         assert!(!defaults.is_single());
 
+        // XDG paths start with `/`, which Windows does not take as absolute, and Linux is the
+        // only system that reads them.
+        if cfg!(windows) {
+            return;
+        }
+
         let xdg = resolve(
             Os::Linux,
             &[
