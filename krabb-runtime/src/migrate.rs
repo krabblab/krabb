@@ -132,14 +132,25 @@ fn finish(current: &Layout, yes: bool, json: bool) -> Result<(String, Value), Pl
             .into());
     }
 
+    // A version restored from a point taken before the move would look for the old folder.
+    let stale = crate::upgrade::recovery_created(current.data())?
+        .is_some_and(|created| created <= record.created);
+
     let question = format!(
         "Delete the old Krabb folder at {}, including its workspace and anything changed there \
-         since the move?",
-        record.from.display()
+         since the move{}?",
+        record.from.display(),
+        if stale { ", and the update rollback from before the move" } else { "" }
     );
 
     if !confirm_action(yes, json, &question)? {
         return Ok(("Kept the old folder.".into(), serde_json::json!({"status": "cancelled"})));
+    }
+
+    relocate_sessions(current.data())?;
+
+    if stale {
+        crate::upgrade::forget_recovery(current.data())?;
     }
 
     remove_old(&record, current.config())?;
@@ -209,6 +220,19 @@ pub(crate) fn before_rollback(
     Ok(Some(record.from))
 }
 
+/// Saves each session with its paths in the moved home before the record of the move goes.
+///
+/// A daemon that started since the move already did this when it loaded the sessions.
+fn relocate_sessions(data: &Path) -> Result<(), PluginError> {
+    let Ok(_daemon) = owner_lock(data) else {
+        return Ok(());
+    };
+
+    crate::state::Store::load(data.join("data/sessions/index.json"))?;
+
+    Ok(())
+}
+
 /// Sets DATA aside once no daemon owns it.
 ///
 /// The lock is released before the rename, since Windows cannot rename a folder with a file
@@ -217,6 +241,32 @@ fn back_stopped(data: &Path, record: &Record) -> Result<PathBuf, PluginError> {
     drop(stopped(data)?);
 
     back(data, record)
+}
+
+/// Where paths saved inside a home that moved from somewhere else now live.
+pub(crate) struct Moved {
+    from: PathBuf,
+    layout: Layout,
+}
+
+impl Moved {
+    /// STORED in its new place, when it was inside the old home.
+    pub(crate) fn locate(&self, stored: &Path) -> Option<PathBuf> {
+        let inner = stored.strip_prefix(&self.from).ok().filter(|_| stored.is_absolute())?;
+
+        Some(if inner.as_os_str().is_empty() {
+            self.layout.data().to_path_buf()
+        } else {
+            self.layout.locate(inner)
+        })
+    }
+}
+
+/// How DATA's paths moved, while its move is not finished.
+pub(crate) fn relocation(data: &Path) -> std::io::Result<Option<Moved>> {
+    let record = load(data).map_err(|error| std::io::Error::other(error.to_string()))?;
+
+    Ok(record.map(|record| Moved { from: record.from, layout: Layout::of(data) }))
 }
 
 pub(crate) fn load(data: &Path) -> Result<Option<Record>, PluginError> {
@@ -285,8 +335,10 @@ pub(crate) fn copy(legacy: &Path, target: &Layout) -> Result<Record, PluginError
         moved.push(name);
     }
 
+    let relocation = Moved { from: legacy.to_path_buf(), layout: target.clone() };
+
     for relative in REBASED {
-        rebase(&staging.join(relative), legacy, target)?;
+        rebase(&staging.join(relative), &relocation)?;
     }
 
     let record = Record { from: legacy.to_path_buf(), moved, created: unix_seconds() };
@@ -556,9 +608,8 @@ fn same_bytes(left: &Path, right: &Path) -> std::io::Result<bool> {
     }
 }
 
-/// Rewrites paths under FROM to their place in TO in the JSON state at PATH, a file or a
-/// folder of them.
-fn rebase(path: &Path, from: &Path, to: &Layout) -> Result<(), PluginError> {
+/// Rewrites the paths MOVED relocates in the JSON state at PATH, a file or a folder of them.
+fn rebase(path: &Path, moved: &Moved) -> Result<(), PluginError> {
     let Ok(metadata) = std::fs::symlink_metadata(path) else {
         return Ok(());
     };
@@ -566,7 +617,7 @@ fn rebase(path: &Path, from: &Path, to: &Layout) -> Result<(), PluginError> {
     if metadata.is_dir() {
         for name in names(path)? {
             if name.ends_with(".json") {
-                rebase(&path.join(name), from, to)?;
+                rebase(&path.join(name), moved)?;
             }
         }
 
@@ -581,37 +632,31 @@ fn rebase(path: &Path, from: &Path, to: &Layout) -> Result<(), PluginError> {
         return Ok(());
     };
 
-    if rebase_value(&mut value, from, to) {
+    if rebase_value(&mut value, moved) {
         krabb_file::save(path, serde_json::to_vec_pretty(&value)?)?;
     }
 
     Ok(())
 }
 
-fn rebase_value(value: &mut Value, from: &Path, to: &Layout) -> bool {
+fn rebase_value(value: &mut Value, moved: &Moved) -> bool {
     match value {
-        Value::String(text) => match Path::new(text.as_str()).strip_prefix(from) {
-            Ok(inner) if Path::new(text.as_str()).is_absolute() => {
-                let moved = if inner.as_os_str().is_empty() {
-                    to.data().to_path_buf()
-                } else {
-                    to.locate(inner)
-                };
-
-                *text = moved.display().to_string();
+        Value::String(text) => match moved.locate(Path::new(text.as_str())) {
+            Some(path) => {
+                *text = path.display().to_string();
 
                 true
             }
 
-            _ => false,
+            None => false,
         },
 
         Value::Array(items) => {
-            items.iter_mut().fold(false, |changed, item| rebase_value(item, from, to) || changed)
+            items.iter_mut().fold(false, |changed, item| rebase_value(item, moved) || changed)
         }
 
         Value::Object(fields) => {
-            fields.values_mut().fold(false, |changed, item| rebase_value(item, from, to) || changed)
+            fields.values_mut().fold(false, |changed, item| rebase_value(item, moved) || changed)
         }
 
         _ => false,

@@ -3047,6 +3047,26 @@ fn load_catalog(path: &Path) -> std::io::Result<Store> {
     store.validate_tasks()?;
     store.validate_retired()?;
 
+    // Records are immutable and keyed by their bytes, so a moved home's paths are fixed here,
+    // and the changed records are saved under new keys.
+    let moved = path
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+        .map(crate::migrate::relocation)
+        .transpose()?
+        .flatten();
+
+    let relocate = |stored: &PathBuf| {
+        moved.as_ref().and_then(|moved| moved.locate(stored)).unwrap_or_else(|| stored.clone())
+    };
+
+    let isolated = index
+        .isolated
+        .iter()
+        .map(|(id, stored)| (id.clone(), relocate(stored)))
+        .collect::<BTreeMap<_, _>>();
+
     for (id, key) in index.sessions {
         if !valid(&id) || key.len() != 64 || key.bytes().any(|byte| !byte.is_ascii_hexdigit()) {
             return Err(std::io::Error::new(
@@ -3056,7 +3076,7 @@ fn load_catalog(path: &Path) -> std::io::Result<Store> {
         }
 
         let record_path =
-            record_directory(path, &id, index.isolated.get(&id), index.journals.contains(&id))?
+            record_directory(path, &id, isolated.get(&id), index.journals.contains(&id))?
                 .join(format!("{key}.json"));
 
         let record = load_file(&record_path, BYTE_LIMIT)?.ok_or_else(|| {
@@ -3069,9 +3089,18 @@ fn load_catalog(path: &Path) -> std::io::Result<Store> {
         let mut session: Session =
             serde_json::from_value(value.clone()).map_err(std::io::Error::other)?;
 
+        let stored = (session.isolated.clone(), session.directory.clone());
+
+        session.isolated = session.isolated.as_ref().map(relocate);
+        session.directory = session.directory.as_ref().map(relocate);
+
+        if (&session.isolated, &session.directory) != (&stored.0, &stored.1) {
+            changed = true;
+        }
+
         if session.id != id
             || session_record_key(&record) != key
-            || session.isolated.as_ref() != index.isolated.get(&id)
+            || session.isolated.as_ref() != isolated.get(&id)
             || index.journals.contains(&id)
                 && !matches!(session.kind, SessionKind::Task | SessionKind::Foreground)
         {

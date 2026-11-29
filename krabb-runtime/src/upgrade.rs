@@ -61,7 +61,11 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
     // A version from before the home moved knows only the old folder, so the home goes back
     // first, before this process holds any lock inside the folder that moves.
     let back = match snapshot::load(root)?.filter(|_| options.rollback) {
-        Some(point) => crate::migrate::before_rollback(root, point.created, options.yes, json)?,
+        Some(point) => {
+            idle(root)?;
+            crate::migrate::before_rollback(root, point.created, options.yes, json)?
+        }
+
         None => None,
     };
 
@@ -96,9 +100,37 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
     update(root, options.version, options.yes, json).await
 }
 
+/// When the retained recovery point was taken, if there is one.
+pub(crate) fn recovery_created(root: &Path) -> Result<Option<u64>, PluginError> {
+    Ok(snapshot::load(root)?.map(|point| point.created))
+}
+
+/// Deletes the retained recovery point, which then can no longer be rolled back to.
+pub(crate) fn forget_recovery(root: &Path) -> Result<(), PluginError> {
+    krabb_migrations::recovery::remove(&snapshot::store(root))?;
+
+    Ok(())
+}
+
 /// Retained recovery point for `krabb status`.
 pub(super) fn recovery(root: &Path) -> Option<serde_json::Value> {
     snapshot::summary(root)
+}
+
+/// Fails while another update or an activation still works in ROOT; the locks are released
+/// again, so the folder they sit in can move.
+fn idle(root: &Path) -> Result<(), PluginError> {
+    let _update = lock_at(root, ".update.lock").map_err(|error| -> PluginError {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            "Another Krabb update is running.".into()
+        } else {
+            error.into()
+        }
+    })?;
+
+    interrupted::held(root, interrupted::FINISH_LOCK)?.ok_or(interrupted::BUSY)?;
+
+    Ok(())
 }
 
 fn inspect(root: &Path) -> Result<(), PluginError> {

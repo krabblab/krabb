@@ -71,10 +71,11 @@ pub(crate) fn folders(root: &Path) -> serde_json::Value {
 /// One line per folder in FOLDERS, as [`folders`] reports them; a home kept in one folder is
 /// one line.
 pub(crate) fn folder_lines(folders: &serde_json::Value) -> Vec<String> {
-    let data = &folders["data"];
-    let single = folders["config"] == *data && folders["state"] == *data;
+    let single = krabb_file::Kind::ALL.iter().all(|kind| {
+        matches!(folders[kind.name()]["source"].as_str(), Some("KRABB_HOME" | "legacy home"))
+    });
 
-    if single && let Some(path) = data["path"].as_str() {
+    if single && let Some(path) = folders["data"]["path"].as_str() {
         return vec![format!("Home: {path}")];
     }
 

@@ -165,7 +165,11 @@ impl Layout {
             let standard = Self::standard(os, &read);
             let legacy = legacy_root(&read);
 
-            if exists(&legacy.join("config.toml")) && !exists(standard.data()) {
+            // An older home always has its `data` folder; config alone is what a finished
+            // move leaves in `~/.config/krabb` on Linux, which is the new config folder.
+            let older = exists(&legacy.join("config.toml")) && exists(&legacy.join("data"));
+
+            if older && !exists(standard.data()) {
                 Self::single(&legacy, Origin::Legacy)
             } else {
                 standard
@@ -480,12 +484,16 @@ mod tests {
 
     #[test]
     fn an_older_home_stays_in_use_until_its_data_moves() {
-        let legacy = ["/home/a/.config/krabb/config.toml"];
+        let legacy = ["/home/a/.config/krabb/config.toml", "/home/a/.config/krabb/data"];
         let before = resolve(Os::Linux, &[("HOME", "/home/a")], &legacy);
 
         assert_eq!(before, Layout::single(Path::new("/home/a/.config/krabb"), Origin::Legacy));
 
         let migrated = ["/home/a/.config/krabb/config.toml", "/home/a/.local/share/krabb"];
+        let finished = resolve(Os::Linux, &[("HOME", "/home/a")], &legacy[..1]);
+
+        assert_eq!(finished.origin(Kind::Data), Origin::Standard);
+
         let after = resolve(Os::Linux, &[("HOME", "/home/a")], &migrated);
 
         assert_eq!(after.origin(Kind::Data), Origin::Standard);

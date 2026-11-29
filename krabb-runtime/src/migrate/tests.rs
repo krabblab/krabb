@@ -198,7 +198,11 @@ fn a_rollback_moves_back_only_to_a_point_from_before_the_move() {
 #[test]
 fn rebase_rewrites_only_absolute_paths_inside_the_old_home() {
     let from = Path::new("/old/krabb");
-    let to = Layout::single(Path::new("/new/krabb"), Origin::Home);
+
+    let to = Moved {
+        from: from.to_path_buf(),
+        layout: Layout::single(Path::new("/new/krabb"), Origin::Home),
+    };
 
     let mut value = serde_json::json!({
         "inside": "/old/krabb/worktrees/a",
@@ -208,7 +212,7 @@ fn rebase_rewrites_only_absolute_paths_inside_the_old_home() {
         "list": ["/old/krabb/b", 1],
     });
 
-    assert!(rebase_value(&mut value, from, &to));
+    assert!(rebase_value(&mut value, &to));
 
     assert_eq!(value["inside"], "/new/krabb/worktrees/a");
     assert_eq!(value["itself"], "/new/krabb");
@@ -272,4 +276,37 @@ fn a_read_only_folder_still_receives_its_contents() {
     assert_eq!(std::fs::read_to_string(moved.join("kept")).unwrap(), "yes");
 
     std::fs::set_permissions(&moved, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[test]
+fn sessions_saved_in_the_old_home_point_into_the_moved_one() {
+    let fixture = Fixture::new("sessions");
+    let index = fixture.legacy.join("data/sessions/index.json");
+    let workspace = fixture.legacy.join("workspace");
+
+    std::fs::remove_file(&index).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+
+    let mut store = crate::state::Store::load(&index).unwrap();
+
+    store.create("main", "model").unwrap();
+    store.storage("main", Some(&workspace), false).unwrap();
+
+    drop(store);
+
+    let target = fixture.target(Os::Linux);
+
+    copy(&fixture.legacy, &target).unwrap();
+
+    let moved = target.data().join("data/sessions/index.json");
+    let store = crate::state::Store::load(&moved).unwrap();
+
+    assert_eq!(store.sessions["main"].directory, Some(target.data().join("workspace")));
+
+    // The relocated record was saved, so it no longer needs the record of the move.
+    std::fs::remove_file(target.data().join(RECORD)).unwrap();
+
+    let reloaded = crate::state::Store::load(&moved).unwrap();
+
+    assert_eq!(reloaded.sessions["main"].directory, Some(target.data().join("workspace")));
 }
