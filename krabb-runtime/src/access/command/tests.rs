@@ -32,15 +32,30 @@ fn more_than_the_default_states_its_risk_once() {
 #[test]
 fn the_list_shows_every_role_in_every_place() {
     let config = config("preset = 'standard'\n[channels.telegram.roles]\nadmin = 'loose'\n");
-    let text = listing(&config, &places(&config));
+    let text = listing_with(&config, &places(&config), true);
 
-    assert!(
-        text.starts_with("Access by role\nglobal\n  owner   standard  admin none      sees chat")
-    );
+    assert!(text.starts_with(
+        "Access by role\nglobal\n  owner   standard  admin none      sees chat         files \
+         workspace (enforced)"
+    ));
 
     assert!(text.contains("channels.telegram\n  owner"));
-    assert!(text.contains("  admin   loose     admin packages  sees chat"));
-    assert!(text.contains("  guest   chat"));
+    assert!(text.contains("  admin   loose     admin packages  sees chat         files home"));
+    assert!(text.contains("  member  hardened  admin none      sees chat         files folder"));
+    assert!(text.contains("  guest   chat") && text.contains("no files"));
+    assert!(!text.contains("advisory"));
+
+    let advisory = listing_with(&config, &places(&config), false);
+
+    assert!(advisory.contains("files workspace (advisory)"));
+    assert!(advisory.contains("File limits are advisory"));
+
+    let open = self::config(
+        "preset = 'standard'\n[roles]\nowner = { preset = 'standard', files = 'system', \
+         elevation = 'full' }\n",
+    );
+
+    assert!(listing_with(&open, &places(&open), true).contains("files system (unconfined)"));
 
     let legacy = Config::default();
 

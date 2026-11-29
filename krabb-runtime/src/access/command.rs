@@ -243,6 +243,17 @@ fn places(config: &Config) -> Vec<(String, Vec<Grant>)> {
 }
 
 fn listing(config: &Config, places: &[(String, Vec<Grant>)]) -> String {
+    let confined = matches!(
+        crate::permissions::Place::current(),
+        crate::permissions::Place::Container(_) | crate::permissions::Place::Sandbox(_)
+    );
+
+    listing_with(config, places, confined)
+}
+
+/// The listing, with each role's file limit marked enforced when CONFINED, that is when a
+/// container or OS sandbox holds the shell to it, and advisory otherwise.
+fn listing_with(config: &Config, places: &[(String, Vec<Grant>)], confined: bool) -> String {
     let mut text = String::from("Access by role");
 
     if super::legacy(config) {
@@ -257,16 +268,39 @@ fn listing(config: &Config, places: &[(String, Vec<Grant>)]) -> String {
 
         for grant in grants {
             text.push_str(&format!(
-                "\n  {:<6}  {:<8}  admin {:<8}  sees {}",
+                "\n  {:<6}  {:<8}  admin {:<8}  sees {:<11}  {}",
                 grant.role.name(),
                 grant.preset.name(),
                 grant.elevation.name(),
-                grant.visibility.name()
+                grant.visibility.name(),
+                files(grant, confined)
             ));
+        }
+
+        if !confined && !super::legacy(config) {
+            text.push_str(
+                "\n  File limits are advisory: no container or OS sandbox is available, so \
+                 commands can open any file this user can.",
+            );
         }
     }
 
     text
+}
+
+/// GRANT's file limit and whether anything holds the shell to it.
+fn files(grant: &Grant, confined: bool) -> String {
+    let Some(files) = grant.files else {
+        return "no files".into();
+    };
+
+    let mark = match super::files::reach(grant) {
+        Some("host") => "unconfined",
+        _ if confined => "enforced",
+        _ => "advisory",
+    };
+
+    format!("files {files} ({mark})")
 }
 
 /// The configuration key that holds ROLE's setting in PLACE.
