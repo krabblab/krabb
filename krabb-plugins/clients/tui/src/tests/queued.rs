@@ -151,14 +151,14 @@ async fn messages_typed_during_a_turn_queue_in_order_and_start_after_it() {
 
     let rest = until(
         &mut notifications,
-        |event| matches!(event, EngineEvent::QueueStarted(text) if text.contains("third")),
+        |event| matches!(event, EngineEvent::QueueStarted { text, .. } if text.contains("third")),
     )
     .await;
 
     let started = rest
         .iter()
         .filter_map(|event| match event {
-            EngineEvent::QueueStarted(text) => Some(text.as_str()),
+            EngineEvent::QueueStarted { text, .. } => Some(text.as_str()),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -170,7 +170,7 @@ async fn messages_typed_during_a_turn_queue_in_order_and_start_after_it() {
         .position(|event| matches!(event, EngineEvent::GenerationFinished { .. }))
         .unwrap();
 
-    let second = rest.iter().position(|event| matches!(event, EngineEvent::QueueStarted(_)));
+    let second = rest.iter().position(|event| matches!(event, EngineEvent::QueueStarted { .. }));
 
     assert!(finished < second.unwrap());
 
@@ -281,7 +281,10 @@ async fn the_interface_wakes_an_idle_engine_to_start_another_windows_queue() {
         until(&mut notifications, |event| matches!(event, EngineEvent::GenerationFinished { .. }))
             .await;
 
-    assert!(seen.contains(&EngineEvent::QueueStarted("from the other window".into())));
+    assert!(seen.iter().any(|event| matches!(
+        event,
+        EngineEvent::QueueStarted { text, .. } if text == "from the other window"
+    )));
 
     drop(wake);
     input.write_all(b"/quit\n").await.unwrap();

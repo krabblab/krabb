@@ -799,7 +799,9 @@ where
 
                     Some(crate::EngineEvent::Queue(queue)) => app.queue = queue,
 
-                    Some(crate::EngineEvent::QueueStarted(text)) => app.start_queued(&text),
+                    Some(crate::EngineEvent::QueueStarted { id, text }) => {
+                        app.start_queued(&id, &text)
+                    }
 
                     Some(crate::EngineEvent::ControlNotice(text)) => app.push_control_notice(&text),
 
@@ -956,7 +958,7 @@ where
 
                 crate::EngineEvent::Queue(queue) => app.queue = queue,
 
-                crate::EngineEvent::QueueStarted(_) => {}
+                crate::EngineEvent::QueueStarted { .. } => {}
 
                 crate::EngineEvent::ControlNotice(text) => app.push_control_notice(&text),
 
@@ -4807,10 +4809,8 @@ impl App {
     }
 
     /// Shows a queued message as sent when its turn starts here, and takes it off the queue.
-    fn start_queued(&mut self, text: &str) {
-        if let Some(index) = self.queue.iter().position(|item| item.text == text) {
-            self.queue.remove(index);
-        }
+    fn start_queued(&mut self, id: &str, text: &str) {
+        self.queue.retain(|item| item.id != id);
 
         self.transcript_scroll.follow_latest();
         self.push_user(text);

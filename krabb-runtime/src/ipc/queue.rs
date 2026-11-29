@@ -123,7 +123,7 @@ pub(super) fn view(session: &crate::state::Session) -> Value {
                     message.content.iter().map(Content::render).collect::<Vec<_>>().join("\n");
 
                 json!({
-                    "id": crate::clip(message.id.clone(), SUMMARY_LIMIT),
+                    "id": message.id,
                     "sender": message.sender.as_ref()
                         .map(|sender| crate::clip(sender.clone(), SUMMARY_LIMIT)),
                     "text": crate::clip(text, SUMMARY_LIMIT),

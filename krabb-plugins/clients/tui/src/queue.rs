@@ -9,8 +9,7 @@ use serde_json::Value;
 use std::future::Future;
 
 /// Explains a refused message, which stays in the input box, and the one way forward.
-pub(crate) const FULL: &str = "The queue is full, so the message stayed in the box.\nSend it \
-    after a queued message starts, or cancel one with /unqueue <position>.";
+pub(crate) const FULL: &str = "The queue is full, so the message stayed in the box.\nSend it again once a queued message starts.";
 
 const USAGE: &str = "Usage: /unqueue <position>.\nUse /queue to see the positions.";
 

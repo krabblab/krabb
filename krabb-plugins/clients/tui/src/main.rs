@@ -188,7 +188,10 @@ enum EngineEvent {
         reason: String,
     },
     Queue(Vec<queue::Queued>),
-    QueueStarted(String),
+    QueueStarted {
+        id: String,
+        text: String,
+    },
     Progress(String),
     DraftDiscarded,
     AssistantFinished,
@@ -707,7 +710,10 @@ where
                 messages = read_session_reserved(&home, &session, host).await?.messages;
 
                 if let Some(events) = &engine_events {
-                    let _ = events.send(EngineEvent::QueueStarted(submitted.clone()));
+                    let _ = events.send(EngineEvent::QueueStarted {
+                        id: user.id.clone(),
+                        text: submitted.clone(),
+                    });
                 }
 
                 if turn(
@@ -5293,6 +5299,23 @@ fn format_approval(value: &Value) -> String {
     format!("Approvals: {mode}.\n> ")
 }
 
+/// Who asked for an approval, in words: the requester's role and the channel or client it came
+/// from, such as "asked by the member in telegram".
+fn asker(target: &Value) -> Option<String> {
+    let source = target["source"].as_str()?;
+
+    let place = source
+        .strip_prefix("channels.")
+        .or_else(|| source.strip_prefix("clients."))
+        .or_else(|| source.strip_prefix("agents."))
+        .unwrap_or(source);
+
+    Some(match target["requester"].as_str() {
+        Some(role) => format!("asked by the {role} in {place}"),
+        None => format!("asked in {place}"),
+    })
+}
+
 fn format_approvals(value: &Value) -> String {
     let Some(items) = value["items"].as_array() else {
         return "Pending approvals: none.\n> ".into();
@@ -5309,8 +5332,8 @@ fn format_approvals(value: &Value) -> String {
             let target = &item["target"];
             let tool = target["tool"].as_str().unwrap_or("tool");
             let session = target["session"].as_str().unwrap_or("unknown session");
-            let session = match target["source"].as_str() {
-                Some(source) => format!("{session}, asked by {source}"),
+            let session = match asker(target) {
+                Some(asker) => format!("{session}, {asker}"),
                 None => session.to_owned(),
             };
 
@@ -7713,6 +7736,83 @@ mod tests {
 
         assert_eq!(response, "Approval accepted.\n");
         assert_eq!(sequence, 2);
+    }
+
+    const FIRST: &str = "0123456789abcdef01234567";
+    const SECOND: &str = "1123456789abcdef01234567";
+    const THIRD: &str = "2123456789abcdef01234567";
+
+    static WAITING: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+
+    async fn many_control(
+        home: String,
+        method: String,
+        params: serde_json::Value,
+    ) -> krabb_core::Result<serde_json::Value> {
+        match method.as_str() {
+            "approval.list" => {
+                let items = WAITING
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(|id| json!({"id": id, "target": {"session": "tui-main", "tool": "write"}}))
+                    .collect::<Vec<_>>();
+
+                Ok(json!({"items": items}))
+            }
+
+            "approval.resolve" => {
+                let id = params["id"].as_str().unwrap_or_default().to_owned();
+
+                WAITING.lock().unwrap().retain(|waiting| *waiting != id);
+                Ok(json!({"resolved": true, "approved": params["approved"]}))
+            }
+
+            _ => mock_control(home, method, params).await,
+        }
+    }
+
+    #[tokio::test]
+    async fn several_approvals_are_decided_one_by_one_in_any_order() {
+        *WAITING.lock().unwrap() = vec![FIRST, SECOND, THIRD];
+
+        let decide = |command: String| {
+            let mut local = 0;
+
+            async move {
+                super::resolve_turn_approval(
+                    "/tmp/krabb",
+                    "tui-main",
+                    "reservation",
+                    &command,
+                    &mut local,
+                    None,
+                    many_control,
+                )
+                .await
+            }
+        };
+
+        assert_eq!(decide(format!("/deny {THIRD}")).await, "Approval denied.\n");
+        assert_eq!(decide(format!("/approve {FIRST}")).await, "Approval accepted.\n");
+        assert_eq!(*WAITING.lock().unwrap(), vec![SECOND]);
+    }
+
+    #[test]
+    fn each_pending_approval_names_who_asked_in_words() {
+        let value = json!({"items": [
+            {"id": FIRST, "target": {
+                "session": "telegram-7", "tool": "write", "source": "channels.telegram",
+                "requester": "member"
+            }},
+            {"id": SECOND, "target": {"session": "tui-main", "tool": "shell_run", "source": "clients.tui"}}
+        ]});
+
+        let text = super::format_approvals(&value);
+
+        assert!(text.contains("telegram-7, asked by the member in telegram"), "{text}");
+        assert!(text.contains("tui-main, asked in tui"), "{text}");
+        assert!(!text.contains("channels."), "{text}");
     }
 
     async fn busy_append_control(
