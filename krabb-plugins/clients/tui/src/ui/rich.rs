@@ -67,6 +67,7 @@ pub(super) fn render(source: &str, width: usize) -> Rows {
 
     let mut next = 0;
     let mut offset = 0;
+    let mut open = Open::new(&items);
 
     while offset < document.text.len() {
         while blocks.get(next).is_some_and(|span| span.start < offset) {
@@ -101,7 +102,7 @@ pub(super) fn render(source: &str, width: usize) -> Rows {
         let segments = segments(&document, &runs, &links, offset..end);
 
         // A blank line inside an item's range still separates it from what follows.
-        let item = (end > offset).then(|| innermost(&items, offset)).flatten();
+        let item = open.at(offset).filter(|_| end > offset);
 
         rows.append(match item {
             Some(item) => {
@@ -419,12 +420,12 @@ fn tag_links(rows: &mut Rows, links: &[(Range<usize>, String)]) {
         for span in &mut line.spans {
             let width = span.width().min(usize::from(u16::MAX)) as u16;
 
-            if let Some(Color::Indexed(index)) = span.style.underline_color
+            let mark = span.style.underline_color.take();
+
+            if let Some(Color::Indexed(index)) = mark
                 && let Some((_, target)) = links.get(usize::from(index))
                 && openable(target)
             {
-                span.style.underline_color = None;
-
                 match rows.links.last_mut() {
                     Some(last)
                         if last.row == row
@@ -564,8 +565,10 @@ pub(super) fn visible(text: &str) -> String {
 /// Whether CHARACTER changes the direction or joins of the text around it, so a label could
 /// show its address reversed or hide part of it.
 fn reorders(character: char) -> bool {
-    matches!(character, '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}')
-        || matches!(character, '\u{2066}'..='\u{2069}')
+    // Joiners stay: emoji sequences and Persian script need them.
+    matches!(character, '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{061c}')
+        || matches!(character, '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}')
+        || matches!(character, '\u{feff}' | '\u{00ad}')
 }
 
 /// Whether a terminal may be asked to open TARGET: short, and free of direction controls.
@@ -573,12 +576,30 @@ fn openable(target: &str) -> bool {
     target.len() <= LINK_TARGET && !target.chars().any(reorders)
 }
 
-/// The deepest of ITEMS, sorted by start, that holds OFFSET. Later items start later, so the
-/// first one found walking back that still holds it is the deepest.
-fn innermost(items: &[Range<usize>], offset: usize) -> Option<&Range<usize>> {
-    let started = items.partition_point(|item| item.start <= offset);
+/// The list items holding the current offset, innermost last. Rows are drawn in order, so each
+/// item is pushed once and popped once, keeping the lookup linear.
+struct Open<'a> {
+    items: &'a [Range<usize>],
+    next: usize,
+    stack: Vec<&'a Range<usize>>,
+}
 
-    items[..started].iter().rev().find(|item| offset < item.end)
+impl<'a> Open<'a> {
+    fn new(items: &'a [Range<usize>]) -> Self {
+        Self { items, next: 0, stack: Vec::new() }
+    }
+
+    /// The deepest item that holds OFFSET, which never goes back.
+    fn at(&mut self, offset: usize) -> Option<&'a Range<usize>> {
+        while let Some(item) = self.items.get(self.next).filter(|item| item.start <= offset) {
+            self.stack.retain(|open| open.end > item.start);
+            self.stack.push(item);
+            self.next += 1;
+        }
+
+        self.stack.retain(|open| open.end > offset);
+        self.stack.last().copied()
+    }
 }
 
 #[cfg(test)]
@@ -602,6 +623,17 @@ mod tests {
         assert!(rows.links.iter().all(|link| link.target.len() <= LINK_TARGET));
         assert!(!openable("https://example.com/\u{202e}gpj.exe"));
         assert_eq!(visible("label\u{202e}txt"), "label�txt");
+        assert_eq!(visible("a\u{200b}b\u{feff}"), "a�b�");
+
+        let marked = render(&format!("[long]({long})"), 80);
+
+        assert!(
+            marked
+                .lines
+                .iter()
+                .flat_map(|row| &row.spans)
+                .all(|span| { span.style.underline_color.is_none() })
+        );
     }
 
     #[test]

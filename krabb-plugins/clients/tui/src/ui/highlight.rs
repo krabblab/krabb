@@ -370,6 +370,15 @@ pub(super) fn line(
 
         let character = rest.chars().next().unwrap_or_default();
 
+        // In a shell, a backslash outside quotes makes the next character literal, so `it\'s`
+        // opens no string.
+        if language == Language::Shell && character == '\\' {
+            let escaped = rest[1..].chars().next().map_or(0, char::len_utf8);
+
+            index += 1 + escaped;
+            continue;
+        }
+
         let joined = previous.is_some_and(|previous| previous.is_alphanumeric() || previous == '_');
 
         if character.is_ascii_digit() && !joined {
@@ -597,6 +606,10 @@ mod tests {
         let shell = line(Language::Shell, &mut State::default(), "echo 'C:\\dir\\' done");
 
         assert!(shell.contains(&(5..14, Token::Text)), "{shell:?}");
+
+        let quoted = line(Language::Shell, &mut State::default(), "echo it\\'s fine");
+
+        assert!(quoted.iter().all(|(_, token)| *token != Token::Text), "{quoted:?}");
 
         let escaped = line(Language::Rust, &mut State::default(), "let c = '\\'';");
 
