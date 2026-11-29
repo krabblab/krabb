@@ -43,6 +43,8 @@ storage, environment overrides, and matching the service's account and credentia
 Setup saves these values without service-file edits; existing environment overrides
 still take precedence. Other channels, including Telegram, can remain configured.
 
+See [Access](../../../krabb-docs/access.md) for what each sender may do.
+
 ## Messages And Media
 
 While a reply is being prepared, the plugin sends WhatsApp's native typing

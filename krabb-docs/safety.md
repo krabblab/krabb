@@ -61,6 +61,9 @@ do not inherit set-user-ID, set-group-ID, or sticky bits.
 
 ### Shell Placement
 
+Which role may run what, and how far its shell reaches, is set by presets and roles; see
+[Access](access.md).
+
 Approved shell commands, Git operations, Git-backed patches, and typed TUI `!command`
 shells run in the first place available on the machine:
 

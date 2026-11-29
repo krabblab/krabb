@@ -185,6 +185,8 @@ To revoke the linked client's access, remove it from the bot account's Linked
 devices screen; follow [Signal's account-deletion guide](https://support.signal.org/hc/en-us/articles/360007061192-Delete-Account)
 only if you also want to delete the account itself.
 
+See [Access](../../../krabb-docs/access.md) for what each sender may do.
+
 ## Messages And Media
 
 While a reply is being prepared, the plugin calls `signal-cli sendTyping` for
