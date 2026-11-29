@@ -299,6 +299,25 @@ class Bump(unittest.TestCase):
 
         self.assertIn('update bump.py', bump.unchanged_protocol(bumps, self.root))
 
+    def test_a_krabb_bump_is_refused_while_a_bridge_it_removes_remains(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            (root / 'DEPRECATIONS.md').write_text(
+                '# Deprecations\n\n## Ledger\n\n| Bridge | Deprecated in | Removed in |\n'
+                '| --- | --- | --- |\n| Old homes | 0.1.0-rc.7 | 0.1.0-rc.8 |\n\n'
+                '## Home Schema Floor\n\n| Release | Oldest |\n| --- | --- |\n| 0.1.0 | 0 |\n')
+
+            self.assertEqual(bump.bridges(root), [('Old homes', '0.1.0-rc.8')])
+
+            bump.refuse_due('0.1.0-rc.7', root)
+
+            for version in ['0.1.0-rc.8', '0.1.0']:
+                with self.assertRaisesRegex(bump.Failure, 'Old homes'):
+                    bump.refuse_due(version, root)
+
+            self.assertEqual(bump.bridges(root / 'missing'), [])
+
     def test_repository_components_are_discovered(self):
         found = bump.components()
 

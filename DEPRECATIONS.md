@@ -69,10 +69,31 @@ A bridge is any code that keeps an old interface working.
 
 - **Placement:** each bridge lives in one named place, such as an alias table or a
   migration step, never scattered through the code that serves the current interface.
+- **Marking:** the bridge's code is marked `#[deprecated(since = …, note = …)]`, with
+  `#[allow(deprecated)]` where Krabb itself still calls it, and a
+  `krabb_bridge::bridge!("<bridge>", removed_in: "<release>")` line beside it.
 - **Registration:** each bridge is registered in `krabb-runtime/src/deprecation.rs`
   with the release that removes it, and listed below.
-- **Enforcement:** a test fails once Krabb's version reaches that release, or when a
-  registered bridge is missing from this ledger. The bridge then goes in that release.
+- **Enforcement:** three checks stop a release that still carries a bridge it should
+  remove. `make bump` refuses to set that version, `bridge!` stops the build once the
+  version reaches it, and a test fails when a registered bridge is late or missing from
+  this ledger.
+
+### Removal
+
+The release that reaches a bridge's `Removed in` removes it, in the same pull request
+as the version bump: the `#[deprecated]` code and the calls to it, the `bridge!` line,
+the entry in `deprecation.rs`, and the ledger row. Nothing deletes a bridge on its own,
+since removing one means deciding what the code without it does; the checks above only
+make sure the release cannot ship until someone has.
+
+### Pre-Release Bridges
+
+Pre-releases make no promise, so they need no bridge. A pre-release adds one only when
+dropping the old form at once would strand existing installs, and then for exactly one
+release: homes kept in one folder before 0.1.0-rc.7 move on their own at the first
+command, and the old layout reads only through 0.1.0-rc.7, so a move that failed still
+works for that release.
 
 ## Ledger
 

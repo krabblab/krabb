@@ -1987,6 +1987,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "krabb-bridge"
+version = "0.1.0-rc.6"
+
+[[package]]
 name = "krabb-core"
 version = "0.1.0-rc.6"
 dependencies = [
@@ -2018,6 +2022,7 @@ dependencies = [
 name = "krabb-file"
 version = "0.1.0-rc.6"
 dependencies = [
+ "krabb-bridge",
  "rustix 1.1.6",
  "serde",
  "serde_json",
