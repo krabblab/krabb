@@ -247,16 +247,13 @@ impl Layout {
             Self::single(&home, Origin::Home)
         } else {
             let standard = Self::standard(os, &read);
-            let legacy = legacy_root(&read);
 
-            // An older home always has its `data` folder; config alone is what a finished
-            // move leaves in `~/.config/krabb` on Linux, which is the new config folder.
-            let older = exists(&legacy.join("config.toml")) && exists(&legacy.join("data"));
+            #[allow(deprecated)]
+            let older = older_home(&read, &exists, standard.data());
 
-            if older && !exists(standard.data()) {
-                Self::single(&legacy, Origin::Legacy)
-            } else {
-                standard
+            match older {
+                Some(legacy) => Self::single(&legacy, Origin::Legacy),
+                None => standard,
             }
         };
 
@@ -392,6 +389,24 @@ impl Layout {
     pub fn variables(&self) -> Vec<(&'static str, &Path)> {
         Kind::ALL.iter().map(|kind| (kind.variable(), self.path(*kind))).collect()
     }
+}
+
+krabb_bridge::bridge!("Homes kept in one folder before 0.1.0-rc.7", removed_in: "0.1.0-rc.8");
+
+/// The home from before 0.1.0-rc.7, while nothing has moved it yet, kept as one folder.
+///
+/// An older home always has its `data` folder; config alone is what a finished move leaves in
+/// `~/.config/krabb` on Linux, which is the new config folder.
+#[deprecated(since = "0.1.0-rc.7", note = "0.1.0-rc.8 opens only homes that moved")]
+fn older_home(
+    read: &impl Fn(&str) -> Option<PathBuf>,
+    exists: &impl Fn(&Path) -> bool,
+    data: &Path,
+) -> Option<PathBuf> {
+    let legacy = legacy_root(read);
+    let older = exists(&legacy.join("config.toml")) && exists(&legacy.join("data"));
+
+    (older && !exists(data)).then_some(legacy)
 }
 
 /// Where Krabb kept every kind before this layout, and still does until a home is migrated.
