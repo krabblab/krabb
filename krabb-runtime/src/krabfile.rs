@@ -183,7 +183,7 @@ pub(crate) fn import_krabfile_at_mode(
 
     validate_krabfile_spec(&file, &path)?;
 
-    let destination = crate::home::at(&root, "config.toml");
+    let destination = crate::home::at(root, "config.toml");
 
     let previous_config = load_config_text(root)?;
 

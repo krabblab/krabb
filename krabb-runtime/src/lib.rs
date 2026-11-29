@@ -2386,7 +2386,7 @@ fn setting_value(raw: &str) -> Result<toml_edit::Value, toml_edit::TomlError> {
 }
 
 fn save_setting(root: &Path, key: &str, value: toml_edit::Value) -> Result<Config, PluginError> {
-    let path = crate::home::at(&root, "config.toml");
+    let path = crate::home::at(root, "config.toml");
     let text = load_config_text(root)?.ok_or("Configuration was not found.")?;
     let parts = key.split('.').collect::<Vec<_>>();
 
@@ -3368,7 +3368,7 @@ fn load_config_text(root: &Path) -> Result<Option<String>, PluginError> {
 
     let _lock = metadata_lock(root)?;
 
-    load_metadata(&crate::home::at(&root, "config.toml"), LOCK_LIMIT)?
+    load_metadata(&crate::home::at(root, "config.toml"), LOCK_LIMIT)?
         .map(String::from_utf8)
         .transpose()
         .map_err(Into::into)
@@ -3388,7 +3388,7 @@ fn load_lock_at(root: &Path) -> Result<Lock, Box<dyn std::error::Error + Send + 
 
     let _lock = metadata_lock(root)?;
 
-    let Some(bytes) = load_metadata(&crate::home::at(&root, "plugins.lock"), LOCK_LIMIT)? else {
+    let Some(bytes) = load_metadata(&crate::home::at(root, "plugins.lock"), LOCK_LIMIT)? else {
         return Ok(Lock::default());
     };
 
@@ -3404,7 +3404,7 @@ fn save_lock_at(root: &Path, lock: &Lock) -> Result<(), Box<dyn std::error::Erro
         return Err("Plugin lock exceeds the size limit.".into());
     }
 
-    secure(crate::home::at(&root, "plugins.lock"), bytes)?;
+    secure(crate::home::at(root, "plugins.lock"), bytes)?;
 
     Ok(())
 }

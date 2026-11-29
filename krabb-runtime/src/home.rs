@@ -246,9 +246,9 @@ pub(crate) fn initialize_home(root: &Path, force_config: bool) -> std::io::Resul
     ensure_real_directory(&root.join("plugins"))?;
     ensure_real_directory(&root.join("data"))?;
     ensure_real_directory(&root.join("data/schedules"))?;
-    ensure_real_directory(&crate::home::at(&root, "logs"))?;
-    ensure_real_directory(&crate::home::at(&root, "logs/debug"))?;
-    ensure_real_directory(&crate::home::at(&root, "logs/schedules"))?;
+    ensure_real_directory(&crate::home::at(root, "logs"))?;
+    ensure_real_directory(&crate::home::at(root, "logs/debug"))?;
+    ensure_real_directory(&crate::home::at(root, "logs/schedules"))?;
 
     for relative in [
         "run",
@@ -272,9 +272,9 @@ pub(crate) fn initialize_home(root: &Path, force_config: bool) -> std::io::Resul
             root.join("plugins").as_path(),
             root.join("data").as_path(),
             root.join("data/schedules").as_path(),
-            crate::home::at(&root, "logs").as_path(),
-            crate::home::at(&root, "logs/debug").as_path(),
-            crate::home::at(&root, "logs/schedules").as_path(),
+            crate::home::at(root, "logs").as_path(),
+            crate::home::at(root, "logs/debug").as_path(),
+            crate::home::at(root, "logs/schedules").as_path(),
             workspace.as_path(),
         ] {
             let mut permissions = std::fs::metadata(directory)?.permissions();
@@ -285,7 +285,7 @@ pub(crate) fn initialize_home(root: &Path, force_config: bool) -> std::io::Resul
 
     {
         let _lock = metadata_lock(root)?;
-        let config_path = crate::home::at(&root, "config.toml");
+        let config_path = crate::home::at(root, "config.toml");
         let existing = load_metadata(&config_path, LOCK_LIMIT)?;
 
         if force_config || existing.is_none() {

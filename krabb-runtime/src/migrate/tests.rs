@@ -310,3 +310,28 @@ fn sessions_saved_in_the_old_home_point_into_the_moved_one() {
 
     assert_eq!(reloaded.sessions["main"].directory, Some(target.data().join("workspace")));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_home_reached_through_a_link_relocates_its_real_paths() {
+    let fixture = Fixture::new("linked");
+    let real = fixture.root.join("real");
+    let linked = fixture.root.join("linked");
+
+    std::fs::create_dir_all(real.join("worktrees/a")).unwrap();
+    std::os::unix::fs::symlink(&real, &linked).unwrap();
+
+    let target = fixture.root.join("target");
+
+    std::fs::create_dir_all(target.join("worktrees/a")).unwrap();
+
+    let moved = Moved { from: linked, layout: Layout::single(&target, Origin::Home) };
+    let stored = std::fs::canonicalize(real.join("worktrees/a")).unwrap();
+
+    assert_eq!(
+        moved.locate(&stored),
+        Some(std::fs::canonicalize(target.join("worktrees/a")).unwrap())
+    );
+
+    assert_eq!(moved.locate(Path::new("/elsewhere/a")), None);
+}

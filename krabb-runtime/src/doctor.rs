@@ -49,7 +49,7 @@ pub(crate) fn doctor_at(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     schema::check(root)?;
 
-    let config_path = crate::home::at(&root, "config.toml");
+    let config_path = crate::home::at(root, "config.toml");
     let plugins_path = root.join("plugins");
     let workspace_path = root.join("workspace");
     let krab_path = root.join("data/system/KRAB.md");

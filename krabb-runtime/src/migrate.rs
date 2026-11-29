@@ -224,8 +224,10 @@ pub(crate) fn before_rollback(
 ///
 /// A daemon that started since the move already did this when it loaded the sessions.
 fn relocate_sessions(data: &Path) -> Result<(), PluginError> {
-    let Ok(_daemon) = owner_lock(data) else {
-        return Ok(());
+    let _daemon = match owner_lock(data) {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+        Err(error) => return Err(error.into()),
     };
 
     crate::state::Store::load(data.join("data/sessions/index.json"))?;
@@ -251,14 +253,28 @@ pub(crate) struct Moved {
 
 impl Moved {
     /// STORED in its new place, when it was inside the old home.
+    ///
+    /// Worktree paths are saved canonical, so a home reached through a link matches by its
+    /// real path too, and a moved path that exists is given as its real path.
     pub(crate) fn locate(&self, stored: &Path) -> Option<PathBuf> {
-        let inner = stored.strip_prefix(&self.from).ok().filter(|_| stored.is_absolute())?;
+        if !stored.is_absolute() {
+            return None;
+        }
 
-        Some(if inner.as_os_str().is_empty() {
+        let real = std::fs::canonicalize(&self.from).ok();
+
+        let inner = stored
+            .strip_prefix(&self.from)
+            .ok()
+            .or_else(|| real.as_deref().and_then(|real| stored.strip_prefix(real).ok()))?;
+
+        let located = if inner.as_os_str().is_empty() {
             self.layout.data().to_path_buf()
         } else {
             self.layout.locate(inner)
-        })
+        };
+
+        Some(std::fs::canonicalize(&located).unwrap_or(located))
     }
 }
 
@@ -639,6 +655,7 @@ fn rebase(path: &Path, moved: &Moved) -> Result<(), PluginError> {
     Ok(())
 }
 
+/// Whether any path changed; every item is visited, so none is left behind.
 fn rebase_value(value: &mut Value, moved: &Moved) -> bool {
     match value {
         Value::String(text) => match moved.locate(Path::new(text.as_str())) {
@@ -652,11 +669,21 @@ fn rebase_value(value: &mut Value, moved: &Moved) -> bool {
         },
 
         Value::Array(items) => {
-            items.iter_mut().fold(false, |changed, item| rebase_value(item, moved) || changed)
+            items
+                .iter_mut()
+                .map(|item| rebase_value(item, moved))
+                .filter(|changed| *changed)
+                .count()
+                > 0
         }
 
         Value::Object(fields) => {
-            fields.values_mut().fold(false, |changed, item| rebase_value(item, moved) || changed)
+            fields
+                .values_mut()
+                .map(|item| rebase_value(item, moved))
+                .filter(|changed| *changed)
+                .count()
+                > 0
         }
 
         _ => false,

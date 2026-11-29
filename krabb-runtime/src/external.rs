@@ -421,7 +421,7 @@ pub(crate) async fn require_tui_daemon(
     Err(format!(
         "The Krabb service is running but not answering yet.\nIf the keychain asks for \
          access, choose Always Allow; otherwise see the log in {}.",
-        crate::home::at(&root, "logs").display()
+        crate::home::at(root, "logs").display()
     )
     .into())
 }

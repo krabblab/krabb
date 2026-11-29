@@ -155,8 +155,8 @@ pub(crate) async fn serve_inner(
         }
     }
 
-    secure(crate::home::at(&root, "run/ipc.token"), token.as_bytes())?;
-    secure(crate::home::at(&root, "run/ipc.port"), port.to_string().as_bytes())?;
+    secure(crate::home::at(root, "run/ipc.token"), token.as_bytes())?;
+    secure(crate::home::at(root, "run/ipc.port"), port.to_string().as_bytes())?;
     let ipc_task = tokio::spawn(ipc::serve(listener, ipc_state));
 
     info!(channel = channel_id, model = model_id, "Daemon is running on local IPC.");
@@ -217,8 +217,8 @@ pub(crate) async fn serve_inner(
     debug!("Stopping local IPC.");
     let _ = ipc_task.await;
     debug!("Stopping plugins.");
-    let _ = std::fs::remove_file(crate::home::at(&root, "run/ipc.token"));
-    let _ = std::fs::remove_file(crate::home::at(&root, "run/ipc.port"));
+    let _ = std::fs::remove_file(crate::home::at(root, "run/ipc.token"));
+    let _ = std::fs::remove_file(crate::home::at(root, "run/ipc.port"));
     let mut cleanup = None;
 
     // Each stop can wait seconds for a graceful exit, so plugins stop together.
