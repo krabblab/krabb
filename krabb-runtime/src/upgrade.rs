@@ -72,6 +72,12 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
             return Err(interrupted::BUSY.into());
         };
 
+        // A version from before the home moved knows only the old folder, so it goes back.
+        let created = snapshot::load(root)?.map(|point| point.created);
+        let moved = created.map(|created| crate::migrate::before_rollback(root, created));
+        let moved = moved.transpose()?.flatten();
+        let root = moved.as_deref().unwrap_or(root);
+
         snapshot::rollback(root, &service_path(), options.yes, json).await?;
 
         // A cancelled rollback keeps its recovery point, and with it what status reports.

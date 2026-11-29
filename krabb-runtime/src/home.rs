@@ -48,6 +48,39 @@ pub(crate) fn folder(root: &Path, relative: &str) -> std::io::Result<PathBuf> {
     }
 }
 
+/// Each folder of ROOT's home and what set it, as `krabb doctor` and `krabb status` report it.
+pub(crate) fn folders(root: &Path) -> serde_json::Value {
+    let layout = krabb_file::Layout::of(root);
+
+    krabb_file::Kind::ALL
+        .iter()
+        .map(|kind| {
+            let source = match layout.origin(*kind) {
+                krabb_file::Origin::Variable => kind.variable(),
+                origin => origin.name(),
+            };
+
+            let folder = serde_json::json!({"path": layout.path(*kind), "source": source});
+
+            (kind.name().to_owned(), folder)
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+/// One line per folder in FOLDERS, as [`folders`] reports them.
+pub(crate) fn folder_lines(folders: &serde_json::Value) -> Vec<String> {
+    krabb_file::Kind::ALL
+        .iter()
+        .filter_map(|kind| {
+            let folder = &folders[kind.name()];
+            let path = folder["path"].as_str()?;
+
+            Some(format!("{}: {path} ({})", kind.name(), folder["source"].as_str().unwrap_or("")))
+        })
+        .collect()
+}
+
 /// The variables a child process needs to find ROOT's home as this process does.
 ///
 /// A one-folder home needs only `KRABB_HOME`; a split one also names each folder, since

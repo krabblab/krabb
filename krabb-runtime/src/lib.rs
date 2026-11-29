@@ -80,6 +80,7 @@ mod locks;
 pub(crate) mod logging;
 mod media;
 mod messaging;
+mod migrate;
 mod onboard;
 mod operations;
 mod origin;
@@ -1930,6 +1931,7 @@ fn command_label(command: &Command) -> &'static str {
         Command::Validate(_) => "validate",
         Command::Import(_) => "import",
         Command::Update(_) => "update",
+        Command::Migrate(_) => "migrate",
         Command::External(args) => match args.first().map(String::as_str) {
             Some("session") => "session",
             Some("delivery") => "delivery",
@@ -2009,6 +2011,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Command::Validate(args) => validate_krabfile(args, json)?,
         Command::Import(args) => import_krabfile(args, json)?,
         Command::Update(options) => upgrade::run(options, &home(), json).await?,
+        Command::Migrate(args) => migrate::run(args, json).await?,
         Command::External(args) => external_command(args, json).await?,
     }
 
@@ -2018,7 +2021,10 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 /// `update` settles an interrupted update itself, and version or completion output must not
 /// wait on one.
 fn recovers(command: &Command) -> bool {
-    !matches!(command, Command::Version(_) | Command::Completion { .. } | Command::Update(_))
+    !matches!(
+        command,
+        Command::Version(_) | Command::Completion { .. } | Command::Update(_) | Command::Migrate(_)
+    )
 }
 
 fn schema_gated(command: &Command) -> bool {

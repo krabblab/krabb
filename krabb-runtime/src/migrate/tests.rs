@@ -1,0 +1,216 @@
+use super::*;
+
+struct Fixture {
+    root: PathBuf,
+    legacy: PathBuf,
+}
+
+impl Fixture {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "krabb-migrate-{name}-{}-{}",
+            std::process::id(),
+            unix_seconds()
+        ));
+
+        let legacy = root.join("home/.config/krabb");
+
+        for folder in ["data/sessions", "logs", "run", "cache", "worktrees/a"] {
+            std::fs::create_dir_all(legacy.join(folder)).unwrap();
+        }
+
+        let worktree = legacy.join("worktrees/a").display().to_string();
+        let index = serde_json::json!({"sessions": [{"isolated": worktree, "name": "keep me"}]});
+
+        std::fs::write(legacy.join("config.toml"), "preset = \"standard\"\n").unwrap();
+        std::fs::write(legacy.join("plugins.lock"), "lock").unwrap();
+        std::fs::write(legacy.join("credentials.json"), "{}").unwrap();
+        krabb_file::save(legacy.join("data/sessions/index.json"), index.to_string()).unwrap();
+        std::fs::write(legacy.join("logs/today.log"), "line").unwrap();
+        std::fs::write(legacy.join("run/ipc.token"), "token").unwrap();
+        std::fs::write(legacy.join("cache/index.json"), "{}").unwrap();
+        std::fs::write(legacy.join(".metadata.lock"), "").unwrap();
+
+        Self { root, legacy }
+    }
+
+    fn target(&self, os: Os) -> Layout {
+        let home = self.root.join("home").into_os_string();
+        let temp = self.root.join("tmp").into_os_string();
+
+        Layout::resolve(
+            os,
+            |name| match name {
+                "HOME" | "USERPROFILE" => Some(home.clone()),
+                "TMPDIR" => Some(temp.clone()),
+                _ => None,
+            },
+            |_| true,
+        )
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn moves_a_one_folder_home_into_the_linux_folders() {
+    let fixture = Fixture::new("linux");
+    let target = fixture.target(Os::Linux);
+
+    let record = copy(&fixture.legacy, &target).unwrap();
+
+    assert_eq!(record.from, fixture.legacy);
+    assert!(!record.moved.contains(&"config.toml".to_owned()));
+    assert!(!record.moved.contains(&"run".to_owned()));
+
+    assert_eq!(target.config(), fixture.legacy);
+    assert!(target.data().join("credentials.json").is_file());
+    assert!(target.state().join("logs/today.log").is_file());
+    assert!(!target.data().join("run").exists());
+    assert!(!target.data().join("cache").exists());
+    assert!(!sibling(target.data(), "partial").unwrap().exists());
+
+    let index = std::fs::read_to_string(target.data().join("data/sessions/index.json")).unwrap();
+    let index: Value = serde_json::from_str(&index).unwrap();
+
+    assert_eq!(
+        index["sessions"][0]["isolated"],
+        target.data().join("worktrees/a").display().to_string()
+    );
+    assert_eq!(index["sessions"][0]["name"], "keep me");
+
+    assert!(fixture.legacy.join("credentials.json").is_file());
+    assert_eq!(load(target.data()).unwrap().unwrap().moved, record.moved);
+}
+
+#[test]
+fn moves_config_into_its_own_folder_where_the_os_has_one() {
+    let fixture = Fixture::new("macos");
+    let target = fixture.target(Os::Macos);
+
+    copy(&fixture.legacy, &target).unwrap();
+
+    assert_eq!(target.config(), target.data());
+    assert!(target.data().join("config.toml").is_file());
+    assert!(target.data().join("plugins.lock").is_file());
+    assert!(target.state().join("logs/today.log").is_file());
+}
+
+#[test]
+fn an_interrupted_move_starts_again_and_never_switches_half_done() {
+    let fixture = Fixture::new("interrupted");
+    let target = fixture.target(Os::Linux);
+    let staging = sibling(target.data(), "partial").unwrap();
+
+    std::fs::create_dir_all(staging.join("data")).unwrap();
+    std::fs::write(staging.join("data/half"), "partial").unwrap();
+
+    copy(&fixture.legacy, &target).unwrap();
+
+    assert!(!target.data().join("data/half").exists());
+    assert!(target.data().join("credentials.json").is_file());
+    assert!(!staging.exists());
+}
+
+#[test]
+fn refuses_to_move_onto_an_existing_home() {
+    let fixture = Fixture::new("existing");
+    let target = fixture.target(Os::Linux);
+
+    std::fs::create_dir_all(target.data()).unwrap();
+
+    let error = copy(&fixture.legacy, &target).unwrap_err().to_string();
+
+    assert!(error.contains("already exists"), "{error}");
+}
+
+#[test]
+fn a_copy_that_differs_is_refused() {
+    let fixture = Fixture::new("verify");
+    let copied = fixture.root.join("copy");
+
+    copy_tree(&fixture.legacy, &copied).unwrap();
+    verify(&fixture.legacy, &copied).unwrap();
+
+    std::fs::write(copied.join("credentials.json"), "{ }").unwrap();
+
+    assert!(verify(&fixture.legacy, &copied).is_err());
+
+    std::fs::write(copied.join("credentials.json"), "[]").unwrap();
+
+    assert!(verify(&fixture.legacy, &copied).is_err());
+}
+
+#[test]
+fn undo_sets_the_moved_home_aside_and_finish_keeps_linux_config() {
+    let fixture = Fixture::new("undo");
+    let target = fixture.target(Os::Linux);
+    let record = copy(&fixture.legacy, &target).unwrap();
+
+    let kept = back(target.data(), &record).unwrap();
+
+    assert!(!target.data().exists());
+    assert!(kept.join(RECORD).is_file());
+    assert!(back(target.data(), &record).is_err());
+
+    remove_old(&record, target.config()).unwrap();
+
+    assert!(fixture.legacy.join("config.toml").is_file());
+    assert!(fixture.legacy.join("plugins.lock").is_file());
+    assert!(fixture.legacy.join(".metadata.lock").is_file());
+    assert!(!fixture.legacy.join("credentials.json").exists());
+    assert!(!fixture.legacy.join("run").exists());
+}
+
+#[test]
+fn finish_removes_the_old_folder_where_config_moved_too() {
+    let fixture = Fixture::new("finish");
+    let target = fixture.target(Os::Macos);
+    let record = copy(&fixture.legacy, &target).unwrap();
+
+    remove_old(&record, target.config()).unwrap();
+
+    assert!(!fixture.legacy.exists());
+    assert!(target.data().join("config.toml").is_file());
+}
+
+#[test]
+fn a_rollback_moves_back_only_to_a_point_from_before_the_move() {
+    let fixture = Fixture::new("rollback");
+    let target = fixture.target(Os::Linux);
+    let record = copy(&fixture.legacy, &target).unwrap();
+
+    assert_eq!(before_rollback(target.data(), record.created + 1).unwrap(), None);
+    assert!(target.data().is_dir());
+
+    let from = before_rollback(target.data(), record.created - 1).unwrap();
+
+    assert_eq!(from.as_deref(), Some(fixture.legacy.as_path()));
+    assert!(!target.data().exists());
+}
+
+#[test]
+fn rebase_rewrites_only_absolute_paths_inside_the_old_home() {
+    let from = Path::new("/old/krabb");
+    let to = Path::new("/new/krabb");
+
+    let mut value = serde_json::json!({
+        "inside": "/old/krabb/worktrees/a",
+        "itself": "/old/krabb",
+        "outside": "/old/krabbx/a",
+        "text": "old/krabb/a",
+        "list": ["/old/krabb/b", 1],
+    });
+
+    assert!(rebase_value(&mut value, from, to));
+
+    assert_eq!(value["inside"], "/new/krabb/worktrees/a");
+    assert_eq!(value["itself"], "/new/krabb");
+    assert_eq!(value["outside"], "/old/krabbx/a");
+    assert_eq!(value["text"], "old/krabb/a");
+    assert_eq!(value["list"][0], "/new/krabb/b");
+}

@@ -85,6 +85,7 @@ pub(crate) fn status_with(
 
     Ok(serde_json::json!({
         "version": VERSION,
+        "folders": crate::home::folders(root),
         "health": health,
         "health_details": health_details,
         "daemon": daemon,
@@ -412,6 +413,10 @@ pub(crate) fn status_text(value: &serde_json::Value, installed: usize) -> String
         (format!("Channels: {}", capability_text(&value["channels"])), Vec::new()),
         (format!("Plugins: {installed} installed"), plugins),
     ];
+
+    if value["folders"].is_object() {
+        parts.push(("Folders".into(), crate::home::folder_lines(&value["folders"])));
+    }
 
     match value.get("access") {
         Some(Value::Array(_)) => parts.push(("Access".into(), access_lines(&value["access"]))),
