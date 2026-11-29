@@ -49,7 +49,10 @@ channel would; queued messages appear above the input with their positions and
 start in order. A full queue says so and keeps the text in the input. Every TUI
 window on a session shows the same queue, and any open window starts the next
 message once the session is free. Quitting during a turn leaves it running;
-reopening the session shows its reply and the remaining queue once.
+reopening the session shows its reply and the remaining queue once. Queued
+messages wait while no TUI window is open on the session, and the next window to
+open starts them. `/approvals` lists every waiting approval with who asked for it,
+and each can be approved or denied on its own, in any order.
 While Krabb is busy, Escape interrupts the turn or does nothing, so use Ctrl+C to quit.
 Shift+Enter and Alt+Enter also add a line where the terminal reports them, so
 Ctrl+O is the key that works everywhere. Use Up/Down for input history,

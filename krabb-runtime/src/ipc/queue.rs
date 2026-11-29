@@ -222,6 +222,48 @@ mod tests {
     }
 
     #[test]
+    fn a_restart_at_each_stage_restores_the_queue_and_the_reply_once() {
+        let state = fixture("stages");
+        let reload = || Store::load(super::super::tests::test_store_path("queue-stages")).unwrap();
+        let count = |store: &Store, id: &str| {
+            store.sessions["chat"].messages.iter().filter(|message| message.id == id).count()
+        };
+
+        state.sessions.lock().unwrap().reserve("chat", "running".into()).unwrap();
+        queue(&state, "a").unwrap();
+        queue(&state, "b").unwrap();
+
+        let queued = reload();
+
+        assert_eq!(queued.sessions["chat"].queued.len(), 2);
+        assert_eq!(count(&queued, "a"), 0);
+
+        state.sessions.lock().unwrap().set_status("chat", "idle").unwrap();
+        assert_eq!(start(&state)["message"]["id"], "a");
+
+        let started = reload();
+
+        assert_eq!(started.sessions["chat"].queued.len(), 1);
+        assert_eq!(count(&started, "a"), 1);
+
+        let reply = Message {
+            id: "reply-a".into(),
+            session: "chat".into(),
+            role: krabb_core::types::Role::Assistant,
+            sender: None,
+            content: vec![Content::Text { text: "answer a".into() }],
+        };
+
+        state.sessions.lock().unwrap().append("chat", reply).unwrap();
+
+        let replied = reload();
+
+        assert_eq!(count(&replied, "a"), 1);
+        assert_eq!(count(&replied, "reply-a"), 1);
+        assert_eq!(replied.sessions["chat"].queued[0].id, "b");
+    }
+
+    #[test]
     fn cancels_waiting_messages_only() {
         let state = fixture("cancel");
         let removal = |request: &str| json!({"id": "chat", "client": krabb_core::client::TUI, "request": request});
