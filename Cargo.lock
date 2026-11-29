@@ -1988,7 +1988,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-bridge"
-version = "0.1.0-rc.6"
+version = "0.1.0-rc.7"
 
 [[package]]
 name = "krabb-core"

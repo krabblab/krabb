@@ -396,3 +396,38 @@ fn each_rollback_sets_the_moved_home_aside_under_a_new_name() {
     assert_ne!(kept, again);
     assert!(kept.is_dir() && again.is_dir());
 }
+
+#[test]
+fn a_moved_service_keeps_its_own_variables_and_points_its_paths_at_the_new_folders() {
+    let fixture = Fixture::new("service");
+    let target = fixture.target(Os::Linux);
+    let old = fixture.legacy.display().to_string();
+    let moved = Moved { from: fixture.legacy.clone(), layout: target.clone() };
+
+    let environment = [
+        ("KRABB_HOME", old.clone()),
+        ("KRABB_CREDENTIALS", format!("{old}/credentials.json")),
+        ("KRABB_OLLAMA_HOST", "http://127.0.0.1:11434".to_owned()),
+        ("KRABB_CODEX_HOME", "/home/a/.codex".to_owned()),
+        ("KRABB_DATA_DIR", "/stale".to_owned()),
+    ]
+    .map(|(name, value)| (name.to_owned(), value));
+
+    let values = relocated(&environment, &moved, &target);
+
+    let value =
+        |name: &str| values.iter().find(|(key, _)| key == name).map(|(_, value)| value.clone());
+
+    assert_eq!(value("KRABB_HOME"), Some(target.data().display().to_string()));
+
+    assert_eq!(
+        value("KRABB_CREDENTIALS"),
+        Some(target.data().join("credentials.json").display().to_string())
+    );
+
+    assert_eq!(value("KRABB_OLLAMA_HOST").as_deref(), Some("http://127.0.0.1:11434"));
+    assert_eq!(value("KRABB_CODEX_HOME").as_deref(), Some("/home/a/.codex"));
+    assert_eq!(value("KRABB_DATA_DIR"), Some(target.data().display().to_string()));
+    assert_eq!(value("KRABB_STATE_DIR"), Some(target.state().display().to_string()));
+    assert_eq!(values.iter().filter(|(key, _)| key == "KRABB_DATA_DIR").count(), 1);
+}
