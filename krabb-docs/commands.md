@@ -374,6 +374,7 @@ conversation: `/memory` and `/data` need the conversation's tool access, and `/s
 limited to local clients. `/hatch` changes Krabb everywhere, so only the CLI, the TUI, and the
 channel's configured `owner` can use it, and the same goes for changing access with
 `/access`; a change above a role's default states its risk and needs `confirm` at the end.
+[Access](access.md) explains roles, presets, and what each one allows.
 `/model <model>` affects only this conversation.
 `/session new` archives the earlier messages. `/session clear` deletes history only
 after the same sender repeats it with the four-digit code it returns, within two
