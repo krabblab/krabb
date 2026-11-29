@@ -32,7 +32,7 @@ pub(super) struct Setting {
     pub default: Option<String>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Field {
     name: String,
     default: Option<String>,
@@ -84,6 +84,9 @@ pub(super) struct Options {
     /// Save credentials without contacting the running daemon.
     #[arg(long)]
     no_activate: bool,
+    /// Read each secret and setting from its own environment variable instead of asking.
+    #[arg(long)]
+    from_env: bool,
     /// Suggested values that replace a setting's declared default, such as a local host.
     #[arg(skip)]
     defaults: BTreeMap<String, String>,
@@ -94,7 +97,7 @@ pub(super) struct Options {
 
 impl Options {
     pub(super) fn new(id: &str, defaults: BTreeMap<String, String>, guided: bool) -> Self {
-        Self { id: id.into(), no_activate: false, defaults, guided }
+        Self { id: id.into(), no_activate: false, from_env: false, defaults, guided }
     }
 }
 
@@ -117,6 +120,9 @@ enum SetupCommand {
     Setup {
         #[arg(long)]
         no_activate: bool,
+        /// Read each secret and setting from its own environment variable instead of asking.
+        #[arg(long)]
+        from_env: bool,
     },
 }
 
@@ -143,9 +149,9 @@ pub(super) async fn command(
             }
         };
 
-    let SetupCommand::Setup { no_activate } = cli.command;
+    let SetupCommand::Setup { no_activate, from_env } = cli.command;
 
-    let options = Options { no_activate, ..Options::new(id, BTreeMap::new(), false) };
+    let options = Options { no_activate, from_env, ..Options::new(id, BTreeMap::new(), false) };
 
     run(options, root, json || cli.json).await?;
     Ok(())
@@ -211,9 +217,10 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
 
     let destination = path(root);
     let key = super::credentials::key_path(root);
-    let preference = super::credentials::preference()?;
 
-    // Validate the destination before asking for sensitive input; re-read it under the save lock.
+    // Validate the storage choice and destination before asking for sensitive input; the save
+    // re-reads them under its lock.
+    super::credentials::preference()?;
     let saved = super::credentials::read(&destination, &key)?;
 
     for field in &mut fields {
@@ -222,6 +229,12 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
     }
 
     let color = crate::style::colors();
+
+    if options.from_env {
+        let answers = environment(&fields, |name| std::env::var(name).ok())?;
+
+        return save(&options, root, json, &fields, answers, color).await;
+    }
 
     if !fields.is_empty() {
         interactive()?;
@@ -237,7 +250,23 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
     }
 
     let answers = collect(&fields, |field, error| prompt(field, color, error))?;
-    let changes = summary(&fields, &answers);
+
+    save(&options, root, json, &fields, answers, color).await
+}
+
+/// Saves ANSWERS for FIELDS, activates them, and reports what changed, never a value.
+async fn save(
+    options: &Options,
+    root: &Path,
+    json: bool,
+    fields: &[Field],
+    answers: Answers,
+    color: bool,
+) -> Result<(), Error> {
+    let destination = path(root);
+    let key = super::credentials::key_path(root);
+    let preference = super::credentials::preference()?;
+    let changes = summary(fields, &answers);
 
     let backend = super::credentials::update(
         &destination,
@@ -343,6 +372,40 @@ async fn finish(root: &Path, id: &str, destination: &Path, offline: bool) -> Val
     };
 
     json!({"id": id, "saved": true, "active": active, "path": destination, "message": message})
+}
+
+/// Answers for FIELDS taken from each one's own environment variable through READ, checked as
+/// typed answers are. A missing variable keeps the saved value or the default; every required
+/// one without either is named together, so a script learns all of them at once.
+fn environment(fields: &[Field], read: impl Fn(&str) -> Option<String>) -> Result<Answers, Error> {
+    let mut answers = Answers::default();
+    let mut missing = Vec::new();
+
+    for field in fields {
+        let value = read(&field.name).unwrap_or_default();
+        let unset = value.is_empty();
+
+        match resolve(field, value) {
+            Ok(Answer::Set(value)) => {
+                answers.values.insert(field.name.clone(), value);
+            }
+
+            Ok(Answer::Keep) => answers.kept.push(field.name.clone()),
+            Ok(Answer::Clear) => answers.cleared.push(field.name.clone()),
+            Err(_) if unset => missing.push(field.name.clone()),
+            Err(reason) => return Err(format!("{}: {reason}", field.name).into()),
+        }
+    }
+
+    if !missing.is_empty() {
+        return Err(format!(
+            "Set {} in the environment, then run setup again.",
+            missing.join(", ")
+        )
+        .into());
+    }
+
+    Ok(answers)
 }
 
 /// Prompts each field, asking again after invalid input so earlier answers are kept.

@@ -516,6 +516,7 @@ async fn nonterminal_setup_fails_before_writing() {
         Options {
             id: "telegram".into(),
             no_activate: true,
+            from_env: false,
             defaults: BTreeMap::new(),
             guided: false,
         },
@@ -1042,6 +1043,60 @@ fn described(name: &str, prompt: Prompt, saved: bool, default: Option<&str>) -> 
     field.saved = saved;
 
     field
+}
+
+#[test]
+fn environment_values_pass_the_same_checks_and_every_missing_one_is_named() {
+    let required = Prompt { required: true, ..Prompt::default() };
+    let integer = Prompt { kind: Kind::Integer, ..Prompt::default() };
+
+    let mut token = Field::secret("KRABB_SETUP_TOKEN".into());
+    let mut other = Field::secret("KRABB_SETUP_OTHER".into());
+
+    token.prompt = required.clone();
+    other.prompt = required;
+
+    let fields = vec![
+        token,
+        described("KRABB_SETUP_LENGTH", integer.clone(), false, Some("4096")),
+        described("KRABB_SETUP_HOST", Prompt::default(), true, None),
+    ];
+
+    let given = BTreeMap::from([("KRABB_SETUP_TOKEN", "synthetic-secret")]);
+    let answers = environment(&fields, |name| given.get(name).map(|value| value.to_string()));
+    let answers = answers.unwrap();
+
+    assert_eq!(answers.values["KRABB_SETUP_TOKEN"], "synthetic-secret");
+    assert_eq!(answers.values["KRABB_SETUP_LENGTH"], "4096");
+    assert_eq!(answers.kept, ["KRABB_SETUP_HOST"]);
+
+    let both = vec![fields[0].clone(), other];
+    let missing = environment(&both, |_| None).unwrap_err().to_string();
+
+    assert!(missing.contains("KRABB_SETUP_TOKEN, KRABB_SETUP_OTHER"), "{missing}");
+
+    let length = [described("KRABB_SETUP_LENGTH", integer, false, None)];
+    let invalid = environment(&length, |_| Some("lots-of-secret".into())).unwrap_err().to_string();
+
+    assert!(invalid.starts_with("KRABB_SETUP_LENGTH: "), "{invalid}");
+    assert!(!invalid.contains("lots-of-secret"), "a refused value must never be echoed");
+}
+
+#[tokio::test]
+async fn setup_from_the_environment_needs_no_terminal() {
+    let root = fixture("telegram", &["KRABB_SETUP_UNSET_FOR_TEST"], vec![]);
+
+    let options = Options {
+        id: "telegram".into(),
+        no_activate: true,
+        from_env: true,
+        defaults: BTreeMap::new(),
+        guided: false,
+    };
+
+    run(options, &root, true).await.unwrap();
+
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

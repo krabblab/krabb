@@ -80,6 +80,17 @@ shown as you type.
 | Enter, with a default | Uses the displayed default. |
 | Enter, on an optional secret | Skips it. |
 | `-` | Clears the saved value so the default or nothing applies; required fields refuse it. |
+
+Without a terminal, `--from-env` reads each declared secret and setting from the
+environment variable of the same name, such as `KRABB_TELEGRAM_TOKEN`, instead of
+asking. Values pass the same checks as typed answers and are saved the same way. An
+unset variable keeps the saved value or the default; when a required one has neither,
+setup fails with exit code 1 and names every missing variable. Values are never taken
+as arguments, printed, or logged, and `--json` reports only which names changed:
+
+```sh
+KRABB_TELEGRAM_TOKEN="$TOKEN" krabb telegram setup --from-env --json
+```
 | Escape or Ctrl-C | Cancels without saving anything. |
 
 Invalid input explains what is expected and asks again, keeping earlier answers;
