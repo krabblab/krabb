@@ -1,6 +1,6 @@
 [package]
 name = "krabb-plugin-local"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 edition = "2024"
 rust-version.workspace = true
 license = "Apache-2.0"
