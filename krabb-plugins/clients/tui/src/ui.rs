@@ -957,7 +957,7 @@ where
 
     let _ = tabs::save(&tabs_path, &open_tabs.saved(&app));
     let _ = super::data::save_last_session(&last_session_path, &app.session);
-    open_tabs.quit(&home, host).await;
+    open_tabs.quit(&mut app, &mut background_rx, &home, host).await;
 
     cancelled.store(true, Ordering::Relaxed);
     let _ = tokio::task::spawn_blocking(move || event_thread.join()).await;
@@ -1026,6 +1026,7 @@ where
     F: std::future::Future<Output = Result<serde_json::Value>> + Send + 'static,
 {
     let (command_tx, command_rx) = duplex(16 * 1024);
+
     let (output_rx, response_tx) = duplex(64 * 1024);
     let (session_tx, session_rx) = mpsc::unbounded_channel();
     let (engine_event_tx, engine_event_rx) = mpsc::unbounded_channel();

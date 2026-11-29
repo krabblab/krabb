@@ -50,12 +50,14 @@ pub(super) fn parse(line: &str) -> Option<Result<Request, String>> {
             Ok(number) => Request::Close(Some(number)),
             Err(_) => return Some(Err(USAGE.into())),
         },
+
         (Some("next"), None) => Request::Next,
         (Some("prev" | "previous"), None) => Request::Previous,
         (Some(word), None) => match word.parse() {
             Ok(number) => Request::Go(number),
             Err(_) => Request::Named(word.to_owned()),
         },
+
         _ => return Some(Err(USAGE.into())),
     };
 

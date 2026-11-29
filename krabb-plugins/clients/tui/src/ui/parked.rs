@@ -348,6 +348,9 @@ async fn apply<C, F>(
             persist_pending(home, view, host).await;
         }
     }
+
+    // Nobody watches a hidden tab type, and a waiting reveal would hold back its refreshes.
+    view.reveal_all();
 }
 
 /// The open tabs; the one shown lives in the loop's `App` and engine, the others here.
@@ -471,6 +474,7 @@ impl Tabs {
             tabs::Request::Go(index) if index < count => {
                 self.show(index, app, live, rx, home, host).await
             }
+
             tabs::Request::Go(index) => app.status = format!("There is no tab {index}."),
 
             tabs::Request::Next => {
@@ -623,10 +627,37 @@ impl Tabs {
             self.current -= 1;
         }
 
-        let (mut view, live) = parked.resume().await;
+        let id = parked.id;
+        let (mut view, mut live) = parked.resume().await;
 
+        self.drain(id, rx, app, &mut view, &mut live.engine_finished, home, host).await;
         flush(home, &mut view, host).await;
         release(live);
+    }
+
+    /// Applies what the pump of tab ID forwarded before it stopped to VIEW, and the rest of the
+    /// waiting events to their tabs.
+    #[allow(clippy::too_many_arguments)]
+    async fn drain<C, F>(
+        &mut self,
+        id: u64,
+        rx: &mut mpsc::UnboundedReceiver<(u64, Incoming)>,
+        app: &mut App,
+        view: &mut App,
+        finished: &mut bool,
+        home: &str,
+        host: C,
+    ) where
+        C: Fn(String, String, serde_json::Value) -> F + Copy,
+        F: std::future::Future<Output = krabb_core::Result<serde_json::Value>>,
+    {
+        while let Ok((from, incoming)) = rx.try_recv() {
+            if from == id {
+                apply(home, host, app, self.current, view, finished, incoming).await;
+            } else {
+                self.route(from, incoming, app, home, host).await;
+            }
+        }
     }
 
     /// Closes any other tab that shows the session APP shows, as after `/session switch`
@@ -645,10 +676,14 @@ impl Tabs {
     {
         let mut closed = false;
 
+        // The shown tab stays; any other tab on its session, or on one an earlier tab shows,
+        // closes.
         while let Some(index) = (0..self.slots.len()).find(|index| {
-            (0..*index)
-                .any(|earlier| self.view(earlier, app).session == self.view(*index, app).session)
-                && *index != self.current
+            let session = &self.view(*index, app).session;
+
+            *index != self.current
+                && (*session == app.session
+                    || (0..*index).any(|earlier| self.view(earlier, app).session == *session))
         }) {
             self.close(index, app, live, rx, home, host).await;
             closed = true;
@@ -667,6 +702,10 @@ impl Tabs {
         let mut changed = false;
 
         for parked in self.slots.iter_mut().flatten() {
+            if parked.app.generation_active || parked.app.compaction_active {
+                continue;
+            }
+
             let view = &mut parked.app;
             let session = view.session.clone();
             let before = view.mark();
@@ -727,14 +766,33 @@ impl Tabs {
     }
 
     /// Stops every background engine as the TUI quits; their sessions' work goes on.
-    pub(super) async fn quit<C, F>(self, home: &str, host: C)
-    where
+    pub(super) async fn quit<C, F>(
+        mut self,
+        app: &mut App,
+        rx: &mut mpsc::UnboundedReceiver<(u64, Incoming)>,
+        home: &str,
+        host: C,
+    ) where
         C: Fn(String, String, serde_json::Value) -> F + Copy,
         F: std::future::Future<Output = krabb_core::Result<serde_json::Value>>,
     {
-        for parked in self.slots.into_iter().flatten() {
-            let (mut view, live) = parked.resume().await;
+        let slots = std::mem::take(&mut self.slots);
+        let mut resumed = Vec::new();
 
+        for parked in slots.into_iter().flatten() {
+            let id = parked.id;
+
+            resumed.push((id, parked.resume().await));
+        }
+
+        // Every pump has stopped, so what remains in the channel is all they forwarded.
+        while let Ok((from, incoming)) = rx.try_recv() {
+            if let Some((_, (view, live))) = resumed.iter_mut().find(|(id, _)| *id == from) {
+                apply(home, host, app, 0, view, &mut live.engine_finished, incoming).await;
+            }
+        }
+
+        for (_, (mut view, live)) in resumed {
             flush(home, &mut view, host).await;
             release(live);
         }
@@ -828,10 +886,12 @@ mod tests {
         }
 
         async fn close(self) {
-            self.tabs.quit(&self.home, host).await;
-            release(self.live);
+            let Self { root, home, mut app, live, tabs, mut rx } = self;
 
-            let _ = std::fs::remove_dir_all(self.root);
+            tabs.quit(&mut app, &mut rx, &home, host).await;
+            release(live);
+
+            let _ = std::fs::remove_dir_all(root);
         }
     }
 
@@ -1009,6 +1069,16 @@ mod tests {
         assert!(tabs.dedupe(app, live, rx, home, host).await);
         assert_eq!(tabs.labels(app).len(), 1);
         assert_eq!(window.app.session, "tui-work");
+
+        // The shown tab later in the bar keeps its place when an earlier tab has its session.
+        window.ask(tabs::Request::New(Some("tui-other".into()))).await;
+        window.app.session = "tui-work".into();
+
+        let Window { home, app, live, tabs, rx, .. } = &mut window;
+
+        assert!(tabs.dedupe(app, live, rx, home, host).await);
+        assert_eq!(tabs.labels(app).len(), 1);
+        assert_eq!(tabs.current, 0);
 
         window.close().await;
     }
