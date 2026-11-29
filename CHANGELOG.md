@@ -18,6 +18,7 @@ Semantic Versioning.
 - Let Krabb read the GIFs, stickers, PDFs, and audio files you send in chat.
 - Attach files and clipboard images in the TUI by pasting a path or pressing Ctrl+V.
 - Select and copy text with the mouse in the TUI, and click to move the cursor or approve.
+- Render highlighted code, diffs, tables, task lists, and clickable links in the TUI.
 - Let Krabb turn its own tools, shell, or approval on or off when you ask and approve.
 - See what each approval does in plain words, with Krabb's reason, before you decide.
 - Install official plugins from the plugin index without a source checkout.

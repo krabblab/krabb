@@ -35,8 +35,8 @@ use ratatui::{
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    hash::{Hash, Hasher},
     fs::File,
+    hash::{Hash, Hasher},
     ops::Range,
     path::PathBuf,
     sync::{
@@ -233,6 +233,9 @@ struct App {
     draft: Option<Draft>,
     transcript_generation: u64,
     transcript_layout: Option<TranscriptLayout>,
+    /// The last layout after the transcript changed, kept apart from the live one so nothing
+    /// maps the pointer through stale rows, while the next layout reuses its unchanged blocks.
+    reusable_layout: Option<TranscriptLayout>,
     reveal_queue: VecDeque<String>,
     reveal_bytes: usize,
     input: Vec<char>,
@@ -321,6 +324,7 @@ struct TranscriptLayout {
     /// The hash and rows of each message or loose line, so the next layout can reuse them.
     blocks: Vec<(u64, Range<usize>)>,
     /// How many blocks the last layout wrapped rather than reused.
+    #[cfg_attr(not(test), allow(dead_code))]
     wrapped: usize,
     hovered_message: Option<usize>,
     hovered_rows: Option<Rows>,
@@ -2580,7 +2584,12 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
 
                 Some((row, link))
             })
-            .chain(hovered.into_iter().flat_map(|rows| &rows.links).map(|link| (link.row + shown.start, link)));
+            .chain(
+                hovered
+                    .into_iter()
+                    .flat_map(|rows| &rows.links)
+                    .map(|link| (link.row + shown.start, link)),
+            );
 
         for (row, link) in links {
             if let Some(y) = row.checked_sub(start).filter(|y| *y < transcript_height) {
@@ -3138,6 +3147,7 @@ fn wrap_transcript(transcript: &str, name: &str, width: u16) -> Vec<Line<'static
     wrap_transcript_layout(transcript, name, width).0.lines
 }
 
+#[cfg(test)]
 fn wrap_transcript_layout(transcript: &str, name: &str, width: u16) -> (Rows, Vec<MessageLayout>) {
     let layout = layout_transcript(transcript, name, width, None, false);
     let rows = Rows { lines: layout.rows, marks: layout.marks, links: layout.links };
@@ -3235,6 +3245,7 @@ fn layout_transcript(
     }
 
     let lines = if width == 0 { Vec::new() } else { transcript.lines().collect::<Vec<_>>() };
+
     let columns = usize::from(width);
     let offset = |line: &str| line.as_ptr() as usize - transcript.as_ptr() as usize;
     let mut index = 0;
@@ -4696,7 +4707,7 @@ impl App {
             self.clear_transcript_selection();
         }
 
-        let previous = self.transcript_layout.take();
+        let previous = self.transcript_layout.take().or_else(|| self.reusable_layout.take());
         let strip = !self.theme_enabled;
         let mut layout = layout_transcript(&self.transcript, &self.name, width, previous, strip);
 
@@ -4706,7 +4717,10 @@ impl App {
 
     fn invalidate_transcript_layout(&mut self) {
         self.transcript_generation = self.transcript_generation.wrapping_add(1);
-        self.transcript_layout = None;
+
+        if let Some(layout) = self.transcript_layout.take() {
+            self.reusable_layout = Some(layout);
+        }
     }
 
     fn push_bot(&mut self, value: String) {

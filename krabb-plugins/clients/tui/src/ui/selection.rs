@@ -77,7 +77,8 @@ impl Rows {
     pub(super) fn append(&mut self, mut other: Rows) {
         let offset = self.lines.len();
 
-        self.links.extend(other.links.into_iter().map(|link| Link { row: link.row + offset, ..link }));
+        self.links
+            .extend(other.links.into_iter().map(|link| Link { row: link.row + offset, ..link }));
         self.lines.append(&mut other.lines);
         self.marks.append(&mut other.marks);
     }
@@ -94,8 +95,8 @@ impl Rows {
         }
 
         for link in &mut self.links {
-            link.columns =
-                link.columns.start.saturating_add(columns)..link.columns.end.saturating_add(columns);
+            link.columns = link.columns.start.saturating_add(columns)
+                ..link.columns.end.saturating_add(columns);
         }
     }
 }

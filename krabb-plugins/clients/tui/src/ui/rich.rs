@@ -102,7 +102,10 @@ pub(super) fn render(source: &str, width: usize) -> Rows {
             .max_by_key(|item| item.start);
 
         rows.append(match item {
-            Some(item) => list_line(&document.text[item.start..], item.start == offset, segments, width),
+            Some(item) => {
+                list_line(&document.text[item.start..], item.start == offset, segments, width)
+            }
+
             None => super::wrap_styled_segments(&segments, width),
         });
 
@@ -178,6 +181,7 @@ fn list_line(item: &str, first: bool, segments: Segments, width: usize) -> Rows 
     let (indent, label, checked) = marker(item);
     let depth = indent / 2;
     let checkbox = if checked.is_some() { "[ ] ".len() } else { 0 };
+
     let hang = indent + UnicodeWidthStr::width(label) + checkbox;
 
     if label.is_empty() || width < hang + CELL_MIN {
@@ -198,6 +202,7 @@ fn list_line(item: &str, first: bool, segments: Segments, width: usize) -> Rows 
         match checked {
             Some(true) => prefix.push(("[✓] ".to_owned(), accent)),
             Some(false) => prefix.push(("[ ] ".to_owned(), Style::default().fg(Color::DarkGray))),
+
             None => {}
         }
 
@@ -207,6 +212,7 @@ fn list_line(item: &str, first: bool, segments: Segments, width: usize) -> Rows 
     };
 
     let skip = if first { indent + label.len() + checkbox } else { 0 };
+
     let rest = without(segments, skip);
     let mut rows = super::wrap_styled_segments(&rest, width - hang);
     let columns = hang.min(usize::from(u16::MAX)) as u16;
@@ -358,7 +364,9 @@ fn table(table: &[Vec<Segments>], width: usize) -> Rows {
 
                 let cell = cell
                     .into_iter()
-                    .map(|(text, style)| (text, if index == 0 { style.patch(header) } else { style }))
+                    .map(|(text, style)| {
+                        (text, if index == 0 { style.patch(header) } else { style })
+                    })
                     .collect::<Vec<_>>();
 
                 super::wrap_styled_segments(&cell, *width).lines
@@ -396,11 +404,7 @@ fn table(table: &[Vec<Segments>], width: usize) -> Rows {
 
 /// Marks STYLE as part of link INDEX until `tag_links` reads the mark back.
 fn tag(style: Style, index: usize) -> Style {
-    if index < LINK_TAGS {
-        style.underline_color(Color::Indexed(index as u8))
-    } else {
-        style
-    }
+    if index < LINK_TAGS { style.underline_color(Color::Indexed(index as u8)) } else { style }
 }
 
 /// Turns the link marks left in ROWS by `tag` into links, now that wrapping has placed them.
@@ -501,7 +505,7 @@ fn style(active: [usize; 7], link: Option<usize>) -> Style {
         Modifier::DIM,
         Modifier::ITALIC,
         Modifier::BOLD,
-        Modifier::UNDERLINED,
+        Modifier::UNDERLINED | Modifier::BOLD,
     ]) {
         if count > 0 {
             style = style.add_modifier(modifier);
@@ -741,10 +745,7 @@ mod tests {
         assert!(narrow.lines.len() > rows.lines.len());
         assert!(text(&narrow).contains("│ b     │ a much     │"));
 
-        assert_eq!(
-            text(&render(source, 12)),
-            "Name | Value\nalpha | 1\nb | a much\nlonger value"
-        );
+        assert_eq!(text(&render(source, 12)), "Name | Value\nalpha | 1\nb | a much\nlonger value");
     }
 
     #[test]
@@ -774,10 +775,7 @@ mod tests {
 
         assert_eq!(text(&rows), "See ANSA (https://ansa.it) now");
 
-        assert_eq!(
-            rows.links,
-            [Link { row: 0, columns: 4..26, target: "https://ansa.it".into() }]
-        );
+        assert_eq!(rows.links, [Link { row: 0, columns: 4..26, target: "https://ansa.it".into() }]);
 
         assert!(spans_of(&rows).iter().all(|span| span.style.underline_color.is_none()));
         assert!(styled(&rows, "ANSA").add_modifier.contains(Modifier::UNDERLINED));
@@ -798,7 +796,14 @@ mod tests {
 
         assert_eq!(buffer[(0, 0)].symbol(), "a");
         assert_eq!(buffer[(1, 0)].symbol(), "\x1b]8;;https://x.example\x1b\\b\x1b]8;;\x1b\\");
-        assert_eq!(buffer[(1, 0)].diff_option, CellDiffOption::ForcedWidth(std::num::NonZeroU16::new(1).unwrap()));
-        assert_eq!(buffer[(2, 0)].diff_option, CellDiffOption::ForcedWidth(std::num::NonZeroU16::new(2).unwrap()));
+        assert_eq!(
+            buffer[(1, 0)].diff_option,
+            CellDiffOption::ForcedWidth(std::num::NonZeroU16::new(1).unwrap())
+        );
+
+        assert_eq!(
+            buffer[(2, 0)].diff_option,
+            CellDiffOption::ForcedWidth(std::num::NonZeroU16::new(2).unwrap())
+        );
     }
 }

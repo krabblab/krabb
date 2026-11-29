@@ -63,11 +63,53 @@ const PYTHON: Grammar = Grammar {
 
 const SCRIPT: Grammar = Grammar {
     keywords: &[
-        "as", "async", "await", "break", "case", "catch", "class", "const", "continue", "default",
-        "delete", "else", "enum", "export", "extends", "false", "finally", "for", "from",
-        "function", "if", "implements", "import", "in", "instanceof", "interface", "let", "new",
-        "null", "of", "private", "public", "readonly", "return", "static", "super", "switch",
-        "this", "throw", "true", "try", "type", "typeof", "undefined", "var", "void", "while",
+        "as",
+        "async",
+        "await",
+        "break",
+        "case",
+        "catch",
+        "class",
+        "const",
+        "continue",
+        "default",
+        "delete",
+        "else",
+        "enum",
+        "export",
+        "extends",
+        "false",
+        "finally",
+        "for",
+        "from",
+        "function",
+        "if",
+        "implements",
+        "import",
+        "in",
+        "instanceof",
+        "interface",
+        "let",
+        "new",
+        "null",
+        "of",
+        "private",
+        "public",
+        "readonly",
+        "return",
+        "static",
+        "super",
+        "switch",
+        "this",
+        "throw",
+        "true",
+        "try",
+        "type",
+        "typeof",
+        "undefined",
+        "var",
+        "void",
+        "while",
         "yield",
     ],
     comment: "//",
@@ -104,9 +146,35 @@ const YAML: Grammar = Grammar {
 
 const GO: Grammar = Grammar {
     keywords: &[
-        "break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough",
-        "false", "for", "func", "go", "goto", "if", "import", "interface", "iota", "map", "nil",
-        "package", "range", "return", "select", "struct", "switch", "true", "type", "var",
+        "break",
+        "case",
+        "chan",
+        "const",
+        "continue",
+        "default",
+        "defer",
+        "else",
+        "fallthrough",
+        "false",
+        "for",
+        "func",
+        "go",
+        "goto",
+        "if",
+        "import",
+        "interface",
+        "iota",
+        "map",
+        "nil",
+        "package",
+        "range",
+        "return",
+        "select",
+        "struct",
+        "switch",
+        "true",
+        "type",
+        "var",
     ],
     comment: "//",
     block: Some(("/*", "*/")),
@@ -119,9 +187,11 @@ impl Language {
         let language = match label.to_ascii_lowercase().as_str() {
             "rust" | "rs" => Self::Rust,
             "python" | "py" | "python3" => Self::Python,
+
             "javascript" | "js" | "jsx" | "mjs" | "cjs" | "typescript" | "ts" | "tsx" => {
                 Self::Script
             }
+
             "sh" | "bash" | "shell" | "zsh" | "console" | "shellsession" => Self::Shell,
             "json" | "jsonc" | "json5" => Self::Json,
             "toml" => Self::Toml,
@@ -168,12 +238,17 @@ pub(super) struct State {
 }
 
 /// The tokens of one LINE, given what earlier lines left open in STATE, which it updates.
-pub(super) fn line(language: Language, state: &mut State, line: &str) -> Vec<(Range<usize>, Token)> {
+pub(super) fn line(
+    language: Language,
+    state: &mut State,
+    line: &str,
+) -> Vec<(Range<usize>, Token)> {
     if language == Language::Diff {
         return vec![(0..line.len(), diff(line))];
     }
 
     let grammar = language.grammar();
+
     let bytes = line.as_bytes();
     let mut tokens = Vec::new();
     let mut index = 0;
@@ -254,6 +329,7 @@ pub(super) fn line(language: Language, state: &mut State, line: &str) -> Vec<(Ra
         }
 
         let character = rest.chars().next().unwrap_or_default();
+
         let joined = previous.is_some_and(|previous| previous.is_alphanumeric() || previous == '_');
 
         if character.is_ascii_digit() && !joined {
@@ -301,7 +377,8 @@ pub(super) fn style(token: Token) -> Style {
         Token::Comment => Style::default().fg(Color::DarkGray).add_modifier(Modifier::ITALIC),
         Token::Number => Style::default().fg(Color::Magenta),
         Token::Removed => Style::default().fg(Color::Red),
-        Token::Hunk => Style::default().fg(super::ACCENT_COLOR),
+        // Coral is too light for small text on light terminals, so it is always bold.
+        Token::Hunk => Style::default().fg(super::ACCENT_COLOR).add_modifier(Modifier::BOLD),
         Token::Header => plain.add_modifier(Modifier::BOLD),
     }
 }
@@ -370,6 +447,7 @@ fn key(language: Language, line: &str, tokens: &mut Vec<(Range<usize>, Token)>) 
     };
 
     let separator = if language == Language::Toml { '=' } else { ':' };
+
     let Some(end) = line[start..].find(separator).map(|end| start + end) else {
         return start;
     };
@@ -439,7 +517,12 @@ mod tests {
     }
 
     fn of(tokens: &[Vec<(String, Token)>], kind: Token) -> Vec<&str> {
-        tokens.iter().flatten().filter(|(_, token)| *token == kind).map(|(text, _)| text.as_str()).collect()
+        tokens
+            .iter()
+            .flatten()
+            .filter(|(_, token)| *token == kind)
+            .map(|(text, _)| text.as_str())
+            .collect()
     }
 
     #[test]
@@ -458,7 +541,8 @@ mod tests {
 
     #[test]
     fn highlights_each_supported_language() {
-        let python = tokens("py", "def f(x):  # doc\n    return \"\"\"multi\nline\"\"\" if x else 3");
+        let python =
+            tokens("py", "def f(x):  # doc\n    return \"\"\"multi\nline\"\"\" if x else 3");
 
         assert_eq!(of(&python, Token::Keyword), ["def", "return", "if", "else"]);
         assert_eq!(of(&python, Token::Text), ["\"\"\"multi", "line\"\"\""]);
