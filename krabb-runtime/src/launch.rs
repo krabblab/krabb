@@ -703,6 +703,22 @@ pub(crate) fn env_for(
                 .any(|channel| channel.tools == Some(true) && channel.shell == Some(true));
         values.push(("KRABB_SHELL".into(), if shell_enabled { "on" } else { "off" }.into()));
 
+        // A path that is not UTF-8 could not be matched again, so it stops the launch rather
+        // than leaving that path reachable.
+        let hidden = access::files::hidden(root)
+            .iter()
+            .map(|path| path.to_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()
+            .ok_or("A path Krabb keeps out of the shell's reach is not valid UTF-8.")?;
+
+        values.push(("KRABB_HIDDEN".into(), serde_json::to_string(&hidden)?));
+
+        if let Some(home) =
+            access::files::user_home().and_then(|home| home.to_str().map(str::to_owned))
+        {
+            values.push(("KRABB_USER_HOME".into(), home));
+        }
+
         for name in ["KRABB_SANDBOX_RUNTIME", "KRABB_SANDBOX_IMAGE"] {
             if let Some(value) = std::env::var_os(name) {
                 values.push((name.into(), value.to_string_lossy().into_owned()));

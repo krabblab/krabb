@@ -983,6 +983,8 @@ pub(crate) async fn bridge_with_media(
             media::release(&resolved, &media_root, active_media);
             let mut messages = turn_messages(&session_name, &home_root, history);
 
+            let reach = access::event_grant(&plugins.config, channel_id, &event).reach();
+
             if !channel_policy.worktree {
                 context::append(
                     &mut messages,
@@ -992,7 +994,9 @@ pub(crate) async fn bridge_with_media(
                         &plugins.config,
                         &sharing::principal(channel_id),
                         sharing::Data::Context,
+                        reach,
                     ),
+                    reach,
                     &plugins.config,
                 );
             }
@@ -1004,6 +1008,7 @@ pub(crate) async fn bridge_with_media(
                 &mut messages,
                 &memory_scope,
                 &source,
+                reach,
                 channel_policy.worktree.then_some(workspace.as_deref()).flatten(),
                 &mut call,
             )

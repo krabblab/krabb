@@ -322,9 +322,32 @@ struct ToolRegistry {
     cleanup: process::Cleanup,
     route: Arc<routing::State>,
     source: Option<sharing::Principal>,
+    grant: Option<access::Grant>,
     execution: state::SessionKind,
     run: Option<krabb_core::task::Run>,
     restart: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl ToolRegistry {
+    /// How far this turn's data reaches. A registry no turn set up stays within its own
+    /// conversation under a preset, so a missed path cannot widen what a role sees.
+    fn reach(&self, config: &Config) -> sharing::Visibility {
+        match self.grant {
+            Some(grant) => grant.reach(),
+            None if access::legacy(config) => sharing::Visibility::Integration,
+            None => sharing::Visibility::Chat,
+        }
+    }
+
+    /// How far this turn's file tools and shell reach. A registry no turn set up keeps to the
+    /// workspace under a preset.
+    fn files(&self, config: &Config) -> Option<&'static str> {
+        match self.grant {
+            Some(grant) => access::files::reach(&grant),
+            None if access::legacy(config) => Some("host"),
+            None => Some("workspace"),
+        }
+    }
 }
 
 /// A host tool name that a plugin tried to register.

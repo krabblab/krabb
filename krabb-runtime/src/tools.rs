@@ -428,6 +428,7 @@ pub(crate) async fn append_conversation_memory(
     messages: &mut Vec<Message>,
     scope: &str,
     source: &sharing::Principal,
+    reach: sharing::Visibility,
     workspace: Option<&Path>,
     call: &mut u64,
 ) {
@@ -439,6 +440,7 @@ pub(crate) async fn append_conversation_memory(
         scope,
         workspace.is_some_and(worktree::isolated),
         sharing::Data::Memory,
+        reach,
     );
 
     let mut entries = Vec::new();

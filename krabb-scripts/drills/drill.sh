@@ -468,6 +468,29 @@ update_rollback() {
         fail "The recovery point remains after the rollback."
 }
 
+# Runs the unattended provisioning guide's script in a fresh home of its own, with a fixture
+# Telegram token and the credential key in a file, since a runner has no unlocked keyring,
+# so a step that would ask a question, or lose its JSON, fails the drill.
+install_provision() {
+    local home="$RUNNER_TEMP/provision" health
+
+    env KRABB_HOME="$home" KRABB_KEYRING=0 KRABB_PROVISION_INSTALL=0 KRABB_PROVISION_SERVICE=0 \
+        KRABB_PLUGINS=telegram KRABB_OWNER_TELEGRAM=123456789 \
+        KRABB_TELEGRAM_TOKEN=123456:fixture-token \
+        bash krabb-scripts/provision.sh || fail "The provisioning script did not finish."
+
+    health=$(KRABB_HOME="$home" KRABB_KEYRING=0 krabb --json plugin list < /dev/null |
+        jq -r '.items[] | select(.id == "telegram") | .health')
+
+    [ "$health" = configured ] || fail "Provisioning left Telegram $health, not configured."
+
+    grep -q '^owner = "123456789"' "$home/config.toml" ||
+        fail "Provisioning did not save the Telegram owner."
+
+    grep -q '^preset = "standard"' "$home/config.toml" ||
+        fail "Provisioning did not save the preset."
+}
+
 main() {
     case "${1:-}" in
         install-serve) install_serve ;;
@@ -483,6 +506,7 @@ main() {
         daemon) install_daemon ;;
         service) install_service ;;
         uninstall) install_uninstall ;;
+        provision) install_provision ;;
         update-serve) update_serve ;;
         broken) update_broken ;;
         update-home) update_home ;;

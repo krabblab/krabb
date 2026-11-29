@@ -169,7 +169,11 @@ The default update mode is `prompt`, approval is `prompt`, shell execution is
 disabled, and visibility exports nothing by default. Conversations use the plain
 workspace with ownership filtering; Git worktrees are an explicit opt-in.
 
-Approved shell commands run directly on the host unless a container sandbox is configured.
+Approved shell commands run in a configured container, then in the OS sandbox (Landlock on
+Linux 5.13 or later, the built-in sandbox on macOS), then on the host: Krabb uses the first
+one available. The OS sandbox needs no setup and limits commands to the role's `files`
+level, the workspace by default, and a temporary folder. On the host the workspace limit
+is advisory. See [Shell Placement](safety.md#shell-placement).
 Set `KRABB_SANDBOX_RUNTIME` to `docker` or `podman`
 and `KRABB_SANDBOX_IMAGE` to an image already present in the local runtime.
 Krabb does not pull images. The sandbox disables networking, makes its root
@@ -408,7 +412,7 @@ All Krabb configuration variables use the `KRABB_` prefix:
 | `KRABB_A2A_RPC_ORIGIN` | Explicit trusted RPC origin when different from the configured agent card origin |
 | `KRABB_A2A_TOKEN` | Optional bearer token bound to the configured A2A origin or explicit RPC mapping |
 | `KRABB_AG_UI_LISTEN` | Loopback AG-UI address; defaults to `127.0.0.1:8787` |
-| `KRABB_SANDBOX_RUNTIME` | `docker`, `podman`, or `off`; optional shell sandbox that takes precedence over the host shell |
+| `KRABB_SANDBOX_RUNTIME` | `docker`, `podman`, or `off`; optional shell container that takes precedence over the OS sandbox and the host shell |
 | `KRABB_SANDBOX_IMAGE` | Locally available image used by the shell sandbox |
 
 Without `KRABB_MODEL`, new host and TUI sessions select `default`. Each intelligence
@@ -518,64 +522,27 @@ member = "standard"
 admin = { preset = "loose", visibility = "integration" }
 ```
 
-Unknown roles, values, and keys fail validation before the daemon starts. `visibility`
-and `files` are saved and listed but not applied yet: today every role's file tools and
-shell reach the workspace, and each conversation sees only its own data.
+Unknown roles, values, and keys fail validation before the daemon starts.
 
-Without any `preset` or `roles` key, Krabb keeps its behavior from before presets: the
-channel policy, `tools`, `shell`, and `approval` decide what runs. Once one is set, the
-role of the person who started the turn decides. Local clients such as the TUI are the
-owner; channel senders take the highest of `owner`, `admin`, and `member` that names
-them, and everyone else is a guest; ACP, AG-UI, and A2A callers are members. Defaults:
-owner and admin `standard`, member `hardened`, guest `chat`.
+[Access](access.md) explains what each role, preset, and lever allows, their defaults,
+how they combine, and which settings are risky. Without any `preset` or `roles` key, Krabb
+keeps its behavior from before presets: the channel policy, `tools`, `shell`, and
+`approval` decide what runs.
 
-| Action | `chat` | `hardened` | `standard` | `loose` |
-| --- | --- | --- | --- | --- |
-| Read files, search memory, fetch web pages | No tools | Runs | Runs | Runs |
-| Write files, read-only shell commands | No tools | Asks | Runs | Runs |
-| Delete, other shell commands, messages, schedules | No tools | Asks | Asks | Runs |
-| Install packages, admin rights, settings | No tools | Asks | Asks | Asks |
-
-Shell commands are read-only only when Krabb's classifier recognizes them as such; any
-command it cannot read, every `git` command, and tools Krabb does not know ask as other
-shell commands. Under a preset, `tools = false` or `shell = false` in a channel or client
-still turns that capability off, and `approval = "off"` still blocks every change. Actions
-that run without asking are logged.
-
-Commands that need admin rights always ask, and only within the role's `elevation`:
-`packages` allows system package changes such as `sudo apt install`, `services` also
-allows service changes such as `sudo systemctl restart`, and `full` allows any `sudo`
-command. A preset implies `none`, except `loose`, which implies `packages`. A command
-above the level does not run; Krabb replies with the exact command for the owner to run.
-When Krabb itself runs as root, package and service commands need their level without
-`sudo` too.
-
-On Linux, other commands can never gain privileges. An approved admin command within the
-role's level runs with `sudo` and no terminal, so sudo never waits for a password: it
-runs only when a sudoers rule lets Krabb's user run it without one, and otherwise Krabb
-replies with the exact command for the owner to run. `krabb init preset` offers the rule
-for the owner's level, shows it in full, and writes it to `/etc/sudoers.d/krabb` after
-`visudo` checks it; `packages` names only the installed apt, dnf, pacman, and zypper,
-`services` adds `systemctl start`, `stop`, and `restart`, and `full` allows any command.
-Package scripts run as root, so `packages` is close to full admin rights; Krabb still
-treats package commands with configuration options, local package files, or a second
-admin command as `full`, as well as an admin command run together with any other part
-that changes things, such as a script. On Linux, plugins other than `tools` can never
-gain privileges, so helpers that need setuid, such as rootless Podman's `newuidmap`, do
-not work inside them.
+`krabb init preset` writes the sudoers rule for the owner's admin level to
+`/etc/sudoers.d/krabb` after `visudo` checks it: `packages` names only the installed apt,
+dnf, pacman, and zypper, `services` adds `systemctl start`, `stop`, and `restart`, and
+`full` allows any command. On Linux, plugins other than `tools` can never gain privileges,
+so helpers that need setuid, such as rootless Podman's `newuidmap`, do not work inside
+them.
 `krabb doctor` reports whether the rule is there. On macOS, Homebrew installs need no
 admin rights, and on Windows, winget installs follow the same approval rule.
 
-`krabb access list` shows each role's effective preset, admin level, and visibility,
-globally and for every configured channel and client. `krabb access set telegram admin
-loose` saves one; `--elevation services` adds an admin level. Giving a role more than its
-default states the risk in one line and asks once; `--yes` skips the question. Restart the
-service to apply a change. The owner can do the same from the chat with `/access admin loose`,
-and `krabb status` and `/approvals` show each role's effective preset.
+`krabb access set telegram admin loose` saves a role, and `--elevation services` adds an
+admin level; `--yes` skips the risk question. See [Access](access.md#commands) for every
+access command.
 
-Under a preset, approval prompts also offer **Always allow** (`/always <id>` in the TUI).
-It approves the request and saves a rule in `config.toml` for that tool and the exact
-command, or the exact file path, in the conversation where it was given:
+Always allow rules are saved in `config.toml` (see [Access](access.md#the-five-levers)):
 
 ```toml
 [[rules]]
@@ -586,10 +553,8 @@ command = "cargo test"
 saved_by = "owner"
 ```
 
-A `path` ending in `/**` covers every file below that folder. A rule for an admin command
-needs the owner, or a role whose `elevation` covers the command, and stops counting if
-that role loses the level. `krabb approval rules` lists the rules and
-`krabb approval forget <id>` removes one; Krabb keeps at most 256.
+`krabb approval rules` lists the rules and `krabb approval forget <id>` removes one; Krabb
+keeps at most 256.
 
 Without a person at a chat or terminal, the CLI answers approvals as the owner through
 the daemon's local API. `krabb approval list` shows each waiting request with its ID,
