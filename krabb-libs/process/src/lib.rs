@@ -20,7 +20,7 @@ pub use session::isolate_session;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::restrict_process_group;
+pub use linux::{forbid_privileges, restrict_process_group};
 
 #[cfg(windows)]
 mod windows;

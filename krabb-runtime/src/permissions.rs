@@ -15,7 +15,8 @@ const UNSUPPORTED: &str = "this platform runs shell commands only in a container
 
 const INVALID: &str = "KRABB_SANDBOX_RUNTIME or KRABB_SANDBOX_IMAGE is invalid.";
 
-const ADVISORY: &str = "No container or OS sandbox is available, so the workspace limit is                         advisory: commands can reach any file this user can";
+const ADVISORY: &str = "No container or OS sandbox is available, so the workspace limit is \
+                        advisory: commands can reach any file this user can";
 
 /// Where the tools plugin runs approved shell commands: a container, then an OS sandbox, then
 /// the host.
@@ -68,7 +69,9 @@ impl Place {
         Self::of(runtime.as_deref(), image.as_deref(), host, root(), sandbox)
     }
 
-    fn text(&self) -> String {
+    /// Where commands run. ADMIN is the turn's admin level under a preset, so the model
+    /// learns which approved commands sudo can run.
+    fn text(&self, admin: Option<access::Elevation>) -> String {
         match self {
             Self::Host { root: true } => {
                 format!("on the host as root, starting in the workspace. {ADVISORY}")
@@ -76,16 +79,15 @@ impl Place {
 
             Self::Host { root: false } => format!(
                 "on the host as Krabb's own user, starting in the workspace{}. {ADVISORY}",
-                if cfg!(target_os = "linux") {
-                    ". Commands cannot gain privileges, so sudo does not work"
-                } else {
-                    ""
-                }
+                admin_note(admin)
             ),
 
             Self::Sandbox(folder) => format!(
-                "in an OS sandbox limited to {}, where commands read and write only that folder                  and a temporary folder, read system programs, and keep network access; Krabb's                  home and other folders are out of reach",
-                folder.display()
+                "in an OS sandbox limited to {}, where commands read and write only that folder \
+                 and a temporary folder, read system programs, and keep network access; Krabb's \
+                 home and other folders are out of reach{}",
+                folder.display(),
+                admin_note(admin)
             ),
 
             Self::Container(runtime) => format!(
@@ -96,6 +98,22 @@ impl Place {
             Self::Plugin(owner) => format!("through the {owner} plugin"),
             Self::Unsupported | Self::Invalid => String::new(),
         }
+    }
+}
+
+/// What sudo can do for the turn's commands, given its ADMIN level under a preset.
+fn admin_note(admin: Option<access::Elevation>) -> String {
+    if !cfg!(target_os = "linux") {
+        return String::new();
+    }
+
+    match admin.filter(|level| *level != access::Elevation::None) {
+        Some(level) => format!(
+            ". Only admin commands within the {level} admin level can use sudo, each after \\
+             approval, and they run outside any OS sandbox"
+        ),
+
+        None => ". Commands cannot gain privileges, so sudo does not work".into(),
     }
 }
 
@@ -151,6 +169,7 @@ pub(crate) struct Policy {
     pub place: Place,
     pub fix: Option<String>,
     pub section: Option<String>,
+    pub admin: Option<access::Elevation>,
 }
 
 pub(crate) struct Permissions {
@@ -162,6 +181,7 @@ pub(crate) struct Permissions {
     pub approval: ApprovalMode,
     pub asking: Asking,
     pub section: Option<String>,
+    pub admin: Option<access::Elevation>,
 }
 
 impl Permissions {
@@ -199,6 +219,7 @@ impl Permissions {
             approval: policy.approval,
             asking: policy.asking,
             section: policy.section,
+            admin: policy.admin,
         }
     }
 
@@ -257,7 +278,9 @@ impl Permissions {
             (Shell::Blocked(reason), _) => format!("no, because {reason}"),
             (Shell::Available(_), Err(reason)) => format!("no, because {reason}"),
 
-            (Shell::Available(place), Ok(gate)) => format!("available {gate}, {}.", place.text()),
+            (Shell::Available(place), Ok(gate)) => {
+                format!("available {gate}, {}.", place.text(self.admin))
+            }
         }
     }
 
@@ -319,6 +342,7 @@ mod tests {
             place: Place::Host { root: false },
             fix: None,
             section: None,
+            admin: None,
         }
     }
 
@@ -332,6 +356,7 @@ mod tests {
             approval,
             asking: Asking::Prompt,
             section: Some("channels.telegram".into()),
+            admin: None,
         }
     }
 
@@ -441,6 +466,29 @@ mod tests {
                 render(&permissions).contains(&format!("- Shell commands: no, because {reason}"))
             );
         }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn names_the_admin_level_that_may_use_sudo() {
+        let packages = Permissions {
+            admin: Some(access::Elevation::Packages),
+            ..telegram(ApprovalMode::Prompt)
+        };
+
+        assert!(
+            render(&packages).contains(
+                "Only admin commands within the packages admin level can use sudo, each after \
+                 approval."
+            ),
+            "{}",
+            render(&packages)
+        );
+
+        let none =
+            Permissions { admin: Some(access::Elevation::None), ..telegram(ApprovalMode::Prompt) };
+
+        assert!(render(&none).contains("Commands cannot gain privileges, so sudo does not work."));
     }
 
     #[test]

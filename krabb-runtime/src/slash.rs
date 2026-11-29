@@ -328,6 +328,7 @@ pub(crate) async fn channel(
         return Ok(Command::Pass);
     }
 
+    let policy = &access::effective(&host.plugins.config, integration, policy, event);
     let intake = Intake::read(host, integration, event, policy, mode)?;
     let caller = intake.caller(integration);
     let key = intake.key("slash");
@@ -400,6 +401,7 @@ pub(crate) async fn run(
             .into()),
         "workspace" => workspace(host, caller),
         "approvals" => approvals(host, caller).await,
+        "access" => Ok(access(host, caller, spec, arguments)),
         "plugin" => Ok(plugin(host).await),
         "memory" => memory(host, caller, spec, arguments).await,
         "data" => data(host, caller, arguments).await,
@@ -1080,14 +1082,99 @@ async fn approvals(host: &Host<'_>, caller: &Caller<'_>) -> Result<String, Plugi
         })
         .collect::<Vec<_>>();
 
+    let roles = roles_here(host, caller);
+
     Ok(if rows.is_empty() {
-        "Nothing is waiting for approval here.".into()
+        format!("Nothing is waiting for approval here.{roles}")
     } else {
         format!(
-            "Waiting for approval:\n{}\nAnswer with the buttons on each request.",
+            "Waiting for approval:\n{}\nAnswer with the buttons on each request.{roles}",
             rows.join("\n")
         )
     })
+}
+
+/// Each role's effective preset here, as a line to append, or nothing before presets.
+fn roles_here(host: &Host<'_>, caller: &Caller<'_>) -> String {
+    let config = &host.plugins.config;
+
+    if crate::access::legacy(config) {
+        return String::new();
+    }
+
+    let grants = crate::access::command::here(config, caller.integration);
+
+    format!("\nRoles in {}: {}.", caller.integration, crate::access::command::summary(&grants))
+}
+
+/// `/access` lists each role's access in this channel or client; with a role and a preset, the
+/// owner changes it there, for every chat of that channel. Access above a role's default states
+/// its risk and changes only once confirmed.
+fn access(host: &Host<'_>, caller: &Caller<'_>, spec: &Spec, arguments: &str) -> String {
+    use crate::access::command::{here, parse, risk, save, summary};
+    use crate::access::{Elevation, Preset, Role};
+
+    let words = arguments.split_whitespace().collect::<Vec<_>>();
+
+    if words.is_empty() {
+        let grants = here(&host.plugins.config, caller.integration);
+
+        return format!(
+            "Access in {}: {}.\nChange a role with /access <role> <preset> [<admin level>].",
+            caller.integration,
+            summary(&grants)
+        );
+    }
+
+    if caller.origin == Origin::Tool {
+        return "Only the owner can change access, by sending /access themselves.".into();
+    }
+
+    let Some(home) = host.home else {
+        return "Access cannot change from here. Change it with `krabb access set`.".into();
+    };
+
+    let confirmed = words.last() == Some(&"confirm");
+    let named = &words[..words.len() - usize::from(confirmed)];
+
+    let (role, preset, level) = match named {
+        [role, preset] => (*role, *preset, None),
+        [role, preset, level] => (*role, *preset, Some(*level)),
+        _ => return usage(spec),
+    };
+
+    let parsed = (|| {
+        let role = parse::<Role>(role, "role", "owner, admin, member, or guest")?;
+        let preset = parse::<Preset>(preset, "preset", "chat, hardened, standard, or loose")?;
+
+        let level = level
+            .map(|value| {
+                parse::<Elevation>(value, "admin level", "none, packages, services, or full")
+            })
+            .transpose()?;
+
+        Ok::<_, PluginError>((role, preset, level))
+    })();
+
+    let (role, preset, level) = match parsed {
+        Ok(parsed) => parsed,
+        Err(error) => return error.to_string(),
+    };
+
+    if let Some(risk) = risk(role, preset, level)
+        && !confirmed
+    {
+        return format!("{risk} Send /access {} confirm to go ahead.", named.join(" "));
+    }
+
+    match save(home, caller.integration, role, preset, level) {
+        Ok(key) => format!(
+            "Saved {key}. It applies after the daemon restarts, for example with `krabb service \
+             restart`."
+        ),
+
+        Err(error) => error.to_string(),
+    }
 }
 
 async fn plugin(host: &Host<'_>) -> String {

@@ -339,10 +339,19 @@ async fn call_with_sandbox(
                 params["command"].as_str().ok_or_else(|| denied("shell.command is required"))?;
             let workspace = workspace(params["workspace"].as_str())?;
             let root = file_at(policy, ".", workspace.as_deref())?;
-            let output = shell_with(command, &root, placement)
+            let elevate = params["elevate"].as_bool() == Some(true);
+
+            let output = shell_with(command, &root, placement, elevate)
                 .await
                 .map_err(|error| denied(format!("Shell failed: {error}")))?;
-            command_output(&output)
+
+            let mut value = command_output(&output);
+
+            if elevate && refused_password(&output) {
+                value["note"] = json!(sudo_note(command));
+            }
+
+            value
         }
 
         _ => return Ok(None),
@@ -455,7 +464,7 @@ fn response(id: u64, result: serde_json::Value) -> krabb_core::Result<Option<Res
 
 #[cfg(test)]
 async fn shell(command: &str, root: &Path) -> std::io::Result<std::process::Output> {
-    shell_with(command, root, Placement::Host).await
+    shell_with(command, root, Placement::Host, false).await
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -655,15 +664,25 @@ fn placement<'a>(sandbox: Option<&'a Sandbox>, reach: Option<&'a Reach>) -> Plac
     Placement::Host
 }
 
+/// Runs COMMAND in the shell. Only the host sets ELEVATE, after an approval or an exact
+/// Always allow rule for an admin command within the role's admin level; such a command may
+/// gain privileges through sudo, and everything else stays unable to.
 async fn shell_with(
     command: &str,
     root: &Path,
     placement: Placement<'_>,
+    elevate: bool,
 ) -> std::io::Result<std::process::Output> {
     match placement {
         Placement::Container(sandbox) => sandbox_shell(command, root, sandbox).await,
-        Placement::Sandbox(reach) => host_shell(command, root, Some(reach)).await,
-        Placement::Host => host_shell(command, root, None).await,
+
+        Placement::Sandbox(reach) if !elevate => {
+            host_shell(command, root, Some(reach), false).await
+        }
+
+        // An OS sandbox forbids gaining privileges, so an approved admin command, already
+        // capped by the role's admin level, runs outside it or sudo could never work.
+        Placement::Sandbox(_) | Placement::Host => host_shell(command, root, None, elevate).await,
     }
 }
 
@@ -671,6 +690,7 @@ async fn host_shell(
     command: &str,
     root: &Path,
     reach: Option<&Reach>,
+    elevate: bool,
 ) -> std::io::Result<std::process::Output> {
     #[cfg(windows)]
     let (mut process, _confinement) = {
@@ -686,7 +706,44 @@ async fn host_shell(
     };
 
     process.current_dir(root);
+
+    #[cfg(target_os = "linux")]
+    if elevate {
+        return elevated(process).await;
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    let _ = elevate;
+
     Box::pin(contained(process, None)).await
+}
+
+/// Runs an approved admin command without the no-new-privileges lock. Its own session has
+/// no terminal and stdin is empty, so sudo fails at once instead of waiting for a password,
+/// and the session's process group still lets a timeout stop the whole command.
+#[cfg(target_os = "linux")]
+async fn elevated(mut command: Command) -> std::io::Result<std::process::Output> {
+    command.env_remove("SUDO_ASKPASS");
+    krabb_process::isolate_session(command.as_std_mut());
+
+    capture(command, None, Group::Session).await
+}
+
+/// Whether sudo refused because it would have needed a password.
+fn refused_password(output: &std::process::Output) -> bool {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    !output.status.success()
+        && stderr.contains("sudo")
+        && (stderr.contains("password") || stderr.contains("terminal is required"))
+}
+
+fn sudo_note(command: &str) -> String {
+    format!(
+        "sudo has no rule that lets Krabb run this without a password, so it did not run. Tell \
+         the owner to run it themselves: `{command}`. To let Krabb run such commands after \
+         approval, the owner can add the rule with `krabb init preset`."
+    )
 }
 
 #[cfg(any(windows, test))]
@@ -732,7 +789,7 @@ async fn sandbox_shell(
     // Creation cannot execute workspace code. The ID is recorded before start, so
     // the host can remove a running container after terminating this plugin.
     let result = async {
-        let created = capture(process, None, true).await?;
+        let created = capture(process, None, Group::Own).await?;
 
         if !created.status.success() {
             return Ok(created);
@@ -747,7 +804,7 @@ async fn sandbox_shell(
 
         let mut start = Command::new(&sandbox.runtime);
         start.args(["start", "--attach", id]).current_dir(root);
-        capture(start, None, true).await
+        capture(start, None, Group::Own).await
     }
     .await;
 
@@ -908,7 +965,7 @@ async fn contained(
 
     #[cfg(any(unix, windows))]
     {
-        capture(command, input, true).await
+        capture(command, input, Group::Own).await
     }
 
     #[cfg(not(any(unix, windows)))]
@@ -922,11 +979,28 @@ async fn contained(
     }
 }
 
+/// Which processes a timeout or cancellation stops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Group {
+    /// Only the child.
+    Child,
+    /// The child's own new process group, with every descendant in it.
+    Own,
+    /// The process group of a child that starts its own session itself before it runs, which
+    /// makes it the group's leader already.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only Linux elevates"))]
+    Session,
+}
+
 async fn capture(
     mut command: Command,
     input: Option<&[u8]>,
-    group: bool,
+    group: Group,
 ) -> std::io::Result<std::process::Output> {
+    let stops_group = group != Group::Child;
+
+    let patience = if group == Group::Session { ELEVATED_GRACE } else { CLEANUP };
+
     command
         .stdin(if input.is_some() {
             std::process::Stdio::piped()
@@ -937,15 +1011,15 @@ async fn capture(
         .stderr(std::process::Stdio::piped());
 
     #[cfg(windows)]
-    let job = group.then(krabb_process::TerminalJob::new).transpose()?;
+    let job = stops_group.then(krabb_process::TerminalJob::new).transpose()?;
 
     #[cfg(windows)]
-    if group {
+    if stops_group {
         command.creation_flags(krabb_process::CREATE_SUSPENDED);
     }
 
     #[cfg(unix)]
-    if group {
+    if group == Group::Own {
         command.process_group(0);
     }
 
@@ -968,7 +1042,7 @@ async fn capture(
         }
     }
 
-    let process_group = process_id.filter(|_| group);
+    let process_group = process_id.filter(|_| stops_group);
 
     if let Some(input) = input {
         let mut pipe = child.stdin.take().ok_or_else(|| {
@@ -1079,25 +1153,32 @@ async fn capture(
 
     match result {
         Ok(Ok(output)) => {
-            if group {
-                stop(&mut child, process_group, true).await;
+            if stops_group {
+                stop(&mut child, process_group, true, CLEANUP).await;
             }
 
             Ok(output)
         }
 
         Ok(Err(error)) => {
-            stop(&mut child, process_group, group).await;
+            stop(&mut child, process_group, stops_group, patience).await;
             Err(error)
         }
 
         Err(_) => {
-            stop(&mut child, process_group, group).await;
+            stop(&mut child, process_group, stops_group, patience).await;
 
-            Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                "Process exceeded the execution time limit.",
-            ))
+            let message = match group {
+                Group::Session => {
+                    "Process exceeded the execution time limit. It ran with admin rights, which \
+                     Krabb cannot always stop, so check whether it is still running before \
+                     running it again."
+                }
+
+                Group::Child | Group::Own => "Process exceeded the execution time limit.",
+            };
+
+            Err(std::io::Error::new(std::io::ErrorKind::TimedOut, message))
         }
     }
 }
@@ -1144,17 +1225,25 @@ async fn limited<R: AsyncRead + Unpin>(mut input: R) -> std::io::Result<Vec<u8>>
     }
 }
 
-async fn stop(child: &mut Child, process_id: Option<u32>, group: bool) {
+/// How long a finished command's leftover processes get between TERM and KILL.
+const CLEANUP: Duration = Duration::from_millis(100);
+
+/// An interrupted elevated command's root processes ignore Krabb's KILL, but sudo passes TERM
+/// on to them, so they get longer to stop on their own.
+const ELEVATED_GRACE: Duration = Duration::from_secs(5);
+
+/// Stops CHILD and, with GROUP, its process group: TERM, then KILL after GRACE.
+async fn stop(child: &mut Child, process_id: Option<u32>, group: bool, grace: Duration) {
     #[cfg(unix)]
     if group && let Some(group) = process_id.and_then(external_group) {
         let _ = kill_process_group(group, Signal::TERM);
 
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(grace).await;
         kill_group(group, Signal::KILL);
     }
 
     #[cfg(windows)]
-    let _ = (process_id, group);
+    let _ = (process_id, group, grace);
 
     let _ = child.kill().await;
     let _ = child.wait().await;
@@ -2511,7 +2600,9 @@ mod tests {
         };
 
         assert!(
-            shell_with("touch host-marker", &root, Placement::Container(&sandbox)).await.is_err()
+            shell_with("touch host-marker", &root, Placement::Container(&sandbox), false)
+                .await
+                .is_err()
         );
 
         assert!(!root.join("host-marker").exists());
@@ -2541,8 +2632,9 @@ mod tests {
         let sandbox =
             Sandbox { runtime: runtime.display().to_string(), image: "local/tool:latest".into() };
 
-        let output =
-            shell_with("printf sandboxed", &root, Placement::Container(&sandbox)).await.unwrap();
+        let output = shell_with("printf sandboxed", &root, Placement::Container(&sandbox), false)
+            .await
+            .unwrap();
 
         assert_eq!(String::from_utf8_lossy(&output.stdout), "sandboxed");
         assert!(!root.join("host-marker").exists());
@@ -2572,7 +2664,9 @@ mod tests {
             drop(writable);
         });
 
-        let output = super::capture(super::Command::new(&executable), None, false).await.unwrap();
+        let output = super::capture(super::Command::new(&executable), None, super::Group::Child)
+            .await
+            .unwrap();
 
         release.join().unwrap();
 
@@ -3337,6 +3431,36 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn only_an_elevated_shell_may_gain_privileges_and_it_has_no_terminal() {
+        let root = test_root("krabb-tools-elevated-shell");
+        let _ = fs::remove_dir_all(&root);
+
+        fs::create_dir_all(&root).unwrap();
+
+        let probe = "echo $$; cut -d' ' -f6 /proc/$$/stat; grep NoNewPrivs /proc/$$/status; \
+                     echo ${SUDO_ASKPASS:-unset}";
+
+        let status = fs::read_to_string("/proc/self/status").unwrap();
+        let inherited = status.lines().find(|line| line.starts_with("NoNewPrivs")).unwrap();
+
+        let elevated = shell_with(probe, &root, Placement::Host, true).await.unwrap();
+        let locked = shell_with(probe, &root, Placement::Host, false).await.unwrap();
+
+        assert!(elevated.status.success(), "{}", String::from_utf8_lossy(&elevated.stderr));
+
+        let stdout = String::from_utf8_lossy(&elevated.stdout);
+        let lines = stdout.lines().map(str::trim).collect::<Vec<_>>();
+
+        assert_eq!(lines[0], lines[1], "the shell leads its own session, so it has no terminal");
+        assert_eq!(lines[2], inherited.trim());
+        assert_eq!(lines[3], "unset");
+        assert!(String::from_utf8_lossy(&locked.stdout).contains("NoNewPrivs:\t1"));
+
+        let _ = fs::remove_dir_all(root);
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn host_shell_timeout_stops_its_process_group() {
@@ -3415,7 +3539,7 @@ mod tests {
 
         command.args(["-c", "yes output"]);
 
-        let error = super::capture(command, None, false).await.unwrap_err();
+        let error = super::capture(command, None, super::Group::Child).await.unwrap_err();
 
         assert_eq!(error.kind(), std::io::ErrorKind::FileTooLarge);
 

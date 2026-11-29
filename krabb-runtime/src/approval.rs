@@ -29,11 +29,17 @@ pub(crate) struct Target {
     pub session: String,
     pub tool: String,
     pub args: Value,
+    /// The role of the person whose turn asked, under a preset; only that role or a higher one
+    /// may approve.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requester: Option<crate::access::Role>,
 }
 
 pub(crate) struct Challenge {
     pub approve: String,
     pub deny: String,
+    /// Approves and saves a lasting rule; a channel shows it only under a preset.
+    pub always: String,
     pub answer: oneshot::Receiver<bool>,
 }
 
@@ -59,13 +65,23 @@ pub(crate) struct Gate {
     key: [u8; 32],
     pending: BTreeMap<String, Pending>,
     decisions: Vec<(Target, Option<String>, bool, u64)>,
+    /// The "Always allow" rules in force, loaded at start and added to as people save them.
+    pub rules: Vec<crate::access::rules::Rule>,
+    /// Requests answered with "Always allow" whose rule the caller still has to save.
+    lasting: Vec<(String, Target)>,
 }
 
 impl Gate {
     pub fn new() -> io::Result<Self> {
         let mut key = [0_u8; 32];
         getrandom::fill(&mut key).map_err(io::Error::other)?;
-        Ok(Self { key, pending: BTreeMap::new(), decisions: Vec::new() })
+        Ok(Self {
+            key,
+            pending: BTreeMap::new(),
+            decisions: Vec::new(),
+            rules: Vec::new(),
+            lasting: Vec::new(),
+        })
     }
 
     #[cfg(test)]
@@ -106,8 +122,9 @@ impl Gate {
         let pending = Pending { target, summary, workspace, expires, answer, completion };
         let approve = token(&self.key, &id, &pending, b'a')?;
         let deny = token(&self.key, &id, &pending, b'd')?;
+        let always = token(&self.key, &id, &pending, b'l')?;
         self.pending.insert(id, pending);
-        Ok(Challenge { approve, deny, answer: receiver })
+        Ok(Challenge { approve, deny, always, answer: receiver })
     }
 
     #[cfg(test)]
@@ -165,7 +182,27 @@ impl Gate {
             return None;
         }
 
-        self.complete(id, action == b'a', now)
+        let target = pending.target.clone();
+        let answered = self.complete(id, action != b'd', now)?;
+
+        if action == b'l' {
+            self.lasting.push((id.to_owned(), target));
+        }
+
+        Some(answered)
+    }
+
+    /// A gate that starts with the saved RULES in force.
+    pub fn with_rules(rules: Vec<crate::access::rules::Rule>) -> io::Result<Self> {
+        Ok(Self { rules, ..Self::new()? })
+    }
+
+    /// Takes the request with ID if it was answered with "Always allow", so each answer saves
+    /// only its own rule, with its own approver's role.
+    pub fn lasting(&mut self, id: &str) -> Option<Target> {
+        let index = self.lasting.iter().position(|(answered, _)| answered == id)?;
+
+        Some(self.lasting.remove(index).1)
     }
 
     fn complete(&mut self, id: &str, approved: bool, now: u64) -> Option<bool> {
@@ -252,6 +289,16 @@ impl Gate {
 
         self.complete(id, approved, now)
     }
+
+    /// Approves the local request with ID and keeps it for a lasting rule, as "Always allow".
+    pub fn resolve_local_lasting(&mut self, id: &str) -> Option<bool> {
+        let target = self.pending.get(id)?.target.clone();
+        let resolved = self.resolve_local(id, true)?;
+
+        self.lasting.push((id.to_owned(), target));
+
+        Some(resolved)
+    }
 }
 
 fn token(key: &[u8; 32], id: &str, pending: &Pending, action: u8) -> io::Result<String> {
@@ -297,6 +344,7 @@ fn decode(value: &str) -> Option<(&str, u8, [u8; MAC_BYTES])> {
     let action = match action {
         "a" => b'a',
         "d" => b'd',
+        "l" => b'l',
         _ => return None,
     };
 
@@ -330,6 +378,7 @@ mod tests {
             session: "telegram-8-thread-4".into(),
             tool: "write".into(),
             args: json!({"path": "note.txt", "text": "hello"}),
+            requester: None,
         }
     }
 

@@ -641,16 +641,52 @@ pub(crate) async fn execute_tool_with_registry(
         return Err("The background task is already saved; do not repeat its work.".into());
     }
 
+    if let Some(values) = args.as_object_mut() {
+        values.remove(access::ELEVATE);
+    }
+
     let purpose = approval::purpose::take(&registry.specs, name, &mut args);
 
     if let Some(run) = &registry.run {
         sessions.lock().map_err(|_| state::POISONED)?.check_task_step(&run.id, run.generation)?;
     }
 
-    if registry.execution == state::SessionKind::Foreground
-        && approval_mode == ApprovalMode::Prompt
+    let grant = {
+        let store = sessions.lock().map_err(|_| state::POISONED)?;
+        let source = registry.source.clone().unwrap_or_else(|| sharing::principal(channel));
+
+        access::turn(&plugins.config, source, channel, store.sessions.get(session))
+    };
+
+    let source = registry.source.clone().unwrap_or_else(|| sharing::principal(channel));
+    let scope = access::rules::scope(&source, chat);
+    let saved = approvals.lock().await.rules.clone();
+    let replayed = approved_in_task(registry, sessions, name, &args)?;
+    let lasting = access::rules::Rule::new(&scope, name, &args, access::Role::Owner).is_some();
+
+    let gate = access::gate(&plugins.config, &saved, &grant, &scope, name, &args, approval_mode)
+        .map(|verdict| match verdict {
+            access::Verdict::Ask if replayed => access::Verdict::Run,
+            verdict => verdict,
+        })
+        .map(|verdict| (verdict, grant.preset, grant.role));
+
+    let asks = match gate {
+        Some((access::Verdict::Deny, ..)) => {
+            return Ok(ToolResult::text(access::refusal(&grant, name, &args)));
+        }
+
+        Some((verdict, ..)) => verdict == access::Verdict::Ask,
+        None => approval_mode == ApprovalMode::Prompt && mutating(name, &args),
+    };
+
+    if let Some((access::Verdict::Run, preset, _)) = gate
         && mutating(name, &args)
     {
+        info!(tool = name, %preset, "ran a tool without asking under the preset");
+    }
+
+    if registry.execution == state::SessionKind::Foreground && asks {
         let text = approval_text(name, &args, purpose.as_deref());
 
         if text.len() > APPROVAL_TEXT_LIMIT {
@@ -973,12 +1009,18 @@ pub(crate) async fn execute_tool_with_registry(
         let (private, sender, roles, source) = {
             let store = sessions.lock().map_err(|_| state::POISONED)?;
             let current = store.sessions.get(session);
+            let creator = current.and_then(|session| session.origin.as_ref());
+
             (
                 current.map(|session| session.private),
-                current
-                    .and_then(|session| session.inflight.as_ref())
-                    .and_then(|message| message.sender.clone()),
-                current.map(|session| session.inflight_roles.clone()).unwrap_or_default(),
+                creator.and_then(|origin| origin.sender.clone()).or_else(|| {
+                    current
+                        .and_then(|session| session.inflight.as_ref())
+                        .and_then(|message| message.sender.clone())
+                }),
+                creator.map(|origin| origin.roles.clone()).unwrap_or_else(|| {
+                    current.map(|session| session.inflight_roles.clone()).unwrap_or_default()
+                }),
                 current
                     .and_then(|session| session.source.clone())
                     .unwrap_or_else(|| sharing::principal(channel)),
@@ -1016,13 +1058,19 @@ pub(crate) async fn execute_tool_with_registry(
 
     let changes = mutating(name, &args);
 
-    let approval_mode = match approval_mode {
-        ApprovalMode::Auto if name == settings::TOOL => ApprovalMode::Prompt,
-        mode => mode,
+    let asks = match gate {
+        Some((verdict, ..)) => verdict == access::Verdict::Ask,
+        None => changes,
     };
 
-    let approve = match (changes, approval_mode) {
-        (false, _) => false,
+    let approval_mode = match (gate, approval_mode) {
+        (Some(_), _) => ApprovalMode::Prompt,
+        (None, ApprovalMode::Auto) if name == settings::TOOL => ApprovalMode::Prompt,
+        (None, mode) => mode,
+    };
+
+    let approve = match (asks, approval_mode) {
+        (false, _) => changes && gate.is_some(),
 
         (true, ApprovalMode::Off) => {
             return Err(refusal(
@@ -1092,6 +1140,7 @@ pub(crate) async fn execute_tool_with_registry(
                 session: session.into(),
                 tool: name.into(),
                 args: args.clone(),
+                requester: gate.map(|(_, _, role)| role),
             };
 
             let permission_scope = sharing::approvals(&plugins.config, &target.source);
@@ -1106,9 +1155,11 @@ pub(crate) async fn execute_tool_with_registry(
             let cached = if workspace.is_some_and(worktree::isolated) || name == settings::TOOL {
                 None
             } else {
+                // A decision made for a lower role's request never answers a higher role's.
                 approvals.lock().await.decision(&target, &approval_workspace, |previous| {
                     let source = previous.source.clone();
-                    permission_scope.contains(&source)
+                    previous.requester >= target.requester
+                        && permission_scope.contains(&source)
                         && sharing::configured(&plugins.config, &source)
                         && !sharing::isolated(&plugins.config, &source)
                 })
@@ -1154,6 +1205,7 @@ pub(crate) async fn execute_tool_with_registry(
                         text,
                         approve: challenge.approve.clone(),
                         deny: challenge.deny,
+                        always: (gate.is_some() && lasting).then_some(challenge.always),
                         deadline,
                     })
                     .await
@@ -1397,6 +1449,14 @@ pub(crate) async fn execute_tool_with_registry(
     let scope = origin
         .map_or_else(|| origin::scope(&source, session, chat, thread), |origin| origin.scope());
 
+    if gate.is_some()
+        && access::elevated(name, &args)
+        && let Some(values) = args.as_object_mut()
+    {
+        info!(tool = name, role = %grant.role, "runs an approved admin command");
+        values.insert(access::ELEVATE.into(), serde_json::Value::Bool(true));
+    }
+
     tool_with_registry(
         plugins,
         registry,
@@ -1419,6 +1479,28 @@ pub(crate) struct ScheduledMessage {
     pub(crate) private: bool,
     pub(crate) thread: Option<String>,
     pub(crate) text: String,
+}
+
+/// Whether a background task is replaying exactly the call its person approved, which then
+/// needs no second approval; the gate still refuses it when the role no longer allows it.
+fn approved_in_task(
+    registry: &ToolRegistry,
+    sessions: &Arc<Mutex<state::Store>>,
+    name: &str,
+    args: &serde_json::Value,
+) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+    let Some(run) = &registry.run else {
+        return Ok(false);
+    };
+
+    let approval = sessions.lock().map_err(|_| state::POISONED)?.decided_approval(run);
+
+    Ok(approval.is_some_and(|approval| {
+        approval.started
+            && approval.decision == Some(true)
+            && approval.tool == name
+            && approval.args == *args
+    }))
 }
 
 /// Replaces the host-owned `approve` and `workspace` keys, whatever the model supplied.
@@ -1699,6 +1781,7 @@ pub(crate) fn approval_params(
     text: &str,
     approve: &str,
     deny: &str,
+    always: Option<&str>,
 ) -> krabb_core::Result<serde_json::Value> {
     let mut params = match channel {
         "telegram" => serde_json::json!({
@@ -1728,6 +1811,10 @@ pub(crate) fn approval_params(
         && let Some(thread) = thread
     {
         params["thread"] = serde_json::Value::String(thread.into());
+    }
+
+    if let Some(always) = always {
+        params["always"] = serde_json::Value::String(always.into());
     }
 
     Ok(params)
