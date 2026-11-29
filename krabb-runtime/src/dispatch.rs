@@ -662,7 +662,7 @@ pub(crate) async fn execute_tool_with_registry(
         access::turn(&plugins.config, source, channel, store.sessions.get(session))
     };
 
-    let folder = access::files::folder(&grant, session, workspace, &home::home())?;
+    let folder = access::files::folder(&grant, session, workspace)?;
     let workspace = folder.as_deref().or(workspace);
 
     let source = registry.source.clone().unwrap_or_else(|| sharing::principal(channel));

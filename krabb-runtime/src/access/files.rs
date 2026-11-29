@@ -49,20 +49,22 @@ pub(crate) fn reach(grant: &Grant) -> Option<&'static str> {
     })
 }
 
-/// The conversation's own folder that a call under GRANT works in for SESSION, below Krabb's home
-/// at ROOT, when the role's level is `folder`. A worktree already belongs to the conversation
-/// alone, so only a shared WORKSPACE gives way to it.
+/// The conversation's own folder that a call under GRANT works in for SESSION when the role's
+/// level is `folder`, inside the shared WORKSPACE, or the configured workspace without one. A
+/// worktree already belongs to the conversation alone, so it stays as it is.
 pub(crate) fn folder(
     grant: &Grant,
     session: &str,
     workspace: Option<&Path>,
-    root: &Path,
 ) -> Result<Option<PathBuf>, crate::PluginError> {
     let shared = !workspace.is_some_and(crate::worktree::isolated);
 
     match grant.files {
         Some(Files::Folder) if !grant.legacy && shared => {
-            crate::worktree::folder(session, root).map(Some)
+            let workspace =
+                workspace.map(Path::to_path_buf).unwrap_or_else(crate::home::workspace_root);
+
+            crate::worktree::folder(session, &workspace).map(Some)
         }
 
         _ => Ok(None),

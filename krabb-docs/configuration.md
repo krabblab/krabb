@@ -533,7 +533,7 @@ worktree.
 
 | Level | Reach |
 | --- | --- |
-| `folder` | A folder of the conversation's own: its worktree, or `folders/<session>` in Krabb's home |
+| `folder` | A folder of the conversation's own: its worktree, or `.krabb/folders/<session>` in the workspace |
 | `workspace` | The shared workspace |
 | `home` | The workspace, and reading the user's home folder |
 | `system` | The workspace, and reading the whole filesystem |

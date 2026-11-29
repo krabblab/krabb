@@ -260,7 +260,7 @@ fn each_conversation_gets_its_own_plain_folder() {
 
     assert!(first.is_dir() && second.is_dir());
     assert_ne!(first, second);
-    assert_eq!(first, fs::canonicalize(&home).unwrap().join("folders/telegram-1"));
+    assert_eq!(first, fs::canonicalize(&home).unwrap().join(".krabb/folders/telegram-1"));
     assert!(folder("../escape", &home).is_err());
     assert!(folder("", &home).is_err());
 

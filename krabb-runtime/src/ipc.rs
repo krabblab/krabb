@@ -1212,9 +1212,7 @@ async fn session_command(
 
     let shell = state.client(client_id).is_ok_and(|client| client.shell.load(Ordering::Acquire));
 
-    let folder = match shell
-        .then(|| super::access::files::folder(&grant, id, Some(workspace), &state.home))
-    {
+    let folder = match shell.then(|| super::access::files::folder(&grant, id, Some(workspace))) {
         Some(Ok(folder)) => folder,
         None => None,
 
