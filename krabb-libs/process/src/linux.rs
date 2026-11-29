@@ -355,7 +355,9 @@ mod tests {
             super::drop_capabilities().expect("drop capabilities");
 
             // SAFETY: prctl with PR_SET_NO_NEW_PRIVS takes no pointers.
-            assert_eq!(unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) }, 0);
+            let locked = unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
+
+            assert_eq!(locked, 0);
 
             let (mut filter, length) = super::sandbox_filter();
 
@@ -381,15 +383,17 @@ mod tests {
                 libc::syscall(libc::SYS_ioctl, 0, libc::TIOCSTI, std::ptr::null::<u8>())
             });
 
-            // SAFETY: An IP socket is allowed; its descriptor is closed right away.
+            // SAFETY: An IP socket is allowed, and the descriptor is owned and closed below.
             let ip = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) };
 
-            if ip >= 0 {
-                // SAFETY: ip is a descriptor this thread just opened.
-                unsafe { libc::close(ip) };
-            }
+            let open = ip >= 0;
 
-            (unix, uring, typed, ip >= 0)
+            // SAFETY: A non-negative ip is a descriptor this thread just opened and owns alone.
+            drop(open.then(|| unsafe {
+                <std::os::fd::OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(ip)
+            }));
+
+            (unix, uring, typed, open)
         })
         .join()
         .unwrap();
