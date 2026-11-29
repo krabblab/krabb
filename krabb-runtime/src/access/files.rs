@@ -20,21 +20,25 @@ pub(crate) fn hidden(root: &Path) -> Vec<PathBuf> {
 
     paths.extend(crate::launch::codex_home());
 
-    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-        let home = PathBuf::from(home);
-
+    if let Some(home) = user_home() {
         paths.extend([".ssh", ".gnupg"].map(|name| home.join(name)));
     }
 
     paths
 }
 
-/// The reach the tools plugin applies to a call under GRANT, or none without presets, where the
-/// plugin keeps to the workspace. `folder` reaches the conversation's own folder, which the host
-/// passes as the workspace, and only `system` with the `full` admin level lifts every limit.
+/// The home folder of the user Krabb runs as, which the `home` files level reaches.
+pub(crate) fn user_home() -> Option<PathBuf> {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
+}
+
+/// The reach the tools plugin applies to a call under GRANT. `folder` reaches the conversation's
+/// own folder, which the host passes as the workspace, and only `system` with the `full` admin
+/// level lifts every limit. Without presets the shell keeps running unconfined, as it did before
+/// them, until the owner picks one.
 pub(crate) fn reach(grant: &Grant) -> Option<&'static str> {
     if grant.legacy {
-        return None;
+        return Some("host");
     }
 
     Some(match grant.files? {
@@ -43,6 +47,26 @@ pub(crate) fn reach(grant: &Grant) -> Option<&'static str> {
         Files::Home => "home",
         Files::Folder | Files::Workspace => "workspace",
     })
+}
+
+/// The conversation's own folder that a call under GRANT works in for SESSION, below Krabb's home
+/// at ROOT, when the role's level is `folder`. A worktree already belongs to the conversation
+/// alone, so only a shared WORKSPACE gives way to it.
+pub(crate) fn folder(
+    grant: &Grant,
+    session: &str,
+    workspace: Option<&Path>,
+    root: &Path,
+) -> Result<Option<PathBuf>, crate::PluginError> {
+    let shared = !workspace.is_some_and(crate::worktree::isolated);
+
+    match grant.files {
+        Some(Files::Folder) if !grant.legacy && shared => {
+            crate::worktree::folder(session, root).map(Some)
+        }
+
+        _ => Ok(None),
+    }
 }
 
 #[cfg(test)]
@@ -69,10 +93,10 @@ mod tests {
         assert_eq!(reach(&grant(Some(Files::System), Elevation::Services)), Some("system"));
         assert_eq!(reach(&grant(Some(Files::System), Elevation::Full)), Some("host"));
         assert_eq!(reach(&grant(None, Elevation::None)), None);
-        assert_eq!(
-            reach(&Grant { legacy: true, ..grant(Some(Files::Home), Elevation::None) }),
-            None
-        );
+
+        let legacy = Grant { legacy: true, ..grant(Some(Files::Folder), Elevation::None) };
+
+        assert_eq!(reach(&legacy), Some("host"));
     }
 
     #[test]

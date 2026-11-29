@@ -102,7 +102,7 @@ async fn plugin_main() -> krabb_core::Result<()> {
 
     let sandbox = Sandbox::from_env()?;
 
-    let reach = Reach::from_env();
+    let reach = Reach::from_env()?;
 
     let policy = Arc::new(Policy { shell, root: Some(root) });
 
@@ -611,30 +611,38 @@ impl Sandbox {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Reach {
     hidden: Vec<PathBuf>,
+    home: Option<PathBuf>,
 }
 
 impl Reach {
     /// The sandbox, when this machine has one and the host started the plugin, hiding what the
-    /// host listed in `KRABB_HIDDEN` or, without that list, Krabb's home.
-    fn from_env() -> Option<Self> {
-        krabb_process::Mechanism::current()?;
+    /// host listed in `KRABB_HIDDEN` or, without that list, Krabb's home. A list that does not
+    /// parse stops the plugin rather than hiding less.
+    fn from_env() -> krabb_core::Result<Option<Self>> {
+        if krabb_process::Mechanism::current().is_none() {
+            return Ok(None);
+        }
 
-        let listed = std::env::var("KRABB_HIDDEN")
-            .ok()
-            .and_then(|value| serde_json::from_str::<Vec<PathBuf>>(&value).ok());
+        let hidden = match std::env::var("KRABB_HIDDEN") {
+            Ok(value) => serde_json::from_str::<Vec<PathBuf>>(&value)
+                .map_err(|_| denied("KRABB_HIDDEN is not a list of paths"))?,
 
-        let hidden = match listed {
-            Some(hidden) => hidden,
-            None => vec![PathBuf::from(std::env::var_os("KRABB_HOME")?)],
+            Err(_) => match std::env::var_os("KRABB_HOME") {
+                Some(home) => vec![PathBuf::from(home)],
+                None => return Ok(None),
+            },
         };
 
-        Some(Self { hidden })
+        let home = std::env::var_os("KRABB_USER_HOME").map(PathBuf::from);
+
+        Ok(Some(Self { hidden, home }))
     }
 
     /// The bounds of a call that starts in ROOT at the host-owned LEVEL; `host`, which the host
     /// sets only for `system` files with full admin rights, runs unconfined.
     fn bound(&self, root: &Path, level: Option<&str>) -> Option<Bound<'_>> {
-        krabb_process::roots(level, root).map(|roots| Bound { reach: self, roots })
+        krabb_process::roots(level, root, self.home.as_deref())
+            .map(|roots| Bound { reach: self, roots })
     }
 }
 
@@ -654,7 +662,12 @@ impl Bound<'_> {
             return Ok((Command::new(program), None));
         };
 
-        let confinement = krabb_process::Confinement::new(&bound.roots, &bound.reach.hidden)?;
+        let mut confinement = krabb_process::Confinement::new(&bound.roots, &bound.reach.hidden)?;
+
+        if let Some(home) = &bound.reach.home {
+            confinement = confinement.home(home);
+        }
+
         let command = Command::from(confinement.command(program));
 
         Ok((command, Some(confinement)))
@@ -3328,7 +3341,7 @@ mod tests {
     fn shell_placement_prefers_a_configured_container() {
         let sandbox = Sandbox::parse(Some("docker"), Some("local/tool:latest")).unwrap().unwrap();
 
-        let reach = Reach { hidden: vec!["/home/user/.ssh".into()] };
+        let reach = Reach { hidden: vec!["/home/user/.ssh".into()], home: None };
 
         assert_eq!(placement(Some(&sandbox), Some(&reach)), Placement::Container(&sandbox));
         assert_eq!(placement(Some(&sandbox), None), Placement::Container(&sandbox));
@@ -3341,7 +3354,7 @@ mod tests {
 
     #[test]
     fn each_level_adds_its_folders_and_only_host_runs_unconfined() {
-        let reach = Reach { hidden: Vec::new() };
+        let reach = Reach { hidden: Vec::new(), home: Some("/home/ada".into()) };
         let root = Path::new("/work");
         let roots = |level| reach.bound(root, level).map(|bound| bound.roots);
 
@@ -3350,10 +3363,7 @@ mod tests {
         assert_eq!(roots(Some("system")), Some(vec![root.to_path_buf(), "/".into()]));
         assert_eq!(roots(Some("host")), None);
 
-        let home = roots(Some("home")).unwrap();
-
-        assert_eq!(home[0], root);
-        assert_eq!(home.len(), 1 + usize::from(std::env::var_os("HOME").is_some()));
+        assert_eq!(roots(Some("home")), Some(vec![root.to_path_buf(), "/home/ada".into()]));
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -3368,7 +3378,7 @@ mod tests {
         fs::create_dir_all(&home).unwrap();
         fs::write(home.join("credentials.json"), "secret-token").unwrap();
 
-        let reach = Reach { hidden: vec![home.clone()] };
+        let reach = Reach { hidden: vec![home.clone()], home: None };
 
         if krabb_process::Mechanism::current().is_none() {
             assert_eq!(std::env::consts::OS, "linux", "the macOS sandbox is unavailable");
@@ -3456,7 +3466,7 @@ mod tests {
             return;
         }
 
-        let reach = Reach { hidden: vec![base.join("credentials.json")] };
+        let reach = Reach { hidden: vec![base.join("credentials.json")], home: None };
         let policy = Policy { shell: Shell::On, ..policy(&base) };
         let command = format!("cat '{}'", other.join("plan.txt").display());
 

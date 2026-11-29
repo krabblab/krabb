@@ -61,20 +61,15 @@ pub fn supports(roots: &[PathBuf]) -> bool {
 }
 
 /// The folders a confined command that starts in ROOT reaches at the host's reach LEVEL:
-/// `workspace` (or none) only ROOT, `home` also the user's home, and `system` the whole
+/// `workspace` (or none) only ROOT, `home` also the user's HOME, and `system` the whole
 /// filesystem, each minus the hidden paths; `host` runs unconfined, so it has no folders.
-pub fn roots(level: Option<&str>, root: &Path) -> Option<Vec<PathBuf>> {
+pub fn roots(level: Option<&str>, root: &Path, home: Option<&Path>) -> Option<Vec<PathBuf>> {
     let mut roots = vec![root.to_path_buf()];
 
     match level {
         Some("host") => return None,
         Some("system") => roots.push(PathBuf::from("/")),
-
-        Some("home") => {
-            let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
-
-            roots.extend(home.map(PathBuf::from));
-        }
+        Some("home") => roots.extend(home.map(Path::to_path_buf)),
 
         _ => {}
     }
@@ -102,20 +97,25 @@ fn resolve(path: &Path) -> PathBuf {
     }
 }
 
-/// What a sandbox grants for ROOTS: each root minus the HIDDEN paths below it. A hidden path
-/// at or above a root does not narrow that root, since the root was granted on purpose, so the
-/// workspace inside Krabb's home stays reachable while the rest of that home does not.
+/// What a sandbox grants for ROOTS: each root minus the HIDDEN paths below it. The first root,
+/// where commands start, is granted on purpose, so a hidden path at or above it does not narrow
+/// it: the workspace inside Krabb's home stays reachable while the rest of that home does not.
+/// Any other root inside a hidden path is left out whole.
 fn granted(roots: &[PathBuf], hidden: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
     let mut parts = Vec::new();
 
-    for root in roots {
+    for (index, root) in roots.iter().enumerate() {
+        if index > 0 && hidden.iter().any(|path| root.starts_with(path)) {
+            continue;
+        }
+
         let below = hidden
             .iter()
             .filter(|path| path.starts_with(root) && *path != root)
             .cloned()
             .collect::<Vec<_>>();
 
-        parts.extend(carve(root, root, &below)?);
+        parts.extend(carve(root, &below)?);
     }
 
     parts.sort();
@@ -125,9 +125,9 @@ fn granted(roots: &[PathBuf], hidden: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
 
 /// The parts of ROOT a sandbox can grant whole while every HIDDEN path stays out of reach: ROOT
 /// itself when it holds none of them, otherwise each entry beside the way to one. A symbolic
-/// link counts as its target, since the sandbox follows it, and one that leaves BASE is left out
-/// so carving never reaches further than granting BASE whole would.
-fn carve(base: &Path, root: &Path, hidden: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
+/// link counts as its target, since the sandbox follows it, and one that does not lead further
+/// below ROOT is left out, so carving never loops and never reaches past ROOT.
+fn carve(root: &Path, hidden: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
     if !hidden.iter().any(|path| path.starts_with(root)) {
         return Ok(vec![root.to_path_buf()]);
     }
@@ -139,13 +139,13 @@ fn carve(base: &Path, root: &Path, hidden: &[PathBuf]) -> io::Result<Vec<PathBuf
             continue;
         };
 
-        let outside = !target.starts_with(base) || target == root;
+        let below = target.starts_with(root) && target != root;
 
-        if outside || hidden.iter().any(|path| target.starts_with(path)) {
+        if !below || hidden.iter().any(|path| target.starts_with(path)) {
             continue;
         }
 
-        parts.extend(carve(base, &target, hidden)?);
+        parts.extend(carve(&target, hidden)?);
     }
 
     Ok(parts)
@@ -157,6 +157,7 @@ fn carve(base: &Path, root: &Path, hidden: &[PathBuf]) -> io::Result<Vec<PathBuf
 pub struct Confinement {
     roots: Vec<PathBuf>,
     temp: PathBuf,
+    home: Option<PathBuf>,
 
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     granted: Vec<PathBuf>,
@@ -208,7 +209,7 @@ impl Confinement {
 
         let ruleset = crate::landlock::ruleset(&rules, crate::landlock::abi())?;
 
-        Ok(Self { roots, temp, granted, ruleset: Arc::new(ruleset) })
+        Ok(Self { roots, temp, home: None, granted, ruleset: Arc::new(ruleset) })
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -218,7 +219,13 @@ impl Confinement {
         granted: Vec<PathBuf>,
         temp: PathBuf,
     ) -> io::Result<Self> {
-        Ok(Self { roots, temp, granted })
+        Ok(Self { roots, temp, home: None, granted })
+    }
+
+    /// Names the user's HOME, which commands keep as their home when the sandbox reaches it.
+    pub fn home(mut self, home: &Path) -> Self {
+        self.home = home.canonicalize().ok();
+        self
     }
 
     /// The folder commands start in.
@@ -255,9 +262,7 @@ impl Confinement {
     }
 
     fn reaches_home(&self) -> bool {
-        std::env::var_os("HOME")
-            .and_then(|home| Path::new(&home).canonicalize().ok())
-            .is_some_and(|home| self.roots.contains(&home))
+        self.home.as_ref().is_some_and(|home| self.roots.contains(home))
     }
 
     #[cfg(target_os = "linux")]
@@ -394,9 +399,10 @@ mod tests {
         std::fs::write(home.0.join(".profile"), "x").unwrap();
         std::os::unix::fs::symlink(&krabb, home.0.join("shortcut")).unwrap();
         std::os::unix::fs::symlink(&outside.0, home.0.join("away")).unwrap();
+        std::os::unix::fs::symlink(&home.0, home.0.join(".config/up")).unwrap();
 
         let hidden = vec![krabb.clone(), super::resolve(&home.0.join("notes/key.pem"))];
-        let parts = super::granted(&[home.0.clone(), workspace.clone()], &hidden).unwrap();
+        let parts = super::granted(&[workspace.clone(), home.0.clone()], &hidden).unwrap();
 
         assert_eq!(
             parts,
@@ -405,12 +411,20 @@ mod tests {
 
         assert_eq!(
             super::granted(std::slice::from_ref(&workspace), &hidden).unwrap(),
-            vec![workspace]
+            vec![workspace.clone()]
         );
 
         assert_eq!(
             super::granted(std::slice::from_ref(&home.0), &[]).unwrap(),
             vec![home.0.clone()]
+        );
+
+        let behind = super::granted(&[workspace.clone(), krabb.join("data")], &hidden).unwrap();
+
+        assert_eq!(
+            behind,
+            vec![workspace.clone()],
+            "a later root inside a hidden path is left out"
         );
     }
 

@@ -662,18 +662,7 @@ pub(crate) async fn execute_tool_with_registry(
         access::turn(&plugins.config, source, channel, store.sessions.get(session))
     };
 
-    // A worktree already belongs to this conversation alone, so only a shared workspace gives
-    // way to the conversation's own folder.
-    let folder = match grant.files {
-        Some(access::Files::Folder)
-            if !grant.legacy && !workspace.is_some_and(worktree::isolated) =>
-        {
-            Some(worktree::folder(session, &home::home())?)
-        }
-
-        _ => None,
-    };
-
+    let folder = access::files::folder(&grant, session, workspace, &home::home())?;
     let workspace = folder.as_deref().or(workspace);
 
     let source = registry.source.clone().unwrap_or_else(|| sharing::principal(channel));

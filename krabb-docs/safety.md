@@ -70,12 +70,16 @@ shells run in the first place available on the machine:
    a private temporary folder, which is their `HOME` unless the level reaches the user's
    home. They read system paths such as `/usr`, `/bin`, `/lib`, and `/etc`. Krabb's home
    apart from the workspace, its credentials and key, Codex's sign-in, and the user's SSH
-   and GnuPG keys stay out of reach at every level. The network stays open. An approved
-   admin command and `system` files with the `full` admin level run outside the sandbox.
+   and GnuPG keys stay out of reach at every level. IP networking stays open, but new Unix
+   sockets are refused, so commands cannot ask a session bus, an SSH or GnuPG agent, or a
+   container runtime to act for them. An approved admin command and `system` files with the
+   `full` admin level run outside the sandbox. Without a preset, the shell runs on the host
+   as before until the owner picks one.
 3. **Host.** Commands run as the daemon's user. The workspace limit is advisory: commands
    can reach any file that user can, and Krabb says so in the model's permission summary.
 
 Windows has no OS sandbox, so it uses a container or the host.
+
 ### Approval Prompts
 
 Every approval, in Telegram, Discord, any other channel that shows approvals, the
@@ -131,29 +135,6 @@ submodule checkout, automatic maintenance, and lazy object fetching. Repositorie
 checkout filters or partial-clone configuration require an explicitly approved shell
 operation to prepare the worktree before it can be used automatically.
 
-## Recovery
-
-Accepted events, leases, transcripts, and outbox entries are durable. A crash
-can retry only a lease proven safe; a mutating phase is never replayed. A
-canceled turn is discarded. Ambiguous deliveries are not retried automatically;
-an explicit delivery retry does not rerun model or tool work. Unix plugins run in
-private process sessions; host cancellation and restart cleanup terminate shell
-commands in those sessions even when they use separate process groups.
-Linux host shells inherit a syscall filter that rejects `setsid` and `setpgid`,
-so descendants cannot detach from cleanup. macOS and other non-Linux Unix host shells
-start in their own process group without that filter: a descendant that starts its own
-session or process group survives cancellation, and setuid programs outside the macOS
-sandbox keep their privileges. The container sandbox is the stronger choice there.
-Windows tool commands start suspended and enter a kill-on-close Job Object before
-execution. Completion, failure, cancellation, and plugin termination stop their
-descendants, including background commands whose parent has already exited.
-
-## Limits
-
-Protocol frames, model context, session history, queues, archive extraction,
-search work, plugin metadata, provider bodies, and persisted values are bounded.
-When a limit is reached, Krabb reports an error or dead-letters the item
-instead of silently expanding resource use.
 See [Recovery](../krabb-handbook/runtime.md#recovery) and
 [Limits](../krabb-handbook/runtime.md#limits) for crash recovery, process cleanup,
 and resource bounds.

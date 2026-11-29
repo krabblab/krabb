@@ -236,6 +236,27 @@ pub(crate) fn client(config: &Config, setting: Option<bool>, fallback: bool) -> 
     }
 }
 
+/// The grant for SENDER in INTEGRATION when no turn carries one, such as a slash command.
+pub(crate) fn caller(
+    config: &Config,
+    source: Principal,
+    integration: &str,
+    sender: Option<&str>,
+) -> Grant {
+    let origin = Origin {
+        source: Some(source),
+        integration: integration.into(),
+        chat: String::new(),
+        session: String::new(),
+        thread: None,
+        private: None,
+        sender: sender.map(str::to_owned),
+        roles: Vec::new(),
+    };
+
+    resolve(config, &origin)
+}
+
 /// The grant for the turn running in SESSION: its source, and the sender of the message the
 /// turn answers. A task or schedule runs with the role of the person who started it.
 pub(crate) fn turn(
@@ -377,14 +398,15 @@ pub(crate) fn needs(command: &str) -> Option<Elevation> {
         hazards: Vec::new(),
     };
 
-    // The whole command runs able to gain privileges, so any other part that changes things,
-    // such as a script, could use a broader sudo rule than the elevated part needs.
+    // The whole command runs outside the OS sandbox and able to gain privileges, so any other
+    // part, even a read-only one, could read what the role's files level hides or use a broader
+    // sudo rule than the elevated part needs. Only package queries ride along.
     let carried = parsed
         .segments
         .iter()
-        .any(|segment| !segment.elevated && changes(&single(segment).verdict()));
+        .any(|segment| !segment.elevated && !query(&single(segment).verdict()));
 
-    if elevated && !root && carried {
+    if elevated && carried {
         return Some(Elevation::Full);
     }
 
@@ -424,13 +446,11 @@ fn level(single: &krabb_core::command::Parse, elevated: bool) -> Option<Elevatio
     }
 }
 
-/// Whether a command part changes anything: neither read-only nor a package query.
-fn changes(verdict: &krabb_core::command::Verdict) -> bool {
+/// Whether a command part only queries the package manager.
+fn query(verdict: &krabb_core::command::Verdict) -> bool {
     use krabb_core::command::Action as Change;
 
-    let query = verdict.packages.as_ref().is_some_and(|packages| packages.action == Change::Query);
-
-    !(verdict.is_read_only() || query)
+    verdict.packages.as_ref().is_some_and(|packages| packages.action == Change::Query)
 }
 
 /// Package manager options that point it at other configuration, hooks, or roots.

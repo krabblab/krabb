@@ -339,7 +339,7 @@ impl ToolRegistry {
     fn files(&self, config: &Config) -> Option<&'static str> {
         match self.grant {
             Some(grant) => access::files::reach(&grant),
-            None if access::legacy(config) => None,
+            None if access::legacy(config) => Some("host"),
             None => Some("workspace"),
         }
     }

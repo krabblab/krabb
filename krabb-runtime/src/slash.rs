@@ -1268,13 +1268,17 @@ async fn read(
 ) -> Result<Value, PluginError> {
     let source = sharing::principal(caller.integration);
 
-    let (workspace, grant) = {
-        let store = host.sessions.lock().map_err(|_| state::POISONED)?;
-        let session = store.sessions.get(caller.session);
-        let grant = access::turn(&host.plugins.config, source.clone(), caller.integration, session);
+    let workspace = host
+        .sessions
+        .lock()
+        .map_err(|_| state::POISONED)?
+        .sessions
+        .get(caller.session)
+        .and_then(|session| session.isolated.clone());
 
-        (session.and_then(|session| session.isolated.clone()), grant)
-    };
+    // The command's own sender decides, not whoever's turn happens to be running.
+    let grant =
+        access::caller(&host.plugins.config, source.clone(), caller.integration, caller.sender);
 
     let scope = origin::scope(&source, caller.session, caller.chat, caller.thread);
 

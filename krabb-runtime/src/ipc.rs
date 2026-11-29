@@ -1187,6 +1187,18 @@ async fn session_command(
     };
 
     let workspace = workspace.as_deref().map(Path::new).unwrap_or(state.root.as_path());
+
+    let grant = {
+        let store = state.sessions.lock().map_err(lock)?;
+        let source = super::sharing::Principal::Client(client_id.into());
+
+        super::access::turn(&state.config, source, client_id, store.sessions.get(id))
+    };
+
+    let folder = super::access::files::folder(&grant, id, Some(workspace), &state.home)
+        .map_err(|error| io::Error::other(error.to_string()))?;
+
+    let workspace = folder.as_deref().unwrap_or(workspace);
     let cancel = super::cancellation(&state.cancels, id);
 
     let result = async {
@@ -1196,14 +1208,16 @@ async fn session_command(
             matches!(super::permissions::Place::current(), super::permissions::Place::Container(_));
 
         let text = if shell && contained {
-            contained_command(state, client_id, id, request.id, &command, workspace, &cancel)
+            let caller = (client_id, id, grant);
+
+            contained_command(state, caller, request.id, &command, workspace, &cancel)
                 .await
                 .unwrap_or_else(|error| {
                     format!("Command failed: {}", super::sentence(error.to_string()))
                 })
         } else if shell {
             let (notices, mut receiver) = tokio::sync::mpsc::channel(8);
-            let confinement = terminal_confinement(state, client_id, id, workspace)?;
+            let confinement = terminal_confinement(state, &grant, workspace)?;
             let command_task = run_terminal_command(
                 &command,
                 workspace,
@@ -1530,20 +1544,13 @@ mod windows_terminal_environment {
 /// restarts the plugin, which removes the container.
 async fn contained_command(
     state: &State,
-    client: &str,
-    id: &str,
+    (client, id, grant): (&str, &str, super::access::Grant),
     call: u64,
     command: &str,
     workspace: &Path,
     cancel: &super::Cancellation,
 ) -> io::Result<String> {
     let source = super::sharing::Principal::Client(client.into());
-
-    let grant = {
-        let store = state.sessions.lock().map_err(lock)?;
-
-        super::access::turn(&state.config, source.clone(), client, store.sessions.get(id))
-    };
 
     let registry = super::ToolRegistry {
         owners: BTreeMap::from([("shell_run".to_owned(), "tools".to_owned())]),
@@ -1613,28 +1620,26 @@ fn contained_text(value: &Value) -> String {
     text
 }
 
-/// The sandbox a typed command in session ID runs in: the same folders a `shell_run` call from
+/// The sandbox a typed command under GRANT runs in: the same folders a `shell_run` call from
 /// that client reaches, or none when the machine has no sandbox or the role runs unconfined.
 fn terminal_confinement(
     state: &State,
-    client: &str,
-    id: &str,
+    grant: &super::access::Grant,
     workspace: &Path,
 ) -> io::Result<Option<krabb_process::Confinement>> {
-    let grant = {
-        let store = state.sessions.lock().map_err(|_| io::Error::other(super::state::POISONED))?;
-        let source = super::sharing::Principal::Client(client.into());
+    let level = super::access::files::reach(grant);
 
-        super::access::turn(&state.config, source, client, store.sessions.get(id))
-    };
+    let home = super::access::files::user_home();
 
-    let level = super::access::files::reach(&grant);
-
-    match krabb_process::roots(level, workspace) {
+    match krabb_process::roots(level, workspace, home.as_deref()) {
         Some(roots) if krabb_process::supports(&roots) => {
             let hidden = super::access::files::hidden(&state.home);
+            let confinement = krabb_process::Confinement::new(&roots, &hidden)?;
 
-            krabb_process::Confinement::new(&roots, &hidden).map(Some)
+            Ok(Some(match &home {
+                Some(home) => confinement.home(home),
+                None => confinement,
+            }))
         }
 
         _ => Ok(None),

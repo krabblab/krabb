@@ -83,6 +83,13 @@ impl Place {
                 admin_note(admin)
             ),
 
+            Self::Sandbox(_) if reach == Some("host") && admin.is_none() => format!(
+                "on the host as Krabb's own user, starting in the workspace. The OS sandbox \
+                 applies once the owner picks a security preset; until then the workspace limit \
+                 is advisory and commands can open any file this user can{}",
+                admin_note(admin)
+            ),
+
             Self::Sandbox(_) if reach == Some("host") => format!(
                 "on the host as Krabb's own user without an OS sandbox, because this role has \
                  system files and full admin rights{}",
@@ -551,12 +558,17 @@ mod tests {
         let open = Permissions {
             shell: Shell::Available(Place::Sandbox("/work".into())),
             reach: Some("host"),
+            admin: Some(access::Elevation::Full),
             ..telegram(ApprovalMode::Auto)
         };
 
         assert!(
             render(&open).contains("without an OS sandbox, because this role has system files")
         );
+
+        let legacy = Permissions { admin: None, ..open };
+
+        assert!(render(&legacy).contains("The OS sandbox applies once the owner picks a security"));
 
         let contained = Permissions {
             shell: Shell::Available(Place::Container("docker".into())),

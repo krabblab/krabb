@@ -538,7 +538,9 @@ worktree.
 | `home` | The workspace and the user's home folder |
 | `system` | The whole filesystem |
 
-At every level, Krabb's home apart from the workspace, the credentials and their key,
+`workspace` and wider levels share the whole workspace with the role, including other
+conversations' files and attachments, whatever its `visibility`; by default only the owner
+and admins get it. At every level, Krabb's home apart from the workspace, the credentials and their key,
 Codex's sign-in, and `~/.ssh` and `~/.gnupg` stay out of reach. Only `system` with the
 `full` admin level runs commands unconfined. File tools stay in the conversation's folder
 or the workspace. The OS sandbox grants whole folders, so under `home` and `system`,
