@@ -8237,6 +8237,7 @@ done
                             &super::sharing::principal(channel),
                             "owner-session",
                             super::sharing::Data::Schedules,
+                            super::sharing::Visibility::Integration,
                         )
                         .unwrap()
                     }

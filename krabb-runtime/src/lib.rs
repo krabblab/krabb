@@ -317,9 +317,22 @@ struct ToolRegistry {
     cleanup: process::Cleanup,
     route: Arc<routing::State>,
     source: Option<sharing::Principal>,
+    reach: Option<sharing::Visibility>,
     execution: state::SessionKind,
     run: Option<krabb_core::task::Run>,
     restart: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl ToolRegistry {
+    /// How far this turn's data reaches. A registry no turn set up stays within its own
+    /// conversation under a preset, so a missed path cannot widen what a role sees.
+    fn reach(&self, config: &Config) -> sharing::Visibility {
+        self.reach.unwrap_or(if access::legacy(config) {
+            sharing::Visibility::Integration
+        } else {
+            sharing::Visibility::Chat
+        })
+    }
 }
 
 /// A host tool name that a plugin tried to register.

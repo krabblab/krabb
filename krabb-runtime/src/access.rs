@@ -98,6 +98,14 @@ pub(crate) struct Grant {
     pub legacy: bool,
 }
 
+impl Grant {
+    /// How far the turn's data reaches. Without presets, every conversation keeps the sharing
+    /// it had before them.
+    pub fn reach(&self) -> Visibility {
+        if self.legacy { Visibility::Integration } else { self.visibility }
+    }
+}
+
 /// The highest list that names the sender, directly or through one of its platform roles.
 pub(crate) fn listed(policy: &ChannelConfig, sender: &str, roles: &[String]) -> Option<Role> {
     let named = |list: &[String]| list.iter().any(|value| value == sender || roles.contains(value));
@@ -194,6 +202,17 @@ pub(crate) fn effective(
         return policy;
     }
 
+    let capable = event_grant(config, id, event).preset != Preset::Chat;
+    let tools = capable && policy.tools != Some(false);
+
+    policy.shell = Some(tools && policy.shell != Some(false));
+    policy.tools = Some(tools);
+
+    policy
+}
+
+/// The grant of EVENT's sender in channel ID.
+pub(crate) fn event_grant(config: &Config, id: &str, event: &serde_json::Value) -> Grant {
     let origin = Origin {
         source: Some(Principal::Channel(id.into())),
         integration: id.into(),
@@ -205,13 +224,7 @@ pub(crate) fn effective(
         roles: event["roles"].as_array().into_iter().flatten().filter_map(event_id).collect(),
     };
 
-    let capable = resolve(config, &origin).preset != Preset::Chat;
-    let tools = capable && policy.tools != Some(false);
-
-    policy.shell = Some(tools && policy.shell != Some(false));
-    policy.tools = Some(tools);
-
-    policy
+    resolve(config, &origin)
 }
 
 /// Whether a client turns tools or the shell on: its own SETTING, or, under a preset, on unless

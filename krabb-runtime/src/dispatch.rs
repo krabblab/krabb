@@ -39,6 +39,7 @@ pub(crate) async fn tool_with_registry(
             &scope,
             isolated.is_some(),
             sharing::Data::Records,
+            registry.reach(&plugins.config),
         );
 
         values.insert("scope".into(), serde_json::Value::String(scope));
@@ -334,6 +335,7 @@ pub(crate) async fn tool_with_registry(
             memory_scope,
             isolated.is_some(),
             sharing::Data::Memory,
+            registry.reach(&plugins.config),
         );
 
         values.insert("visibility".into(), policy["visibility"].clone());
@@ -415,6 +417,7 @@ pub(crate) async fn tool_with_registry(
                     &source,
                     host_session,
                     sharing::Data::Files,
+                    registry.reach(&plugins.config),
                 )?
             }),
         )
@@ -942,7 +945,7 @@ pub(crate) async fn execute_tool_with_registry(
                 "channel": channel, "chat": chat, "thread": thread, "session": session,
                 "source": source,
                 "access": sharing::access(&plugins.config, &source, session,
-                    sharing::Data::Schedules)?
+                    sharing::Data::Schedules, registry.reach(&plugins.config))?
             }
         });
 
@@ -1143,7 +1146,11 @@ pub(crate) async fn execute_tool_with_registry(
                 requester: gate.map(|(_, _, role)| role),
             };
 
-            let permission_scope = sharing::approvals(&plugins.config, &target.source);
+            let permission_scope = sharing::approvals(
+                &plugins.config,
+                &target.source,
+                registry.reach(&plugins.config),
+            );
             let approval_workspace =
                 workspace.map(Path::to_path_buf).unwrap_or_else(workspace_root);
             let approval_workspace = Some(

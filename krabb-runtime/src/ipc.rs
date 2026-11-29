@@ -612,12 +612,20 @@ async fn session_answer(
 
     let mut messages = super::turn_messages(id, &state.home, messages);
 
+    let reach = {
+        let store = state.sessions.lock().map_err(lock)?;
+
+        super::access::turn(&state.config, source.clone(), client_id, store.sessions.get(id))
+            .reach()
+    };
+
     if !policy.worktree {
         super::context::append(
             &mut messages,
             &*state.sessions.lock().map_err(lock)?,
             id,
-            &super::sharing::sources(&state.config, &source, super::sharing::Data::Context),
+            &super::sharing::sources(&state.config, &source, super::sharing::Data::Context, reach),
+            reach,
             &state.config,
         );
     }
@@ -630,6 +638,7 @@ async fn session_answer(
         &mut messages,
         &memory_scope,
         &source,
+        reach,
         if policy.worktree { workspace.as_deref() } else { None },
         &mut call_id,
     )

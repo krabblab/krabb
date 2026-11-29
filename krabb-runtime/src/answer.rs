@@ -372,6 +372,10 @@ pub(crate) async fn answer_with_registry(
                     .or_else(|| session.source.clone())
             })
             .or_else(|| Some(sharing::principal(channel)));
+
+        let source = registry.source.clone().unwrap_or_else(|| sharing::principal(channel));
+
+        registry.reach = Some(access::turn(&plugins.config, source, channel, current).reach());
     }
 
     registry.route.pace.send_replace(progress::Pace::new(
