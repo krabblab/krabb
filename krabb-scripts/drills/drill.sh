@@ -483,6 +483,9 @@ install_provision() {
 
     [ "$health" = configured ] || fail "Provisioning left Telegram $health, not configured."
 
+    grep -q '^owner = "123456789"' "$home/config.toml" ||
+        fail "Provisioning did not save the Telegram owner."
+
     grep -q '^preset = "standard"' "$home/config.toml" ||
         fail "Provisioning did not save the preset."
 }

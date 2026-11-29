@@ -27,6 +27,11 @@ fail() {
     exit 1
 }
 
+# Quotes VALUE as a TOML string, so a quote in it cannot change the setting saved.
+toml() {
+    jq -Rn --arg value "$1" '$value'
+}
+
 # Runs one Krabb command with JSON output, so its result and exit code are stable.
 krabb_json() {
     krabb --json "$@" > /dev/null || fail "$@"
@@ -34,7 +39,7 @@ krabb_json() {
 
 # Installs plugin ID, then sets it up from the environment when it still needs setup.
 plugin() {
-    local id=$1 owner list
+    local id=$1 owner list report
 
     step "Install the $id plugin"
     krabb_json plugin install "$id" --yes
@@ -42,7 +47,7 @@ plugin() {
     owner="KRABB_OWNER_$(printf '%s' "$id" | tr '[:lower:]-' '[:upper:]_')"
 
     if [ -n "${!owner:-}" ]; then
-        krabb_json config set "channels.$id.owner=\"${!owner}\""
+        krabb_json config set "channels.$id.owner=$(toml "${!owner}")"
     fi
 
     # Captured first, so a failing list stops the script instead of reading as "no setup".
@@ -51,7 +56,11 @@ plugin() {
     if jq -e --arg id "$id" '.items[] | select(.id == $id and .health == "needs setup")' \
         <<< "$list" > /dev/null; then
         step "Set up the $id plugin from the environment"
-        krabb_json "$id" setup --from-env --no-activate
+        report=$(krabb --json "$id" setup --from-env --no-activate) || fail "$id" setup
+
+        if jq -e '.check.status == "failed"' <<< "$report" > /dev/null; then
+            printf '%s\n' "Warning: the $id connection check failed; check its variables." >&2
+        fi
     fi
 }
 
@@ -67,13 +76,13 @@ step "Create the home"
 krabb_json init
 
 step "Save the ${KRABB_PRESET:-standard} security preset"
-krabb_json config set "preset=\"${KRABB_PRESET:-standard}\""
+krabb_json config set "preset=$(toml "${KRABB_PRESET:-standard}")"
 
 if [ -n "${KRABB_PROVIDER:-}" ]; then
     plugin "$KRABB_PROVIDER"
 
     step "Select $KRABB_PROVIDER as the intelligence provider"
-    krabb_json config set "provider=\"$KRABB_PROVIDER\""
+    krabb_json config set "provider=$(toml "$KRABB_PROVIDER")"
 fi
 
 for id in ${KRABB_PLUGINS:-}; do
