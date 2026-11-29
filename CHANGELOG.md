@@ -17,6 +17,7 @@ Semantic Versioning.
 - Answer approvals and save rules from the CLI with `krabb approval`.
 - Let Krabb read the GIFs, stickers, PDFs, and audio files you send in chat.
 - Attach files and clipboard images in the TUI by pasting a path or pressing Ctrl+V.
+- Queue several TUI messages while Krabb answers, like in a chat, and cancel any before it starts.
 - Select and copy text with the mouse in the TUI, and click to move the cursor or approve.
 - Let Krabb turn its own tools, shell, or approval on or off when you ask and approve.
 - See what each approval does in plain words, with Krabb's reason, before you decide.

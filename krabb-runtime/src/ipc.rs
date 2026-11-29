@@ -1,4 +1,5 @@
 mod attach;
+mod queue;
 mod requests;
 mod tasks;
 
@@ -137,6 +138,8 @@ fn control_method(method: &str) -> bool {
             | "task.control"
             | "task.message"
             | "session.enqueue"
+            | "session.queue"
+            | "session.unqueue"
             | "session.cancel"
             | "approval.resolve"
             | "approval.list"
@@ -670,6 +673,14 @@ async fn session_answer(
         None => super::media_root_at(&state.home),
     };
 
+    // From here the turn may run tools, so a crash must never put its message back in the queue.
+    if let Err(error) =
+        state.sessions.lock().map_err(lock).and_then(|mut store| store.begin_turn(id))
+    {
+        let message = super::diagnostic(super::sentence(error.to_string()));
+        return write_frame(output, IpcResponse::fail(request.id, -32000, message)).await;
+    }
+
     let mut failed_tool = None;
 
     let answer = super::answer(
@@ -701,9 +712,9 @@ async fn session_answer(
         None,
     );
 
-    // A stalled client stops receiving frames, since a timed-out write may have left one
-    // partial, but its turn still finishes and saves the answer for receipt recovery; a
-    // disconnected client cancels the turn.
+    // A stalled or disconnected client stops receiving frames, since a failed write may have
+    // left one partial, but its turn still finishes and saves the answer, as a chat's would;
+    // only an explicit cancellation stops it.
     let mut stalled = false;
 
     let result = async {
@@ -719,17 +730,9 @@ async fn session_answer(
                         continue;
                     }
 
-                    match write_stream_notice(output, request.id, notice).await {
-                        Ok(()) => {}
-                        Err(error) if error.kind() == io::ErrorKind::TimedOut => stalled = true,
-
-                        Err(error) => {
-                            receiver.close();
-                            cancel.request();
-                            let _ = answer.await;
-
-                            return Err(error);
-                        }
+                    if let Err(error) = write_stream_notice(output, request.id, notice).await {
+                        detached(id, &error);
+                        stalled = true;
                     }
                 }
             }
@@ -740,20 +743,13 @@ async fn session_answer(
                 continue;
             }
 
-            match write_stream_notice(output, request.id, notice).await {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::TimedOut => stalled = true,
-
-                Err(error) => {
-                    receiver.close();
-                    cancel.request();
-
-                    return Err(error);
-                }
+            if let Err(error) = write_stream_notice(output, request.id, notice).await {
+                detached(id, &error);
+                stalled = true;
             }
         }
 
-        Ok(result)
+        Ok::<_, io::Error>(result)
     }
     .await;
 
@@ -846,6 +842,13 @@ async fn session_answer(
     }
 
     written
+}
+
+fn detached(session: &str, error: &io::Error) {
+    if !is_client_disconnect(error.kind()) && error.kind() != io::ErrorKind::TimedOut {
+        warn!(session, error = %super::diagnostic(super::sentence(error.to_string())),
+            "A client stopped receiving its turn, which continues.");
+    }
 }
 
 async fn session_compact(
@@ -2389,6 +2392,9 @@ fn dispatch(request: &IpcRequest, state: &State) -> io::Result<IpcResponse> {
         "task.control" => tasks::control(&request.params, state)?,
         "task.message" => tasks::message(&request.params, state)?,
         "session.enqueue" => tasks::enqueue(&request.params, state)?,
+        "session.queue" => queue::add(&request.params, state)?,
+        "session.unqueue" => queue::remove(&request.params, state)?,
+        "session.next" => queue::next(&request.params, state)?,
 
         "status" => {
             json!({
@@ -2938,13 +2944,16 @@ pub(crate) fn delivery(item: &super::state::Delivery) -> Value {
 pub(crate) fn detail(session: &super::state::Session) -> Value {
     let mut messages = Vec::new();
     let mut truncated = false;
+    let queue = queue::view(session);
+    let reserved =
+        serde_json::to_vec(&queue).map_or(FRAME, |bytes| bytes.len()).saturating_add(DETAIL_LIMIT);
 
     for item in session.messages.iter().rev() {
         let item = message_value(item);
         messages.push(item);
 
         if serde_json::to_vec(&messages)
-            .map_or(true, |bytes| bytes.len().saturating_add(DETAIL_LIMIT) > FRAME)
+            .map_or(true, |bytes| bytes.len().saturating_add(reserved) > FRAME)
         {
             messages.pop();
 
@@ -2956,6 +2965,7 @@ pub(crate) fn detail(session: &super::state::Session) -> Value {
     messages.reverse();
     let mut value = summary(session);
     value["messages"] = Value::Array(messages);
+    value["queue"] = queue;
     value["workspace"] =
         session.workspace.as_ref().map_or(Value::Null, |path| Value::String(path.clone()));
 
@@ -4245,7 +4255,7 @@ for line in sys.stdin:
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn tui_stream_failure_awaits_cleanup_and_finalizes_the_turn() {
+    async fn a_broken_stream_detaches_the_turn_and_still_saves_its_reply() {
         use tokio::io::AsyncWriteExt;
 
         let state = pending_tui_provider("stream").await;
@@ -4265,20 +4275,23 @@ for line in sys.stdin:
             json!({"id": "turn", "plugin": "fixture"}),
         );
 
-        assert!(
-            tokio::time::timeout(
-                Duration::from_secs(5),
-                super::session_answer(&request, &state, &mut output),
-            )
-            .await
-            .unwrap()
-            .is_err()
-        );
+        let release = async {
+            while !state.home.join("started-0").exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
 
-        tokio::time::timeout(Duration::from_secs(1), cancel.wait()).await.unwrap();
+            std::fs::write(state.home.join("release-0"), "").unwrap();
+        };
 
-        assert!(cancel.requested());
-        assert!(!state.cancels.lock().unwrap().contains_key("turn"));
+        let (answered, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(super::session_answer(&request, &state, &mut output), release)
+        })
+        .await
+        .unwrap();
+
+        let _ = answered;
+
+        assert!(!cancel.requested(), "a lost window must not cancel the turn");
 
         {
             let sessions = state.sessions.lock().unwrap();
@@ -4286,22 +4299,19 @@ for line in sys.stdin:
 
             assert_eq!(session.status, "idle");
             assert!(!session.reservation_active);
-            assert_eq!(session.messages.len(), 1);
+
+            let replies = session
+                .messages
+                .iter()
+                .filter(|message| {
+                    message.content.iter().any(|item| item.render() == "fresh answer")
+                })
+                .count();
+
+            assert_eq!(replies, 1, "the reply is saved once for the next window");
         }
 
-        let provider = state.plugins.get("fixture").await.unwrap();
-
-        let reply = tokio::time::timeout(
-            Duration::from_secs(5),
-            provider.call(krabb_core::types::Request::call(7, "generate", json!({}))),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-
-        assert_eq!(reply.result.unwrap()["text"], "fresh answer");
-
-        provider.stop().await.unwrap();
+        state.plugins.get("fixture").await.unwrap().stop().await.unwrap();
         std::fs::remove_dir_all(&state.home).unwrap();
     }
 
@@ -4579,7 +4589,7 @@ done"##;
         std::fs::remove_dir_all(&state.home).unwrap();
     }
 
-    fn test_store_path(label: &str) -> PathBuf {
+    pub(super) fn test_store_path(label: &str) -> PathBuf {
         let thread = std::thread::current()
             .name()
             .unwrap_or("test")
