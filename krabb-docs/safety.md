@@ -66,10 +66,12 @@ shells run in the first place available on the machine:
 
 1. **Container.** A configured Docker or Podman container, described below.
 2. **OS sandbox.** Landlock on Linux 5.13 or later, or the built-in macOS sandbox. Commands
-   read and write only the workspace and a private temporary folder, which is also their
-   `HOME`, and read system paths such as `/usr`, `/bin`, `/lib`, and `/etc`. Krabb's home,
-   its credentials and keys, and every other folder stay out of reach. The network stays
-   open. The sandbox is skipped when the workspace contains Krabb's home.
+   read and write only what the role's `files` level reaches, the workspace by default, and
+   a private temporary folder, which is their `HOME` unless the level reaches the user's
+   home. They read system paths such as `/usr`, `/bin`, `/lib`, and `/etc`. Krabb's home
+   apart from the workspace, its credentials and key, Codex's sign-in, and the user's SSH
+   and GnuPG keys stay out of reach at every level. The network stays open. An approved
+   admin command and `system` files with the `full` admin level run outside the sandbox.
 3. **Host.** Commands run as the daemon's user. The workspace limit is advisory: commands
    can reach any file that user can, and Krabb says so in the model's permission summary.
 

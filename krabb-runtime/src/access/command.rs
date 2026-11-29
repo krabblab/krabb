@@ -35,6 +35,8 @@ pub(crate) fn run(command: Command, root: &Path, json: bool) -> Result<(), Plugi
             let places = places(&config);
 
             if json {
+                let confined = confined();
+
                 let value: Vec<_> = places
                     .iter()
                     .map(|(place, grants)| {
@@ -43,6 +45,7 @@ pub(crate) fn run(command: Command, root: &Path, json: bool) -> Result<(), Plugi
                         .map(|grant| serde_json::json!({
                             "role": grant.role, "preset": grant.preset,
                             "elevation": grant.elevation, "visibility": grant.visibility,
+                            "files": grant.files, "limit": mark(grant, confined),
                         }))
                         .collect::<Vec<_>>()})
                     })
@@ -243,12 +246,15 @@ fn places(config: &Config) -> Vec<(String, Vec<Grant>)> {
 }
 
 fn listing(config: &Config, places: &[(String, Vec<Grant>)]) -> String {
-    let confined = matches!(
+    listing_with(config, places, confined())
+}
+
+/// Whether a container or OS sandbox holds the shell to each role's file limit here.
+fn confined() -> bool {
+    matches!(
         crate::permissions::Place::current(),
         crate::permissions::Place::Container(_) | crate::permissions::Place::Sandbox(_)
-    );
-
-    listing_with(config, places, confined)
+    )
 }
 
 /// The listing, with each role's file limit marked enforced when CONFINED, that is when a
@@ -290,17 +296,21 @@ fn listing_with(config: &Config, places: &[(String, Vec<Grant>)], confined: bool
 
 /// GRANT's file limit and whether anything holds the shell to it.
 fn files(grant: &Grant, confined: bool) -> String {
-    let Some(files) = grant.files else {
-        return "no files".into();
-    };
+    match (grant.files, mark(grant, confined)) {
+        (Some(files), Some(mark)) => format!("files {files} ({mark})"),
+        _ => "no files".into(),
+    }
+}
 
-    let mark = match super::files::reach(grant) {
+/// Whether GRANT's file limit is enforced, advisory, or lifted, or none without file tools.
+fn mark(grant: &Grant, confined: bool) -> Option<&'static str> {
+    grant.files?;
+
+    Some(match super::files::reach(grant) {
         Some("host") => "unconfined",
         _ if confined => "enforced",
         _ => "advisory",
-    };
-
-    format!("files {files} ({mark})")
+    })
 }
 
 /// The configuration key that holds ROLE's setting in PLACE.

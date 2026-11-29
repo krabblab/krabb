@@ -43,8 +43,10 @@ is configured, then the OS sandbox, then the host as the daemon's user. The OS s
 Landlock on Linux 5.13 or later and `sandbox-exec` on macOS; Windows has none. It lets
 commands read and write only the workspace and a private temporary folder (also their
 `HOME` and `TMPDIR`), read system paths such as `/usr`, `/bin`, `/lib`, and `/etc`, and
-use the network. Krabb's home, credentials, keys, and other folders are out of reach. The
-plugin skips the OS sandbox when the workspace contains `KRABB_HOME`. Commands start in
+use the network. The host's `reach` argument widens that to the user's home (`home`) or
+the whole filesystem (`system`), or runs the call unconfined (`host`); the paths the host
+lists in `KRABB_HIDDEN`, or `KRABB_HOME` without that list, stay out of reach below every
+granted folder. Commands start in
 their own process group on Unix
 and in a Job Object on Windows. Linux also sets no-new-privileges and rejects process-group
 and session changes, so descendants cannot escape cancellation. macOS and other Unix hosts
