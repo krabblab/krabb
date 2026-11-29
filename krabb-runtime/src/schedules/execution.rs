@@ -1158,6 +1158,7 @@ pub(crate) async fn execute_scheduled_task(
             &mut messages,
             &origin.scope(),
             &origin.source(),
+            access::resolve(config, origin).reach(),
             None,
             call,
         )

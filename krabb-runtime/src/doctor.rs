@@ -319,7 +319,7 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
 
     if !checks.unranked.is_empty() {
         parts.push(format!(
-            "Channel roles: none set for {}, so everyone there only chats",
+            "Channel roles: none set for {}, so every sender there is a guest",
             checks.unranked.join(", ")
         ));
     }
@@ -405,7 +405,7 @@ mod tests {
         let text = doctor_text(Path::new("/home/owner/.krabb"), &open, 2, true);
 
         assert!(
-            text.contains("Channel roles: none set for telegram, so everyone there only chats")
+            text.contains("Channel roles: none set for telegram, so every sender there is a guest")
         );
 
         assert!(text.ends_with("`krabb config set channels.telegram.owner <your ID>`."), "{text}");
