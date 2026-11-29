@@ -525,15 +525,7 @@ where
     let history_path = super::data::plugin_file(&home, "tui", "history.json");
     let history = super::data::load_history(&history_path);
 
-    let (
-        mut command_tx,
-        mut output_rx,
-        mut session_rx,
-        mut engine_event_rx,
-        mut interrupt_tx,
-        mut wake_tx,
-        mut engine,
-    ) = spawn_engine(&home, &plugin, &model, &session, host);
+    let mut live = Live::new(spawn_engine(&home, &plugin, &model, &session, host));
 
     let (event_tx, mut event_rx) = mpsc::unbounded_channel();
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -597,12 +589,8 @@ where
     app.dismiss_approvals();
 
     let mut buffer = [0_u8; 4096];
-    let mut engine_finished = false;
-    let mut session_events_open = true;
-    let mut engine_events_open = true;
     let mut quit = false;
     let mut closed = None;
-    let mut reconnect_at = None;
     let mut session_refresh = tokio::time::interval(SESSION_REFRESH_INTERVAL);
     let mut generation_refresh = tokio::time::interval(GENERATION_FRAME_INTERVAL);
     let mut statusline_refresh = tokio::time::interval(STATUSLINE_SCROLL_INTERVAL);
@@ -645,9 +633,9 @@ where
                     }
 
                     if (app.pointer.selection.is_some() && is_escape(&event))
-                        || !interrupt_generation(&event, &mut app, &interrupt_tx)
+                        || !interrupt_generation(&event, &mut app, &live.interrupt_tx)
                     {
-                        quit = handle_event(event, &mut app, &mut command_tx, engine_finished).await?;
+                        quit = handle_event(event, &mut app, &mut live.command_tx, live.engine_finished).await?;
                     }
 
                     if let Some(text) = app.pointer.copy.take() {
@@ -662,7 +650,7 @@ where
                     }
 
                     if std::mem::take(&mut app.engine_unreachable) {
-                        engine.abort();
+                        live.engine.abort();
                     }
 
                     persist_pending(&home, &mut app, host).await;
@@ -687,10 +675,10 @@ where
                 redraw = !moved_only || app.hover_changed();
             }
 
-            session = session_rx.recv(), if session_events_open => {
+            session = live.session_rx.recv(), if live.session_events_open => {
                 match session {
                     Some(session) => app.apply_session(session),
-                    None => session_events_open = false,
+                    None => live.session_events_open = false,
                 }
             }
 
@@ -713,14 +701,14 @@ where
                     }
 
                     if startable {
-                        let _ = wake_tx.send(());
+                        let _ = live.wake_tx.send(());
                     }
                 }
 
                 retry_unsaved(&home, &mut app, host).await;
             }
 
-            event = engine_event_rx.recv(), if engine_events_open => {
+            event = live.engine_event_rx.recv(), if live.engine_events_open => {
                 match event {
                     Some(event) => {
                         let interactions = app.apply_engine_event(event);
@@ -728,7 +716,7 @@ where
                         persist_interactions(&home, &mut app, interactions, host).await;
                     }
 
-                    None => engine_events_open = false,
+                    None => live.engine_events_open = false,
                 }
 
                 persist_pending(&home, &mut app, host).await;
@@ -744,10 +732,10 @@ where
 
             _ = statusline_refresh.tick() => {}
 
-            result = output_rx.read(&mut buffer), if !engine_finished => {
+            result = live.output_rx.read(&mut buffer), if !live.engine_finished => {
                 match result {
                     Ok(0) => {
-                        engine_finished = true;
+                        live.engine_finished = true;
                         app.generation_active = false;
                         app.compaction_active = false;
                         app.reply_pending = false;
@@ -757,17 +745,17 @@ where
                         app.pending_clear = false;
                         app.context_output.clear();
 
-                        let failure = match (&mut engine).await {
+                        let failure = match (&mut live.engine).await {
                             Ok(Ok(())) => None,
                             Ok(Err(error)) => Some(error.to_string()),
                             Err(error) => Some(error.to_string()),
                         };
 
                         if let Some(error) = failure {
-                            session_events_open = false;
-                            engine_events_open = false;
+                            live.session_events_open = false;
+                            live.engine_events_open = false;
 
-                            reconnect_at = app
+                            live.reconnect_at = app
                                 .engine_failed(&error)
                                 .map(|delay| tokio::time::Instant::now() + delay);
 
@@ -795,8 +783,8 @@ where
                         let message = format!("\nOutput error: {error}");
                         app.capture_interaction_output(&message);
                         app.push_output(message);
-                        engine.abort();
-                        engine_finished = true;
+                        live.engine.abort();
+                        live.engine_finished = true;
                         app.generation_active = false;
                         app.compaction_active = false;
                         app.reply_pending = false;
@@ -810,37 +798,25 @@ where
                 }
             }
 
-            _ = sleep_until(reconnect_at), if engine_finished && reconnect_at.is_some() => {
-                reconnect_at = None;
+            _ = sleep_until(live.reconnect_at), if live.engine_finished && live.reconnect_at.is_some() => {
+                live.reconnect_at = None;
 
-                (
-                    command_tx,
-                    output_rx,
-                    session_rx,
-                    engine_event_rx,
-                    interrupt_tx,
-                    wake_tx,
-                    engine,
-                ) = spawn_engine(&home, &plugin, &model, &app.session, host);
-
-                engine_finished = false;
-                session_events_open = true;
-                engine_events_open = true;
+                live = Live::new(spawn_engine(&home, &plugin, &model, &app.session, host));
             }
         }
     }
 
-    if !engine_finished {
+    if !live.engine_finished {
         app.exiting = true;
         terminal.draw(|frame| draw(frame, &mut app))?;
-        let _ = command_tx.write_all(b"/quit\n").await;
+        let _ = live.command_tx.write_all(b"/quit\n").await;
 
-        if timeout(Duration::from_secs(2), &mut engine).await.is_err() {
-            engine.abort();
-            let _ = engine.await;
+        if timeout(Duration::from_secs(2), &mut live.engine).await.is_err() {
+            live.engine.abort();
+            let _ = live.engine.await;
         }
 
-        while let Ok(event) = engine_event_rx.try_recv() {
+        while let Ok(event) = live.engine_event_rx.try_recv() {
             match event {
                 crate::EngineEvent::AssistantText(text) => {
                     let interactions = app.push_assistant_text(text);
@@ -894,7 +870,7 @@ where
         }
 
         loop {
-            let count = output_rx.read(&mut buffer).await?;
+            let count = live.output_rx.read(&mut buffer).await?;
 
             if count == 0 {
                 break;
@@ -938,6 +914,42 @@ type EngineLink = (
 
 /// Starts the session engine, returning its input, output, events, interrupt, queue wake, and
 /// task.
+/// One session's engine and what the loop knows about it.
+struct Live {
+    command_tx: tokio::io::DuplexStream,
+    output_rx: tokio::io::DuplexStream,
+    session_rx: mpsc::UnboundedReceiver<SessionView>,
+    engine_event_rx: mpsc::UnboundedReceiver<crate::EngineEvent>,
+    interrupt_tx: mpsc::UnboundedSender<()>,
+    wake_tx: mpsc::UnboundedSender<()>,
+    engine: tokio::task::JoinHandle<Result<()>>,
+    engine_finished: bool,
+    session_events_open: bool,
+    engine_events_open: bool,
+    reconnect_at: Option<tokio::time::Instant>,
+}
+
+impl Live {
+    fn new(parts: EngineLink) -> Self {
+        let (command_tx, output_rx, session_rx, engine_event_rx, interrupt_tx, wake_tx, engine) =
+            parts;
+
+        Self {
+            command_tx,
+            output_rx,
+            session_rx,
+            engine_event_rx,
+            interrupt_tx,
+            wake_tx,
+            engine,
+            engine_finished: false,
+            session_events_open: true,
+            engine_events_open: true,
+            reconnect_at: None,
+        }
+    }
+}
+
 fn spawn_engine<C, F>(home: &str, plugin: &str, model: &str, session: &str, host: C) -> EngineLink
 where
     C: Fn(String, String, serde_json::Value) -> F + Copy + Send + Sync + 'static,
