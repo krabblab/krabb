@@ -2407,6 +2407,7 @@ fn command_help(home: &str, has_model: bool, daemon: bool) -> String {
         ("/plugin [page]", "Browse installed plugins."),
         ("/session help", "Show session commands."),
         ("/new <id>", "Create and switch to a session."),
+        ("/tab new|close|next|prev|<n>|<name>", "Open, close, or switch session tabs."),
         ("/workspace [path|reset]", "Show or change this session's filesystem root."),
         ("/clear", "Clear this session's conversation."),
         ("/statusline [reset]", "Choose which details appear in the bottom statusline."),

@@ -2,10 +2,12 @@
 mod budget;
 mod copy;
 mod highlight;
+mod parked;
 mod pointer;
 mod reconnect;
 mod rich;
 mod selection;
+mod tabs;
 
 use krabb_core::{
     Result,
@@ -315,6 +317,15 @@ struct App {
     pointer: pointer::Pointer,
     /// Whether to wrap links in OSC 8 sequences, so the terminal can open them.
     hyperlinks: bool,
+    /// The open tabs, drawn as a bar once there are two, and which one is shown.
+    tab_labels: Vec<tabs::Label>,
+    current_tab: usize,
+    /// What a key or `/tab` asked for, which the loop carries out after the event.
+    tab_request: Option<tabs::Request>,
+    /// Set when a reply reaches this session while its tab is in the background.
+    unread: bool,
+    /// Set when an approval reaches this session while its tab is in the background.
+    waiting: bool,
 }
 
 struct TranscriptLayout {
@@ -588,6 +599,14 @@ where
 
     app.dismiss_approvals();
 
+    let (background_tx, mut background_rx) = mpsc::unbounded_channel();
+    let tabs_path = super::data::plugin_file(&home, "tui", "tabs.json");
+    let mut open_tabs = parked::Tabs::new(background_tx);
+
+    if let Some(saved) = tabs::load(&tabs_path) {
+        open_tabs.restore(saved, &app, &home, &plugin, &model, host).await;
+    }
+
     let mut buffer = [0_u8; 4096];
     let mut quit = false;
     let mut closed = None;
@@ -603,6 +622,26 @@ where
     let mut redraw = true;
 
     while !quit {
+        if let Some(request) = app.tab_request.take() {
+            open_tabs
+                .carry_out(
+                    request,
+                    &mut app,
+                    &mut live,
+                    &mut background_rx,
+                    &home,
+                    &plugin,
+                    &model,
+                    host,
+                )
+                .await;
+
+            let _ = tabs::save(&tabs_path, &open_tabs.saved(&app));
+        }
+
+        app.tab_labels = open_tabs.labels(&app);
+        app.current_tab = open_tabs.current;
+
         if redraw {
             execute!(terminal.backend_mut(), terminal::BeginSynchronizedUpdate)?;
 
@@ -731,6 +770,14 @@ where
             }
 
             _ = statusline_refresh.tick() => {}
+
+            incoming = background_rx.recv() => {
+                // A background tab redraws the window only when its mark in the bar changes.
+                redraw = match incoming {
+                    Some((id, incoming)) => open_tabs.route(id, incoming, &mut app, &home, host).await,
+                    None => false,
+                };
+            }
 
             result = live.output_rx.read(&mut buffer), if !live.engine_finished => {
                 match result {
@@ -888,6 +935,9 @@ where
     for (mut unsaved, _) in std::mem::take(&mut app.unsaved) {
         let _ = save(&home, &mut unsaved, host).await;
     }
+
+    let _ = tabs::save(&tabs_path, &open_tabs.saved(&app));
+    open_tabs.quit().await;
 
     cancelled.store(true, Ordering::Relaxed);
     let _ = tokio::task::spawn_blocking(move || event_thread.join()).await;
@@ -1448,6 +1498,7 @@ const TUI_COMMANDS: &[(&str, &str)] = &[
     ("/session unarchive <id>...|--all", "Restore archived sessions."),
     ("/session delete <id>...|--all", "Permanently delete sessions, optionally with -y or --deep."),
     ("/new <id>", "Create and switch to a session."),
+    ("/tab new|close|next|prev|<n>|<name>", "Open, close, or switch session tabs."),
     ("/workspace", "Show, set, or reset this session's filesystem root."),
     ("/clear", "Clear this session's conversation."),
     ("/statusline", "Choose which details appear in the statusline, or reset them."),
@@ -1745,6 +1796,11 @@ where
                 }
             }
 
+            if let Some(request) = tab_key(key) {
+                app.tab_request = Some(request);
+                return Ok(false);
+            }
+
             match key.code {
                 KeyCode::Char('c') if key.modifiers.contains(event::KeyModifiers::CONTROL) => {
                     return Ok(true);
@@ -1850,6 +1906,19 @@ where
                     let line = app.input.iter().collect::<String>();
 
                     let command = line.trim();
+
+                    // Tabs belong to this window, not to the session, so they work while it is
+                    // busy or reconnecting.
+                    if let Some(request) = tabs::parse(command) {
+                        match request {
+                            Ok(request) => app.tab_request = Some(request),
+                            Err(usage) => app.status = usage,
+                        }
+
+                        app.input.clear();
+                        app.cursor = 0;
+                        return Ok(false);
+                    }
 
                     if engine_finished && !matches!(command, "/quit" | "/exit") {
                         app.status = app.reconnect.status().into();
@@ -2210,6 +2279,25 @@ where
 }
 
 /// Runs a clicked COMMAND exactly as if it were typed and sent, keeping the draft around it.
+/// The tab a key asks for: Ctrl+T opens one, Ctrl+W closes it, Ctrl+PageUp and Ctrl+PageDown
+/// move between them, and Alt+0 to Alt+9 jump to one.
+fn tab_key(key: event::KeyEvent) -> Option<tabs::Request> {
+    let control = key.modifiers.contains(KeyModifiers::CONTROL);
+
+    match key.code {
+        KeyCode::Char('t') if control => Some(tabs::Request::New(None)),
+        KeyCode::Char('w') if control => Some(tabs::Request::Close(None)),
+        KeyCode::PageUp if control => Some(tabs::Request::Previous),
+        KeyCode::PageDown if control => Some(tabs::Request::Next),
+
+        KeyCode::Char(digit) if key.modifiers.contains(KeyModifiers::ALT) => {
+            digit.to_digit(10).map(|number| tabs::Request::Go(number as usize))
+        }
+
+        _ => None,
+    }
+}
+
 async fn run_action<W>(
     command: &str,
     app: &mut App,
@@ -2347,6 +2435,18 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
 
     let input_scroll = app.input_scroll.offset.min(u16::MAX as usize) as u16;
 
+    // The bar appears once a second tab opens, so a single session looks as it always has.
+    let (bar_area, main_area) = if app.tab_labels.len() > 1 {
+        let rows = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(1), Constraint::Min(1)])
+            .split(frame.area());
+
+        (Some(rows[0]), rows[1])
+    } else {
+        (None, frame.area())
+    };
+
     let areas = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -2357,7 +2457,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             Constraint::Length(input_rows as u16 + 2),
             Constraint::Length(1),
         ])
-        .split(frame.area());
+        .split(main_area);
 
     let transcript_width = areas[0].width;
     let content_height = areas[0].height;
@@ -2768,6 +2868,14 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             usize::from(input_scroll),
             range,
         );
+    }
+
+    if let Some(area) = bar_area {
+        let (line, targets) = tabs::bar(&app.tab_labels, app.current_tab, area);
+
+        frame.render_widget(Paragraph::new(line), area);
+
+        hits.extend(targets.into_iter().map(|(area, command)| pointer::Hit { area, command }));
     }
 
     app.pointer.hits = hits;

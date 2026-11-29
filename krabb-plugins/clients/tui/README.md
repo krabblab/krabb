@@ -10,6 +10,7 @@ curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh
 ## Table Of Contents
 
 - [Start And Chat](#start-and-chat)
+- [Tabs](#tabs)
 - [Commands](#commands)
 - [Tools And Safety](#tools-and-safety)
 - [Preferences And History](#preferences-and-history)
@@ -117,6 +118,21 @@ Formatting stays readable while replies stream and when revisiting saved session
 Krabb wraps each message once and re-wraps only the one that changes, so long
 conversations and fast streaming stay smooth. Input and system command output remain
 literal.
+
+## Tabs
+
+Open up to ten sessions as tabs in one TUI. Ctrl+T opens a tab with a new session,
+Ctrl+W closes the current one, Ctrl+PageUp and Ctrl+PageDown move between them, and
+Alt+0 to Alt+9 jump to one. `/tab new [session]`, `/tab close [n]`, `/tab next`,
+`/tab prev`, `/tab <n>`, and `/tab <name>` do the same, and clicking a tab in the bar
+switches to it while its `×` closes it.
+
+The bar appears once a second tab opens and marks each one: `…` while it works, `•`
+for a reply that arrived while it was hidden, and `!` for an approval waiting there. A
+tab keeps its own input, draft, scroll position, and attachments. Tabs in the
+background keep receiving replies and approvals, and an approval there shows a notice
+in the tab you are looking at. Closing a tab never cancels its session's work, and the
+open tabs come back the next time the TUI starts.
 
 ## Commands
 
