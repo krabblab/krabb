@@ -207,13 +207,14 @@ pub(crate) fn sandbox_filter() -> ([libc::sock_filter; SANDBOX_FILTER], usize) {
     (filter, length)
 }
 
-/// Drops every capability when the command runs as root and locks them out across exec, so a
-/// confined root command cannot load kernel modules, use raw sockets, or regain rights through
-/// set-user-ID programs. Other users have none to drop.
+/// Drops every capability, so a confined command cannot load kernel modules or use raw sockets
+/// with rights the daemon was given. As root it also empties the bounding set and locks root's
+/// automatic capabilities out across exec; a capability it holds but cannot drop fails the
+/// command rather than running it with that right.
 #[cfg(target_os = "linux")]
 pub(crate) fn drop_capabilities() -> io::Result<()> {
-    const NOROOT: libc::c_ulong = 0x1 | 0x2;
-    const NO_AMBIENT: libc::c_ulong = 0x40 | 0x80;
+    const NOROOT: libc::c_int = 0x1 | 0x2;
+    const NO_AMBIENT: libc::c_int = 0x40 | 0x80;
     const VERSION: u32 = 0x2008_0522;
 
     #[repr(C)]
@@ -231,23 +232,36 @@ pub(crate) fn drop_capabilities() -> io::Result<()> {
     }
 
     // SAFETY: geteuid takes no arguments and cannot fail.
-    if unsafe { libc::geteuid() } != 0 {
-        return Ok(());
-    }
+    if unsafe { libc::geteuid() } == 0 {
+        let mut bounded = false;
 
-    for capability in 0..64 {
-        // SAFETY: prctl takes only integers; unknown capabilities fail with EINVAL.
-        let result = unsafe { libc::prctl(libc::PR_CAPBSET_DROP, capability, 0, 0, 0) };
+        for capability in 0..64 {
+            // SAFETY: prctl takes only integers; an unknown capability reads as absent.
+            if unsafe { libc::prctl(libc::PR_CAPBSET_READ, capability, 0, 0, 0) } != 1 {
+                continue;
+            }
 
-        // SAFETY: errno is thread-local and valid right after prctl returns.
-        if result != 0 && unsafe { *libc::__errno_location() } != libc::EINVAL {
+            bounded = true;
+
+            // SAFETY: prctl takes only integers here.
+            if unsafe { libc::prctl(libc::PR_CAPBSET_DROP, capability, 0, 0, 0) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+
+        // SAFETY: prctl takes only integers here.
+        let current = unsafe { libc::prctl(libc::PR_GET_SECUREBITS, 0, 0, 0, 0) };
+
+        let wanted = current | NOROOT | NO_AMBIENT;
+
+        // SAFETY: prctl takes only integers here.
+        if bounded
+            && current >= 0
+            && wanted != current
+            && unsafe { libc::prctl(libc::PR_SET_SECUREBITS, wanted, 0, 0, 0) } != 0
+        {
             return Err(io::Error::last_os_error());
         }
-    }
-
-    // SAFETY: prctl takes only integers here.
-    if unsafe { libc::prctl(libc::PR_SET_SECUREBITS, NOROOT | NO_AMBIENT, 0, 0, 0) } != 0 {
-        return Err(io::Error::last_os_error());
     }
 
     let clear = libc::PR_CAP_AMBIENT_CLEAR_ALL as libc::c_ulong;

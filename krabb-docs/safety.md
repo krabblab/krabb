@@ -74,9 +74,9 @@ shells run in the first place available on the machine:
    at every level. IP networking stays open, but new Unix sockets and io_uring are refused,
    so commands cannot ask a session bus, an SSH or GnuPG agent, or a container runtime to
    act for them, and they cannot type into another program's terminal. When Krabb runs as
-   root, confined commands drop every capability first. An approved admin command and `system` files with the
-   `full` admin level run outside the sandbox. Without a preset, the shell runs on the host
-   as before until the owner picks one.
+   root, confined commands drop every capability first. An approved admin command and
+   `system` files with the `full` admin level run outside the sandbox. Without a preset, the
+   shell runs on the host as before until the owner picks one.
 3. **Host.** Commands run as the daemon's user. The workspace limit is advisory: commands
    can reach any file that user can, and Krabb says so in the model's permission summary.
 

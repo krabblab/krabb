@@ -381,10 +381,11 @@ pub(crate) fn needs(command: &str) -> Option<Elevation> {
     // part, even a read-only one, could read what the role's files level hides or use a broader
     // sudo rule than the elevated part needs. Only system package managers' queries ride along;
     // user package managers such as cargo or go run project code even to answer a query.
-    let carried = parsed
-        .segments
-        .iter()
-        .any(|segment| !segment.elevated && !query(&single(segment).verdict()));
+    let carried = parsed.segments.iter().any(|segment| {
+        let part = single(segment);
+
+        !segment.elevated && (!query(&part.verdict()) || loads(&part))
+    });
 
     if elevated && carried {
         return Some(Elevation::Full);
@@ -402,28 +403,34 @@ fn level(single: &krabb_core::command::Parse, elevated: bool) -> Option<Elevatio
     use krabb_core::command::{Action as Change, Kind};
 
     let verdict = single.verdict();
-    let args = single.segments.iter().flat_map(|segment| &segment.args);
 
     let package = verdict
         .packages
         .as_ref()
         .filter(|packages| packages.system && packages.action != Change::Query);
 
-    let unbound = |arg: &String| {
-        UNBOUND.iter().any(|option| arg == option || arg.starts_with(&format!("{option}=")))
-            || arg.starts_with("-o")
-    };
-
     match package {
-        Some(packages) if args.clone().any(unbound) || packages.names.iter().any(|n| local(n)) => {
-            Some(Elevation::Full)
-        }
+        Some(_) if loads(single) => Some(Elevation::Full),
 
         Some(_) => Some(Elevation::Packages),
         None if verdict.kind == Kind::Services => Some(Elevation::Services),
         None if elevated || verdict.elevated => Some(Elevation::Full),
         None => None,
     }
+}
+
+/// Whether a package command points its manager at other configuration, hooks, roots, or a
+/// package file, any of which can run code of its own choosing.
+fn loads(single: &krabb_core::command::Parse) -> bool {
+    let unbound = |arg: &String| {
+        UNBOUND.iter().any(|option| arg == option || arg.starts_with(&format!("{option}=")))
+            || arg.starts_with("-o")
+    };
+
+    let args = single.segments.iter().flat_map(|segment| &segment.args);
+    let names = single.verdict().packages.map(|packages| packages.names).unwrap_or_default();
+
+    args.clone().any(unbound) || names.iter().any(|name| local(name))
 }
 
 /// Whether a command part only queries the system package manager.

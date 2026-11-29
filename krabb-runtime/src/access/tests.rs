@@ -669,6 +669,7 @@ fn admin_commands_need_their_level_and_always_ask_within_it() {
         "sudo apt install $(cat packages.txt)",
         "sudo systemctl restart nginx; cat ~/.config/krabb/credentials.key",
         "sudo apt-get install -y jq && cargo check",
+        "sudo systemctl restart nginx; dnf -c /work/dnf.conf repoquery tool",
     ] {
         assert_eq!(needs(broader), Some(Elevation::Full), "{broader}");
     }
