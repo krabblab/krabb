@@ -158,6 +158,9 @@ operations and plugin guides for detailed schedule and memory behavior.
 
 ## Tools And Safety
 
+The TUI is the owner. What each role may do in channels, and how far tools reach, is in
+[Access](../../../krabb-docs/access.md).
+
 Live approvals and `/approvals` show what the action does in plain words, the reason
 Krabb gives for it, and then the complete tool arguments once:
 

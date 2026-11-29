@@ -30,6 +30,9 @@ mod tasks;
 #[cfg(unix)]
 mod isolation;
 
+#[cfg(unix)]
+mod visibility;
+
 use super::{
     ARCHIVE_LIMIT, BANNER, BANNER_COLUMNS, Cancellation, Cli, Command, CommandSpec,
     CompletionShell, Config, DeliveryCli, DeliveryCommand, DoctorArgs, Fork, Id, InitArgs,
@@ -8237,6 +8240,7 @@ done
                             &super::sharing::principal(channel),
                             "owner-session",
                             super::sharing::Data::Schedules,
+                            super::sharing::Visibility::Integration,
                         )
                         .unwrap()
                     }

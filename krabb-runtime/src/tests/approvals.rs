@@ -182,6 +182,7 @@ for line in sys.stdin:
                         .unwrap();
                 received.as_object_mut().unwrap().remove("approve");
                 received.as_object_mut().unwrap().remove("workspace");
+                received.as_object_mut().unwrap().remove("reach");
 
                 assert_eq!(received, args);
                 fs::remove_file(root.join("dispatch.json")).unwrap();

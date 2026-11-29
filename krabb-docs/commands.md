@@ -29,9 +29,9 @@ krabb update [<version>] [-y|--yes] [--json]
 krabb update --rollback [-y|--yes] [--json]
 krabb completion <bash|fish|powershell|zsh>
 krabb plugin list [<page>] [--json]
-krabb plugin setup <id> [--no-activate] [--json]
+krabb plugin setup <id> [--no-activate] [--from-env] [--json]
 krabb plugin check <id> [--json]
-krabb <id> setup [--no-activate] [--json]
+krabb <id> setup [--no-activate] [--from-env] [--json]
 krabb plugin install <id>[@<version>|@latest]... [--source <path-or-url>] [--revision <rev>] [--link] [--unstable] [-y|--yes] [--json]
 krabb plugin versions <id> [--json]
 krabb plugin update [-y|--yes] [--json]
@@ -377,6 +377,7 @@ conversation: `/memory` and `/data` need the conversation's tool access, and `/s
 limited to local clients. `/hatch` changes Krabb everywhere, so only the CLI, the TUI, and the
 channel's configured `owner` can use it, and the same goes for changing access with
 `/access`; a change above a role's default states its risk and needs `confirm` at the end.
+[Access](access.md) explains roles, presets, and what each one allows.
 `/model <model>` affects only this conversation.
 `/session new` archives the earlier messages. `/session clear` deletes history only
 after the same sender repeats it with the four-digit code it returns, within two

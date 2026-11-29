@@ -77,6 +77,11 @@ fn caller<'a>(session: &'a str, origin: Origin) -> Caller<'a> {
         tools: false,
         owner: false,
         origin,
+        grant: crate::access::event_grant(
+            &crate::Config::default(),
+            "telegram",
+            &serde_json::json!({"sender": "7", "chat": "7"}),
+        ),
     }
 }
 

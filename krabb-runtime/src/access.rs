@@ -98,6 +98,14 @@ pub(crate) struct Grant {
     pub legacy: bool,
 }
 
+impl Grant {
+    /// How far the turn's data reaches. Without presets, every conversation keeps the sharing
+    /// it had before them.
+    pub fn reach(&self) -> Visibility {
+        if self.legacy { Visibility::Integration } else { self.visibility }
+    }
+}
+
 /// The highest list that names the sender, directly or through one of its platform roles.
 pub(crate) fn listed(policy: &ChannelConfig, sender: &str, roles: &[String]) -> Option<Role> {
     let named = |list: &[String]| list.iter().any(|value| value == sender || roles.contains(value));
@@ -194,6 +202,17 @@ pub(crate) fn effective(
         return policy;
     }
 
+    let capable = event_grant(config, id, event).preset != Preset::Chat;
+    let tools = capable && policy.tools != Some(false);
+
+    policy.shell = Some(tools && policy.shell != Some(false));
+    policy.tools = Some(tools);
+
+    policy
+}
+
+/// The grant of EVENT's sender in channel ID.
+pub(crate) fn event_grant(config: &Config, id: &str, event: &serde_json::Value) -> Grant {
     let origin = Origin {
         source: Some(Principal::Channel(id.into())),
         integration: id.into(),
@@ -205,13 +224,7 @@ pub(crate) fn effective(
         roles: event["roles"].as_array().into_iter().flatten().filter_map(event_id).collect(),
     };
 
-    let capable = resolve(config, &origin).preset != Preset::Chat;
-    let tools = capable && policy.tools != Some(false);
-
-    policy.shell = Some(tools && policy.shell != Some(false));
-    policy.tools = Some(tools);
-
-    policy
+    resolve(config, &origin)
 }
 
 /// Whether a client turns tools or the shell on: its own SETTING, or, under a preset, on unless
@@ -364,14 +377,17 @@ pub(crate) fn needs(command: &str) -> Option<Elevation> {
         hazards: Vec::new(),
     };
 
-    // The whole command runs able to gain privileges, so any other part that changes things,
-    // such as a script, could use a broader sudo rule than the elevated part needs.
-    let carried = parsed
-        .segments
-        .iter()
-        .any(|segment| !segment.elevated && changes(&single(segment).verdict()));
+    // The whole command runs outside the OS sandbox and able to gain privileges, so any other
+    // part, even a read-only one, could read what the role's files level hides or use a broader
+    // sudo rule than the elevated part needs. Only system package managers' queries ride along;
+    // user package managers such as cargo or go run project code even to answer a query.
+    let carried = parsed.segments.iter().any(|segment| {
+        let part = single(segment);
 
-    if elevated && !root && carried {
+        !segment.elevated && (!query(&part.verdict()) || loads(&part))
+    });
+
+    if elevated && carried {
         return Some(Elevation::Full);
     }
 
@@ -387,22 +403,14 @@ fn level(single: &krabb_core::command::Parse, elevated: bool) -> Option<Elevatio
     use krabb_core::command::{Action as Change, Kind};
 
     let verdict = single.verdict();
-    let args = single.segments.iter().flat_map(|segment| &segment.args);
 
     let package = verdict
         .packages
         .as_ref()
         .filter(|packages| packages.system && packages.action != Change::Query);
 
-    let unbound = |arg: &String| {
-        UNBOUND.iter().any(|option| arg == option || arg.starts_with(&format!("{option}=")))
-            || arg.starts_with("-o")
-    };
-
     match package {
-        Some(packages) if args.clone().any(unbound) || packages.names.iter().any(|n| local(n)) => {
-            Some(Elevation::Full)
-        }
+        Some(_) if loads(single) => Some(Elevation::Full),
 
         Some(_) => Some(Elevation::Packages),
         None if verdict.kind == Kind::Services => Some(Elevation::Services),
@@ -411,13 +419,32 @@ fn level(single: &krabb_core::command::Parse, elevated: bool) -> Option<Elevatio
     }
 }
 
-/// Whether a command part changes anything: neither read-only nor a package query.
-fn changes(verdict: &krabb_core::command::Verdict) -> bool {
-    use krabb_core::command::Action as Change;
+/// Whether a package command points its manager at other configuration, hooks, roots, or a
+/// package file, any of which can run code of its own choosing.
+fn loads(single: &krabb_core::command::Parse) -> bool {
+    let unbound = |arg: &String| {
+        UNBOUND.iter().any(|option| arg == option || arg.starts_with(&format!("{option}=")))
+            || arg.starts_with("-o")
+    };
 
-    let query = verdict.packages.as_ref().is_some_and(|packages| packages.action == Change::Query);
+    let args = single.segments.iter().flat_map(|segment| &segment.args);
+    let names = single.verdict().packages.map(|packages| packages.names).unwrap_or_default();
 
-    !(verdict.is_read_only() || query)
+    args.clone().any(unbound) || names.iter().any(|name| local(name))
+}
+
+/// Whether a command part only queries the system package manager, with no redirect, variable,
+/// outside path, or anything else that could make it write, load code, or read hidden files.
+fn query(verdict: &krabb_core::command::Verdict) -> bool {
+    use krabb_core::command::{Action as Change, Reason};
+
+    let plain = verdict.reasons.iter().all(|reason| matches!(reason, Reason::Acts(..)));
+
+    plain
+        && verdict
+            .packages
+            .as_ref()
+            .is_some_and(|packages| packages.system && packages.action == Change::Query)
 }
 
 /// Package manager options that point it at other configuration, hooks, or roots.
@@ -505,6 +532,8 @@ pub(crate) fn legacy(config: &Config) -> bool {
 }
 
 pub(crate) mod command;
+
+pub(crate) mod files;
 
 pub(crate) mod rules;
 pub(crate) mod sudo;

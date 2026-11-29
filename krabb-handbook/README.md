@@ -12,5 +12,6 @@ Use these guides to understand, extend, and release Krabb. The
 7. [Development](development.md) — formatting, coverage, CI, and repository scripts.
 8. [Engineering Loops](loops.md) — independent review, security hardening, test gaps and flakiness.
 9. [Release](release.md) — packaging, checksums, and publication gates.
-10. [Functional Test Matrix](../FUNCTIONAL.md) — tested crates and plugins across platforms.
-11. [Deprecations](../DEPRECATIONS.md) — how old interfaces and saved data retire, and what is pending.
+10. [Unattended Provisioning](provisioning.md) — set Krabb up from a script, from install to service.
+11. [Functional Test Matrix](../FUNCTIONAL.md) — tested crates and plugins across platforms.
+12. [Deprecations](../DEPRECATIONS.md) — how old interfaces and saved data retire, and what is pending.
