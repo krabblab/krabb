@@ -2629,15 +2629,23 @@ async fn restart_daemon(root: &Path) -> Result<bool, PluginError> {
         return Err("The daemon did not stop, refusing to start a second instance.".into());
     }
 
-    let executable = daemon_executable()?;
-    std::process::Command::new(executable)
-        .envs(crate::home::child_variables(root))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+    // The system manager starts a system daemon again by itself, a few seconds later.
+    let attempts = if krabb_file::system() {
+        300
+    } else {
+        let executable = daemon_executable()?;
 
-    for _ in 0..100 {
+        std::process::Command::new(executable)
+            .envs(crate::home::child_variables(root))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+
+        100
+    };
+
+    for _ in 0..attempts {
         if control_at("status", serde_json::json!({}), root).await?.is_some() {
             return Ok(true);
         }

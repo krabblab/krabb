@@ -50,7 +50,8 @@ account when it is missing and gives it the folders, which only it can open. On 
 unit lives in `/etc/systemd/system`, runs with `ProtectSystem=strict`, and logs to the
 journal; on macOS it is a LaunchDaemon in `/Library/LaunchDaemons`. The service keeps its
 credential key in a file only the account can read, since a system keyring needs a person
-to unlock it.
+to unlock it; save secrets with `sudo krabb <id> setup`, which runs as the account, rather
+than in the environment of the install.
 
 An administrator's `sudo krabb` commands use the system home whenever one is installed, and
 run as the service account, so every file they write stays the service's; installing the

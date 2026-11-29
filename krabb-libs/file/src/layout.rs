@@ -625,6 +625,7 @@ mod tests {
             paths(&linux),
             ["/etc/krabb", "/var/lib/krabb", "/var/log/krabb", "/var/cache/krabb", "/run/krabb"]
         );
+
         assert!(Kind::ALL.iter().all(|kind| linux.origin(*kind) == Origin::System));
         assert!(!linux.is_single());
 

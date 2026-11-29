@@ -65,8 +65,23 @@ pub(crate) fn as_account(command: &Command) -> Option<std::process::ExitCode> {
 fn run_as_account() -> Option<std::process::ExitCode> {
     use std::os::unix::process::CommandExt;
 
-    let (uid, gid) = account().ok()?;
-    let executable = std::env::current_exe().ok()?;
+    // Running on as root would leave files the service cannot read, so a failure stops here.
+    let fail = |error: &dyn std::fmt::Display| {
+        eprintln!("Could not run as the {ACCOUNT} service account: {error}");
+
+        Some(std::process::ExitCode::FAILURE)
+    };
+
+    let (uid, gid) = match account() {
+        Ok(ids) => ids,
+        Err(error) => return fail(&error),
+    };
+
+    let executable = match std::env::current_exe() {
+        Ok(executable) => executable,
+        Err(error) => return fail(&error),
+    };
+
     let layout = krabb_file::Layout::current();
 
     // Std clears root's extra groups when it sets the user, so only the account's rights remain.
@@ -74,14 +89,19 @@ fn run_as_account() -> Option<std::process::ExitCode> {
         .args(std::env::args_os().skip(1))
         .uid(uid)
         .gid(gid)
+        .current_dir(layout.data())
         .env("KRABB_SYSTEM", "1")
+        .env("KRABB_KEYRING", "0")
         .env("HOME", layout.data())
-        .status()
-        .ok()?;
+        .status();
 
-    let code = status.code().unwrap_or(1).clamp(0, 255) as u8;
+    match status {
+        Ok(status) => {
+            Some(std::process::ExitCode::from(status.code().unwrap_or(1).clamp(0, 255) as u8))
+        }
 
-    Some(std::process::ExitCode::from(code))
+        Err(error) => fail(&error),
+    }
 }
 
 // Windows grants the service's virtual account access through folder permissions instead.
@@ -196,8 +216,10 @@ fn create_account() -> Result<(), PluginError> {
     Err("Create the service account by hand on this platform.".into())
 }
 
-/// Creates the system folders and gives them, and anything an administrator wrote there
-/// before, to the service account.
+/// Creates the system folders and gives them to the service account.
+///
+/// Only the folders themselves change owner: walking into them as root would let the account
+/// redirect the walk with a link and take over any file on the machine.
 #[cfg(unix)]
 pub(crate) fn prepare(uid: u32, gid: u32) -> Result<(), PluginError> {
     let layout = krabb_file::Layout::current();
@@ -205,38 +227,72 @@ pub(crate) fn prepare(uid: u32, gid: u32) -> Result<(), PluginError> {
     for kind in krabb_file::Kind::ALL {
         let folder = layout.path(kind);
 
+        if ["/root", "/home", "/Users"].iter().any(|home| folder.starts_with(home)) {
+            return Err(format!(
+                "The {} folder {} is in a person's home, which the service cannot use.",
+                kind.name(),
+                folder.display()
+            )
+            .into());
+        }
+
         std::fs::create_dir_all(folder)?;
+
+        if std::fs::symlink_metadata(folder)?.file_type().is_symlink() {
+            return Err(format!(
+                "{} is a link, so it cannot be a system folder.",
+                folder.display()
+            )
+            .into());
+        }
+
+        std::os::unix::fs::lchown(folder, Some(uid), Some(gid))?;
         std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
-        own(folder, uid, gid)?;
     }
+
+    runtime_entry()?;
 
     Ok(())
 }
 
-#[cfg(unix)]
-fn own(path: &Path, uid: u32, gid: u32) -> std::io::Result<()> {
-    std::os::unix::fs::lchown(path, Some(uid), Some(gid))?;
+/// Recreates the runtime folder at boot, so the CLI finds it while the service is stopped.
+#[cfg(target_os = "linux")]
+fn runtime_entry() -> Result<(), PluginError> {
+    let runtime = krabb_file::Layout::current().runtime().display().to_string();
+    let entry = format!("d {runtime} 0700 {ACCOUNT} {ACCOUNT} -\n");
 
-    let metadata = std::fs::symlink_metadata(path)?;
-
-    if metadata.is_dir() {
-        for entry in std::fs::read_dir(path)? {
-            own(&entry?.path(), uid, gid)?;
-        }
-    }
+    std::fs::create_dir_all("/etc/tmpfiles.d")?;
+    std::fs::write("/etc/tmpfiles.d/krabb.conf", entry)?;
 
     Ok(())
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn runtime_entry() -> Result<(), PluginError> {
+    Ok(())
+}
+
+/// The folders a system service writes, for systemd's `ReadWritePaths=`.
+#[cfg(target_os = "linux")]
+pub(crate) fn writable() -> String {
+    let layout = krabb_file::Layout::current();
+    let mut folders =
+        krabb_file::Kind::ALL.iter().map(|kind| layout.path(*kind)).collect::<Vec<_>>();
+
+    folders.dedup();
+
+    folders.iter().map(|folder| folder.display().to_string()).collect::<Vec<_>>().join(" ")
 }
 
 /// The systemd unit of the system service.
 #[cfg(any(target_os = "linux", test))]
-pub(crate) fn systemd_unit(executable: &str, environment: &str) -> String {
+pub(crate) fn systemd_unit(executable: &str, environment: &str, writable: &str) -> String {
     format!(
         "[Unit]\nDescription=Krabb agent\nAfter=network-online.target\nWants=network-online.target\n\
          StartLimitIntervalSec=0\n\n[Service]\nExecStart=\"{executable}\"\n{environment}\
          User={ACCOUNT}\nGroup={ACCOUNT}\nStateDirectory=krabb\nCacheDirectory=krabb\n\
          LogsDirectory=krabb\nRuntimeDirectory=krabb\nRuntimeDirectoryPreserve=yes\n\
-         ConfigurationDirectory=krabb\nReadWritePaths=/etc/krabb\nUMask=0077\n\
+         ConfigurationDirectory=krabb\nReadWritePaths={writable}\nUMask=0077\n\
          NoNewPrivileges=yes\nProtectSystem=strict\nProtectHome=yes\nPrivateTmp=yes\n\
          Restart=always\nRestartSec=5s\n\n[Install]\nWantedBy=multi-user.target\n"
     )
@@ -263,7 +319,11 @@ mod tests {
 
     #[test]
     fn the_systemd_unit_runs_as_the_account_with_its_own_folders() {
-        let unit = systemd_unit("/usr/local/bin/krabb-daemon", "Environment=\"KRABB_SYSTEM=1\"\n");
+        let unit = systemd_unit(
+            "/usr/local/bin/krabb-daemon",
+            "Environment=\"KRABB_SYSTEM=1\"\n",
+            "/etc/krabb /var/lib/krabb",
+        );
 
         for line in [
             "ExecStart=\"/usr/local/bin/krabb-daemon\"",
@@ -271,7 +331,7 @@ mod tests {
             "User=krabb",
             "StateDirectory=krabb",
             "ConfigurationDirectory=krabb",
-            "ReadWritePaths=/etc/krabb",
+            "ReadWritePaths=/etc/krabb /var/lib/krabb",
             "ProtectSystem=strict",
             "WantedBy=multi-user.target",
         ] {

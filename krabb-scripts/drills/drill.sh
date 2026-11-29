@@ -287,6 +287,9 @@ install_system() {
 
     sudo test ! -e "$unit" || fail "Uninstall left $unit."
     sudo test -f "$config" || fail "Uninstall removed the system config."
+
+    # The later uninstall drill checks the per-user install, which these must not shadow.
+    sudo rm -f "$bin/krabb" "$bin/krabb-daemon"
 }
 
 install_uninstall() {

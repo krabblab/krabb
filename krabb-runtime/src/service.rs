@@ -114,8 +114,12 @@ pub(crate) fn service_environment_from(
     let mut values = vec![("KRABB_HOME".into(), service_path_value(root.clone())?)];
     let layout = krabb_file::Layout::of(&root);
 
-    if krabb_file::system() {
+    let system = krabb_file::system();
+
+    // A system service has no person's keyring to unlock, so its key stays in a private file.
+    if system {
         values.push(("KRABB_SYSTEM".into(), "1".into()));
+        values.push(("KRABB_KEYRING".into(), "0".into()));
     }
 
     // `KRABB_HOME` alone would keep every kind in the data folder, so a split home names
@@ -127,6 +131,10 @@ pub(crate) fn service_environment_from(
     }
 
     for name in SERVICE_VARIABLES {
+        if system && *name == "KRABB_KEYRING" {
+            continue;
+        }
+
         if let Some(value) = environment.get(*name) {
             let value = PathBuf::from(value);
 
@@ -148,7 +156,11 @@ pub(crate) fn service_environment_from(
         }
     }
 
-    if !environment.contains_key("KRABB_CODEX_HOME")
+    // The administrator's home is out of the service account's reach, so a system service
+    // keeps Codex's sign-in and finds programs in the system folders only.
+    if system && !environment.contains_key("KRABB_CODEX_HOME") {
+        values.push(("KRABB_CODEX_HOME".into(), service_path_value(root.join("codex"))?));
+    } else if !environment.contains_key("KRABB_CODEX_HOME")
         && let Some(home) = environment.get("HOME").or_else(|| environment.get("USERPROFILE"))
     {
         values.push((
@@ -163,7 +175,9 @@ pub(crate) fn service_environment_from(
         values.push(("KRABB_CODEX_BINARY".into(), binary.display().to_string()));
     }
 
-    if cfg!(not(windows)) {
+    if system && cfg!(unix) {
+        values.push(("PATH".into(), "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin".into()));
+    } else if cfg!(not(windows)) {
         values.push(("PATH".into(), search_path(environment)));
     }
 
@@ -203,7 +217,9 @@ pub(crate) fn service_environment_from(
         }
     }
 
-    for name in names {
+    // An administrator's secrets would be saved as root, which the service cannot read; a
+    // system install takes them through `sudo krabb <id> setup`, run as its account.
+    for name in names.into_iter().filter(|_| !system) {
         if let Some(value) = environment.get(&name)
             && !value.trim().is_empty()
         {
@@ -1640,6 +1656,7 @@ pub(crate) fn service_path() -> PathBuf {
     if krabb_file::system() {
         return crate::system::unit_path();
     }
+
     let user = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
@@ -1682,7 +1699,11 @@ pub(crate) fn service_text(executable: &Path, environment: &[(String, String)]) 
         if krabb_file::system() {
             let executable = executable.replace('\\', "\\\\").replace('"', "\\\"");
 
-            return crate::system::systemd_unit(&executable, &environment);
+            return crate::system::systemd_unit(
+                &executable,
+                &environment,
+                &crate::system::writable(),
+            );
         }
 
         format!(
