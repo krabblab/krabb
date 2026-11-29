@@ -248,3 +248,21 @@ fn setup_excludes_runtime_data_and_rejects_a_baseline_that_contains_it() {
         fs::remove_dir_all(home).unwrap();
     }
 }
+
+#[test]
+fn each_conversation_gets_its_own_plain_folder() {
+    let home = crate::tests::test_root("conversation-folder");
+
+    fs::create_dir_all(&home).unwrap();
+
+    let first = folder("telegram-1", &home).unwrap();
+    let second = folder("discord-2", &home).unwrap();
+
+    assert!(first.is_dir() && second.is_dir());
+    assert_ne!(first, second);
+    assert_eq!(first, fs::canonicalize(&home).unwrap().join("folders/telegram-1"));
+    assert!(folder("../escape", &home).is_err());
+    assert!(folder("", &home).is_err());
+
+    fs::remove_dir_all(home).unwrap();
+}

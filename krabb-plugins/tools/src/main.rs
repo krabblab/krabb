@@ -3439,6 +3439,50 @@ mod tests {
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[tokio::test]
+    async fn a_member_shell_in_its_conversation_folder_cannot_read_another_channel() {
+        let base = test_root("krabb-tools-folders");
+        let own = base.join("folders/telegram-1");
+        let other = base.join("folders/discord-2");
+        let _ = fs::remove_dir_all(&base);
+
+        fs::create_dir_all(&own).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("plan.txt"), "discord plan").unwrap();
+
+        if krabb_process::Mechanism::current().is_none() {
+            assert_eq!(std::env::consts::OS, "linux", "the macOS sandbox is unavailable");
+
+            return;
+        }
+
+        let reach = Reach { hidden: vec![base.join("credentials.json")] };
+        let policy = Policy { shell: Shell::On, ..policy(&base) };
+        let command = format!("cat '{}'", other.join("plan.txt").display());
+
+        let params = json!({
+            "command": command, "approve": true, "reach": "workspace",
+            "workspace": own.display().to_string()
+        });
+
+        let output = call_with_sandbox(
+            &policy,
+            Request::call(1, "shell_run", params),
+            Placement::Sandbox(&reach),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .result
+        .unwrap();
+
+        assert_ne!(output["status"], 0, "{output}");
+        assert!(!output["stdout"].as_str().unwrap().contains("discord plan"));
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     async fn assert_git_runs_confined(policy: &Policy, reach: &Reach, root: &Path) {
         assert!(git(&["init".into()], root).await.unwrap().status.success());
 
