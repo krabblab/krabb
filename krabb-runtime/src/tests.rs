@@ -14105,7 +14105,10 @@ fn krabb_reads_the_documentation_of_its_own_version() {
     let message = super::runtime_context("main");
     let Content::Text { text } = &message.content[0] else { panic!("runtime context is text") };
 
-    let pinned = format!("https://raw.githubusercontent.com/krabblab/krabb/v{}", super::VERSION);
+    let pinned = super::documentation_url();
+
+    assert!(pinned.starts_with("https://raw.githubusercontent.com/"));
+    assert!(pinned.ends_with(&format!("/v{}", super::VERSION)));
 
     assert!(text.contains(&format!("{pinned}/krabb-docs/README.md")));
     assert!(text.contains(&format!("{pinned}/krabb-handbook/README.md")));

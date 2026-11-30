@@ -2864,7 +2864,7 @@ fn runtime_context(session: &str) -> Message {
          them. Otherwise say you are unsure instead of guessing.",
         krabb_core::session::MESSAGE_HISTORY_LIMIT,
         compaction::UNBUDGETED,
-        docs = documentation(),
+        docs = documentation_url(),
     );
 
     Message {
@@ -2877,12 +2877,16 @@ fn runtime_context(session: &str) -> Message {
 }
 
 /// Where the documentation of this exact version is served as plain Markdown, which a web tool
-/// reads without a page around it and which never describes a newer release than this one.
-fn documentation() -> String {
-    let repository = env!("CARGO_PKG_REPOSITORY");
-    let path = repository.strip_prefix("https://github.com/").unwrap_or(repository);
+/// reads without a page around it and which never describes a newer release than this one. A
+/// repository outside GitHub falls back to its own address.
+fn documentation_url() -> String {
+    let repository = env!("CARGO_PKG_REPOSITORY").trim_end_matches('/');
+    let repository = repository.strip_suffix(".git").unwrap_or(repository);
 
-    format!("https://raw.githubusercontent.com/{path}/v{VERSION}")
+    match repository.strip_prefix("https://github.com/") {
+        Some(path) => format!("https://raw.githubusercontent.com/{path}/v{VERSION}"),
+        None => repository.to_owned(),
+    }
 }
 
 fn context_at(session: &str, root: &Path) -> Vec<Message> {
