@@ -98,6 +98,13 @@ const TYPEWRITER_BACKLOG: usize = 96;
 const TYPEWRITER_BURST: usize = 2;
 const TYPEWRITER_CATCHUP_BURST: usize = 12;
 
+/// How far the typewriter looks ahead for the end of a link or table it reveals whole. A longer
+/// one is typed out like any other text, so a stray bracket never stalls the reply.
+const REVEAL_LOOKAHEAD: usize = 4096;
+
+/// How long a link label may be before a bracket counts as plain text.
+const LINK_LABEL_LIMIT: usize = 256;
+
 const STATUSLINE_ITEMS: [(&str, &str); 6] = [
     ("Title", "title"),
     ("Model", "model"),
@@ -3677,6 +3684,78 @@ fn wrap_message_body(body: &[&str], name: &str, width: usize, rich: bool) -> Row
     rows
 }
 
+/// How the typewriter reveals text that opens a link or a table.
+#[derive(Debug, Eq, PartialEq)]
+enum RevealStep {
+    /// These many bytes at once, the whole link or table.
+    Whole(usize),
+    /// Nothing yet, since the rest may still arrive.
+    Wait,
+    /// The next character alone, as plain text.
+    Plain,
+}
+
+/// How to reveal AHEAD, the queued text, when it opens a link or, at a LINE_START, a table.
+/// Typing out `[label](https://…` or a table whose columns widen with each row reads as broken
+/// markup, so each appears whole once it is complete, or once MORE text can no longer arrive.
+fn reveal_step(ahead: &str, line_start: bool, more: bool) -> RevealStep {
+    let unfinished = || {
+        if more && ahead.len() < REVEAL_LOOKAHEAD { RevealStep::Wait } else { RevealStep::Plain }
+    };
+
+    if line_start && ahead.starts_with('|') {
+        let mut end = 0;
+
+        for line in ahead.split_inclusive('\n') {
+            if !line.starts_with('|') {
+                return RevealStep::Whole(end);
+            }
+
+            end += line.len();
+        }
+
+        return match unfinished() {
+            RevealStep::Plain if !more => RevealStep::Whole(ahead.len()),
+            step => step,
+        };
+    }
+
+    if !ahead.starts_with('[') {
+        return RevealStep::Plain;
+    }
+
+    let Some(close) = ahead.find(']') else {
+        let label = &ahead[1..];
+
+        return if label.contains('\n') || label.len() > LINK_LABEL_LIMIT {
+            RevealStep::Plain
+        } else {
+            unfinished()
+        };
+    };
+
+    let label = &ahead[1..close];
+    let rest = &ahead[close + 1..];
+
+    if label.contains('\n') || label.len() > LINK_LABEL_LIMIT {
+        return RevealStep::Plain;
+    }
+
+    if rest.is_empty() {
+        return unfinished();
+    }
+
+    let Some(target) = rest.strip_prefix('(') else {
+        return RevealStep::Plain;
+    };
+
+    match target.find(|character: char| character == ')' || character.is_whitespace()) {
+        Some(end) if target[end..].starts_with(')') => RevealStep::Whole(close + 2 + end + 1),
+        Some(_) => RevealStep::Plain,
+        None => unfinished(),
+    }
+}
+
 fn opening_code_fence(line: &str) -> Option<(char, usize, String)> {
     let leading_spaces = line.bytes().take_while(|byte| *byte == b' ').count();
 
@@ -4866,15 +4945,59 @@ impl App {
         let mut visible = String::new();
 
         for _ in 0..count {
-            let Some(grapheme) = self.reveal_queue.pop_front() else {
+            let Some(front) = self.reveal_queue.front() else {
                 break;
             };
 
-            self.reveal_bytes = self.reveal_bytes.saturating_sub(grapheme.len());
-            visible.push_str(&grapheme);
+            let line_start = if visible.is_empty() {
+                self.transcript.is_empty() || self.transcript.ends_with('\n')
+            } else {
+                visible.ends_with('\n')
+            };
+
+            let opens = front == "[" || line_start && front == "|";
+
+            let bytes = if opens {
+                let ahead = self.queued_ahead();
+
+                match reveal_step(&ahead, line_start, self.generation_active) {
+                    RevealStep::Whole(bytes) => bytes,
+                    RevealStep::Wait => break,
+                    RevealStep::Plain => front.len(),
+                }
+            } else {
+                front.len()
+            };
+
+            let mut taken = 0;
+
+            while taken < bytes {
+                let Some(grapheme) = self.reveal_queue.pop_front() else {
+                    break;
+                };
+
+                taken += grapheme.len();
+                self.reveal_bytes = self.reveal_bytes.saturating_sub(grapheme.len());
+                visible.push_str(&grapheme);
+            }
         }
 
         self.append_visible(&visible);
+    }
+
+    /// The start of the text waiting to be revealed, up to `REVEAL_LOOKAHEAD` bytes.
+    fn queued_ahead(&self) -> String {
+        let mut ahead = String::new();
+
+        for grapheme in &self.reveal_queue {
+            if ahead.len() + grapheme.len() > REVEAL_LOOKAHEAD {
+                break;
+            }
+
+            ahead.push_str(grapheme);
+        }
+
+        ahead
     }
 
     fn reveal_all(&mut self) {
@@ -5750,6 +5873,60 @@ mod tests {
 
         assert!(app.transcript.bytes().all(|byte| byte == b'x'));
         assert!(app.reply_pending);
+    }
+
+    #[test]
+    fn reveals_links_and_tables_whole_instead_of_as_broken_markup() {
+        use super::{
+            REVEAL_LOOKAHEAD,
+            RevealStep::{Plain, Wait, Whole},
+            reveal_step,
+        };
+
+        assert_eq!(reveal_step("[ANSA](https://ansa.it) now", false, true), Whole(23));
+        assert_eq!(reveal_step("[ANSA](https://ans", false, true), Wait);
+        assert_eq!(reveal_step("[ANSA](https://ans", false, false), Plain);
+        assert_eq!(reveal_step("[ANSA] said", false, true), Plain);
+        assert_eq!(reveal_step("[a\nb](x)", false, true), Plain);
+        assert_eq!(reveal_step("[x](a b)", false, true), Plain);
+
+        let table = "| a | b |\n|---|---|\n| 1 | 2 |\n";
+
+        assert_eq!(reveal_step(&format!("{table}\nDone."), true, true), Whole(table.len()));
+        assert_eq!(reveal_step(table, true, true), Wait);
+        assert_eq!(reveal_step(table, true, false), Whole(table.len()));
+        assert_eq!(reveal_step("| not at a line start", false, true), Plain);
+
+        let stray = format!("[{}", "x".repeat(REVEAL_LOOKAHEAD));
+
+        assert_eq!(reveal_step(&stray, false, true), Plain);
+    }
+
+    #[test]
+    fn the_typewriter_waits_for_a_whole_link_while_the_reply_streams() {
+        let mut app = App {
+            name: "Krabb".into(),
+            session: "tui".into(),
+            generation_active: true,
+            typewriter: true,
+            ..App::default()
+        };
+
+        app.push_assistant_text("See [ANSA](https://www.ans".into());
+
+        for _ in 0..40 {
+            app.reveal_next();
+        }
+
+        assert!(app.transcript.ends_with("See "));
+
+        app.push_assistant_text("a.it/sito/) now.".into());
+
+        for _ in 0..40 {
+            app.reveal_next();
+        }
+
+        assert!(app.transcript.ends_with("See [ANSA](https://www.ansa.it/sito/) now."));
     }
 
     #[test]
