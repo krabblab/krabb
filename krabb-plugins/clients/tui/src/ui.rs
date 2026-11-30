@@ -7481,7 +7481,7 @@ mod tests {
         assert!(rendered(&rows).contains("**literal input**"));
         assert!(rendered(&rows).contains("**literal argument**"));
         assert!(rendered(&rows).contains("    **literal code**"));
-        assert!(rendered(&rows).contains("Source (https://example.com)"));
+        assert!(rendered(&rows).contains("Source (example.com)"));
         assert!(!rendered(&rows).contains("**Bold**"));
 
         super::strip_transcript_colors(&mut rows);

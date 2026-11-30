@@ -22,6 +22,9 @@ const CELL_MIN: usize = 3;
 /// Links tagged in one render. Later links still show their address but open no link.
 const LINK_TAGS: usize = 256;
 
+/// Marks the short address shown after a link label until `tag_links` reads the mark back.
+const ADDRESS: Modifier = Modifier::SLOW_BLINK;
+
 /// The longest link target a terminal is asked to open. Each cell of a tagged link carries the
 /// target, so a longer one shows only its address.
 const LINK_TARGET: usize = 2048;
@@ -121,7 +124,9 @@ pub(super) fn render(source: &str, width: usize) -> Rows {
 }
 
 /// The visible pieces of the document text in RANGE with their styles, and each link's
-/// address after its label, so it shows wherever the terminal cannot open the link.
+/// address after its label, so it shows wherever the terminal cannot open the link. An address
+/// the terminal can open shows only its site, since whole addresses crowd prose and tables, and
+/// copying puts the whole address back.
 fn segments(
     document: &Document,
     runs: &[(Range<usize>, Style)],
@@ -144,13 +149,31 @@ fn segments(
             && run.end == end
             && document.text[links[index].0.clone()] != links[index].1
         {
-            let style = tag(Style::default().fg(Color::DarkGray), index);
+            let target = &links[index].1;
+            let faint = Style::default().fg(Color::DarkGray);
 
-            segments.push((format!(" ({})", visible(&links[index].1)), style));
+            if index < LINK_TAGS && openable(target) {
+                segments.push((" (".into(), faint));
+                segments.push((site(target), tag(faint, index).add_modifier(ADDRESS)));
+                segments.push((")".into(), faint));
+            } else {
+                segments.push((format!(" ({})", visible(target)), tag(faint, index)));
+            }
         }
     }
 
     segments
+}
+
+/// The site TARGET points to, such as `ansa.it` for `https://www.ansa.it/sito/`, or the whole
+/// target when it names none.
+fn site(target: &str) -> String {
+    let rest = target.split_once("://").map_or(target, |(_, rest)| rest);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
+    let host = host.strip_prefix("www.").unwrap_or(host);
+
+    visible(if host.is_empty() { target } else { host })
 }
 
 /// The marker that opens a list item in TEXT: its indent, bullet or number, and checkbox.
@@ -421,6 +444,9 @@ fn tag_links(rows: &mut Rows, links: &[(Range<usize>, String)]) {
             let width = span.width().min(usize::from(u16::MAX)) as u16;
 
             let mark = span.style.underline_color.take();
+            let address = span.style.add_modifier.contains(ADDRESS);
+
+            span.style.add_modifier.remove(ADDRESS);
 
             if let Some(Color::Indexed(index)) = mark
                 && let Some((_, target)) = links.get(usize::from(index))
@@ -430,7 +456,8 @@ fn tag_links(rows: &mut Rows, links: &[(Range<usize>, String)]) {
                     Some(last)
                         if last.row == row
                             && last.columns.end == column
-                            && last.target == *target =>
+                            && last.target == *target
+                            && last.address == address =>
                     {
                         last.columns.end = column.saturating_add(width);
                     }
@@ -439,6 +466,7 @@ fn tag_links(rows: &mut Rows, links: &[(Range<usize>, String)]) {
                         row,
                         columns: column..column.saturating_add(width),
                         target: target.clone(),
+                        address,
                     }),
                 }
             }
@@ -647,7 +675,7 @@ mod tests {
         assert_eq!(
             text(&rows),
             "Today\n\nbold both and italic and old and a_b * c.\n\n\
-             quoted\n\nANSA (https://www.ansa.it/english/news/)"
+             quoted\n\nANSA (ansa.it)"
         );
 
         let spans = rows.lines.iter().flat_map(|row| &row.spans).collect::<Vec<_>>();
@@ -838,12 +866,47 @@ mod tests {
     }
 
     #[test]
+    fn shows_a_links_site_and_copies_its_whole_address() {
+        let source = "[ANSA](https://www.ansa.it/sito/notizie/cronaca/2026/11/29/agenda.html) \
+                      and [mail](mailto:desk@example.com)";
+
+        let rows = render(source, 22);
+        let shown = text(&rows);
+
+        assert!(shown.contains("(ansa.it)"));
+        assert!(shown.contains("(example.com)"));
+        assert!(!shown.contains("/sito/"));
+
+        let first = super::super::selection::Point { row: 0, column: 0 };
+        let last = super::super::selection::Point { row: rows.len() - 1, column: u16::MAX };
+        let copied =
+            super::super::selection::extract(&rows.lines, &rows.marks, &rows.links, first, last);
+
+        assert_eq!(
+            copied,
+            "ANSA (https://www.ansa.it/sito/notizie/cronaca/2026/11/29/agenda.html) and mail \
+             (mailto:desk@example.com)"
+        );
+
+        assert_eq!(site("https://user@www.example.org:8080/a?b#c"), "example.org:8080");
+        assert_eq!(site("file:///tmp/a"), "file:///tmp/a");
+    }
+
+    #[test]
     fn records_links_after_wrapping_and_draws_them_as_osc_8() {
         let rows = render("See [ANSA](https://ansa.it) now", 80);
 
-        assert_eq!(text(&rows), "See ANSA (https://ansa.it) now");
+        assert_eq!(text(&rows), "See ANSA (ansa.it) now");
 
-        assert_eq!(rows.links, [Link { row: 0, columns: 4..26, target: "https://ansa.it".into() }]);
+        assert_eq!(
+            rows.links,
+            [
+                Link { row: 0, columns: 4..8, target: "https://ansa.it".into(), address: false },
+                Link { row: 0, columns: 10..17, target: "https://ansa.it".into(), address: true },
+            ]
+        );
+
+        assert!(spans_of(&rows).iter().all(|span| !span.style.add_modifier.contains(ADDRESS)));
 
         assert!(spans_of(&rows).iter().all(|span| span.style.underline_color.is_none()));
         assert!(styled(&rows, "ANSA").add_modifier.contains(Modifier::UNDERLINED));
@@ -858,7 +921,8 @@ mod tests {
 
         buffer.set_string(0, 0, "ab界", Style::default());
 
-        let link = Link { row: 0, columns: 1..4, target: "https://x.example".into() };
+        let link =
+            Link { row: 0, columns: 1..4, target: "https://x.example".into(), address: false };
 
         hyperlink(&mut buffer, Rect::new(0, 0, 6, 1), 0, &link);
 
