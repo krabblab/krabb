@@ -8,7 +8,7 @@
 
 use super::*;
 
-const INTENT: &str = "updates/intent.json";
+const INTENT: &str = "intent.json";
 const OUTCOME: &str = "updates/recovered.json";
 const LIMIT: u64 = 64 * 1024;
 /// Held by the new host while it activates, even after the update that started it has died.
@@ -74,14 +74,14 @@ impl Outcome {
 }
 
 pub(super) fn intend(root: &Path, intent: &Intent) -> Result<(), PluginError> {
-    krabb_file::save(root.join(INTENT), serde_json::to_vec(intent)?)?;
+    krabb_file::save(state(root).join(INTENT), serde_json::to_vec(intent)?)?;
 
     Ok(())
 }
 
 /// Removes the intent once a recovery point records the same facts, or nothing changed.
 pub(super) fn clear_intent(root: &Path) -> Result<(), PluginError> {
-    krabb_migrations::recovery::remove(&root.join(INTENT))?;
+    krabb_migrations::recovery::remove(&state(root).join(INTENT))?;
 
     Ok(())
 }
@@ -104,7 +104,7 @@ pub(crate) fn outcome(root: &Path) -> Option<Outcome> {
 /// The saved intent. An unreadable one only meant the service might need starting, so it is
 /// dropped rather than blocking every start.
 fn intent(root: &Path) -> Result<Option<Intent>, PluginError> {
-    let Some(bytes) = krabb_file::load(root.join(INTENT), LIMIT)? else {
+    let Some(bytes) = krabb_file::load(state(root).join(INTENT), LIMIT)? else {
         return Ok(None);
     };
 
@@ -123,7 +123,7 @@ fn intent(root: &Path) -> Result<Option<Intent>, PluginError> {
 /// Whether an update left something to settle. It is checked before any lock, so ordinary
 /// commands never contend with `krabb update`.
 fn pending(root: &Path) -> bool {
-    root.join(INTENT).is_file()
+    state(root).join(INTENT).is_file()
         || snapshot::load(root).ok().flatten().is_some_and(|point| !point.accepted)
 }
 
@@ -188,8 +188,10 @@ pub(super) async fn recover_locked(
     caller: Caller,
 ) -> Result<Option<Outcome>, PluginError> {
     let manages = caller == Caller::Command;
+    let point = snapshot::load(root)?;
+    let pointless = point.is_none();
 
-    let outcome = match snapshot::load(root)? {
+    let outcome = match point {
         Some(mut point) if !point.accepted => {
             if !automatic(&point, version) {
                 return Err(format!(
@@ -200,7 +202,7 @@ pub(super) async fn recover_locked(
                 .into());
             }
 
-            let staged = root.join("updates").join(format!("v{}", point.to));
+            let staged = state(root).join(format!("v{}", point.to));
 
             let outcome = if finish::reported(&staged) {
                 snapshot::accept(root, &mut point)?;
@@ -239,6 +241,12 @@ pub(super) async fn recover_locked(
     // outcome before the intent goes, so a failed save leaves recovery to run again.
     krabb_file::save(root.join(OUTCOME), serde_json::to_vec(&outcome)?)?;
     clear_intent(root)?;
+
+    // An update that stopped before its recovery point leaves root's folder with nothing to keep,
+    // so the point an earlier update left in the data folder is found again.
+    if pointless {
+        crate::system::release_updates()?;
+    }
 
     if starts {
         start(service)?;
@@ -308,7 +316,7 @@ pub(crate) async fn before_command(
     json: bool,
 ) -> Result<(), PluginError> {
     // Only an update creates this folder, so a fresh home is never created here.
-    if !root.join("updates").is_dir() {
+    if !settles_updates() || !state(root).is_dir() {
         return Ok(());
     }
 

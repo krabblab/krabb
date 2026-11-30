@@ -306,8 +306,142 @@ pub(crate) fn child_variables() -> Vec<(&'static str, PathBuf)> {
     variables
 }
 
+/// Where a system install keeps update staging and recovery points: a folder only root can
+/// change, beside the folders the service account owns, so root never runs, installs, or
+/// restores a file the account could have swapped.
+#[cfg(target_os = "linux")]
+const UPDATES: &str = "/var/lib/krabb-updates";
+
+#[cfg(target_os = "macos")]
+const UPDATES: &str = "/Library/Application Support/Krabb Updates";
+
+/// The file that marks root's update folder as holding an update's state.
+const HOLDING: &str = "holding";
+
+/// Whether this process is the update that prepares root's folder, which it uses before the
+/// folder holds anything.
+static PREPARING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Root's update folder, once it holds an update's state or this process prepares it. Until then
+/// update state stays in the data folder, where an update an older release started still
+/// finishes, and where the last recovery point stays reachable when a newer update stops early.
+pub(crate) fn updates() -> Option<PathBuf> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if krabb_file::system() {
+        let folder = PathBuf::from(UPDATES);
+        let preparing = PREPARING.load(std::sync::atomic::Ordering::Relaxed);
+
+        if preparing || std::fs::symlink_metadata(folder.join(HOLDING)).is_ok() {
+            return Some(folder);
+        }
+    }
+
+    None
+}
+
+/// Root's update folder while an update prepares it: dropped before `commit`, it clears what
+/// this update put there, marker included, so a cancelled or failed update leaves the last
+/// recovery point where rollback still finds it. A process stopped before `hold` leaves no
+/// marker, so the folder is ignored; one stopped after it leaves its intent to be settled.
+pub(crate) struct Updates {
+    preparing: Option<PathBuf>,
+}
+
+impl Updates {
+    /// Marks the folder as holding this update's state before its intent is saved there, so a
+    /// command after a crash settles it there.
+    pub(crate) fn hold(&self) -> Result<(), PluginError> {
+        if let Some(folder) = &self.preparing {
+            krabb_file::save(folder.join(HOLDING), b"")?;
+        }
+
+        Ok(())
+    }
+
+    /// Keeps the folder and its marker, once it holds the recovery point or an intent that must
+    /// outlive this command.
+    pub(crate) fn commit(&mut self) {
+        self.preparing = None;
+    }
+}
+
+impl Drop for Updates {
+    fn drop(&mut self) {
+        if let Some(folder) = self.preparing.take() {
+            PREPARING.store(false, std::sync::atomic::Ordering::Relaxed);
+
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+}
+
+/// Clears root's update folder once it holds nothing to keep, so update state is looked for in
+/// the data folder again.
+pub(crate) fn release_updates() -> Result<(), PluginError> {
+    if let Some(folder) = updates().filter(|_| crate::access::superuser()) {
+        std::fs::remove_dir_all(folder)?;
+    }
+
+    Ok(())
+}
+
+/// Creates root's update folder when an administrator starts an update on a system install, and
+/// refuses one that anyone but root could change, since root trusts what it holds.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn secure_updates() -> Result<Updates, PluginError> {
+    use std::os::unix::fs::DirBuilderExt;
+
+    if !krabb_file::system() || !crate::access::superuser() {
+        return Ok(Updates { preparing: None });
+    }
+
+    let folder = Path::new(UPDATES);
+
+    match std::fs::DirBuilder::new().mode(0o700).create(folder) {
+        Ok(()) => {}
+
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.into()),
+    }
+
+    for path in [folder, folder.parent().unwrap_or(Path::new("/"))] {
+        if !guarded(path)? {
+            return Err(format!(
+                "{} must be a folder only root can change, so the update did not start.",
+                path.display()
+            )
+            .into());
+        }
+    }
+
+    // A folder that already holds an update's state stays; one an earlier update left before
+    // holding anything is this update's to prepare and clear.
+    let holding = std::fs::symlink_metadata(folder.join(HOLDING)).is_ok();
+    let preparing = (!holding).then(|| folder.to_path_buf());
+
+    PREPARING.store(true, std::sync::atomic::Ordering::Relaxed);
+
+    Ok(Updates { preparing })
+}
+
+/// Whether PATH is a folder, not a link, that only root owns and can change.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn guarded(path: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+
+    let metadata = std::fs::symlink_metadata(path)?;
+    let shared = metadata.mode() & 0o022 != 0;
+
+    Ok(metadata.is_dir() && metadata.uid() == 0 && !shared)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn secure_updates() -> Result<Updates, PluginError> {
+    Ok(Updates { preparing: None })
+}
+
 /// Gives what an administrator's update wrote in the system folders back to the service
-/// account, so the service can read its staged files, recovery point, migrations, and plugins.
+/// account, so the service can read what its migrations, plugins, and restores wrote.
 ///
 /// The account owns these folders and may change them while root walks them, so the walk never
 /// follows a link, and it changes only what can be nothing but the update's own output: folders
@@ -616,6 +750,32 @@ pub(crate) fn launchd_daemon(label: &str, executable: &str, environment: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn root_trusts_only_an_update_folder_no_one_else_can_change() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!("krabb-guarded-{}", std::process::id()));
+        let private = root.join("private");
+        let shared = root.join("shared");
+        let link = root.join("link");
+
+        let _ = std::fs::remove_dir_all(&root);
+
+        std::fs::create_dir_all(&private).unwrap();
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
+        std::os::unix::fs::symlink(&private, &link).unwrap();
+
+        assert_eq!(guarded(&private).unwrap(), crate::access::superuser());
+        assert!(!guarded(&shared).unwrap());
+        assert!(!guarded(&link).unwrap());
+        assert_eq!(updates(), None);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[cfg(unix)]
     #[test]

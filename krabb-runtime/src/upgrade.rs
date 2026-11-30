@@ -47,6 +47,19 @@ pub(super) struct Options {
     inspect: bool,
 }
 
+/// Where update staging, recovery points, and the intent root acts on live: root's own folder on
+/// a system install, or the home's `updates` folder. Records only the daemon or `krabb status`
+/// read, such as the detached plugins and the last recovery, stay in the home.
+pub(crate) fn state(root: &Path) -> PathBuf {
+    crate::system::updates().unwrap_or_else(|| root.join("updates"))
+}
+
+/// Whether this process may settle an interrupted update. The service account cannot read root's
+/// update folder or restore binaries, so on a system install only root's own commands do.
+pub(crate) fn settles_updates() -> bool {
+    !krabb_file::system() || crate::access::superuser()
+}
+
 pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(), PluginError> {
     if options.inspect {
         return inspect(root);
@@ -218,6 +231,12 @@ async fn update(
 
     let lock = load_lock_at(root)?;
 
+    // Only an update that really installs moves a system install's update state into root's own
+    // folder, after any update an older release started has settled where it left its state, so
+    // the last recovery point stays where rollback finds it until a new one replaces it.
+    let mut folder =
+        crate::system::secure_updates().map_err(|error| unchanged(error, Some(&version)))?;
+
     let spinner = terminal::progress(format!("Downloading Krabb {version}..."), json);
     let mut staged = stage::prepare(root, &version, releases::base().as_deref())
         .map_err(|error| unchanged(error, Some(&version)))?;
@@ -269,6 +288,9 @@ async fn update(
 
     interrupted::clear_outcome(root)?;
 
+    // Marked first, so the intent saved next is found there even if this command is cut off.
+    folder.hold()?;
+
     // Saved before the service stops, so a cut-off update can start it again.
     interrupted::intend(
         root,
@@ -295,8 +317,11 @@ async fn update(
                 }
             };
 
+            // The intent that stays must be found where this update saved it.
             if restarted.is_ok() {
                 interrupted::clear_intent(root)?;
+            } else {
+                folder.commit();
             }
 
             return Err(error);
@@ -335,12 +360,16 @@ async fn update(
 
                 Err(restart) => {
                     warn!(error = %diagnostic(sentence(restart.to_string())), "The service did not start again.");
+                    folder.commit();
                 }
             }
 
             return Err(error);
         }
     };
+
+    // The folder now holds this update's recovery point, so rollback looks for it there.
+    folder.commit();
 
     interrupted::clear_intent(root)?;
 
