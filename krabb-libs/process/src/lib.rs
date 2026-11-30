@@ -1,7 +1,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod confinement;
-pub use confinement::{Confinement, Mechanism, roots, supports};
+pub use confinement::{Confinement, Mechanism, SANDBOX_KEY, roots, supports};
 
 mod program;
 pub use program::program;
@@ -25,7 +25,7 @@ pub use linux::{forbid_privileges, restrict_process_group};
 #[cfg(windows)]
 mod appcontainer;
 #[cfg(windows)]
-pub use appcontainer::helper as confined;
+pub use appcontainer::{helper as confined, sandbox_key};
 
 #[cfg(windows)]
 mod windows;

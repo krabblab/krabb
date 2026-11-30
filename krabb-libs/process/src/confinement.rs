@@ -16,6 +16,10 @@ use std::{os::fd::OwnedFd, sync::Arc};
 
 static TEMPS: AtomicU64 = AtomicU64::new(0);
 
+/// The variable that hands a program the secret naming this machine's sandboxes; confined
+/// commands never inherit it.
+pub const SANDBOX_KEY: &str = "KRABB_SANDBOX_KEY";
+
 /// The operating system sandbox that confines commands on this machine.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Mechanism {
@@ -89,6 +93,29 @@ pub fn roots(level: Option<&str>, root: &Path, home: Option<&Path>) -> Option<Ve
     Some(roots)
 }
 
+/// PATH resolved, without the `\\?\` prefix Windows adds, which cmd and some programs cannot
+/// use as a folder.
+fn canonical(path: &Path) -> io::Result<PathBuf> {
+    let real = path.canonicalize()?;
+
+    #[cfg(windows)]
+    let real = crate::appcontainer::plain(&real);
+
+    Ok(real)
+}
+
+/// The program that starts confined commands: this one, which runs the helper first thing.
+#[cfg(windows)]
+fn helper() -> io::Result<PathBuf> {
+    // Test harnesses cannot run the helper, so tests name a binary Cargo built for them.
+    #[cfg(debug_assertions)]
+    if let Some(helper) = std::env::var_os("KRABB_CONFINE_EXE") {
+        return Ok(PathBuf::from(helper));
+    }
+
+    std::env::current_exe()
+}
+
 /// PATH with its longest existing prefix resolved, so a hidden file that does not exist yet
 /// still names the folder it would appear in.
 fn resolve(path: &Path) -> PathBuf {
@@ -96,7 +123,7 @@ fn resolve(path: &Path) -> PathBuf {
     let mut prefix = path;
 
     loop {
-        if let Ok(real) = prefix.canonicalize() {
+        if let Ok(real) = canonical(prefix) {
             return rest.iter().rev().fold(real, |path, part| path.join(part));
         }
 
@@ -209,6 +236,9 @@ pub struct Confinement {
 
     #[cfg(windows)]
     mode: crate::appcontainer::Mode,
+
+    #[cfg(windows)]
+    helper: PathBuf,
 }
 
 impl Confinement {
@@ -227,8 +257,9 @@ impl Confinement {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "A sandbox needs a folder."));
         }
 
-        let roots = roots.iter().map(|root| root.canonicalize()).collect::<io::Result<Vec<_>>>()?;
+        let roots = roots.iter().map(|root| canonical(root)).collect::<io::Result<Vec<_>>>()?;
         let hidden = hidden.iter().map(|path| resolve(path)).collect::<Vec<_>>();
+
         // Windows hides paths with access entries and labels instead of granting around them,
         // so it never walks a granted folder.
         #[cfg(windows)]
@@ -296,7 +327,7 @@ impl Confinement {
 
         prepare(&mode, &roots[0], &temp, &hidden)?;
 
-        Ok(Self { roots, temp, granted, mode })
+        Ok(Self { roots, temp, granted, mode, helper: helper()? })
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
@@ -331,6 +362,8 @@ impl Confinement {
         for name in ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"] {
             command.env_remove(name);
         }
+
+        command.env_remove(SANDBOX_KEY);
 
         command
     }
@@ -374,13 +407,7 @@ impl Confinement {
     // The helper in this same binary starts PROGRAM with the confined token.
     #[cfg(windows)]
     fn wrap(&self, program: &OsStr) -> Command {
-        // Tests name the helper binary Cargo built for them, since their harness cannot be one.
-        let executable = std::env::var_os("KRABB_CONFINE_EXE")
-            .map(PathBuf::from)
-            .or_else(|| std::env::current_exe().ok())
-            .unwrap_or_else(|| PathBuf::from(program));
-
-        let mut command = Command::new(executable);
+        let mut command = Command::new(&self.helper);
 
         command.arg(crate::appcontainer::FLAG).arg(self.mode.spec()).arg(program);
         command
@@ -408,7 +435,7 @@ fn define(name: &str, path: &Path) -> OsString {
 }
 
 fn temp() -> io::Result<PathBuf> {
-    let parent = std::env::temp_dir().canonicalize()?;
+    let parent = canonical(&std::env::temp_dir())?;
 
     for _ in 0..16 {
         let nonce = TEMPS.fetch_add(1, Ordering::Relaxed);

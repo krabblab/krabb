@@ -1557,7 +1557,16 @@ fn windows_terminal_shell(
         None => tokio::process::Command::new("cmd.exe"),
     };
 
-    process.args(["/C", command]);
+    process.arg("/C");
+
+    // cmd reads the rest of its command line as the script and never undoes the quoting Rust
+    // adds around an argument, so the script goes as written.
+    #[cfg(windows)]
+    process.raw_arg(command);
+
+    #[cfg(not(windows))]
+    process.arg(command);
+
     process.env("NoDefaultCurrentDirectoryInExePath", "1");
     process
 }
@@ -1672,6 +1681,10 @@ fn terminal_confinement(
     match krabb_process::roots(level, workspace, home.as_deref()) {
         Some(roots) if krabb_process::supports(&roots) => {
             let hidden = super::access::files::hidden(&state.home);
+
+            #[cfg(windows)]
+            krabb_process::sandbox_key(&super::access::files::sandbox_key(&state.home)?);
+
             krabb_process::Confinement::new(&roots, &hidden).map(Some)
         }
 

@@ -68,6 +68,12 @@ fn main() -> std::process::ExitCode {
     #[cfg(windows)]
     krabb_process::confined();
 
+    // The host hands over the secret that names this machine's sandboxes.
+    #[cfg(windows)]
+    if let Some(key) = std::env::var_os(krabb_process::SANDBOX_KEY) {
+        krabb_process::sandbox_key(&key.to_string_lossy());
+    }
+
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .thread_stack_size(8 * 1024 * 1024)
         .enable_all()
@@ -788,7 +794,16 @@ fn sudo_note(command: &str) -> String {
 
 #[cfg(any(windows, test))]
 fn windows_shell(mut process: Command, command: &str) -> Command {
-    process.args(["/C", command]);
+    process.arg("/C");
+
+    // cmd reads the rest of its command line as the script and never undoes the quoting Rust
+    // adds around an argument, so the script goes as written.
+    #[cfg(windows)]
+    process.raw_arg(command);
+
+    #[cfg(not(windows))]
+    process.arg(command);
+
     process.env("NoDefaultCurrentDirectoryInExePath", "1");
     process
 }

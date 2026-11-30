@@ -719,6 +719,12 @@ pub(crate) fn env_for(
             values.push(("KRABB_USER_HOME".into(), home));
         }
 
+        #[cfg(windows)]
+        values.push((
+            krabb_process::SANDBOX_KEY.into(),
+            access::files::sandbox_key(root).map_err(|error| error.to_string())?,
+        ));
+
         for name in ["KRABB_SANDBOX_RUNTIME", "KRABB_SANDBOX_IMAGE"] {
             if let Some(value) = std::env::var_os(name) {
                 values.push((name.into(), value.to_string_lossy().into_owned()));

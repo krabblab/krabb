@@ -2,7 +2,11 @@
 
 #![cfg(windows)]
 
-use std::path::{Path, PathBuf};
+use std::{
+    os::windows::process::CommandExt,
+    path::{Path, PathBuf},
+    sync::Once,
+};
 
 use krabb_process::Confinement;
 
@@ -15,7 +19,11 @@ impl Folder {
         let _ = std::fs::remove_dir_all(&path);
 
         std::fs::create_dir_all(&path).unwrap();
-        Self(path.canonicalize().unwrap())
+
+        let real = path.canonicalize().unwrap();
+        let text = real.to_string_lossy();
+
+        Self(text.strip_prefix(r"\\?\").map_or(real.clone(), PathBuf::from))
     }
 }
 
@@ -25,14 +33,23 @@ impl Drop for Folder {
     }
 }
 
+/// A sandbox for ROOTS that starts commands through the helper Cargo built for these tests.
+fn confine(roots: &[PathBuf], hidden: &Path) -> Confinement {
+    static HELPER: Once = Once::new();
+
+    // SAFETY: set once, before any test reads the environment.
+    HELPER.call_once(|| unsafe {
+        std::env::set_var("KRABB_CONFINE_EXE", env!("CARGO_BIN_EXE_krabb-confine"));
+    });
+
+    Confinement::new(roots, &[hidden.to_path_buf()]).unwrap()
+}
+
 /// Whether `cmd /C SCRIPT` succeeds in CONFINEMENT, started in ROOT.
 fn runs(confinement: &Confinement, root: &Path, script: &str) -> bool {
-    // SAFETY: tests in this file set only this variable, to the helper Cargo built for them.
-    unsafe { std::env::set_var("KRABB_CONFINE_EXE", env!("CARGO_BIN_EXE_krabb-confine")) };
-
     let mut command = confinement.command("cmd.exe");
 
-    command.args(["/C", script]).current_dir(root).output().unwrap().status.success()
+    command.arg("/C").raw_arg(script).current_dir(root).output().unwrap().status.success()
 }
 
 #[test]
@@ -45,21 +62,23 @@ fn a_folder_command_reaches_only_its_folder_and_never_a_hidden_one() {
     std::fs::write(hidden.join("key"), "kept").unwrap();
     std::fs::write(outside.0.join("note"), "kept").unwrap();
 
-    let confinement =
-        Confinement::new(std::slice::from_ref(&root.0), std::slice::from_ref(&hidden)).unwrap();
+    let confinement = confine(std::slice::from_ref(&root.0), &hidden);
 
     assert!(runs(&confinement, &root.0, "echo made> made.txt"));
     assert!(runs(&confinement, &root.0, "type made.txt"));
+
     assert!(!runs(
         &confinement,
         &root.0,
         &format!("type \"{}\"", outside.0.join("note").display())
     ));
+
     assert!(!runs(
         &confinement,
         &root.0,
         &format!("echo x> \"{}\"", outside.0.join("planted").display())
     ));
+
     assert!(!runs(&confinement, &root.0, &format!("type \"{}\"", hidden.join("key").display())));
     assert!(!outside.0.join("planted").exists());
 }
@@ -75,19 +94,22 @@ fn a_home_command_reads_widely_writes_its_folder_and_never_a_hidden_one() {
     std::fs::write(home.0.join("notes"), "public").unwrap();
 
     let roots = [root.0.clone(), home.0.clone()];
-    let confinement = Confinement::new(&roots, std::slice::from_ref(&hidden)).unwrap();
+    let confinement = confine(&roots, &hidden);
 
     assert!(runs(&confinement, &root.0, "echo made> made.txt"));
     assert!(runs(&confinement, &root.0, &format!("type \"{}\"", home.0.join("notes").display())));
+
     assert!(!runs(
         &confinement,
         &root.0,
         &format!("echo x> \"{}\"", home.0.join("planted").display())
     ));
+
     assert!(!runs(
         &confinement,
         &root.0,
         &format!("type \"{}\"", hidden.join("credentials").display())
     ));
+
     assert!(!home.0.join("planted").exists());
 }

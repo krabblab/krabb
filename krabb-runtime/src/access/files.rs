@@ -27,6 +27,32 @@ pub(crate) fn hidden(root: &Path) -> Vec<PathBuf> {
     paths
 }
 
+/// The secret that names this machine's Windows sandboxes, kept in the data folder, which no
+/// confined command reaches, so a command cannot name another folder's sandbox and use its
+/// grants.
+#[cfg(windows)]
+pub(crate) fn sandbox_key(root: &Path) -> std::io::Result<String> {
+    let path = root.join("sandbox.key");
+
+    let stored = krabb_file::load(&path, 64)?.and_then(|bytes| String::from_utf8(bytes).ok());
+
+    if let Some(key) =
+        stored.filter(|key| key.len() == 32 && key.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    {
+        return Ok(key);
+    }
+
+    let mut bytes = [0_u8; 16];
+
+    getrandom::fill(&mut bytes)
+        .map_err(|_| std::io::Error::other("Secure random generation failed."))?;
+
+    let key = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+
+    krabb_file::save(&path, &key)?;
+    Ok(key)
+}
+
 /// Every distinct folder of the home whose data folder is ROOT, and of the homes a move came
 /// from or went to, with the copies it set aside. Config, logs, cache, and the daemon's token
 /// may live apart from data, and an old home or a copy still holds credentials.
