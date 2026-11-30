@@ -262,6 +262,19 @@ struct Checks {
 /// The check as the plugin tree layout, ending with the one command to run next.
 use crate::access::sudo::Status;
 
+/// What lets approved admin commands run here, and how to add it.
+#[cfg(not(windows))]
+const ADMIN: &str = "sudo rule";
+
+#[cfg(not(windows))]
+const ADD: &str = "Add the sudo rule with `krabb init preset`.";
+
+#[cfg(windows)]
+const ADMIN: &str = "admin task";
+
+#[cfg(windows)]
+const ADD: &str = "Add the admin task with `krabb init preset` in an administrator terminal.";
+
 /// Channels under a preset whose policy names nobody, so every sender gets the guest role.
 fn unranked_channels(config: &Config) -> Vec<String> {
     config
@@ -322,11 +335,11 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
 
     match checks.sudo {
         Some(Status::Root) => parts.push("Admin rights: Krabb runs as root".into()),
-        Some(Status::Rule) => parts.push("Admin rights: sudo rule found".into()),
+        Some(Status::Rule) => parts.push(format!("Admin rights: {ADMIN} found")),
 
-        Some(Status::Missing) => parts.push(
-            "Admin rights: no sudo rule, so admin commands reply with the command to run".into(),
-        ),
+        Some(Status::Missing) => parts.push(format!(
+            "Admin rights: no {ADMIN}, so admin commands reply with the command to run"
+        )),
 
         None => {}
     }
@@ -349,9 +362,7 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
 
         None if owner.is_some() => owner.as_deref().unwrap_or_default(),
 
-        None if checks.sudo == Some(Status::Missing) => {
-            "Add the sudo rule with `krabb init preset`."
-        }
+        None if checks.sudo == Some(Status::Missing) => ADD,
 
         None => "Check that the runtime and plugins are running with `krabb status`.",
     };
@@ -427,11 +438,11 @@ mod tests {
         let ruleless = Checks { sudo: Some(Status::Missing), ..all };
         let text = doctor_text(Path::new("/home/owner/.krabb"), &ruleless, 2, true);
 
-        assert!(text.contains(
-            "└─ Admin rights: no sudo rule, so admin commands reply with the command to run\n"
-        ));
+        assert!(text.contains(&format!(
+            "└─ Admin rights: no {ADMIN}, so admin commands reply with the command to run\n"
+        )));
 
-        assert!(text.ends_with("\n\nAdd the sudo rule with `krabb init preset`."), "{text}");
+        assert!(text.ends_with(&format!("\n\n{ADD}")), "{text}");
 
         let broken = Checks { workspace: false, ..older };
         let text = doctor_text(Path::new("/home/owner/.krabb"), &broken, 0, false);

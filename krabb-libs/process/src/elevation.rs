@@ -1,31 +1,46 @@
 //! Runs approved admin commands on Windows, which has no sudo rule a daemon could use.
 //!
 //! An administrator registers, once, a Task Scheduler task that runs as SYSTEM and that only
-//! the owner's account may start. The task's program is a copy of Krabb kept where only
-//! administrators can write, as a sudoers rule names only root-owned programs. The owner's
-//! processes leave a request in a folder of their own that confined commands cannot write, start
-//! the task, and wait for its answer. The task claims each request, runs it only when its
-//! admin level allows the command, and writes back the output and exit code.
+//! the owner's account may start. Its program is a copy of Krabb kept where only administrators
+//! write, as a sudoers rule names only root-owned programs. The owner's processes leave a request
+//! in a folder where they may only add files, which confined commands cannot write, start the
+//! task, and read its answer from a folder only SYSTEM writes. The task claims each request,
+//! runs it only when its admin level allows the command, and stops it when the request's process
+//! has gone. SYSTEM never writes where the owner could have placed a link.
 
 use std::{
     ffi::{OsStr, OsString},
     fs,
     io::{self, Read, Write},
-    os::windows::{ffi::OsStringExt, process::CommandExt},
+    os::windows::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+        process::CommandExt,
+    },
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::{Duration, Instant},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant, SystemTime},
 };
 
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, LocalFree},
+    Foundation::{CloseHandle, HANDLE, LocalFree, WAIT_TIMEOUT},
     Security::{
-        Authorization::ConvertSidToStringSidW, GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY,
+        Authorization::{ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT},
+        GetTokenInformation, OWNER_SECURITY_INFORMATION, PSID, TOKEN_ELEVATION, TOKEN_QUERY,
         TOKEN_USER, TokenElevation, TokenUser,
+    },
+    Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+        GetFileInformationByHandle,
     },
     System::{
         Com::CoTaskMemFree,
-        Threading::{GetCurrentProcess, OpenProcessToken},
+        Threading::{
+            GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_SYNCHRONIZE,
+            WaitForSingleObject,
+        },
     },
     UI::Shell::{FOLDERID_ProgramData, KF_FLAG_DEFAULT, SHGetKnownFolderPath},
 };
@@ -39,10 +54,13 @@ pub const SERVE: &str = "--krabb-elevation";
 /// How long a command may run as SYSTEM; the tools plugin gives up on a command sooner.
 const LIMIT: Duration = Duration::from_secs(150);
 
-/// How long a request waits for the task to answer, beyond the command's own limit.
-const ANSWER: Duration = Duration::from_secs(30);
+/// How long a request may wait for the task before it no longer runs.
+const FRESH: Duration = Duration::from_secs(30);
 
-/// How often a request looks for its answer.
+/// How long an answer stays for its request to read.
+const KEPT: Duration = Duration::from_secs(600);
+
+/// How often a request looks for its answer and the task checks its command.
 const POLL: Duration = Duration::from_millis(100);
 
 /// The longest command a request carries, so a request file stays small.
@@ -51,25 +69,17 @@ const COMMAND_LIMIT: u64 = 64 * 1024;
 /// The programs a command names to ask for admin rights; as SYSTEM they only run the rest.
 pub const SHIMS: [&str; 2] = ["sudo", "gsudo"];
 
-/// The folder that holds the task's program and the shims, which only administrators write.
-pub fn programs() -> io::Result<PathBuf> {
-    Ok(root()?.join("bin"))
-}
+/// The batch file that runs the rest of its command line, so `sudo X` runs X as SYSTEM.
+pub const SHIM: &str = "@%*\r\n";
 
-/// The folder where the account with SID leaves its requests.
-pub fn requests(sid: &str) -> io::Result<PathBuf> {
-    Ok(root()?.join(sid))
-}
+static REQUESTS: AtomicU64 = AtomicU64::new(0);
 
-/// The name of the task that runs admin commands for the account with SID.
-pub fn task(sid: &str) -> String {
-    format!("Krabb Elevation {sid}")
-}
-
-fn root() -> io::Result<PathBuf> {
+/// The folder that holds everything the task uses. It sits right in ProgramData, which lets no
+/// one but administrators remove or rename what another account made there.
+pub fn root() -> io::Result<PathBuf> {
     let mut path = std::ptr::null_mut();
 
-    // SAFETY: the folder ID is a valid static GUID and PATH receives a string CoTaskMemFree
+    // SAFETY: the folder ID is a valid static GUID, and PATH receives a string CoTaskMemFree
     // releases.
     let result = unsafe {
         SHGetKnownFolderPath(
@@ -80,23 +90,47 @@ fn root() -> io::Result<PathBuf> {
         )
     };
 
-    let folder = (result >= 0).then(|| {
-        // SAFETY: PATH is a terminated string the call allocated.
-        unsafe { terminated(path) }
-    });
+    // SAFETY: PATH is a terminated string the call allocated when it succeeded.
+    let folder = (result >= 0).then(|| unsafe { terminated(path) });
 
     // SAFETY: PATH came from the call above, which allocates it even when it fails.
     unsafe { CoTaskMemFree(path.cast()) };
 
     folder
-        .map(|folder| PathBuf::from(OsString::from_wide(&folder)).join("Krabb").join("elevation"))
+        .map(|folder| PathBuf::from(OsString::from_wide(&folder)).join("krabb-elevation"))
         .ok_or_else(|| io::Error::from_raw_os_error(result))
+}
+
+/// The folder that holds the task's program and the shims.
+pub fn programs() -> io::Result<PathBuf> {
+    Ok(root()?.join("bin"))
+}
+
+/// The folder where the account with SID adds its requests.
+pub fn requests(sid: &str) -> io::Result<PathBuf> {
+    Ok(root()?.join("requests").join(sid))
+}
+
+/// The folder where the task answers the account with SID.
+pub fn answers(sid: &str) -> io::Result<PathBuf> {
+    Ok(root()?.join("answers").join(sid))
+}
+
+/// The name of the task that runs admin commands for the account with SID.
+pub fn task(sid: &str) -> String {
+    format!("Krabb Elevation {sid}")
+}
+
+/// A program in the Windows system folder, never one found on `PATH`.
+pub fn system(program: &str) -> PathBuf {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+
+    Path::new(&root).join("System32").join(program)
 }
 
 /// The SID of the account this process runs as, as text.
 pub fn account() -> io::Result<String> {
     let token = token()?;
-
     let mut buffer = [0_u64; 16];
     let mut size = 0;
 
@@ -116,8 +150,11 @@ pub fn account() -> io::Result<String> {
     }
 
     // SAFETY: BUFFER now holds a TOKEN_USER.
-    let sid = unsafe { (*(buffer.as_ptr() as *const TOKEN_USER)).User.Sid };
+    text(unsafe { (*(buffer.as_ptr() as *const TOKEN_USER)).User.Sid })
+}
 
+/// SID as text.
+fn text(sid: PSID) -> io::Result<String> {
     let mut text = std::ptr::null_mut();
 
     // SAFETY: SID is valid, and TEXT receives a string LocalFree releases.
@@ -132,6 +169,43 @@ pub fn account() -> io::Result<String> {
     unsafe { LocalFree(text.cast()) };
 
     Ok(String::from_utf16_lossy(&units))
+}
+
+/// Whether PATH is a real folder owned by administrators or SYSTEM, so no other account can
+/// change what is in it; a folder someone else made, or a link, is not.
+pub fn administered(path: &Path) -> io::Result<bool> {
+    if fs::symlink_metadata(path)?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Ok(false);
+    }
+
+    let name = path.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
+    let (mut owner, mut descriptor) = (std::ptr::null_mut(), std::ptr::null_mut());
+
+    // SAFETY: NAME is terminated, and DESCRIPTOR receives the buffer OWNER points into, which
+    // LocalFree releases.
+    let read = unsafe {
+        GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+
+    if read != 0 {
+        return Err(io::Error::from_raw_os_error(read as i32));
+    }
+
+    let sid = text(owner);
+
+    // SAFETY: DESCRIPTOR came from the call above and is freed once.
+    unsafe { LocalFree(descriptor) };
+
+    Ok(matches!(sid?.as_str(), "S-1-5-32-544" | "S-1-5-18"))
 }
 
 /// Whether this process runs with an administrator's full rights, as registering the task needs.
@@ -157,26 +231,26 @@ pub fn elevated() -> bool {
     read != 0 && elevation.TokenIsElevated != 0
 }
 
-struct Token(HANDLE);
+struct Handle(HANDLE);
 
-impl Drop for Token {
+impl Drop for Handle {
     fn drop(&mut self) {
-        // SAFETY: the handle came from OpenProcessToken and is closed once.
+        // SAFETY: the handle was opened by this module and is closed once.
         unsafe {
             CloseHandle(self.0);
         }
     }
 }
 
-fn token() -> io::Result<Token> {
+fn token() -> io::Result<Handle> {
     let mut token = std::ptr::null_mut();
 
-    // SAFETY: TOKEN receives this process's token, which `Token` closes.
+    // SAFETY: TOKEN receives this process's token, which `Handle` closes.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
         return Err(io::Error::last_os_error());
     }
 
-    Ok(Token(token))
+    Ok(Handle(token))
 }
 
 /// The UTF-16 units of the terminated string at TEXT.
@@ -208,33 +282,33 @@ pub fn requester() {
 fn request() -> io::Result<i32> {
     let mut command = String::new();
 
-    io::stdin().take(COMMAND_LIMIT).read_to_string(&mut command)?;
+    io::stdin().take(COMMAND_LIMIT + 1).read_to_string(&mut command)?;
+
+    if command.len() as u64 > COMMAND_LIMIT {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "the admin command is too long"));
+    }
 
     let sid = account()?;
     let folder = requests(&sid)?;
-    let id = format!("{}-{}", std::process::id(), nonce());
-    let files = Files::new(&folder, &id);
-
-    let text = format!("{}\n{command}", std::env::current_dir()?.display());
-    let draft = folder.join(format!("{id}.draft"));
+    let answer = Answer::new(&answers(&sid)?, &id());
+    let draft = folder.join(format!("{}.draft", answer.id));
+    let request = folder.join(format!("{}.request", answer.id));
 
     // A request appears whole, so the task never reads half of one.
-    fs::write(&draft, text).map_err(|error| missing(error, &sid))?;
-    fs::rename(&draft, &files.request)?;
+    fs::write(&draft, command).map_err(|error| missing(error, &sid))?;
+    fs::rename(&draft, &request)?;
 
-    let started = schtasks(&["/Run", "/TN", &task(&sid)]);
-
-    if let Err(error) = started {
-        let _ = fs::remove_file(&files.request);
+    if let Err(error) = schtasks(&["/Run", "/TN", &task(&sid)]) {
+        let _ = fs::remove_file(&request);
 
         return Err(missing(error, &sid));
     }
 
-    let deadline = Instant::now() + LIMIT + ANSWER;
+    let deadline = Instant::now() + FRESH + LIMIT;
 
-    while !files.code.exists() {
+    while !answer.code.exists() {
         if Instant::now() > deadline {
-            let _ = fs::remove_file(&files.request);
+            let _ = fs::remove_file(&request);
 
             return Err(io::Error::new(io::ErrorKind::TimedOut, "the admin task did not answer"));
         }
@@ -242,16 +316,24 @@ fn request() -> io::Result<i32> {
         std::thread::sleep(POLL);
     }
 
-    let code = fs::read_to_string(&files.code)?.trim().parse().unwrap_or(1);
+    io::stdout().write_all(&fs::read(&answer.out).unwrap_or_default())?;
+    io::stderr().write_all(&fs::read(&answer.err).unwrap_or_default())?;
 
-    io::stdout().write_all(&fs::read(&files.out).unwrap_or_default())?;
-    io::stderr().write_all(&fs::read(&files.err).unwrap_or_default())?;
-    files.remove();
-
-    Ok(code)
+    Ok(fs::read_to_string(&answer.code)?.trim().parse().unwrap_or(1))
 }
 
-/// ERROR, explained when the task or its folder is missing.
+/// A request's ID: the requesting process, so the task can tell when it has gone, and a count
+/// and the time, so no two requests share one.
+fn id() -> String {
+    let count = REQUESTS.fetch_add(1, Ordering::Relaxed);
+
+    let time =
+        SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
+
+    format!("{}-{count}-{time}", std::process::id())
+}
+
+/// ERROR, explained when the task or its folders are missing.
 fn missing(error: io::Error, sid: &str) -> io::Error {
     io::Error::new(
         error.kind(),
@@ -263,17 +345,8 @@ fn missing(error: io::Error, sid: &str) -> io::Error {
     )
 }
 
-fn nonce() -> u64 {
-    use std::hash::{BuildHasher, Hasher};
-
-    std::collections::hash_map::RandomState::new().build_hasher().finish()
-}
-
 fn schtasks(args: &[&str]) -> io::Result<()> {
-    let system = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-    let program = Path::new(&system).join("System32").join("schtasks.exe");
-
-    let output = Command::new(program).args(args).stdin(Stdio::null()).output()?;
+    let output = Command::new(system("schtasks.exe")).args(args).stdin(Stdio::null()).output()?;
 
     if output.status.success() {
         return Ok(());
@@ -282,40 +355,44 @@ fn schtasks(args: &[&str]) -> io::Result<()> {
     Err(io::Error::other(String::from_utf8_lossy(&output.stderr).trim().to_owned()))
 }
 
-/// The files of one request, named by its ID.
-struct Files {
-    request: PathBuf,
-    claimed: PathBuf,
+/// The files the task answers a request with, named by its ID; the code comes last.
+struct Answer {
+    id: String,
     out: PathBuf,
     err: PathBuf,
     code: PathBuf,
 }
 
-impl Files {
+impl Answer {
     fn new(folder: &Path, id: &str) -> Self {
         let file = |extension: &str| folder.join(format!("{id}.{extension}"));
 
-        Self {
-            request: file("request"),
-            claimed: file("claimed"),
-            out: file("out"),
-            err: file("err"),
-            code: file("code"),
-        }
+        Self { id: id.to_owned(), out: file("out"), err: file("err"), code: file("code") }
     }
 
-    fn remove(&self) {
-        for file in [&self.request, &self.claimed, &self.out, &self.err, &self.code] {
-            let _ = fs::remove_file(file);
-        }
+    fn finish(&self, code: i32) -> io::Result<()> {
+        let draft = self.code.with_extension("code-draft");
+
+        fs::write(&draft, code.to_string())?;
+        fs::rename(&draft, &self.code)
     }
 }
 
-/// Runs every request waiting in FOLDER whose command ALLOWED accepts, with the shims in
-/// PROGRAMS first on `PATH`, and answers each one. Several tasks can run at once; renaming a
-/// request claims it, so each runs once.
-pub fn serve(folder: &Path, programs: &Path, allowed: impl Fn(&str) -> bool) -> io::Result<()> {
-    for entry in fs::read_dir(folder)? {
+/// Where the task works: the account's REQUESTS and ANSWERS, and the PROGRAMS whose shims come
+/// first on `PATH`.
+pub struct Folders {
+    pub requests: PathBuf,
+    pub answers: PathBuf,
+    pub programs: PathBuf,
+}
+
+/// Runs every fresh request waiting in FOLDERS whose command ALLOWED accepts, and answers each
+/// one, carrying on past any that fails. Several tasks can run at once; renaming a request
+/// claims it, so each runs once.
+pub fn serve(folders: &Folders, allowed: impl Fn(&str) -> bool) -> io::Result<()> {
+    sweep(&folders.answers);
+
+    for entry in fs::read_dir(&folders.requests)? {
         let path = entry?.path();
 
         if path.extension() != Some(OsStr::new("request")) {
@@ -326,62 +403,110 @@ pub fn serve(folder: &Path, programs: &Path, allowed: impl Fn(&str) -> bool) -> 
             continue;
         };
 
-        let files = Files::new(folder, &id);
+        let claimed = path.with_extension("claimed");
 
-        if fs::rename(&files.request, &files.claimed).is_err() {
+        if fs::rename(&path, &claimed).is_err() {
             continue;
         }
 
-        let code = answer(&files, programs, &allowed).unwrap_or_else(|error| {
-            let _ = fs::write(&files.err, format!("Could not run the admin command: {error}\n"));
-            1
-        });
+        let read = claim(&claimed);
+        let _ = fs::remove_file(&claimed);
+        let answer = Answer::new(&folders.answers, &id);
 
-        let _ = fs::remove_file(&files.claimed);
+        let code = read
+            .and_then(|command| match command {
+                Some(command) => run(&command, &id, &answer, folders, &allowed),
+                None => Ok(None),
+            })
+            .unwrap_or_else(|error| {
+                let _ =
+                    fs::write(&answer.err, format!("Could not run the admin command: {error}\n"));
 
-        fs::write(&files.code, code.to_string())?;
+                Some(1)
+            });
+
+        if let Some(code) = code
+            && let Err(error) = answer.finish(code)
+        {
+            eprintln!("Could not answer an admin command: {error}");
+        }
     }
 
     Ok(())
 }
 
-fn answer(files: &Files, programs: &Path, allowed: &impl Fn(&str) -> bool) -> io::Result<i32> {
-    let text = fs::read_to_string(&files.claimed)?;
+/// The command in the request at PATH, or none for a request too old to run. A link would let
+/// the owner point SYSTEM at a file they could not read, so a reparse point or a file with
+/// another name is refused.
+fn claim(path: &Path) -> io::Result<Option<String>> {
+    let file =
+        fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path)?;
 
-    let Some((folder, command)) = text.split_once('\n') else {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "the request is malformed"));
-    };
+    let metadata = file.metadata()?;
 
-    if !allowed(command) {
-        fs::write(
-            &files.err,
-            "This command needs a higher admin level than the task that runs admin commands \
-             was set up for, so it did not run.\n",
-        )?;
+    // SAFETY: the structure is plain C data that the call fills.
+    let mut information = unsafe { std::mem::zeroed::<BY_HANDLE_FILE_INFORMATION>() };
 
-        return Ok(1);
+    // SAFETY: the handle is open for the call and INFORMATION is sized for its answer.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) } == 0 {
+        return Err(io::Error::last_os_error());
     }
 
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let mut search = OsString::from(programs);
+    let linked = metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        || information.nNumberOfLinks != 1;
+
+    if linked {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "the request is a link"));
+    }
+
+    if metadata.modified()?.elapsed().unwrap_or_default() > FRESH {
+        return Ok(None);
+    }
+
+    let mut command = String::new();
+
+    file.take(COMMAND_LIMIT).read_to_string(&mut command)?;
+    Ok(Some(command))
+}
+
+/// Runs COMMAND as this process for the request ID when ALLOWED accepts it, writing its output
+/// to ANSWER, and stops it when it runs too long or its request's process has gone.
+fn run(
+    command: &str,
+    id: &str,
+    answer: &Answer,
+    folders: &Folders,
+    allowed: &impl Fn(&str) -> bool,
+) -> io::Result<Option<i32>> {
+    if !allowed(command) {
+        fs::write(
+            &answer.err,
+            "This command is not one the task that runs admin commands was set up for, so it did \
+             not run.\n",
+        )?;
+
+        return Ok(Some(1));
+    }
+
+    let requester = id.split('-').next().and_then(|pid| pid.parse::<u32>().ok()).unwrap_or(0);
+
+    let mut search = OsString::from(&folders.programs);
 
     search.push(";");
-    search.push(path);
+    search.push(std::env::var_os("PATH").unwrap_or_default());
 
-    let system = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-    let shell = Path::new(&system).join("System32").join("cmd.exe");
     let job = crate::TerminalJob::new()?;
 
-    // cmd reads the rest of its command line as the script, so it goes as written.
-    let mut child = Command::new(shell)
-        .arg("/C")
-        .raw_arg(command)
-        .current_dir(folder)
+    // The system folder, not one the request names, so no program or library the owner left
+    // in a folder of theirs loads as SYSTEM.
+    let mut child = Command::new(system("cmd.exe"))
+        .raw_arg(crate::cmd_arguments(command))
+        .current_dir(system(""))
         .env("PATH", search)
         .env("NoDefaultCurrentDirectoryInExePath", "1")
         .stdin(Stdio::null())
-        .stdout(fs::File::create(&files.out)?)
-        .stderr(fs::File::create(&files.err)?)
+        .stdout(fs::File::create(&answer.out)?)
+        .stderr(fs::File::create(&answer.err)?)
         .creation_flags(crate::CREATE_SUSPENDED)
         .spawn()?;
 
@@ -391,22 +516,52 @@ fn answer(files: &Files, programs: &Path, allowed: &impl Fn(&str) -> bool) -> io
 
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok(status.code().unwrap_or(1));
+            return Ok(Some(status.code().unwrap_or(1)));
         }
 
-        if Instant::now() > deadline {
+        if Instant::now() > deadline || !alive(requester) {
             job.terminate();
             let _ = child.wait();
 
-            return Ok(1);
+            return Ok(Some(1));
         }
 
         std::thread::sleep(POLL);
     }
 }
 
-/// The batch file that runs the rest of its command line, so `sudo X` runs X as SYSTEM.
-pub const SHIM: &str = "@%*\r\n";
+/// Whether the process PID still runs.
+fn alive(pid: u32) -> bool {
+    // SAFETY: OpenProcess only opens a handle, which `Handle` closes.
+    let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+
+    if handle.is_null() {
+        return false;
+    }
+
+    let handle = Handle(handle);
+
+    // SAFETY: the handle is open and a zero wait only reads its state.
+    unsafe { WaitForSingleObject(handle.0, 0) == WAIT_TIMEOUT }
+}
+
+/// Removes the answers in FOLDER no request will read any more.
+fn sweep(folder: &Path) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+
+    for entry in entries.flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|modified| modified.elapsed().unwrap_or_default() > KEPT);
+
+        if old {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -431,43 +586,64 @@ mod tests {
         }
     }
 
-    fn requested(folder: &Path, id: &str, command: &str) -> Files {
-        let files = Files::new(folder, id);
+    fn requested(folders: &Folders, number: u32, command: &str) -> Answer {
+        let id = format!("{}-{number}-0", std::process::id());
 
-        fs::write(&files.request, format!("{}\n{command}", folder.display())).unwrap();
-        files
+        fs::write(folders.requests.join(format!("{id}.request")), command).unwrap();
+        Answer::new(&folders.answers, &id)
     }
 
     #[test]
     fn runs_allowed_requests_through_the_shims_and_refuses_the_rest() {
-        let folder = Folder::new("serve");
-        let programs = Folder::new("programs");
+        let (requests, answers, programs) =
+            (Folder::new("requests"), Folder::new("answers"), Folder::new("programs"));
+
+        let folders = Folders {
+            requests: requests.0.clone(),
+            answers: answers.0.clone(),
+            programs: programs.0.clone(),
+        };
 
         for name in SHIMS {
             fs::write(programs.0.join(format!("{name}.cmd")), SHIM).unwrap();
         }
 
-        let allowed = requested(&folder.0, "1", "sudo echo made");
-        let failed = requested(&folder.0, "2", "exit /b 3");
-        let refused = requested(&folder.0, "3", "sudo del everything");
+        let allowed = requested(&folders, 1, "sudo echo made");
+        let failed = requested(&folders, 2, "exit /b 3");
+        let refused = requested(&folders, 3, "sudo del everything");
+        let quoted = requested(&folders, 4, r#""sudo" echo "x & echo hidden""#);
 
-        serve(&folder.0, &programs.0, |command| !command.contains("del")).unwrap();
+        let linked = Answer::new(&folders.answers, &format!("{}-5-0", std::process::id()));
+        let target = requests.0.join("target");
+
+        fs::write(&target, "sudo echo linked").unwrap();
+        fs::hard_link(&target, requests.0.join(format!("{}.request", linked.id))).unwrap();
+
+        serve(&folders, |command| !command.contains("del")).unwrap();
 
         assert_eq!(fs::read_to_string(&allowed.code).unwrap(), "0");
         assert!(fs::read_to_string(&allowed.out).unwrap().contains("made"));
         assert_eq!(fs::read_to_string(&failed.code).unwrap(), "3");
-        assert!(!allowed.request.exists() && !allowed.claimed.exists());
 
         assert_eq!(fs::read_to_string(&refused.code).unwrap(), "1");
-        assert!(fs::read_to_string(&refused.err).unwrap().contains("higher admin level"));
+        assert!(fs::read_to_string(&refused.err).unwrap().contains("not one the task"));
+
+        let echoed = fs::read_to_string(&quoted.out).unwrap();
+
+        assert!(echoed.contains("x & echo hidden"), "{echoed}");
+
+        assert_eq!(fs::read_to_string(&linked.code).unwrap(), "1");
+        assert!(fs::read_to_string(&linked.err).unwrap().contains("link"));
+        assert_eq!(fs::read_dir(&requests.0).unwrap().count(), 1, "only the link's target stays");
     }
 
     #[test]
-    fn names_the_task_and_folder_for_this_account() {
+    fn names_the_task_and_folders_for_this_account() {
         let sid = account().unwrap();
 
         assert!(sid.starts_with("S-1-5-"), "{sid}");
         assert!(task(&sid).ends_with(&sid));
-        assert!(requests(&sid).unwrap().ends_with(Path::new("Krabb").join("elevation").join(&sid)));
+        assert!(requests(&sid).unwrap().ends_with(Path::new("requests").join(&sid)));
+        assert!(answers(&sid).unwrap().ends_with(Path::new("answers").join(&sid)));
     }
 }

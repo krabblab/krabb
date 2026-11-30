@@ -4,13 +4,20 @@
 
 use std::path::Path;
 
-use krabb_process::elevation::{SERVE, SHIM, SHIMS, account, programs, requests, task};
+use krabb_process::elevation::{
+    Folders, SERVE, SHIM, SHIMS, account, administered, answers, programs, requests, root, system,
+    task,
+};
 
 use super::{Elevation, sudo::Status};
 use crate::PluginError;
 
 /// The copy of Krabb the task runs, kept where only administrators can write.
 const PROGRAM: &str = "krabb-elevation.exe";
+
+const SYSTEM: &str = "*S-1-5-18";
+const ADMINISTRATORS: &str = "*S-1-5-32-544";
+const USERS: &str = "*S-1-5-32-545";
 
 /// Runs the requests waiting for the task and exits when this process started as the task;
 /// `krabb` calls it first thing in `main`.
@@ -25,12 +32,12 @@ pub(crate) fn serve_if_asked() {
         serde_json::from_value::<Elevation>(serde_json::json!(level.to_string_lossy())).ok()
     });
 
-    let served = match (level, args.next(), programs()) {
-        (Some(level), Some(folder), Ok(programs)) => {
-            krabb_process::elevation::serve(Path::new(&folder), &programs, |command| {
-                allowed(command, level)
-            })
-        }
+    let sid = args.next().map(|sid| sid.to_string_lossy().into_owned());
+
+    let served = match (level, sid) {
+        (Some(level), Some(sid)) => folders(&sid).and_then(|folders| {
+            krabb_process::elevation::serve(&folders, |command| allowed(command, level))
+        }),
 
         _ => Err(std::io::Error::other("the admin task was registered with bad arguments")),
     };
@@ -45,10 +52,43 @@ pub(crate) fn serve_if_asked() {
     });
 }
 
-/// Whether COMMAND is an admin command LEVEL covers, as a sudoers rule names only the programs
-/// its level covers.
+fn folders(sid: &str) -> std::io::Result<Folders> {
+    Ok(Folders { requests: requests(sid)?, answers: answers(sid)?, programs: programs()? })
+}
+
+/// Whether COMMAND is an admin command LEVEL covers. As a sudoers rule names only the programs
+/// its level covers, `packages` runs only Chocolatey and `services` also only starts and stops
+/// services: changing a service's program would run anything as SYSTEM.
 fn allowed(command: &str, level: Elevation) -> bool {
-    super::needs(command).is_some_and(|needed| needed <= level)
+    let Some(needed) = super::needs(command) else {
+        return false;
+    };
+
+    if needed > level {
+        return false;
+    }
+
+    if level == Elevation::Full {
+        return true;
+    }
+
+    let parsed = krabb_core::command::parse(command, super::dialect());
+
+    parsed.segments.iter().filter(|segment| segment.elevated).all(|segment| {
+        let program = segment.program.to_ascii_lowercase();
+        let program = program.strip_suffix(".exe").unwrap_or(&program);
+        let action = segment.args.first().map(|action| action.to_ascii_lowercase());
+
+        match program {
+            "choco" => true,
+
+            "sc" => {
+                level >= Elevation::Services && matches!(action.as_deref(), Some("start" | "stop"))
+            }
+
+            _ => false,
+        }
+    })
 }
 
 /// Whether the task for this account is registered.
@@ -64,29 +104,45 @@ pub(crate) fn status() -> Status {
 }
 
 /// Registers, or registers again, the task that runs admin commands up to LEVEL for this
-/// account: it copies this program and the shims where only administrators write, opens a
-/// request folder to this account alone, and lets only this account start the task.
+/// account. Every folder it uses must belong to administrators, and its program and shims are
+/// copied into a fresh folder, so nothing another account placed there runs as SYSTEM.
 pub(crate) fn install(level: Elevation) -> Result<(), PluginError> {
     if !krabb_process::elevation::elevated() {
         return Err("Registering the admin task needs an administrator terminal.".into());
     }
 
     let sid = account()?;
+    let root = root()?;
     let programs = programs()?;
-    let folder = requests(&sid)?;
+    let (requests, answers) = (requests(&sid)?, answers(&sid)?);
+    folder(&root, &[(SYSTEM, "(OI)(CI)F"), (ADMINISTRATORS, "(OI)(CI)F"), (USERS, "(RX)")])?;
 
-    std::fs::create_dir_all(&programs)?;
-    std::fs::create_dir_all(&folder)?;
+    if programs.exists() {
+        std::fs::remove_dir_all(&programs)?;
+    }
 
-    // Only administrators may change what the task runs, or a person could run anything as
-    // SYSTEM by replacing it.
-    icacls(
+    folder(
         &programs,
-        &["*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX"],
+        &[(SYSTEM, "(OI)(CI)F"), (ADMINISTRATORS, "(OI)(CI)F"), (USERS, "(OI)(CI)RX")],
     )?;
-    icacls(
-        &folder,
-        &["*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", &format!("*{sid}:(OI)(CI)M")],
+
+    for parent in [&requests, &answers].map(|folder| folder.parent().unwrap_or(&root).to_path_buf())
+    {
+        folder(&parent, &[(SYSTEM, "(OI)(CI)F"), (ADMINISTRATORS, "(OI)(CI)F"), (USERS, "(RX)")])?;
+    }
+
+    let owner = format!("*{sid}");
+
+    // The owner only lists and adds requests, so the folder cannot become a link, and reads
+    // answers that only SYSTEM writes.
+    folder(
+        &requests,
+        &[(SYSTEM, "(OI)(CI)F"), (ADMINISTRATORS, "(OI)(CI)F"), (&owner, "(RX,WD)")],
+    )?;
+    icacls(&requests, &["/grant", &format!("{owner}:(OI)(IO)(M)")])?;
+    folder(
+        &answers,
+        &[(SYSTEM, "(OI)(CI)F"), (ADMINISTRATORS, "(OI)(CI)F"), (&owner, "(OI)(CI)(RX)")],
     )?;
 
     let program = programs.join(PROGRAM);
@@ -97,28 +153,63 @@ pub(crate) fn install(level: Elevation) -> Result<(), PluginError> {
         std::fs::write(programs.join(format!("{name}.cmd")), SHIM)?;
     }
 
-    let definition = definition(&program, &folder, level, &sid);
+    register(&program, level, &sid, &task(&sid))
+}
+
+/// Makes FOLDER, or keeps it when administrators already own it, and gives it only GRANTS,
+/// refusing a folder another account made, which it could still change.
+fn folder(folder: &Path, grants: &[(&str, &str)]) -> Result<(), PluginError> {
+    match std::fs::create_dir(folder) {
+        Ok(()) => {}
+
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.into()),
+    }
+
+    if !administered(folder)? {
+        return Err(format!(
+            "{} was made by another account. An administrator should remove it, then run \
+             `krabb init preset` again.",
+            folder.display()
+        )
+        .into());
+    }
+
+    let mut args = vec!["/inheritance:r".to_owned()];
+
+    for (index, (who, rights)) in grants.iter().enumerate() {
+        args.push(if index == 0 { "/grant:r" } else { "/grant" }.to_owned());
+        args.push(format!("{who}:{rights}"));
+    }
+
+    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+
+    icacls(folder, &args)
+}
+
+fn register(program: &Path, level: Elevation, sid: &str, name: &str) -> Result<(), PluginError> {
+    let definition = definition(program, level, sid);
     let file = std::env::temp_dir().join(format!("krabb-elevation-{}.xml", std::process::id()));
 
     std::fs::write(&file, crate::logon::utf16(&definition))?;
 
     let file_name = file.display().to_string();
-    let registered = schtasks(&["/Create", "/TN", &task(&sid), "/XML", &file_name, "/F"]);
+    let registered = schtasks(&["/Create", "/TN", name, "/XML", &file_name, "/F"]);
 
     let _ = std::fs::remove_file(&file);
 
     registered.map_err(|error| format!("Could not register the admin task. {error}").into())
 }
 
-/// The task definition: SYSTEM runs PROGRAM on the requests in FOLDER up to LEVEL, started on
-/// demand by the account with SID alone.
-pub(crate) fn definition(program: &Path, folder: &Path, level: Elevation, sid: &str) -> String {
+/// The task definition: SYSTEM runs PROGRAM on the requests of the account with SID up to
+/// LEVEL, started on demand by that account alone.
+pub(crate) fn definition(program: &Path, level: Elevation, sid: &str) -> String {
     let escape = |value: &str| {
         value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
     };
 
     let program = escape(&program.display().to_string());
-    let arguments = escape(&format!("{SERVE} {level} \"{}\"", folder.display()));
+    let arguments = escape(&format!("{SERVE} {level} {sid}"));
     let sid = escape(sid);
 
     format!(
@@ -155,19 +246,14 @@ pub(crate) fn definition(program: &Path, folder: &Path, level: Elevation, sid: &
     )
 }
 
-/// Replaces FOLDER's access list with GRANTS, inherited by everything in it.
-fn icacls(folder: &Path, grants: &[&str]) -> Result<(), PluginError> {
-    let mut args = vec![folder.display().to_string(), "/inheritance:r".into()];
-
-    for grant in grants {
-        args.extend(["/grant:r".into(), (*grant).to_owned()]);
-    }
-
-    let output =
-        crate::command_output(std::process::Command::new(system("icacls.exe")).args(&args))?;
+fn icacls(folder: &Path, args: &[&str]) -> Result<(), PluginError> {
+    let output = crate::command_output(
+        std::process::Command::new(system("icacls.exe")).arg(folder).args(args),
+    )?;
 
     match output.status.success() {
         true => Ok(()),
+
         false => Err(format!(
             "Could not protect {}. {}",
             folder.display(),
@@ -187,12 +273,6 @@ fn schtasks(args: &[&str]) -> Result<(), PluginError> {
     }
 }
 
-fn system(program: &str) -> std::path::PathBuf {
-    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-
-    Path::new(&root).join("System32").join(program)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,25 +280,60 @@ mod tests {
     #[test]
     fn the_task_runs_as_system_and_only_its_account_may_start_it() {
         let definition = definition(
-            Path::new(r"C:\ProgramData\Krabb\elevation\bin\krabb-elevation.exe"),
-            Path::new(r"C:\ProgramData\Krabb\elevation\S-1-5-21-1"),
+            Path::new(r"C:\ProgramData\krabb-elevation\bin\krabb-elevation.exe"),
             Elevation::Packages,
             "S-1-5-21-1",
         );
 
         assert!(definition.contains("<UserId>S-1-5-18</UserId>"));
         assert!(definition.contains("(A;;GRGX;;;S-1-5-21-1)</SecurityDescriptor>"));
-        assert!(definition.contains("--krabb-elevation packages &quot;C:\\ProgramData"));
+        assert!(
+            definition.contains("<Arguments>--krabb-elevation packages S-1-5-21-1</Arguments>")
+        );
+
         assert!(!definition.contains("Trigger"));
     }
 
     #[test]
-    fn the_task_runs_only_what_its_level_covers() {
+    fn each_level_runs_only_the_programs_it_names() {
         assert!(allowed("sudo choco install git", Elevation::Packages));
+        assert!(!allowed("sudo msiexec /i x.msi", Elevation::Services));
         assert!(!allowed("sudo sc stop spooler", Elevation::Packages));
         assert!(allowed("sudo sc stop spooler", Elevation::Services));
+        assert!(!allowed("sudo sc config spooler binPath= x.exe", Elevation::Services));
         assert!(!allowed("sudo del C:\\Windows\\x", Elevation::Services));
         assert!(allowed("sudo del C:\\Windows\\x", Elevation::Full));
         assert!(!allowed("dir", Elevation::Full));
+    }
+
+    #[test]
+    fn windows_keeps_who_may_start_the_task() {
+        // Registering a task that runs as SYSTEM needs an administrator, as on the CI runners.
+        if !krabb_process::elevation::elevated() {
+            return;
+        }
+
+        let sid = account().unwrap();
+        let name = format!("Krabb Elevation Test {}", std::process::id());
+
+        register(&system("cmd.exe"), Elevation::Packages, &sid, &name).unwrap();
+
+        let output = crate::command_output(
+            std::process::Command::new(system("schtasks.exe"))
+                .args(["/Query", "/TN", &name, "/XML"]),
+        )
+        .unwrap();
+
+        let _ = schtasks(&["/Delete", "/TN", &name, "/F"]);
+
+        let units =
+            output.stdout.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf16_lossy(&units.collect::<Vec<_>>())
+        );
+
+        assert!(text.contains(&format!("GRGX;;;{sid}")), "{text}");
     }
 }

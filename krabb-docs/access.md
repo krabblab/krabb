@@ -137,14 +137,19 @@ level without `sudo` too. On Linux and macOS, an approved admin command runs thr
 only when a sudoers rule lets Krabb's user run it without a password; `krabb init preset`
 offers that rule for the owner's level. On macOS, `packages` covers `softwareupdate` and
 `services` covers `launchctl kickstart`, `start`, and `stop`; Homebrew runs without `sudo`.
-Any other command cannot start `sudo` on macOS, since macOS has no lock like Linux's
-no-new-privileges.
+Any other command cannot start `sudo`, a launchd job, or an app on macOS, since macOS has no
+lock like Linux's no-new-privileges; a tool that applies its own macOS sandbox, such as
+`swift build`, then needs its option to skip it, such as `--disable-sandbox`.
 
-On Windows, `krabb init preset` run in an administrator terminal registers a task that runs
-approved admin commands as SYSTEM, up to the owner's admin level, and that only the owner's
-account may start. Commands ask for admin rights as elsewhere, such as
-`sudo choco install git` or `sudo sc stop spooler`. The task runs a copy of Krabb kept where
-only administrators can write, so `krabb init preset` registers it again after an update.
+On Windows, `krabb init preset` run in an administrator terminal from the owner's own account
+registers a task that runs approved admin commands as SYSTEM, up to the owner's admin level,
+and that only the owner's account may start. Commands ask for admin rights as elsewhere:
+`packages` covers Chocolatey, such as `sudo choco install git`, and `services` also
+`sudo sc start` and `stop`. They run in the Windows system folder, so they name files by full
+path. The task runs a copy of Krabb kept where only administrators can write, so
+`krabb init preset` registers it again after an update. The OS sandbox keeps every other
+command from the task, so on Windows it reaches only an unconfined command at `system` files
+with `full` admin rights, which may do anything anyway.
 
 **Rules** come from **Always allow** on an approval prompt, or `krabb approval allow`. A
 rule covers `shell_run` with the exact command, or `file_write` with the exact file path

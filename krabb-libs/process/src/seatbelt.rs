@@ -66,9 +66,10 @@ pub(crate) const PROFILE: &str = r#"(version 1)
 const NO_SUDO: &str = "(deny process-exec (literal \"/usr/bin/sudo\"))\n";
 
 /// Allows everything a command could do anyway, except starting sudo, for the commands that run
-/// outside the sandbox without being approved as admin commands.
+/// outside the sandbox without being approved as admin commands. A launchd job or an app opened
+/// through LaunchServices would start outside this profile, where sudo is open again.
 pub(crate) fn unprivileged() -> String {
-    format!("(version 1)\n(allow default)\n{NO_SUDO}")
+    format!("(version 1)\n(allow default)\n(deny job-creation lsopen)\n{NO_SUDO}")
 }
 
 /// The profile with a read rule for each SYSTEM part, a denial for each HIDDEN path, and a grant
@@ -155,6 +156,10 @@ mod tests {
         };
 
         assert!(!sudo(crate::unprivileged("/bin/sh")));
+
+        let plain = crate::unprivileged("/bin/sh").args(["-c", "echo fine"]).output().unwrap();
+
+        assert!(plain.status.success(), "{}", String::from_utf8_lossy(&plain.stderr));
 
         // The runners let sudo run without a password, so the check above is not vacuous there.
         if std::env::var_os("CI").is_some() {

@@ -447,7 +447,9 @@ impl Guide {
         crate::save_setting(&self.root, "preset", chosen.name().into())?;
         self.done(&format!("Security preset: {chosen}."));
 
-        match self.interactive && chosen != Preset::Chat {
+        let supported = cfg!(any(target_os = "linux", target_os = "macos", windows));
+
+        match self.interactive && supported && chosen != Preset::Chat {
             true => self.elevation(),
             false => Ok(Flow::Next),
         }
