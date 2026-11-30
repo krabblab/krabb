@@ -1501,15 +1501,22 @@ impl Process {
     }
 }
 
+#[cfg(any(unix, windows))]
+fn busy(error: &std::io::Error) -> bool {
+    krabb_process::busy(error)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn busy(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::ExecutableFileBusy
+}
+
 async fn spawn(command: &mut Command) -> std::io::Result<Child> {
     let mut attempt = 0;
 
     loop {
         match command.spawn() {
-            Err(error)
-                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
-                    && attempt < BUSY_RETRIES =>
-            {
+            Err(error) if busy(&error) && attempt < BUSY_RETRIES => {
                 attempt += 1;
                 tokio::time::sleep(BUSY_DELAY).await;
             }

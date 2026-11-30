@@ -2148,6 +2148,7 @@ dependencies = [
  "krabb-core",
  "krabb-log",
  "krabb-openai",
+ "krabb-process",
  "serde_json",
  "tokio",
 ]

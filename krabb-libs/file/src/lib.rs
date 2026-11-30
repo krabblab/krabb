@@ -187,7 +187,7 @@ pub fn save(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> io::Result<()>
             write_journal(&journal, &transaction)?;
         }
 
-        fs::rename(&temporary, path)?;
+        replace(&temporary, path)?;
         private(path)?;
         transaction.phase = "installed".into();
         write_journal(&journal, &transaction)?;
@@ -426,9 +426,9 @@ pub fn recover(path: impl AsRef<Path>) -> io::Result<()> {
         match transaction.phase.as_str() {
             "backed_up" if !regular(path) => {
                 if regular(&temporary) {
-                    settled(fs::rename(&temporary, path))?;
+                    settled(replace(&temporary, path))?;
                 } else if regular(&backup) {
-                    settled(fs::rename(&backup, path))?;
+                    settled(replace(&backup, path))?;
                 }
             }
 
@@ -437,7 +437,7 @@ pub fn recover(path: impl AsRef<Path>) -> io::Result<()> {
             }
 
             "prepared" | "installed" if !regular(path) && regular(&backup) => {
-                settled(fs::rename(&backup, path))?;
+                settled(replace(&backup, path))?;
             }
 
             _ => {}
@@ -456,8 +456,40 @@ pub fn recover(path: impl AsRef<Path>) -> io::Result<()> {
     Ok(())
 }
 
+/// Moves FROM over TO in one step that survives a crash. Unix makes the rename durable by
+/// syncing the folder afterwards; Windows has no folder sync, so it writes the move through
+/// before returning.
+fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+
+        use windows_sys::Win32::Storage::FileSystem::{
+            MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+        };
+
+        let wide = |path: &Path| path.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
+        let (from, to) = (wide(from), wide(to));
+
+        // SAFETY: both paths are terminated UTF-16 strings that live for the call.
+        let moved = unsafe {
+            MoveFileExW(
+                from.as_ptr(),
+                to.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+
+        if moved == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+    }
+
+    #[cfg(not(windows))]
+    fs::rename(from, to)
+}
+
 pub fn private(path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();
+
     let metadata = metadata(path)?;
 
     #[cfg(windows)]
@@ -547,7 +579,7 @@ fn write_journal(path: &Path, transaction: &Transaction) -> io::Result<()> {
         private(&temporary)?;
         file.write_all(&bytes)?;
         file.sync_all()?;
-        fs::rename(&temporary, path)?;
+        replace(&temporary, path)?;
 
         #[cfg(unix)]
         if let Some(parent) = path.parent() {

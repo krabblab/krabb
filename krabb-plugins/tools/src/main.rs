@@ -1267,10 +1267,7 @@ async fn spawn(command: &mut Command) -> std::io::Result<tokio::process::Child> 
 
     for attempt in 0..ATTEMPTS {
         match command.spawn() {
-            Err(error)
-                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
-                    && attempt + 1 < ATTEMPTS =>
-            {
+            Err(error) if krabb_process::busy(&error) && attempt + 1 < ATTEMPTS => {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
 
