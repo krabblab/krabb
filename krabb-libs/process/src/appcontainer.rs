@@ -5,7 +5,8 @@
 //! Windows opens to every app, such as the system folders. A command that may also read the
 //! person's files runs at low integrity instead: it reads what the person can, except paths
 //! labelled to refuse reading from below, and writes only folders labelled low. Granting an
-//! AppContainer the whole profile would rewrite the security of every file in it.
+//! AppContainer the whole profile would rewrite the security of every file in it, and nothing
+//! hides a path inside a container's folder, so such a folder gets no container.
 //!
 //! Neither can be set on a running process, so the confined program starts again through this
 //! crate's helper, `--krabb-confine`, which launches the command with the right token in a job
@@ -209,24 +210,34 @@ pub(crate) fn plain(path: &Path) -> PathBuf {
 pub(crate) fn prepare(mode: &Mode, root: &Path, temp: &Path, hidden: &[&Path]) -> io::Result<()> {
     refuse_profile(root)?;
 
-    // Both modes run at low integrity, so a label that refuses reading from below hides a path
-    // from either; an AppContainer reaches nothing outside its folder to begin with.
-    let reached = |path: &&&Path| match mode {
-        Mode::Container(_) => path.starts_with(root) && **path != root,
-        Mode::Low => true,
-    };
+    match mode {
+        Mode::Container(name) => {
+            // An AppContainer's grant on its folder reaches everything below, and on Windows
+            // neither a deny entry nor an integrity label holds against it, so a folder that
+            // holds a hidden path gets no container at all.
+            let below = hidden.iter().filter(|path| path.starts_with(root) && **path != root);
 
-    for path in hidden.iter().filter(reached).filter(|path| path.exists()) {
-        hide(path)?;
-    }
+            if below.into_iter().any(|path| path.exists()) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "The workspace holds a folder Krabb keeps hidden, which the Windows sandbox \
+                     cannot hide inside it; choose a workspace beside it.",
+                ));
+            }
 
-    if let Mode::Container(name) = mode {
-        register(name)?;
+            register(name)?;
 
-        let sid = Sid::container(name)?;
+            let sid = Sid::container(name)?;
 
-        for folder in [root, temp] {
-            grant(folder, &sid)?;
+            for folder in [root, temp] {
+                grant(folder, &sid)?;
+            }
+        }
+
+        Mode::Low => {
+            for path in hidden.iter().filter(|path| path.exists()) {
+                hide(path)?;
+            }
         }
     }
 
@@ -526,10 +537,6 @@ fn hide(path: &Path) -> io::Result<()> {
 
 /// Sets PATH's integrity label to the one in SDDL, unless it already has it.
 fn label(path: &Path, sddl: &str) -> io::Result<()> {
-    set_label(path, sddl, LABEL_SECURITY_INFORMATION)
-}
-
-fn set_label(path: &Path, sddl: &str, information: u32) -> io::Result<()> {
     if labelled(path, sddl)? {
         return Ok(());
     }
@@ -566,7 +573,7 @@ fn set_label(path: &Path, sddl: &str, information: u32) -> io::Result<()> {
             SetNamedSecurityInfoW(
                 name.as_mut_ptr(),
                 SE_FILE_OBJECT,
-                information,
+                LABEL_SECURITY_INFORMATION,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
                 std::ptr::null(),

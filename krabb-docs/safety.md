@@ -99,6 +99,8 @@ The Windows sandbox has limits of its own:
   AppContainer; tools installed for every user do.
 - Krabb refuses a workspace that holds the user profile or is a whole drive, since a
   confined command could write startup files there.
+- At `folder` or `workspace`, Krabb also refuses a workspace that holds one of its hidden
+  paths, since an AppContainer cannot be kept out of part of its own folder.
 - The grants and integrity labels Krabb sets on the workspace, the temporary folder, and the
   hidden paths stay in place after the command ends, so a `home` or `system` command can
   also write a workspace where a confined command once ran. Windows also keeps the
