@@ -394,8 +394,9 @@ impl AccessList {
 impl Drop for AccessList {
     fn drop(&mut self) {
         // SAFETY: DESCRIPTOR came from GetNamedSecurityInfoW and is freed once.
-        unsafe { LocalFree(self.descriptor) };
-
+        unsafe {
+            LocalFree(self.descriptor);
+        }
     }
 }
 
@@ -937,8 +938,9 @@ impl Job {
 impl Drop for Job {
     fn drop(&mut self) {
         // SAFETY: the handle came from CreateJobObjectW and is closed once.
-        unsafe { CloseHandle(self.0) };
-
+        unsafe {
+            CloseHandle(self.0);
+        }
     }
 }
 
