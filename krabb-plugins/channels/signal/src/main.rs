@@ -579,7 +579,7 @@ async fn poll(account: &str) -> krabb_core::Result<Value> {
     Ok(json!({"events": events}))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 async fn poll_with(account: &str, command: &str, prefix: &[String]) -> krabb_core::Result<Value> {
     let args = receive_args(account, prefix);
     let values = run_jsonl_with(command, &args).await?;
@@ -838,7 +838,7 @@ fn clear_redundant_receive_spool(inbox: &Inbox) -> krabb_core::Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 async fn run_jsonl_with(command: &str, args: &[String]) -> krabb_core::Result<Vec<Value>> {
     let output =
         command_output(command, args, OUTPUT_LIMIT, OUTPUT_LIMIT).await.map_err(signal_error)?;
@@ -1515,9 +1515,12 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn bounds_signal_cli_output() {
+        if !super::shell() {
+            return;
+        }
+
         let value = run_with("printf", &["%s".into(), "[{\"ok\":true}]".into()]).await.unwrap();
 
         assert_eq!(value[0]["ok"], true);
@@ -1528,9 +1531,12 @@ mod tests {
         assert!(run_with("sh", &["-c".into(), "exit 1".into()]).await.is_err());
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn resolves_signal_media_into_the_private_root() {
+        if !super::shell() {
+            return;
+        }
+
         let root = std::env::temp_dir().join(format!("krabb-signal-fetch-{}", std::process::id()));
 
         let _ = std::fs::remove_dir_all(&root);
@@ -1753,9 +1759,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn polls_and_sends_through_a_configured_cli() {
+        if !super::shell() {
+            return;
+        }
+
         let poll = poll_with(
             "+1000",
             "sh",
@@ -1808,9 +1817,12 @@ mod tests {
         assert!(output.ends_with("--\n+2000\n"));
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn persists_received_output_before_parsing() {
+        if !super::shell() {
+            return;
+        }
+
         let root = std::env::temp_dir().join(format!("krabb-signal-spool-{}", std::process::id()));
 
         let _ = fs::remove_dir_all(&root);
@@ -1843,9 +1855,12 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn failed_receive_preserves_the_previous_spool() {
+        if !super::shell() {
+            return;
+        }
+
         let root =
             std::env::temp_dir().join(format!("krabb-signal-failed-spool-{}", std::process::id()));
 
@@ -1879,9 +1894,12 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn oversized_receive_output_terminates_and_preserves_the_previous_spool() {
+        if !super::shell() {
+            return;
+        }
+
         let root = std::env::temp_dir()
             .join(format!("krabb-signal-oversized-spool-{}", std::process::id()));
 
@@ -1984,9 +2002,22 @@ async fn rejects_invalid_delivery_before_spawning_a_process() {
     }
 }
 
-#[cfg(all(test, unix))]
+/// Whether a shell runs the fake signal-cli here; Windows has one where Git is installed.
+#[cfg(test)]
+fn shell() -> bool {
+    std::process::Command::new("sh")
+        .args(["-c", "exit 0"])
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+#[cfg(test)]
 #[tokio::test]
 async fn external_process_errors_do_not_disclose_stderr() {
+    if !shell() {
+        return;
+    }
+
     let error = run_with("sh", &["-c".into(), "printf 'private fixture text' >&2; exit 3".into()])
         .await
         .unwrap_err()
