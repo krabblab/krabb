@@ -179,8 +179,16 @@ fn carve(root: &Path, hidden: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
 
     let mut parts = Vec::new();
 
-    for entry in std::fs::read_dir(root)? {
-        let Ok(target) = entry?.path().canonicalize() else {
+    // Other programs create and remove folders here while the walk runs, such as temporary
+    // ones; one that is gone holds nothing left to grant.
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(parts),
+        Err(error) => return Err(error),
+    };
+
+    for entry in entries {
+        let Ok(target) = entry.and_then(|entry| entry.path().canonicalize()) else {
             continue;
         };
 
