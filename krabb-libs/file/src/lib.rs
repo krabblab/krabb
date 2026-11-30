@@ -187,7 +187,7 @@ pub fn save(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> io::Result<()>
             write_journal(&journal, &transaction)?;
         }
 
-        replace(&temporary, path)?;
+        fs::rename(&temporary, path)?;
         private(path)?;
         transaction.phase = "installed".into();
         write_journal(&journal, &transaction)?;
@@ -426,9 +426,9 @@ pub fn recover(path: impl AsRef<Path>) -> io::Result<()> {
         match transaction.phase.as_str() {
             "backed_up" if !regular(path) => {
                 if regular(&temporary) {
-                    settled(replace(&temporary, path))?;
+                    settled(fs::rename(&temporary, path))?;
                 } else if regular(&backup) {
-                    settled(replace(&backup, path))?;
+                    settled(fs::rename(&backup, path))?;
                 }
             }
 
@@ -437,7 +437,7 @@ pub fn recover(path: impl AsRef<Path>) -> io::Result<()> {
             }
 
             "prepared" | "installed" if !regular(path) && regular(&backup) => {
-                settled(replace(&backup, path))?;
+                settled(fs::rename(&backup, path))?;
             }
 
             _ => {}
@@ -454,37 +454,6 @@ pub fn recover(path: impl AsRef<Path>) -> io::Result<()> {
     }
 
     Ok(())
-}
-
-/// Moves FROM over TO in one step that survives a crash. Unix makes the rename durable by
-/// syncing the folder afterwards; Windows has no folder sync, so it writes the move through
-/// before returning.
-fn replace(from: &Path, to: &Path) -> io::Result<()> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-
-        use windows_sys::Win32::Storage::FileSystem::{
-            MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-        };
-
-        let wide = |path: &Path| path.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
-        let (from, to) = (wide(from), wide(to));
-
-        // SAFETY: both paths are terminated UTF-16 strings that live for the call.
-        let moved = unsafe {
-            MoveFileExW(
-                from.as_ptr(),
-                to.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
-        };
-
-        if moved == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
-    }
-
-    #[cfg(not(windows))]
-    fs::rename(from, to)
 }
 
 pub fn private(path: impl AsRef<Path>) -> io::Result<()> {
@@ -525,9 +494,184 @@ pub fn private_folder(path: impl AsRef<Path>) -> io::Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
 
     #[cfg(windows)]
-    protect(path)?;
+    if !system() {
+        protect_folder(path)?;
+    }
 
     Ok(())
+}
+
+/// Keeps FOLDER to the account Krabb runs as, the service account, and SYSTEM, once: a folder
+/// already protected keeps its grants, such as a sandbox's on the workspace, and nothing is
+/// rewritten by name on every start. A system install's folders get their grants at install.
+#[cfg(windows)]
+fn protect_folder(path: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    use windows_sys::Win32::{
+        Foundation::{ERROR_SUCCESS, LocalFree},
+        Security::{
+            Authorization::{
+                ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW,
+                SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
+            },
+            DACL_SECURITY_INFORMATION, GetSecurityDescriptorControl, GetSecurityDescriptorDacl,
+            PROTECTED_DACL_SECURITY_INFORMATION,
+        },
+    };
+
+    const PROTECTED: u16 = 0x1000;
+
+    let mut name = path.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
+    let (mut dacl, mut current) = (std::ptr::null_mut(), std::ptr::null_mut());
+
+    // SAFETY: NAME is terminated, and CURRENT receives a descriptor LocalFree releases.
+    let read = unsafe {
+        GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut dacl,
+            std::ptr::null_mut(),
+            &mut current,
+        )
+    };
+
+    if read != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(read as i32));
+    }
+
+    let (mut control, mut revision) = (0, 0);
+
+    // SAFETY: CURRENT is the descriptor read above.
+    let known = unsafe { GetSecurityDescriptorControl(current, &mut control, &mut revision) } != 0;
+
+    // SAFETY: CURRENT came from the call above and is freed once.
+    unsafe { LocalFree(current) };
+
+    if known && control & PROTECTED != 0 {
+        return Ok(());
+    }
+
+    // The account running Krabb, not the folder's owner: an elevated terminal makes folders
+    // Administrators own, which the same person's normal terminal cannot use.
+    let user = user()?;
+
+    let sddl = format!("D:PAI(A;OICI;FA;;;{user})(A;OICI;FA;;;{SERVICE_SID})(A;OICI;FA;;;SY)\0")
+        .encode_utf16()
+        .collect::<Vec<_>>();
+
+    let mut security = std::ptr::null_mut();
+
+    // SAFETY: SDDL is terminated, and SECURITY receives a descriptor LocalFree releases.
+    let made = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut security,
+            std::ptr::null_mut(),
+        )
+    };
+
+    if made == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    let (mut present, mut defaulted, mut list) = (0, 0, std::ptr::null_mut());
+
+    // SAFETY: SECURITY is valid and LIST points into it.
+    let got =
+        unsafe { GetSecurityDescriptorDacl(security, &mut present, &mut list, &mut defaulted) };
+
+    let failed = io::Error::last_os_error();
+
+    // SAFETY: NAME is terminated and LIST is the list read above.
+    let written = (got != 0).then(|| unsafe {
+        SetNamedSecurityInfoW(
+            name.as_mut_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            list,
+            std::ptr::null(),
+        )
+    });
+
+    // SAFETY: SECURITY came from the conversion above and is freed once.
+    unsafe { LocalFree(security.cast()) };
+
+    match written {
+        Some(ERROR_SUCCESS) => Ok(()),
+        Some(error) => Err(io::Error::from_raw_os_error(error as i32)),
+        None => Err(failed),
+    }
+}
+
+/// The SID of the account this process runs as.
+#[cfg(windows)]
+fn user() -> io::Result<String> {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, LocalFree},
+        Security::{
+            Authorization::ConvertSidToStringSidW, GetTokenInformation, TOKEN_QUERY, TOKEN_USER,
+            TokenUser,
+        },
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+
+    let mut token = std::ptr::null_mut();
+
+    // SAFETY: TOKEN receives this process's token, closed below.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    let mut buffer = [0_u64; 16];
+    let mut size = 0;
+
+    // SAFETY: TOKEN is valid and BUFFER, aligned for the structure, holds it and its SID.
+    let read = unsafe {
+        GetTokenInformation(
+            token,
+            TokenUser,
+            buffer.as_mut_ptr().cast(),
+            std::mem::size_of_val(&buffer) as u32,
+            &mut size,
+        )
+    };
+
+    let failed = io::Error::last_os_error();
+
+    // SAFETY: TOKEN is owned here and closed once.
+    unsafe { CloseHandle(token) };
+
+    if read == 0 {
+        return Err(failed);
+    }
+
+    // SAFETY: BUFFER now holds a TOKEN_USER.
+    let sid = unsafe { (*(buffer.as_ptr() as *const TOKEN_USER)).User.Sid };
+
+    let mut text = std::ptr::null_mut();
+
+    // SAFETY: SID is valid, and TEXT receives a string LocalFree releases.
+    if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    // SAFETY: TEXT is a terminated string the call allocated.
+    let length = (0..).take_while(|index| unsafe { *text.add(*index) } != 0).count();
+
+    // SAFETY: TEXT holds LENGTH units before its terminator.
+    let sid = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, length) });
+
+    // SAFETY: TEXT came from the call above and is freed once.
+    unsafe { LocalFree(text.cast()) };
+
+    Ok(sid)
 }
 
 pub fn credential(path: impl AsRef<Path>) -> io::Result<()> {
@@ -601,7 +745,7 @@ fn write_journal(path: &Path, transaction: &Transaction) -> io::Result<()> {
         private(&temporary)?;
         file.write_all(&bytes)?;
         file.sync_all()?;
-        replace(&temporary, path)?;
+        fs::rename(&temporary, path)?;
 
         #[cfg(unix)]
         if let Some(parent) = path.parent() {

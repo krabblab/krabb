@@ -1097,17 +1097,7 @@ async fn spawn(command: &mut Command) -> std::io::Result<tokio::process::Child> 
 }
 
 async fn executable_output(command: &mut Command) -> std::io::Result<std::process::Output> {
-    for attempt in 0..3 {
-        match command.output().await {
-            Err(error) if attempt < 2 && krabb_process::busy(&error) => {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-
-            result => return result,
-        }
-    }
-
-    unreachable!()
+    spawn(command).await?.wait_with_output().await
 }
 
 fn binary() -> OsString {

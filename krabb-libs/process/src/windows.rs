@@ -75,7 +75,7 @@ impl TerminalJob {
             // SAFETY: `process` is an owned handle returned by OpenProcess.
             unsafe { CloseHandle(process) };
 
-            return Err(io::Error::other("The shell process job is closed."));
+            return Err(io::Error::other("The process job is closed."));
         };
 
         // SAFETY: Both handles are live, and `process` has the rights required for assignment.
@@ -119,9 +119,8 @@ impl TerminalJob {
         // SAFETY: `snapshot` is an owned handle returned by CreateToolhelp32Snapshot.
         unsafe { CloseHandle(snapshot) };
 
-        let thread_id = thread_id.ok_or_else(|| {
-            io::Error::other("The suspended shell process has no discoverable thread.")
-        })?;
+        let thread_id =
+            thread_id.ok_or_else(|| io::Error::other("The suspended process has no thread."))?;
 
         // SAFETY: OpenThread receives a thread ID and requests only the resume right.
         let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, thread_id) };

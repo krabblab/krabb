@@ -270,10 +270,13 @@ pub(crate) fn initialize_home(root: &Path, force_config: bool) -> std::io::Resul
         crate::home::at(root, "logs").as_path(),
         crate::home::at(root, "logs/debug").as_path(),
         crate::home::at(root, "logs/schedules").as_path(),
-        workspace.as_path(),
     ] {
         krabb_file::private_folder(directory)?;
     }
+
+    // On Windows the workspace takes the home's grants and keeps the sandbox's own.
+    #[cfg(unix)]
+    krabb_file::private_folder(&workspace)?;
 
     {
         let _lock = metadata_lock(root)?;
