@@ -76,8 +76,6 @@ const INPUT_CLOSED: &str = concat!(
 
 const INPUT_MAX_ROWS: usize = 5;
 const COMPOSER_GAP_ROWS: u16 = 1;
-const MESSAGE_GAP_ROWS: usize = 1;
-
 /// The shortest window that leaves a blank row between the tab bar and the conversation.
 const BAR_GAP_HEIGHT: u16 = 12;
 const GENERATION_FRAME_INTERVAL: Duration = Duration::from_millis(40);
@@ -3476,10 +3474,6 @@ fn layout_transcript(
             if index < lines.len() {
                 rows.text(Line::raw(""), Joint::Break);
 
-                for _ in 1..MESSAGE_GAP_ROWS {
-                    rows.hidden(Line::raw(""));
-                }
-
                 while index < lines.len() && lines[index].is_empty() {
                     index += 1;
                 }
@@ -5986,6 +5980,7 @@ mod tests {
         }
 
         // Only the table's last rows, which may still grow, wait for the rest of the reply.
+
         assert!(app.transcript.len() > super::REVEAL_LOOKAHEAD);
         assert!(app.reveal_bytes < super::REVEAL_LOOKAHEAD);
     }
@@ -7724,7 +7719,7 @@ mod tests {
         let user_body_row = rows.iter().position(|row| row_text(row).contains("Hello")).unwrap();
         let assistant_row = rows.iter().position(|row| row_text(row).contains("Krabb")).unwrap();
 
-        assert_eq!(assistant_row - user_body_row - 1, super::MESSAGE_GAP_ROWS);
+        assert_eq!(assistant_row - user_body_row - 1, 1);
 
         let system = super::wrap_transcript("System | now\nA status update.", "Krabb", 50);
         let system_text = system.iter().map(row_text).collect::<String>();

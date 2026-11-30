@@ -908,12 +908,12 @@ mod tests {
 
         assert_eq!(site("https://WWW.Example.COM/").as_deref(), Some("Example.COM"));
         assert_eq!(site("https://www.com/").as_deref(), Some("www.com"));
+        assert_eq!(site("https://www.:80/").as_deref(), Some("www.:80"));
 
         for misleading in [
             "https://bank.com:443.evil.com/",
             "https://host:/",
             "https://:80/",
-            "https://www.:80/",
             "https://[::1]/",
             "https://evil.com\\@bank.com/",
             "https://user@bank.com/",

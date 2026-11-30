@@ -5264,6 +5264,7 @@ async fn control_as(
                 if value["event"] == "text" {
                     if let Some(text) = value["text"].as_str() {
                         let text = if system_output { text.to_owned() } else { echo.shown(text) };
+
                         let text = text.as_str();
 
                         streamed.push_str(text);

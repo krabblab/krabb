@@ -408,6 +408,7 @@ mod tests {
             extract(&rows.lines, &rows.marks, &rows.links, point(1, 8), point(2, 4)),
             "beta gam"
         );
+
         assert_eq!(extract(&rows.lines, &rows.marks, &rows.links, point(3, 4), point(3, 4)), "界");
         assert_eq!(extract(&rows.lines, &rows.marks, &rows.links, point(3, 3), point(3, 3)), "界");
         assert_eq!(extract(&rows.lines, &rows.marks, &rows.links, point(3, 5), point(3, 6)), "界x");
