@@ -251,6 +251,14 @@ async fn open(state: &mut ComputerState, owner: &str) -> krabb_core::Result<Valu
         return open_hidden(state, owner, startup);
     }
 
+    #[cfg(target_os = "macos")]
+    if std::env::var("KRABB_COMPUTER_MODE").is_ok_and(|mode| mode == "isolated") {
+        return Err(denied(
+            "macOS has no isolated desktop yet; use KRABB_COMPUTER_MODE=interactive to opt in to \
+             the real desktop.",
+        ));
+    }
+
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         if startup.is_some() {

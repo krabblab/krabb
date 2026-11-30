@@ -66,6 +66,11 @@ Most ordinary programs work; ones that read raw input or draw only through the
 GPU may not, and key combinations with modifiers such as Ctrl are refused,
 since a window message cannot hold a modifier down for the program.
 
+### macOS Isolated Desktop
+
+macOS has no isolated desktop yet, so `KRABB_COMPUTER_MODE=isolated` is refused
+there. Use the interactive mode below to opt in to the real desktop.
+
 ### macOS And Windows Interactive Desktop
 
 Set both explicit opt-in settings before starting the plugin:
