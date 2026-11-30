@@ -300,7 +300,8 @@ impl Confinement {
         rules.push((temp.clone(), true));
 
         let system = system_reads(&crate::landlock::SYSTEM, &hidden)?;
-        let ruleset = crate::landlock::ruleset(&rules, &system, crate::landlock::abi())?;
+        let required = roots.iter().cloned().chain(Some(temp.clone())).collect::<Vec<_>>();
+        let ruleset = crate::landlock::ruleset(&rules, &required, &system, crate::landlock::abi())?;
 
         Ok(Self { roots, temp, granted, ruleset: Arc::new(ruleset) })
     }
