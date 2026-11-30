@@ -94,7 +94,7 @@ pub(super) fn prepare(
     version: &str,
     base: Option<&str>,
 ) -> Result<Staged, PluginError> {
-    let dir = updates(root).join(format!("v{version}"));
+    let dir = state(root).join(format!("v{version}"));
 
     krabb_migrations::recovery::remove(&dir)?;
     std::fs::create_dir_all(&dir)?;

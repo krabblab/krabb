@@ -46,7 +46,7 @@ pub(super) struct Saved {
 }
 
 pub(super) fn store(root: &Path) -> PathBuf {
-    updates(root).join(DIRECTORY)
+    state(root).join(DIRECTORY)
 }
 
 pub(super) fn load(root: &Path) -> Result<Option<Point>, PluginError> {
@@ -195,7 +195,7 @@ pub(super) async fn restore_with(
         crate::revoke::restored(root, id)?;
     }
 
-    recovery::remove(&updates(root).join(super::DETACHED))?;
+    recovery::remove(&root.join(super::DETACHED))?;
     recovery::remove(&root.join(krabb_migrations::JOURNAL))?;
     recovery::remove(&root.join(krabb_migrations::BACKUP))?;
 

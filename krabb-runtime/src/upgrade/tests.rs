@@ -752,14 +752,14 @@ async fn detached_plugins_carry_across_the_restart_and_missing_ones_are_reported
 
     finish::carry(&root, &[]).unwrap();
 
-    assert!(updates(&root).join(DETACHED).exists());
+    assert!(root.join(DETACHED).exists());
     assert!(carried(&root).is_empty());
-    assert!(!updates(&root).join(DETACHED).exists());
+    assert!(!root.join(DETACHED).exists());
 
     finish::carry(&root, &["telegram".into(), "../escape".into()]).unwrap();
 
     assert_eq!(carried(&root), ["telegram".to_owned()].into_iter().collect());
-    assert!(!updates(&root).join(DETACHED).exists());
+    assert!(!root.join(DETACHED).exists());
 
     finish::carry(&root, &["telegram".into()]).unwrap();
     finish::carry(&root, &[]).unwrap();
@@ -778,7 +778,7 @@ async fn detached_plugins_carry_across_the_restart_and_missing_ones_are_reported
 
     snapshot::restore(&root, &point, &root.join("none.service"), true).await.unwrap();
 
-    assert!(!updates(&root).join(DETACHED).exists());
+    assert!(!root.join(DETACHED).exists());
 
     let _ = fs::remove_dir_all(root);
 }

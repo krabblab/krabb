@@ -173,7 +173,7 @@ pub(super) fn report(dir: &Path) -> Option<Report> {
 
 /// Asks the next daemon start to keep these plugins detached, replacing any stale request.
 pub(super) fn carry(root: &Path, detached: &[String]) -> Result<(), PluginError> {
-    krabb_file::save(updates(root).join(DETACHED), serde_json::to_vec(detached)?)?;
+    krabb_file::save(root.join(DETACHED), serde_json::to_vec(detached)?)?;
 
     Ok(())
 }

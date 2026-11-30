@@ -306,8 +306,8 @@ pub(crate) fn child_variables() -> Vec<(&'static str, PathBuf)> {
     variables
 }
 
-/// The folder only root may change where a system install keeps update staging and recovery
-/// points, beside the folders the service account owns, so root never runs, installs, or
+/// Where a system install keeps update staging and recovery points: a folder only root can
+/// change, beside the folders the service account owns, so root never runs, installs, or
 /// restores a file the account could have swapped.
 #[cfg(target_os = "linux")]
 const UPDATES: &str = "/var/lib/krabb-updates";
@@ -362,7 +362,7 @@ pub(crate) fn secure_updates() -> Result<(), PluginError> {
 }
 
 /// Whether PATH is a folder, not a link, that only root owns and can change.
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn guarded(path: &Path) -> std::io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
 
@@ -688,7 +688,7 @@ pub(crate) fn launchd_daemon(label: &str, executable: &str, environment: &str) -
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn root_trusts_only_an_update_folder_no_one_else_can_change() {
         use std::os::unix::fs::PermissionsExt;

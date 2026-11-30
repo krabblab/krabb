@@ -24,7 +24,7 @@ use super::*;
 const READY: Duration = Duration::from_secs(60);
 const STOP: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(250);
-const DETACHED: &str = "detached.json";
+const DETACHED: &str = "updates/detached.json";
 const DETACHED_LIMIT: u64 = 64 * 1024;
 
 #[derive(Debug, Args)]
@@ -47,9 +47,10 @@ pub(super) struct Options {
     inspect: bool,
 }
 
-/// Where update staging, recovery points, and their records live: root's own folder on a system
-/// install, or the home's `updates` folder.
-pub(crate) fn updates(root: &Path) -> PathBuf {
+/// Where update staging, recovery points, and the intent root acts on live: root's own folder on
+/// a system install, or the home's `updates` folder. Records only the daemon or `krabb status`
+/// read, such as the detached plugins and the last recovery, stay in the home.
+pub(crate) fn state(root: &Path) -> PathBuf {
     crate::system::updates().unwrap_or_else(|| root.join("updates"))
 }
 
@@ -179,10 +180,6 @@ async fn update(
     // An interrupted update is settled first, so this one starts from a working installation.
     interrupted::before_update(root, &service_path(), json).await?;
 
-    // Only now, with any update an older release started settled where it left its state, does
-    // a system install move its update state into root's own folder.
-    crate::system::secure_updates()?;
-
     let version = match requested {
         Some(version) if releases::valid_version(&version) => version,
 
@@ -233,6 +230,11 @@ async fn update(
     }
 
     let lock = load_lock_at(root)?;
+
+    // Only an update that really installs moves a system install's update state into root's own
+    // folder, after any update an older release started has settled where it left its state, so
+    // the last recovery point stays where rollback finds it until a new one replaces it.
+    crate::system::secure_updates().map_err(|error| unchanged(error, Some(&version)))?;
 
     let spinner = terminal::progress(format!("Downloading Krabb {version}..."), json);
     let mut staged = stage::prepare(root, &version, releases::base().as_deref())
@@ -501,7 +503,7 @@ async fn record(root: &Path, staged: &mut stage::Staged) -> Result<(), PluginErr
 
 /// Reads and removes the plugins activation asked the next daemon start to keep detached.
 pub(crate) fn carried(root: &Path) -> BTreeSet<String> {
-    let path = updates(root).join(DETACHED);
+    let path = root.join(DETACHED);
     let bytes = krabb_file::load(&path, DETACHED_LIMIT).ok().flatten();
 
     let _ = std::fs::remove_file(&path);
