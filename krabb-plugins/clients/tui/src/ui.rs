@@ -2609,9 +2609,9 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         } else if app.compaction_active {
             "Compacting conversation  |  Please wait ".into()
         } else if app.generation_active {
-            "Message  |  Enter send  |  Ctrl+O new line  |  Esc interrupt ".into()
+            "Message  |  Enter send  |  Ctrl+O new line  |  Ctrl+V image  |  Esc interrupt ".into()
         } else if app.session_working {
-            "Message  |  Enter send  |  Ctrl+O new line  |  Ctrl+C quit ".into()
+            "Message  |  Enter send  |  Ctrl+O new line  |  Ctrl+V image  |  Ctrl+C quit ".into()
         } else if !app.attachments.is_empty() {
             let names = app
                 .attachments
