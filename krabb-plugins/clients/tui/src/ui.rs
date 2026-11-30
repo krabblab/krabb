@@ -1698,9 +1698,7 @@ where
                 let replaces = match key.code {
                     KeyCode::Backspace | KeyCode::Delete => true,
 
-                    KeyCode::Char(character) => {
-                        text_key(key.modifiers) && !app.rejects_typing(character)
-                    }
+                    KeyCode::Char(_) => text_key(key.modifiers),
 
                     _ => false,
                 };
@@ -1847,23 +1845,10 @@ where
                 }
 
                 KeyCode::Char('o') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    if !app.session_working || app.input.first() == Some(&'/') {
-                        app.input.insert(app.cursor, '\n');
-                        app.cursor += 1;
-                        app.input_scroll.follow_latest();
-                        app.history_index = None;
-                    }
-                }
-
-                KeyCode::Char(character) if app.rejects_typing(character) => {
-                    app.status = if app.generation_active {
-                        "A response is running, so use approval commands or Esc to interrupt."
-                            .into()
-                    } else if app.compaction_active {
-                        "Krabb is compacting this conversation, so wait for it to finish.".into()
-                    } else {
-                        "This session is busy until Krabb's turn finishes.".into()
-                    };
+                    app.input.insert(app.cursor, '\n');
+                    app.cursor += 1;
+                    app.input_scroll.follow_latest();
+                    app.history_index = None;
                 }
 
                 KeyCode::Char(character) if text_key(key.modifiers) => {
@@ -1876,12 +1861,10 @@ where
                 KeyCode::Enter
                     if key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT) =>
                 {
-                    if !app.session_working || app.input.first() == Some(&'/') {
-                        app.input.insert(app.cursor, '\n');
-                        app.cursor += 1;
-                        app.input_scroll.follow_latest();
-                        app.history_index = None;
-                    }
+                    app.input.insert(app.cursor, '\n');
+                    app.cursor += 1;
+                    app.input_scroll.follow_latest();
+                    app.history_index = None;
                 }
 
                 KeyCode::Backspace if app.input.is_empty() && !app.attachments.is_empty() => {
@@ -2285,11 +2268,8 @@ where
 
             if let Some(attachments) = crate::attachments::pasted(&text) {
                 app.attach(attachments);
-            } else if app.statusline_picker
-                || (app.generation_active || app.compaction_active || app.session_working)
-                    && app.input.first() != Some(&'/')
-            {
-                app.status = "Wait for Krabb's turn to finish before pasting a message.".into();
+            } else if app.statusline_picker {
+                app.status = "Close the status line picker before pasting.".into();
             } else {
                 let text = text.replace("\r\n", "\n").replace('\r', "\n");
 
@@ -4293,13 +4273,6 @@ impl App {
         }
     }
 
-    /// Whether typing CHARACTER is refused because Krabb is busy and the input is no command.
-    fn rejects_typing(&self, character: char) -> bool {
-        (self.generation_active || self.compaction_active || self.session_working)
-            && self.input.first() != Some(&'/')
-            && character != '/'
-    }
-
     /// Whether the pointer now hovers a different message or action than the last frame
     /// drew, or holds the button while a selection may grow.
     fn hover_changed(&self) -> bool {
@@ -6300,6 +6273,39 @@ mod tests {
         .unwrap();
 
         assert_eq!(app.approval_prompts(), Some(vec!["first".into()]));
+    }
+
+    #[tokio::test]
+    async fn typing_and_pasting_while_krabb_works_queue_the_message() {
+        use tokio::io::AsyncReadExt;
+
+        let (mut command_tx, mut command_rx) = duplex(1024);
+        let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+
+        let mut app = App { generation_active: true, ..App::default() };
+
+        for character in "Also".chars() {
+            handle_event(key(KeyCode::Char(character)), &mut app, &mut command_tx, false)
+                .await
+                .unwrap();
+        }
+
+        let paste = Event::Paste(" check Rome".into());
+        let newline = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+
+        handle_event(paste, &mut app, &mut command_tx, false).await.unwrap();
+        handle_event(newline, &mut app, &mut command_tx, false).await.unwrap();
+        handle_event(key(KeyCode::Char('!')), &mut app, &mut command_tx, false).await.unwrap();
+
+        assert_eq!(app.input.iter().collect::<String>(), "Also check Rome\n!");
+
+        handle_event(key(KeyCode::Enter), &mut app, &mut command_tx, false).await.unwrap();
+
+        let mut sent = vec![0; 256];
+        let read = command_rx.read(&mut sent).await.unwrap();
+
+        assert!(app.input.is_empty());
+        assert!(String::from_utf8_lossy(&sent[..read]).contains("Also check Rome"));
     }
 
     #[tokio::test]
