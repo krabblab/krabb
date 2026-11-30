@@ -1353,7 +1353,7 @@ pub(crate) fn service_action_with(
 
     #[cfg(target_os = "windows")]
     if crate::logon::chosen() {
-        crate::logon::act(action)?;
+        crate::logon::act(path, action)?;
 
         return service_action_message(action, None, report);
     }

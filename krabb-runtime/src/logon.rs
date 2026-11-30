@@ -3,7 +3,8 @@
 //!
 //! A scheduled task cannot set variables and shows a console program's window, so the task starts
 //! the daemon through a headless console with `--task`, and the daemon starts itself again with
-//! the service's variables inside a job that ends with it, restarting it after a failure.
+//! the service's variables inside a job that ends with it, starting it again whenever it ends
+//! unless a stop asked it to.
 
 #[cfg(any(target_os = "windows", test))]
 use std::path::Path;
@@ -242,7 +243,7 @@ pub(crate) fn reinstall(
 /// Stops the task and removes it with its saved settings.
 #[cfg(target_os = "windows")]
 pub(crate) fn remove(path: &Path) -> Result<(), PluginError> {
-    act(ServiceAction::Stop)?;
+    act(path, ServiceAction::Stop)?;
     schtasks(&["/Delete", "/TN", TASK, "/F"], "remove the logon task")?;
 
     match std::fs::remove_file(saved_path(path)) {
@@ -252,28 +253,37 @@ pub(crate) fn remove(path: &Path) -> Result<(), PluginError> {
     }
 }
 
-/// Starts, stops, or restarts the task. A stop marks itself and asks the daemon to end, so the
-/// launcher ends with it, and ends the task only when the daemon does not. A restart only asks
-/// the daemon to end: the launcher starts it again, which works when the daemon asks for it too.
+/// Starts, stops, or restarts the task defined at PATH. A stop marks itself and asks the daemon
+/// to end, so the launcher ends with it, and ends the task only when the daemon does not. A
+/// restart only asks the daemon to end: the launcher starts it again, which works when the
+/// daemon asks for it too.
 #[cfg(target_os = "windows")]
-pub(crate) fn act(action: ServiceAction) -> Result<(), PluginError> {
-    let path = service_path();
-    let running = state()? != ServiceState::Inactive;
+pub(crate) fn act(path: &Path, action: ServiceAction) -> Result<(), PluginError> {
+    let running = match state()? {
+        ServiceState::NotInstalled => {
+            return Err("The logon task is missing, so reinstall it with `krabb service install \
+                        --force`."
+                .into());
+        }
+
+        ServiceState::Inactive => false,
+        _ => true,
+    };
 
     match action {
         ServiceAction::Start if running => Ok(()),
         ServiceAction::Stop if !running => Ok(()),
-        ServiceAction::Restart if running => shutdown(&path),
+        ServiceAction::Restart if running => shutdown(path),
 
         ServiceAction::Start | ServiceAction::Restart => {
-            let _ = std::fs::remove_file(stop_path(&path));
+            let _ = std::fs::remove_file(stop_path(path));
 
             schtasks(&["/Run", "/TN", TASK], "start the logon task")
         }
 
         ServiceAction::Stop => {
-            krabb_file::save(stop_path(&path), b"")?;
-            shutdown(&path)?;
+            krabb_file::save(stop_path(path), b"")?;
+            shutdown(path)?;
 
             let deadline = std::time::Instant::now() + STOP_WAIT;
 
@@ -344,34 +354,61 @@ fn schtasks(args: &[&str], what: &str) -> Result<(), PluginError> {
 
 /// Runs the daemon with the settings saved at SAVED, starting it again whenever it ends: at
 /// once after it ends cleanly, as a restart does, and after a pause that grows up to
-/// `RESTART_CAP` after a failure. It ends with the daemon only when a stop asked for it.
+/// `RESTART_CAP` after a failure. It ends when a stop made after it started asks it to, and
+/// leaves the work to a launcher that already runs, such as one a forced end left behind.
 #[cfg(target_os = "windows")]
 pub async fn task(saved: PathBuf) -> Result<(), PluginError> {
     let settings = read(&saved)?;
+    let folder = saved.parent().ok_or("The logon task's settings have no folder.")?;
+
+    let Ok(_launcher) = crate::lock_at(folder, ".logon.lock") else {
+        return Ok(());
+    };
+
     let stop = stop_path(&saved);
+    let launched = std::time::SystemTime::now();
+
+    // A stop before this sign-in no longer applies; one made after it starts does.
+    let stopped = || {
+        let made = std::fs::metadata(&stop).and_then(|metadata| metadata.modified());
+
+        match made {
+            Ok(made) if made >= launched => true,
+
+            Ok(_) => {
+                let _ = std::fs::remove_file(&stop);
+                false
+            }
+
+            Err(_) => false,
+        }
+    };
+
     let mut pause = std::time::Duration::from_secs(1);
 
-    let _ = std::fs::remove_file(&stop);
-
-    loop {
+    while !stopped() {
         let started = std::time::Instant::now();
         let status = run(&settings.variables).await?;
-
-        if std::fs::remove_file(&stop).is_ok() {
-            return Ok(());
-        }
 
         // A daemon that ran a while, or ended on purpose, starts again quickly.
         if status.success() || started.elapsed() > RESTART_CAP * 5 {
             pause = std::time::Duration::from_secs(1);
         }
 
-        tokio::time::sleep(pause).await;
+        let resume = std::time::Instant::now() + pause;
+
+        while std::time::Instant::now() < resume && !stopped() {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
 
         if !status.success() {
             pause = (pause * 2).min(RESTART_CAP);
         }
     }
+
+    let _ = std::fs::remove_file(&stop);
+
+    Ok(())
 }
 
 /// Runs the daemon once with VARIABLES inside a job that ends it when this launcher ends.
