@@ -96,6 +96,8 @@ jobs:
             target: x86_64-pc-windows-msvc
             coverage: true
             coverage_profile: full
+            coverage_package_min: 80
+            coverage_runtime_min: 80
 
           - name: Windows aarch64
             os: windows
