@@ -231,7 +231,7 @@ impl App {
                     return;
                 };
 
-                selection::extract(&layout.rows, &layout.marks, first, last)
+                selection::extract(&layout.rows, &layout.marks, &layout.links, first, last)
             }
 
             Some(selection @ Selection::Input { .. }) => {

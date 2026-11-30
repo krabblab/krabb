@@ -3,7 +3,7 @@
 use std::{
     fs,
     io::{self, Read},
-    path::Path,
+    path::{Component, Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
@@ -36,7 +36,7 @@ pub fn save(root: &Path, store: &Path, paths: &[String]) -> Result<Vec<Entry>, E
     let mut entries = Vec::with_capacity(paths.len());
 
     for path in paths {
-        let source = root.join(path);
+        let source = confined(root, path)?;
 
         let present = match fs::symlink_metadata(&source) {
             Ok(_) => true,
@@ -66,7 +66,7 @@ pub fn restore(root: &Path, store: &Path, entries: &[Entry]) -> Result<(), Error
     }
 
     for entry in entries {
-        let live = root.join(&entry.path);
+        let live = confined(root, &entry.path)?;
 
         remove(&live)?;
 
@@ -76,6 +76,46 @@ pub fn restore(root: &Path, store: &Path, entries: &[Entry]) -> Result<(), Error
     }
 
     Ok(())
+}
+
+/// PATH below ROOT, refused when it leaves ROOT or a folder on the way is a link.
+///
+/// A recovery point is saved and restored by whoever runs the update, root on a system install,
+/// while the service account owns the home and could turn a folder into a link to make that
+/// copy or removal land elsewhere.
+fn confined(root: &Path, path: &str) -> Result<PathBuf, Error> {
+    let relative = Path::new(path);
+
+    let plain = relative.components().all(|component| matches!(component, Component::Normal(_)));
+
+    if path.is_empty() {
+        return Err(Error::Invalid("A recovery path is empty.".into()));
+    }
+
+    if !plain {
+        return Err(Error::Invalid(format!("The recovery path {path} leaves the home.")));
+    }
+
+    let mut current = root.to_path_buf();
+
+    for component in relative.parent().into_iter().flat_map(Path::components) {
+        current.push(component);
+
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(Error::Invalid(format!(
+                    "{} is a link, so the recovery point does not copy through it.",
+                    current.display()
+                )));
+            }
+
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => break,
+            Err(error) => return Err(error.into()),
+        }
+    }
+
+    Ok(root.join(relative))
 }
 
 /// Removes a file, link, or directory tree; a missing path is not an error.
@@ -186,5 +226,38 @@ fn same(left: &Path, right: &Path) -> io::Result<bool> {
         if first[..count] != second[..count] {
             return Ok(false);
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recovery_never_copies_or_removes_through_a_linked_folder() {
+        let base = std::env::temp_dir().join(format!("krabb-confined-{}", std::process::id()));
+        let home = base.join("home");
+        let outside = base.join("outside");
+
+        let _ = fs::remove_dir_all(&base);
+
+        fs::create_dir_all(home.join("plugins/tools")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret"), "kept").unwrap();
+        std::os::unix::fs::symlink(&outside, home.join("sessions")).unwrap();
+
+        assert!(confined(&home, "plugins/tools/manifest.json").is_ok());
+        assert!(confined(&home, "sessions").is_ok());
+        assert!(confined(&home, "sessions/secret").is_err());
+        assert!(confined(&home, "../outside/secret").is_err());
+        assert!(confined(&home, "/etc/passwd").is_err());
+        assert!(confined(&home, "").is_err());
+
+        let entries = [Entry { path: "sessions/secret".into(), present: false }];
+
+        assert!(restore(&home, &base.join("store"), &entries).is_err());
+        assert_eq!(fs::read_to_string(outside.join("secret")).unwrap(), "kept");
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

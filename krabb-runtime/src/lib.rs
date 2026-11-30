@@ -1706,6 +1706,7 @@ pub async fn cli() -> ExitCode {
 
     if krabb_file::system() && access::superuser() {
         krabb_file::skip_file_logs();
+        system::begin();
     }
 
     if let Some(code) = system::as_account(&cli.command) {
@@ -2116,7 +2117,19 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Command::Export(args) => export_krabfile(args, json)?,
         Command::Validate(args) => validate_krabfile(args, json)?,
         Command::Import(args) => import_krabfile(args, json)?,
-        Command::Update(options) => upgrade::run(options, &home(), json).await?,
+
+        Command::Update(options) => {
+            let updated = upgrade::run(options, &home(), json).await;
+
+            // Whatever the outcome, files the update left owned by root go back to the account.
+            match (updated, system::give_back()) {
+                (Err(error), Err(owner)) => return Err(format!("{error}\n{owner}").into()),
+                (Err(error), Ok(())) | (Ok(()), Err(error)) => return Err(error),
+
+                (Ok(()), Ok(())) => {}
+            }
+        }
+
         Command::Migrate(args) => migrate::run(args, json).await?,
         Command::External(args) => external_command(args, json).await?,
     }
@@ -2867,12 +2880,13 @@ fn runtime_context(session: &str) -> Message {
          KLAW.md from their words.\n\
          - Users steer conversations with slash commands: {commands}. /help lists the ones \
          available in the current chat.\n\
-         When this is not enough and you have a web tool, read Krabb's documentation and \
-         source at {} (user guides are in krabb-docs/). They describe the latest release, \
-         which may be newer than {VERSION}. Otherwise say you are unsure instead of guessing.",
+         When this is not enough and you have a web tool, read the documentation for this \
+         version: the user guides start at {docs}/krabb-docs/README.md and the maintainer \
+         handbook at {docs}/krabb-handbook/README.md, and the pages they link sit beside \
+         them. Otherwise say you are unsure instead of guessing.",
         krabb_core::session::MESSAGE_HISTORY_LIMIT,
         compaction::UNBUDGETED,
-        env!("CARGO_PKG_REPOSITORY"),
+        docs = documentation_url(),
     );
 
     Message {
@@ -2881,6 +2895,19 @@ fn runtime_context(session: &str) -> Message {
         role: Role::System,
         sender: None,
         content: vec![Content::Text { text }],
+    }
+}
+
+/// Where the documentation of this exact version is served as plain Markdown, which a web tool
+/// reads without a page around it and which never describes a newer release than this one. A
+/// repository outside GitHub falls back to its own address.
+fn documentation_url() -> String {
+    let repository = env!("CARGO_PKG_REPOSITORY").trim_end_matches('/');
+    let repository = repository.strip_suffix(".git").unwrap_or(repository);
+
+    match repository.strip_prefix("https://github.com/") {
+        Some(path) => format!("https://raw.githubusercontent.com/{path}/v{VERSION}"),
+        None => repository.to_owned(),
     }
 }
 

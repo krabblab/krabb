@@ -72,8 +72,8 @@ The charter guides the model; permissions, approvals, and limits are still enfor
 the host in code.
 The runtime also adds a short description of itself, built from its version, history
 limit, and commands, so the model can explain how Krabb works. When that is not enough
-and the model has a web tool, it points the model to the Krabb repository's
-documentation. Each turn also states the conversation's own effective settings: its
+and the model has a web tool, it points the model to the user guides and the
+maintainer handbook of its own version. Each turn also states the conversation's own effective settings: its
 configuration section, model, installed plugins, and whether workspace tools,
 schedules, and memory are on. For each one that is off, it names the first
 unmet requirement and the exact `krabb config set` or `krabb plugin install` command

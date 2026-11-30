@@ -38,22 +38,20 @@ addresses, rechecks redirects, caps redirects at three and response bodies at
 deadline and a four-request concurrency limit. The plugin declares its network
 permission in the manifest.
 
-Approved shell commands run in the first place available: the container sandbox when one
-is configured, then the OS sandbox, then the host as the daemon's user. The OS sandbox is
-Landlock on Linux 5.13 or later and `sandbox-exec` on macOS; Windows has none. It lets
-commands read and write only the workspace and a private temporary folder (also their
-`HOME` and `TMPDIR`), read system paths such as `/usr`, `/bin`, `/lib`, and `/etc`, and
-use IP networking but no new Unix socket or io_uring. The host's `reach` argument adds
-read access to the user's home (`home`) or the whole filesystem (`system`), or runs the
-call unconfined (`host`); the paths the host
-lists in `KRABB_HIDDEN`, or `KRABB_HOME` without that list, stay out of reach below every
-granted folder. Commands start in
-their own process group on Unix
-and in a Job Object on Windows. Linux also sets no-new-privileges and rejects process-group
-and session changes, so descendants cannot escape cancellation. macOS and other Unix hosts
-have no equivalent restriction: a descendant that starts its own session survives
-cancellation, and setuid programs outside the macOS sandbox keep their privileges. The
-host shell has the daemon user's file access, so its workspace limit is advisory.
+Approved shell commands run in the first place available: the container sandbox when one is
+configured, then the OS sandbox, then the host as the daemon's user. The OS sandbox is Landlock on
+Linux 5.13 or later and `sandbox-exec` on macOS; Windows has none. It lets commands read and write
+only the workspace and a private temporary folder (also their `HOME` and `TMPDIR`), read system
+paths such as `/usr`, `/bin`, `/lib`, and `/etc`, and use IP networking but no new Unix socket or
+io_uring. The host's `reach` argument adds read access to the user's home (`home`) or the whole
+filesystem (`system`), or runs the call unconfined (`host`); the paths the host lists in
+`KRABB_HIDDEN`, or every folder of Krabb's home without that list, stay out of reach everywhere,
+system paths included. Commands start in their own process group on Unix and in a Job Object on
+Windows. Linux also sets no-new-privileges and rejects process-group and session changes, so
+descendants cannot escape cancellation. macOS and other Unix hosts have no equivalent restriction: a
+descendant that starts its own session survives cancellation, and setuid programs outside the macOS
+sandbox keep their privileges. The host shell has the daemon user's file access, so its workspace
+limit is advisory.
 To configure the sandbox, set `KRABB_SANDBOX_RUNTIME` to `docker` or
 `podman` and `KRABB_SANDBOX_IMAGE` to an image already available locally.
 The tools plugin never pulls images. The container has no network, a read-only

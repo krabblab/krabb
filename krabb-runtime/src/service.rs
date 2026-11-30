@@ -1296,6 +1296,12 @@ pub(crate) fn service_action_with(
         );
     }
 
+    // An administrator's command may have written into the system home as root, which the
+    // service could not read once it runs as its own account.
+    if matches!(action, ServiceAction::Start | ServiceAction::Restart) {
+        crate::system::give_back()?;
+    }
+
     let previous = service_manager_state()?;
 
     if let Some(start) = service_action_start(action)

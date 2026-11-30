@@ -128,8 +128,9 @@ pub(super) fn prepare(
     Ok(staged)
 }
 
-/// Stages the newest version of each official plugin the downloaded host cannot load, and
-/// rejects other plugins it cannot load, then saves the plan for the new host.
+/// Stages the newest version of each unpinned official plugin, and of each pinned one the
+/// downloaded host cannot load, rejects other plugins it cannot load, then saves the plan for the
+/// new host.
 pub(super) fn plugins(
     staged: &mut Staged,
     lock: &Lock,

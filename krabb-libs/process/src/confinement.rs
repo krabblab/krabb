@@ -159,6 +159,25 @@ fn carve(root: &Path, hidden: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
     Ok(parts)
 }
 
+/// The parts of the SYSTEM paths commands read that hold none of the HIDDEN paths, since a
+/// system install keeps its own folders there, in `/etc/krabb` or `/Library`. A system path this
+/// machine lacks is left out. A carved path is granted entry by entry, so an entry added later
+/// stays out of reach until the next sandbox, which each tool call builds afresh.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn system_reads(system: &[&str], hidden: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
+    let mut parts = Vec::new();
+
+    for path in system {
+        let Ok(path) = Path::new(path).canonicalize() else {
+            continue;
+        };
+
+        parts.extend(carve(&path, hidden)?);
+    }
+
+    Ok(parts)
+}
+
 /// A sandbox that lets commands read and write only some folders and a private temporary
 /// folder, and read the system paths needed to run programs.
 #[derive(Debug)]
@@ -168,6 +187,12 @@ pub struct Confinement {
 
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     granted: Vec<(PathBuf, bool)>,
+
+    #[cfg(target_os = "macos")]
+    system: Vec<PathBuf>,
+
+    #[cfg(target_os = "macos")]
+    hidden: Vec<PathBuf>,
 
     #[cfg(target_os = "linux")]
     ruleset: Arc<OwnedFd>,
@@ -194,7 +219,7 @@ impl Confinement {
         let granted = granted(&roots, &hidden)?;
         let temp = temp()?;
 
-        let confinement = Self::build(mechanism, roots, granted, temp.clone());
+        let confinement = Self::build(mechanism, roots, granted, hidden, temp.clone());
 
         if confinement.is_err() {
             let _ = std::fs::remove_dir_all(&temp);
@@ -208,22 +233,38 @@ impl Confinement {
         _: Mechanism,
         roots: Vec<PathBuf>,
         granted: Vec<(PathBuf, bool)>,
+        hidden: Vec<PathBuf>,
         temp: PathBuf,
     ) -> io::Result<Self> {
         let mut rules = granted.clone();
 
         rules.push((temp.clone(), true));
 
-        let ruleset = crate::landlock::ruleset(&rules, crate::landlock::abi())?;
+        let system = system_reads(&crate::landlock::SYSTEM, &hidden)?;
+        let ruleset = crate::landlock::ruleset(&rules, &system, crate::landlock::abi())?;
 
         Ok(Self { roots, temp, granted, ruleset: Arc::new(ruleset) })
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     fn build(
         _: Mechanism,
         roots: Vec<PathBuf>,
         granted: Vec<(PathBuf, bool)>,
+        hidden: Vec<PathBuf>,
+        temp: PathBuf,
+    ) -> io::Result<Self> {
+        let system = system_reads(&crate::seatbelt::SYSTEM, &hidden)?;
+
+        Ok(Self { roots, temp, granted, system, hidden })
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    fn build(
+        _: Mechanism,
+        roots: Vec<PathBuf>,
+        granted: Vec<(PathBuf, bool)>,
+        _: Vec<PathBuf>,
         temp: PathBuf,
     ) -> io::Result<Self> {
         Ok(Self { roots, temp, granted })
@@ -270,9 +311,17 @@ impl Confinement {
 
         command
             .arg("-p")
-            .arg(crate::seatbelt::profile(&writable))
+            .arg(crate::seatbelt::profile(self.system.len(), self.hidden.len(), &writable))
             .arg("-D")
             .arg(define("TEMP", &self.temp));
+
+        for (index, path) in self.system.iter().enumerate() {
+            command.arg("-D").arg(define(&format!("SYSTEM{index}"), path));
+        }
+
+        for (index, path) in self.hidden.iter().enumerate() {
+            command.arg("-D").arg(define(&format!("HIDDEN{index}"), path));
+        }
 
         for (index, (path, _)) in self.granted.iter().enumerate() {
             command.arg("-D").arg(define(&format!("GRANT{index}"), path));
@@ -363,6 +412,21 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn keeps_hidden_paths_out_of_the_system_reads() {
+        let system = Folder::new("system");
+
+        for name in ["keep", "krabb"] {
+            std::fs::create_dir(system.0.join(name)).unwrap();
+        }
+
+        let root = system.0.to_str().unwrap();
+        let reads = super::system_reads(&[root, "/krabb-missing"], &[system.0.join("krabb")]);
+
+        assert_eq!(reads.unwrap(), vec![system.0.join("keep")]);
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
