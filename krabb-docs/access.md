@@ -184,8 +184,8 @@ When settings meet, the first of these that applies decides:
 | `advisory` | No container or OS sandbox is available, so commands can open any file Krabb's user can |
 | `unconfined` | The role has `system` files and `full` admin rights, so the shell runs without limits |
 
-Visibility is always enforced by Krabb itself. Windows has no OS sandbox, so file limits
-there are advisory unless a container is configured.
+Visibility is always enforced by Krabb itself, and file limits are enforced by the OS sandbox
+on Linux, macOS, and Windows, or by a configured container.
 
 ## Risky Settings
 

@@ -16,11 +16,16 @@ use std::{os::fd::OwnedFd, sync::Arc};
 
 static TEMPS: AtomicU64 = AtomicU64::new(0);
 
+/// The variable that hands a program the secret naming this machine's sandboxes; confined
+/// commands never inherit it.
+pub const SANDBOX_KEY: &str = "KRABB_SANDBOX_KEY";
+
 /// The operating system sandbox that confines commands on this machine.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Mechanism {
     Landlock,
     Seatbelt,
+    AppContainer,
 }
 
 impl Mechanism {
@@ -35,6 +40,7 @@ impl Mechanism {
         match self {
             Self::Landlock => "Landlock",
             Self::Seatbelt => "the macOS sandbox",
+            Self::AppContainer => "a Windows AppContainer",
         }
     }
 }
@@ -50,9 +56,15 @@ fn detect() -> Option<Mechanism> {
     crate::seatbelt::available().then_some(Mechanism::Seatbelt)
 }
 
+#[cfg(windows)]
+fn detect() -> Option<Mechanism> {
+    Some(Mechanism::AppContainer)
+}
+
 #[cfg(not(any(
     all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")),
-    target_os = "macos"
+    target_os = "macos",
+    windows
 )))]
 fn detect() -> Option<Mechanism> {
     None
@@ -81,6 +93,29 @@ pub fn roots(level: Option<&str>, root: &Path, home: Option<&Path>) -> Option<Ve
     Some(roots)
 }
 
+/// PATH resolved, without the `\\?\` prefix Windows adds, which cmd and some programs cannot
+/// use as a folder.
+fn canonical(path: &Path) -> io::Result<PathBuf> {
+    let real = path.canonicalize()?;
+
+    #[cfg(windows)]
+    let real = crate::appcontainer::plain(&real);
+
+    Ok(real)
+}
+
+/// The program that starts confined commands: this one, which runs the helper first thing.
+#[cfg(windows)]
+fn helper() -> io::Result<PathBuf> {
+    // Test harnesses cannot run the helper, so tests name a binary Cargo built for them.
+    #[cfg(debug_assertions)]
+    if let Some(helper) = std::env::var_os("KRABB_CONFINE_EXE") {
+        return Ok(PathBuf::from(helper));
+    }
+
+    std::env::current_exe()
+}
+
 /// PATH with its longest existing prefix resolved, so a hidden file that does not exist yet
 /// still names the folder it would appear in.
 fn resolve(path: &Path) -> PathBuf {
@@ -88,7 +123,7 @@ fn resolve(path: &Path) -> PathBuf {
     let mut prefix = path;
 
     loop {
-        if let Ok(real) = prefix.canonicalize() {
+        if let Ok(real) = canonical(prefix) {
             return rest.iter().rev().fold(real, |path, part| path.join(part));
         }
 
@@ -107,6 +142,7 @@ fn resolve(path: &Path) -> PathBuf {
 /// outside the sandbox. It is granted on purpose, so a hidden path at or above it does not narrow
 /// it: the workspace inside Krabb's home stays reachable while the rest of that home does not.
 /// Any other root inside a hidden path is left out whole.
+#[cfg(not(windows))]
 fn granted(roots: &[PathBuf], hidden: &[PathBuf]) -> io::Result<Vec<(PathBuf, bool)>> {
     let mut parts = Vec::new();
 
@@ -135,6 +171,7 @@ fn granted(roots: &[PathBuf], hidden: &[PathBuf]) -> io::Result<Vec<(PathBuf, bo
 /// itself when it holds none of them, otherwise each entry beside the way to one. A symbolic
 /// link counts as its target, since the sandbox follows it, and one that does not lead further
 /// below ROOT is left out, so carving never loops and never reaches past ROOT.
+#[cfg(not(windows))]
 fn carve(root: &Path, hidden: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
     if !hidden.iter().any(|path| path.starts_with(root)) {
         return Ok(vec![root.to_path_buf()]);
@@ -196,6 +233,12 @@ pub struct Confinement {
 
     #[cfg(target_os = "linux")]
     ruleset: Arc<OwnedFd>,
+
+    #[cfg(windows)]
+    mode: crate::appcontainer::Mode,
+
+    #[cfg(windows)]
+    helper: PathBuf,
 }
 
 impl Confinement {
@@ -214,9 +257,17 @@ impl Confinement {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "A sandbox needs a folder."));
         }
 
-        let roots = roots.iter().map(|root| root.canonicalize()).collect::<io::Result<Vec<_>>>()?;
+        let roots = roots.iter().map(|root| canonical(root)).collect::<io::Result<Vec<_>>>()?;
         let hidden = hidden.iter().map(|path| resolve(path)).collect::<Vec<_>>();
+
+        // Windows hides paths with access entries and labels instead of granting around them,
+        // so it never walks a granted folder.
+        #[cfg(windows)]
+        let granted = vec![(roots[0].clone(), true)];
+
+        #[cfg(not(windows))]
         let granted = granted(&roots, &hidden)?;
+
         let temp = temp()?;
 
         let confinement = Self::build(mechanism, roots, granted, hidden, temp.clone());
@@ -259,7 +310,27 @@ impl Confinement {
         Ok(Self { roots, temp, granted, system, hidden })
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(windows)]
+    fn build(
+        _: Mechanism,
+        roots: Vec<PathBuf>,
+        granted: Vec<(PathBuf, bool)>,
+        hidden: Vec<PathBuf>,
+        temp: PathBuf,
+    ) -> io::Result<Self> {
+        use crate::appcontainer::{Mode, container, prepare};
+
+        // One folder fits an AppContainer; reading the person's files too needs low integrity.
+        let mode = if roots.len() > 1 { Mode::Low } else { Mode::Container(container(&roots[0])) };
+
+        let hidden = hidden.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+
+        prepare(&mode, &roots[0], &temp, &hidden)?;
+
+        Ok(Self { roots, temp, granted, mode, helper: helper()? })
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     fn build(
         _: Mechanism,
         roots: Vec<PathBuf>,
@@ -291,6 +362,8 @@ impl Confinement {
         for name in ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"] {
             command.env_remove(name);
         }
+
+        command.env_remove(SANDBOX_KEY);
 
         command
     }
@@ -331,7 +404,17 @@ impl Confinement {
         command
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    // The helper in this same binary starts PROGRAM with the confined token.
+    #[cfg(windows)]
+    fn wrap(&self, program: &OsStr) -> Command {
+        let mut command = Command::new(&self.helper);
+
+        command.arg(crate::appcontainer::FLAG).arg(self.mode.spec());
+        command.arg(crate::appcontainer::locate(program));
+        command
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     fn wrap(&self, program: &OsStr) -> Command {
         Command::new(program)
     }
@@ -353,7 +436,7 @@ fn define(name: &str, path: &Path) -> OsString {
 }
 
 fn temp() -> io::Result<PathBuf> {
-    let parent = std::env::temp_dir().canonicalize()?;
+    let parent = canonical(&std::env::temp_dir())?;
 
     for _ in 0..16 {
         let nonce = TEMPS.fetch_add(1, Ordering::Relaxed);

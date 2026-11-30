@@ -1794,6 +1794,13 @@ pub async fn daemon() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     serve().await
 }
 
+/// Runs the sandbox helper and exits when this process started as one, which on Windows is how
+/// a confined command starts; elsewhere it does nothing.
+pub fn confined() {
+    #[cfg(windows)]
+    krabb_process::confined();
+}
+
 /// The per-user logon task's entry: runs the daemon with the variables saved at ENVIRONMENT.
 #[cfg(windows)]
 pub async fn logon_task(

@@ -64,6 +64,16 @@ static FETCHES: OnceLock<Arc<Semaphore>> = OnceLock::new();
 static TEMP_FILES: AtomicU64 = AtomicU64::new(0);
 
 fn main() -> std::process::ExitCode {
+    // A command this program confines on Windows starts through it again.
+    #[cfg(windows)]
+    krabb_process::confined();
+
+    // The host hands over the secret that names this machine's sandboxes.
+    #[cfg(windows)]
+    if let Some(key) = std::env::var_os(krabb_process::SANDBOX_KEY) {
+        krabb_process::sandbox_key(&key.to_string_lossy());
+    }
+
     // An approved admin command on Windows reaches the admin task through this program.
     #[cfg(windows)]
     krabb_process::elevation::requester();
@@ -808,7 +818,13 @@ fn sudo_note(command: &str) -> String {
 
 #[cfg(any(windows, test))]
 fn windows_shell(mut process: Command, command: &str) -> Command {
+    // cmd never undoes the quoting Rust adds around an argument, so the script goes as written.
+    #[cfg(windows)]
+    process.raw_arg(krabb_process::cmd_arguments(command));
+
+    #[cfg(not(windows))]
     process.args(["/C", command]);
+
     process.env("NoDefaultCurrentDirectoryInExePath", "1");
     process
 }
