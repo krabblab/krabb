@@ -79,6 +79,7 @@ mod lifecycle;
 mod listing;
 mod locks;
 pub(crate) mod logging;
+mod logon;
 mod media;
 mod messaging;
 mod migrate;
@@ -1784,6 +1785,14 @@ fn root_help_requested(args: &[String]) -> bool {
 pub async fn daemon() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     logging::initialize(logging::Mode::Daemon);
     serve().await
+}
+
+/// The per-user logon task's entry: runs the daemon with the variables saved at ENVIRONMENT.
+#[cfg(windows)]
+pub async fn logon_task(
+    environment: std::path::PathBuf,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    logon::task(environment).await
 }
 
 #[cfg(windows)]

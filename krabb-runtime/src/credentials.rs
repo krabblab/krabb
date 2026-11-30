@@ -212,16 +212,23 @@ fn unsealed(bytes: Vec<u8>) -> Result<Vec<u8>, Error> {
     }
 
     krabb_file::unseal(&bytes).ok_or_else(|| {
-        "Credential encryption key cannot be unsealed on this machine, which happens after it \
-         is copied from another one, so save the credentials again with `krabb plugin setup`."
+        "Credential encryption key cannot be unsealed here, which happens after it is copied \
+         from another machine or account, so save the credentials again with `krabb plugin \
+         setup`."
             .into()
     })
 }
 
-/// Who may unseal the key. The Windows Service runs as its own account and shares the person's
-/// key, which it could not unseal for theirs, so the key is sealed for the machine: a copy taken
-/// to another machine still cannot be read.
+/// Who may unseal the key. A logon task runs as its person, so the key is sealed for them; the
+/// Windows Service runs as its own account and shares the person's key, which it could not unseal
+/// for theirs, so there the key is sealed for the machine: a copy taken elsewhere still cannot be
+/// read.
 fn scope() -> krabb_file::Scope {
+    #[cfg(target_os = "windows")]
+    if crate::logon::chosen() {
+        return krabb_file::Scope::User;
+    }
+
     krabb_file::Scope::Machine
 }
 

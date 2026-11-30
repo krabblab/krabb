@@ -1,0 +1,526 @@
+//! The per-user service on Windows: a Task Scheduler task that starts Krabb when its person signs
+//! in, since a Windows Service needs an administrator and runs apart from the person's session.
+//!
+//! A scheduled task cannot set variables and shows a console program's window, so the task starts
+//! the daemon through a headless console with `--task`, and the daemon starts itself again with
+//! the service's variables inside a job that ends with it, starting it again whenever it ends
+//! unless a stop asked it to.
+
+#[cfg(any(target_os = "windows", test))]
+use std::path::Path;
+
+#[cfg(target_os = "windows")]
+use std::path::PathBuf;
+
+#[cfg(any(target_os = "windows", test))]
+use crate::*;
+
+/// The task's name in the person's Task Scheduler library.
+#[cfg(target_os = "windows")]
+pub(crate) const TASK: &str = "Krabb";
+
+/// How long the daemon may take to answer a request to end.
+#[cfg(target_os = "windows")]
+const SHUTDOWN_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How long a stop waits for the daemon to end on its own before ending the task.
+#[cfg(target_os = "windows")]
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The longest pause before the launcher starts a failed daemon again.
+#[cfg(target_os = "windows")]
+const RESTART_CAP: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What the launcher needs, saved beside the task definition because a task holds neither.
+#[cfg(target_os = "windows")]
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
+pub(crate) struct Saved {
+    pub daemon: PathBuf,
+    pub variables: std::collections::BTreeMap<String, String>,
+}
+
+/// Where the launcher's settings for the task definition at PATH live.
+#[cfg(target_os = "windows")]
+pub(crate) fn saved_path(path: &Path) -> PathBuf {
+    path.with_file_name("service-environment.json")
+}
+
+/// The marker a stop leaves beside the settings, so the launcher ends with the daemon instead
+/// of starting it again.
+#[cfg(target_os = "windows")]
+fn stop_path(path: &Path) -> PathBuf {
+    path.with_file_name("service-stop")
+}
+
+/// The lock a running launcher holds beside the settings at PATH.
+#[cfg(target_os = "windows")]
+const LAUNCHER: &str = ".logon.lock";
+
+/// The running launcher's process ID, for a stop it does not answer.
+#[cfg(target_os = "windows")]
+fn launcher_path(path: &Path) -> PathBuf {
+    path.with_file_name("service-launcher.pid")
+}
+
+/// Whether a launcher for the task at PATH runs, which Task Scheduler may no longer show after
+/// ending the task.
+#[cfg(target_os = "windows")]
+fn launching(path: &Path) -> bool {
+    let folder = path.parent().unwrap_or(Path::new("."));
+
+    matches!(crate::lock_at(folder, LAUNCHER), Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists)
+}
+
+/// The task definition for the account SID that runs DAEMON with the settings at SAVED.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn definition(daemon: &Path, saved: &Path, sid: &str) -> String {
+    let arguments = format!("--headless \"{}\" --task \"{}\"", daemon.display(), saved.display());
+
+    let escape = |value: &str| {
+        value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    };
+
+    let (sid, arguments) = (escape(sid), escape(&arguments));
+
+    // The launcher restarts a failed daemon itself; Task Scheduler only retries a failed launch.
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Runs Krabb while its person is signed in.</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>{sid}</UserId>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>{sid}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>true</Hidden>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <RestartOnFailure>
+      <Interval>PT1M</Interval>
+      <Count>999</Count>
+    </RestartOnFailure>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>conhost.exe</Command>
+      <Arguments>{arguments}</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+"#
+    )
+}
+
+/// TEXT as UTF-16 with a byte order mark, which Task Scheduler expects for an imported task.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn utf16(text: &str) -> Vec<u8> {
+    let mut bytes = vec![0xFF, 0xFE];
+
+    bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+    bytes
+}
+
+/// The account SID in a line of `whoami /user /fo csv /nh`.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn sid(line: &str) -> Option<String> {
+    let sid = line.trim().rsplit(',').next()?.trim().trim_matches('"');
+
+    sid.starts_with("S-1-").then(|| sid.to_owned())
+}
+
+/// The service state for a task STATE as PowerShell names it.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn task_state(state: &str) -> ServiceState {
+    match state.trim() {
+        "Running" => ServiceState::Active,
+        "Queued" => ServiceState::Starting,
+        _ => ServiceState::Inactive,
+    }
+}
+
+/// Whether this Windows install runs as a logon task: not a system install, and not one an
+/// earlier release installed as a Windows Service, which keeps working as it was.
+#[cfg(target_os = "windows")]
+pub(crate) fn chosen() -> bool {
+    !krabb_file::system() && !windows_service_present()
+}
+
+#[cfg(target_os = "windows")]
+fn windows_service_present() -> bool {
+    std::process::Command::new("sc.exe")
+        .args(["query", "Krabb"])
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+/// Whether the definition at PATH is a logon task Krabb registered.
+#[cfg(target_os = "windows")]
+pub(crate) fn installed(path: &Path) -> bool {
+    saved_path(path).is_file()
+}
+
+#[cfg(target_os = "windows")]
+fn load(path: &Path) -> Result<Saved, PluginError> {
+    read(&saved_path(path))
+}
+
+/// The settings saved at SAVED.
+#[cfg(target_os = "windows")]
+fn read(saved: &Path) -> Result<Saved, PluginError> {
+    let bytes = krabb_file::load(saved, 1024 * 1024)?.ok_or(
+        "The logon task's settings are missing, so reinstall it with `krabb service install --force`.",
+    )?;
+
+    Ok(serde_json::from_slice(&bytes).map_err(|_| "The logon task's settings are invalid.")?)
+}
+
+/// The variables the logon task at PATH runs the daemon with.
+#[cfg(target_os = "windows")]
+pub(crate) fn environment(path: &Path) -> Option<Vec<(String, String)>> {
+    load(path).ok().map(|saved| saved.variables.into_iter().collect())
+}
+
+/// The signed-in account's SID, which names the person to Task Scheduler for local, Microsoft,
+/// and work accounts alike.
+#[cfg(target_os = "windows")]
+fn account() -> Result<String, PluginError> {
+    let output =
+        command_output(std::process::Command::new("whoami").args(["/user", "/fo", "csv", "/nh"]))?;
+
+    sid(&String::from_utf8_lossy(&output.stdout))
+        .ok_or_else(|| "Could not tell which account is signed in.".into())
+}
+
+/// Saves the settings and definition at PATH and registers the task, putting the previous files
+/// back when anything fails. Like the other systems' definitions, this never restarts a running
+/// daemon: its callers start, stop, or restart it, and the daemon may be one of them.
+#[cfg(target_os = "windows")]
+pub(crate) fn install(
+    daemon: &Path,
+    environment: &[(String, String)],
+    path: &Path,
+) -> Result<(), PluginError> {
+    let saved = saved_path(path);
+    let account = account()?;
+
+    let settings =
+        Saved { daemon: daemon.to_path_buf(), variables: environment.iter().cloned().collect() };
+
+    let previous = [&saved, path].map(|file| std::fs::read(file).ok());
+
+    let registered = (|| -> Result<(), PluginError> {
+        krabb_file::save(&saved, serde_json::to_vec(&settings)?)?;
+        krabb_file::private(&saved)?;
+        krabb_file::save(path, utf16(&definition(daemon, &saved, &account)))?;
+
+        let file = path.display().to_string();
+
+        schtasks(&["/Create", "/TN", TASK, "/XML", &file, "/F"], "register the logon task")
+    })();
+
+    if registered.is_err() {
+        for (file, bytes) in [&saved, path].into_iter().zip(previous) {
+            let _ = match bytes {
+                Some(bytes) => krabb_file::save(file, bytes),
+                None => std::fs::remove_file(file),
+            };
+        }
+    }
+
+    registered
+}
+
+/// Registers the task at PATH again from its saved settings, with ENVIRONMENT when given.
+#[cfg(target_os = "windows")]
+pub(crate) fn reinstall(
+    path: &Path,
+    environment: Option<&[(String, String)]>,
+) -> Result<(), PluginError> {
+    let saved = load(path)?;
+    let current = saved.variables.into_iter().collect::<Vec<_>>();
+
+    install(&saved.daemon, environment.unwrap_or(&current), path)
+}
+
+/// Stops the task and removes it with its saved settings.
+#[cfg(target_os = "windows")]
+pub(crate) fn remove(path: &Path) -> Result<(), PluginError> {
+    act(path, ServiceAction::Stop)?;
+
+    // A task already deleted by hand leaves only its files to remove.
+    if state()? != ServiceState::NotInstalled {
+        schtasks(&["/Delete", "/TN", TASK, "/F"], "remove the logon task")?;
+    }
+
+    match std::fs::remove_file(saved_path(path)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Starts, stops, or restarts the task defined at PATH. A stop marks itself and asks the daemon
+/// to end, so the launcher ends with it, and ends the launcher only when it does not. A restart
+/// only asks the daemon to end: the launcher starts it again, which works when the daemon asks
+/// for it too.
+#[cfg(target_os = "windows")]
+pub(crate) fn act(path: &Path, action: ServiceAction) -> Result<(), PluginError> {
+    let state = state()?;
+
+    if state == ServiceState::NotInstalled && action != ServiceAction::Stop {
+        return Err(
+            "The logon task is missing, so reinstall it with `krabb service install --force`."
+                .into(),
+        );
+    }
+
+    let running = state == ServiceState::Active || launching(path);
+
+    match action {
+        ServiceAction::Start if running => Ok(()),
+        ServiceAction::Stop if !running => Ok(()),
+        ServiceAction::Restart if running => shutdown(path),
+
+        ServiceAction::Start | ServiceAction::Restart => {
+            let _ = std::fs::remove_file(stop_path(path));
+
+            schtasks(&["/Run", "/TN", TASK], "start the logon task")
+        }
+
+        ServiceAction::Stop => stop(path),
+    }
+}
+
+/// Stops the launcher of the task at PATH and the daemon it runs, waiting until the launcher
+/// lets go of its lock, so no process holds the binaries an update replaces.
+#[cfg(target_os = "windows")]
+fn stop(path: &Path) -> Result<(), PluginError> {
+    krabb_file::save(stop_path(path), b"")?;
+    shutdown(path)?;
+
+    let released = || {
+        let deadline = std::time::Instant::now() + STOP_WAIT;
+
+        while std::time::Instant::now() < deadline {
+            if !launching(path) {
+                return true;
+            }
+
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+
+        false
+    };
+
+    if released() {
+        return Ok(());
+    }
+
+    // The job ends the daemon with its launcher, so ending the launcher's tree ends both.
+    let _ = schtasks(&["/End", "/TN", TASK], "stop the logon task");
+
+    if let Ok(id) = std::fs::read_to_string(launcher_path(path)) {
+        let _ = command_output(std::process::Command::new("taskkill.exe").args([
+            "/PID",
+            id.trim(),
+            "/T",
+            "/F",
+        ]));
+    }
+
+    if released() {
+        Ok(())
+    } else {
+        Err("The logon task did not stop, so end krabb-daemon.exe in Task Manager.".into())
+    }
+}
+
+/// Asks the daemon of the task at PATH to end, through its own home, giving up after a while
+/// when it does not answer.
+#[cfg(target_os = "windows")]
+fn shutdown(path: &Path) -> Result<(), PluginError> {
+    let home = load(path)?
+        .variables
+        .get("KRABB_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(crate::home::home);
+
+    let _ = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+        let call = crate::ipc::call(&home, "shutdown", serde_json::json!({}));
+
+        runtime.block_on(tokio::time::timeout(SHUTDOWN_WAIT, call)).ok()
+    })
+    .join();
+
+    Ok(())
+}
+
+/// The task's state. PowerShell reports it in English whatever the system's language, unlike
+/// `schtasks /Query`.
+#[cfg(target_os = "windows")]
+pub(crate) fn state() -> Result<ServiceState, PluginError> {
+    let query = format!("(Get-ScheduledTask -TaskName '{TASK}' -ErrorAction Stop).State");
+
+    let output = command_output(std::process::Command::new("powershell.exe").args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        &query,
+    ]))?;
+
+    if !output.status.success() {
+        return Ok(ServiceState::NotInstalled);
+    }
+
+    Ok(task_state(&String::from_utf8_lossy(&output.stdout)))
+}
+
+#[cfg(target_os = "windows")]
+fn schtasks(args: &[&str], what: &str) -> Result<(), PluginError> {
+    let output = command_output(std::process::Command::new("schtasks.exe").args(args))?;
+
+    if output.status.success() {
+        return Ok(());
+    }
+
+    Err(format!("Could not {what}. {}", windows_command_detail(&output)).into())
+}
+
+/// Runs the daemon with the settings saved at SAVED, starting it again whenever it ends: at
+/// once after it ends cleanly, as a restart does, and after a pause that grows up to
+/// `RESTART_CAP` after a failure. It ends when a stop made after it started asks it to, and
+/// leaves the work to a launcher that already runs, such as one a forced end left behind.
+#[cfg(target_os = "windows")]
+pub async fn task(saved: PathBuf) -> Result<(), PluginError> {
+    let settings = read(&saved)?;
+    let folder = saved.parent().ok_or("The logon task's settings have no folder.")?;
+
+    let _launcher = match crate::lock_at(folder, LAUNCHER) {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+
+    krabb_file::save(launcher_path(&saved), std::process::id().to_string())?;
+
+    let stop = stop_path(&saved);
+    let launched = std::time::SystemTime::now();
+
+    // A stop before this sign-in no longer applies; one made after it starts does.
+    let stopped = || {
+        let made = std::fs::metadata(&stop).and_then(|metadata| metadata.modified());
+
+        match made {
+            Ok(made) if made >= launched => true,
+
+            Ok(_) => {
+                let _ = std::fs::remove_file(&stop);
+                false
+            }
+
+            Err(_) => false,
+        }
+    };
+
+    let mut pause = std::time::Duration::from_secs(1);
+
+    while !stopped() {
+        let started = std::time::Instant::now();
+        let status = run(&settings.variables).await?;
+
+        // A daemon that ran a while, or ended on purpose, starts again quickly.
+        if status.success() || started.elapsed() > RESTART_CAP * 5 {
+            pause = std::time::Duration::from_secs(1);
+        }
+
+        let resume = std::time::Instant::now() + pause;
+
+        while std::time::Instant::now() < resume && !stopped() {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+
+        if !status.success() {
+            pause = (pause * 2).min(RESTART_CAP);
+        }
+    }
+
+    let _ = std::fs::remove_file(&stop);
+
+    Ok(())
+}
+
+/// Runs the daemon once with VARIABLES inside a job that ends it when this launcher ends.
+#[cfg(target_os = "windows")]
+async fn run(
+    variables: &std::collections::BTreeMap<String, String>,
+) -> Result<std::process::ExitStatus, PluginError> {
+    use std::os::windows::process::CommandExt;
+
+    let job = krabb_process::TerminalJob::new()?;
+
+    let mut child = std::process::Command::new(std::env::current_exe()?)
+        .envs(variables)
+        .creation_flags(krabb_process::CREATE_SUSPENDED)
+        .spawn()?;
+
+    if let Err(error) = job.assign_and_resume(child.id()) {
+        let _ = child.kill();
+
+        return Err(error.into());
+    }
+
+    let status = tokio::task::spawn_blocking(move || child.wait()).await??;
+
+    drop(job);
+    Ok(status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_logon_task_starts_the_daemon_headless_for_its_person() {
+        let task = definition(
+            Path::new(r"C:\Users\Ada\AppData\Local\Programs\Krabb\krabb-daemon.exe"),
+            Path::new(r"C:\Users\Ada\AppData\Roaming\Krabb\service-environment.json"),
+            "S-1-5-21-1&2",
+        );
+
+        assert!(task.contains("<UserId>S-1-5-21-1&amp;2</UserId>"));
+        assert!(task.contains("<LogonType>InteractiveToken</LogonType>"));
+        assert!(task.contains("<Command>conhost.exe</Command>"));
+        assert!(task.contains("--headless &quot;C:\\Users\\Ada\\AppData\\Local\\Programs\\Krabb\\krabb-daemon.exe&quot; --task"));
+        assert!(task.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
+
+        let bytes = utf16("<T/>");
+
+        assert_eq!(&bytes[..4], &[0xFF, 0xFE, b'<', 0]);
+        assert_eq!(task_state("Running\r\n"), ServiceState::Active);
+        assert_eq!(task_state("Ready"), ServiceState::Inactive);
+        assert_eq!(
+            sid("\"desk\\ada\",\"S-1-5-21-7-8-9-1001\"\r\n").as_deref(),
+            Some("S-1-5-21-7-8-9-1001")
+        );
+
+        assert_eq!(sid("\"desk\\ada\",\"\""), None);
+    }
+}

@@ -21,6 +21,9 @@ const PLUGINS_WAIT: Duration = Duration::from_secs(30);
 const EXCLUDED: &[&str] = &["media", "workspaces"];
 const CONFIG: [&str; 2] = ["config.toml", "plugins.lock"];
 
+/// The logon task's settings beside its definition on Windows.
+const SETTINGS: &str = "service-environment.json";
+
 /// Recovery point record; a binary restored from it must be able to read it.
 #[derive(Debug, Deserialize, Serialize)]
 pub(super) struct Point {
@@ -97,7 +100,12 @@ pub(super) fn create(
         let definition = match definition {
             Some(path) => {
                 let (parent, name) = split(path)?;
-                let entries = recovery::save(parent, &directory.join("service"), &[name])?;
+
+                // A logon task keeps its variables beside its definition, so they go back too.
+                let names = [name, SETTINGS.to_owned()];
+                let names = if parent.join(SETTINGS).is_file() { &names[..] } else { &names[..1] };
+
+                let entries = recovery::save(parent, &directory.join("service"), names)?;
 
                 Some(Saved { path: path.to_path_buf(), entries })
             }
@@ -413,12 +421,15 @@ pub(super) fn put_back(
     }
 
     let store = directory.join("service");
+    let (parent, _) = split(service)?;
 
-    if std::fs::read(store.join(&name)).ok() == std::fs::read(service).ok() {
+    let same =
+        |name: &str| std::fs::read(store.join(name)).ok() == std::fs::read(parent.join(name)).ok();
+    let settings = saved.entries.len() > 1;
+
+    if same(&name) && (!settings || same(SETTINGS)) {
         return Ok(false);
     }
-
-    let (parent, _) = split(service)?;
 
     recovery::restore(parent, &store, &saved.entries)?;
 
@@ -431,6 +442,10 @@ fn confined(saved: &Saved) -> Result<String, PluginError> {
 
     match saved.entries.as_slice() {
         [entry] if entry.path == name && entry.present => Ok(name),
+
+        [entry, settings] if entry.path == name && entry.present && settings.path == SETTINGS => {
+            Ok(name)
+        }
 
         _ => Err("The recovery point names a service definition Krabb did not save, so it was \
                   not restored."

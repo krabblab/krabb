@@ -14,6 +14,13 @@ async fn main() -> ExitCode {
         return run(async { krabb_runtime::service_dispatch() }).await;
     }
 
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).is_some_and(|argument| argument == "--task")
+        && let Some(environment) = std::env::args_os().nth(2)
+    {
+        return run(krabb_runtime::logon_task(environment.into())).await;
+    }
+
     run(krabb_runtime::daemon()).await
 }
 
@@ -35,6 +42,7 @@ where
 
 fn sentence(value: String) -> String {
     let value = value.trim().trim_end_matches('.');
+
     let mut chars = value.chars();
 
     match chars.next() {
@@ -54,6 +62,7 @@ mod tests {
     #[tokio::test]
     async fn returns_success_or_failure() {
         assert_eq!(super::run(async { Ok(()) }).await, std::process::ExitCode::SUCCESS);
+
         let error: Box<dyn std::error::Error + Send + Sync> = "failed".into();
 
         assert_eq!(super::run(async { Err(error) }).await, std::process::ExitCode::FAILURE);
