@@ -76,7 +76,8 @@ const INPUT_CLOSED: &str = concat!(
 
 const INPUT_MAX_ROWS: usize = 5;
 const COMPOSER_GAP_ROWS: u16 = 1;
-const MESSAGE_GAP_ROWS: usize = 2;
+/// The shortest window that leaves a blank row between the tab bar and the conversation.
+const BAR_GAP_HEIGHT: u16 = 12;
 const GENERATION_FRAME_INTERVAL: Duration = Duration::from_millis(40);
 const TYPEWRITER_INTERVAL: Duration = Duration::from_millis(16);
 const SESSION_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
@@ -97,6 +98,13 @@ const BACKGROUND_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const TYPEWRITER_BACKLOG: usize = 96;
 const TYPEWRITER_BURST: usize = 2;
 const TYPEWRITER_CATCHUP_BURST: usize = 12;
+
+/// How far the typewriter looks ahead for the end of a link or table it reveals whole. A longer
+/// one is typed out like any other text, so a stray bracket never stalls the reply.
+const REVEAL_LOOKAHEAD: usize = 4096;
+
+/// How long a link label may be before a bracket counts as plain text.
+const LINK_LABEL_LIMIT: usize = 256;
 
 const STATUSLINE_ITEMS: [(&str, &str); 6] = [
     ("Title", "title"),
@@ -243,6 +251,9 @@ struct App {
     reusable_layout: Option<TranscriptLayout>,
     reveal_queue: VecDeque<String>,
     reveal_bytes: usize,
+    /// The typewriter waits for the rest of a link or table, so it stops ticking until more
+    /// text arrives or the turn ends.
+    reveal_waiting: bool,
     input: Vec<char>,
     cursor: usize,
     attachments: Vec<crate::attachments::Attachment>,
@@ -776,7 +787,8 @@ where
                 persist_pending(&home, &mut app, host).await;
             }
 
-            _ = tokio::time::sleep(TYPEWRITER_INTERVAL), if !app.reveal_queue.is_empty() => {
+            _ = tokio::time::sleep(TYPEWRITER_INTERVAL), if app.revealing() =>
+            {
                 app.reveal_next();
             }
 
@@ -922,6 +934,12 @@ where
                 crate::EngineEvent::Progress(text) => app.push_progress(&text),
 
                 crate::EngineEvent::DraftDiscarded => app.discard_draft(),
+
+                crate::EngineEvent::DraftReplaced(text) => {
+                    let interactions = app.replace_draft(text);
+
+                    persist_interactions(&home, &mut app, interactions, host).await;
+                }
 
                 crate::EngineEvent::UserSaved(line) => app.mark_user_line_saved(&line),
 
@@ -1692,9 +1710,7 @@ where
                 let replaces = match key.code {
                     KeyCode::Backspace | KeyCode::Delete => true,
 
-                    KeyCode::Char(character) => {
-                        text_key(key.modifiers) && !app.rejects_typing(character)
-                    }
+                    KeyCode::Char(_) => text_key(key.modifiers),
 
                     _ => false,
                 };
@@ -1841,23 +1857,10 @@ where
                 }
 
                 KeyCode::Char('o') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    if !app.session_working || app.input.first() == Some(&'/') {
-                        app.input.insert(app.cursor, '\n');
-                        app.cursor += 1;
-                        app.input_scroll.follow_latest();
-                        app.history_index = None;
-                    }
-                }
-
-                KeyCode::Char(character) if app.rejects_typing(character) => {
-                    app.status = if app.generation_active {
-                        "A response is running, so use approval commands or Esc to interrupt."
-                            .into()
-                    } else if app.compaction_active {
-                        "Krabb is compacting this conversation, so wait for it to finish.".into()
-                    } else {
-                        "This session is busy until Krabb's turn finishes.".into()
-                    };
+                    app.input.insert(app.cursor, '\n');
+                    app.cursor += 1;
+                    app.input_scroll.follow_latest();
+                    app.history_index = None;
                 }
 
                 KeyCode::Char(character) if text_key(key.modifiers) => {
@@ -1870,12 +1873,10 @@ where
                 KeyCode::Enter
                     if key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT) =>
                 {
-                    if !app.session_working || app.input.first() == Some(&'/') {
-                        app.input.insert(app.cursor, '\n');
-                        app.cursor += 1;
-                        app.input_scroll.follow_latest();
-                        app.history_index = None;
-                    }
+                    app.input.insert(app.cursor, '\n');
+                    app.cursor += 1;
+                    app.input_scroll.follow_latest();
+                    app.history_index = None;
                 }
 
                 KeyCode::Backspace if app.input.is_empty() && !app.attachments.is_empty() => {
@@ -2279,11 +2280,8 @@ where
 
             if let Some(attachments) = crate::attachments::pasted(&text) {
                 app.attach(attachments);
-            } else if app.statusline_picker
-                || (app.generation_active || app.compaction_active || app.session_working)
-                    && app.input.first() != Some(&'/')
-            {
-                app.status = "Wait for Krabb's turn to finish before pasting a message.".into();
+            } else if app.statusline_picker {
+                app.status = "Close the status line picker before pasting.".into();
             } else {
                 let text = text.replace("\r\n", "\n").replace('\r', "\n");
 
@@ -2449,6 +2447,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         || app.session_working
         || app.running_command.is_some();
 
+    // The working indicator sits right above the composer, so it needs no gap of its own.
     let composer_gap = if is_working { 0 } else { COMPOSER_GAP_ROWS };
 
     let picker_gap = if popup_rows > 0 { COMPOSER_GAP_ROWS } else { 0 };
@@ -2462,12 +2461,15 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
 
     // The bar appears once a second tab opens, so a single session looks as it always has.
     let (bar_area, main_area) = if app.tab_labels.len() > 1 {
+        // A short window keeps its rows for the conversation rather than the gap under the bar.
+        let gap = u16::from(frame.area().height >= BAR_GAP_HEIGHT);
+
         let rows = Layout::default()
             .direction(Direction::Vertical)
-            .constraints([Constraint::Length(1), Constraint::Min(1)])
+            .constraints([Constraint::Length(1), Constraint::Length(gap), Constraint::Min(1)])
             .split(frame.area());
 
-        (Some(rows[0]), rows[1])
+        (Some(rows[0]), rows[2])
     } else {
         (None, frame.area())
     };
@@ -2578,23 +2580,38 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
 
     let (cursor_x, cursor_y) = input_view.cursor;
     let input_starts = input_view.starts;
-    let input_lines = input_view.rows.into_iter().map(Line::from).collect::<Vec<_>>();
+    let input_lines = input_view
+        .rows
+        .into_iter()
+        .map(|row| match row.strip_prefix(PROMPT).filter(|_| app.theme_enabled) {
+            Some(rest) => Line::from(vec![
+                Span::styled(PROMPT, Style::default().fg(ACCENT_COLOR)),
+                Span::raw(rest.to_owned()),
+            ]),
+
+            None => Line::from(row),
+        })
+        .collect::<Vec<_>>();
+
+    let border_style =
+        if app.theme_enabled { Style::default().fg(Color::DarkGray) } else { Style::default() };
 
     let input = Paragraph::new(input_lines).scroll((input_scroll, 0)).block(
         Block::default()
             .border_type(BorderType::Plain)
             .borders(Borders::TOP | Borders::BOTTOM)
-            .title::<String>(if app.exiting {
-            "Exiting Krabb… | Please wait ".into()
+            .border_style(border_style)
+            .title(composer_title(app.theme_enabled, if app.exiting {
+            String::from("Exiting Krabb… | Please wait ")
         } else if app.statusline_picker {
             "Statusline elements  |  ↑/↓ move  |  Space toggle  |  Enter save  |  Esc cancel "
                 .into()
         } else if app.compaction_active {
             "Compacting conversation  |  Please wait ".into()
         } else if app.generation_active {
-            "Enter queue  |  /queue  |  /approvals  |  /approve <id>  |  Esc interrupt ".into()
+            "Message  |  Enter send  |  Ctrl+O new line  |  Ctrl+V image  |  Esc interrupt ".into()
         } else if app.session_working {
-            "Session busy  |  /approvals  |  /approve <id>  |  /deny <id> ".into()
+            "Message  |  Enter send  |  Ctrl+O new line  |  Ctrl+V image  |  Ctrl+C quit ".into()
         } else if !app.attachments.is_empty() {
             let names = app
                 .attachments
@@ -2606,7 +2623,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             format!("Attached {names}  |  Backspace remove  |  Enter send ")
         } else {
             "Message  |  Enter send  |  Ctrl+O new line  |  Ctrl+V image  |  Esc quit ".into()
-        }),
+        })),
     );
 
     let footer_text = format!(" | {} | /help for commands", app.name);
@@ -2631,7 +2648,17 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     ))
     .style(footer_style);
 
-    let footer = Paragraph::new(footer_text).alignment(Alignment::Right).style(footer_style);
+    let footer_line = if app.theme_enabled {
+        Line::from(vec![
+            Span::raw(" | "),
+            Span::styled(app.name.clone(), Style::default().fg(ACCENT_COLOR)),
+            Span::raw(" | /help for commands"),
+        ])
+    } else {
+        Line::raw(footer_text)
+    };
+
+    let footer = Paragraph::new(footer_line).alignment(Alignment::Right).style(footer_style);
 
     frame.render_widget(
         transcript,
@@ -2896,7 +2923,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     }
 
     if let Some(area) = bar_area {
-        let (line, targets) = tabs::bar(&app.tab_labels, app.current_tab, area);
+        let (line, targets) = tabs::bar(&app.tab_labels, app.current_tab, area, app.theme_enabled);
 
         frame.render_widget(Paragraph::new(line), area);
 
@@ -2993,6 +3020,26 @@ fn action_live(approvals: &[String], command: &str) -> bool {
         Some(("/approve" | "/deny", id)) => approvals.iter().any(|pending| pending == id.trim()),
         _ => false,
     }
+}
+
+/// The composer's title: its first hint names what Enter does now, so it takes the accent when
+/// THEMED, and the other hints stay quiet.
+fn composer_title(themed: bool, title: String) -> Line<'static> {
+    if !themed {
+        return Line::raw(title);
+    }
+
+    let (first, rest) = title.split_once("  |  ").unwrap_or((title.as_str(), ""));
+    let mut spans = vec![Span::styled(
+        first.to_owned(),
+        Style::default().fg(ACCENT_COLOR).add_modifier(Modifier::BOLD),
+    )];
+
+    if !rest.is_empty() {
+        spans.push(Span::styled(format!("  |  {rest}"), Style::default().fg(Color::Gray)));
+    }
+
+    Line::from(spans)
 }
 
 fn generation_status_line(text: &str, elapsed: Duration) -> Line<'static> {
@@ -3429,10 +3476,6 @@ fn layout_transcript(
             if index < lines.len() {
                 rows.text(Line::raw(""), Joint::Break);
 
-                for _ in 1..MESSAGE_GAP_ROWS {
-                    rows.hidden(Line::raw(""));
-                }
-
                 while index < lines.len() && lines[index].is_empty() {
                     index += 1;
                 }
@@ -3689,6 +3732,78 @@ fn wrap_message_body(body: &[&str], name: &str, width: usize, rich: bool) -> Row
     }
 
     rows
+}
+
+/// How the typewriter reveals text that opens a link or a table.
+#[derive(Debug, Eq, PartialEq)]
+enum RevealStep {
+    /// These many bytes at once, the whole link or table.
+    Whole(usize),
+    /// Nothing yet, since the rest may still arrive.
+    Wait,
+    /// The next character alone, as plain text.
+    Plain,
+}
+
+/// How to reveal AHEAD, the queued text, when it opens a link or, at a LINE_START, a table.
+/// Typing out `[label](https://…` or a table whose columns widen with each row reads as broken
+/// markup, so each appears whole once it is complete, or once MORE text can no longer arrive.
+fn reveal_step(ahead: &str, line_start: bool, more: bool) -> RevealStep {
+    let unfinished = || {
+        if more && ahead.len() < REVEAL_LOOKAHEAD { RevealStep::Wait } else { RevealStep::Plain }
+    };
+
+    if line_start && ahead.starts_with('|') {
+        let mut end = 0;
+
+        for line in ahead.split_inclusive('\n') {
+            if !line.starts_with('|') {
+                return RevealStep::Whole(end);
+            }
+
+            end += line.len();
+        }
+
+        return match unfinished() {
+            RevealStep::Plain if !more => RevealStep::Whole(ahead.len()),
+            step => step,
+        };
+    }
+
+    if !ahead.starts_with('[') {
+        return RevealStep::Plain;
+    }
+
+    let Some(close) = ahead.find(']') else {
+        let label = &ahead[1..];
+
+        return if label.contains('\n') || label.len() > LINK_LABEL_LIMIT {
+            RevealStep::Plain
+        } else {
+            unfinished()
+        };
+    };
+
+    let label = &ahead[1..close];
+    let rest = &ahead[close + 1..];
+
+    if label.contains('\n') || label.len() > LINK_LABEL_LIMIT {
+        return RevealStep::Plain;
+    }
+
+    if rest.is_empty() {
+        return unfinished();
+    }
+
+    let Some(target) = rest.strip_prefix('(') else {
+        return RevealStep::Plain;
+    };
+
+    match target.find(|character: char| character == ')' || character.is_whitespace()) {
+        Some(end) if target[end..].starts_with(')') => RevealStep::Whole(close + 2 + end + 1),
+        Some(_) => RevealStep::Plain,
+        None => unfinished(),
+    }
 }
 
 fn opening_code_fence(line: &str) -> Option<(char, usize, String)> {
@@ -4287,13 +4402,6 @@ impl App {
         }
     }
 
-    /// Whether typing CHARACTER is refused because Krabb is busy and the input is no command.
-    fn rejects_typing(&self, character: char) -> bool {
-        (self.generation_active || self.compaction_active || self.session_working)
-            && self.input.first() != Some(&'/')
-            && character != '/'
-    }
-
     /// Whether the pointer now hovers a different message or action than the last frame
     /// drew, or holds the button while a selection may grow.
     fn hover_changed(&self) -> bool {
@@ -4443,6 +4551,7 @@ impl App {
 
     fn finish_generation(&mut self, interrupted: bool) {
         self.generation_active = false;
+        self.reveal_waiting = false;
         self.generation_started = None;
         self.interrupt_requested = false;
         self.reply_pending = false;
@@ -4724,6 +4833,8 @@ impl App {
 
             crate::EngineEvent::DraftDiscarded => self.discard_draft(),
 
+            crate::EngineEvent::DraftReplaced(text) => return self.replace_draft(text),
+
             crate::EngineEvent::AssistantFinished => {
                 self.finish_streamed_interactions();
             }
@@ -4861,6 +4972,8 @@ impl App {
     }
 
     fn show_output(&mut self, value: String) {
+        self.reveal_waiting = false;
+
         if self.typewriter {
             for grapheme in value.graphemes(true) {
                 if self.reveal_bytes.saturating_add(grapheme.len()) > TRANSCRIPT_LIMIT {
@@ -4885,15 +4998,75 @@ impl App {
         let mut visible = String::new();
 
         for _ in 0..count {
-            let Some(grapheme) = self.reveal_queue.pop_front() else {
+            let Some(front) = self.reveal_queue.front() else {
                 break;
             };
 
-            self.reveal_bytes = self.reveal_bytes.saturating_sub(grapheme.len());
-            visible.push_str(&grapheme);
+            let line_start = if visible.is_empty() {
+                self.transcript.is_empty() || self.transcript.ends_with('\n')
+            } else {
+                visible.ends_with('\n')
+            };
+
+            let opens = front == "[" || line_start && front == "|";
+
+            let bytes = if opens {
+                let (ahead, cut) = self.queued_ahead();
+
+                // A cut look-ahead may hold the end of the link or table, so it can't wait on it.
+                let more = self.generation_active && !cut;
+
+                match reveal_step(&ahead, line_start, more) {
+                    RevealStep::Whole(bytes) => bytes,
+                    RevealStep::Plain => front.len(),
+
+                    RevealStep::Wait => {
+                        self.reveal_waiting = true;
+                        break;
+                    }
+                }
+            } else {
+                front.len()
+            };
+
+            let mut taken = 0;
+
+            while taken < bytes {
+                let Some(grapheme) = self.reveal_queue.pop_front() else {
+                    break;
+                };
+
+                taken += grapheme.len();
+                self.reveal_bytes = self.reveal_bytes.saturating_sub(grapheme.len());
+                visible.push_str(&grapheme);
+            }
         }
 
         self.append_visible(&visible);
+    }
+
+    /// Whether the typewriter has text it may reveal now: none waits for the rest of a link or
+    /// table that can still arrive in this turn.
+    fn revealing(&self) -> bool {
+        let stalled = self.reveal_waiting && self.generation_active;
+
+        !self.reveal_queue.is_empty() && !stalled
+    }
+
+    /// The start of the text waiting to be revealed, up to `REVEAL_LOOKAHEAD` bytes, and whether
+    /// more is queued beyond it.
+    fn queued_ahead(&self) -> (String, bool) {
+        let mut ahead = String::new();
+
+        for grapheme in &self.reveal_queue {
+            if ahead.len() + grapheme.len() > REVEAL_LOOKAHEAD {
+                return (ahead, true);
+            }
+
+            ahead.push_str(grapheme);
+        }
+
+        (ahead, false)
     }
 
     fn reveal_all(&mut self) {
@@ -5088,6 +5261,18 @@ impl App {
         }
 
         self.invalidate_transcript_layout();
+    }
+
+    /// Puts VALUE, the final reply, in place of the draft at once, without typing it out again.
+    fn replace_draft(&mut self, value: String) -> Vec<SavedInteraction> {
+        self.discard_draft();
+        self.reveal_all();
+
+        let typewriter = std::mem::replace(&mut self.typewriter, false);
+        let interactions = self.push_assistant_output(value);
+
+        self.typewriter = typewriter;
+        interactions
     }
 
     fn push_user(&mut self, value: &str) {
@@ -5760,6 +5945,120 @@ mod tests {
     }
 
     #[test]
+    fn reveals_links_and_tables_whole_instead_of_as_broken_markup() {
+        use super::{
+            REVEAL_LOOKAHEAD,
+            RevealStep::{Plain, Wait, Whole},
+            reveal_step,
+        };
+
+        assert_eq!(reveal_step("[ANSA](https://ansa.it) now", false, true), Whole(23));
+        assert_eq!(reveal_step("[ANSA](https://ans", false, true), Wait);
+        assert_eq!(reveal_step("[ANSA](https://ans", false, false), Plain);
+        assert_eq!(reveal_step("[ANSA] said", false, true), Plain);
+        assert_eq!(reveal_step("[a\nb](x)", false, true), Plain);
+        assert_eq!(reveal_step("[x](a b)", false, true), Plain);
+
+        let table = "| a | b |\n|---|---|\n| 1 | 2 |\n";
+
+        assert_eq!(reveal_step(&format!("{table}\nDone."), true, true), Whole(table.len()));
+        assert_eq!(reveal_step(table, true, true), Wait);
+        assert_eq!(reveal_step(table, true, false), Whole(table.len()));
+        assert_eq!(reveal_step("| not at a line start", false, true), Plain);
+
+        let stray = format!("[{}", "x".repeat(REVEAL_LOOKAHEAD));
+
+        assert_eq!(reveal_step(&stray, false, true), Plain);
+    }
+
+    #[test]
+    fn a_long_table_with_wide_characters_never_stalls_the_typewriter() {
+        let mut app = App {
+            name: "Krabb".into(),
+            session: "tui".into(),
+            generation_active: true,
+            typewriter: true,
+            ..App::default()
+        };
+
+        let rows = "| é — ✓ | 界 |\n".repeat(400);
+
+        app.push_assistant_text(format!("Intro\n{rows}"));
+
+        for _ in 0..40 {
+            app.reveal_next();
+        }
+
+        // Only the table's last rows, which may still grow, wait for the rest of the reply.
+
+        assert!(app.transcript.len() > super::REVEAL_LOOKAHEAD);
+        assert!(app.reveal_bytes < super::REVEAL_LOOKAHEAD);
+    }
+
+    #[test]
+    fn the_typewriter_waits_for_a_whole_link_while_the_reply_streams() {
+        let mut app = App {
+            name: "Krabb".into(),
+            session: "tui".into(),
+            generation_active: true,
+            typewriter: true,
+            ..App::default()
+        };
+
+        app.push_assistant_text("See [ANSA](https://www.ans".into());
+
+        for _ in 0..40 {
+            app.reveal_next();
+        }
+
+        assert!(app.transcript.ends_with("See "));
+
+        app.push_assistant_text("a.it/sito/) now.".into());
+
+        for _ in 0..40 {
+            app.reveal_next();
+        }
+
+        assert!(app.transcript.ends_with("See [ANSA](https://www.ansa.it/sito/) now."));
+    }
+
+    #[test]
+    fn the_composer_title_leads_with_the_accent_only_when_themed() {
+        let title = "Message  |  Enter send  |  Esc interrupt ".to_owned();
+
+        let themed = super::composer_title(true, title.clone());
+        let plain = super::composer_title(false, title);
+
+        assert_eq!(themed.spans[0].content, "Message");
+        assert_eq!(themed.spans[0].style.fg, Some(super::ACCENT_COLOR));
+        assert_eq!(themed.spans[1].style.fg, Some(Color::Gray));
+        assert!(plain.spans.iter().all(|span| span.style.fg.is_none()));
+    }
+
+    #[test]
+    fn a_replaced_draft_shows_the_final_reply_at_once_with_one_label() {
+        let mut app = App {
+            name: "Krabb".into(),
+            session: "tui".into(),
+            generation_active: true,
+            typewriter: true,
+            ..App::default()
+        };
+
+        app.push_user("Check the weather.");
+        app.begin_interaction("Check the weather.");
+        app.reply_pending = true;
+
+        app.push_assistant_text("Draft wording.".into());
+        app.replace_draft("Final wording.".into());
+
+        assert!(app.reveal_queue.is_empty());
+        assert!(app.transcript.contains("Final wording."));
+        assert!(!app.transcript.contains("Draft wording."));
+        assert_eq!(app.transcript.matches("Krabb").count(), 1);
+    }
+
+    #[test]
     fn a_label_inside_a_draft_survives_while_the_draft_text_goes() {
         let mut app = App {
             name: "Krabb".into(),
@@ -6257,6 +6556,39 @@ mod tests {
         .unwrap();
 
         assert_eq!(app.approval_prompts(), Some(vec!["first".into()]));
+    }
+
+    #[tokio::test]
+    async fn typing_and_pasting_while_krabb_works_queue_the_message() {
+        use tokio::io::AsyncReadExt;
+
+        let (mut command_tx, mut command_rx) = duplex(1024);
+        let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+
+        let mut app = App { generation_active: true, ..App::default() };
+
+        for character in "Also".chars() {
+            handle_event(key(KeyCode::Char(character)), &mut app, &mut command_tx, false)
+                .await
+                .unwrap();
+        }
+
+        let paste = Event::Paste(" check Rome".into());
+        let newline = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+
+        handle_event(paste, &mut app, &mut command_tx, false).await.unwrap();
+        handle_event(newline, &mut app, &mut command_tx, false).await.unwrap();
+        handle_event(key(KeyCode::Char('!')), &mut app, &mut command_tx, false).await.unwrap();
+
+        assert_eq!(app.input.iter().collect::<String>(), "Also check Rome\n!");
+
+        handle_event(key(KeyCode::Enter), &mut app, &mut command_tx, false).await.unwrap();
+
+        let mut sent = vec![0; 256];
+        let read = command_rx.read(&mut sent).await.unwrap();
+
+        assert!(app.input.is_empty());
+        assert!(String::from_utf8_lossy(&sent[..read]).contains("Also check Rome"));
     }
 
     #[tokio::test]
@@ -7153,11 +7485,11 @@ mod tests {
             (0..12).find(|row| row_text(*row).contains(app.generation_message)).unwrap();
 
         assert!(row_text(status_row - 1).trim().is_empty());
-        assert!(row_text(status_row + 1).contains("Enter queue  |  /queue"));
+        assert!(row_text(status_row + 1).contains("Message  |  Enter send"));
 
         let input_area = app.input_area.unwrap();
 
-        assert_eq!(terminal.backend().buffer()[(input_area.x, input_area.y)].symbol(), "E");
+        assert_eq!(terminal.backend().buffer()[(input_area.x, input_area.y)].symbol(), "M");
 
         let phrase_start = terminal
             .backend()
@@ -7397,7 +7729,7 @@ mod tests {
         let user_body_row = rows.iter().position(|row| row_text(row).contains("Hello")).unwrap();
         let assistant_row = rows.iter().position(|row| row_text(row).contains("Krabb")).unwrap();
 
-        assert_eq!(assistant_row - user_body_row - 1, super::MESSAGE_GAP_ROWS);
+        assert_eq!(assistant_row - user_body_row - 1, 1);
 
         let system = super::wrap_transcript("System | now\nA status update.", "Krabb", 50);
         let system_text = system.iter().map(row_text).collect::<String>();
@@ -7432,7 +7764,7 @@ mod tests {
         assert!(rendered(&rows).contains("**literal input**"));
         assert!(rendered(&rows).contains("**literal argument**"));
         assert!(rendered(&rows).contains("    **literal code**"));
-        assert!(rendered(&rows).contains("Source (https://example.com)"));
+        assert!(rendered(&rows).contains("Source (example.com)"));
         assert!(!rendered(&rows).contains("**Bold**"));
 
         super::strip_transcript_colors(&mut rows);

@@ -36,12 +36,14 @@ impl Mark {
     }
 }
 
-/// Columns of a wrapped row that open TARGET when the terminal supports links.
+/// Columns of a wrapped row that open TARGET when the terminal supports links. A SITE shows only
+/// the target's host, so copying puts the whole target in its place.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Link {
     pub(super) row: usize,
     pub(super) columns: Range<u16>,
     pub(super) target: String,
+    pub(super) site: bool,
 }
 
 /// Wrapped rows with the marks that tell selection and copying what each row holds, and the
@@ -160,10 +162,19 @@ fn span(mark: Mark, row: usize, first: Point, last: Point) -> Range<u16> {
 
 /// The text between FIRST and LAST as Krabb wrote it: real line breaks kept, wrap-only
 /// breaks undone, and labels, rails, and borders left out.
-pub(super) fn extract(lines: &[Line<'_>], marks: &[Mark], first: Point, last: Point) -> String {
+pub(super) fn extract(
+    lines: &[Line<'_>],
+    marks: &[Mark],
+    links: &[Link],
+    first: Point,
+    last: Point,
+) -> String {
     let mut text = String::new();
     let mut started = false;
     let end = last.row.min(lines.len().min(marks.len()).saturating_sub(1));
+
+    // The target being copied for a site, so one that wraps onto the next row is copied once.
+    let mut copying: Option<&str> = None;
 
     for row in first.row..=end {
         let mark = marks[row];
@@ -179,22 +190,50 @@ pub(super) fn extract(lines: &[Line<'_>], marks: &[Mark], first: Point, last: Po
 
                 Joint::Glue | Joint::Hidden => {}
             }
+
+            if mark.joint != Joint::Glue {
+                copying = None;
+            }
         }
 
         started = true;
 
         let columns = span(mark, row, first, last);
+        let sites = sites(links, row);
 
         for (column, grapheme) in cells(&lines[row]) {
             let width = UnicodeWidthStr::width(grapheme).max(1).min(usize::from(u16::MAX)) as u16;
 
-            if column < columns.end && column.saturating_add(width) > columns.start {
-                text.extend(grapheme.chars().map(pasteable));
+            if column >= columns.end || column.saturating_add(width) <= columns.start {
+                continue;
+            }
+
+            let site = sites.iter().find(|link| link.columns.contains(&column));
+
+            match site {
+                Some(link) if copying == Some(link.target.as_str()) => {}
+
+                Some(link) => {
+                    text.extend(link.target.chars().map(pasteable));
+                    copying = Some(&link.target);
+                }
+
+                None => {
+                    text.extend(grapheme.chars().map(pasteable));
+                    copying = None;
+                }
             }
         }
     }
 
     text
+}
+
+/// The site links on ROW of LINKS, which are sorted by row.
+fn sites(links: &[Link], row: usize) -> Vec<&Link> {
+    let first = links.partition_point(|link| link.row < row);
+
+    links[first..].iter().take_while(|link| link.row == row).filter(|link| link.site).collect()
 }
 
 /// CHARACTER as it may reach a clipboard: control and invisible reordering marks become a
@@ -354,7 +393,7 @@ mod tests {
 
         rows.text(Line::raw("red \u{1b}]52;c;ZXZpbA==\u{7} \u{202e}txt\tok"), Joint::Break);
 
-        let text = extract(&rows.lines, &rows.marks, point(0, 0), point(0, u16::MAX));
+        let text = extract(&rows.lines, &rows.marks, &rows.links, point(0, 0), point(0, u16::MAX));
 
         assert_eq!(text, "red \u{fffd}]52;c;ZXZpbA==\u{fffd} \u{fffd}txt\tok");
     }
@@ -362,15 +401,19 @@ mod tests {
     #[test]
     fn extracts_text_without_rails_labels_or_wrap_breaks() {
         let rows = rows();
-        let text = extract(&rows.lines, &rows.marks, point(0, 0), point(5, u16::MAX));
+        let text = extract(&rows.lines, &rows.marks, &rows.links, point(0, 0), point(5, u16::MAX));
 
         assert_eq!(text, "alpha beta gamma界界x\n\nend");
-        assert_eq!(extract(&rows.lines, &rows.marks, point(1, 8), point(2, 4)), "beta gam");
-        assert_eq!(extract(&rows.lines, &rows.marks, point(3, 4), point(3, 4)), "界");
-        assert_eq!(extract(&rows.lines, &rows.marks, point(3, 3), point(3, 3)), "界");
-        assert_eq!(extract(&rows.lines, &rows.marks, point(3, 5), point(3, 6)), "界x");
-        assert_eq!(extract(&rows.lines, &rows.marks, point(0, 0), point(0, 9)), "");
-        assert_eq!(extract(&rows.lines, &rows.marks, point(9, 0), point(12, 0)), "");
+        assert_eq!(
+            extract(&rows.lines, &rows.marks, &rows.links, point(1, 8), point(2, 4)),
+            "beta gam"
+        );
+
+        assert_eq!(extract(&rows.lines, &rows.marks, &rows.links, point(3, 4), point(3, 4)), "界");
+        assert_eq!(extract(&rows.lines, &rows.marks, &rows.links, point(3, 3), point(3, 3)), "界");
+        assert_eq!(extract(&rows.lines, &rows.marks, &rows.links, point(3, 5), point(3, 6)), "界x");
+        assert_eq!(extract(&rows.lines, &rows.marks, &rows.links, point(0, 0), point(0, 9)), "");
+        assert_eq!(extract(&rows.lines, &rows.marks, &rows.links, point(9, 0), point(12, 0)), "");
     }
 
     #[test]

@@ -4375,6 +4375,40 @@ fn parses_native_config_get_and_set_commands() {
 }
 
 #[test]
+fn keeps_every_folder_of_this_home_from_the_tools_shell() {
+    let manifest = Manifest {
+        id: "tools".into(),
+        version: "0.1.0".into(),
+        protocol: Protocol::CURRENT,
+        capabilities: vec!["tool".into()],
+        permissions: Vec::new(),
+        variables: Vec::new(),
+        settings: Vec::new(),
+        setup: BTreeMap::new(),
+        check: false,
+        approvals: false,
+        typing: None,
+        commands: Vec::new(),
+        state: None,
+        requires: Vec::new(),
+        krabb: None,
+    };
+
+    let layout = krabb_file::Layout::current();
+    let values = env_for(&manifest, &Config::default(), layout.data()).unwrap();
+
+    let hidden = values
+        .iter()
+        .find(|(key, _)| key == "KRABB_HIDDEN")
+        .map(|(_, value)| serde_json::from_str::<Vec<PathBuf>>(value).unwrap())
+        .unwrap();
+
+    for kind in krabb_file::Kind::ALL {
+        assert!(hidden.iter().any(|path| path == layout.path(kind)), "{}", kind.name());
+    }
+}
+
+#[test]
 fn validates_manifests_and_environment() {
     let manifest = Manifest {
         id: "tools".into(),
@@ -9252,7 +9286,7 @@ fn prepares_channel_replies() {
 
     assert!(runtime.contains(&format!("latest {} messages", super::compaction::UNBUDGETED)));
     assert!(runtime.contains("/compact") && runtime.contains("/help"));
-    assert!(runtime.contains("https://github.com/krabblab/krabb"));
+    assert!(runtime.contains("https://raw.githubusercontent.com/krabblab/krabb/v"));
     assert_eq!(first_turn[4].id, "user-1");
     assert_eq!(first_turn[5].id, "assistant-1");
 
@@ -14098,4 +14132,19 @@ fn config_values_accept_plain_words_as_text() {
     assert_eq!(super::setting_value("true").unwrap().as_bool(), Some(true));
     assert_eq!(super::setting_value("42").unwrap().as_integer(), Some(42));
     assert!(super::setting_value("two words").is_err());
+}
+
+#[test]
+fn krabb_reads_the_documentation_of_its_own_version() {
+    let message = super::runtime_context("main");
+    let Content::Text { text } = &message.content[0] else { panic!("runtime context is text") };
+
+    let pinned = super::documentation_url();
+
+    assert!(pinned.starts_with("https://raw.githubusercontent.com/"));
+    assert!(pinned.ends_with(&format!("/v{}", super::VERSION)));
+
+    assert!(text.contains(&format!("{pinned}/krabb-docs/README.md")));
+    assert!(text.contains(&format!("{pinned}/krabb-handbook/README.md")));
+    assert!(!text.contains("latest release"));
 }

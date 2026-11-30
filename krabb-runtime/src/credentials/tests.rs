@@ -86,9 +86,13 @@ fn encrypted_fallback_is_random_private_persistent_and_customizable() {
     assert_eq!(save_with(&path, &key, values(), None, &keys).unwrap(), "file");
 
     let initial = fs::read_to_string(&path).unwrap();
-    let master = fs::read(&key).unwrap();
+    let sealed = fs::read(&key).unwrap();
+    let master = krabb_file::unseal(&sealed).unwrap();
+
+    // Windows seals a new key file, so it never holds the key itself.
 
     assert_eq!(master.len(), 32);
+    assert_eq!(sealed.len() == 32, !cfg!(windows));
     assert!(!initial.contains("synthetic-do-not-use"));
     assert!(!initial.contains(&STANDARD.encode(&master)));
 
@@ -101,7 +105,7 @@ fn encrypted_fallback_is_random_private_persistent_and_customizable() {
 
     assert_eq!(save_with(&path, &key, Secrets::new(), None, &keys).unwrap(), "file");
     assert!(keys.values.borrow().is_empty());
-    assert_eq!(fs::read(&key).unwrap(), master);
+    assert_eq!(fs::read(&key).unwrap(), sealed);
     assert_ne!(initial, fs::read_to_string(&path).unwrap());
     assert_eq!(read(&path, &key).unwrap(), values());
 
@@ -109,7 +113,7 @@ fn encrypted_fallback_is_random_private_persistent_and_customizable() {
 
     save_with(&root.join("second/secrets"), &other_key, values(), Some(false), &keys).unwrap();
 
-    assert_ne!(fs::read(&other_key).unwrap(), master);
+    assert_ne!(krabb_file::unseal(&fs::read(&other_key).unwrap()).unwrap(), master);
     assert!(read(&path, &other_key).is_err());
 
     fs::remove_dir_all(root).unwrap();

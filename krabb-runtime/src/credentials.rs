@@ -195,11 +195,34 @@ fn read_with(path: &Path, key_path: &Path, keyring: &impl Keyring) -> Result<Loa
     Ok((values, Some((envelope, key))))
 }
 
+/// The most a sealed key file holds; DPAPI adds a header of a few hundred bytes.
+const SEALED_LIMIT: u64 = 4096;
+
 fn load_key(path: &Path) -> Result<Vec<u8>, Error> {
-    let key = krabb_file::load(path, 32)?
+    let bytes = krabb_file::load(path, SEALED_LIMIT)?
         .ok_or("Credential encryption key is missing, so restore it from backup.")?;
 
-    validate_key(key)
+    validate_key(unsealed(bytes)?)
+}
+
+/// The key in BYTES: a bare key from before keys were sealed, or a sealed one.
+fn unsealed(bytes: Vec<u8>) -> Result<Vec<u8>, Error> {
+    if bytes.len() == 32 {
+        return Ok(bytes);
+    }
+
+    krabb_file::unseal(&bytes).ok_or_else(|| {
+        "Credential encryption key cannot be unsealed on this machine, which happens after it \
+         is copied from another one, so save the credentials again with `krabb plugin setup`."
+            .into()
+    })
+}
+
+/// Who may unseal the key. The Windows Service runs as its own account and shares the person's
+/// key, which it could not unseal for theirs, so the key is sealed for the machine: a copy taken
+/// to another machine still cannot be read.
+fn scope() -> krabb_file::Scope {
+    krabb_file::Scope::Machine
 }
 
 fn validate_key(key: Vec<u8>) -> Result<Vec<u8>, Error> {
@@ -316,12 +339,14 @@ fn file_key(path: &Path, key_path: &Path) -> Result<Vec<u8>, Error> {
 
     let _lock = super::lock_at_timeout(parent, &format!(".{name}.lock"), Duration::from_secs(5))?;
 
-    if let Some(key) = krabb_file::load(key_path, 32)? {
-        return validate_key(key);
+    // A key saved before keys were sealed stays bare, so a rollback to a release that reads only
+    // bare keys keeps its credentials.
+    if let Some(bytes) = krabb_file::load(key_path, SEALED_LIMIT)? {
+        return validate_key(unsealed(bytes)?);
     }
 
     let key = random::<32>()?;
-    super::save_file(key_path, key)?;
+    super::save_file(key_path, krabb_file::seal(&key, scope())?)?;
     Ok(key.to_vec())
 }
 

@@ -616,8 +616,8 @@ struct Reach {
 
 impl Reach {
     /// The sandbox, when this machine has one and the host started the plugin, hiding what the
-    /// host listed in `KRABB_HIDDEN` or, without that list, Krabb's home. A list that does not
-    /// parse stops the plugin rather than hiding less.
+    /// host listed in `KRABB_HIDDEN` or, without that list, every folder of Krabb's home. A list
+    /// that does not parse stops the plugin rather than hiding less.
     fn from_env() -> krabb_core::Result<Option<Self>> {
         if krabb_process::Mechanism::current().is_none() {
             return Ok(None);
@@ -627,10 +627,8 @@ impl Reach {
             Ok(value) => serde_json::from_str::<Vec<PathBuf>>(&value)
                 .map_err(|_| denied("KRABB_HIDDEN is not a list of paths"))?,
 
-            Err(_) => match std::env::var_os("KRABB_HOME") {
-                Some(home) => vec![PathBuf::from(home)],
-                None => return Ok(None),
-            },
+            Err(_) if state_homes().is_empty() => return Ok(None),
+            Err(_) => state_homes().to_vec(),
         };
 
         let home = std::env::var_os("KRABB_USER_HOME").map(PathBuf::from);
