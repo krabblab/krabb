@@ -175,7 +175,9 @@ fn site(target: &str) -> Option<String> {
     let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
     let (host, port) = authority.split_once(':').unwrap_or((authority, ""));
 
-    let www = host.get(..4).is_some_and(|start| start.eq_ignore_ascii_case("www."));
+    // `www.` goes only before a whole domain, so `www.com` never shows as `com`.
+    let www = host.get(..4).is_some_and(|start| start.eq_ignore_ascii_case("www."))
+        && host[4..].contains('.');
     let name = if www { &host[4..] } else { host };
 
     let plain =
@@ -905,6 +907,7 @@ mod tests {
         assert_eq!(site("https://www.example.org:8080/a?b#c").as_deref(), Some("example.org:8080"));
 
         assert_eq!(site("https://WWW.Example.COM/").as_deref(), Some("Example.COM"));
+        assert_eq!(site("https://www.com/").as_deref(), Some("www.com"));
 
         for misleading in [
             "https://bank.com:443.evil.com/",
