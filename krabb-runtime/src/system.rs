@@ -47,15 +47,15 @@ pub(crate) fn detect() {
     // its config may belong to the service, which saves it.
     #[cfg(windows)]
     let installed = {
-        use std::os::windows::fs::MetadataExt;
-
         let config = windows_layout().config().to_path_buf();
         let owned = krabb_process::elevation::administered(&config).unwrap_or(false);
 
-        let file = std::fs::symlink_metadata(config.join("config.toml"))
-            .is_ok_and(|metadata| metadata.is_file() && metadata.file_attributes() & 0x400 == 0);
+        // A folder that missed its protection lets any account add files, but none can make
+        // one the service account owns.
+        let owner = krabb_process::elevation::owner(&config.join("config.toml")).ok().flatten();
+        let trusted = ["S-1-5-32-544", "S-1-5-18", krabb_file::SERVICE_SID];
 
-        owned && file
+        owned && owner.is_some_and(|owner| trusted.contains(&owner.as_str()))
     };
 
     if installed {
@@ -637,8 +637,12 @@ pub(crate) fn give_back() -> Result<(), PluginError> {
             }
 
             // What the walk refuses, such as what the service made itself, stays as it is.
+            // A file the service made may refuse administrators, and stays as it is too.
+            let refused =
+                |error: &std::io::Error| error.kind() == std::io::ErrorKind::PermissionDenied;
+
             if metadata.created().is_ok_and(|created| created >= since)
-                && krabb_file::hand_back(&path, &home).is_err()
+                && krabb_file::hand_back(&path, &home).is_err_and(|error| !refused(&error))
             {
                 failed += 1;
             }

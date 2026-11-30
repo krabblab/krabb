@@ -184,8 +184,13 @@ fn text(sid: PSID) -> io::Result<String> {
 /// Whether PATH is a real folder owned by administrators or SYSTEM, so no other account can
 /// change what is in it; a folder someone else made, or a link, is not.
 pub fn administered(path: &Path) -> io::Result<bool> {
+    Ok(matches!(owner(path)?.as_deref(), Some("S-1-5-32-544" | "S-1-5-18")))
+}
+
+/// The SID of the account that owns PATH, or none when PATH is a link.
+pub fn owner(path: &Path) -> io::Result<Option<String>> {
     if fs::symlink_metadata(path)?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Ok(false);
+        return Ok(None);
     }
 
     let name = path.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
@@ -215,7 +220,7 @@ pub fn administered(path: &Path) -> io::Result<bool> {
     // SAFETY: DESCRIPTOR came from the call above and is freed once.
     unsafe { LocalFree(descriptor) };
 
-    Ok(matches!(sid?.as_str(), "S-1-5-32-544" | "S-1-5-18"))
+    sid.map(Some)
 }
 
 /// Whether this process runs with an administrator's full rights, as registering the task needs.

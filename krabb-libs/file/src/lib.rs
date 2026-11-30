@@ -745,7 +745,7 @@ pub fn hand_back(path: &Path, within: &Path) -> io::Result<bool> {
     let inheritance = if metadata.is_dir() { "OICI" } else { "" };
 
     let sddl = format!(
-        "D:P(A;{inheritance};FA;;;SY)(A;{inheritance};FA;;;BA)(A;{inheritance};{MODIFY};;;{SERVICE_SID})\0"
+        "D:PAI(A;{inheritance};FA;;;SY)(A;{inheritance};FA;;;BA)(A;{inheritance};{MODIFY};;;{SERVICE_SID})\0"
     )
     .encode_utf16()
     .collect::<Vec<_>>();
