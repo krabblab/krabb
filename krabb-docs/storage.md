@@ -60,14 +60,14 @@ they first give the folders they created in the system folders to the account, a
 which stops users from linking in files they do not own, their new files too where the file
 system records when files were made; links and anything older keep their owner, and Krabb
 says how many files it left as they are. `KRABB_<KIND>_DIR` and `KRABB_HOME` still move each
-folder, and `krabb doctor` reports `Mode: system service`. Updates keep their staged release
-and recovery point in a folder only root can change, `/var/lib/krabb-updates` on Linux and
-`/Library/Application Support/Krabb Updates` on macOS, so root never runs or restores a file
-the service account could have swapped; the first update a release from before 0.1.0-rc.9
-started still uses the data folder, and the protection starts with the next one. Run
-`sudo krabb status` to see that folder's recovery point, and remove that folder after
-installing a release from before 0.1.0-rc.9 by hand. `krabb service uninstall` removes the
-service and keeps every folder.
+folder, and `krabb doctor` reports `Mode: system service`. Updates keep their staged
+release, recovery point, and intent in a folder only root can change,
+`/var/lib/krabb-updates` on Linux and `/Library/Application Support/Krabb Updates` on macOS,
+so root never runs or restores a file the service account could have swapped; the first
+update a release from before 0.1.0-rc.9 started still uses the data folder, and the
+protection starts with the next one. Run `sudo krabb status` to see that folder's recovery
+point. After installing a release from before 0.1.0-rc.9 by hand, remove that folder.
+`krabb service uninstall` removes the service and keeps every folder.
 
 ## Moving An Older Home
 

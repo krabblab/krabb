@@ -339,22 +339,29 @@ pub(crate) fn updates() -> Option<PathBuf> {
     None
 }
 
-/// Root's update folder while an update prepares it: dropped before `hold`, it clears what this
-/// update staged there, so a cancelled or failed update leaves the last recovery point where
-/// rollback still finds it. A process stopped outright leaves no mark, so the folder is ignored.
+/// Root's update folder while an update prepares it: dropped before `commit`, it clears what
+/// this update put there, marker included, so a cancelled or failed update leaves the last
+/// recovery point where rollback still finds it. A process stopped before `hold` leaves no
+/// marker, so the folder is ignored; one stopped after it leaves its intent to be settled.
 pub(crate) struct Updates {
     preparing: Option<PathBuf>,
 }
 
 impl Updates {
-    /// Marks the folder as holding this update's state, so later commands and the update's own
-    /// child use it.
-    pub(crate) fn hold(&mut self) -> Result<(), PluginError> {
-        if let Some(folder) = self.preparing.take() {
+    /// Marks the folder as holding this update's state before its intent is saved there, so a
+    /// command after a crash settles it there.
+    pub(crate) fn hold(&self) -> Result<(), PluginError> {
+        if let Some(folder) = &self.preparing {
             krabb_file::save(folder.join(HOLDING), b"")?;
         }
 
         Ok(())
+    }
+
+    /// Keeps the folder and its marker, once it holds the recovery point or an intent that must
+    /// outlive this command.
+    pub(crate) fn commit(&mut self) {
+        self.preparing = None;
     }
 }
 
@@ -366,6 +373,16 @@ impl Drop for Updates {
             let _ = std::fs::remove_dir_all(folder);
         }
     }
+}
+
+/// Clears root's update folder once it holds nothing to keep, so update state is looked for in
+/// the data folder again.
+pub(crate) fn release_updates() -> Result<(), PluginError> {
+    if let Some(folder) = updates().filter(|_| crate::access::superuser()) {
+        std::fs::remove_dir_all(folder)?;
+    }
+
+    Ok(())
 }
 
 /// Creates root's update folder when an administrator starts an update on a system install, and

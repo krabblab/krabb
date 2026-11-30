@@ -288,6 +288,9 @@ async fn update(
 
     interrupted::clear_outcome(root)?;
 
+    // Marked first, so the intent saved next is found there even if this command is cut off.
+    folder.hold()?;
+
     // Saved before the service stops, so a cut-off update can start it again.
     interrupted::intend(
         root,
@@ -318,7 +321,7 @@ async fn update(
             if restarted.is_ok() {
                 interrupted::clear_intent(root)?;
             } else {
-                folder.hold()?;
+                folder.commit();
             }
 
             return Err(error);
@@ -357,7 +360,7 @@ async fn update(
 
                 Err(restart) => {
                     warn!(error = %diagnostic(sentence(restart.to_string())), "The service did not start again.");
-                    folder.hold()?;
+                    folder.commit();
                 }
             }
 
@@ -366,7 +369,7 @@ async fn update(
     };
 
     // The folder now holds this update's recovery point, so rollback looks for it there.
-    folder.hold()?;
+    folder.commit();
 
     interrupted::clear_intent(root)?;
 
