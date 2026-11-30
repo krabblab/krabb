@@ -243,6 +243,51 @@ function Test-System {
   }
 }
 
+function Test-Provision {
+  $folder = Join-Path $env:RUNNER_TEMP "provision"
+  $saved = @{}
+
+  $settings = @{
+    KRABB_HOME = $folder
+    KRABB_KEYRING = "0"
+    KRABB_PROVISION_INSTALL = "0"
+    KRABB_PROVISION_SERVICE = "0"
+    KRABB_PLUGINS = "telegram"
+    KRABB_OWNER_TELEGRAM = "123456789"
+    KRABB_TELEGRAM_TOKEN = "123456:fixture-token"
+  }
+
+  foreach ($name in $settings.Keys) {
+    $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+    [Environment]::SetEnvironmentVariable($name, $settings[$name])
+  }
+
+  try {
+    Invoke-Native "The provisioning script did not finish." {
+      pwsh -NoProfile -File ./krabb-scripts/provision.ps1
+    }
+
+    $items = (Invoke-Krabb --json plugin list).items
+    $health = ($items | Where-Object { $_.id -eq "telegram" }).health
+
+    if ($health -ne "configured") {
+      throw "Provisioning left Telegram $health, not configured."
+    }
+
+    $config = Get-Content (Join-Path $folder "config.toml") -Raw
+
+    if ($config -notmatch '(?m)^owner = "123456789"') {
+      throw "Provisioning did not save the owner."
+    }
+
+    if ($config -notmatch '(?m)^preset = "standard"') {
+      throw "Provisioning did not save the preset."
+    }
+  } finally {
+    foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+  }
+}
+
 function Test-Uninstall {
   $bin = Join-Path $env:LOCALAPPDATA "Krabb\bin"
 
@@ -491,6 +536,7 @@ switch ($Step) {
   "daemon" { Test-Daemon }
   "service" { Test-Service }
   "system" { Test-System }
+  "provision" { Test-Provision }
   "uninstall" { Test-Uninstall }
   "broken" { New-Broken }
   "update-home" { Set-Home $false }
