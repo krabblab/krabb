@@ -787,8 +787,7 @@ where
                 persist_pending(&home, &mut app, host).await;
             }
 
-            _ = tokio::time::sleep(TYPEWRITER_INTERVAL),
-                if !app.reveal_queue.is_empty() && !(app.reveal_waiting && app.generation_active) =>
+            _ = tokio::time::sleep(TYPEWRITER_INTERVAL), if app.revealing() =>
             {
                 app.reveal_next();
             }
@@ -5041,6 +5040,14 @@ impl App {
         }
 
         self.append_visible(&visible);
+    }
+
+    /// Whether the typewriter has text it may reveal now: none waits for the rest of a link or
+    /// table that can still arrive in this turn.
+    fn revealing(&self) -> bool {
+        let stalled = self.reveal_waiting && self.generation_active;
+
+        !self.reveal_queue.is_empty() && !stalled
     }
 
     /// The start of the text waiting to be revealed, up to `REVEAL_LOOKAHEAD` bytes, and whether
