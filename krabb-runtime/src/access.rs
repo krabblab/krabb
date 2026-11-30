@@ -558,6 +558,9 @@ pub(crate) mod rules;
 #[cfg_attr(windows, allow(dead_code, reason = "Windows runs admin commands through its task"))]
 pub(crate) mod sudo;
 
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) mod admin;
+
 #[cfg(windows)]
 pub(crate) mod elevation;
 

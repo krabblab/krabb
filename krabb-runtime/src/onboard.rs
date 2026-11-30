@@ -500,7 +500,7 @@ impl Guide {
             None => Ok(Flow::Stop),
 
             Some(0) => {
-                crate::access::sudo::install(&rule)?;
+                crate::access::sudo::install(&rule, level)?;
                 self.done(&format!("Wrote the sudo rule to {path}."));
 
                 Ok(Flow::Next)
