@@ -1557,15 +1557,12 @@ fn windows_terminal_shell(
         None => tokio::process::Command::new("cmd.exe"),
     };
 
-    process.arg("/C");
-
-    // cmd reads the rest of its command line as the script and never undoes the quoting Rust
-    // adds around an argument, so the script goes as written.
+    // cmd never undoes the quoting Rust adds around an argument, so the script goes as written.
     #[cfg(windows)]
-    process.raw_arg(command);
+    process.raw_arg(krabb_process::cmd_arguments(command));
 
     #[cfg(not(windows))]
-    process.arg(command);
+    process.args(["/C", command]);
 
     process.env("NoDefaultCurrentDirectoryInExePath", "1");
     process

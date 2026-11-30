@@ -50,7 +50,8 @@ fn confine(roots: &[PathBuf], hidden: &Path) -> std::io::Result<Confinement> {
 fn runs(confinement: &Confinement, root: &Path, script: &str) -> bool {
     let mut command = confinement.command("cmd.exe");
 
-    let output = command.arg("/C").raw_arg(script).current_dir(root).output().unwrap();
+    let output =
+        command.raw_arg(krabb_process::cmd_arguments(script)).current_dir(root).output().unwrap();
 
     println!(
         "{script}: {}\nstdout: {}\nstderr: {}",
