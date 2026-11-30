@@ -212,8 +212,8 @@ fn unsealed(bytes: Vec<u8>) -> Result<Vec<u8>, Error> {
     }
 
     krabb_file::unseal(&bytes).ok_or_else(|| {
-        "Credential encryption key cannot be unsealed by this account, so run Krabb as the \
-         account that saved it or restore the key from backup."
+        "Credential encryption key cannot be unsealed on this machine, which happens after it \
+         is copied from another one, so save the credentials again with `krabb plugin setup`."
             .into()
     })
 }
@@ -339,16 +339,10 @@ fn file_key(path: &Path, key_path: &Path) -> Result<Vec<u8>, Error> {
 
     let _lock = super::lock_at_timeout(parent, &format!(".{name}.lock"), Duration::from_secs(5))?;
 
+    // A key saved before keys were sealed stays bare, so a rollback to a release that reads only
+    // bare keys keeps its credentials.
     if let Some(bytes) = krabb_file::load(key_path, SEALED_LIMIT)? {
-        let bare = bytes.len() == 32;
-        let key = validate_key(unsealed(bytes)?)?;
-
-        // A key saved before keys were sealed is sealed now, where the system can seal it.
-        if bare && cfg!(windows) {
-            super::save_file(key_path, krabb_file::seal(&key, scope())?)?;
-        }
-
-        return Ok(key);
+        return validate_key(unsealed(bytes)?);
     }
 
     let key = random::<32>()?;

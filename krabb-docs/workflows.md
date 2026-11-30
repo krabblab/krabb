@@ -210,8 +210,9 @@ a migration fails. This path keeps no recovery point, so back up first.
 Stop the service with `krabb service stop`, then copy the whole `KRABB_HOME`
 directory. It holds configuration, conversations, tasks, memories, plugins, and
 credentials; treat the copy as secret. Secrets saved in the OS keyring with
-`KRABB_KEYRING=1` are not in the directory; run `krabb plugin setup` again after
-restoring on another machine.
+`KRABB_KEYRING=1` are not in the directory, and on Windows a key file Krabb sealed for
+the machine cannot be read on another one; run `krabb plugin setup` again after restoring
+on another machine.
 
 To restore, stop the service, replace `KRABB_HOME` with the copy, and run
 `krabb doctor` and `krabb status` before starting the service again. A copy from an
