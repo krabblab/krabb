@@ -399,6 +399,7 @@ pub(crate) fn secure_updates() -> Result<Updates, PluginError> {
 
     match std::fs::DirBuilder::new().mode(0o700).create(folder) {
         Ok(()) => {}
+
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(error.into()),
     }
