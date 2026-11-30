@@ -558,6 +558,7 @@ fn born(_: &rustix::fd::OwnedFd, _: &rustix::fs::Stat) -> Option<i64> {
 #[cfg(target_os = "linux")]
 fn runtime_entry() -> Result<(), PluginError> {
     let runtime = krabb_file::Layout::current().runtime().display().to_string();
+
     let entry = format!("d {runtime} 0700 {ACCOUNT} {ACCOUNT} -\n");
 
     std::fs::create_dir_all("/etc/tmpfiles.d")?;
@@ -666,6 +667,7 @@ mod tests {
         };
 
         // The two folders and the manifest; never the hard-linked secret or either link.
+
         assert_eq!(walk(created - 60), (3, 0));
         assert_eq!(walk(created + 3600), (0, 0));
 
