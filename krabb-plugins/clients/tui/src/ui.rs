@@ -76,7 +76,7 @@ const INPUT_CLOSED: &str = concat!(
 
 const INPUT_MAX_ROWS: usize = 5;
 const COMPOSER_GAP_ROWS: u16 = 1;
-const MESSAGE_GAP_ROWS: usize = 2;
+const MESSAGE_GAP_ROWS: usize = 1;
 const GENERATION_FRAME_INTERVAL: Duration = Duration::from_millis(40);
 const TYPEWRITER_INTERVAL: Duration = Duration::from_millis(16);
 const SESSION_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
@@ -2442,7 +2442,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         || app.session_working
         || app.running_command.is_some();
 
-    let composer_gap = if is_working { 0 } else { COMPOSER_GAP_ROWS };
+    let composer_gap = COMPOSER_GAP_ROWS;
 
     let picker_gap = if popup_rows > 0 { COMPOSER_GAP_ROWS } else { 0 };
 
@@ -2457,10 +2457,10 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     let (bar_area, main_area) = if app.tab_labels.len() > 1 {
         let rows = Layout::default()
             .direction(Direction::Vertical)
-            .constraints([Constraint::Length(1), Constraint::Min(1)])
+            .constraints([Constraint::Length(1), Constraint::Length(1), Constraint::Min(1)])
             .split(frame.area());
 
-        (Some(rows[0]), rows[1])
+        (Some(rows[0]), rows[2])
     } else {
         (None, frame.area())
     };
@@ -2571,14 +2571,29 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
 
     let (cursor_x, cursor_y) = input_view.cursor;
     let input_starts = input_view.starts;
-    let input_lines = input_view.rows.into_iter().map(Line::from).collect::<Vec<_>>();
+    let input_lines = input_view
+        .rows
+        .into_iter()
+        .map(|row| match row.strip_prefix(PROMPT).filter(|_| app.theme_enabled) {
+            Some(rest) => Line::from(vec![
+                Span::styled(PROMPT, Style::default().fg(ACCENT_COLOR)),
+                Span::raw(rest.to_owned()),
+            ]),
+
+            None => Line::from(row),
+        })
+        .collect::<Vec<_>>();
+
+    let border_style =
+        if app.theme_enabled { Style::default().fg(Color::DarkGray) } else { Style::default() };
 
     let input = Paragraph::new(input_lines).scroll((input_scroll, 0)).block(
         Block::default()
             .border_type(BorderType::Plain)
             .borders(Borders::TOP | Borders::BOTTOM)
-            .title::<String>(if app.exiting {
-            "Exiting Krabb… | Please wait ".into()
+            .border_style(border_style)
+            .title(composer_title(app.theme_enabled, if app.exiting {
+            String::from("Exiting Krabb… | Please wait ")
         } else if app.statusline_picker {
             "Statusline elements  |  ↑/↓ move  |  Space toggle  |  Enter save  |  Esc cancel "
                 .into()
@@ -2599,7 +2614,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             format!("Attached {names}  |  Backspace remove  |  Enter send ")
         } else {
             "Message  |  Enter send  |  Ctrl+O new line  |  Ctrl+V image  |  Esc quit ".into()
-        }),
+        })),
     );
 
     let footer_text = format!(" | {} | /help for commands", app.name);
@@ -2624,7 +2639,17 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     ))
     .style(footer_style);
 
-    let footer = Paragraph::new(footer_text).alignment(Alignment::Right).style(footer_style);
+    let footer_line = if app.theme_enabled {
+        Line::from(vec![
+            Span::raw(" | "),
+            Span::styled(app.name.clone(), Style::default().fg(ACCENT_COLOR)),
+            Span::raw(" | /help for commands"),
+        ])
+    } else {
+        Line::raw(footer_text)
+    };
+
+    let footer = Paragraph::new(footer_line).alignment(Alignment::Right).style(footer_style);
 
     frame.render_widget(
         transcript,
@@ -2889,7 +2914,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     }
 
     if let Some(area) = bar_area {
-        let (line, targets) = tabs::bar(&app.tab_labels, app.current_tab, area);
+        let (line, targets) = tabs::bar(&app.tab_labels, app.current_tab, area, app.theme_enabled);
 
         frame.render_widget(Paragraph::new(line), area);
 
@@ -2986,6 +3011,26 @@ fn action_live(approvals: &[String], command: &str) -> bool {
         Some(("/approve" | "/deny", id)) => approvals.iter().any(|pending| pending == id.trim()),
         _ => false,
     }
+}
+
+/// The composer's title: its first hint names what Enter does now, so it takes the accent when
+/// THEMED, and the other hints stay quiet.
+fn composer_title(themed: bool, title: String) -> Line<'static> {
+    if !themed {
+        return Line::raw(title);
+    }
+
+    let (first, rest) = title.split_once("  |  ").unwrap_or((title.as_str(), ""));
+    let mut spans = vec![Span::styled(
+        first.to_owned(),
+        Style::default().fg(ACCENT_COLOR).add_modifier(Modifier::BOLD),
+    )];
+
+    if !rest.is_empty() {
+        spans.push(Span::styled(format!("  |  {rest}"), Style::default().fg(Color::Gray)));
+    }
+
+    Line::from(spans)
 }
 
 fn generation_status_line(text: &str, elapsed: Duration) -> Line<'static> {
@@ -5930,6 +5975,19 @@ mod tests {
     }
 
     #[test]
+    fn the_composer_title_leads_with_the_accent_only_when_themed() {
+        let title = "Enter queue  |  /queue  |  Esc interrupt ".to_owned();
+
+        let themed = super::composer_title(true, title.clone());
+        let plain = super::composer_title(false, title);
+
+        assert_eq!(themed.spans[0].content, "Enter queue");
+        assert_eq!(themed.spans[0].style.fg, Some(super::ACCENT_COLOR));
+        assert_eq!(themed.spans[1].style.fg, Some(Color::Gray));
+        assert!(plain.spans.iter().all(|span| span.style.fg.is_none()));
+    }
+
+    #[test]
     fn a_replaced_draft_shows_the_final_reply_at_once_with_one_label() {
         let mut app = App {
             name: "Krabb".into(),
@@ -7379,7 +7437,7 @@ mod tests {
             (0..12).find(|row| row_text(*row).contains(app.generation_message)).unwrap();
 
         assert!(row_text(status_row - 1).trim().is_empty());
-        assert!(row_text(status_row + 1).contains("Enter queue  |  /queue"));
+        assert!(row_text(status_row + 2).contains("Enter queue  |  /queue"));
 
         let input_area = app.input_area.unwrap();
 

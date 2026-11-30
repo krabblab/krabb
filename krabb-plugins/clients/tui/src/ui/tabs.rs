@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 /// The most tabs open at once, numbered 0 to 9.
@@ -80,13 +80,26 @@ pub(super) enum Mark {
 impl Mark {
     fn symbol(self) -> &'static str {
         match self {
-            Self::Idle => " ",
-            Self::Working => "…",
-            Self::Reply => "•",
-            Self::Approval => "!",
+            Self::Idle => "",
+            Self::Working => " …",
+            Self::Reply => " ●",
+            Self::Approval => " !",
+        }
+    }
+
+    /// The mark's own color on a tab in the background; the current tab keeps its text color.
+    fn color(self) -> Option<Color> {
+        match self {
+            Self::Idle => None,
+            Self::Working => Some(Color::DarkGray),
+            Self::Reply => Some(super::ACCENT_COLOR),
+            Self::Approval => Some(Color::Yellow),
         }
     }
 }
+
+/// The background of a tab in the background, a shade above the terminal's own.
+const PILL: Color = Color::Rgb(44, 46, 51);
 
 /// One tab in the bar.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -95,11 +108,13 @@ pub(super) struct Label {
     pub mark: Mark,
 }
 
-/// The bar: one cell per tab, `n name mark ×`, and where each number and close mark sits.
+/// The bar: one pill per tab, `n name mark ×`, and where each number and close mark sits. The
+/// current tab is filled with the accent when THEMED, and shown reversed otherwise.
 pub(super) fn bar(
     labels: &[Label],
     current: usize,
     area: Rect,
+    themed: bool,
 ) -> (Line<'static>, Vec<(Rect, String)>) {
     let mut spans = Vec::new();
     let mut hits = Vec::new();
@@ -107,26 +122,45 @@ pub(super) fn bar(
 
     // Names shrink as tabs are added, so ten of them still fit an ordinary window.
     let share = usize::from(area.width) / labels.len().max(1);
-    let limit = share.saturating_sub(7).clamp(3, 18);
+    let limit = share.saturating_sub(9).clamp(3, 18);
 
     for (number, label) in labels.iter().enumerate() {
         let name = truncated(&label.name, limit);
-        let text = format!(" {number} {name} {} ", label.mark.symbol());
-        let width = unicode_width::UnicodeWidthStr::width(text.as_str()) as u16;
+        let text = format!(" {number} {name}");
+        let mark = label.mark.symbol();
+        let width = unicode_width::UnicodeWidthStr::width(format!("{text}{mark} ").as_str()) as u16;
 
-        let style = if number == current {
-            Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
-        } else {
-            Style::default()
+        let pill = match (number == current, themed) {
+            (true, true) => Style::default().fg(Color::Black).bg(super::ACCENT_COLOR),
+            (true, false) => Style::default().add_modifier(Modifier::REVERSED),
+            (false, true) => Style::default().fg(Color::Gray).bg(PILL),
+            (false, false) => Style::default(),
+        };
+
+        let pill = if number == current { pill.add_modifier(Modifier::BOLD) } else { pill };
+
+        let mark_style = match label.mark.color().filter(|_| themed && number != current) {
+            Some(color) => pill.fg(color),
+            None => pill,
         };
 
         hits.push((Rect::new(column, area.y, width, 1), format!("/tab {number}")));
-        spans.push(Span::styled(text, style));
+        spans.push(Span::styled(text, pill));
+        spans.push(Span::styled(mark, mark_style));
+        spans.push(Span::styled(" ", pill));
         column += width;
 
+        let close =
+            if themed { pill.fg(Color::DarkGray) } else { pill.add_modifier(Modifier::DIM) };
+
+        let close =
+            if number == current && themed { pill.add_modifier(Modifier::DIM) } else { close };
+
         hits.push((Rect::new(column, area.y, 1, 1), format!("/tab close {number}")));
-        spans.push(Span::styled("×", style.add_modifier(Modifier::DIM)));
-        column += 1;
+        spans.push(Span::styled("×", close));
+        spans.push(Span::styled(" ", pill));
+        spans.push(Span::raw(" "));
+        column += 3;
     }
 
     (Line::from(spans), hits)
@@ -189,17 +223,28 @@ mod tests {
             Label { name: "work".into(), mark: Mark::Approval },
         ];
 
-        let (line, hits) = bar(&labels, 1, Rect::new(0, 0, 80, 1));
-        let (narrow, _) = bar(&labels, 0, Rect::new(0, 0, 20, 1));
+        let (line, hits) = bar(&labels, 1, Rect::new(0, 0, 80, 1), true);
+        let (narrow, _) = bar(&labels, 0, Rect::new(0, 0, 20, 1), true);
         let narrow = narrow.spans.iter().map(|span| span.content.as_ref()).collect::<String>();
 
-        assert_eq!(narrow, " 0 ma…   × 1 wo… ! ×");
+        assert_eq!(narrow, " 0 ma… ×   1 wo… ! ×  ");
         let text = line.spans.iter().map(|span| span.content.as_ref()).collect::<String>();
 
-        assert_eq!(text, " 0 main   × 1 work ! ×");
-        assert_eq!(hits[0], (Rect::new(0, 0, 10, 1), "/tab 0".into()));
-        assert_eq!(hits[1], (Rect::new(10, 0, 1, 1), "/tab close 0".into()));
-        assert_eq!(hits[2].1, "/tab 1");
+        assert_eq!(text, " 0 main ×   1 work ! ×  ");
+        assert_eq!(hits[0], (Rect::new(0, 0, 8, 1), "/tab 0".into()));
+        assert_eq!(hits[1], (Rect::new(8, 0, 1, 1), "/tab close 0".into()));
+        assert_eq!(hits[2], (Rect::new(11, 0, 10, 1), "/tab 1".into()));
+
+        let current = line.spans.iter().find(|span| span.content == " 1 work").unwrap();
+        let mark = line.spans.iter().find(|span| span.content == " !").unwrap();
+
+        assert_eq!(current.style.bg, Some(super::super::ACCENT_COLOR));
+        assert_eq!(mark.style.fg, current.style.fg);
+
+        let (plain, _) = bar(&labels, 1, Rect::new(0, 0, 80, 1), false);
+
+        assert!(plain.spans.iter().all(|span| span.style.bg.is_none()));
+        assert!(plain.spans[6].style.add_modifier.contains(Modifier::REVERSED));
     }
 
     #[test]
