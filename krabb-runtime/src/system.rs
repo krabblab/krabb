@@ -51,11 +51,17 @@ pub(crate) fn detect() {
         let owned = krabb_process::elevation::administered(&config).unwrap_or(false);
 
         // A folder that missed its protection lets any account add files, but none can make
-        // one the service account owns.
-        let owner = krabb_process::elevation::owner(&config.join("config.toml")).ok().flatten();
-        let trusted = ["S-1-5-32-544", "S-1-5-18", krabb_file::SERVICE_SID];
+        // one administrators or the service account own. The install's own definition counts
+        // as on Linux, so the first commands after it, `krabb init` included, find the home.
+        let trusted = |name: &str| {
+            let owner = krabb_process::elevation::owner(&config.join(name)).ok().flatten();
 
-        owned && owner.is_some_and(|owner| trusted.contains(&owner.as_str()))
+            owner.is_some_and(|owner| {
+                ["S-1-5-32-544", "S-1-5-18", krabb_file::SERVICE_SID].contains(&owner.as_str())
+            })
+        };
+
+        owned && (trusted("config.toml") || trusted("service.xml"))
     };
 
     if installed {
