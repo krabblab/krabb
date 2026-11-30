@@ -44,6 +44,11 @@ fn stale_among(path: &Path, retired: &[&str]) -> Option<String> {
 
 /// The environment recorded in the installed definition, when Krabb can read it.
 pub(crate) fn environment(path: &Path) -> Option<Vec<(String, String)>> {
+    #[cfg(target_os = "windows")]
+    if crate::logon::installed(path) {
+        return crate::logon::environment(path);
+    }
+
     let definition = std::fs::read_to_string(path).ok()?;
 
     parse(&definition).map(|installed| installed.environment)
@@ -116,6 +121,14 @@ fn appended(path: &str, folder: &str) -> String {
 /// Rewrites the definition at PATH with ENVIRONMENT, keeping its executable, and makes the
 /// service manager read it. Returns false for a definition Krabb did not write.
 pub(crate) fn rewrite(path: &Path, environment: &[(String, String)]) -> Result<bool, PluginError> {
+    // A logon task keeps its variables beside its definition, which Task Scheduler reads as is.
+    #[cfg(target_os = "windows")]
+    if crate::logon::installed(path) {
+        crate::logon::reinstall(path, Some(environment))?;
+
+        return Ok(true);
+    }
+
     let Some(definition) = rewritten(path, environment) else {
         return Ok(false);
     };
@@ -155,7 +168,11 @@ pub(crate) fn reload(path: &Path) -> Result<(), PluginError> {
     }
 
     #[cfg(target_os = "windows")]
-    install(path, &std::fs::read_to_string(path)?)?;
+    if crate::logon::installed(path) {
+        crate::logon::reinstall(path, None)?;
+    } else {
+        install(path, &std::fs::read_to_string(path)?)?;
+    }
 
     // launchd keeps a loaded job's old copy, relaunching it with the old environment, so the
     // job is unloaded and the next start loads the file as it is now; a job not loaded is fine.
