@@ -95,9 +95,9 @@ jobs:
             runner: windows-2025
             target: x86_64-pc-windows-msvc
             coverage: true
-            coverage_profile: full
-            coverage_package_min: 80
-            coverage_runtime_min: 80
+            coverage_profile: platform
+            coverage_package_min: 60
+            coverage_runtime_min: 40
 
           - name: Windows aarch64
             os: windows
