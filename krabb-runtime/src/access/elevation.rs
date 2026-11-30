@@ -47,7 +47,7 @@ pub(crate) fn serve_if_asked() {
     let served = match (level, sid) {
         (Some(level), Some(sid)) => folders(&sid).and_then(|folders| {
             krabb_process::elevation::serve(&folders, krabb_process::caller::verified, |command| {
-                allowed(command, level)
+                super::admin::permitted(command, level)
             })
         }),
 
@@ -66,80 +66,6 @@ pub(crate) fn serve_if_asked() {
 
 fn folders(sid: &str) -> std::io::Result<Folders> {
     Ok(Folders { requests: requests(sid)?, answers: answers(sid)?, programs: programs()? })
-}
-
-/// Whether COMMAND is an admin command LEVEL covers. As a sudoers rule names only the programs
-/// its level covers, `packages` runs only Chocolatey and `services` also only starts and stops
-/// services: changing a service's program would run anything as SYSTEM.
-fn allowed(command: &str, level: Elevation) -> bool {
-    let Some(needed) = super::needs(command) else {
-        return false;
-    };
-
-    if needed > level {
-        return false;
-    }
-
-    if level == Elevation::Full {
-        return true;
-    }
-
-    // A path would name a program or a package source of the owner's own, which would then run
-    // as SYSTEM; cmd reads a `/` as a switch, so no program is named by path without these.
-    if command.contains(['\\', ':']) || command.contains("//") {
-        return false;
-    }
-
-    let parsed = krabb_core::command::parse(command, super::dialect());
-
-    parsed.segments.iter().filter(|segment| segment.elevated).all(|segment| {
-        let program = segment.program.to_ascii_lowercase();
-        let program = program.strip_suffix(".exe").unwrap_or(&program);
-        let action = segment.args.first().map(|action| action.to_ascii_lowercase());
-
-        match program {
-            "choco" => plain(&segment.args),
-
-            "sc" => {
-                level >= Elevation::Services
-                    && segment.args.len() == 2
-                    && matches!(action.as_deref(), Some("start" | "stop"))
-            }
-
-            _ => false,
-        }
-    })
-}
-
-/// Whether ARGS ask Chocolatey only for a package change or query by name. Its options have many
-/// spellings that point it at other sources or installer arguments, so only these few count.
-fn plain(args: &[String]) -> bool {
-    const ACTIONS: [&str; 7] =
-        ["install", "upgrade", "uninstall", "list", "search", "info", "outdated"];
-    const FLAGS: [&str; 6] = ["-y", "--yes", "--confirm", "--no-progress", "--limit-output", "-r"];
-
-    let mut args = args.iter().map(|arg| arg.to_ascii_lowercase());
-
-    if !args.next().is_some_and(|action| ACTIONS.contains(&action.as_str())) {
-        return false;
-    }
-
-    let mut version = false;
-
-    let known = args.all(|arg| {
-        if std::mem::take(&mut version) {
-            return !arg.starts_with(['-', '/']);
-        }
-
-        version = arg == "--version";
-
-        version
-            || FLAGS.contains(&arg.as_str())
-            || arg.starts_with("--version=")
-            || !arg.starts_with(['-', '/'])
-    });
-
-    known && !version
 }
 
 /// Whether the task for this account is registered.
@@ -307,28 +233,6 @@ mod tests {
         );
 
         assert!(!definition.contains("Trigger"));
-    }
-
-    #[test]
-    fn each_level_runs_only_the_programs_it_names() {
-        assert!(allowed("sudo choco install git", Elevation::Packages));
-        assert!(!allowed("sudo msiexec /i x.msi", Elevation::Services));
-        assert!(!allowed("sudo sc stop spooler", Elevation::Packages));
-        assert!(allowed("sudo sc stop spooler", Elevation::Services));
-        assert!(!allowed("sudo sc config spooler binPath= x.exe", Elevation::Services));
-        assert!(!allowed("sudo del C:\\Windows\\x", Elevation::Services));
-        assert!(allowed("sudo del C:\\Windows\\x", Elevation::Full));
-        assert!(!allowed("dir", Elevation::Full));
-        assert!(!allowed(r"sudo C:\Users\owner\choco.exe install git", Elevation::Packages));
-        assert!(!allowed(r"sudo .\sc.exe start x", Elevation::Services));
-        assert!(!allowed(r"sudo choco install evil -s C:\feed", Elevation::Packages));
-        assert!(!allowed("sudo choco install evil --source=//host/feed", Elevation::Packages));
-        assert!(!allowed("sudo choco install x --install-arguments=y", Elevation::Packages));
-        assert!(!allowed("sudo choco install git --installargs=x", Elevation::Packages));
-        assert!(!allowed("sudo choco install git /ia x", Elevation::Packages));
-        assert!(allowed("sudo choco upgrade git -y --version 2.4.0", Elevation::Packages));
-        assert!(!allowed("sudo sc start x extra", Elevation::Services));
-        assert!(!allowed("sudo choco install git --version", Elevation::Packages));
     }
 
     #[test]

@@ -15,6 +15,15 @@ const TOOLS: &str = "krabb-plugin-tools";
 /// The programs that start the tools plugin.
 const STARTERS: [&str; 2] = ["krabb-daemon", "krabb"];
 
+/// Root's copy of Krabb that the macOS sudoers rule names, in the folder only root may change.
+pub const HELPER: &str = "/Library/PrivilegedHelperTools/it.airscript.krabb.elevate";
+
+/// The admin level the helper runs commands up to, which only root may change.
+pub const LEVEL: &str = "/Library/PrivilegedHelperTools/it.airscript.krabb.elevate.level";
+
+/// The flag the helper starts with when sudo runs it for the tools plugin.
+pub const SUDO: &str = "--krabb-sudo";
+
 /// What the check needs to know about one running process.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Process {
@@ -30,26 +39,40 @@ pub fn verified(pid: u32) -> bool {
     accepted(pid, &|pid| process(pid))
 }
 
-/// Whether PID, looked up with FIND, is the tools plugin's request.
+/// Whether PID, looked up with FIND, is the tools plugin's request: the tools program, started
+/// by the tools plugin.
 pub fn accepted(pid: u32, find: &impl Fn(u32) -> Option<Process>) -> bool {
     let Some(request) = find(pid) else {
         return false;
     };
 
-    let Some(plugin) = find(request.parent) else {
-        return false;
-    };
-
-    let Some(starter) = find(plugin.parent) else {
-        return false;
-    };
-
-    let ordered = starter.started <= plugin.started && plugin.started <= request.started;
+    let plugin = find(request.parent);
 
     named(&request.path, &[TOOLS])
-        && plugin.path == request.path
-        && named(&starter.path, &STARTERS)
-        && ordered
+        && plugin
+            .as_ref()
+            .is_some_and(|plugin| plugin.path == request.path && plugin.started <= request.started)
+        && started(request.parent, find)
+}
+
+/// Whether PID, looked up with FIND, is the tools plugin the daemon or CLI started, as sudo's
+/// caller is on macOS.
+pub fn started(pid: u32, find: &impl Fn(u32) -> Option<Process>) -> bool {
+    let Some(plugin) = find(pid) else {
+        return false;
+    };
+
+    let starter = find(plugin.parent);
+
+    named(&plugin.path, &[TOOLS])
+        && starter.is_some_and(|starter| {
+            named(&starter.path, &STARTERS) && starter.started <= plugin.started
+        })
+}
+
+/// The process PID as this system reports it, for `started` and `accepted`.
+pub fn lookup(pid: u32) -> Option<Process> {
+    process(pid)
 }
 
 fn named(path: &Path, names: &[&str]) -> bool {

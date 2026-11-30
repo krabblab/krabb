@@ -784,9 +784,21 @@ async fn host_shell(
 
     process.current_dir(root);
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     if elevate {
-        return elevated(process).await;
+        return elevated(process, None).await;
+    }
+
+    // macOS runs an approved admin command through root's helper, which checks that this
+    // plugin asks and that its level covers the command.
+    #[cfg(target_os = "macos")]
+    if elevate {
+        let mut helper = Command::new("/usr/bin/sudo");
+
+        helper.args(["-n", krabb_process::caller::HELPER, krabb_process::caller::SUDO]);
+        helper.current_dir(root);
+
+        return elevated(helper, Some(command.as_bytes())).await;
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
@@ -799,11 +811,14 @@ async fn host_shell(
 /// Its own session has no terminal and stdin is empty, so sudo fails at once instead of waiting
 /// for a password, and the session's process group still lets a timeout stop the whole command.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-async fn elevated(mut command: Command) -> std::io::Result<std::process::Output> {
+async fn elevated(
+    mut command: Command,
+    input: Option<&[u8]>,
+) -> std::io::Result<std::process::Output> {
     command.env_remove("SUDO_ASKPASS");
     krabb_process::isolate_session(command.as_std_mut());
 
-    capture(command, None, Group::Session).await
+    capture(command, input, Group::Session).await
 }
 
 /// Whether sudo refused because it would have needed a password.
