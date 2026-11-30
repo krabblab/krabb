@@ -923,6 +923,12 @@ where
 
                 crate::EngineEvent::DraftDiscarded => app.discard_draft(),
 
+                crate::EngineEvent::DraftReplaced(text) => {
+                    let interactions = app.replace_draft(text);
+
+                    persist_interactions(&home, &mut app, interactions, host).await;
+                }
+
                 crate::EngineEvent::UserSaved(line) => app.mark_user_line_saved(&line),
 
                 crate::EngineEvent::GenerationStarted => {}
@@ -4724,6 +4730,8 @@ impl App {
 
             crate::EngineEvent::DraftDiscarded => self.discard_draft(),
 
+            crate::EngineEvent::DraftReplaced(text) => return self.replace_draft(text),
+
             crate::EngineEvent::AssistantFinished => {
                 self.finish_streamed_interactions();
             }
@@ -5088,6 +5096,18 @@ impl App {
         }
 
         self.invalidate_transcript_layout();
+    }
+
+    /// Puts VALUE, the final reply, in place of the draft at once, without typing it out again.
+    fn replace_draft(&mut self, value: String) -> Vec<SavedInteraction> {
+        self.discard_draft();
+        self.reveal_all();
+
+        let typewriter = std::mem::replace(&mut self.typewriter, false);
+        let interactions = self.push_assistant_output(value);
+
+        self.typewriter = typewriter;
+        interactions
     }
 
     fn push_user(&mut self, value: &str) {
@@ -5757,6 +5777,29 @@ mod tests {
 
         assert!(app.transcript.bytes().all(|byte| byte == b'x'));
         assert!(app.reply_pending);
+    }
+
+    #[test]
+    fn a_replaced_draft_shows_the_final_reply_at_once_with_one_label() {
+        let mut app = App {
+            name: "Krabb".into(),
+            session: "tui".into(),
+            generation_active: true,
+            typewriter: true,
+            ..App::default()
+        };
+
+        app.push_user("Check the weather.");
+        app.begin_interaction("Check the weather.");
+        app.reply_pending = true;
+
+        app.push_assistant_text("Draft wording.".into());
+        app.replace_draft("Final wording.".into());
+
+        assert!(app.reveal_queue.is_empty());
+        assert!(app.transcript.contains("Final wording."));
+        assert!(!app.transcript.contains("Draft wording."));
+        assert_eq!(app.transcript.matches("Krabb").count(), 1);
     }
 
     #[test]

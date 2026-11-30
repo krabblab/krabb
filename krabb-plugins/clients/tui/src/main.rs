@@ -194,6 +194,8 @@ enum EngineEvent {
     },
     Progress(String),
     DraftDiscarded,
+    /// The final reply, which takes the draft's place at once because it does not continue it.
+    DraftReplaced(String),
     AssistantFinished,
     GenerationFinished {
         interrupted: bool,
@@ -579,6 +581,7 @@ where
         match event {
             EngineEvent::AssistantText(text) => reply.push_str(&text),
             EngineEvent::DraftDiscarded => reply.clear(),
+            EngineEvent::DraftReplaced(text) => reply = text,
             EngineEvent::ControlNotice(text) => receipt = Some(text),
 
             EngineEvent::RequestFailed(_)
@@ -4974,6 +4977,59 @@ fn stream_text(request: Request) -> Option<String> {
     params["event"]["text"].as_str().map(str::to_owned)
 }
 
+/// The progress lines shown in one turn, and streamed text held back while it may only repeat
+/// one. A provider can stream the plan it also sent as a progress update, which would otherwise
+/// show the same line twice until the turn ends.
+#[derive(Default)]
+struct Echo {
+    progress: Vec<String>,
+    held: String,
+    repeated: bool,
+}
+
+impl Echo {
+    /// The part of TEXT to show: nothing while the streamed text so far may still repeat a
+    /// progress line, the rest once it has repeated one whole, and everything held once it
+    /// differs. The space after a repeat goes too, so the reply still starts the draft.
+    fn pass(&mut self, text: &str) -> String {
+        let text = if self.repeated { text.trim_start() } else { text };
+
+        if text.is_empty() {
+            return String::new();
+        }
+
+        self.repeated = false;
+
+        if self.progress.is_empty() {
+            return text.to_owned();
+        }
+
+        self.held.push_str(text);
+
+        let start = self.held.trim_start();
+
+        let repeated = self
+            .progress
+            .iter()
+            .position(|line| !line.trim().is_empty() && start.starts_with(line.trim()));
+
+        if let Some(index) = repeated {
+            let line = self.progress.remove(index);
+            let rest = start[line.trim().len()..].trim_start().to_owned();
+
+            self.held.clear();
+            self.repeated = rest.is_empty();
+            return rest;
+        }
+
+        if self.progress.iter().any(|line| line.trim().starts_with(start)) {
+            return String::new();
+        }
+
+        std::mem::take(&mut self.held)
+    }
+}
+
 /// The text that completes a streamed answer. A final answer that replaces the stream starts its
 /// own paragraph, since a terminal cannot take back text it already printed.
 fn final_reply_suffix(streamed: &str, final_text: &str) -> String {
@@ -5077,6 +5133,7 @@ async fn control_as(
 
         let system_output = method == "session.command";
         let mut streamed = String::new();
+        let mut echo = Echo::default();
         let mut denied = 0;
 
         loop {
@@ -5152,12 +5209,14 @@ async fn control_as(
                     }
 
                     streamed.clear();
+                    echo.held.clear();
                     continue;
                 }
 
                 if value["event"] == "system" {
                     if let (Some(events), Some(text)) = (&events, value["text"].as_str()) {
                         let notice = if value["progress"] == true {
+                            echo.progress.push(text.to_owned());
                             EngineEvent::Progress(text.to_owned())
                         } else {
                             EngineEvent::SystemText(text.to_owned())
@@ -5171,6 +5230,9 @@ async fn control_as(
 
                 if value["event"] == "text" {
                     if let Some(text) = value["text"].as_str() {
+                        let text = if system_output { text.to_owned() } else { echo.pass(text) };
+                        let text = text.as_str();
+
                         streamed.push_str(text);
 
                         if !text.is_empty()
@@ -5199,14 +5261,15 @@ async fn control_as(
                     if let Some(events) = &events {
                         let mut suffix = final_reply_suffix(&streamed, final_text);
 
-                        // Streamed text the reply does not continue was a draft, as when a
-                        // provider sends its plan after the tool call that should end it.
+                        // Streamed text the reply does not continue was a draft. The reply takes
+                        // its place at once, since typing out what was already read again looks
+                        // like the whole answer is being redone.
                         if !system_output
                             && !streamed.is_empty()
                             && krabb_core::types::continuation(&streamed, final_text).is_none()
                         {
-                            let _ = events.send(EngineEvent::DraftDiscarded);
-                            suffix = final_text.to_owned();
+                            let _ = events.send(EngineEvent::DraftReplaced(final_text.to_owned()));
+                            suffix.clear();
                         }
 
                         if !suffix.is_empty() {
@@ -8904,7 +8967,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_plan_streamed_after_its_tool_call_gives_way_to_the_reply() {
+    async fn a_plan_streamed_after_its_progress_line_shows_once() {
         let events = streamed_events(vec![
             json!({"event":"tool", "name":"route"}),
             json!({"event":"system", "progress":true, "text":"I'll check the news."}),
@@ -8917,8 +8980,6 @@ mod tests {
             events,
             [
                 super::EngineEvent::Progress("I'll check the news.".into()),
-                super::EngineEvent::AssistantText("I'll check the news.".into()),
-                super::EngineEvent::DraftDiscarded,
                 super::EngineEvent::AssistantText("Here are the headlines.".into()),
             ]
         );
@@ -8934,6 +8995,66 @@ mod tests {
             [
                 super::EngineEvent::AssistantText("Here are ".into()),
                 super::EngineEvent::AssistantText("the headlines.".into()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reply_streamed_after_a_repeated_plan_finishes_without_being_typed_again() {
+        let events = streamed_events(vec![
+            json!({"event":"tool", "name":"task_classify"}),
+            json!({"event":"system", "progress":true, "text":"I'll check the news."}),
+            json!({"event":"text", "text":"I'll check "}),
+            json!({"event":"text", "text":"the news."}),
+            json!({"event":"text", "text":"\n\n"}),
+            json!({"event":"text", "text":"Here are "}),
+            json!({"event":"text", "text":"the headlines."}),
+            json!({"done":true, "text":"Here are the headlines."}),
+        ])
+        .await;
+
+        assert_eq!(
+            events,
+            [
+                super::EngineEvent::Progress("I'll check the news.".into()),
+                super::EngineEvent::AssistantText("Here are ".into()),
+                super::EngineEvent::AssistantText("the headlines.".into()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn text_that_only_starts_like_the_plan_is_shown_whole() {
+        let events = streamed_events(vec![
+            json!({"event":"system", "progress":true, "text":"I'll check the news."}),
+            json!({"event":"text", "text":"I'll check "}),
+            json!({"event":"text", "text":"the weather instead."}),
+            json!({"done":true, "text":"I'll check the weather instead."}),
+        ])
+        .await;
+
+        assert_eq!(
+            events,
+            [
+                super::EngineEvent::Progress("I'll check the news.".into()),
+                super::EngineEvent::AssistantText("I'll check the weather instead.".into()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reply_that_replaces_the_draft_takes_its_place_at_once() {
+        let events = streamed_events(vec![
+            json!({"event":"text", "text":"Draft wording."}),
+            json!({"done":true, "text":"Final wording."}),
+        ])
+        .await;
+
+        assert_eq!(
+            events,
+            [
+                super::EngineEvent::AssistantText("Draft wording.".into()),
+                super::EngineEvent::DraftReplaced("Final wording.".into()),
             ]
         );
     }
