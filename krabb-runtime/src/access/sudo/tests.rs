@@ -6,6 +6,7 @@ fn installed(names: &'static [&'static str]) -> impl Fn(&str) -> Option<PathBuf>
     move |name| names.contains(&name).then(|| PathBuf::from("/usr/bin").join(name))
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn packages_rule_names_only_the_installed_package_managers() {
     let rule = rule("krabb", Elevation::Packages, installed(&["apt-get", "apt"])).unwrap().unwrap();
@@ -18,6 +19,7 @@ fn packages_rule_names_only_the_installed_package_managers() {
     assert!(rule.contains("Krabb asks before each admin command unless an Always allow rule"));
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn services_rule_adds_only_starting_stopping_and_restarting() {
     let rule =
@@ -32,6 +34,21 @@ fn services_rule_adds_only_starting_stopping_and_restarting() {
     );
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_rules_name_software_update_and_launchctl() {
+    let found = installed(&["softwareupdate", "launchctl", "apt"]);
+    let rule = rule("krabb", Elevation::Services, found).unwrap().unwrap();
+
+    assert!(
+        rule.ends_with(
+            "NOPASSWD: /usr/bin/softwareupdate, /usr/bin/launchctl kickstart *, \
+             /usr/bin/launchctl start *, /usr/bin/launchctl stop *\n"
+        ),
+        "{rule}"
+    );
+}
+
 #[test]
 fn full_rule_allows_any_command() {
     let rule = rule("krabb", Elevation::Full, installed(&[])).unwrap().unwrap();
@@ -41,7 +58,7 @@ fn full_rule_allows_any_command() {
 
 #[test]
 fn no_rule_without_a_level_or_a_program() {
-    assert_eq!(rule("krabb", Elevation::None, installed(&["apt"])).unwrap(), None);
+    assert_eq!(rule("krabb", Elevation::None, installed(PACKAGES)).unwrap(), None);
     assert_eq!(rule("krabb", Elevation::Packages, installed(&[])).unwrap(), None);
 }
 

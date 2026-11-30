@@ -657,6 +657,10 @@ impl Bound<'_> {
         program: &str,
     ) -> std::io::Result<(Command, Option<krabb_process::Confinement>)> {
         let Some(bound) = bound else {
+            #[cfg(target_os = "macos")]
+            return Ok((Command::from(krabb_process::unprivileged(program)), None));
+
+            #[cfg(not(target_os = "macos"))]
             return Ok((Command::new(program), None));
         };
 
@@ -734,30 +738,36 @@ async fn host_shell(
         (windows_shell(process, command), confinement)
     };
 
+    // An approved admin command must be able to start sudo, which an unconfined command on macOS
+    // cannot.
     #[cfg(not(windows))]
     let (mut process, _confinement) = {
-        let (mut process, confinement) = Bound::command(bound, "sh")?;
+        let (mut process, confinement) = match elevate {
+            true => (Command::new("sh"), None),
+            false => Bound::command(bound, "sh")?,
+        };
+
         process.args(["-c", command]);
         (process, confinement)
     };
 
     process.current_dir(root);
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if elevate {
         return elevated(process).await;
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let _ = elevate;
 
     Box::pin(contained(process, None)).await
 }
 
-/// Runs an approved admin command without the no-new-privileges lock. Its own session has
-/// no terminal and stdin is empty, so sudo fails at once instead of waiting for a password,
-/// and the session's process group still lets a timeout stop the whole command.
-#[cfg(target_os = "linux")]
+/// Runs an approved admin command without the no-new-privileges lock or the macOS sudo guard.
+/// Its own session has no terminal and stdin is empty, so sudo fails at once instead of waiting
+/// for a password, and the session's process group still lets a timeout stop the whole command.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 async fn elevated(mut command: Command) -> std::io::Result<std::process::Output> {
     command.env_remove("SUDO_ASKPASS");
     krabb_process::isolate_session(command.as_std_mut());
@@ -1024,7 +1034,10 @@ enum Group {
     Own,
     /// The process group of a child that starts its own session itself before it runs, which
     /// makes it the group's leader already.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only Linux elevates"))]
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "macos")),
+        allow(dead_code, reason = "only Linux and macOS elevate through sudo")
+    )]
     Session,
 }
 

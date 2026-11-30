@@ -110,7 +110,9 @@ pub(crate) fn doctor_at(
             unranked = unranked_channels(&config);
         }
 
-        if cfg!(target_os = "linux") && crate::access::command::elevates(&config) {
+        if cfg!(any(target_os = "linux", target_os = "macos"))
+            && crate::access::command::elevates(&config)
+        {
             sudo = Some(crate::access::sudo::status());
         }
     }

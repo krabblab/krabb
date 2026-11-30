@@ -386,6 +386,8 @@ fn deletions_services_and_packages_are_named() {
             ("pacman -Syu", Installs, "`pacman` updates packages"),
             ("pacman -Qi x", Unknown, "`pacman` looks up packages"),
             ("dpkg -i x.deb", Installs, "`dpkg` installs packages"),
+            ("softwareupdate -i -a", Installs, "`softwareupdate` installs packages"),
+            ("softwareupdate --list", Unknown, "`softwareupdate` looks up packages"),
             ("pip install requests", Installs, "`pip` installs packages"),
             ("python3 -m pip install x", Installs, "`pip` installs packages"),
             ("uv pip install x", Installs, "`uv pip` installs packages"),

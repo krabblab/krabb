@@ -133,9 +133,12 @@ replies with the exact command for the owner to run instead. Package scripts run
 so a package command with configuration options or a local package file needs `full`, and
 so does any command that runs another part beside the admin one, other than a plain
 package query. When Krabb itself runs as root, package and service commands need their
-level without `sudo` too. On Linux, an approved admin command runs through `sudo` only
-when a sudoers rule lets Krabb's user run it without a password; `krabb init preset`
-offers that rule for the owner's level.
+level without `sudo` too. On Linux and macOS, an approved admin command runs through `sudo`
+only when a sudoers rule lets Krabb's user run it without a password; `krabb init preset`
+offers that rule for the owner's level. On macOS, `packages` covers `softwareupdate` and
+`services` covers `launchctl kickstart`, `start`, and `stop`; Homebrew runs without `sudo`.
+Any other command cannot start `sudo` on macOS, since macOS has no lock like Linux's
+no-new-privileges.
 
 **Rules** come from **Always allow** on an approval prompt, or `krabb approval allow`. A
 rule covers `shell_run` with the exact command, or `file_write` with the exact file path
