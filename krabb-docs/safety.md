@@ -101,7 +101,8 @@ The Windows sandbox has limits of its own:
   confined command could write startup files there.
 - The grants and integrity labels Krabb sets on the workspace, the temporary folder, and the
   hidden paths stay in place after the command ends, so a `home` or `system` command can
-  also write a workspace where a confined command once ran.
+  also write a workspace where a confined command once ran. Windows also keeps the
+  AppContainer Krabb registers for each workspace.
 
 ### Approval Prompts
 

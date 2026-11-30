@@ -719,11 +719,11 @@ pub(crate) fn env_for(
             values.push(("KRABB_USER_HOME".into(), home));
         }
 
+        // Without a stored key the plugin picks its own, which only costs it fresh sandboxes.
         #[cfg(windows)]
-        values.push((
-            krabb_process::SANDBOX_KEY.into(),
-            access::files::sandbox_key(root).map_err(|error| error.to_string())?,
-        ));
+        if let Ok(key) = access::files::sandbox_key(root) {
+            values.push((krabb_process::SANDBOX_KEY.into(), key));
+        }
 
         for name in ["KRABB_SANDBOX_RUNTIME", "KRABB_SANDBOX_IMAGE"] {
             if let Some(value) = std::env::var_os(name) {

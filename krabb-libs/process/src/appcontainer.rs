@@ -36,7 +36,7 @@ use windows_sys::Win32::{
         },
         CreateRestrictedToken, DACL_SECURITY_INFORMATION, DISABLE_MAX_PRIVILEGE, EqualSid, FreeSid,
         GetAce, GetLengthSid, GetSecurityDescriptorSacl, GetTokenInformation,
-        Isolation::DeriveAppContainerSidFromAppContainerName,
+        Isolation::{CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName},
         LABEL_SECURITY_INFORMATION, LUA_TOKEN, PSID, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
         SUB_CONTAINERS_AND_OBJECTS_INHERIT, SetTokenInformation, TOKEN_ADJUST_DEFAULT,
         TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
@@ -208,6 +208,8 @@ pub(crate) fn prepare(mode: &Mode, root: &Path, temp: &Path, hidden: &[&Path]) -
 
     match mode {
         Mode::Container(name) => {
+            register(name)?;
+
             let sid = Sid::container(name)?;
 
             // An AppContainer also runs at low integrity, so its folders need the low label.
@@ -234,6 +236,42 @@ pub(crate) fn prepare(mode: &Mode, root: &Path, temp: &Path, hidden: &[&Path]) -
     }
 
     Ok(())
+}
+
+/// Registers the AppContainer NAME for this account, which Windows needs before a process can
+/// start in it; a container registered before stays as it is.
+fn register(name: &str) -> io::Result<()> {
+    const EXISTS: i32 = 0x8007_00B7_u32 as i32;
+
+    let text = wide(OsStr::new(name));
+    let description = wide(OsStr::new("Krabb sandbox"));
+    let mut sid = std::ptr::null_mut();
+
+    // SAFETY: the strings are terminated, no capabilities are listed, and SID receives a SID
+    // FreeSid releases.
+    let result = unsafe {
+        CreateAppContainerProfile(
+            text.as_ptr(),
+            text.as_ptr(),
+            description.as_ptr(),
+            std::ptr::null(),
+            0,
+            &mut sid,
+        )
+    };
+
+    if result >= 0 {
+        // SAFETY: SID came from the call above and is freed once.
+        unsafe {
+            FreeSid(sid);
+        }
+    }
+
+    match result {
+        EXISTS => Ok(()),
+        result if result >= 0 => Ok(()),
+        result => Err(io::Error::from_raw_os_error(result)),
+    }
 }
 
 /// Refuses a folder that holds the person's profile, whose startup items, settings, and shell
