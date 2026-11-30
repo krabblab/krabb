@@ -2858,12 +2858,13 @@ fn runtime_context(session: &str) -> Message {
          KLAW.md from their words.\n\
          - Users steer conversations with slash commands: {commands}. /help lists the ones \
          available in the current chat.\n\
-         When this is not enough and you have a web tool, read Krabb's documentation and \
-         source at {} (user guides are in krabb-docs/). They describe the latest release, \
-         which may be newer than {VERSION}. Otherwise say you are unsure instead of guessing.",
+         When this is not enough and you have a web tool, read the documentation for this \
+         version: the user guides start at {docs}/krabb-docs/README.md and the maintainer \
+         handbook at {docs}/krabb-handbook/README.md, and the pages they link sit beside \
+         them. Otherwise say you are unsure instead of guessing.",
         krabb_core::session::MESSAGE_HISTORY_LIMIT,
         compaction::UNBUDGETED,
-        env!("CARGO_PKG_REPOSITORY"),
+        docs = documentation(),
     );
 
     Message {
@@ -2873,6 +2874,15 @@ fn runtime_context(session: &str) -> Message {
         sender: None,
         content: vec![Content::Text { text }],
     }
+}
+
+/// Where the documentation of this exact version is served as plain Markdown, which a web tool
+/// reads without a page around it and which never describes a newer release than this one.
+fn documentation() -> String {
+    let repository = env!("CARGO_PKG_REPOSITORY");
+    let path = repository.strip_prefix("https://github.com/").unwrap_or(repository);
+
+    format!("https://raw.githubusercontent.com/{path}/v{VERSION}")
 }
 
 fn context_at(session: &str, root: &Path) -> Vec<Message> {

@@ -14099,3 +14099,15 @@ fn config_values_accept_plain_words_as_text() {
     assert_eq!(super::setting_value("42").unwrap().as_integer(), Some(42));
     assert!(super::setting_value("two words").is_err());
 }
+
+#[test]
+fn krabb_reads_the_documentation_of_its_own_version() {
+    let message = super::runtime_context("main");
+    let Content::Text { text } = &message.content[0] else { panic!("runtime context is text") };
+
+    let pinned = format!("https://raw.githubusercontent.com/krabblab/krabb/v{}", super::VERSION);
+
+    assert!(text.contains(&format!("{pinned}/krabb-docs/README.md")));
+    assert!(text.contains(&format!("{pinned}/krabb-handbook/README.md")));
+    assert!(!text.contains("latest release"));
+}
