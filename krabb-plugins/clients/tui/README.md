@@ -47,7 +47,8 @@ retained tasks remain available through `/task`.
 Press Enter to send, Ctrl+O to add a line, and Escape or Ctrl+C to quit.
 Typing and pasting work while Krabb answers, and Enter then queues the message in
 the session's queue, as a chat channel would; queued messages appear above the input
-with their positions and start in order. A full queue says so and keeps the text in the input. Every TUI
+with their positions and start in order. A full queue says so and keeps the text in
+the input. Every TUI
 window on a session shows the same queue, and any open window starts the next
 message once the session is free. Quitting during a turn leaves it running;
 reopening the session shows its reply and the remaining queue once. Queued
