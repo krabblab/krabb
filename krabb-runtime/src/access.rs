@@ -431,7 +431,13 @@ fn loads(single: &krabb_core::command::Parse) -> bool {
     // read as taking a value could hide the package file after it.
     let mut args = single.segments.iter().flat_map(|segment| &segment.args);
 
-    args.any(|arg| unbound(arg) || !arg.starts_with('-') && local(arg))
+    // An option's value after `=` can name a repository, hook, or package of its own as well.
+    let value = |arg: &String| match arg.strip_prefix('-') {
+        Some(option) => option.split_once('=').is_some_and(|(_, value)| local(value)),
+        None => local(arg),
+    };
+
+    args.any(|arg| unbound(arg) || value(arg))
 }
 
 /// Whether a command part only queries the system package manager, with no redirect, variable,
@@ -470,7 +476,7 @@ const UNBOUND: [&str; 16] = [
 
 /// Whether NAME is a package file on disk or a URL instead of a repository package.
 fn local(name: &str) -> bool {
-    let file = [".deb", ".rpm", ".pkg.tar.zst", ".pkg.tar.xz", ".nupkg", ".msi"];
+    let file = [".deb", ".rpm", ".pkg.tar.zst", ".pkg.tar.xz", ".nupkg", ".msi", ".snap", ".apk"];
     let lower = name.to_ascii_lowercase();
 
     name.contains('/') || file.iter().any(|suffix| lower.ends_with(suffix))

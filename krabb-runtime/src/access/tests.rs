@@ -660,6 +660,10 @@ fn admin_commands_need_their_level_and_always_ask_within_it() {
     assert_eq!(needs("sudo apt install foo=1:2.3-1"), Some(Elevation::Packages));
     assert_eq!(needs("sudo apt install -V ./evil.deb"), Some(Elevation::Full));
     assert_eq!(needs("sudo dnf install -C evil.rpm"), Some(Elevation::Full));
+    assert_eq!(needs("sudo dnf install --repofrompath=r,/tmp/r x"), Some(Elevation::Full));
+    assert_eq!(needs("sudo pacman -S x --hookdir=/tmp/h"), Some(Elevation::Full));
+    assert_eq!(needs("sudo snap install --dangerous evil.snap"), Some(Elevation::Full));
+    assert_eq!(needs("sudo apt-get -t bookworm-backports install x"), Some(Elevation::Packages));
     assert_eq!(needs("sudo rm -rf /var/cache/x"), Some(Elevation::Full));
     assert_eq!(needs("ls -la"), None);
     assert_eq!(needs("apt list --installed"), None);
