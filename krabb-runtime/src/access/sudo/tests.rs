@@ -37,14 +37,14 @@ fn services_rule_adds_only_starting_stopping_and_restarting() {
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_rules_name_only_roots_helper() {
-    let rule = rule("krabb", Elevation::Services, installed(&["launchctl"])).unwrap().unwrap();
+    let written = rule("krabb", Elevation::Services, installed(&["launchctl"])).unwrap().unwrap();
 
     assert!(
-        rule.ends_with(
+        written.ends_with(
             "krabb ALL=(root) NOPASSWD: \
              /Library/PrivilegedHelperTools/it.airscript.krabb.elevate --krabb-sudo\n"
         ),
-        "{rule}"
+        "{written}"
     );
 
     assert_eq!(rule("krabb", Elevation::None, installed(&[])).unwrap(), None);
