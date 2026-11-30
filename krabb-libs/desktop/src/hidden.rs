@@ -217,6 +217,24 @@ impl Desktop {
         })
     }
 
+    /// Drags with the left button from X, Y to TO_X, TO_Y, within the window under the start.
+    pub fn drag(&self, x: i32, y: i32, to_x: i32, to_y: i32) -> io::Result<()> {
+        self.on_desktop(move || {
+            let Some((window, start)) = target(x, y) else {
+                return;
+            };
+
+            let mut end = POINT { x: to_x, y: to_y };
+
+            // SAFETY: WINDOW is a live window of this desktop and END is valid.
+            unsafe { ScreenToClient(window, &mut end) };
+
+            post(window, WM_LBUTTONDOWN, MK_LBUTTON as WPARAM, start);
+            post(window, WM_MOUSEMOVE, MK_LBUTTON as WPARAM, client(end));
+            post(window, WM_LBUTTONUP, 0, client(end));
+        })
+    }
+
     /// Moves the pointer over X, Y.
     pub fn hover(&self, x: i32, y: i32) -> io::Result<()> {
         self.on_desktop(move || {

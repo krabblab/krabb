@@ -2169,6 +2169,7 @@ dependencies = [
  "getrandom 0.4.3",
  "image",
  "krabb-core",
+ "krabb-desktop",
  "krabb-log",
  "rustix 1.1.6",
  "serde_json",

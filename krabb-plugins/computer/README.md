@@ -50,6 +50,22 @@ export KRABB_COMPUTER_DISPLAY=:0
 The session then moves the real pointer and types into the real windows, so it
 sees whatever the signed-in person sees.
 
+### Windows Isolated Desktop
+
+Windows runs the session on a hidden desktop of its own, which the signed-in
+person never sees and whose input never reaches theirs:
+
+```powershell
+$env:KRABB_COMPUTER_MODE = 'isolated'
+```
+
+`KRABB_COMPUTER_STARTUP` and `KRABB_COMPUTER_STARTUP_ARGS` start one program on
+it, as on Linux. Screenshots draw each window into one picture, and clicks,
+scrolls, keys, and text reach the window under the point as window messages.
+Most ordinary programs work; ones that read raw input or draw only through the
+GPU may not, and key combinations with modifiers such as Ctrl are refused,
+since a window message cannot hold a modifier down for the program.
+
 ### macOS And Windows Interactive Desktop
 
 Set both explicit opt-in settings before starting the plugin:

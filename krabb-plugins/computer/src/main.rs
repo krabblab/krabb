@@ -22,6 +22,9 @@ use rustix::process::{Pid, Signal, kill_process_group};
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod native;
 
+#[cfg(target_os = "windows")]
+mod hidden;
+
 use serde_json::{Value, json};
 #[cfg(target_os = "linux")]
 use tokio::process::Command;
@@ -243,12 +246,15 @@ async fn open(state: &mut ComputerState, owner: &str) -> krabb_core::Result<Valu
         open_with_config(state, owner, &mode, &display, &xvfb, startup).await
     }
 
+    #[cfg(target_os = "windows")]
+    if std::env::var("KRABB_COMPUTER_MODE").is_ok_and(|mode| mode == "isolated") {
+        return open_hidden(state, owner, startup);
+    }
+
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         if startup.is_some() {
-            return Err(denied(
-                "KRABB_COMPUTER_STARTUP is supported only by the isolated Linux backend.",
-            ));
+            return Err(denied("KRABB_COMPUTER_STARTUP applies only to the isolated desktop."));
         }
 
         open_native(state, owner)
@@ -259,6 +265,40 @@ async fn open(state: &mut ComputerState, owner: &str) -> krabb_core::Result<Valu
         let _ = (state, owner, startup);
         Err(denied("The computer plugin does not support this operating system."))
     }
+}
+
+/// Opens a hidden desktop of the session's own, which the person never sees and whose input
+/// never reaches theirs, and starts the configured program on it.
+#[cfg(target_os = "windows")]
+fn open_hidden(
+    state: &mut ComputerState,
+    owner: &str,
+    startup: Option<(std::ffi::OsString, Vec<std::ffi::OsString>)>,
+) -> krabb_core::Result<Value> {
+    if state.owner.is_some() {
+        return Err(denied("The isolated desktop is already owned by another session."));
+    }
+
+    let session_id = session_id()?;
+
+    // Windows takes one command line; each part is quoted so a space stays inside it.
+    let command = startup.map(|(program, arguments)| {
+        std::iter::once(program)
+            .chain(arguments)
+            .map(|part| format!("\"{}\"", part.to_string_lossy().replace('"', "\\\"")))
+            .collect::<Vec<_>>()
+            .join(" ")
+    });
+
+    let size = hidden::open(&format!("krabb-{session_id}"), command)?;
+    let display = format!("{}x{}", size["width"], size["height"]);
+
+    state.owner = Some(owner.into());
+    state.session_id = Some(session_id.clone());
+    state.last_used = Some(std::time::Instant::now());
+    state.display = Some(display.clone());
+
+    Ok(json!({"opened": true, "session_id": session_id, "display": display, "mode": "isolated"}))
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -529,6 +569,9 @@ async fn close(
     let cleanup =
         state.auth_dir.take().map(fs::remove_dir_all).transpose().map_err(krabb_core::Error::Io);
 
+    #[cfg(target_os = "windows")]
+    hidden::close();
+
     state.owner = None;
     state.session_id = None;
     state.last_used = None;
@@ -575,6 +618,9 @@ async fn expire_session(state: &mut ComputerState) -> krabb_core::Result<()> {
 
     let cleanup =
         state.auth_dir.take().map(fs::remove_dir_all).transpose().map_err(krabb_core::Error::Io);
+
+    #[cfg(target_os = "windows")]
+    hidden::close();
 
     state.owner = None;
     state.session_id = None;
