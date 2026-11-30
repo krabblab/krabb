@@ -178,6 +178,11 @@ mod tests {
             std::fs::create_dir_all(parent.join(name)).unwrap();
         }
 
+        std::fs::write(parent.join("krabb.stale-3"), "not a copy").unwrap();
+
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(parent.join("other"), parent.join("krabb.undone-4")).unwrap();
+
         let folders = home_folders(&data);
 
         let _ = std::fs::remove_dir_all(&parent);
@@ -186,7 +191,11 @@ mod tests {
             assert!(folders.contains(&parent.join(name)), "{name}");
         }
 
-        for name in ["krabb.backup", "other"] {
+        #[cfg(unix)]
+
+        assert!(folders.contains(&parent.join("krabb.undone-4")), "a moved link to a folder");
+
+        for name in ["krabb.stale-3", "krabb.backup", "other"] {
             assert!(!folders.contains(&parent.join(name)), "{name}");
         }
     }

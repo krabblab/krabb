@@ -61,9 +61,9 @@ pub(crate) const PROFILE: &str = r#"(version 1)
 "#;
 
 /// The profile with a read rule for each SYSTEM part, a denial for each HIDDEN path, and a grant
-/// for the TEMP parameter and each granted path, passed as `SYSTEM<n>`, `HIDDEN<n>`, and `GRANT<n>` parameters
-/// so no path is ever spliced into the profile text; WRITABLE says which granted paths commands
-/// may also write. The carved system parts keep hidden paths out even when a path is spelled
+/// for the TEMP parameter and each granted path, passed as `SYSTEM<n>`, `HIDDEN<n>`, and
+/// `GRANT<n>` parameters so no path is ever spliced into the profile text; WRITABLE says which
+/// granted paths commands may also write. The carved system parts keep hidden paths out even when a path is spelled
 /// another way, and the denials back that up. The last matching rule wins, so a workspace
 /// granted inside a hidden folder stays reachable. Metadata stays readable, as under Landlock,
 /// so tools that walk up from the workspace still work.

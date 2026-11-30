@@ -742,11 +742,9 @@ pub(crate) fn asides(data: &Path) -> Vec<PathBuf> {
         return Vec::new();
     };
 
-    // Only folders a move made count: a link or an odd name beside a shared data folder, such
-    // as one under `/tmp`, would otherwise let another user hide `/` or stop the tools plugin.
     entries
         .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter(|entry| moved_copy(&entry.path()))
         .filter(|entry| {
             entry
                 .file_name()
@@ -755,6 +753,33 @@ pub(crate) fn asides(data: &Path) -> Vec<PathBuf> {
         })
         .map(|entry| entry.path())
         .collect()
+}
+
+/// Whether PATH can be a copy a move made: a folder, or a link to one when the data folder was a
+/// link, which the move renamed. Another user's link or file beside a shared data folder, such
+/// as one under `/tmp`, could otherwise hide `/` and stop every confined command.
+fn moved_copy(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+
+    if metadata.is_dir() {
+        return true;
+    }
+
+    metadata.is_symlink() && owned(&metadata) && path.is_dir()
+}
+
+#[cfg(unix)]
+fn owned(metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    metadata.uid() == rustix::process::geteuid().as_raw()
+}
+
+#[cfg(not(unix))]
+fn owned(_: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// A free name beside PATH for setting it aside, such as `krabb.undone-1795930447`.
