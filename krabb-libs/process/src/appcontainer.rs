@@ -37,10 +37,10 @@ use windows_sys::Win32::{
         CreateRestrictedToken, DACL_SECURITY_INFORMATION, DISABLE_MAX_PRIVILEGE, EqualSid, FreeSid,
         GetAce, GetLengthSid, GetSecurityDescriptorSacl, GetTokenInformation,
         Isolation::{CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName},
-        LABEL_SECURITY_INFORMATION, LUA_TOKEN, PROTECTED_SACL_SECURITY_INFORMATION, PSID,
-        SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
-        SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE,
-        TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenIntegrityLevel, TokenIsAppContainer,
+        LABEL_SECURITY_INFORMATION, LUA_TOKEN, PSID, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
+        SUB_CONTAINERS_AND_OBJECTS_INHERIT, SetTokenInformation, TOKEN_ADJUST_DEFAULT,
+        TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+        TokenIntegrityLevel, TokenIsAppContainer,
     },
     System::{
         Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
@@ -519,12 +519,9 @@ fn grant(path: &Path, sid: &Sid) -> io::Result<()> {
     })
 }
 
-/// Hides PATH from low-integrity commands. Its label takes nothing from the folders above, so a
-/// low label on the workspace that holds it never reaches it or what it holds.
+/// Hides PATH from low-integrity commands.
 fn hide(path: &Path) -> io::Result<()> {
-    let sddl = if path.is_dir() { HIDDEN } else { HIDDEN_FILE };
-
-    set_label(path, sddl, LABEL_SECURITY_INFORMATION | PROTECTED_SACL_SECURITY_INFORMATION)
+    label(path, if path.is_dir() { HIDDEN } else { HIDDEN_FILE })
 }
 
 /// Sets PATH's integrity label to the one in SDDL, unless it already has it.
@@ -533,9 +530,7 @@ fn label(path: &Path, sddl: &str) -> io::Result<()> {
 }
 
 fn set_label(path: &Path, sddl: &str, information: u32) -> io::Result<()> {
-    let protected = information & PROTECTED_SACL_SECURITY_INFORMATION != 0;
-
-    if labelled(path, sddl, protected)? {
+    if labelled(path, sddl)? {
         return Ok(());
     }
 
@@ -592,9 +587,8 @@ fn set_label(path: &Path, sddl: &str, information: u32) -> io::Result<()> {
     written
 }
 
-/// Whether PATH's own label already reads as SDDL, and is PROTECTED from the folders above when
-/// asked, so its tree is not walked again.
-fn labelled(path: &Path, sddl: &str, protected: bool) -> io::Result<bool> {
+/// Whether PATH's own label already reads as SDDL, so its tree is not walked again.
+fn labelled(path: &Path, sddl: &str) -> io::Result<bool> {
     let name = wide(path.as_os_str());
     let mut descriptor = std::ptr::null_mut();
 
@@ -641,11 +635,8 @@ fn labelled(path: &Path, sddl: &str, protected: bool) -> io::Result<bool> {
         LocalFree(descriptor.cast());
     }
 
-    // A label passed down from above carries `ID`, and does not count as the path's own; a
-    // protected one reads `S:P`.
-    Ok(current.is_some_and(|current| {
-        current.contains(&sddl[2..]) && (!protected || current.starts_with("S:P"))
-    }))
+    // A label passed down from above carries `ID`, and does not count as the path's own.
+    Ok(current.is_some_and(|current| current.contains(&sddl[2..])))
 }
 
 /// The UTF-16 units of the terminated string at TEXT.

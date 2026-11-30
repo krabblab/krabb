@@ -76,6 +76,15 @@ fn a_folder_command_reaches_only_its_folder_and_never_a_hidden_one() {
 
     assert!(runs(&confinement, &root.0, "ver"));
 
+    // What Windows holds for the hidden path and the confined token, for a failing runner.
+    for path in [&hidden, &hidden.join("key"), &root.0] {
+        let shown = std::process::Command::new("icacls").arg(path).output().unwrap();
+
+        println!("{}", String::from_utf8_lossy(&shown.stdout));
+    }
+
+    runs(&confinement, &root.0, "whoami /groups");
+
     assert!(runs(&confinement, &root.0, "echo made> made.txt"));
     assert!(runs(&confinement, &root.0, "type made.txt"));
 
