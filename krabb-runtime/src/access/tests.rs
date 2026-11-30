@@ -656,6 +656,8 @@ fn admin_commands_need_their_level_and_always_ask_within_it() {
 
     assert_eq!(needs("sudo apt install htop"), Some(Elevation::Packages));
     assert_eq!(needs("sudo systemctl restart nginx"), Some(Elevation::Services));
+    assert_eq!(needs("sudo apt install libc6:i386"), Some(Elevation::Packages));
+    assert_eq!(needs("sudo apt install foo=1:2.3-1"), Some(Elevation::Packages));
     assert_eq!(needs("sudo rm -rf /var/cache/x"), Some(Elevation::Full));
     assert_eq!(needs("ls -la"), None);
     assert_eq!(needs("apt list --installed"), None);

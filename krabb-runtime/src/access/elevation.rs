@@ -86,14 +86,45 @@ fn allowed(command: &str, level: Elevation) -> bool {
         let action = segment.args.first().map(|action| action.to_ascii_lowercase());
 
         match program {
-            "choco" => true,
+            "choco" => plain(&segment.args),
 
             "sc" => {
-                level >= Elevation::Services && matches!(action.as_deref(), Some("start" | "stop"))
+                level >= Elevation::Services
+                    && segment.args.len() == 2
+                    && matches!(action.as_deref(), Some("start" | "stop"))
             }
 
             _ => false,
         }
+    })
+}
+
+/// Whether ARGS ask Chocolatey only for a package change or query by name. Its options have many
+/// spellings that point it at other sources or installer arguments, so only these few count.
+fn plain(args: &[String]) -> bool {
+    const ACTIONS: [&str; 7] =
+        ["install", "upgrade", "uninstall", "list", "search", "info", "outdated"];
+    const FLAGS: [&str; 6] = ["-y", "--yes", "--confirm", "--no-progress", "--limit-output", "-r"];
+
+    let mut args = args.iter().map(|arg| arg.to_ascii_lowercase());
+
+    if !args.next().is_some_and(|action| ACTIONS.contains(&action.as_str())) {
+        return false;
+    }
+
+    let mut version = false;
+
+    args.all(|arg| {
+        if std::mem::take(&mut version) {
+            return !arg.starts_with(['-', '/']);
+        }
+
+        version = arg == "--version";
+
+        version
+            || FLAGS.contains(&arg.as_str())
+            || arg.starts_with("--version=")
+            || !arg.starts_with(['-', '/'])
     })
 }
 
@@ -315,6 +346,10 @@ mod tests {
         assert!(!allowed(r"sudo choco install evil -s C:\feed", Elevation::Packages));
         assert!(!allowed("sudo choco install evil --source=//host/feed", Elevation::Packages));
         assert!(!allowed("sudo choco install x --install-arguments=y", Elevation::Packages));
+        assert!(!allowed("sudo choco install git --installargs=x", Elevation::Packages));
+        assert!(!allowed("sudo choco install git /ia x", Elevation::Packages));
+        assert!(allowed("sudo choco upgrade git -y --version 2.4.0", Elevation::Packages));
+        assert!(!allowed("sudo sc start x extra", Elevation::Services));
     }
 
     #[test]

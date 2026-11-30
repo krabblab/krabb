@@ -892,21 +892,9 @@ impl Process {
         env: Option<Vec<(OsString, OsString)>>,
         confined: bool,
     ) -> Result<Self> {
-        // macOS has no no-new-privileges lock, so a confined plugin starts where it cannot use
-        // the sudo rule that approved admin commands run through.
-        #[cfg(target_os = "macos")]
-        let command = match confined {
-            true => Command::from(krabb_process::unprivileged(&path)),
-            false => Command::new(&path),
-        };
-
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let command = Command::new(&path);
-
         #[cfg(unix)]
         let mut command = {
-            let mut command = command;
-
+            let mut command = Command::new(&path);
             krabb_process::isolate_session(command.as_std_mut());
             command
         };
@@ -916,7 +904,7 @@ impl Process {
             krabb_process::forbid_privileges(command.as_std_mut());
         }
 
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(target_os = "linux"))]
         let _ = confined;
 
         #[cfg(not(unix))]

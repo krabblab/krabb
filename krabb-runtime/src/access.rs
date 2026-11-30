@@ -472,7 +472,7 @@ fn local(name: &str) -> bool {
     let file = [".deb", ".rpm", ".pkg.tar.zst", ".pkg.tar.xz", ".nupkg", ".msi"];
     let lower = name.to_ascii_lowercase();
 
-    name.contains(['/', '\\', ':']) || file.iter().any(|suffix| lower.ends_with(suffix))
+    name.contains('/') || file.iter().any(|suffix| lower.ends_with(suffix))
 }
 
 /// The host-owned key that lets the tools plugin run a shell command that may gain admin

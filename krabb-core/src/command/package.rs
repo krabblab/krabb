@@ -78,7 +78,6 @@ const VALUES: &[&str] = &[
     "-i",
     "--index-url",
     "-o",
-    "--source",
     "--scope",
     "-scope",
     "-repository",

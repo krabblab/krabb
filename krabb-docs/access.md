@@ -137,8 +137,8 @@ level without `sudo` too. On Linux and macOS, an approved admin command runs thr
 only when a sudoers rule lets Krabb's user run it without a password; `krabb init preset`
 offers that rule for the owner's level. On macOS, `packages` covers `softwareupdate` and
 `services` covers `launchctl kickstart`, `start`, and `stop`; Homebrew runs without `sudo`.
-Any other command cannot start `sudo`, a launchd job, or an app on macOS, since macOS has no
-lock like Linux's no-new-privileges; a tool that applies its own macOS sandbox, such as
+Any other shell command cannot start `sudo`, a launchd job, or an app on macOS, since macOS has
+no lock like Linux's no-new-privileges; a tool that applies its own macOS sandbox, such as
 `swift build`, then needs its option to skip it, such as `--disable-sandbox`.
 
 On Windows, `krabb init preset` run in an administrator terminal from the owner's own account
@@ -149,9 +149,11 @@ and that only the owner's account may start. Commands ask for admin rights as el
 path, and a package source, a package file, or `msiexec` needs `full`. The task runs a copy of
 Krabb kept where only administrators can write, so `krabb init preset` registers it again after
 an update. The OS sandbox keeps shell commands from the task, except an unconfined command at
-`system` files with `full` admin rights, which may do anything anyway. Other plugins run as the
-owner's account and are not kept from it yet, so on Windows install only plugins you trust
-with the owner's admin level.
+`system` files with `full` admin rights, which may do anything anyway.
+
+On macOS and Windows, plugins other than the tools plugin run as the owner's account and are not
+yet kept from the sudo rule or the admin task, as no-new-privileges keeps them on Linux, so there
+install only plugins you trust with the owner's admin level.
 
 **Rules** come from **Always allow** on an approval prompt, or `krabb approval allow`. A
 rule covers `shell_run` with the exact command, or `file_write` with the exact file path
