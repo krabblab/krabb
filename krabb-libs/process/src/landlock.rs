@@ -114,7 +114,8 @@ pub(crate) fn ruleset(
     for (path, writable) in granted {
         let access = if *writable { handled } else { READ & handled };
 
-        add(&ruleset, path, access, true)?;
+        // Other programs may remove a granted part meanwhile; granting less is the safe side.
+        add(&ruleset, path, access, false)?;
     }
 
     for path in system {
