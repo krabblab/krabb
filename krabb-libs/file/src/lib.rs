@@ -636,10 +636,10 @@ pub fn hand_back(path: &Path, within: &Path) -> io::Result<bool> {
         Security::{
             Authorization::{
                 ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-                GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT, SetSecurityInfo,
+                GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT,
             },
-            DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, OWNER_SECURITY_INFORMATION,
-            PROTECTED_DACL_SECURITY_INFORMATION,
+            DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
+            PROTECTED_DACL_SECURITY_INFORMATION, SetKernelObjectSecurity,
         },
         Storage::FileSystem::{
             BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
@@ -766,33 +766,21 @@ pub fn hand_back(path: &Path, within: &Path) -> io::Result<bool> {
         return Err(io::Error::last_os_error());
     }
 
-    let (mut present, mut defaulted, mut dacl) = (0, 0, std::ptr::null_mut());
-
-    // SAFETY: SECURITY is valid and DACL points into it.
-    let got =
-        unsafe { GetSecurityDescriptorDacl(security, &mut present, &mut dacl, &mut defaulted) };
-
-    // SAFETY: HANDLE is open for WRITE_DAC and DACL is the list read above.
-    let written = (got != 0).then(|| unsafe {
-        SetSecurityInfo(
+    // On the handle alone: a write by name would pass the grants down to whatever the folder
+    // already holds, links the service account placed included, which no check here has seen.
+    // SAFETY: HANDLE is open for WRITE_DAC and SECURITY is the descriptor made above.
+    let written = unsafe {
+        SetKernelObjectSecurity(
             handle,
-            SE_FILE_OBJECT,
             DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            dacl,
-            std::ptr::null(),
+            security,
         )
-    });
+    };
 
     // SAFETY: SECURITY came from the conversion above and is freed once.
     unsafe { LocalFree(security.cast()) };
 
-    match written {
-        Some(ERROR_SUCCESS) => Ok(true),
-        Some(error) => Err(io::Error::from_raw_os_error(error as i32)),
-        None => Err(io::Error::last_os_error()),
-    }
+    if written == 0 { Err(io::Error::last_os_error()) } else { Ok(true) }
 }
 
 #[cfg(windows)]

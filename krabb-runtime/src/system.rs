@@ -43,13 +43,19 @@ pub(crate) fn detect() {
             .is_file();
 
     // Any account may create folders in ProgramData, and the definition sits in the current
-    // home, which a person's own install has too, so only a config administrators own counts.
+    // home, which a person's own install has too, so only a folder administrators own counts;
+    // its config may belong to the service, which saves it.
     #[cfg(windows)]
     let installed = {
-        let config = windows_layout().config().to_path_buf();
-        let owned = |path: &Path| krabb_process::elevation::administered(path).unwrap_or(false);
+        use std::os::windows::fs::MetadataExt;
 
-        owned(&config) && owned(&config.join("config.toml"))
+        let config = windows_layout().config().to_path_buf();
+        let owned = krabb_process::elevation::administered(&config).unwrap_or(false);
+
+        let file = std::fs::symlink_metadata(config.join("config.toml"))
+            .is_ok_and(|metadata| metadata.is_file() && metadata.file_attributes() & 0x400 == 0);
+
+        owned && file
     };
 
     if installed {
@@ -608,7 +614,7 @@ pub(crate) fn give_back() -> Result<(), PluginError> {
     let home = layout.data().to_path_buf();
     let mut pending = krabb_file::Kind::ALL.map(|kind| layout.path(kind).to_path_buf()).to_vec();
     let mut seen = std::collections::HashSet::new();
-    let mut left = 0;
+    let mut failed = 0;
 
     while let Some(folder) = pending.pop() {
         if !seen.insert(folder.clone()) {
@@ -630,10 +636,11 @@ pub(crate) fn give_back() -> Result<(), PluginError> {
                 continue;
             }
 
+            // What the walk refuses, such as what the service made itself, stays as it is.
             if metadata.created().is_ok_and(|created| created >= since)
-                && !krabb_file::hand_back(&path, &home).unwrap_or(false)
+                && krabb_file::hand_back(&path, &home).is_err()
             {
-                left += 1;
+                failed += 1;
             }
 
             if metadata.is_dir() {
@@ -642,11 +649,8 @@ pub(crate) fn give_back() -> Result<(), PluginError> {
         }
     }
 
-    if left > 0 {
-        eprintln!(
-            "Left {left} new items in the system folders as they are, since they are links, have \
-             more than one name, or another account made them."
-        );
+    if failed > 0 {
+        eprintln!("Could not give {failed} new items in the system folders back to the service.");
     }
 
     Ok(())

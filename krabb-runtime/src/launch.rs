@@ -1043,8 +1043,9 @@ pub(crate) fn codex_auth() -> bool {
 pub(crate) fn codex_home() -> Option<PathBuf> {
     // An administrator's Codex sign-in belongs with the Windows system home the service reads,
     // as the Unix service account's commands keep it.
-    if cfg!(windows) && krabb_file::system() && std::env::var_os("KRABB_CODEX_HOME").is_none() {
-        return Some(krabb_file::Layout::current().data().join("codex"));
+    #[cfg(windows)]
+    if krabb_file::system() && std::env::var_os("KRABB_CODEX_HOME").is_none() {
+        return Some(crate::system::windows_layout().data().join("codex"));
     }
 
     std::env::var_os("KRABB_CODEX_HOME").map(PathBuf::from).or_else(|| {
