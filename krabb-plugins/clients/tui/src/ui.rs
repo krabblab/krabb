@@ -2447,6 +2447,9 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         || app.session_working
         || app.running_command.is_some();
 
+    // The working indicator sits right above the composer, so it needs no gap of its own.
+    let composer_gap = if is_working { 0 } else { COMPOSER_GAP_ROWS };
+
     let picker_gap = if popup_rows > 0 { COMPOSER_GAP_ROWS } else { 0 };
 
     if app.input_cursor_needs_visibility {
@@ -2475,7 +2478,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Min(1),
-            Constraint::Length(COMPOSER_GAP_ROWS),
+            Constraint::Length(composer_gap),
             Constraint::Length(popup_rows),
             Constraint::Length(picker_gap),
             Constraint::Length(input_rows as u16 + 2),
@@ -2606,9 +2609,9 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         } else if app.compaction_active {
             "Compacting conversation  |  Please wait ".into()
         } else if app.generation_active {
-            "Enter queue  |  /queue  |  /approvals  |  /approve <id>  |  Esc interrupt ".into()
+            "Message  |  Enter send  |  Ctrl+O new line  |  Esc interrupt ".into()
         } else if app.session_working {
-            "Session busy  |  /approvals  |  /approve <id>  |  /deny <id> ".into()
+            "Message  |  Enter send  |  Ctrl+O new line  |  Ctrl+C quit ".into()
         } else if !app.attachments.is_empty() {
             let names = app
                 .attachments
@@ -6021,12 +6024,12 @@ mod tests {
 
     #[test]
     fn the_composer_title_leads_with_the_accent_only_when_themed() {
-        let title = "Enter queue  |  /queue  |  Esc interrupt ".to_owned();
+        let title = "Message  |  Enter send  |  Esc interrupt ".to_owned();
 
         let themed = super::composer_title(true, title.clone());
         let plain = super::composer_title(false, title);
 
-        assert_eq!(themed.spans[0].content, "Enter queue");
+        assert_eq!(themed.spans[0].content, "Message");
         assert_eq!(themed.spans[0].style.fg, Some(super::ACCENT_COLOR));
         assert_eq!(themed.spans[1].style.fg, Some(Color::Gray));
         assert!(plain.spans.iter().all(|span| span.style.fg.is_none()));
@@ -7482,11 +7485,11 @@ mod tests {
             (0..12).find(|row| row_text(*row).contains(app.generation_message)).unwrap();
 
         assert!(row_text(status_row - 1).trim().is_empty());
-        assert!(row_text(status_row + 2).contains("Enter queue  |  /queue"));
+        assert!(row_text(status_row + 1).contains("Message  |  Enter send"));
 
         let input_area = app.input_area.unwrap();
 
-        assert_eq!(terminal.backend().buffer()[(input_area.x, input_area.y)].symbol(), "E");
+        assert_eq!(terminal.backend().buffer()[(input_area.x, input_area.y)].symbol(), "M");
 
         let phrase_start = terminal
             .backend()

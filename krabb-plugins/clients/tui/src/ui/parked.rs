@@ -1144,7 +1144,7 @@ mod tests {
             .map(|column| terminal.backend().buffer()[(column, 0)].symbol().to_owned())
             .collect::<String>();
 
-        assert!(top.starts_with(" 0 main ×  1 work ● ×"), "{top}");
+        assert!(top.starts_with(" 0 main ×   1 work ● ×"), "{top}");
         assert!(app.pointer.hits.iter().any(|hit| hit.command == "/tab 1" && hit.area.y == 0));
     }
 }

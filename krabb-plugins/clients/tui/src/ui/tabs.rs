@@ -120,9 +120,9 @@ pub(super) fn bar(
     let mut hits = Vec::new();
     let mut column = area.x;
 
-    // Names shrink as tabs are added, so ten of them still fit a window about 110 columns wide.
+    // Names shrink as tabs are added, so ten of them still fit a window about 120 columns wide.
     let share = usize::from(area.width) / labels.len().max(1);
-    let limit = share.saturating_sub(8).clamp(3, 18);
+    let limit = share.saturating_sub(9).clamp(3, 18);
 
     for (number, label) in labels.iter().enumerate() {
         let name = truncated(&label.name, limit);
@@ -158,8 +158,9 @@ pub(super) fn bar(
 
         hits.push((Rect::new(column, area.y, 1, 1), format!("/tab close {number}")));
         spans.push(Span::styled("×", close));
+        spans.push(Span::styled(" ", pill));
         spans.push(Span::raw(" "));
-        column += 2;
+        column += 3;
     }
 
     (Line::from(spans), hits)
@@ -226,13 +227,13 @@ mod tests {
         let (narrow, _) = bar(&labels, 0, Rect::new(0, 0, 20, 1), true);
         let narrow = narrow.spans.iter().map(|span| span.content.as_ref()).collect::<String>();
 
-        assert_eq!(narrow, " 0 ma… ×  1 wo… ! × ");
+        assert_eq!(narrow, " 0 ma… ×   1 wo… ! ×  ");
         let text = line.spans.iter().map(|span| span.content.as_ref()).collect::<String>();
 
-        assert_eq!(text, " 0 main ×  1 work ! × ");
+        assert_eq!(text, " 0 main ×   1 work ! ×  ");
         assert_eq!(hits[0], (Rect::new(0, 0, 8, 1), "/tab 0".into()));
         assert_eq!(hits[1], (Rect::new(8, 0, 1, 1), "/tab close 0".into()));
-        assert_eq!(hits[2], (Rect::new(10, 0, 10, 1), "/tab 1".into()));
+        assert_eq!(hits[2], (Rect::new(11, 0, 10, 1), "/tab 1".into()));
 
         let current = line.spans.iter().find(|span| span.content == " 1 work").unwrap();
         let mark = line.spans.iter().find(|span| span.content == " !").unwrap();
@@ -243,7 +244,7 @@ mod tests {
         let (plain, _) = bar(&labels, 1, Rect::new(0, 0, 80, 1), false);
 
         assert!(plain.spans.iter().all(|span| span.style.bg.is_none()));
-        assert!(plain.spans[5].style.add_modifier.contains(Modifier::REVERSED));
+        assert!(plain.spans[6].style.add_modifier.contains(Modifier::REVERSED));
     }
 
     #[test]
