@@ -468,8 +468,8 @@ impl Claim {
 
         let directory = kind == rustix::fs::FileType::Directory;
 
-        let same =
-            rustix::fs::FileType::from_raw_mode(stat.st_mode) == kind && stat.st_dev == self.device;
+        let same = rustix::fs::FileType::from_raw_mode(stat.st_mode) == kind
+            && device(&stat) == self.device;
 
         if !same || stat.st_uid != self.owner || !(directory || stat.st_nlink == 1) {
             return same;
