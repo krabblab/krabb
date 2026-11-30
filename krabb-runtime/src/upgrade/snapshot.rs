@@ -9,7 +9,7 @@ use krabb_migrations::recovery::{self, Entry};
 
 use super::*;
 
-const DIRECTORY: &str = "updates/recovery";
+const DIRECTORY: &str = "recovery";
 const POINT: &str = "point.json";
 const POINT_LIMIT: u64 = 1024 * 1024;
 const REVOKED: &str = "revoked.json";
@@ -46,7 +46,7 @@ pub(super) struct Saved {
 }
 
 pub(super) fn store(root: &Path) -> PathBuf {
-    root.join(DIRECTORY)
+    updates(root).join(DIRECTORY)
 }
 
 pub(super) fn load(root: &Path) -> Result<Option<Point>, PluginError> {
@@ -195,7 +195,7 @@ pub(super) async fn restore_with(
         crate::revoke::restored(root, id)?;
     }
 
-    recovery::remove(&root.join(super::DETACHED))?;
+    recovery::remove(&updates(root).join(super::DETACHED))?;
     recovery::remove(&root.join(krabb_migrations::JOURNAL))?;
     recovery::remove(&root.join(krabb_migrations::BACKUP))?;
 

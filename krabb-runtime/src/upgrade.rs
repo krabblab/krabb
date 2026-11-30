@@ -24,7 +24,7 @@ use super::*;
 const READY: Duration = Duration::from_secs(60);
 const STOP: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(250);
-const DETACHED: &str = "updates/detached.json";
+const DETACHED: &str = "detached.json";
 const DETACHED_LIMIT: u64 = 64 * 1024;
 
 #[derive(Debug, Args)]
@@ -45,6 +45,18 @@ pub(super) struct Options {
     start: bool,
     #[arg(long, hide = true, conflicts_with_all = ["version", "rollback", "finish"])]
     inspect: bool,
+}
+
+/// Where update staging, recovery points, and their records live: root's own folder on a system
+/// install, or the home's `updates` folder.
+pub(crate) fn updates(root: &Path) -> PathBuf {
+    crate::system::updates().unwrap_or_else(|| root.join("updates"))
+}
+
+/// Whether this process may settle an interrupted update. The service account cannot read root's
+/// update folder or restore binaries, so on a system install only root's own commands do.
+pub(crate) fn settles_updates() -> bool {
+    !krabb_file::system() || crate::access::superuser()
 }
 
 pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(), PluginError> {
@@ -166,6 +178,10 @@ async fn update(
 ) -> Result<(), PluginError> {
     // An interrupted update is settled first, so this one starts from a working installation.
     interrupted::before_update(root, &service_path(), json).await?;
+
+    // Only now, with any update an older release started settled where it left its state, does
+    // a system install move its update state into root's own folder.
+    crate::system::secure_updates()?;
 
     let version = match requested {
         Some(version) if releases::valid_version(&version) => version,
@@ -485,7 +501,7 @@ async fn record(root: &Path, staged: &mut stage::Staged) -> Result<(), PluginErr
 
 /// Reads and removes the plugins activation asked the next daemon start to keep detached.
 pub(crate) fn carried(root: &Path) -> BTreeSet<String> {
-    let path = root.join(DETACHED);
+    let path = updates(root).join(DETACHED);
     let bytes = krabb_file::load(&path, DETACHED_LIMIT).ok().flatten();
 
     let _ = std::fs::remove_file(&path);

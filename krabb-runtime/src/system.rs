@@ -306,6 +306,77 @@ pub(crate) fn child_variables() -> Vec<(&'static str, PathBuf)> {
     variables
 }
 
+/// The folder only root may change where a system install keeps update staging and recovery
+/// points, beside the folders the service account owns, so root never runs, installs, or
+/// restores a file the account could have swapped.
+#[cfg(target_os = "linux")]
+const UPDATES: &str = "/var/lib/krabb-updates";
+
+#[cfg(target_os = "macos")]
+const UPDATES: &str = "/Library/Application Support/Krabb Updates";
+
+/// Root's update folder, once an update from this release created it. An older release wrote
+/// its update state in the data folder, and the update it started still finishes there.
+pub(crate) fn updates() -> Option<PathBuf> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if krabb_file::system() {
+        let folder = PathBuf::from(UPDATES);
+
+        if std::fs::symlink_metadata(&folder).is_ok() {
+            return Some(folder);
+        }
+    }
+
+    None
+}
+
+/// Creates root's update folder when an administrator starts an update on a system install, and
+/// refuses one that anyone but root could change, since root trusts what it holds.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn secure_updates() -> Result<(), PluginError> {
+    use std::os::unix::fs::DirBuilderExt;
+
+    if !krabb_file::system() || !crate::access::superuser() {
+        return Ok(());
+    }
+
+    let folder = Path::new(UPDATES);
+
+    match std::fs::DirBuilder::new().mode(0o700).create(folder) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.into()),
+    }
+
+    for path in [folder, folder.parent().unwrap_or(Path::new("/"))] {
+        if !guarded(path)? {
+            return Err(format!(
+                "{} must be a folder only root can change, so the update did not start.",
+                path.display()
+            )
+            .into());
+        }
+    }
+
+    Ok(())
+}
+
+/// Whether PATH is a folder, not a link, that only root owns and can change.
+#[cfg(unix)]
+fn guarded(path: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+
+    let metadata = std::fs::symlink_metadata(path)?;
+    let shared = metadata.mode() & 0o022 != 0;
+
+    Ok(metadata.is_dir() && metadata.uid() == 0 && !shared)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn secure_updates() -> Result<(), PluginError> {
+    Ok(())
+}
+
 /// Gives what an administrator's update wrote in the system folders back to the service
 /// account, so the service can read its staged files, recovery point, migrations, and plugins.
 ///
@@ -616,6 +687,32 @@ pub(crate) fn launchd_daemon(label: &str, executable: &str, environment: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn root_trusts_only_an_update_folder_no_one_else_can_change() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!("krabb-guarded-{}", std::process::id()));
+        let private = root.join("private");
+        let shared = root.join("shared");
+        let link = root.join("link");
+
+        let _ = std::fs::remove_dir_all(&root);
+
+        std::fs::create_dir_all(&private).unwrap();
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
+        std::os::unix::fs::symlink(&private, &link).unwrap();
+
+        assert_eq!(guarded(&private).unwrap(), crate::access::superuser());
+        assert!(!guarded(&shared).unwrap());
+        assert!(!guarded(&link).unwrap());
+        assert_eq!(updates(), None);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[cfg(unix)]
     #[test]
