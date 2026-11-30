@@ -231,6 +231,11 @@ pub fn owner(path: &Path) -> io::Result<Option<String>> {
 /// Windows passes them on to what PATH holds. Unlike `icacls`, SDDL takes any SID, such as a
 /// service's before the service exists.
 pub fn protect(path: &Path, aces: &str) -> io::Result<()> {
+    // An empty list would deny everyone, administrators included.
+    if aces.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "no access entries to give"));
+    }
+
     let mut name = path.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
     let sddl = format!("D:PAI{aces}").encode_utf16().chain(Some(0)).collect::<Vec<_>>();
     let mut security = std::ptr::null_mut();
@@ -255,6 +260,8 @@ pub fn protect(path: &Path, aces: &str) -> io::Result<()> {
     let got =
         unsafe { GetSecurityDescriptorDacl(security, &mut present, &mut dacl, &mut defaulted) };
 
+    let failed = io::Error::last_os_error();
+
     // SAFETY: NAME is terminated and DACL is the list read above.
     let written = (got != 0).then(|| unsafe {
         SetNamedSecurityInfoW(
@@ -274,7 +281,7 @@ pub fn protect(path: &Path, aces: &str) -> io::Result<()> {
     match written {
         Some(0) => Ok(()),
         Some(error) => Err(io::Error::from_raw_os_error(error as i32)),
-        None => Err(io::Error::last_os_error()),
+        None => Err(failed),
     }
 }
 
