@@ -218,10 +218,11 @@ fn unsealed(bytes: Vec<u8>) -> Result<Vec<u8>, Error> {
     })
 }
 
-/// Who may unseal the key: the service's own account cannot unseal what an administrator
-/// sealed for theirs, so a system install seals it for the machine.
+/// Who may unseal the key. The Windows Service runs as its own account and shares the person's
+/// key, which it could not unseal for theirs, so the key is sealed for the machine: a copy taken
+/// to another machine still cannot be read.
 fn scope() -> krabb_file::Scope {
-    if krabb_file::system() { krabb_file::Scope::Machine } else { krabb_file::Scope::User }
+    krabb_file::Scope::Machine
 }
 
 fn validate_key(key: Vec<u8>) -> Result<Vec<u8>, Error> {
