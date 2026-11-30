@@ -416,18 +416,23 @@ pub fn serve(folders: &Folders, allowed: impl Fn(&str) -> bool) -> io::Result<()
         let code = read
             .and_then(|command| match command {
                 Some(command) => run(&command, &id, &answer, folders, &allowed),
-                None => Ok(None),
+
+                None => {
+                    fs::write(
+                        &answer.err,
+                        "The admin command waited too long, so it did not run.\n",
+                    )?;
+                    Ok(1)
+                }
             })
             .unwrap_or_else(|error| {
                 let _ =
                     fs::write(&answer.err, format!("Could not run the admin command: {error}\n"));
 
-                Some(1)
+                1
             });
 
-        if let Some(code) = code
-            && let Err(error) = answer.finish(code)
-        {
+        if let Err(error) = answer.finish(code) {
             eprintln!("Could not answer an admin command: {error}");
         }
     }
@@ -477,7 +482,7 @@ fn run(
     answer: &Answer,
     folders: &Folders,
     allowed: &impl Fn(&str) -> bool,
-) -> io::Result<Option<i32>> {
+) -> io::Result<i32> {
     if !allowed(command) {
         fs::write(
             &answer.err,
@@ -485,7 +490,7 @@ fn run(
              not run.\n",
         )?;
 
-        return Ok(Some(1));
+        return Ok(1);
     }
 
     let requester = id.split('-').next().and_then(|pid| pid.parse::<u32>().ok()).unwrap_or(0);
@@ -516,14 +521,14 @@ fn run(
 
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok(Some(status.code().unwrap_or(1)));
+            return Ok(status.code().unwrap_or(1));
         }
 
         if Instant::now() > deadline || !alive(requester) {
             job.terminate();
             let _ = child.wait();
 
-            return Ok(Some(1));
+            return Ok(1);
         }
 
         std::thread::sleep(POLL);

@@ -448,7 +448,7 @@ fn query(verdict: &krabb_core::command::Verdict) -> bool {
 }
 
 /// Package manager options that point it at other configuration, hooks, or roots.
-const UNBOUND: [&str; 9] = [
+const UNBOUND: [&str; 16] = [
     "--option",
     "--setopt",
     "-c",
@@ -458,13 +458,21 @@ const UNBOUND: [&str; 9] = [
     "--installroot",
     "--dbpath",
     "-U",
+    "-s",
+    "--source",
+    "--cache-location",
+    "-ia",
+    "--install-arguments",
+    "--ia",
+    "--override-arguments",
 ];
 
 /// Whether NAME is a package file on disk or a URL instead of a repository package.
 fn local(name: &str) -> bool {
-    let file = [".deb", ".rpm", ".pkg.tar.zst", ".pkg.tar.xz"];
+    let file = [".deb", ".rpm", ".pkg.tar.zst", ".pkg.tar.xz", ".nupkg", ".msi"];
+    let lower = name.to_ascii_lowercase();
 
-    name.contains('/') || file.iter().any(|suffix| name.ends_with(suffix))
+    name.contains(['/', '\\', ':']) || file.iter().any(|suffix| lower.ends_with(suffix))
 }
 
 /// The host-owned key that lets the tools plugin run a shell command that may gain admin

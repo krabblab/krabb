@@ -72,6 +72,12 @@ fn allowed(command: &str, level: Elevation) -> bool {
         return true;
     }
 
+    // A path would name a program or a package source of the owner's own, which would then run
+    // as SYSTEM; cmd reads a `/` as a switch, so no program is named by path without these.
+    if command.contains(['\\', ':']) || command.contains("//") {
+        return false;
+    }
+
     let parsed = krabb_core::command::parse(command, super::dialect());
 
     parsed.segments.iter().filter(|segment| segment.elevated).all(|segment| {
@@ -304,6 +310,11 @@ mod tests {
         assert!(!allowed("sudo del C:\\Windows\\x", Elevation::Services));
         assert!(allowed("sudo del C:\\Windows\\x", Elevation::Full));
         assert!(!allowed("dir", Elevation::Full));
+        assert!(!allowed(r"sudo C:\Users\owner\choco.exe install git", Elevation::Packages));
+        assert!(!allowed(r"sudo .\sc.exe start x", Elevation::Services));
+        assert!(!allowed(r"sudo choco install evil -s C:\feed", Elevation::Packages));
+        assert!(!allowed("sudo choco install evil --source=//host/feed", Elevation::Packages));
+        assert!(!allowed("sudo choco install x --install-arguments=y", Elevation::Packages));
     }
 
     #[test]

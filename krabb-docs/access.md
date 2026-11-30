@@ -146,10 +146,12 @@ registers a task that runs approved admin commands as SYSTEM, up to the owner's 
 and that only the owner's account may start. Commands ask for admin rights as elsewhere:
 `packages` covers Chocolatey, such as `sudo choco install git`, and `services` also
 `sudo sc start` and `stop`. They run in the Windows system folder, so they name files by full
-path. The task runs a copy of Krabb kept where only administrators can write, so
-`krabb init preset` registers it again after an update. The OS sandbox keeps every other
-command from the task, so on Windows it reaches only an unconfined command at `system` files
-with `full` admin rights, which may do anything anyway.
+path, and a package source, a package file, or `msiexec` needs `full`. The task runs a copy of
+Krabb kept where only administrators can write, so `krabb init preset` registers it again after
+an update. The OS sandbox keeps shell commands from the task, except an unconfined command at
+`system` files with `full` admin rights, which may do anything anyway. Other plugins run as the
+owner's account and are not kept from it yet, so on Windows install only plugins you trust
+with the owner's admin level.
 
 **Rules** come from **Always allow** on an approval prompt, or `krabb approval allow`. A
 rule covers `shell_run` with the exact command, or `file_write` with the exact file path
