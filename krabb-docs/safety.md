@@ -89,7 +89,18 @@ writes only the granted folder and the temporary folder, plus what Windows opens
 such as its system folders. The `home` and `system` levels run commands at low integrity, which
 reads what the user can and writes only the granted folder and the temporary folder, so on
 Windows `home` also reads outside the profile, as `system` does. Krabb's hidden paths are denied to
-both, and IP networking stays open.
+both, and IP networking stays open. Each command runs in a job that ends with it and keeps it from
+the clipboard and other programs' windows.
+
+The Windows sandbox has limits of its own:
+
+- An AppContainer cannot reach services on the same machine through `localhost`.
+- Tools installed for one user only, such as those under `AppData`, may not run in an
+  AppContainer; tools installed for every user do.
+- At `home` or `system`, Krabb refuses a workspace that holds the user profile, since a
+  low-integrity command could write startup files there.
+- The grants and integrity labels Krabb sets on the workspace, the temporary folder, and the
+  hidden paths stay in place after the command ends.
 
 ### Approval Prompts
 
