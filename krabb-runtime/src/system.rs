@@ -274,18 +274,21 @@ const UPDATE_BEGAN: &str = "KRABB_UPDATE_BEGAN";
 
 static BEGAN: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
 
-/// Records that an update begins now, so `give_back` knows which files it wrote.
-pub(crate) fn begin_update() {
+/// Records when this administrator's command began, so `give_back` knows which files it wrote:
+/// the update that started it, when this process is its child, or now.
+pub(crate) fn begin() {
+    let inherited = std::env::var(UPDATE_BEGAN).ok().and_then(|began| began.parse().ok());
+
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64);
 
-    let _ = BEGAN.set(now);
+    let _ = BEGAN.set(inherited.unwrap_or(now));
 }
 
-/// When the update this process belongs to began, as Unix seconds.
+/// When the administrator's command this process belongs to began, as Unix seconds.
 pub(crate) fn update_began() -> Option<i64> {
-    BEGAN.get().copied().or_else(|| std::env::var(UPDATE_BEGAN).ok()?.parse().ok())
+    BEGAN.get().copied()
 }
 
 /// The variables a child of this process needs to act for the same system update.
@@ -344,8 +347,18 @@ pub(crate) fn give_back() -> Result<(), PluginError> {
             continue;
         }
 
-        let mut claim =
-            Claim { owner: 0, uid, gid, began, device: top.st_dev, claimed: 0, skipped: 0 };
+        let files = linking_protected();
+
+        let mut claim = Claim {
+            owner: 0,
+            uid,
+            gid,
+            began,
+            device: device(&top),
+            files,
+            claimed: 0,
+            skipped: 0,
+        };
 
         claim.walk(&opened, 0);
         skipped += claim.skipped;
@@ -355,8 +368,9 @@ pub(crate) fn give_back() -> Result<(), PluginError> {
 
     if skipped > 0 {
         eprintln!(
-            "{skipped} entries in the system folders could not be checked, so they keep their \
-             owner."
+            "{skipped} entries the update may have written in the system folders keep root as \
+             their owner, since they could not be proven to be its own.\nIf the service cannot \
+             read one, give it to the {ACCOUNT} account by hand."
         );
     }
 
@@ -382,6 +396,8 @@ struct Claim {
     gid: u32,
     began: i64,
     device: u64,
+    /// Whether files may change owner too; folders always may, since none has a second name.
+    files: bool,
     claimed: usize,
     skipped: usize,
 }
@@ -403,7 +419,7 @@ impl Claim {
             };
 
             match FileType::from_raw_mode(stat.st_mode) {
-                FileType::Directory if depth < GIVE_BACK_DEPTH && stat.st_dev == self.device => {
+                FileType::Directory if depth < GIVE_BACK_DEPTH && device(&stat) == self.device => {
                     let Ok(child) = rustix::fs::openat(folder, &name, DIRECTORY, Mode::empty())
                     else {
                         self.skipped += 1;
@@ -413,6 +429,10 @@ impl Claim {
                     if self.claim(&child, FileType::Directory) {
                         self.walk(&child, depth + 1);
                     }
+                }
+
+                FileType::RegularFile if stat.st_uid == self.owner && !self.files => {
+                    self.skipped += 1;
                 }
 
                 FileType::RegularFile if stat.st_uid == self.owner && stat.st_nlink == 1 => {
@@ -451,11 +471,17 @@ impl Claim {
         let same =
             rustix::fs::FileType::from_raw_mode(stat.st_mode) == kind && stat.st_dev == self.device;
 
-        let made = stat.st_uid == self.owner
-            && (directory || stat.st_nlink == 1)
-            && born(file, &stat).is_some_and(|born| born >= self.began);
+        if !same || stat.st_uid != self.owner || !(directory || stat.st_nlink == 1) {
+            return same;
+        }
 
-        if same && made {
+        // Without a creation time nothing proves the update made it, so it keeps its owner.
+        let Some(born) = born(file, &stat) else {
+            self.skipped += 1;
+            return same;
+        };
+
+        if born >= self.began {
             let (uid, gid) =
                 (rustix::fs::Uid::from_raw(self.uid), rustix::fs::Gid::from_raw(self.gid));
 
@@ -485,6 +511,13 @@ fn entries(folder: &rustix::fd::OwnedFd) -> rustix::io::Result<Vec<std::ffi::CSt
     Ok(names)
 }
 
+/// The device STAT's file is on, whose type differs between systems.
+#[cfg(unix)]
+#[allow(clippy::unnecessary_cast)]
+fn device(stat: &rustix::fs::Stat) -> u64 {
+    stat.st_dev as u64
+}
+
 /// When FILE was created, as Unix seconds, where the system and its file system record it.
 #[cfg(target_os = "linux")]
 fn born(file: &rustix::fd::OwnedFd, _: &rustix::fs::Stat) -> Option<i64> {
@@ -499,7 +532,21 @@ fn born(file: &rustix::fd::OwnedFd, _: &rustix::fs::Stat) -> Option<i64> {
 
 #[cfg(target_os = "macos")]
 fn born(_: &rustix::fd::OwnedFd, stat: &rustix::fs::Stat) -> Option<i64> {
-    Some(stat.st_birthtime as i64)
+    Some(stat.st_birthtime)
+}
+
+/// Whether the kernel stops a user from linking a file it does not own into its folders, so a
+/// single-named root file there can only be one root made. Linux does by default; macOS and
+/// other systems never do, so there only folders change owner.
+#[cfg(target_os = "linux")]
+fn linking_protected() -> bool {
+    std::fs::read_to_string("/proc/sys/fs/protected_hardlinks")
+        .is_ok_and(|value| value.trim() == "1")
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn linking_protected() -> bool {
+    false
 }
 
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
@@ -608,7 +655,8 @@ mod tests {
                 uid: me,
                 gid: top.st_gid,
                 began,
-                device: top.st_dev,
+                device: device(&top),
+                files: true,
                 claimed: 0,
                 skipped: 0,
             };
@@ -620,6 +668,21 @@ mod tests {
         // The two folders and the manifest; never the hard-linked secret or either link.
         assert_eq!(walk(created - 60), (3, 0));
         assert_eq!(walk(created + 3600), (0, 0));
+
+        let mut folders_only = Claim {
+            owner: me,
+            uid: me,
+            gid: top.st_gid,
+            began: created - 60,
+            device: device(&top),
+            files: false,
+            claimed: 0,
+            skipped: 0,
+        };
+
+        folders_only.walk(&opened, 0);
+
+        assert_eq!((folders_only.claimed, folders_only.skipped), (2, 2));
 
         let secret = std::fs::metadata(outside.join("secret")).unwrap();
 
