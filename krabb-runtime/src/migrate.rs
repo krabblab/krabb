@@ -319,7 +319,7 @@ pub(crate) fn during_update(root: &Path) -> Result<Option<Update>, PluginError> 
     // A Krabb from before the move rolled back to the old folder and left the copy behind;
     // the old folder is the home again, so the copy is set aside and the move starts over.
     if root == legacy && root.join(krabb_file::MOVED).exists() && !forwarded(root) {
-        let stale = aside(target.data(), "stale")?;
+        let stale = aside(target.data(), STALE)?;
 
         std::fs::rename(target.data(), &stale)?;
         let _ = std::fs::remove_file(root.join(krabb_file::MOVED));
@@ -532,7 +532,7 @@ fn back(data: &Path, record: &Record) -> Result<PathBuf, PluginError> {
         .into());
     }
 
-    let kept = aside(data, "undone")?;
+    let kept = aside(data, UNDONE)?;
 
     std::fs::rename(data, &kept)?;
 
@@ -718,6 +718,36 @@ fn names(folder: &Path) -> std::io::Result<Vec<String>> {
 /// Whether the old folder ROOT still sends `KRABB_HOME` on to its moved home.
 fn forwarded(root: &Path) -> bool {
     krabb_file::forwards(root, &|path: &Path| path.exists())
+}
+
+/// What a rolled-back move calls the copy it sets aside before starting over.
+const STALE: &str = "stale";
+
+/// What an undone move calls the moved data it sets aside.
+const UNDONE: &str = "undone";
+
+/// The copies of DATA a move set aside beside it, which hold its credentials until removed.
+pub(crate) fn asides(data: &Path) -> Vec<PathBuf> {
+    let (Some(parent), Some(name)) = (data.parent(), data.file_name()) else {
+        return Vec::new();
+    };
+
+    let prefixes = [STALE, UNDONE].map(|suffix| format!("{}.{suffix}-", name.to_string_lossy()));
+
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return Vec::new();
+    };
+
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+
+            prefixes.iter().any(|prefix| name.starts_with(prefix.as_str()))
+        })
+        .map(|entry| entry.path())
+        .collect()
 }
 
 /// A free name beside PATH for setting it aside, such as `krabb.undone-1795930447`.

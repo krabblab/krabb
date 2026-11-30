@@ -4,9 +4,25 @@ use std::process::{Command, Stdio};
 
 pub(crate) const PROGRAM: &str = "/usr/bin/sandbox-exec";
 
+/// The system folders commands read, which `profile` grants as `SYSTEM<n>` parameters once the
+/// hidden paths are carved out, since a system install keeps its data in `/Library`.
+pub(crate) const SYSTEM: [&str; 11] = [
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/System",
+    "/Library",
+    "/Applications",
+    "/opt",
+    "/private/etc",
+    "/private/var/db/dyld",
+    "/private/var/db/timezone",
+    "/private/var/select",
+];
+
 /// Denies everything except running programs, IP networking and name lookups but no other Unix
-/// socket, reading the system's runtime paths, and reading and writing the TEMP parameter;
-/// `profile` adds the granted folders.
+/// socket, reading a few runtime paths, and reading and writing the TEMP parameter; `profile`
+/// adds the system folders and the granted ones.
 pub(crate) const PROFILE: &str = r#"(version 1)
 (deny default)
 (allow process-exec process-fork process-info* pseudo-tty sysctl-read user-preference-read)
@@ -32,17 +48,6 @@ pub(crate) const PROFILE: &str = r#"(version 1)
 (allow file-read-metadata)
 (allow file-read*
     (literal "/")
-    (subpath "/usr")
-    (subpath "/bin")
-    (subpath "/sbin")
-    (subpath "/System")
-    (subpath "/Library")
-    (subpath "/Applications")
-    (subpath "/opt")
-    (subpath "/private/etc")
-    (subpath "/private/var/db/dyld")
-    (subpath "/private/var/db/timezone")
-    (subpath "/private/var/select")
     (literal "/private/var/db/xcode_select_link")
     (literal "/dev")
     (literal "/dev/random")
@@ -56,25 +61,33 @@ pub(crate) const PROFILE: &str = r#"(version 1)
 (allow file-read* file-write* (subpath (param "TEMP")))
 "#;
 
-/// The profile with one denial for each of HIDDEN paths and one grant for each granted path,
-/// passed as `HIDDEN<n>` and `GRANT<n>` parameters so no path is ever spliced into the profile
-/// text; WRITABLE says which granted paths commands may also write. The last matching rule wins,
-/// so the denials override the system reads above, such as `/Library` where a system install
-/// keeps its data, while a granted workspace inside a hidden folder stays reachable. Metadata
-/// stays readable, as under Landlock, so tools that walk up from the workspace still work.
-pub(crate) fn profile(writable: &[bool], hidden: usize) -> String {
+/// The profile with a read rule for each of SYSTEM parts, a denial for each of HIDDEN paths, and
+/// a grant for each granted path, passed as `SYSTEM<n>`, `HIDDEN<n>`, and `GRANT<n>` parameters
+/// so no path is ever spliced into the profile text; WRITABLE says which granted paths commands
+/// may also write. The carved system parts keep hidden paths out even when a path is spelled
+/// another way, and the denials back that up. The last matching rule wins, so a workspace
+/// granted inside a hidden folder stays reachable. Metadata stays readable, as under Landlock,
+/// so tools that walk up from the workspace still work.
+pub(crate) fn profile(system: usize, hidden: usize, writable: &[bool]) -> String {
     let mut profile = PROFILE.to_owned();
+
+    for index in 0..system {
+        profile.push_str(&format!("(allow file-read* (subpath (param \"SYSTEM{index}\")))\n"));
+    }
 
     for index in 0..hidden {
         profile.push_str(&format!(
-            "(deny file-read-data file-read-xattr file-write* (subpath (param \"HIDDEN{index}\")))\n"
+            "(deny file-read-data file-read-xattr file-write* process-exec \
+             (subpath (param \"HIDDEN{index}\")))\n"
         ));
     }
 
     for (index, writable) in writable.iter().enumerate() {
         let rights = if *writable { "file-read* file-write*" } else { "file-read*" };
 
-        profile.push_str(&format!("(allow {rights} (subpath (param \"GRANT{index}\")))\n"));
+        profile.push_str(&format!(
+            "(allow {rights} process-exec (subpath (param \"GRANT{index}\")))\n"
+        ));
     }
 
     profile
@@ -100,17 +113,19 @@ mod tests {
         assert!(available());
         assert!(PROFILE.starts_with("(version 1)\n(deny default)"));
         assert!(
-            profile(&[true, false], 0).contains("(allow file-read* (subpath (param \"GRANT1\")))")
+            profile(1, 0, &[true, false])
+                .contains("(allow file-read* process-exec (subpath (param \"GRANT1\")))")
         );
     }
 
     #[test]
-    fn denies_hidden_paths_before_any_grant() {
-        let profile = profile(&[true], 2);
+    fn denies_hidden_paths_after_system_reads_and_before_any_grant() {
+        let profile = profile(1, 2, &[true]);
 
-        let denial = profile.find("(subpath (param \"HIDDEN1\")))");
+        let system = profile.find("(param \"SYSTEM0\")");
+        let denial = profile.find("(param \"HIDDEN1\")");
         let grant = profile.find("(param \"GRANT0\")");
 
-        assert!(denial.is_some_and(|denial| grant.is_some_and(|grant| denial < grant)));
+        assert!(system < denial && denial < grant && system.is_some());
     }
 }
