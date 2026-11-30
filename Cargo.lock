@@ -2019,6 +2019,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "krabb-desktop"
+version = "0.1.0-rc.8"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "krabb-file"
 version = "0.1.0-rc.8"
 dependencies = [
