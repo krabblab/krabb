@@ -195,11 +195,33 @@ fn read_with(path: &Path, key_path: &Path, keyring: &impl Keyring) -> Result<Loa
     Ok((values, Some((envelope, key))))
 }
 
+/// The most a sealed key file holds; DPAPI adds a header of a few hundred bytes.
+const SEALED_LIMIT: u64 = 4096;
+
 fn load_key(path: &Path) -> Result<Vec<u8>, Error> {
-    let key = krabb_file::load(path, 32)?
+    let bytes = krabb_file::load(path, SEALED_LIMIT)?
         .ok_or("Credential encryption key is missing, so restore it from backup.")?;
 
-    validate_key(key)
+    validate_key(unsealed(bytes)?)
+}
+
+/// The key in BYTES: a bare key from before keys were sealed, or a sealed one.
+fn unsealed(bytes: Vec<u8>) -> Result<Vec<u8>, Error> {
+    if bytes.len() == 32 {
+        return Ok(bytes);
+    }
+
+    krabb_file::unseal(&bytes).ok_or_else(|| {
+        "Credential encryption key cannot be unsealed by this account, so run Krabb as the \
+         account that saved it or restore the key from backup."
+            .into()
+    })
+}
+
+/// Who may unseal the key: the service's own account cannot unseal what an administrator
+/// sealed for theirs, so a system install seals it for the machine.
+fn scope() -> krabb_file::Scope {
+    if krabb_file::system() { krabb_file::Scope::Machine } else { krabb_file::Scope::User }
 }
 
 fn validate_key(key: Vec<u8>) -> Result<Vec<u8>, Error> {
@@ -316,12 +338,20 @@ fn file_key(path: &Path, key_path: &Path) -> Result<Vec<u8>, Error> {
 
     let _lock = super::lock_at_timeout(parent, &format!(".{name}.lock"), Duration::from_secs(5))?;
 
-    if let Some(key) = krabb_file::load(key_path, 32)? {
-        return validate_key(key);
+    if let Some(bytes) = krabb_file::load(key_path, SEALED_LIMIT)? {
+        let bare = bytes.len() == 32;
+        let key = validate_key(unsealed(bytes)?)?;
+
+        // A key saved before keys were sealed is sealed now, where the system can seal it.
+        if bare && cfg!(windows) {
+            super::save_file(key_path, krabb_file::seal(&key, scope())?)?;
+        }
+
+        return Ok(key);
     }
 
     let key = random::<32>()?;
-    super::save_file(key_path, key)?;
+    super::save_file(key_path, krabb_file::seal(&key, scope())?)?;
     Ok(key.to_vec())
 }
 

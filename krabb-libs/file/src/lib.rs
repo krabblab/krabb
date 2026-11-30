@@ -4,6 +4,7 @@ mod cache;
 mod directory;
 mod layout;
 mod ownership;
+mod seal;
 mod space;
 pub use directory::{confined, directory, workspace_state};
 
@@ -13,6 +14,7 @@ pub use layout::{
 };
 
 pub use ownership::Ownership;
+pub use seal::{Scope, seal, unseal};
 pub use space::available;
 
 use serde::{Deserialize, Serialize};
