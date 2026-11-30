@@ -656,3 +656,16 @@ fn patterns_and_name_lists_that_reach_other_files_ask() {
         ],
     );
 }
+
+#[test]
+fn an_elevated_program_named_by_path_keeps_its_path_as_a_reason() {
+    use crate::command::{Reason, parse};
+
+    let verdict = parse("sudo /tmp/softwareupdate -i -a", Sh).verdict();
+
+    assert!(verdict.reasons.iter().any(|reason| matches!(reason, Reason::ProgramPath(_))));
+
+    let plain = parse("sudo softwareupdate -i -a", Sh).verdict();
+
+    assert!(!plain.reasons.iter().any(|reason| matches!(reason, Reason::ProgramPath(_))));
+}
