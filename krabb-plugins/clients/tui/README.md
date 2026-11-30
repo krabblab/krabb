@@ -45,9 +45,9 @@ messages for the latest accepted request, skipping control-only messages. Other
 retained tasks remain available through `/task`.
 
 Press Enter to send, Ctrl+O to add a line, and Escape or Ctrl+C to quit.
-While Krabb answers, Enter queues the message in the session's queue, as a chat
-channel would; queued messages appear above the input with their positions and
-start in order. A full queue says so and keeps the text in the input. Every TUI
+Typing and pasting work while Krabb answers, and Enter then queues the message in
+the session's queue, as a chat channel would; queued messages appear above the input
+with their positions and start in order. A full queue says so and keeps the text in the input. Every TUI
 window on a session shows the same queue, and any open window starts the next
 message once the session is free. Quitting during a turn leaves it running;
 reopening the session shows its reply and the remaining queue once. Queued
@@ -109,12 +109,15 @@ plain. Unified diffs show added lines in green and removed lines in red, even wi
 a `diff` label.
 Tables keep their columns aligned inside borders and wrap long cells to fit the window.
 Nested bullet and numbered lists keep hanging indents, and task lists show `[✓]` or
-`[ ]`. Links show their label and address, and terminals that support OSC 8 open them
-on click, usually with Ctrl or Cmd held.
+`[ ]`. Links show their label and site, such as `ANSA (ansa.it)`, terminals that
+support OSC 8 open the whole address on click, usually with Ctrl or Cmd held, and
+copying a selection keeps the whole address.
 Colors come from the terminal's own palette plus the Krabb Coral accent, so they read
 on light and dark themes. With `NO_COLOR` set, bold, italic, and underline still mark
 keywords, comments, and links.
-Formatting stays readable while replies stream and when revisiting saved sessions.
+Formatting stays readable while replies stream and when revisiting saved sessions: a
+link or table appears whole once it is complete instead of as half-typed markup, and a
+plan the model also sent as a progress update shows once.
 Krabb wraps each message once and re-wraps only the one that changes, so long
 conversations and fast streaming stay smooth. Input and system command output remain
 literal.
@@ -127,7 +130,7 @@ Alt+0 to Alt+9 jump to one. `/tab new [session]`, `/tab close [n]`, `/tab next`,
 `/tab prev`, `/tab <n>`, and `/tab <name>` do the same, and clicking a tab in the bar
 switches to it while its `×` closes it.
 
-The bar appears once a second tab opens and marks each one: `…` while it works, `•`
+The bar appears once a second tab opens and marks each one: `…` while it works, `●`
 for a reply that arrived while it was hidden, and `!` for an approval waiting there. A
 tab keeps its own input, draft, scroll position, and attachments. Tabs in the
 background keep receiving replies and approvals, and an approval there shows a notice
