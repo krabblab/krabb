@@ -564,7 +564,7 @@ fn object_schema(properties: Value, required: &[&str]) -> Value {
     json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::{
         BrowserSession, BrowserState, SESSION_LIMIT, Worker, handle, session_id, tool_specs,
@@ -577,8 +577,6 @@ mod tests {
         collections::BTreeMap,
         fs,
         io::Write,
-        os::unix::fs::PermissionsExt,
-        process::Command as StdCommand,
         sync::atomic::{AtomicU64, Ordering},
         time::{Duration, Instant},
     };
@@ -587,6 +585,16 @@ mod tests {
 
     static NEXT_WORKER: AtomicU64 = AtomicU64::new(1);
 
+    /// Whether a shell runs the fake workers here; Windows has one where Git is installed.
+    fn shell() -> bool {
+        std::process::Command::new("sh")
+            .args(["-c", "exit 0"])
+            .output()
+            .is_ok_and(|output| output.status.success())
+    }
+
+    /// Writes SCRIPT as the worker program and returns the path to run it by: the script on
+    /// Unix, and on Windows a batch file beside it that runs it with Git's `sh`.
     fn fake_worker(script: &str) -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!(
             "krabb-browser-worker-{}-{}-{}",
@@ -599,8 +607,23 @@ mod tests {
 
         file.write_all(format!("#!/bin/sh\n{script}\n").as_bytes()).unwrap();
         drop(file);
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
-        path
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+            path
+        }
+
+        #[cfg(windows)]
+        {
+            let batch = path.with_extension("cmd");
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+
+            fs::write(&batch, format!("@sh \"%~dp0{name}\" %*\r\n")).unwrap();
+            batch
+        }
     }
 
     async fn lifecycle_worker() -> Worker {
@@ -650,6 +673,10 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_browser_session_ids_from_another_owner() {
+        if !shell() {
+            return;
+        }
+
         let state = Mutex::new(BrowserState {
             worker: None,
             sessions: BTreeMap::from([(
@@ -676,6 +703,10 @@ mod tests {
 
     #[tokio::test]
     async fn owns_routes_and_closes_browser_sessions() {
+        if !shell() {
+            return;
+        }
+
         let state =
             BrowserState { worker: Some(lifecycle_worker().await), sessions: BTreeMap::new() };
 
@@ -737,6 +768,10 @@ mod tests {
 
     #[tokio::test]
     async fn expires_idle_sessions_before_opening_another() {
+        if !shell() {
+            return;
+        }
+
         let state = BrowserState {
             worker: Some(lifecycle_worker().await),
             sessions: BTreeMap::from([(
@@ -784,6 +819,10 @@ mod tests {
 
     #[tokio::test]
     async fn worker_correlates_jsonl_responses_and_reports_worker_errors() {
+        if !shell() {
+            return;
+        }
+
         let path = fake_worker(
             r#"while IFS= read -r line; do
                 case "$line" in
@@ -821,6 +860,10 @@ mod tests {
 
     #[tokio::test]
     async fn worker_times_out_when_child_does_not_answer() {
+        if !shell() {
+            return;
+        }
+
         let path = fake_worker("while IFS= read -r line; do sleep 1; done");
 
         let mut worker =
@@ -832,8 +875,15 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn dropping_worker_terminates_its_process_group() {
+        if !shell() {
+            return;
+        }
+
+        use std::process::Command as StdCommand;
+
         let pid_path =
             std::env::temp_dir().join(format!("krabb-browser-child-{}", session_id().unwrap()));
 
