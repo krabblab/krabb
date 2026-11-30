@@ -1555,15 +1555,15 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn service_state_allows_only_the_owner_service_and_system_after_replacement() {
+    fn service_state_allows_only_the_person_service_and_system_after_replacement() {
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::{
             Foundation::{ERROR_SUCCESS, LocalFree},
             Security::{
                 ACCESS_ALLOWED_ACE,
                 Authorization::{
-                    ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW,
-                    SDDL_REVISION_1, SE_FILE_OBJECT,
+                    ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertStringSidToSidW,
+                    GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
                 },
                 DACL_SECURITY_INFORMATION, EqualSid, GetAce, OWNER_SECURITY_INFORMATION,
             },
@@ -1599,6 +1599,12 @@ mod tests {
 
             let ace_count = unsafe { (*acl).AceCount };
 
+            // The person running Krabb, whom an elevated terminal does not make the owner.
+            let user = super::user().unwrap().encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+            let mut person = std::ptr::null_mut();
+
+            assert_ne!(unsafe { ConvertStringSidToSidW(user.as_ptr(), &mut person) }, 0);
+
             let mut owner_allowed = false;
 
             for index in 0..u32::from(ace_count) {
@@ -1609,8 +1615,10 @@ mod tests {
                 let ace = ace.cast::<ACCESS_ALLOWED_ACE>();
                 let sid = unsafe { &raw mut (*ace).SidStart }.cast();
 
-                owner_allowed |= unsafe { EqualSid(owner, sid) } != 0;
+                owner_allowed |= unsafe { EqualSid(person, sid) } != 0;
             }
+
+            unsafe { LocalFree(person) };
 
             assert!(owner_allowed);
 
