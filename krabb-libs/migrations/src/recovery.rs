@@ -229,11 +229,10 @@ fn same(left: &Path, right: &Path) -> io::Result<bool> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn recovery_never_copies_or_removes_through_a_linked_folder() {
         let base = std::env::temp_dir().join(format!("krabb-confined-{}", std::process::id()));
