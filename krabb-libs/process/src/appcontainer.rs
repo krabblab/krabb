@@ -30,8 +30,8 @@ use windows_sys::Win32::{
         Authorization::{
             ConvertSecurityDescriptorToStringSecurityDescriptorW,
             ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW,
-            DENY_ACCESS, EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW,
-            NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS, SDDL_REVISION_1, SE_FILE_OBJECT, SetEntriesInAclW,
+            EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW, NO_MULTIPLE_TRUSTEE,
+            REVOKE_ACCESS, SDDL_REVISION_1, SE_FILE_OBJECT, SetEntriesInAclW,
             SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
         },
         CreateRestrictedToken, DACL_SECURITY_INFORMATION, DISABLE_MAX_PRIVILEGE, EqualSid, FreeSid,
@@ -74,6 +74,9 @@ const ENABLED: u32 = 0x4;
 
 /// The attribute that marks a token's integrity SID, `SE_GROUP_INTEGRITY`.
 const INTEGRITY: u32 = 0x20;
+
+/// The type of an access entry that allows, `ACCESS_ALLOWED_ACE_TYPE`.
+const ACCESS_ALLOWED: u8 = 0;
 
 /// The flag of an access entry a folder passed down rather than one set on the path itself.
 const INHERITED: u8 = 0x10;
@@ -206,34 +209,29 @@ pub(crate) fn plain(path: &Path) -> PathBuf {
 pub(crate) fn prepare(mode: &Mode, root: &Path, temp: &Path, hidden: &[&Path]) -> io::Result<()> {
     refuse_profile(root)?;
 
-    match mode {
-        Mode::Container(name) => {
-            register(name)?;
+    // Both modes run at low integrity, so a label that refuses reading from below hides a path
+    // from either; an AppContainer reaches nothing outside its folder to begin with.
+    let reached = |path: &&&Path| match mode {
+        Mode::Container(_) => path.starts_with(root) && **path != root,
+        Mode::Low => true,
+    };
 
-            let sid = Sid::container(name)?;
+    for path in hidden.iter().filter(reached).filter(|path| path.exists()) {
+        label(path, if path.is_dir() { HIDDEN } else { HIDDEN_FILE })?;
+    }
 
-            // An AppContainer also runs at low integrity, so its folders need the low label.
-            for folder in [root, temp] {
-                entry(folder, &sid, GRANT_ACCESS)?;
-                label(folder, LOW)?;
-            }
+    if let Mode::Container(name) = mode {
+        register(name)?;
 
-            let below = hidden.iter().filter(|path| path.starts_with(root) && **path != root);
+        let sid = Sid::container(name)?;
 
-            for path in below.filter(|path| path.exists()) {
-                entry(path, &sid, DENY_ACCESS)?;
-            }
-        }
-
-        Mode::Low => {
-            for path in hidden.iter().filter(|path| path.exists()) {
-                label(path, if path.is_dir() { HIDDEN } else { HIDDEN_FILE })?;
-            }
-
-            label(root, LOW)?;
-            label(temp, LOW)?;
+        for folder in [root, temp] {
+            grant(folder, &sid)?;
         }
     }
+
+    label(root, LOW)?;
+    label(temp, LOW)?;
 
     Ok(())
 }
@@ -410,15 +408,12 @@ impl AccessList {
         Ok(Self { dacl, descriptor })
     }
 
-    /// Whether the list already holds an entry of MODE for SID set on the path itself; one
-    /// passed down from a folder above, such as the root's grant on a hidden folder, does not
-    /// count.
-    fn holds(&self, sid: &Sid, mode: i32) -> bool {
+    /// Whether the list already grants SID on the path itself; a grant passed down from a
+    /// folder above does not count.
+    fn holds(&self, sid: &Sid) -> bool {
         if self.dacl.is_null() {
             return false;
         }
-
-        let wanted = if mode == DENY_ACCESS { 1 } else { 0 };
 
         // SAFETY: DACL points at a valid access list.
         let count = unsafe { (*self.dacl).AceCount };
@@ -434,12 +429,12 @@ impl AccessList {
             // SAFETY: ACE points at an entry of the list, whose header gives its type and flags.
             let header = unsafe { *(ace as *const ACE_HEADER) };
 
-            if header.AceType != wanted || header.AceFlags & INHERITED != 0 {
+            if header.AceType != ACCESS_ALLOWED || header.AceFlags & INHERITED != 0 {
                 return false;
             }
 
-            // Allowed and denied entries hold their SID after a 4-byte header and a 4-byte mask.
-            // SAFETY: for these two types the SID starts 8 bytes into the entry.
+            // An allowed entry holds its SID after a 4-byte header and a 4-byte mask.
+            // SAFETY: for this type the SID starts 8 bytes into the entry.
             let entry = unsafe { (ace as *mut u8).add(8) } as PSID;
 
             // SAFETY: both SIDs are valid.
@@ -507,17 +502,17 @@ impl Drop for AccessList {
     }
 }
 
-/// Adds an inherited entry of MODE for SID to PATH, unless PATH sets one itself. When Windows
-/// cannot pass it down to everything below, the entry goes again, so the next command tries
-/// the whole folder anew rather than finding the entry and trusting half of the tree.
-fn entry(path: &Path, sid: &Sid, mode: i32) -> io::Result<()> {
+/// Grants SID an inherited entry on PATH, unless PATH sets one itself. When Windows cannot pass
+/// it down to everything below, the entry goes again, so the next command tries the whole
+/// folder anew rather than finding the entry and trusting half of the tree.
+fn grant(path: &Path, sid: &Sid) -> io::Result<()> {
     let list = AccessList::read(path)?;
 
-    if list.holds(sid, mode) {
+    if list.holds(sid) {
         return Ok(());
     }
 
-    list.write(path, sid, mode).inspect_err(|_| {
+    list.write(path, sid, GRANT_ACCESS).inspect_err(|_| {
         if let Ok(list) = AccessList::read(path) {
             let _ = list.write(path, sid, REVOKE_ACCESS);
         }
