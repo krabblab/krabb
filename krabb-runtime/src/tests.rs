@@ -9286,7 +9286,7 @@ fn prepares_channel_replies() {
 
     assert!(runtime.contains(&format!("latest {} messages", super::compaction::UNBUDGETED)));
     assert!(runtime.contains("/compact") && runtime.contains("/help"));
-    assert!(runtime.contains("https://github.com/krabblab/krabb"));
+    assert!(runtime.contains("https://raw.githubusercontent.com/krabblab/krabb/v"));
     assert_eq!(first_turn[4].id, "user-1");
     assert_eq!(first_turn[5].id, "assistant-1");
 
@@ -14132,4 +14132,19 @@ fn config_values_accept_plain_words_as_text() {
     assert_eq!(super::setting_value("true").unwrap().as_bool(), Some(true));
     assert_eq!(super::setting_value("42").unwrap().as_integer(), Some(42));
     assert!(super::setting_value("two words").is_err());
+}
+
+#[test]
+fn krabb_reads_the_documentation_of_its_own_version() {
+    let message = super::runtime_context("main");
+    let Content::Text { text } = &message.content[0] else { panic!("runtime context is text") };
+
+    let pinned = super::documentation_url();
+
+    assert!(pinned.starts_with("https://raw.githubusercontent.com/"));
+    assert!(pinned.ends_with(&format!("/v{}", super::VERSION)));
+
+    assert!(text.contains(&format!("{pinned}/krabb-docs/README.md")));
+    assert!(text.contains(&format!("{pinned}/krabb-handbook/README.md")));
+    assert!(!text.contains("latest release"));
 }
