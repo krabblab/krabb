@@ -42,6 +42,7 @@ where
 
 fn sentence(value: String) -> String {
     let value = value.trim().trim_end_matches('.');
+
     let mut chars = value.chars();
 
     match chars.next() {
@@ -61,6 +62,7 @@ mod tests {
     #[tokio::test]
     async fn returns_success_or_failure() {
         assert_eq!(super::run(async { Ok(()) }).await, std::process::ExitCode::SUCCESS);
+
         let error: Box<dyn std::error::Error + Send + Sync> = "failed".into();
 
         assert_eq!(super::run(async { Err(error) }).await, std::process::ExitCode::FAILURE);

@@ -47,6 +47,7 @@ mod dpapi {
     use std::io;
 
     use windows_sys::Win32::Foundation::LocalFree;
+
     use windows_sys::Win32::Security::Cryptography::{
         CRYPT_INTEGER_BLOB, CRYPTPROTECT_LOCAL_MACHINE, CRYPTPROTECT_UI_FORBIDDEN,
         CryptProtectData, CryptUnprotectData,
@@ -59,6 +60,7 @@ mod dpapi {
         let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
 
         let machine = if scope == Scope::Machine { CRYPTPROTECT_LOCAL_MACHINE } else { 0 };
+
         let flags = CRYPTPROTECT_UI_FORBIDDEN | machine;
 
         // SAFETY: input points at SECRET for the call, the optional pointers are null, and
@@ -118,6 +120,7 @@ mod dpapi {
 
         // SAFETY: DPAPI returned a buffer of cbData bytes that this process now owns.
         let buffer = unsafe { std::slice::from_raw_parts_mut(blob.pbData, blob.cbData as usize) };
+
         let bytes = buffer.to_vec();
 
         // The buffer may hold an unsealed key, so it is cleared before Windows reuses it.
