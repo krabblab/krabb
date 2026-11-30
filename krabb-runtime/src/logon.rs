@@ -18,6 +18,10 @@ use crate::*;
 #[cfg(target_os = "windows")]
 pub(crate) const TASK: &str = "Krabb";
 
+/// How long the daemon may take to answer a request to end.
+#[cfg(target_os = "windows")]
+const SHUTDOWN_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// How long a stop waits for the daemon to end on its own before ending the task.
 #[cfg(target_os = "windows")]
 const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -38,6 +42,13 @@ pub(crate) struct Saved {
 #[cfg(target_os = "windows")]
 pub(crate) fn saved_path(path: &Path) -> PathBuf {
     path.with_file_name("service-environment.json")
+}
+
+/// The marker a stop leaves beside the settings, so the launcher ends with the daemon instead
+/// of starting it again.
+#[cfg(target_os = "windows")]
+fn stop_path(path: &Path) -> PathBuf {
+    path.with_file_name("service-stop")
 }
 
 /// The task definition for the account SID that runs DAEMON with the settings at SAVED.
@@ -147,7 +158,13 @@ pub(crate) fn installed(path: &Path) -> bool {
 
 #[cfg(target_os = "windows")]
 fn load(path: &Path) -> Result<Saved, PluginError> {
-    let bytes = krabb_file::load(saved_path(path), 1024 * 1024)?.ok_or(
+    read(&saved_path(path))
+}
+
+/// The settings saved at SAVED.
+#[cfg(target_os = "windows")]
+fn read(saved: &Path) -> Result<Saved, PluginError> {
+    let bytes = krabb_file::load(saved, 1024 * 1024)?.ok_or(
         "The logon task's settings are missing, so reinstall it with `krabb service install --force`.",
     )?;
 
@@ -172,7 +189,8 @@ fn account() -> Result<String, PluginError> {
 }
 
 /// Saves the settings and definition at PATH and registers the task, putting the previous files
-/// back when registration fails. A task already running restarts with the new settings.
+/// back when anything fails. Like the other systems' definitions, this never restarts a running
+/// daemon: its callers start, stop, or restart it, and the daemon may be one of them.
 #[cfg(target_os = "windows")]
 pub(crate) fn install(
     daemon: &Path,
@@ -180,37 +198,33 @@ pub(crate) fn install(
     path: &Path,
 ) -> Result<(), PluginError> {
     let saved = saved_path(path);
-    let running = state()? == ServiceState::Active;
+    let account = account()?;
 
     let settings =
         Saved { daemon: daemon.to_path_buf(), variables: environment.iter().cloned().collect() };
 
     let previous = [&saved, path].map(|file| std::fs::read(file).ok());
 
-    krabb_file::save(&saved, serde_json::to_vec(&settings)?)?;
-    krabb_file::private(&saved)?;
-    krabb_file::save(path, utf16(&definition(daemon, &saved, &account()?)))?;
+    let registered = (|| -> Result<(), PluginError> {
+        krabb_file::save(&saved, serde_json::to_vec(&settings)?)?;
+        krabb_file::private(&saved)?;
+        krabb_file::save(path, utf16(&definition(daemon, &saved, &account)))?;
 
-    let registered = path.display().to_string();
+        let file = path.display().to_string();
 
-    if let Err(error) =
-        schtasks(&["/Create", "/TN", TASK, "/XML", &registered, "/F"], "register the logon task")
-    {
+        schtasks(&["/Create", "/TN", TASK, "/XML", &file, "/F"], "register the logon task")
+    })();
+
+    if registered.is_err() {
         for (file, bytes) in [&saved, path].into_iter().zip(previous) {
             let _ = match bytes {
                 Some(bytes) => krabb_file::save(file, bytes),
                 None => std::fs::remove_file(file),
             };
         }
-
-        return Err(error);
     }
 
-    if running {
-        act(ServiceAction::Restart)?;
-    }
-
-    Ok(())
+    registered
 }
 
 /// Registers the task at PATH again from its saved settings, with ENVIRONMENT when given.
@@ -238,50 +252,63 @@ pub(crate) fn remove(path: &Path) -> Result<(), PluginError> {
     }
 }
 
-/// Starts, stops, or restarts the task. A stop asks the daemon to end, so the launcher ends
-/// cleanly with it, and ends the task only when the daemon does not.
+/// Starts, stops, or restarts the task. A stop marks itself and asks the daemon to end, so the
+/// launcher ends with it, and ends the task only when the daemon does not. A restart only asks
+/// the daemon to end: the launcher starts it again, which works when the daemon asks for it too.
 #[cfg(target_os = "windows")]
 pub(crate) fn act(action: ServiceAction) -> Result<(), PluginError> {
+    let path = service_path();
     let running = state()? != ServiceState::Inactive;
 
     match action {
         ServiceAction::Start if running => Ok(()),
-        ServiceAction::Start => schtasks(&["/Run", "/TN", TASK], "start the logon task"),
         ServiceAction::Stop if !running => Ok(()),
-        ServiceAction::Stop => stop(),
+        ServiceAction::Restart if running => shutdown(&path),
 
-        ServiceAction::Restart => {
-            if running {
-                stop()?;
-            }
+        ServiceAction::Start | ServiceAction::Restart => {
+            let _ = std::fs::remove_file(stop_path(&path));
 
             schtasks(&["/Run", "/TN", TASK], "start the logon task")
+        }
+
+        ServiceAction::Stop => {
+            krabb_file::save(stop_path(&path), b"")?;
+            shutdown(&path)?;
+
+            let deadline = std::time::Instant::now() + STOP_WAIT;
+
+            while std::time::Instant::now() < deadline {
+                if state()? == ServiceState::Inactive {
+                    return Ok(());
+                }
+
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+
+            schtasks(&["/End", "/TN", TASK], "stop the logon task")
         }
     }
 }
 
+/// Asks the daemon of the task at PATH to end, through its own home, giving up after a while
+/// when it does not answer.
 #[cfg(target_os = "windows")]
-fn stop() -> Result<(), PluginError> {
-    let _ = std::thread::spawn(|| {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+fn shutdown(path: &Path) -> Result<(), PluginError> {
+    let home = load(path)?
+        .variables
+        .get("KRABB_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(crate::home::home);
 
-        runtime
-            .block_on(crate::ipc::call(&crate::home::home(), "shutdown", serde_json::json!({})))
-            .ok()
+    let _ = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+        let call = crate::ipc::call(&home, "shutdown", serde_json::json!({}));
+
+        runtime.block_on(tokio::time::timeout(SHUTDOWN_WAIT, call)).ok()
     })
     .join();
 
-    let deadline = std::time::Instant::now() + STOP_WAIT;
-
-    while std::time::Instant::now() < deadline {
-        if state()? == ServiceState::Inactive {
-            return Ok(());
-        }
-
-        std::thread::sleep(std::time::Duration::from_secs(1));
-    }
-
-    schtasks(&["/End", "/TN", TASK], "stop the logon task")
+    Ok(())
 }
 
 /// The task's state. PowerShell reports it in English whatever the system's language, unlike
@@ -315,36 +342,35 @@ fn schtasks(args: &[&str], what: &str) -> Result<(), PluginError> {
     Err(format!("Could not {what}. {}", windows_command_detail(&output)).into())
 }
 
-/// Runs the daemon with the settings saved at SAVED until it ends cleanly, starting it again
-/// after a failure with a pause that grows up to `RESTART_CAP`.
+/// Runs the daemon with the settings saved at SAVED, starting it again whenever it ends: at
+/// once after it ends cleanly, as a restart does, and after a pause that grows up to
+/// `RESTART_CAP` after a failure. It ends with the daemon only when a stop asked for it.
 #[cfg(target_os = "windows")]
 pub async fn task(saved: PathBuf) -> Result<(), PluginError> {
-    let bytes = krabb_file::load(&saved, 1024 * 1024)?.ok_or(
-        "The logon task's settings are missing, so reinstall it with `krabb service install --force`.",
-    )?;
-
-    let settings: Saved =
-        serde_json::from_slice(&bytes).map_err(|_| "The logon task's settings are invalid.")?;
-
+    let settings = read(&saved)?;
+    let stop = stop_path(&saved);
     let mut pause = std::time::Duration::from_secs(1);
+
+    let _ = std::fs::remove_file(&stop);
 
     loop {
         let started = std::time::Instant::now();
         let status = run(&settings.variables).await?;
 
-        if status.success() {
+        if std::fs::remove_file(&stop).is_ok() {
             return Ok(());
         }
 
-        // A daemon that ran a while before failing gets a quick restart again.
-        if started.elapsed() > RESTART_CAP * 5 {
+        // A daemon that ran a while, or ended on purpose, starts again quickly.
+        if status.success() || started.elapsed() > RESTART_CAP * 5 {
             pause = std::time::Duration::from_secs(1);
         }
 
-        tracing::warn!(%status, "The daemon stopped, so the logon task starts it again.");
         tokio::time::sleep(pause).await;
 
-        pause = (pause * 2).min(RESTART_CAP);
+        if !status.success() {
+            pause = (pause * 2).min(RESTART_CAP);
+        }
     }
 }
 
