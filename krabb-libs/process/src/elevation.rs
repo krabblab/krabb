@@ -466,7 +466,11 @@ pub struct Folders {
 /// Runs every fresh request waiting in FOLDERS whose command ALLOWED accepts, and answers each
 /// one, carrying on past any that fails. Several tasks can run at once; renaming a request
 /// claims it, so each runs once.
-pub fn serve(folders: &Folders, allowed: impl Fn(&str) -> bool) -> io::Result<()> {
+pub fn serve(
+    folders: &Folders,
+    trusted: impl Fn(u32) -> bool,
+    allowed: impl Fn(&str) -> bool,
+) -> io::Result<()> {
     sweep(&folders.answers);
 
     for entry in fs::read_dir(&folders.requests)? {
@@ -492,7 +496,7 @@ pub fn serve(folders: &Folders, allowed: impl Fn(&str) -> bool) -> io::Result<()
 
         let code = read
             .and_then(|command| match command {
-                Some(command) => run(&command, &id, &answer, folders, &allowed),
+                Some(command) => run(&command, &id, &answer, folders, &trusted, &allowed),
 
                 None => {
                     fs::write(
@@ -558,8 +562,21 @@ fn run(
     id: &str,
     answer: &Answer,
     folders: &Folders,
+    trusted: &impl Fn(u32) -> bool,
     allowed: &impl Fn(&str) -> bool,
 ) -> io::Result<i32> {
+    let requester = id.split('-').next().and_then(|pid| pid.parse::<u32>().ok()).unwrap_or(0);
+
+    // Only the tools plugin's own request, so another plugin of the account cannot ask.
+    if !trusted(requester) {
+        fs::write(
+            &answer.err,
+            "Only Krabb's tools plugin may ask for admin rights, so the command did not run.\n",
+        )?;
+
+        return Ok(1);
+    }
+
     if !allowed(command) {
         fs::write(
             &answer.err,
@@ -569,8 +586,6 @@ fn run(
 
         return Ok(1);
     }
-
-    let requester = id.split('-').next().and_then(|pid| pid.parse::<u32>().ok()).unwrap_or(0);
 
     let mut search = OsString::from(&folders.programs);
 
@@ -701,7 +716,7 @@ mod tests {
         fs::write(&target, "sudo echo linked").unwrap();
         fs::hard_link(&target, requests.0.join(format!("{}.request", linked.id))).unwrap();
 
-        serve(&folders, |command| !command.contains("del")).unwrap();
+        serve(&folders, |_| true, |command| !command.contains("del")).unwrap();
 
         assert_eq!(fs::read_to_string(&allowed.code).unwrap(), "0");
         assert!(fs::read_to_string(&allowed.out).unwrap().contains("made"));

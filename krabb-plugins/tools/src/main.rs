@@ -78,6 +78,13 @@ fn main() -> std::process::ExitCode {
     #[cfg(windows)]
     krabb_process::elevation::requester();
 
+    // The admin task trusts this process as the tools plugin, so no other plugin may use it.
+    #[cfg(windows)]
+    if let Err(error) = krabb_process::caller::shield() {
+        eprintln!("Could not protect the tools plugin process: {error}");
+        return std::process::ExitCode::FAILURE;
+    }
+
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .thread_stack_size(8 * 1024 * 1024)
         .enable_all()

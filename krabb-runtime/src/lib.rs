@@ -112,6 +112,16 @@ pub fn elevation() {
     access::elevation::serve_if_asked();
 }
 
+/// Keeps other processes of the account from passing as the daemon, which the admin task trusts
+/// to start the tools plugin; the daemon calls it as it starts.
+pub fn shield() -> std::io::Result<()> {
+    #[cfg(windows)]
+    return krabb_process::caller::shield();
+
+    #[cfg(not(windows))]
+    Ok(())
+}
+
 use agent::*;
 use answer::*;
 use archive::*;

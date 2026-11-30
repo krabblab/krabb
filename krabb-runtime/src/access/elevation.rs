@@ -46,7 +46,9 @@ pub(crate) fn serve_if_asked() {
 
     let served = match (level, sid) {
         (Some(level), Some(sid)) => folders(&sid).and_then(|folders| {
-            krabb_process::elevation::serve(&folders, |command| allowed(command, level))
+            krabb_process::elevation::serve(&folders, krabb_process::caller::verified, |command| {
+                allowed(command, level)
+            })
         }),
 
         _ => Err(std::io::Error::other("the admin task was registered with bad arguments")),
