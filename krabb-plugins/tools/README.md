@@ -40,30 +40,27 @@ permission in the manifest.
 
 Approved shell commands run in the first place available: the container sandbox when one is
 configured, then the OS sandbox, then the host as the daemon's user. The OS sandbox is Landlock on
-Linux 5.13 or later and `sandbox-exec` on macOS; Windows has none. It lets commands read and write
-only the workspace and a private temporary folder (also their `HOME` and `TMPDIR`), read system
-paths such as `/usr`, `/bin`, `/lib`, and `/etc`, and use IP networking but no new Unix socket or
-io_uring. The host's `reach` argument adds read access to the user's home (`home`) or the whole
-filesystem (`system`), or runs the call unconfined (`host`); the paths the host lists in
+Linux 5.13 or later, `sandbox-exec` on macOS, and an AppContainer or a low-integrity token on
+Windows, which the plugin starts through itself with `--krabb-confine`. It lets commands read and
+write only the workspace and a private temporary folder (also their `HOME` and `TMPDIR`), read
+system paths such as `/usr`, `/bin`, `/lib`, and `/etc`, and use IP networking but no new Unix
+socket or io_uring. The host's `reach` argument adds read access to the user's home (`home`) or the
+whole filesystem (`system`), or runs the call unconfined (`host`); the paths the host lists in
 `KRABB_HIDDEN`, or every folder of Krabb's home without that list, stay out of reach everywhere,
 system paths included. Commands start in their own process group on Unix and in a Job Object on
 Windows. Linux also sets no-new-privileges and rejects process-group and session changes, so
 descendants cannot escape cancellation. macOS and other Unix hosts have no equivalent restriction: a
 descendant that starts its own session survives cancellation, and setuid programs outside the macOS
 sandbox keep their privileges. The host shell has the daemon user's file access, so its workspace
-limit is advisory.
-To configure the sandbox, set `KRABB_SANDBOX_RUNTIME` to `docker` or
-`podman` and `KRABB_SANDBOX_IMAGE` to an image already available locally.
-The tools plugin never pulls images. The container has no network, a read-only
-root filesystem, dropped Linux capabilities, bounded CPU, memory, process and
-temporary-file resources, and a writable mount limited to the active workspace.
-The workspace's `.git` and `.krabb` entries are mounted read-only.
-The selected image must contain `sh` and allow its configured user to write the
-workspace. Runtime errors fail the command; they never fall back to host shell
-execution. Set `[clients.tui] shell = true` to enable TUI shell access. Shell
-tools requested by an agent also require an enabled approval policy.
-Shell and Git results set `truncated` to `true` when their output was shortened to fit
-the protocol frame.
+limit is advisory. To configure the sandbox, set `KRABB_SANDBOX_RUNTIME` to `docker` or `podman` and
+`KRABB_SANDBOX_IMAGE` to an image already available locally. The tools plugin never pulls images.
+The container has no network, a read-only root filesystem, dropped Linux capabilities, bounded CPU,
+memory, process and temporary-file resources, and a writable mount limited to the active workspace.
+The workspace's `.git` and `.krabb` entries are mounted read-only. The selected image must contain
+`sh` and allow its configured user to write the workspace. Runtime errors fail the command; they
+never fall back to host shell execution. Set `[clients.tui] shell = true` to enable TUI shell
+access. Shell tools requested by an agent also require an enabled approval policy. Shell and Git
+results set `truncated` to `true` when their output was shortened to fit the protocol frame.
 
 Use a local Docker or Podman engine. Remote container contexts are unsupported
 because the active workspace mount must refer to this host's filesystem. The

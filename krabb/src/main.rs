@@ -8,6 +8,9 @@ use krabb_runtime as _;
 #[tokio::main]
 #[cfg(not(test))]
 async fn main() -> ExitCode {
+    // A command this program confines on Windows starts through it again.
+    krabb_runtime::confined();
+
     if let Some(code) = krabb_runtime::pdf_child() {
         return code;
     }

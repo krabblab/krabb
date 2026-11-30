@@ -68,23 +68,28 @@ Approved shell commands, Git operations, Git-backed patches, and typed TUI `!com
 shells run in the first place available on the machine:
 
 1. **Container.** A configured Docker or Podman container, described below.
-2. **OS sandbox.** Landlock on Linux 5.13 or later on x86_64 and aarch64, or the built-in macOS
-   sandbox. Commands read and write the workspace, or the conversation's own folder, and a private
-   temporary folder that is also their `HOME`; the `home` and `system` levels add read access to the
-   user's home or the whole filesystem. They read system paths such as `/usr`, `/bin`, `/lib`, and
-   `/etc`. Every folder of Krabb's home (config, data, logs, cache, and runtime) apart from the
-   workspace, the old home and copies a move leaves behind, its credentials and key, Codex's
-   sign-in, and the user's SSH and GnuPG keys stay out of reach at every level, system paths
-   included. IP networking stays open, but new Unix sockets and io_uring are refused, so commands
-   cannot ask a session bus, an SSH or GnuPG agent, or a container runtime to act for them, and they
-   cannot type into another program's terminal. When Krabb runs as root, confined commands drop
-   every capability first. An approved admin command and `system` files with the `full` admin level
-   run outside the sandbox. Without a preset, the shell runs on the host as before until the owner
-   picks one.
+2. **OS sandbox.** Landlock on Linux 5.13 or later on x86_64 and aarch64, the built-in macOS
+   sandbox, or a Windows AppContainer. Commands read and write the workspace, or the conversation's
+   own folder, and a private temporary folder that is also their `HOME`; the `home` and `system`
+   levels add read access to the user's home or the whole filesystem. They read system paths such as
+   `/usr`, `/bin`, `/lib`, and `/etc`. Every folder of Krabb's home (config, data, logs, cache, and
+   runtime) apart from the workspace, the old home and copies a move leaves behind, its credentials
+   and key, Codex's sign-in, and the user's SSH and GnuPG keys stay out of reach at every level,
+   system paths included. IP networking stays open, but new Unix sockets and io_uring are refused,
+   so commands cannot ask a session bus, an SSH or GnuPG agent, or a container runtime to act for
+   them, and they cannot type into another program's terminal. When Krabb runs as root, confined
+   commands drop every capability first. An approved admin command and `system` files with the
+   `full` admin level run outside the sandbox. Without a preset, the shell runs on the host as
+   before until the owner picks one.
 3. **Host.** Commands run as the daemon's user. The workspace limit is advisory: commands
    can reach any file that user can, and Krabb says so in the model's permission summary.
 
-Windows has no OS sandbox, so it uses a container or the host.
+On Windows, the `folder` and `workspace` levels run commands in an AppContainer, which reads and
+writes only the granted folder and the temporary folder, plus what Windows opens to every app,
+such as its system folders. The `home` and `system` levels run commands at low integrity, which
+reads what the user can and writes only the granted folder and the temporary folder, so on
+Windows `home` also reads outside the profile, as `system` does. Krabb's hidden paths are denied to
+both, and IP networking stays open.
 
 ### Approval Prompts
 

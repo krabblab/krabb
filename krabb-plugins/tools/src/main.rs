@@ -64,6 +64,10 @@ static FETCHES: OnceLock<Arc<Semaphore>> = OnceLock::new();
 static TEMP_FILES: AtomicU64 = AtomicU64::new(0);
 
 fn main() -> std::process::ExitCode {
+    // A command this program confines on Windows starts through it again.
+    #[cfg(windows)]
+    krabb_process::confined();
+
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .thread_stack_size(8 * 1024 * 1024)
         .enable_all()

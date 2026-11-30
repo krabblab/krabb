@@ -21,6 +21,7 @@ static TEMPS: AtomicU64 = AtomicU64::new(0);
 pub enum Mechanism {
     Landlock,
     Seatbelt,
+    AppContainer,
 }
 
 impl Mechanism {
@@ -35,6 +36,7 @@ impl Mechanism {
         match self {
             Self::Landlock => "Landlock",
             Self::Seatbelt => "the macOS sandbox",
+            Self::AppContainer => "a Windows AppContainer",
         }
     }
 }
@@ -50,9 +52,15 @@ fn detect() -> Option<Mechanism> {
     crate::seatbelt::available().then_some(Mechanism::Seatbelt)
 }
 
+#[cfg(windows)]
+fn detect() -> Option<Mechanism> {
+    Some(Mechanism::AppContainer)
+}
+
 #[cfg(not(any(
     all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")),
-    target_os = "macos"
+    target_os = "macos",
+    windows
 )))]
 fn detect() -> Option<Mechanism> {
     None
@@ -107,6 +115,7 @@ fn resolve(path: &Path) -> PathBuf {
 /// outside the sandbox. It is granted on purpose, so a hidden path at or above it does not narrow
 /// it: the workspace inside Krabb's home stays reachable while the rest of that home does not.
 /// Any other root inside a hidden path is left out whole.
+#[cfg(not(windows))]
 fn granted(roots: &[PathBuf], hidden: &[PathBuf]) -> io::Result<Vec<(PathBuf, bool)>> {
     let mut parts = Vec::new();
 
@@ -135,6 +144,7 @@ fn granted(roots: &[PathBuf], hidden: &[PathBuf]) -> io::Result<Vec<(PathBuf, bo
 /// itself when it holds none of them, otherwise each entry beside the way to one. A symbolic
 /// link counts as its target, since the sandbox follows it, and one that does not lead further
 /// below ROOT is left out, so carving never loops and never reaches past ROOT.
+#[cfg(not(windows))]
 fn carve(root: &Path, hidden: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
     if !hidden.iter().any(|path| path.starts_with(root)) {
         return Ok(vec![root.to_path_buf()]);
@@ -196,6 +206,9 @@ pub struct Confinement {
 
     #[cfg(target_os = "linux")]
     ruleset: Arc<OwnedFd>,
+
+    #[cfg(windows)]
+    mode: crate::appcontainer::Mode,
 }
 
 impl Confinement {
@@ -216,7 +229,14 @@ impl Confinement {
 
         let roots = roots.iter().map(|root| root.canonicalize()).collect::<io::Result<Vec<_>>>()?;
         let hidden = hidden.iter().map(|path| resolve(path)).collect::<Vec<_>>();
+        // Windows hides paths with access entries and labels instead of granting around them,
+        // so it never walks a granted folder.
+        #[cfg(windows)]
+        let granted = vec![(roots[0].clone(), true)];
+
+        #[cfg(not(windows))]
         let granted = granted(&roots, &hidden)?;
+
         let temp = temp()?;
 
         let confinement = Self::build(mechanism, roots, granted, hidden, temp.clone());
@@ -259,7 +279,27 @@ impl Confinement {
         Ok(Self { roots, temp, granted, system, hidden })
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(windows)]
+    fn build(
+        _: Mechanism,
+        roots: Vec<PathBuf>,
+        granted: Vec<(PathBuf, bool)>,
+        hidden: Vec<PathBuf>,
+        temp: PathBuf,
+    ) -> io::Result<Self> {
+        use crate::appcontainer::{Mode, container, prepare};
+
+        // One folder fits an AppContainer; reading the person's files too needs low integrity.
+        let mode = if roots.len() > 1 { Mode::Low } else { Mode::Container(container(&roots[0])) };
+
+        let hidden = hidden.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+
+        prepare(&mode, &roots[0], &temp, &hidden)?;
+
+        Ok(Self { roots, temp, granted, mode })
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     fn build(
         _: Mechanism,
         roots: Vec<PathBuf>,
@@ -331,7 +371,22 @@ impl Confinement {
         command
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    // The helper in this same binary starts PROGRAM with the confined token.
+    #[cfg(windows)]
+    fn wrap(&self, program: &OsStr) -> Command {
+        // Tests name the helper binary Cargo built for them, since their harness cannot be one.
+        let executable = std::env::var_os("KRABB_CONFINE_EXE")
+            .map(PathBuf::from)
+            .or_else(|| std::env::current_exe().ok())
+            .unwrap_or_else(|| PathBuf::from(program));
+
+        let mut command = Command::new(executable);
+
+        command.arg(crate::appcontainer::FLAG).arg(self.mode.spec()).arg(program);
+        command
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     fn wrap(&self, program: &OsStr) -> Command {
         Command::new(program)
     }

@@ -23,6 +23,11 @@ mod linux;
 pub use linux::{forbid_privileges, restrict_process_group};
 
 #[cfg(windows)]
+mod appcontainer;
+#[cfg(windows)]
+pub use appcontainer::helper as confined;
+
+#[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub use windows::{CREATE_SUSPENDED, TerminalJob};
