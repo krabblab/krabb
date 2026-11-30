@@ -117,8 +117,11 @@ mod dpapi {
         }
 
         // SAFETY: DPAPI returned a buffer of cbData bytes that this process now owns.
-        let bytes =
-            unsafe { std::slice::from_raw_parts(blob.pbData, blob.cbData as usize) }.to_vec();
+        let buffer = unsafe { std::slice::from_raw_parts_mut(blob.pbData, blob.cbData as usize) };
+        let bytes = buffer.to_vec();
+
+        // The buffer may hold an unsealed key, so it is cleared before Windows reuses it.
+        buffer.fill(0);
 
         // SAFETY: the buffer came from LocalAlloc inside DPAPI and is freed exactly once.
         unsafe { LocalFree(blob.pbData.cast()) };
