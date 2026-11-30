@@ -63,12 +63,6 @@ const QUERIES: &[&str] = &[
 ];
 
 const VALUES: &[&str] = &[
-    "-s",
-    "--source",
-    "--cache-location",
-    "-ia",
-    "--install-arguments",
-    "--override-arguments",
     "-r",
     "--requirement",
     "-c",
@@ -78,6 +72,7 @@ const VALUES: &[&str] = &[
     "-i",
     "--index-url",
     "-o",
+    "--source",
     "--scope",
     "-scope",
     "-repository",

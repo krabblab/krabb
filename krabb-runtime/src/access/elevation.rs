@@ -114,7 +114,7 @@ fn plain(args: &[String]) -> bool {
 
     let mut version = false;
 
-    args.all(|arg| {
+    let known = args.all(|arg| {
         if std::mem::take(&mut version) {
             return !arg.starts_with(['-', '/']);
         }
@@ -125,7 +125,9 @@ fn plain(args: &[String]) -> bool {
             || FLAGS.contains(&arg.as_str())
             || arg.starts_with("--version=")
             || !arg.starts_with(['-', '/'])
-    })
+    });
+
+    known && !version
 }
 
 /// Whether the task for this account is registered.
@@ -350,6 +352,7 @@ mod tests {
         assert!(!allowed("sudo choco install git /ia x", Elevation::Packages));
         assert!(allowed("sudo choco upgrade git -y --version 2.4.0", Elevation::Packages));
         assert!(!allowed("sudo sc start x extra", Elevation::Services));
+        assert!(!allowed("sudo choco install git --version", Elevation::Packages));
     }
 
     #[test]

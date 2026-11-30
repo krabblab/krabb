@@ -427,10 +427,11 @@ fn loads(single: &krabb_core::command::Parse) -> bool {
             || arg.starts_with("-o")
     };
 
-    let args = single.segments.iter().flat_map(|segment| &segment.args);
-    let names = single.verdict().packages.map(|packages| packages.names).unwrap_or_default();
+    // Every argument counts, not only the names a manager's options leave, since an option
+    // read as taking a value could hide the package file after it.
+    let mut args = single.segments.iter().flat_map(|segment| &segment.args);
 
-    args.clone().any(unbound) || names.iter().any(|name| local(name))
+    args.any(|arg| unbound(arg) || !arg.starts_with('-') && local(arg))
 }
 
 /// Whether a command part only queries the system package manager, with no redirect, variable,
