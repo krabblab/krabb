@@ -500,7 +500,11 @@ pub(crate) fn superuser() -> bool {
     #[cfg(unix)]
     return rustix::process::geteuid().is_root();
 
-    #[cfg(not(unix))]
+    // An administrator's own rights, as a terminal started with Run as administrator has.
+    #[cfg(windows)]
+    return krabb_process::elevation::elevated();
+
+    #[cfg(not(any(unix, windows)))]
     false
 }
 

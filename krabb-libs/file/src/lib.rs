@@ -30,7 +30,8 @@ pub use cache::trim;
 
 // Stable SID for NT SERVICE\Krabb, as reported by `sc.exe showsid Krabb`.
 #[cfg(any(windows, test))]
-const SERVICE_SID: &str = "S-1-5-80-3700705418-1466718386-3227256717-750624257-2359456539";
+/// The SID of `NT SERVICE\\Krabb`, the account the Windows system service runs as.
+pub const SERVICE_SID: &str = "S-1-5-80-3700705418-1466718386-3227256717-750624257-2359456539";
 
 // The accounts that own files the Krabb service creates: SYSTEM, LocalService, which the
 // service runs as, and the service's own SID.

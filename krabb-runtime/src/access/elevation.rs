@@ -15,8 +15,8 @@ use crate::PluginError;
 /// The copy of Krabb the task runs, kept where only administrators can write.
 const PROGRAM: &str = "krabb-elevation.exe";
 
-const SYSTEM: &str = "*S-1-5-18";
-const ADMINISTRATORS: &str = "*S-1-5-32-544";
+pub(crate) const SYSTEM: &str = "*S-1-5-18";
+pub(crate) const ADMINISTRATORS: &str = "*S-1-5-32-544";
 const USERS: &str = "*S-1-5-32-545";
 
 /// Runs the requests waiting for the task and exits when this process started as the task;
@@ -197,7 +197,7 @@ pub(crate) fn install(level: Elevation) -> Result<(), PluginError> {
 
 /// Makes FOLDER, or keeps it when administrators already own it, and gives it only GRANTS,
 /// refusing a folder another account made, which it could still change.
-fn folder(folder: &Path, grants: &[(&str, &str)]) -> Result<(), PluginError> {
+pub(crate) fn folder(folder: &Path, grants: &[(&str, &str)]) -> Result<(), PluginError> {
     match std::fs::create_dir(folder) {
         Ok(()) => {}
 
@@ -207,8 +207,8 @@ fn folder(folder: &Path, grants: &[(&str, &str)]) -> Result<(), PluginError> {
 
     if !administered(folder)? {
         return Err(format!(
-            "{} was made by another account. An administrator should remove it, then run \
-             `krabb init preset` again.",
+            "{} was made by another account. An administrator should remove it, then try \
+             again.",
             folder.display()
         )
         .into());

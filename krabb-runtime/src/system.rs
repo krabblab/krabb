@@ -35,11 +35,11 @@ pub(crate) fn detect() {
         return;
     }
 
-    let installed = unit_path().is_file()
-        || krabb_file::Layout::system_standard(krabb_file::Os::current(), &|_| None)
-            .config()
-            .join("config.toml")
-            .is_file();
+    let system = krabb_file::Layout::system_standard(krabb_file::Os::current(), &|_| None);
+
+    // On Windows the definition sits in the current home, which a person's own install has too.
+    let definition = cfg!(not(windows)) && unit_path().is_file();
+    let installed = definition || system.config().join("config.toml").is_file();
 
     if installed {
         krabb_file::use_system();
@@ -326,16 +326,21 @@ static PREPARING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// update state stays in the data folder, where an update an older release started still
 /// finishes, and where the last recovery point stays reachable when a newer update stops early.
 pub(crate) fn updates() -> Option<PathBuf> {
+    let folder = updates_folder().filter(|_| krabb_file::system())?;
+    let preparing = PREPARING.load(std::sync::atomic::Ordering::Relaxed);
+
+    (preparing || std::fs::symlink_metadata(folder.join(HOLDING)).is_ok()).then_some(folder)
+}
+
+/// Where root's update folder sits on this system, if it has one.
+fn updates_folder() -> Option<PathBuf> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    if krabb_file::system() {
-        let folder = PathBuf::from(UPDATES);
-        let preparing = PREPARING.load(std::sync::atomic::Ordering::Relaxed);
+    return Some(PathBuf::from(UPDATES));
 
-        if preparing || std::fs::symlink_metadata(folder.join(HOLDING)).is_ok() {
-            return Some(folder);
-        }
-    }
+    #[cfg(windows)]
+    return krabb_process::elevation::program_data().ok().map(|data| data.join("krabb-updates"));
 
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     None
 }
 
@@ -435,9 +440,56 @@ fn guarded(path: &Path) -> std::io::Result<bool> {
     Ok(metadata.is_dir() && metadata.uid() == 0 && !shared)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+/// Creates the administrators' update folder when one starts an update on a system install, and
+/// refuses one another account made, since the update trusts what it holds.
+#[cfg(windows)]
+pub(crate) fn secure_updates() -> Result<Updates, PluginError> {
+    use crate::access::elevation::{ADMINISTRATORS, SYSTEM, folder};
+
+    if !krabb_file::system() || !crate::access::superuser() {
+        return Ok(Updates { preparing: None });
+    }
+
+    let path = updates_folder().ok_or("Could not find the ProgramData folder.")?;
+
+    folder(&path, &[(SYSTEM, "(OI)(CI)F"), (ADMINISTRATORS, "(OI)(CI)F")])?;
+
+    let holding = std::fs::symlink_metadata(path.join(HOLDING)).is_ok();
+    let preparing = (!holding).then_some(path);
+
+    PREPARING.store(true, std::sync::atomic::Ordering::Relaxed);
+
+    Ok(Updates { preparing })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(crate) fn secure_updates() -> Result<Updates, PluginError> {
     Ok(Updates { preparing: None })
+}
+
+/// Creates the system folders where only administrators, SYSTEM, and the service account reach
+/// them, refusing any another account made, since the service trusts what they hold.
+#[cfg(windows)]
+pub(crate) fn prepare() -> Result<(), PluginError> {
+    use crate::access::elevation::{ADMINISTRATORS, SYSTEM, folder};
+
+    let layout = krabb_file::Layout::current();
+    let service = format!("*{}", krabb_file::SERVICE_SID);
+
+    let mut folders = krabb_file::Kind::ALL.map(|kind| layout.path(kind).to_path_buf()).to_vec();
+
+    // Parents first, so each folder is made inside one already protected.
+    folders.sort_by_key(|folder| folder.components().count());
+    folders.dedup();
+
+    for path in folders {
+        folder(
+            &path,
+            &[(SYSTEM, "(OI)(CI)F"), (ADMINISTRATORS, "(OI)(CI)F"), (&service, "(OI)(CI)M")],
+        )?;
+    }
+
+    Ok(())
 }
 
 /// Gives what an administrator's update wrote in the system folders back to the service
@@ -511,7 +563,77 @@ pub(crate) fn give_back() -> Result<(), PluginError> {
     Ok(())
 }
 
-#[cfg(not(unix))]
+/// Gives what an administrator's update created in the system folders the folders' own
+/// permissions, which include the service account: a file moved in from elsewhere keeps the
+/// permissions it had there, which can leave the service out.
+///
+/// The service account may change these folders while the walk runs, so it never follows a
+/// link, and `icacls /L` changes a link itself rather than what it points to.
+#[cfg(windows)]
+pub(crate) fn give_back() -> Result<(), PluginError> {
+    use std::os::windows::fs::MetadataExt;
+
+    const REPARSE: u32 = 0x400;
+
+    if !krabb_file::system() || !crate::access::superuser() {
+        return Ok(());
+    }
+
+    let Some(began) = update_began() else {
+        return Ok(());
+    };
+
+    let since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(began.max(0) as u64);
+    let layout = krabb_file::Layout::current();
+    let mut pending = krabb_file::Kind::ALL.map(|kind| layout.path(kind).to_path_buf()).to_vec();
+    let mut seen = std::collections::HashSet::new();
+
+    while let Some(folder) = pending.pop() {
+        if !seen.insert(folder.clone()) {
+            continue;
+        }
+
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+
+        for entry in entries.flatten() {
+            let path = entry.path();
+
+            let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+
+            if metadata.file_attributes() & REPARSE != 0 {
+                continue;
+            }
+
+            if metadata.created().is_ok_and(|created| created >= since) {
+                let program = krabb_process::elevation::system("icacls.exe");
+                let output = command_output(
+                    std::process::Command::new(program).arg(&path).args(["/reset", "/L", "/Q"]),
+                )?;
+
+                if !output.status.success() {
+                    return Err(format!(
+                        "Could not give {} back to the service. {}",
+                        path.display(),
+                        windows_command_detail(&output)
+                    )
+                    .into());
+                }
+            }
+
+            if metadata.is_dir() {
+                pending.push(path);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn give_back() -> Result<(), PluginError> {
     Ok(())
 }

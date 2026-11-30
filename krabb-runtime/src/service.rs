@@ -561,7 +561,6 @@ pub(crate) fn install_at(
 
     let executable = daemon_executable()?;
 
-    #[cfg(unix)]
     if krabb_file::system() {
         system_ready(&executable)?;
     }
@@ -1645,6 +1644,42 @@ fn system_ready(executable: &Path) -> Result<(), Box<dyn std::error::Error + Sen
     crate::system::prepare(uid, gid)?;
 
     Ok(())
+}
+
+/// Checks a system install can run EXECUTABLE, then creates its protected folders.
+#[cfg(windows)]
+fn system_ready(executable: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    if !crate::access::superuser() {
+        return Err("Install the system service from an administrator terminal, with \
+                    `krabb service install --system`."
+            .into());
+    }
+
+    // A person may replace a program in a profile, which the service would then run.
+    let lower = |path: &Path| path.to_string_lossy().to_lowercase();
+
+    let profiles = std::env::var_os("USERPROFILE")
+        .and_then(|profile| Path::new(&profile).parent().map(lower))
+        .map(|profiles| format!("{}\\", profiles.trim_end_matches('\\')));
+
+    if profiles.is_some_and(|profiles| lower(executable).starts_with(&profiles)) {
+        return Err(format!(
+            "The service cannot run {}, which a person can change.\nInstall Krabb for everyone \
+             first, such as with `$env:KRABB_PREFIX = \"C:\\Program Files\\Krabb\"` for \
+             install.ps1 in an administrator terminal.",
+            executable.display()
+        )
+        .into());
+    }
+
+    crate::system::prepare()?;
+
+    Ok(())
+}
+
+#[cfg(not(any(unix, windows)))]
+fn system_ready(_: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    Err("A system service is not supported on this platform.".into())
 }
 
 /// `systemctl` arguments for the user's manager, or the system's for a system install.

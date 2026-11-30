@@ -77,6 +77,11 @@ static REQUESTS: AtomicU64 = AtomicU64::new(0);
 /// The folder that holds everything the task uses. It sits right in ProgramData, which lets no
 /// one but administrators remove or rename what another account made there.
 pub fn root() -> io::Result<PathBuf> {
+    Ok(program_data()?.join("krabb-elevation"))
+}
+
+/// The machine's ProgramData folder, from Windows rather than a variable anyone can set.
+pub fn program_data() -> io::Result<PathBuf> {
     let mut path = std::ptr::null_mut();
 
     // SAFETY: the folder ID is a valid static GUID, and PATH receives a string CoTaskMemFree
@@ -97,7 +102,7 @@ pub fn root() -> io::Result<PathBuf> {
     unsafe { CoTaskMemFree(path.cast()) };
 
     folder
-        .map(|folder| PathBuf::from(OsString::from_wide(&folder)).join("krabb-elevation"))
+        .map(|folder| PathBuf::from(OsString::from_wide(&folder)))
         .ok_or_else(|| io::Error::from_raw_os_error(result))
 }
 
