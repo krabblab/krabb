@@ -15,12 +15,22 @@ use crate::PluginError;
 /// The copy of Krabb the task runs, kept where only administrators can write.
 const PROGRAM: &str = "krabb-elevation.exe";
 
-pub(crate) const SYSTEM: &str = "*S-1-5-18";
-pub(crate) const ADMINISTRATORS: &str = "*S-1-5-32-544";
-const USERS: &str = "*S-1-5-32-545";
+/// Full control for SYSTEM and Administrators over a folder and all it holds, in SDDL.
+pub(crate) const ADMINISTERED: &str = "(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 
-/// Runs the requests waiting for the task and exits when this process started as the task;
-/// `krabb` calls it first thing in `main`.
+/// Listing the folder itself, for every user, so they reach the folders below it.
+const LISTED: &str = "(A;;0x1200a9;;;BU)";
+
+/// Reading and running what a folder holds, for every user.
+const READABLE: &str = "(A;OICI;0x1200a9;;;BU)";
+
+/// The access entry that lets SID read and change what a folder holds.
+pub(crate) fn modifiable(sid: &str) -> String {
+    format!("(A;OICI;0x1301bf;;;{sid})")
+}
+
+/// Runs the requests waiting for the task and exits when this process started as the task, as
+/// `krabb` checks first thing in `main`.
 pub(crate) fn serve_if_asked() {
     let mut args = std::env::args_os().skip(1);
 
@@ -154,35 +164,24 @@ pub(crate) fn install(level: Elevation) -> Result<(), PluginError> {
     let root = root()?;
     let programs = programs()?;
     let (requests, answers) = (requests(&sid)?, answers(&sid)?);
-    folder(&root, &[(SYSTEM, "(OI)(CI)F"), (ADMINISTRATORS, "(OI)(CI)F"), (USERS, "(RX)")])?;
+
+    folder(&root, &format!("{ADMINISTERED}{LISTED}"))?;
 
     if programs.exists() {
         std::fs::remove_dir_all(&programs)?;
     }
 
-    folder(
-        &programs,
-        &[(SYSTEM, "(OI)(CI)F"), (ADMINISTRATORS, "(OI)(CI)F"), (USERS, "(OI)(CI)RX")],
-    )?;
+    folder(&programs, &format!("{ADMINISTERED}{READABLE}"))?;
 
     for parent in [&requests, &answers].map(|folder| folder.parent().unwrap_or(&root).to_path_buf())
     {
-        folder(&parent, &[(SYSTEM, "(OI)(CI)F"), (ADMINISTRATORS, "(OI)(CI)F"), (USERS, "(RX)")])?;
+        folder(&parent, &format!("{ADMINISTERED}{LISTED}"))?;
     }
 
-    let owner = format!("*{sid}");
-
-    // The owner only lists and adds requests, so the folder cannot become a link, and reads
-    // answers that only SYSTEM writes.
-    folder(
-        &requests,
-        &[(SYSTEM, "(OI)(CI)F"), (ADMINISTRATORS, "(OI)(CI)F"), (&owner, "(RX,WD)")],
-    )?;
-    icacls(&requests, &["/grant", &format!("{owner}:(OI)(IO)(M)")])?;
-    folder(
-        &answers,
-        &[(SYSTEM, "(OI)(CI)F"), (ADMINISTRATORS, "(OI)(CI)F"), (&owner, "(OI)(CI)(RX)")],
-    )?;
+    // The owner only lists and adds requests, so the folder cannot become a link, changes only
+    // the requests it added, and reads answers that only SYSTEM writes.
+    folder(&requests, &format!("{ADMINISTERED}(A;;0x1200ab;;;{sid})(A;OIIO;0x1301bf;;;{sid})"))?;
+    folder(&answers, &format!("{ADMINISTERED}(A;OICI;0x1200a9;;;{sid})"))?;
 
     let program = programs.join(PROGRAM);
 
@@ -195,9 +194,9 @@ pub(crate) fn install(level: Elevation) -> Result<(), PluginError> {
     register(&program, level, &sid, &task(&sid))
 }
 
-/// Makes FOLDER, or keeps it when administrators already own it, and gives it only GRANTS,
-/// refusing a folder another account made, which it could still change.
-pub(crate) fn folder(folder: &Path, grants: &[(&str, &str)]) -> Result<(), PluginError> {
+/// Makes FOLDER, or keeps it when administrators already own it, and gives it only the access
+/// entries in ACES, refusing a folder another account made, which it could still change.
+pub(crate) fn folder(folder: &Path, aces: &str) -> Result<(), PluginError> {
     match std::fs::create_dir(folder) {
         Ok(()) => {}
 
@@ -214,16 +213,8 @@ pub(crate) fn folder(folder: &Path, grants: &[(&str, &str)]) -> Result<(), Plugi
         .into());
     }
 
-    let mut args = vec!["/inheritance:r".to_owned()];
-
-    for (index, (who, rights)) in grants.iter().enumerate() {
-        args.push(if index == 0 { "/grant:r" } else { "/grant" }.to_owned());
-        args.push(format!("{who}:{rights}"));
-    }
-
-    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-
-    icacls(folder, &args)
+    krabb_process::elevation::protect(folder, aces)
+        .map_err(|error| format!("Could not protect {}: {error}", folder.display()).into())
 }
 
 fn register(program: &Path, level: Elevation, sid: &str, name: &str) -> Result<(), PluginError> {
@@ -283,23 +274,6 @@ pub(crate) fn definition(program: &Path, level: Elevation, sid: &str) -> String 
 </Task>
 "#
     )
-}
-
-fn icacls(folder: &Path, args: &[&str]) -> Result<(), PluginError> {
-    let output = crate::command_output(
-        std::process::Command::new(system("icacls.exe")).arg(folder).args(args),
-    )?;
-
-    match output.status.success() {
-        true => Ok(()),
-
-        false => Err(format!(
-            "Could not protect {}. {}",
-            folder.display(),
-            crate::windows_command_detail(&output)
-        )
-        .into()),
-    }
 }
 
 fn schtasks(args: &[&str]) -> Result<(), PluginError> {

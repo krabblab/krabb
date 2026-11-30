@@ -472,7 +472,7 @@ fn guarded(path: &Path) -> std::io::Result<bool> {
 /// refuses one another account made, since the update trusts what it holds.
 #[cfg(windows)]
 pub(crate) fn secure_updates() -> Result<Updates, PluginError> {
-    use crate::access::elevation::{ADMINISTRATORS, SYSTEM, folder};
+    use crate::access::elevation::{ADMINISTERED, folder};
 
     if !krabb_file::system() || !crate::access::superuser() {
         return Ok(Updates { preparing: None });
@@ -480,7 +480,7 @@ pub(crate) fn secure_updates() -> Result<Updates, PluginError> {
 
     let path = updates_folder().ok_or("Could not find the ProgramData folder.")?;
 
-    folder(&path, &[(SYSTEM, "(OI)(CI)F"), (ADMINISTRATORS, "(OI)(CI)F")])?;
+    folder(&path, ADMINISTERED)?;
 
     let holding = std::fs::symlink_metadata(path.join(HOLDING)).is_ok();
     let preparing = (!holding).then_some(path);
@@ -499,10 +499,10 @@ pub(crate) fn secure_updates() -> Result<Updates, PluginError> {
 /// them, refusing any another account made, since the service trusts what they hold.
 #[cfg(windows)]
 pub(crate) fn prepare() -> Result<(), PluginError> {
-    use crate::access::elevation::{ADMINISTRATORS, SYSTEM, folder};
+    use crate::access::elevation::{ADMINISTERED, folder, modifiable};
 
     let layout = windows_layout();
-    let service = format!("*{}", krabb_file::SERVICE_SID);
+    let aces = format!("{ADMINISTERED}{}", modifiable(krabb_file::SERVICE_SID));
 
     let mut folders = krabb_file::Kind::ALL.map(|kind| layout.path(kind).to_path_buf()).to_vec();
 
@@ -511,10 +511,7 @@ pub(crate) fn prepare() -> Result<(), PluginError> {
     folders.dedup();
 
     for path in folders {
-        folder(
-            &path,
-            &[(SYSTEM, "(OI)(CI)F"), (ADMINISTRATORS, "(OI)(CI)F"), (&service, "(OI)(CI)M")],
-        )?;
+        folder(&path, &aces)?;
     }
 
     Ok(())

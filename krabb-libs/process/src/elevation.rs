@@ -27,9 +27,13 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, LocalFree, WAIT_TIMEOUT},
     Security::{
-        Authorization::{ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT},
-        GetTokenInformation, OWNER_SECURITY_INFORMATION, PSID, TOKEN_ELEVATION, TOKEN_QUERY,
-        TOKEN_USER, TokenElevation, TokenUser,
+        Authorization::{
+            ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+            GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
+        },
+        DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
+        OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSID, TOKEN_ELEVATION,
+        TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
     },
     Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
@@ -221,6 +225,57 @@ pub fn owner(path: &Path) -> io::Result<Option<String>> {
     unsafe { LocalFree(descriptor) };
 
     sid.map(Some)
+}
+
+/// Gives PATH only the access entries in ACES, written in SDDL, and none from the folders above.
+/// Windows passes them on to what PATH holds. Unlike `icacls`, SDDL takes any SID, such as a
+/// service's before the service exists.
+pub fn protect(path: &Path, aces: &str) -> io::Result<()> {
+    let mut name = path.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
+    let sddl = format!("D:PAI{aces}").encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+    let mut security = std::ptr::null_mut();
+
+    // SAFETY: SDDL is terminated, and SECURITY receives a descriptor LocalFree releases.
+    let made = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut security,
+            std::ptr::null_mut(),
+        )
+    };
+
+    if made == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    let (mut present, mut defaulted, mut dacl) = (0, 0, std::ptr::null_mut());
+
+    // SAFETY: SECURITY is valid, and DACL points into it.
+    let got =
+        unsafe { GetSecurityDescriptorDacl(security, &mut present, &mut dacl, &mut defaulted) };
+
+    // SAFETY: NAME is terminated and DACL is the list read above.
+    let written = (got != 0).then(|| unsafe {
+        SetNamedSecurityInfoW(
+            name.as_mut_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            dacl,
+            std::ptr::null(),
+        )
+    });
+
+    // SAFETY: SECURITY came from the conversion above and is freed once.
+    unsafe { LocalFree(security.cast()) };
+
+    match written {
+        Some(0) => Ok(()),
+        Some(error) => Err(io::Error::from_raw_os_error(error as i32)),
+        None => Err(io::Error::last_os_error()),
+    }
 }
 
 /// Whether this process runs with an administrator's full rights, as registering the task needs.
