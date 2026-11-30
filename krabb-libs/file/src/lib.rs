@@ -1090,7 +1090,15 @@ fn protect(path: &Path) -> io::Result<()> {
 
     let mut descriptor = std::ptr::null_mut();
     let mut length = 0;
-    let principal = principal(path, owner)?;
+
+    let principal = match user()? {
+        // The service account, and a system install's administrators, keep the person who owns
+        // the home; anyone else is the person running Krabb, whose own terminal must still open
+        // what an elevated one of theirs saved, since Administrators is deny-only there.
+        user if system() || SERVICE_ACCOUNTS.contains(&user.as_str()) => principal(path, owner)?,
+        user => user,
+    };
+
     let inheritance = if fs::symlink_metadata(path)?.is_dir() { "OICI" } else { "" };
 
     let security = format!(
