@@ -8,6 +8,8 @@ use krabb_runtime as _;
 #[tokio::main]
 #[cfg(not(test))]
 async fn main() -> ExitCode {
+    krabb_runtime::elevation();
+
     if let Some(code) = krabb_runtime::pdf_child() {
         return code;
     }

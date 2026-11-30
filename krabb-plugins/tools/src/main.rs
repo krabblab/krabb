@@ -64,6 +64,10 @@ static FETCHES: OnceLock<Arc<Semaphore>> = OnceLock::new();
 static TEMP_FILES: AtomicU64 = AtomicU64::new(0);
 
 fn main() -> std::process::ExitCode {
+    // An approved admin command on Windows reaches the admin task through this program.
+    #[cfg(windows)]
+    krabb_process::elevation::requester();
+
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .thread_stack_size(8 * 1024 * 1024)
         .enable_all()
@@ -732,6 +736,16 @@ async fn host_shell(
     bound: Option<&Bound<'_>>,
     elevate: bool,
 ) -> std::io::Result<std::process::Output> {
+    // Windows has no sudo rule, so the admin task runs the command as SYSTEM.
+    #[cfg(windows)]
+    if elevate {
+        let mut process = Command::new(std::env::current_exe()?);
+
+        process.arg(krabb_process::elevation::REQUEST).current_dir(root);
+
+        return Box::pin(contained(process, Some(command.as_bytes()))).await;
+    }
+
     #[cfg(windows)]
     let (mut process, _confinement) = {
         let (process, confinement) = Bound::command(bound, "cmd")?;
@@ -758,7 +772,7 @@ async fn host_shell(
         return elevated(process).await;
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     let _ = elevate;
 
     Box::pin(contained(process, None)).await

@@ -140,6 +140,12 @@ offers that rule for the owner's level. On macOS, `packages` covers `softwareupd
 Any other command cannot start `sudo` on macOS, since macOS has no lock like Linux's
 no-new-privileges.
 
+On Windows, `krabb init preset` run in an administrator terminal registers a task that runs
+approved admin commands as SYSTEM, up to the owner's admin level, and that only the owner's
+account may start. Commands ask for admin rights as elsewhere, such as
+`sudo choco install git` or `sudo sc stop spooler`. The task runs a copy of Krabb kept where
+only administrators can write, so `krabb init preset` registers it again after an update.
+
 **Rules** come from **Always allow** on an approval prompt, or `krabb approval allow`. A
 rule covers `shell_run` with the exact command, or `file_write` with the exact file path
 (or every file below a folder for a path ending in `/**`), in the chat or client where it
@@ -279,8 +285,9 @@ Use this only on a machine you are ready to rebuild.
   `/access [<role> <preset> [<admin level>] [confirm]]` for that channel or client; with no
   arguments it shows each role's preset and admin level there.
 - `krabb init preset` chooses a preset and offers the sudoers rule for the owner's admin
-  level.
+  level, or on Windows, in an administrator terminal, registers the admin task.
 - `krabb approval list`, `approve`, `deny`, `allow`, `rules`, and `forget` answer approvals
   and manage Always allow rules without a chat.
-- `krabb doctor` reports the shell placement, whether the sudoers rule is there, and each
-  channel that names no owner, admin, or member, where every sender is a guest.
+- `krabb doctor` reports the shell placement, whether the sudoers rule or the Windows admin
+  task is there, and each channel that names no owner, admin, or member, where every sender
+  is a guest.

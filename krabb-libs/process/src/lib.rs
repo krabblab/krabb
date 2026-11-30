@@ -40,6 +40,9 @@ mod linux;
 pub use linux::{forbid_privileges, restrict_process_group};
 
 #[cfg(windows)]
+pub mod elevation;
+
+#[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub use windows::{CREATE_SUSPENDED, TerminalJob};
