@@ -234,7 +234,8 @@ async fn update(
     // Only an update that really installs moves a system install's update state into root's own
     // folder, after any update an older release started has settled where it left its state, so
     // the last recovery point stays where rollback finds it until a new one replaces it.
-    crate::system::secure_updates().map_err(|error| unchanged(error, Some(&version)))?;
+    let folder =
+        crate::system::secure_updates().map_err(|error| unchanged(error, Some(&version)))?;
 
     let spinner = terminal::progress(format!("Downloading Krabb {version}..."), json);
     let mut staged = stage::prepare(root, &version, releases::base().as_deref())
@@ -292,6 +293,8 @@ async fn update(
         root,
         &interrupted::Intent { from: VERSION.into(), to: version.clone(), service: running },
     )?;
+
+    folder.keep();
 
     if running {
         let stopped = match record(root, &mut staged).await {

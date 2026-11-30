@@ -330,23 +330,47 @@ pub(crate) fn updates() -> Option<PathBuf> {
     None
 }
 
+/// Root's update folder while an update that may create it runs: dropped before the update
+/// records its intent, it removes a folder this update created, so a cancelled or failed update
+/// leaves the last recovery point where rollback still finds it.
+pub(crate) struct Updates {
+    created: Option<PathBuf>,
+}
+
+impl Updates {
+    /// Keeps the folder, now that the update holds its state there.
+    pub(crate) fn keep(mut self) {
+        self.created = None;
+    }
+}
+
+impl Drop for Updates {
+    fn drop(&mut self) {
+        if let Some(folder) = self.created.take() {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+}
+
 /// Creates root's update folder when an administrator starts an update on a system install, and
 /// refuses one that anyone but root could change, since root trusts what it holds.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) fn secure_updates() -> Result<(), PluginError> {
+pub(crate) fn secure_updates() -> Result<Updates, PluginError> {
     use std::os::unix::fs::DirBuilderExt;
 
     if !krabb_file::system() || !crate::access::superuser() {
-        return Ok(());
+        return Ok(Updates { created: None });
     }
 
     let folder = Path::new(UPDATES);
 
-    match std::fs::DirBuilder::new().mode(0o700).create(folder) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+    let created = match std::fs::DirBuilder::new().mode(0o700).create(folder) {
+        Ok(()) => Some(folder.to_path_buf()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
         Err(error) => return Err(error.into()),
-    }
+    };
+
+    let updates = Updates { created };
 
     for path in [folder, folder.parent().unwrap_or(Path::new("/"))] {
         if !guarded(path)? {
@@ -358,7 +382,7 @@ pub(crate) fn secure_updates() -> Result<(), PluginError> {
         }
     }
 
-    Ok(())
+    Ok(updates)
 }
 
 /// Whether PATH is a folder, not a link, that only root owns and can change.
@@ -373,12 +397,12 @@ fn guarded(path: &Path) -> std::io::Result<bool> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) fn secure_updates() -> Result<(), PluginError> {
-    Ok(())
+pub(crate) fn secure_updates() -> Result<Updates, PluginError> {
+    Ok(Updates { created: None })
 }
 
 /// Gives what an administrator's update wrote in the system folders back to the service
-/// account, so the service can read its staged files, recovery point, migrations, and plugins.
+/// account, so the service can read what its migrations, plugins, and restores wrote.
 ///
 /// The account owns these folders and may change them while root walks them, so the walk never
 /// follows a link, and it changes only what can be nothing but the update's own output: folders
