@@ -6,6 +6,8 @@ pub use confinement::{Confinement, Mechanism, SANDBOX_KEY, roots, supports};
 mod program;
 pub use program::program;
 
+pub mod memory;
+
 /// Whether starting a program failed only because something is still writing it, such as an
 /// update replacing it, so a moment later it starts: Unix reports the file busy, and Windows a
 /// sharing or lock violation.
