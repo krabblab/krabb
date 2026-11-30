@@ -9252,7 +9252,7 @@ fn prepares_channel_replies() {
 
     assert!(runtime.contains(&format!("latest {} messages", super::compaction::UNBUDGETED)));
     assert!(runtime.contains("/compact") && runtime.contains("/help"));
-    assert!(runtime.contains("https://github.com/krabblab/krabb"));
+    assert!(runtime.contains("https://raw.githubusercontent.com/krabblab/krabb/v"));
     assert_eq!(first_turn[4].id, "user-1");
     assert_eq!(first_turn[5].id, "assistant-1");
 
