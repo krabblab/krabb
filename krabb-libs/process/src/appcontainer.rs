@@ -422,12 +422,12 @@ impl AccessList {
     /// Whether the list already grants SID on the path itself; a grant passed down from a
     /// folder above does not count.
     fn holds(&self, sid: &Sid) -> bool {
-        if self.dacl.is_null() {
+        // SAFETY: DACL is null or points at the access list GetNamedSecurityInfoW returned.
+        let Some(list) = (unsafe { self.dacl.as_ref() }) else {
             return false;
-        }
+        };
 
-        // SAFETY: DACL points at a valid access list.
-        let count = unsafe { (*self.dacl).AceCount };
+        let count = list.AceCount;
 
         (0..u32::from(count)).any(|index| {
             let mut ace = std::ptr::null_mut();
@@ -437,8 +437,11 @@ impl AccessList {
                 return false;
             }
 
-            // SAFETY: ACE points at an entry of the list, whose header gives its type and flags.
-            let header = unsafe { *(ace as *const ACE_HEADER) };
+            // SAFETY: ACE is null or points at an entry of the list, whose header gives its type
+            // and flags.
+            let Some(header) = (unsafe { (ace as *const ACE_HEADER).as_ref() }) else {
+                return false;
+            };
 
             if header.AceType != ACCESS_ALLOWED || header.AceFlags & INHERITED != 0 {
                 return false;
