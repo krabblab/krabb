@@ -508,6 +508,28 @@ pub fn private(path: impl AsRef<Path>) -> io::Result<()> {
     Ok(())
 }
 
+/// Keeps a folder of Krabb's state to its owner, and on Windows the service account and SYSTEM,
+/// so every file made in it later is private too, as `0700` does on Unix.
+pub fn private_folder(path: impl AsRef<Path>) -> io::Result<()> {
+    let path = path.as_ref();
+
+    // A home may sit behind a link, as it always could; what it leads to must be a folder.
+    if !fs::metadata(path)?.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "A private folder must be a folder.",
+        ));
+    }
+
+    #[cfg(unix)]
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+
+    #[cfg(windows)]
+    protect(path)?;
+
+    Ok(())
+}
+
 pub fn credential(path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();
 

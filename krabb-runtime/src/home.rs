@@ -129,14 +129,8 @@ pub(crate) fn child_variables(root: &Path) -> Vec<(&'static str, PathBuf)> {
     variables
 }
 
-#[cfg(unix)]
 pub(crate) fn private(path: &Path) -> std::io::Result<()> {
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
-}
-
-#[cfg(not(unix))]
-pub(crate) fn private(_: &Path) -> std::io::Result<()> {
-    Ok(())
+    krabb_file::private_folder(path)
 }
 
 pub(crate) fn workspace_root_at(home_root: &Path) -> PathBuf {
@@ -268,22 +262,17 @@ pub(crate) fn initialize_home(root: &Path, force_config: bool) -> std::io::Resul
     let workspace = root.join("workspace");
     ensure_real_directory(&workspace)?;
 
-    #[cfg(unix)]
-    {
-        for directory in [
-            root,
-            root.join("plugins").as_path(),
-            root.join("data").as_path(),
-            root.join("data/schedules").as_path(),
-            crate::home::at(root, "logs").as_path(),
-            crate::home::at(root, "logs/debug").as_path(),
-            crate::home::at(root, "logs/schedules").as_path(),
-            workspace.as_path(),
-        ] {
-            let mut permissions = std::fs::metadata(directory)?.permissions();
-            permissions.set_mode(0o700);
-            std::fs::set_permissions(directory, permissions)?;
-        }
+    for directory in [
+        root,
+        root.join("plugins").as_path(),
+        root.join("data").as_path(),
+        root.join("data/schedules").as_path(),
+        crate::home::at(root, "logs").as_path(),
+        crate::home::at(root, "logs/debug").as_path(),
+        crate::home::at(root, "logs/schedules").as_path(),
+        workspace.as_path(),
+    ] {
+        krabb_file::private_folder(directory)?;
     }
 
     {
