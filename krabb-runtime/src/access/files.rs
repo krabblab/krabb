@@ -27,16 +27,21 @@ pub(crate) fn hidden(root: &Path) -> Vec<PathBuf> {
     paths
 }
 
-/// Every distinct folder of the home whose data folder is ROOT. Config, logs, cache, and the
-/// daemon's token may live apart from data, and a moved home keeps its old copy, credentials
-/// included, until `krabb migrate --finish`.
+/// Every distinct folder of the home whose data folder is ROOT, and the copies of it a move
+/// leaves behind. Config, logs, cache, and the daemon's token may live apart from data, and
+/// each copy holds credentials.
 fn home_folders(root: &Path) -> Vec<PathBuf> {
     let layout = krabb_file::Layout::of(root);
-    let legacy = krabb_file::legacy_root(&variable);
+
+    let mut candidates: Vec<PathBuf> =
+        Kind::ALL.iter().map(|kind| layout.path(*kind).to_path_buf()).collect();
+
+    candidates.extend(legacy_home());
+    candidates.extend(set_aside(layout.data()));
 
     let mut folders = Vec::new();
 
-    for path in Kind::ALL.iter().map(|kind| layout.path(*kind).to_path_buf()).chain([legacy]) {
+    for path in candidates {
         if !folders.contains(&path) {
             folders.push(path);
         }
@@ -45,8 +50,34 @@ fn home_folders(root: &Path) -> Vec<PathBuf> {
     folders
 }
 
-fn variable(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
+/// The folder a home from before the OS layout keeps, with its credentials, until `krabb
+/// migrate --finish`. A system install never had one, and without a user home the path would
+/// be relative and hide a folder wherever a command starts.
+fn legacy_home() -> Option<PathBuf> {
+    let read = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    let legacy = krabb_file::legacy_root(&|name| read(name).map(PathBuf::from));
+
+    (!krabb_file::system() && legacy.is_absolute()).then_some(legacy)
+}
+
+/// The copies of DATA a rolled-back or undone move renamed beside it, such as
+/// `krabb.stale-1795930447`.
+fn set_aside(data: &Path) -> Vec<PathBuf> {
+    let (Some(parent), Some(name)) = (data.parent(), data.file_name()) else {
+        return Vec::new();
+    };
+
+    let prefix = format!("{}.", name.to_string_lossy());
+
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return Vec::new();
+    };
+
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+        .map(|entry| entry.path())
+        .collect()
 }
 
 /// The home folder of the user Krabb runs as, which the `home` files level reaches.
@@ -144,9 +175,34 @@ mod tests {
     }
 
     #[test]
-    fn hides_the_copy_a_moved_home_leaves_behind() {
-        let legacy = krabb_file::legacy_root(&variable);
+    fn hides_the_copies_a_move_sets_aside_beside_data() {
+        let parent = std::env::temp_dir().join(format!("krabb-aside-{}", std::process::id()));
+        let data = parent.join("krabb");
 
+        for name in ["krabb", "krabb.stale-1", "krabb.undone-2", "krabbx", "other"] {
+            std::fs::create_dir_all(parent.join(name)).unwrap();
+        }
+
+        let folders = home_folders(&data);
+
+        let _ = std::fs::remove_dir_all(&parent);
+
+        for name in ["krabb.stale-1", "krabb.undone-2"] {
+            assert!(folders.contains(&parent.join(name)), "{name}");
+        }
+
+        for name in ["krabbx", "other"] {
+            assert!(!folders.contains(&parent.join(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn hides_the_copy_a_moved_home_leaves_behind() {
+        let Some(legacy) = legacy_home() else {
+            return;
+        };
+
+        assert!(legacy.is_absolute());
         assert!(hidden(Path::new("/srv/krabb")).contains(&legacy));
     }
 }

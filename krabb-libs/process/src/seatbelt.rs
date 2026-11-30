@@ -56,10 +56,20 @@ pub(crate) const PROFILE: &str = r#"(version 1)
 (allow file-read* file-write* (subpath (param "TEMP")))
 "#;
 
-/// The profile with one grant for each granted path, passed as `GRANT<n>` parameters so no path
-/// is ever spliced into the profile text; WRITABLE says which of them commands may also write.
-pub(crate) fn profile(writable: &[bool]) -> String {
+/// The profile with one denial for each of HIDDEN paths and one grant for each granted path,
+/// passed as `HIDDEN<n>` and `GRANT<n>` parameters so no path is ever spliced into the profile
+/// text; WRITABLE says which granted paths commands may also write. The last matching rule wins,
+/// so the denials override the system reads above, such as `/Library` where a system install
+/// keeps its data, while a granted workspace inside a hidden folder stays reachable. Metadata
+/// stays readable, as under Landlock, so tools that walk up from the workspace still work.
+pub(crate) fn profile(writable: &[bool], hidden: usize) -> String {
     let mut profile = PROFILE.to_owned();
+
+    for index in 0..hidden {
+        profile.push_str(&format!(
+            "(deny file-read-data file-read-xattr file-write* (subpath (param \"HIDDEN{index}\")))\n"
+        ));
+    }
 
     for (index, writable) in writable.iter().enumerate() {
         let rights = if *writable { "file-read* file-write*" } else { "file-read*" };
@@ -90,7 +100,17 @@ mod tests {
         assert!(available());
         assert!(PROFILE.starts_with("(version 1)\n(deny default)"));
         assert!(
-            profile(&[true, false]).contains("(allow file-read* (subpath (param \"GRANT1\")))")
+            profile(&[true, false], 0).contains("(allow file-read* (subpath (param \"GRANT1\")))")
         );
+    }
+
+    #[test]
+    fn denies_hidden_paths_before_any_grant() {
+        let profile = profile(&[true], 2);
+
+        let denial = profile.find("(subpath (param \"HIDDEN1\")))");
+        let grant = profile.find("(param \"GRANT0\")");
+
+        assert!(denial.is_some_and(|denial| grant.is_some_and(|grant| denial < grant)));
     }
 }

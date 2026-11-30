@@ -26,7 +26,7 @@ const READ: u64 = EXECUTE | READ_FILE | READ_DIR;
 const FILE: u64 = EXECUTE | WRITE_FILE | READ_FILE | TRUNCATE | IOCTL_DEV;
 const DEVICE: u64 = READ_FILE | WRITE_FILE | TRUNCATE | IOCTL_DEV;
 
-const SYSTEM: [&str; 13] = [
+pub(crate) const SYSTEM: [&str; 13] = [
     "/usr",
     "/bin",
     "/sbin",
@@ -82,7 +82,11 @@ pub(crate) fn handled(abi: i64) -> Option<u64> {
 
 /// A ruleset that grants each GRANTED path, fully or, when not writable, read-only, the system
 /// paths read-only, and a few devices.
-pub(crate) fn ruleset(granted: &[(PathBuf, bool)], abi: i64) -> io::Result<OwnedFd> {
+pub(crate) fn ruleset(
+    granted: &[(PathBuf, bool)],
+    system: &[PathBuf],
+    abi: i64,
+) -> io::Result<OwnedFd> {
     let handled = handled(abi)
         .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "Landlock is unavailable."))?;
 
@@ -111,8 +115,8 @@ pub(crate) fn ruleset(granted: &[(PathBuf, bool)], abi: i64) -> io::Result<Owned
         add(&ruleset, path, access, true)?;
     }
 
-    for path in SYSTEM {
-        add(&ruleset, Path::new(path), READ & handled, false)?;
+    for path in system {
+        add(&ruleset, path, READ & handled, false)?;
     }
 
     add(&ruleset, Path::new("/dev"), READ_DIR, false)?;
@@ -200,7 +204,7 @@ mod tests {
 
     #[test]
     fn refuses_a_ruleset_without_landlock() {
-        let error = ruleset(&[("/".into(), true)], -1).unwrap_err();
+        let error = ruleset(&[("/".into(), true)], &[], -1).unwrap_err();
 
         assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
     }
@@ -211,6 +215,6 @@ mod tests {
             return;
         }
 
-        assert!(ruleset(&[("/krabb-missing-root".into(), true)], abi()).is_err());
+        assert!(ruleset(&[("/krabb-missing-root".into(), true)], &[], abi()).is_err());
     }
 }

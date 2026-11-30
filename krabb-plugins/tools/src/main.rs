@@ -616,8 +616,8 @@ struct Reach {
 
 impl Reach {
     /// The sandbox, when this machine has one and the host started the plugin, hiding what the
-    /// host listed in `KRABB_HIDDEN` or, without that list, every folder of Krabb's home. A list that does not
-    /// parse stops the plugin rather than hiding less.
+    /// host listed in `KRABB_HIDDEN` or, without that list, every folder of Krabb's home. A list
+    /// that does not parse stops the plugin rather than hiding less.
     fn from_env() -> krabb_core::Result<Option<Self>> {
         if krabb_process::Mechanism::current().is_none() {
             return Ok(None);
