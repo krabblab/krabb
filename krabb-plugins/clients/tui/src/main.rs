@@ -5009,15 +5009,26 @@ impl Echo {
 
         let start = self.held.trim_start();
 
-        let repeated = self
-            .progress
-            .iter()
-            .position(|line| !line.trim().is_empty() && start.starts_with(line.trim()));
+        // A line counts as repeated only once a space or a line break follows it, so a reply that
+        // merely starts with the same word keeps it.
+        for (index, line) in self.progress.iter().enumerate() {
+            let line = line.trim();
 
-        if let Some(index) = repeated {
-            let line = self.progress.remove(index);
-            let rest = start[line.trim().len()..].trim_start().to_owned();
+            let Some(rest) = start.strip_prefix(line).filter(|_| !line.is_empty()) else {
+                continue;
+            };
 
+            if rest.is_empty() {
+                return String::new();
+            }
+
+            if !rest.starts_with(char::is_whitespace) {
+                continue;
+            }
+
+            let rest = rest.trim_start().to_owned();
+
+            self.progress.remove(index);
             self.held.clear();
             self.repeated = rest.is_empty();
 
@@ -5036,8 +5047,17 @@ impl Echo {
         std::mem::take(&mut self.held)
     }
 
-    /// Forgets held text after a tool step, which ends the text it belonged to.
+    /// The text still held when the reply ends, unless it was a whole progress line.
+    fn finish(&mut self) -> String {
+        let held = std::mem::take(&mut self.held);
+        let repeated = self.progress.iter().any(|line| line.trim() == held.trim());
+
+        if repeated { String::new() } else { held }
+    }
+
+    /// Forgets the step's progress lines and held text, since a tool step ends that text.
     fn step(&mut self) {
+        self.progress.clear();
         self.held.clear();
         self.repeated = false;
     }
@@ -5269,6 +5289,16 @@ async fn control_as(
                 }
 
                 if value["done"] == true {
+                    let tail = if system_output { String::new() } else { echo.finish() };
+
+                    if !tail.is_empty() {
+                        streamed.push_str(&tail);
+
+                        if let Some(events) = &events {
+                            let _ = events.send(EngineEvent::AssistantText(tail));
+                        }
+                    }
+
                     let final_text = value["text"].as_str().unwrap_or(&streamed);
 
                     if let Some(events) = &events {
@@ -9032,6 +9062,40 @@ mod tests {
                 super::EngineEvent::Progress("I'll check the news.".into()),
                 super::EngineEvent::AssistantText("Here are ".into()),
                 super::EngineEvent::AssistantText("the headlines.".into()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reply_that_starts_with_the_plans_first_word_keeps_it() {
+        let events = streamed_events(vec![
+            json!({"event":"system", "progress":true, "text":"Run"}),
+            json!({"event":"text", "text":"Run"}),
+            json!({"event":"text", "text":"ning tests now."}),
+            json!({"done":true, "text":"Running tests now."}),
+        ])
+        .await;
+
+        assert_eq!(
+            events,
+            [
+                super::EngineEvent::Progress("Run".into()),
+                super::EngineEvent::AssistantText("Running tests now.".into()),
+            ]
+        );
+
+        let events = streamed_events(vec![
+            json!({"event":"system", "progress":true, "text":"Checking the logs."}),
+            json!({"event":"text", "text":"Checking"}),
+            json!({"done":true}),
+        ])
+        .await;
+
+        assert_eq!(
+            events,
+            [
+                super::EngineEvent::Progress("Checking the logs.".into()),
+                super::EngineEvent::AssistantText("Checking".into()),
             ]
         );
     }

@@ -109,9 +109,9 @@ plain. Unified diffs show added lines in green and removed lines in red, even wi
 a `diff` label.
 Tables keep their columns aligned inside borders and wrap long cells to fit the window.
 Nested bullet and numbered lists keep hanging indents, and task lists show `[✓]` or
-`[ ]`. Links show their label and site, such as `ANSA (ansa.it)`, terminals that
-support OSC 8 open the whole address on click, usually with Ctrl or Cmd held, and
-copying a selection keeps the whole address.
+`[ ]`. Links show their label and site, such as `ANSA (ansa.it)`, or their whole
+address when it has no plain web host; terminals that support OSC 8 open the whole
+address on click, usually with Ctrl or Cmd held, and copying a selection keeps it.
 Colors come from the terminal's own palette plus the Krabb Coral accent, so they read
 on light and dark themes. With `NO_COLOR` set, bold, italic, and underline still mark
 keywords, comments, and links.

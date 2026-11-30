@@ -790,7 +790,7 @@ where
             }
 
             _ = tokio::time::sleep(TYPEWRITER_INTERVAL),
-                if !app.reveal_queue.is_empty() && !app.reveal_waiting =>
+                if !app.reveal_queue.is_empty() && !(app.reveal_waiting && app.generation_active) =>
             {
                 app.reveal_next();
             }
