@@ -15,13 +15,16 @@
 use std::{
     ffi::OsStr,
     io,
-    os::windows::ffi::OsStrExt,
+    os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     sync::OnceLock,
 };
 
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, LocalFree, WAIT_FAILED},
+    Foundation::{
+        CloseHandle, ERROR_SUCCESS, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, LocalFree,
+        SetHandleInformation, WAIT_FAILED,
+    },
     Security::{
         ACE_HEADER, ACL,
         Authorization::{
@@ -52,11 +55,12 @@ use windows_sys::Win32::{
             CREATE_SUSPENDED, CreateProcessAsUserW, CreateProcessW, DeleteProcThreadAttributeList,
             EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess, INFINITE,
             InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken,
-            PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, ResumeThread,
-            STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW, TerminateProcess,
-            UpdateProcThreadAttribute, WaitForSingleObject,
+            PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+            PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
+            TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
         },
     },
+    UI::Shell::GetUserProfileDirectoryW,
 };
 
 /// The flag a confined program's own binary starts with to run the helper.
@@ -151,6 +155,42 @@ pub(crate) fn container(root: &Path) -> String {
     format!("krabb.sandbox.{hash:016x}")
 }
 
+/// PROGRAM as a full path found on `PATH`, as Rust looks programs up, so CreateProcess never
+/// searches the folder a command starts in, where a workspace could plant its own `git.exe`.
+/// A path, or a name found nowhere, goes as given.
+pub(crate) fn locate(program: &OsStr) -> PathBuf {
+    let path = Path::new(program);
+
+    if path.components().count() != 1 || path.is_absolute() {
+        return path.to_path_buf();
+    }
+
+    let extensions = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+
+    let names = match path.extension() {
+        Some(_) => vec![path.to_path_buf()],
+
+        None => extensions
+            .split(';')
+            .filter(|extension| !extension.is_empty())
+            .map(|extension| {
+                let mut name = program.to_os_string();
+
+                name.push(extension);
+                PathBuf::from(name)
+            })
+            .collect(),
+    };
+
+    let folders = std::env::var_os("PATH").unwrap_or_default();
+
+    std::env::split_paths(&folders)
+        .filter(|folder| folder.is_absolute())
+        .flat_map(|folder| names.iter().map(move |name| folder.join(name)))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
 /// PATH without the `\\?\` prefix canonical Windows paths carry, which cmd and some programs
 /// cannot use as a folder.
 pub(crate) fn plain(path: &Path) -> PathBuf {
@@ -166,6 +206,8 @@ pub(crate) fn plain(path: &Path) -> PathBuf {
 /// anywhere for a low-integrity command, out of their reach. Grants stay on the folders, so a
 /// later command finds them in place and the folder's tree is walked only once.
 pub(crate) fn prepare(mode: &Mode, root: &Path, temp: &Path, hidden: &[&Path]) -> io::Result<()> {
+    refuse_profile(root)?;
+
     match mode {
         Mode::Container(name) => {
             let sid = Sid::container(name)?;
@@ -184,8 +226,6 @@ pub(crate) fn prepare(mode: &Mode, root: &Path, temp: &Path, hidden: &[&Path]) -
         }
 
         Mode::Low => {
-            refuse_profile(root)?;
-
             for path in hidden.iter().filter(|path| path.exists()) {
                 label(path, if path.is_dir() { HIDDEN } else { HIDDEN_FILE })?;
             }
@@ -199,27 +239,58 @@ pub(crate) fn prepare(mode: &Mode, root: &Path, temp: &Path, hidden: &[&Path]) -
 }
 
 /// Refuses a folder that holds the person's profile, whose startup items, settings, and shell
-/// profiles a low-integrity command could then change to run later outside the sandbox.
+/// profiles a confined command, or any low-integrity program, could then change to run later
+/// outside the sandbox. The profile is resolved like ROOT, so a junction cannot hide it.
 fn refuse_profile(root: &Path) -> io::Result<()> {
-    let lower = |path: &Path| plain(path).to_string_lossy().to_lowercase();
-    let profile = std::env::var_os("USERPROFILE").map(|profile| lower(Path::new(&profile)));
-    let root = lower(root);
-
-    let holds = profile.is_some_and(|profile| {
-        let root = root.trim_end_matches('\\');
-
-        profile == root || profile.starts_with(&format!("{root}\\"))
-    });
-
-    if holds {
-        return Err(io::Error::new(
+    let refused = || {
+        io::Error::new(
             io::ErrorKind::PermissionDenied,
             "The workspace holds the user profile, which commands cannot write from the \
              sandbox; choose a narrower workspace.",
-        ));
+        )
+    };
+
+    // A drive root holds every profile on it.
+    if root.parent().is_none() {
+        return Err(refused());
+    }
+
+    let Some(profile) = profile() else {
+        return Ok(());
+    };
+
+    let lower = |path: &Path| plain(path).to_string_lossy().to_lowercase();
+    let profile = lower(&profile.canonicalize().map_err(|_| refused())?);
+    let root = lower(root);
+    let root = root.trim_end_matches('\\');
+
+    if profile == root || profile.starts_with(&format!("{root}\\")) {
+        return Err(refused());
     }
 
     Ok(())
+}
+
+/// The profile folder of the account this process runs as, read from its token rather than
+/// the environment, which a plugin starts without.
+fn profile() -> Option<PathBuf> {
+    let token = token(TOKEN_QUERY).ok()?;
+    let mut buffer = vec![0_u16; 1024];
+    let mut size = buffer.len() as u32;
+
+    // SAFETY: TOKEN is valid, and BUFFER holds SIZE units.
+    let read = unsafe { GetUserProfileDirectoryW(token, buffer.as_mut_ptr(), &mut size) };
+
+    // SAFETY: TOKEN is owned here and closed once.
+    unsafe { CloseHandle(token) };
+
+    if read == 0 {
+        return None;
+    }
+
+    let length = buffer.iter().position(|unit| *unit == 0)?;
+
+    Some(PathBuf::from(std::ffi::OsString::from_wide(&buffer[..length])))
 }
 
 /// A SID this module allocated, freed with the call that matches how it was made.
@@ -668,12 +739,39 @@ fn token(rights: u32) -> io::Result<HANDLE> {
 /// ends it with the helper and keeps it from the person's session, and waits for it.
 fn launch(mode: &Mode, mut command: Vec<u16>) -> io::Result<i32> {
     let job = Job::new()?;
+    let mut handles = streams();
+
+    // Only the standard streams pass on: any other inheritable handle the caller held would
+    // open what the container and the integrity level close.
+    let container = match mode {
+        Mode::Container(name) => Some(Capabilities::new(name)?),
+        Mode::Low => None,
+    };
+
+    let mut attributes = Attributes::new(1 + usize::from(container.is_some()))?;
+
+    if !handles.is_empty() {
+        attributes.set(
+            PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+            handles.as_mut_ptr().cast(),
+            std::mem::size_of_val(handles.as_slice()),
+        )?;
+    }
+
+    if let Some(container) = &container {
+        attributes.set(
+            PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
+            (&container.security as *const SECURITY_CAPABILITIES).cast_mut().cast(),
+            std::mem::size_of::<SECURITY_CAPABILITIES>(),
+        )?;
+    }
 
     // SAFETY: the structure is plain C data, zero-initialized and filled below.
     let mut startup = unsafe { std::mem::zeroed::<STARTUPINFOEXW>() };
 
     startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.lpAttributeList = attributes.list;
 
     // SAFETY: GetStdHandle only reads this process's standard handles.
     unsafe {
@@ -685,9 +783,61 @@ fn launch(mode: &Mode, mut command: Vec<u16>) -> io::Result<i32> {
     // SAFETY: the structure is plain C data that CreateProcess fills.
     let mut process = unsafe { std::mem::zeroed::<PROCESS_INFORMATION>() };
 
+    let inherit = i32::from(!handles.is_empty());
+    let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED;
+    let info = (&startup as *const STARTUPINFOEXW).cast::<STARTUPINFOW>();
+
     match mode {
-        Mode::Container(name) => contained(name, &mut command, &mut startup, &mut process)?,
-        Mode::Low => lowered(&mut command, &startup, &mut process)?,
+        // SAFETY: COMMAND is a mutable terminated string, and STARTUP, whose attribute list
+        // lives until here, and PROCESS are valid.
+        Mode::Container(_) => unsafe {
+            let created = CreateProcessW(
+                std::ptr::null(),
+                command.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                inherit,
+                flags,
+                std::ptr::null(),
+                std::ptr::null(),
+                info,
+                &mut process,
+            );
+
+            if created == 0 {
+                return Err(io::Error::last_os_error());
+            }
+        },
+
+        Mode::Low => {
+            let token = low_token()?;
+
+            // SAFETY: TOKEN is a primary token of this account, and the rest as above.
+            let created = unsafe {
+                CreateProcessAsUserW(
+                    token,
+                    std::ptr::null(),
+                    command.as_mut_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    inherit,
+                    flags,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    info,
+                    &mut process,
+                )
+            };
+
+            let error = io::Error::last_os_error();
+
+            // SAFETY: TOKEN is owned here and closed once.
+            unsafe { CloseHandle(token) };
+
+            if created == 0 {
+                return Err(error);
+            }
+        }
     }
 
     // SAFETY: PROCESS holds the handles CreateProcess opened, closed once; the process is still
@@ -703,8 +853,18 @@ fn launch(mode: &Mode, mut command: Vec<u16>) -> io::Result<i32> {
             return Err(error);
         }
 
-        ResumeThread(process.hThread);
+        let resumed = ResumeThread(process.hThread) != u32::MAX;
+
         CloseHandle(process.hThread);
+
+        if !resumed {
+            let error = io::Error::last_os_error();
+
+            TerminateProcess(process.hProcess, 1);
+            CloseHandle(process.hProcess);
+
+            return Err(error);
+        }
 
         let waited = WaitForSingleObject(process.hProcess, INFINITE);
         let mut code = 1_u32;
@@ -717,118 +877,115 @@ fn launch(mode: &Mode, mut command: Vec<u16>) -> io::Result<i32> {
     }
 }
 
-/// Creates COMMAND suspended in the AppContainer NAME, with IP networking.
-fn contained(
-    name: &str,
-    command: &mut [u16],
-    startup: &mut STARTUPINFOEXW,
-    process: &mut PROCESS_INFORMATION,
-) -> io::Result<()> {
-    let container = Sid::container(name)?;
-    let network = NETWORK.iter().map(|sid| Sid::parse(sid)).collect::<io::Result<Vec<_>>>()?;
+/// This process's distinct, valid standard handles, made inheritable so the confined command
+/// can receive them through a handle list.
+fn streams() -> Vec<HANDLE> {
+    let mut handles = Vec::new();
 
-    let mut capabilities = network
-        .iter()
-        .map(|sid| SID_AND_ATTRIBUTES { Sid: sid.pointer, Attributes: ENABLED })
-        .collect::<Vec<_>>();
+    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: GetStdHandle only reads this process's standard handles.
+        let handle = unsafe { GetStdHandle(which) };
 
-    let security = SECURITY_CAPABILITIES {
-        AppContainerSid: container.pointer,
-        Capabilities: capabilities.as_mut_ptr(),
-        CapabilityCount: capabilities.len() as u32,
-        Reserved: 0,
-    };
+        if handle.is_null() || handle == INVALID_HANDLE_VALUE || handles.contains(&handle) {
+            continue;
+        }
 
-    let mut size = 0;
-
-    // SAFETY: a null list asks for the size one attribute needs.
-    unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut size) };
-
-    let mut buffer = vec![0_u64; size.div_ceil(8)];
-    let list = buffer.as_mut_ptr() as LPPROC_THREAD_ATTRIBUTE_LIST;
-
-    // SAFETY: LIST has at least the size asked for above.
-    if unsafe { InitializeProcThreadAttributeList(list, 1, 0, &mut size) } == 0 {
-        return Err(io::Error::last_os_error());
+        // SAFETY: HANDLE is one of this process's open standard handles.
+        if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) } != 0 {
+            handles.push(handle);
+        }
     }
 
-    // SAFETY: SECURITY lives until the process is created below.
-    let updated = unsafe {
-        UpdateProcThreadAttribute(
-            list,
-            0,
-            PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
-            (&security as *const SECURITY_CAPABILITIES).cast(),
-            std::mem::size_of::<SECURITY_CAPABILITIES>(),
-            std::ptr::null_mut(),
-            std::ptr::null(),
-        )
-    };
+    handles
+}
 
-    startup.lpAttributeList = list;
+/// The AppContainer NAME, with the capabilities that open IP networking, in the form
+/// CreateProcess takes; the SIDs it points to live as long as it does.
+struct Capabilities {
+    security: SECURITY_CAPABILITIES,
+    _container: Sid,
+    _network: Vec<Sid>,
+    _capabilities: Vec<SID_AND_ATTRIBUTES>,
+}
 
-    let created = if updated == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        // SAFETY: COMMAND is a mutable terminated string, STARTUP and PROCESS are valid, and
-        // handle inheritance passes this process's standard streams on.
-        let result = unsafe {
-            CreateProcessW(
+impl Capabilities {
+    fn new(name: &str) -> io::Result<Self> {
+        let container = Sid::container(name)?;
+        let network = NETWORK.iter().map(|sid| Sid::parse(sid)).collect::<io::Result<Vec<_>>>()?;
+
+        let mut capabilities = network
+            .iter()
+            .map(|sid| SID_AND_ATTRIBUTES { Sid: sid.pointer, Attributes: ENABLED })
+            .collect::<Vec<_>>();
+
+        let security = SECURITY_CAPABILITIES {
+            AppContainerSid: container.pointer,
+            Capabilities: capabilities.as_mut_ptr(),
+            CapabilityCount: capabilities.len() as u32,
+            Reserved: 0,
+        };
+
+        Ok(Self { security, _container: container, _network: network, _capabilities: capabilities })
+    }
+}
+
+/// A process attribute list for COUNT attributes, deleted on drop. Values it points to must
+/// outlive the process creation that reads them.
+struct Attributes {
+    list: LPPROC_THREAD_ATTRIBUTE_LIST,
+    _buffer: Vec<u64>,
+}
+
+impl Attributes {
+    fn new(count: usize) -> io::Result<Self> {
+        let count = count as u32;
+        let mut size = 0;
+
+        // SAFETY: a null list asks for the size COUNT attributes need.
+        unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), count, 0, &mut size) };
+
+        let mut buffer = vec![0_u64; size.div_ceil(8)];
+        let list = buffer.as_mut_ptr() as LPPROC_THREAD_ATTRIBUTE_LIST;
+
+        // SAFETY: LIST has at least the size asked for above, and moving the vector later does
+        // not move its heap buffer.
+        if unsafe { InitializeProcThreadAttributeList(list, count, 0, &mut size) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+
+        Ok(Self { list, _buffer: buffer })
+    }
+
+    fn set(
+        &mut self,
+        attribute: usize,
+        value: *mut core::ffi::c_void,
+        size: usize,
+    ) -> io::Result<()> {
+        // SAFETY: LIST is initialized, and the caller keeps VALUE alive until the process exists.
+        let updated = unsafe {
+            UpdateProcThreadAttribute(
+                self.list,
+                0,
+                attribute,
+                value,
+                size,
+                std::ptr::null_mut(),
                 std::ptr::null(),
-                command.as_mut_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                1,
-                EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED,
-                std::ptr::null(),
-                std::ptr::null(),
-                (startup as *const STARTUPINFOEXW).cast::<STARTUPINFOW>(),
-                process,
             )
         };
 
-        if result == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
-    };
-
-    // SAFETY: LIST was initialized above and is deleted once.
-    unsafe { DeleteProcThreadAttributeList(list) };
-
-    created
+        if updated == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+    }
 }
 
-/// Creates COMMAND suspended with this account's token, stripped of administrator rights and
-/// lowered to low integrity.
-fn lowered(
-    command: &mut [u16],
-    startup: &STARTUPINFOEXW,
-    process: &mut PROCESS_INFORMATION,
-) -> io::Result<()> {
-    let token = low_token()?;
-
-    // SAFETY: TOKEN is a primary token of this account, COMMAND is a mutable terminated string,
-    // and STARTUP and PROCESS are valid.
-    let result = unsafe {
-        CreateProcessAsUserW(
-            token,
-            std::ptr::null(),
-            command.as_mut_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            1,
-            CREATE_SUSPENDED,
-            std::ptr::null(),
-            std::ptr::null(),
-            &startup.StartupInfo,
-            process,
-        )
-    };
-
-    let error = io::Error::last_os_error();
-
-    // SAFETY: TOKEN is owned here and closed once.
-    unsafe { CloseHandle(token) };
-
-    if result == 0 { Err(error) } else { Ok(()) }
+impl Drop for Attributes {
+    fn drop(&mut self) {
+        // SAFETY: LIST was initialized in `new` and is deleted once.
+        unsafe {
+            DeleteProcThreadAttributeList(self.list);
+        }
+    }
 }
 
 /// A primary token of this account without administrator rights, at low integrity.
@@ -980,5 +1137,15 @@ mod tests {
 
         assert_eq!(plain(Path::new(r"\\?\C:\work")), PathBuf::from(r"C:\work"));
         assert_eq!(plain(Path::new(r"\\?\UNC\host\share")), PathBuf::from(r"\\?\UNC\host\share"));
+    }
+
+    #[test]
+    fn finds_a_program_on_path_and_never_in_the_starting_folder() {
+        let found = locate(OsStr::new("cmd"));
+
+        assert!(found.is_absolute(), "{}", found.display());
+        assert!(found.to_string_lossy().to_lowercase().ends_with("cmd.exe"));
+        assert_eq!(locate(OsStr::new(r".\git.exe")), PathBuf::from(r".\git.exe"));
+        assert_eq!(locate(OsStr::new("krabb-missing")), PathBuf::from("krabb-missing"));
     }
 }

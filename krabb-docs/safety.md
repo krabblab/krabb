@@ -97,10 +97,11 @@ The Windows sandbox has limits of its own:
 - An AppContainer cannot reach services on the same machine through `localhost`.
 - Tools installed for one user only, such as those under `AppData`, may not run in an
   AppContainer; tools installed for every user do.
-- At `home` or `system`, Krabb refuses a workspace that holds the user profile, since a
-  low-integrity command could write startup files there.
+- Krabb refuses a workspace that holds the user profile or is a whole drive, since a
+  confined command could write startup files there.
 - The grants and integrity labels Krabb sets on the workspace, the temporary folder, and the
-  hidden paths stay in place after the command ends.
+  hidden paths stay in place after the command ends, so a `home` or `system` command can
+  also write a workspace where a confined command once ran.
 
 ### Approval Prompts
 

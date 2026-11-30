@@ -409,7 +409,8 @@ impl Confinement {
     fn wrap(&self, program: &OsStr) -> Command {
         let mut command = Command::new(&self.helper);
 
-        command.arg(crate::appcontainer::FLAG).arg(self.mode.spec()).arg(program);
+        command.arg(crate::appcontainer::FLAG).arg(self.mode.spec());
+        command.arg(crate::appcontainer::locate(program));
         command
     }
 
