@@ -21,8 +21,8 @@ pub(crate) const SYSTEM: [&str; 11] = [
 ];
 
 /// Denies everything except running programs, IP networking and name lookups but no other Unix
-/// socket, reading a few runtime paths, and reading and writing the TEMP parameter; `profile`
-/// adds the system folders and the granted ones.
+/// socket, and reading a few runtime paths; `profile` adds the system folders, the TEMP
+/// parameter, and the granted folders.
 pub(crate) const PROFILE: &str = r#"(version 1)
 (deny default)
 (allow process-exec process-fork process-info* pseudo-tty sysctl-read user-preference-read)
@@ -58,11 +58,10 @@ pub(crate) const PROFILE: &str = r#"(version 1)
     (literal "/dev/tty")
     (literal "/dev/dtracehelper")
     (subpath "/dev/fd"))
-(allow file-read* file-write* (subpath (param "TEMP")))
 "#;
 
-/// The profile with a read rule for each of SYSTEM parts, a denial for each of HIDDEN paths, and
-/// a grant for each granted path, passed as `SYSTEM<n>`, `HIDDEN<n>`, and `GRANT<n>` parameters
+/// The profile with a read rule for each SYSTEM part, a denial for each HIDDEN path, and a grant
+/// for the TEMP parameter and each granted path, passed as `SYSTEM<n>`, `HIDDEN<n>`, and `GRANT<n>` parameters
 /// so no path is ever spliced into the profile text; WRITABLE says which granted paths commands
 /// may also write. The carved system parts keep hidden paths out even when a path is spelled
 /// another way, and the denials back that up. The last matching rule wins, so a workspace
@@ -81,6 +80,8 @@ pub(crate) fn profile(system: usize, hidden: usize, writable: &[bool]) -> String
              (subpath (param \"HIDDEN{index}\")))\n"
         ));
     }
+
+    profile.push_str("(allow file-read* file-write* process-exec (subpath (param \"TEMP\")))\n");
 
     for (index, writable) in writable.iter().enumerate() {
         let rights = if *writable { "file-read* file-write*" } else { "file-read*" };

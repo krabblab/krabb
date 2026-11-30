@@ -732,19 +732,26 @@ pub(crate) fn asides(data: &Path) -> Vec<PathBuf> {
         return Vec::new();
     };
 
-    let prefixes = [STALE, UNDONE].map(|suffix| format!("{}.{suffix}-", name.to_string_lossy()));
+    let Some(name) = name.to_str() else {
+        return Vec::new();
+    };
+
+    let prefixes = [STALE, UNDONE].map(|suffix| format!("{name}.{suffix}-"));
 
     let Ok(entries) = std::fs::read_dir(parent) else {
         return Vec::new();
     };
 
+    // Only folders a move made count: a link or an odd name beside a shared data folder, such
+    // as one under `/tmp`, would otherwise let another user hide `/` or stop the tools plugin.
     entries
         .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .filter(|entry| {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-
-            prefixes.iter().any(|prefix| name.starts_with(prefix.as_str()))
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| prefixes.iter().any(|prefix| name.starts_with(prefix.as_str())))
         })
         .map(|entry| entry.path())
         .collect()

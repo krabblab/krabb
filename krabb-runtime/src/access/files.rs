@@ -33,15 +33,12 @@ pub(crate) fn hidden(root: &Path) -> Vec<PathBuf> {
 fn home_folders(root: &Path) -> Vec<PathBuf> {
     let layout = krabb_file::Layout::of(root);
 
-    let mut candidates = folders(&layout);
+    let mut candidates = layout_folders(&layout);
 
     // A system install never moved, and the other homes belong to whoever runs it.
     if !krabb_file::system() {
-        let read = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
-        let target = krabb_file::Layout::target();
-
-        candidates.push(krabb_file::legacy_root(&|name| read(name).map(PathBuf::from)));
-        candidates.extend(folders(&target));
+        candidates.push(legacy_home());
+        candidates.extend(layout_folders(&krabb_file::Layout::target()));
     }
 
     let mut hidden = Vec::new();
@@ -57,8 +54,15 @@ fn home_folders(root: &Path) -> Vec<PathBuf> {
     hidden
 }
 
+/// The folder a home from before the OS layout keeps until `krabb migrate --finish`.
+fn legacy_home() -> PathBuf {
+    let read = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+
+    krabb_file::legacy_root(&|name| read(name).map(PathBuf::from))
+}
+
 /// The folders of LAYOUT and the copies of its data a move set aside.
-fn folders(layout: &krabb_file::Layout) -> Vec<PathBuf> {
+fn layout_folders(layout: &krabb_file::Layout) -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> =
         Kind::ALL.iter().map(|kind| layout.path(*kind).to_path_buf()).collect();
 
@@ -116,6 +120,11 @@ mod tests {
 
     use crate::access::{Preset, Role, Visibility};
 
+    /// An absolute data folder on every OS, which need not exist.
+    fn root() -> PathBuf {
+        std::env::temp_dir().join("krabb-files-home")
+    }
+
     fn grant(files: Option<Files>, elevation: Elevation) -> Grant {
         Grant {
             role: Role::Member,
@@ -142,18 +151,18 @@ mod tests {
 
     #[test]
     fn hides_krabbs_home_credentials_and_the_users_keys() {
-        let root = Path::new("/srv/krabb");
-        let hidden = hidden(root);
+        let root = root();
+        let hidden = hidden(&root);
 
-        assert!(hidden.contains(&root.to_path_buf()));
+        assert!(hidden.contains(&root));
         assert!(hidden.iter().any(|path| path.ends_with("credentials.key")));
         assert!(hidden.iter().any(|path| path.ends_with(".ssh")));
     }
 
     #[test]
     fn hides_every_folder_of_a_home_kept_in_one_folder_once() {
-        let root = Path::new("/srv/krabb");
-        let folders = home_folders(root);
+        let root = root();
+        let folders = home_folders(&root);
 
         for path in [root.to_path_buf(), root.join("cache"), root.join("run")] {
             assert_eq!(folders.iter().filter(|folder| **folder == path).count(), 1);
@@ -188,11 +197,10 @@ mod tests {
             return;
         }
 
-        let hidden = hidden(Path::new("/srv/krabb"));
+        let hidden = hidden(&root());
         let target = krabb_file::Layout::target();
 
-        let read = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
-        let legacy = krabb_file::legacy_root(&|name| read(name).map(PathBuf::from));
+        let legacy = legacy_home();
 
         for path in Kind::ALL.iter().map(|kind| target.path(*kind)).chain([legacy.as_path()]) {
             assert_eq!(hidden.contains(&path.to_path_buf()), path.is_absolute());

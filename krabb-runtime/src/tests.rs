@@ -4375,7 +4375,7 @@ fn parses_native_config_get_and_set_commands() {
 }
 
 #[test]
-fn keeps_every_folder_of_a_split_home_from_the_tools_shell() {
+fn keeps_every_folder_of_this_home_from_the_tools_shell() {
     let manifest = Manifest {
         id: "tools".into(),
         version: "0.1.0".into(),

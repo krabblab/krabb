@@ -26,6 +26,8 @@ const READ: u64 = EXECUTE | READ_FILE | READ_DIR;
 const FILE: u64 = EXECUTE | WRITE_FILE | READ_FILE | TRUNCATE | IOCTL_DEV;
 const DEVICE: u64 = READ_FILE | WRITE_FILE | TRUNCATE | IOCTL_DEV;
 
+/// The system folders commands read, which a sandbox grants once the hidden paths are carved
+/// out, since a system install keeps its config in `/etc/krabb`.
 pub(crate) const SYSTEM: [&str; 13] = [
     "/usr",
     "/bin",
