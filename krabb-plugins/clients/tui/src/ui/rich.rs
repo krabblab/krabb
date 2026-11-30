@@ -19,7 +19,7 @@ const BULLETS: [&str; 3] = ["•", "◦", "▪"];
 /// The narrowest column a table gives a cell before it lays its rows out as plain lines.
 const CELL_MIN: usize = 3;
 
-/// Links tagged in one render. Later links still show their address but open no link.
+/// Links tagged in one render. Later links show their whole address but open no link.
 const LINK_TAGS: usize = 256;
 
 /// Marks the site shown after a link label until `tag_links` reads the mark back.
@@ -172,13 +172,22 @@ fn segments(
 /// user names, escapes, backslashes, and look-alike letters can make a host read as another.
 fn site(target: &str) -> Option<String> {
     let rest = target.strip_prefix("https://").or_else(|| target.strip_prefix("http://"))?;
-    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-    let host = host.strip_prefix("www.").unwrap_or(host);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let (host, port) = authority.split_once(':').unwrap_or((authority, ""));
+
+    let www = host.get(..4).is_some_and(|start| start.eq_ignore_ascii_case("www."));
+    let name = if www { &host[4..] } else { host };
 
     let plain =
-        |character: char| character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | ':');
+        |character: char| character.is_ascii_alphanumeric() || matches!(character, '.' | '-');
+    let named = !name.is_empty() && name.chars().all(plain);
+    let numbered = port.chars().all(|character| character.is_ascii_digit());
 
-    (!host.is_empty() && host.chars().all(plain)).then(|| host.to_owned())
+    if !named || !numbered || authority.ends_with(':') {
+        return None;
+    }
+
+    Some(if www { authority[4..].to_owned() } else { authority.to_owned() })
 }
 
 /// The marker that opens a list item in TEXT: its indent, bullet or number, and checkbox.
@@ -895,7 +904,14 @@ mod tests {
 
         assert_eq!(site("https://www.example.org:8080/a?b#c").as_deref(), Some("example.org:8080"));
 
+        assert_eq!(site("https://WWW.Example.COM/").as_deref(), Some("Example.COM"));
+
         for misleading in [
+            "https://bank.com:443.evil.com/",
+            "https://host:/",
+            "https://:80/",
+            "https://www.:80/",
+            "https://[::1]/",
             "https://evil.com\\@bank.com/",
             "https://user@bank.com/",
             "https://b%61nk.com/",

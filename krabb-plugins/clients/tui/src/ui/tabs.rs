@@ -120,9 +120,9 @@ pub(super) fn bar(
     let mut hits = Vec::new();
     let mut column = area.x;
 
-    // Names shrink as tabs are added, so ten of them still fit a window about 100 columns wide.
+    // Names shrink as tabs are added, so ten of them still fit a window about 110 columns wide.
     let share = usize::from(area.width) / labels.len().max(1);
-    let limit = share.saturating_sub(7).clamp(3, 18);
+    let limit = share.saturating_sub(8).clamp(3, 18);
 
     for (number, label) in labels.iter().enumerate() {
         let name = truncated(&label.name, limit);

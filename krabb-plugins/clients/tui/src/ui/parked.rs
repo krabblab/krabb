@@ -195,6 +195,7 @@ impl App {
             reusable_layout,
             reveal_queue,
             reveal_bytes,
+            reveal_waiting,
             input,
             cursor,
             attachments,

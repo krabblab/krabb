@@ -9101,6 +9101,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_plan_and_its_reply_in_one_chunk_show_the_reply_alone() {
+        let events = streamed_events(vec![
+            json!({"event":"system", "progress":true, "text":"I'll check the news."}),
+            json!({"event":"text", "text":"I'll check the news.\n\nHere are the headlines."}),
+            json!({"done":true, "text":"Here are the headlines."}),
+        ])
+        .await;
+
+        assert_eq!(
+            events,
+            [
+                super::EngineEvent::Progress("I'll check the news.".into()),
+                super::EngineEvent::AssistantText("Here are the headlines.".into()),
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn a_reply_that_later_quotes_the_plan_keeps_it() {
         let events = streamed_events(vec![
             json!({"event":"system", "progress":true, "text":"Check the news."}),
