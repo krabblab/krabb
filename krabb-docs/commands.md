@@ -805,9 +805,12 @@ Manage the background service with
 not start it. `--force` replaces an existing service configuration; uninstall
 confirms before removing it. Generated services preserve explicitly configured
 browser and computer settings, including Playwright paths and native desktop
-opt-in. Windows installations register `krabb-daemon --service` with SCM, which
-receives lifecycle status and sends stop/shutdown controls through normal daemon
-cleanup. Running `krabb-daemon` without this flag stays in the foreground.
+opt-in. On Windows, a person's install registers a Task Scheduler task that starts
+`krabb-daemon --task` in a headless console when they sign in, restarts it after a failure,
+and passes the service's variables from `service-environment.json` beside the definition;
+a system install, or one an earlier release made, registers `krabb-daemon --service` with
+SCM, which receives lifecycle status and sends stop/shutdown controls through normal daemon
+cleanup. Running `krabb-daemon` without these flags stays in the foreground.
 Secrets set in the installing environment go to a copy next to the service definition,
 and `krabb plugin setup` saves its answers in that copy too, so the service sees rotated
 secrets after a restart. Service installation persists `KRABB_CODEX_HOME`, defaulting to the installing user's

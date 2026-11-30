@@ -457,7 +457,9 @@ pub(crate) fn service_at_with_status(
             }
 
             #[cfg(target_os = "windows")]
-            if installed {
+            if installed && crate::logon::chosen() {
+                crate::logon::remove(path)?;
+            } else if installed {
                 windows_service_remove()?;
             }
 
@@ -572,7 +574,9 @@ pub(crate) fn install_at(
 
     let definition = service_text(&executable, &environment);
     #[cfg(target_os = "windows")]
-    {
+    if crate::logon::chosen() {
+        crate::logon::install(&executable, &environment, path)?;
+    } else {
         windows_service_install(&executable, &environment, force, path, &definition)?;
     }
 
@@ -1201,10 +1205,8 @@ pub(crate) fn windows_service_rollback(
             )),
             Err(error) => errors.push(format!("could not restore service environment: {error}")),
         }
-    } else if created {
-        if let Err(error) = windows_service_remove() {
-            errors.push(error.to_string());
-        }
+    } else if created && let Err(error) = windows_service_remove() {
+        errors.push(error.to_string());
     }
 
     match previous_definition {
@@ -1342,6 +1344,13 @@ pub(crate) fn service_action_with(
             }
         }
     };
+
+    #[cfg(target_os = "windows")]
+    if crate::logon::chosen() {
+        crate::logon::act(action)?;
+
+        return service_action_message(action, None, report);
+    }
 
     #[cfg(target_os = "windows")]
     let (program, args): (&str, Vec<String>) = match action {
@@ -1540,6 +1549,10 @@ pub(crate) fn service_manager_state()
 
     #[cfg(target_os = "windows")]
     {
+        if crate::logon::chosen() {
+            return crate::logon::state();
+        }
+
         let output = command_output(std::process::Command::new("sc.exe").args(["query", "Krabb"]))?;
 
         if !output.status.success() {
@@ -1562,7 +1575,7 @@ pub(crate) fn service_manager_state()
 
         let state = String::from_utf8_lossy(&output.stdout);
 
-        return Ok(if state.contains("RUNNING") {
+        Ok(if state.contains("RUNNING") {
             ServiceState::Active
         } else if state.contains("START_PENDING") {
             ServiceState::Starting
@@ -1570,7 +1583,7 @@ pub(crate) fn service_manager_state()
             ServiceState::Stopping
         } else {
             ServiceState::Inactive
-        });
+        })
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]

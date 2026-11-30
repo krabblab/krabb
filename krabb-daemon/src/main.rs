@@ -14,6 +14,13 @@ async fn main() -> ExitCode {
         return run(async { krabb_runtime::service_dispatch() }).await;
     }
 
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).is_some_and(|argument| argument == "--task")
+        && let Some(environment) = std::env::args_os().nth(2)
+    {
+        return run(krabb_runtime::logon_task(environment.into())).await;
+    }
+
     run(krabb_runtime::daemon()).await
 }
 

@@ -19,8 +19,10 @@ variables, such as `KRABB_TELEGRAM_TOKEN`, always override stored values.
 Krabb encrypts credentials in `credentials.json` in its data folder
 (see [Storage](storage.md#folders)). A new store gets a cryptographically random 256-bit
 key. By default, the OS keyring holds that key when available. Otherwise Krabb
-creates a separate, protected `credentials.key` file. No passphrase needs to be
-invented, typed, or saved in shell history.
+creates a separate, protected `credentials.key` file, which Windows also seals with DPAPI
+for the signed-in account, or for the machine on a system install, so a copy taken
+elsewhere cannot be read. No passphrase needs to be invented, typed, or saved in shell
+history.
 
 | Setting | Effect |
 | --- | --- |

@@ -21,7 +21,8 @@ Use **background runtime** as the platform-neutral user-facing name for
 Krabb's long-running host process. “Daemon” is the implementation and binary
 name used in technical contexts. A **service** is the operating system's
 registration and supervision mechanism for that process: systemd on Linux,
-launchd on macOS, or the Windows Service Control Manager. The TUI is a
+launchd on macOS, or on Windows a Task Scheduler logon task for one person and the Service
+Control Manager for a system install. The TUI is a
 foreground client and local session work does not require the background
 runtime; features that rely on shared state or host capabilities may require it.
 
