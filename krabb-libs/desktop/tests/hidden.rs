@@ -44,6 +44,7 @@ fn a_window_on_the_hidden_desktop_is_drawn_and_takes_typed_text() {
     let frame = desktop.capture().unwrap();
     let row = (window.y + window.height as i32 / 2).max(0) as u32;
     let start = ((row * frame.width + window.x.max(0) as u32) * 4) as usize;
+
     let drawn =
         frame.pixels[start..start + window.width as usize * 4].iter().any(|byte| *byte != 0);
 
@@ -53,6 +54,7 @@ fn a_window_on_the_hidden_desktop_is_drawn_and_takes_typed_text() {
 
     while !marker.exists() {
         assert!(Instant::now() < deadline, "the typed text never reached the window");
+
         std::thread::sleep(Duration::from_millis(250));
     }
 

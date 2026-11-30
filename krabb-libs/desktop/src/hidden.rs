@@ -120,6 +120,7 @@ impl Desktop {
 
         // SAFETY: the structures are plain C data, zero-initialized and filled below.
         let mut startup = unsafe { std::mem::zeroed::<STARTUPINFOW>() };
+
         let mut process = unsafe { std::mem::zeroed::<PROCESS_INFORMATION>() };
 
         startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
@@ -264,6 +265,7 @@ impl Desktop {
         work: impl FnOnce() -> T + Send + 'static,
     ) -> io::Result<T> {
         let (answer, answered) = channel();
+
         let jobs = self.jobs.as_ref().ok_or_else(|| io::Error::other("the desktop is closed"))?;
 
         jobs.send(Box::new(move || {
@@ -298,6 +300,7 @@ fn windows() -> Vec<(HWND, RECT)> {
 
         // SAFETY: WINDOW is one EnumDesktopWindows reports.
         let shown = unsafe { IsWindowVisible(window) != 0 && IsIconic(window) == 0 };
+
         let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
 
         // SAFETY: as above, and RECT is valid for the call.
@@ -345,6 +348,7 @@ fn draw(window: HWND, rect: RECT, frame: &mut Frame) {
 
     // SAFETY: a memory context for this screen, deleted below.
     let context = unsafe { CreateCompatibleDC(std::ptr::null_mut()) };
+
     let mut bits = std::ptr::null_mut();
 
     // SAFETY: INFO describes a top-down 32-bit bitmap; BITS receives its pixels.
