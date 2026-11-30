@@ -65,9 +65,9 @@ and recovery point in a folder only root can change, `/var/lib/krabb-updates` on
 `/Library/Application Support/Krabb Updates` on macOS, so root never runs or restores a file
 the service account could have swapped; the first update a release from before 0.1.0-rc.9
 started still uses the data folder, and the protection starts with the next one. Run
-`sudo krabb status` to see that folder's recovery point, and remove the folder after installing a
-release from before 0.1.0-rc.9 by hand. `krabb service uninstall` removes the service and
-keeps every folder.
+`sudo krabb status` to see that folder's recovery point, and remove that folder after
+installing a release from before 0.1.0-rc.9 by hand. `krabb service uninstall` removes the
+service and keeps every folder.
 
 ## Moving An Older Home
 

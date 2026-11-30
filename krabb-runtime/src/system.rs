@@ -315,14 +315,23 @@ const UPDATES: &str = "/var/lib/krabb-updates";
 #[cfg(target_os = "macos")]
 const UPDATES: &str = "/Library/Application Support/Krabb Updates";
 
-/// Root's update folder, once an update from this release created it. An older release wrote
-/// its update state in the data folder, and the update it started still finishes there.
+/// The file that marks root's update folder as holding an update's state.
+const HOLDING: &str = "holding";
+
+/// Whether this process is the update that prepares root's folder, which it uses before the
+/// folder holds anything.
+static PREPARING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Root's update folder, once it holds an update's state or this process prepares it. Until then
+/// update state stays in the data folder, where an update an older release started still
+/// finishes, and where the last recovery point stays reachable when a newer update stops early.
 pub(crate) fn updates() -> Option<PathBuf> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if krabb_file::system() {
         let folder = PathBuf::from(UPDATES);
+        let preparing = PREPARING.load(std::sync::atomic::Ordering::Relaxed);
 
-        if std::fs::symlink_metadata(&folder).is_ok() {
+        if preparing || std::fs::symlink_metadata(folder.join(HOLDING)).is_ok() {
             return Some(folder);
         }
     }
@@ -330,23 +339,30 @@ pub(crate) fn updates() -> Option<PathBuf> {
     None
 }
 
-/// Root's update folder while an update that may create it runs: dropped before the update
-/// records its intent, it removes a folder this update created, so a cancelled or failed update
-/// leaves the last recovery point where rollback still finds it.
+/// Root's update folder while an update prepares it: dropped before `hold`, it clears what this
+/// update staged there, so a cancelled or failed update leaves the last recovery point where
+/// rollback still finds it. A process stopped outright leaves no mark, so the folder is ignored.
 pub(crate) struct Updates {
-    created: Option<PathBuf>,
+    preparing: Option<PathBuf>,
 }
 
 impl Updates {
-    /// Keeps the folder, now that the update holds its state there.
-    pub(crate) fn keep(mut self) {
-        self.created = None;
+    /// Marks the folder as holding this update's state, so later commands and the update's own
+    /// child use it.
+    pub(crate) fn hold(&mut self) -> Result<(), PluginError> {
+        if let Some(folder) = self.preparing.take() {
+            krabb_file::save(folder.join(HOLDING), b"")?;
+        }
+
+        Ok(())
     }
 }
 
 impl Drop for Updates {
     fn drop(&mut self) {
-        if let Some(folder) = self.created.take() {
+        if let Some(folder) = self.preparing.take() {
+            PREPARING.store(false, std::sync::atomic::Ordering::Relaxed);
+
             let _ = std::fs::remove_dir_all(folder);
         }
     }
@@ -359,18 +375,16 @@ pub(crate) fn secure_updates() -> Result<Updates, PluginError> {
     use std::os::unix::fs::DirBuilderExt;
 
     if !krabb_file::system() || !crate::access::superuser() {
-        return Ok(Updates { created: None });
+        return Ok(Updates { preparing: None });
     }
 
     let folder = Path::new(UPDATES);
 
-    let created = match std::fs::DirBuilder::new().mode(0o700).create(folder) {
-        Ok(()) => Some(folder.to_path_buf()),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+    match std::fs::DirBuilder::new().mode(0o700).create(folder) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(error.into()),
-    };
-
-    let updates = Updates { created };
+    }
 
     for path in [folder, folder.parent().unwrap_or(Path::new("/"))] {
         if !guarded(path)? {
@@ -382,7 +396,14 @@ pub(crate) fn secure_updates() -> Result<Updates, PluginError> {
         }
     }
 
-    Ok(updates)
+    // A folder that already holds an update's state stays; one an earlier update left before
+    // holding anything is this update's to prepare and clear.
+    let holding = std::fs::symlink_metadata(folder.join(HOLDING)).is_ok();
+    let preparing = (!holding).then(|| folder.to_path_buf());
+
+    PREPARING.store(true, std::sync::atomic::Ordering::Relaxed);
+
+    Ok(Updates { preparing })
 }
 
 /// Whether PATH is a folder, not a link, that only root owns and can change.
@@ -398,7 +419,7 @@ fn guarded(path: &Path) -> std::io::Result<bool> {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn secure_updates() -> Result<Updates, PluginError> {
-    Ok(Updates { created: None })
+    Ok(Updates { preparing: None })
 }
 
 /// Gives what an administrator's update wrote in the system folders back to the service
