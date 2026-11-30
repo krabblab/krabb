@@ -2108,11 +2108,16 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Command::Validate(args) => validate_krabfile(args, json)?,
         Command::Import(args) => import_krabfile(args, json)?,
         Command::Update(options) => {
+            system::begin_update();
+
             let updated = upgrade::run(options, &home(), json).await;
 
             // Whatever the outcome, files the update left owned by root go back to the account.
-            system::give_back()?;
-            updated?
+            match (updated, system::give_back()) {
+                (Err(error), Err(owner)) => return Err(format!("{error}\n{owner}").into()),
+                (Err(error), Ok(())) | (Ok(()), Err(error)) => return Err(error),
+                (Ok(()), Ok(())) => {}
+            }
         }
         Command::Migrate(args) => migrate::run(args, json).await?,
         Command::External(args) => external_command(args, json).await?,

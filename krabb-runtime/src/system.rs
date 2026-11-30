@@ -267,22 +267,60 @@ pub(crate) fn prepare(uid: u32, gid: u32) -> Result<(), PluginError> {
 
 /// How deep `give_back` walks, so a nested tree cannot exhaust its open files or stack.
 #[cfg(unix)]
-const GIVE_BACK_DEPTH: usize = 128;
+const GIVE_BACK_DEPTH: usize = 32;
 
-/// Gives what an administrator's command left owned by root in the system folders back to the
-/// service account, so the service can read what an update, its migrations, or a restore wrote.
+/// The variable that tells an update's own child processes when the update began.
+const UPDATE_BEGAN: &str = "KRABB_UPDATE_BEGAN";
+
+static BEGAN: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+
+/// Records that an update begins now, so `give_back` knows which files it wrote.
+pub(crate) fn begin_update() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64);
+
+    let _ = BEGAN.set(now);
+}
+
+/// When the update this process belongs to began, as Unix seconds.
+pub(crate) fn update_began() -> Option<i64> {
+    BEGAN.get().copied().or_else(|| std::env::var(UPDATE_BEGAN).ok()?.parse().ok())
+}
+
+/// The variables a child of this process needs to act for the same system update.
+pub(crate) fn child_variables() -> Vec<(&'static str, PathBuf)> {
+    if !krabb_file::system() {
+        return Vec::new();
+    }
+
+    let mut variables = vec![("KRABB_SYSTEM", PathBuf::from("1"))];
+
+    if let Some(began) = update_began() {
+        variables.push((UPDATE_BEGAN, PathBuf::from(began.to_string())));
+    }
+
+    variables
+}
+
+/// Gives what an administrator's update wrote in the system folders back to the service
+/// account, so the service can read its staged files, recovery point, migrations, and plugins.
 ///
-/// The account owns these folders and could swap an entry for a link while root walks them, so
-/// each entry is opened beside its parent without following links and changed through that open
-/// file. A file with other names may be a hard link to a file outside, so it keeps its owner.
+/// The account owns these folders and may change them while root walks them, so the walk never
+/// follows a link, and it changes only what can be nothing but the update's own output: folders
+/// and regular files root owns, with a single name, on the folder's own device, created since
+/// the update began. Anything else, such as an older file the account linked in, keeps its owner.
 #[cfg(unix)]
 pub(crate) fn give_back() -> Result<(), PluginError> {
+    let Some(began) = update_began() else {
+        return Ok(());
+    };
+
     if !krabb_file::system() || !crate::access::superuser() {
         return Ok(());
     }
 
     let (uid, gid) = account()?;
-    let (uid, gid) = (rustix::fs::Uid::from_raw(uid), rustix::fs::Gid::from_raw(gid));
     let layout = krabb_file::Layout::current();
 
     let mut folders =
@@ -291,77 +329,35 @@ pub(crate) fn give_back() -> Result<(), PluginError> {
     folders.sort();
     folders.dedup();
 
+    let mut skipped = 0;
+
     for folder in folders {
-        let flags = rustix::fs::OFlags::RDONLY
-            | rustix::fs::OFlags::DIRECTORY
-            | rustix::fs::OFlags::NOFOLLOW
-            | rustix::fs::OFlags::CLOEXEC;
-
-        let opened = match rustix::fs::open(folder, flags, rustix::fs::Mode::empty()) {
-            Ok(opened) => opened,
-            Err(rustix::io::Errno::NOENT) => continue,
-            Err(error) => return Err(std::io::Error::from(error).into()),
-        };
-
-        walk(opened, 0, &mut |file, stat| {
-            if stat.st_uid == 0 && claimable(stat) {
-                rustix::fs::fchown(file, Some(uid), Some(gid))?;
-            }
-
-            Ok(())
-        })?;
-    }
-
-    Ok(())
-}
-
-/// Whether an entry with STAT can change owner: a folder, or a file with no other name.
-#[cfg(unix)]
-fn claimable(stat: &rustix::fs::Stat) -> bool {
-    let kind = rustix::fs::FileType::from_raw_mode(stat.st_mode);
-
-    kind == rustix::fs::FileType::Directory || stat.st_nlink == 1
-}
-
-/// Calls VISIT with FOLDER and each entry below it that opens without following a link, up to
-/// `GIVE_BACK_DEPTH` folders deep.
-#[cfg(unix)]
-fn walk(
-    folder: rustix::fd::OwnedFd,
-    depth: usize,
-    visit: &mut dyn FnMut(&rustix::fd::OwnedFd, &rustix::fs::Stat) -> rustix::io::Result<()>,
-) -> Result<(), PluginError> {
-    use rustix::fs::{FileType, Mode, OFlags};
-
-    visit(&folder, &rustix::fs::fstat(&folder)?)?;
-
-    if depth >= GIVE_BACK_DEPTH {
-        return Ok(());
-    }
-
-    // Opening never blocks on a pipe or takes a terminal, and a link fails to open at all.
-    let flags =
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
-
-    for entry in rustix::fs::Dir::read_from(&folder)? {
-        let entry = entry?;
-        let name = entry.file_name();
-
-        if name == c"." || name == c".." {
-            continue;
-        }
-
-        let Ok(file) = rustix::fs::openat(&folder, name, flags, Mode::empty()) else {
+        let Ok(opened) = rustix::fs::open(folder, DIRECTORY, rustix::fs::Mode::empty()) else {
             continue;
         };
 
-        let stat = rustix::fs::fstat(&file)?;
+        let top = rustix::fs::fstat(&opened)?;
 
-        if FileType::from_raw_mode(stat.st_mode) == FileType::Directory {
-            walk(file, depth + 1, visit)?;
-        } else {
-            visit(&file, &stat)?;
+        // Only the folders the install gave the account; one a variable points elsewhere keeps
+        // its files as they are.
+        if top.st_uid != uid {
+            continue;
         }
+
+        let mut claim =
+            Claim { owner: 0, uid, gid, began, device: top.st_dev, claimed: 0, skipped: 0 };
+
+        claim.walk(&opened, 0);
+        skipped += claim.skipped;
+
+        tracing::info!(folder = %folder.display(), claimed = claim.claimed, "Gave update files back.");
+    }
+
+    if skipped > 0 {
+        eprintln!(
+            "{skipped} entries in the system folders could not be checked, so they keep their \
+             owner."
+        );
     }
 
     Ok(())
@@ -370,6 +366,145 @@ fn walk(
 #[cfg(not(unix))]
 pub(crate) fn give_back() -> Result<(), PluginError> {
     Ok(())
+}
+
+#[cfg(unix)]
+const DIRECTORY: rustix::fs::OFlags = rustix::fs::OFlags::RDONLY
+    .union(rustix::fs::OFlags::DIRECTORY)
+    .union(rustix::fs::OFlags::NOFOLLOW)
+    .union(rustix::fs::OFlags::CLOEXEC);
+
+/// One folder's walk: what OWNER made since BEGAN on DEVICE goes to UID and GID.
+#[cfg(unix)]
+struct Claim {
+    owner: u32,
+    uid: u32,
+    gid: u32,
+    began: i64,
+    device: u64,
+    claimed: usize,
+    skipped: usize,
+}
+
+#[cfg(unix)]
+impl Claim {
+    fn walk(&mut self, folder: &rustix::fd::OwnedFd, depth: usize) {
+        use rustix::fs::{AtFlags, FileType, Mode, OFlags};
+
+        let Ok(names) = entries(folder) else {
+            self.skipped += 1;
+            return;
+        };
+
+        for name in names {
+            let Ok(stat) = rustix::fs::statat(folder, name.as_c_str(), AtFlags::SYMLINK_NOFOLLOW)
+            else {
+                continue;
+            };
+
+            match FileType::from_raw_mode(stat.st_mode) {
+                FileType::Directory if depth < GIVE_BACK_DEPTH && stat.st_dev == self.device => {
+                    let Ok(child) = rustix::fs::openat(folder, &name, DIRECTORY, Mode::empty())
+                    else {
+                        self.skipped += 1;
+                        continue;
+                    };
+
+                    if self.claim(&child, FileType::Directory) {
+                        self.walk(&child, depth + 1);
+                    }
+                }
+
+                FileType::RegularFile if stat.st_uid == self.owner && stat.st_nlink == 1 => {
+                    // Opening never blocks or takes a terminal, and a link fails to open at all.
+                    let flags = OFlags::RDONLY
+                        | OFlags::NOFOLLOW
+                        | OFlags::NONBLOCK
+                        | OFlags::NOCTTY
+                        | OFlags::CLOEXEC;
+
+                    match rustix::fs::openat(folder, &name, flags, Mode::empty()) {
+                        Ok(file) => {
+                            self.claim(&file, FileType::RegularFile);
+                        }
+
+                        Err(_) => self.skipped += 1,
+                    }
+                }
+
+                _ => {}
+            }
+        }
+    }
+
+    /// Gives FILE to the account when it is still of KIND on the folder's device, and is the
+    /// owner's single-named output since the update began; returns whether a folder may be
+    /// walked.
+    fn claim(&mut self, file: &rustix::fd::OwnedFd, kind: rustix::fs::FileType) -> bool {
+        let Ok(stat) = rustix::fs::fstat(file) else {
+            self.skipped += 1;
+            return false;
+        };
+
+        let directory = kind == rustix::fs::FileType::Directory;
+
+        let same =
+            rustix::fs::FileType::from_raw_mode(stat.st_mode) == kind && stat.st_dev == self.device;
+
+        let made = stat.st_uid == self.owner
+            && (directory || stat.st_nlink == 1)
+            && born(file, &stat).is_some_and(|born| born >= self.began);
+
+        if same && made {
+            let (uid, gid) =
+                (rustix::fs::Uid::from_raw(self.uid), rustix::fs::Gid::from_raw(self.gid));
+
+            match rustix::fs::fchown(file, Some(uid), Some(gid)) {
+                Ok(()) => self.claimed += 1,
+                Err(_) => self.skipped += 1,
+            }
+        }
+
+        same
+    }
+}
+
+/// The names in FOLDER, read before any is opened so the walk holds one folder open per level.
+#[cfg(unix)]
+fn entries(folder: &rustix::fd::OwnedFd) -> rustix::io::Result<Vec<std::ffi::CString>> {
+    let mut names = Vec::new();
+
+    for entry in rustix::fs::Dir::read_from(folder)? {
+        let name = entry?.file_name().to_owned();
+
+        if name.as_bytes() != b"." && name.as_bytes() != b".." {
+            names.push(name);
+        }
+    }
+
+    Ok(names)
+}
+
+/// When FILE was created, as Unix seconds, where the system and its file system record it.
+#[cfg(target_os = "linux")]
+fn born(file: &rustix::fd::OwnedFd, _: &rustix::fs::Stat) -> Option<i64> {
+    use rustix::fs::{AtFlags, StatxFlags};
+
+    let stat = rustix::fs::statx(file, c"", AtFlags::EMPTY_PATH, StatxFlags::BTIME).ok()?;
+
+    StatxFlags::from_bits_retain(stat.stx_mask)
+        .contains(StatxFlags::BTIME)
+        .then_some(stat.stx_btime.tv_sec)
+}
+
+#[cfg(target_os = "macos")]
+fn born(_: &rustix::fd::OwnedFd, stat: &rustix::fs::Stat) -> Option<i64> {
+    Some(stat.st_birthtime as i64)
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+fn born(_: &rustix::fd::OwnedFd, _: &rustix::fs::Stat) -> Option<i64> {
+    None
 }
 
 /// Recreates the runtime folder at boot, so the CLI finds it while the service is stopped.
@@ -436,7 +571,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn giving_back_walks_the_tree_but_never_a_link_or_a_shared_file() {
+    fn giving_back_claims_only_new_single_named_files_and_never_follows_a_link() {
         use std::os::unix::fs::MetadataExt;
 
         let root = std::env::temp_dir().join(format!("krabb-give-back-{}", std::process::id()));
@@ -447,43 +582,50 @@ mod tests {
 
         std::fs::create_dir_all(home.join("plugins/tools")).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
-        std::fs::write(home.join("config.toml"), "").unwrap();
         std::fs::write(home.join("plugins/tools/manifest.json"), "").unwrap();
         std::fs::write(outside.join("secret"), "").unwrap();
         std::fs::hard_link(outside.join("secret"), home.join("linked")).unwrap();
         std::os::unix::fs::symlink(&outside, home.join("away")).unwrap();
         std::os::unix::fs::symlink(outside.join("secret"), home.join("pointer")).unwrap();
 
-        let opened = rustix::fs::open(
-            &home,
-            rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::DIRECTORY,
-            rustix::fs::Mode::empty(),
-        )
-        .unwrap();
+        let opened = rustix::fs::open(&home, DIRECTORY, rustix::fs::Mode::empty()).unwrap();
+        let top = rustix::fs::fstat(&opened).unwrap();
+        let me = top.st_uid;
+        let manifest = home.join("plugins/tools/manifest.json");
 
-        let mut visited = Vec::new();
-        let mut claimed = Vec::new();
+        // Some file systems record no creation time, and then nothing is ever claimed.
+        let file =
+            rustix::fs::open(&manifest, rustix::fs::OFlags::RDONLY, rustix::fs::Mode::empty())
+                .unwrap();
 
-        walk(opened, 0, &mut |_, stat| {
-            visited.push(stat.st_ino);
+        let Some(created) = born(&file, &rustix::fs::fstat(&file).unwrap()) else {
+            return;
+        };
 
-            if claimable(stat) {
-                claimed.push(stat.st_ino);
-            }
+        let walk = |began| {
+            let mut claim = Claim {
+                owner: me,
+                uid: me,
+                gid: top.st_gid,
+                began,
+                device: top.st_dev,
+                claimed: 0,
+                skipped: 0,
+            };
 
-            Ok(())
-        })
-        .unwrap();
+            claim.walk(&opened, 0);
+            (claim.claimed, claim.skipped)
+        };
 
-        let inode = |path: &Path| std::fs::metadata(path).unwrap().ino();
+        // The two folders and the manifest; never the hard-linked secret or either link.
+        assert_eq!(walk(created - 60), (3, 0));
+        assert_eq!(walk(created + 3600), (0, 0));
 
-        for path in [&home, &home.join("plugins/tools"), &home.join("plugins/tools/manifest.json")]
-        {
-            assert!(claimed.contains(&inode(path)), "{}", path.display());
-        }
+        let secret = std::fs::metadata(outside.join("secret")).unwrap();
 
-        assert!(!visited.contains(&inode(&outside)));
-        assert!(!claimed.contains(&inode(&outside.join("secret"))));
+        assert_eq!(secret.nlink(), 2);
+        assert_eq!(std::fs::metadata(&manifest).unwrap().uid(), me);
+        assert!(std::fs::symlink_metadata(home.join("away")).unwrap().file_type().is_symlink());
 
         let _ = std::fs::remove_dir_all(&root);
     }

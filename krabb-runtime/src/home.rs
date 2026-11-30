@@ -123,6 +123,9 @@ pub(crate) fn child_variables(root: &Path) -> Vec<(&'static str, PathBuf)> {
         variables.extend(layout.variables().into_iter().map(|(name, path)| (name, path.into())));
     }
 
+    // A child the administrator's command starts, such as `update --finish`, acts on the same
+    // system home and can tell which files the update wrote.
+    variables.extend(crate::system::child_variables());
     variables
 }
 
