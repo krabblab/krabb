@@ -39,7 +39,7 @@ tracing.workspace = true
 unicode-width.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-rustix.workspace = true
+rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
 krabb-plugin-runner = { path = "../krabb-plugins/runner" }

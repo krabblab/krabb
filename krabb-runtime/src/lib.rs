@@ -1705,6 +1705,7 @@ pub async fn cli() -> ExitCode {
 
     if krabb_file::system() && access::superuser() {
         krabb_file::skip_file_logs();
+        system::begin();
     }
 
     if let Some(code) = system::as_account(&cli.command) {
@@ -2107,7 +2108,19 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Command::Export(args) => export_krabfile(args, json)?,
         Command::Validate(args) => validate_krabfile(args, json)?,
         Command::Import(args) => import_krabfile(args, json)?,
-        Command::Update(options) => upgrade::run(options, &home(), json).await?,
+
+        Command::Update(options) => {
+            let updated = upgrade::run(options, &home(), json).await;
+
+            // Whatever the outcome, files the update left owned by root go back to the account.
+            match (updated, system::give_back()) {
+                (Err(error), Err(owner)) => return Err(format!("{error}\n{owner}").into()),
+                (Err(error), Ok(())) | (Ok(()), Err(error)) => return Err(error),
+
+                (Ok(()), Ok(())) => {}
+            }
+        }
+
         Command::Migrate(args) => migrate::run(args, json).await?,
         Command::External(args) => external_command(args, json).await?,
     }

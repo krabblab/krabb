@@ -55,9 +55,13 @@ than in the environment of the install.
 
 An administrator's `sudo krabb` commands use the system home whenever one is installed, and
 run as the service account, so every file they write stays the service's; installing the
-service and updating Krabb keep the administrator's rights. `KRABB_<KIND>_DIR` and
-`KRABB_HOME` still move each folder, and `krabb doctor` reports `Mode: system service`.
-`krabb service uninstall` removes the service and keeps every folder.
+service and updating Krabb keep the administrator's rights. When they start the service,
+they first give the folders they created in the system folders to the account, and on Linux,
+which stops users from linking in files they do not own, their new files too where the file
+system records when files were made; links and anything older keep their owner, and Krabb
+says how many files it left as they are. `KRABB_<KIND>_DIR` and `KRABB_HOME` still move each
+folder, and `krabb doctor` reports `Mode: system service`. `krabb service uninstall` removes
+the service and keeps every folder.
 
 ## Moving An Older Home
 
