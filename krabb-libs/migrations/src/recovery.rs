@@ -88,7 +88,11 @@ fn confined(root: &Path, path: &str) -> Result<PathBuf, Error> {
 
     let plain = relative.components().all(|component| matches!(component, Component::Normal(_)));
 
-    if !plain || path.is_empty() {
+    if path.is_empty() {
+        return Err(Error::Invalid("A recovery path is empty.".into()));
+    }
+
+    if !plain {
         return Err(Error::Invalid(format!("The recovery path {path} leaves the home.")));
     }
 
