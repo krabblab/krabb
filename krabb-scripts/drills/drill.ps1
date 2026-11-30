@@ -228,7 +228,17 @@ function Test-System {
     if (Get-Service -Name Krabb -ErrorAction SilentlyContinue) {
       throw "Windows still has the Krabb service."
     }
+  } catch {
+    # Name who may reach each system folder, since access to them is what fails here.
+    $data = Join-Path $env:ProgramData "Krabb"
+    Get-ChildItem $data -Recurse -ErrorAction SilentlyContinue | Select-Object -First 40 |
+      ForEach-Object { "{0}  {1}" -f (Get-Acl $_.FullName).AccessToString, $_.FullName }
+    throw
   } finally {
+    if (Get-Service -Name Krabb -ErrorAction SilentlyContinue) {
+      & $krabb service uninstall --yes | Out-Null
+    }
+
     $saved | ForEach-Object { Set-Item "Env:$($_.Name)" $_.Value }
   }
 }

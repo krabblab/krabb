@@ -35,15 +35,37 @@ pub(crate) fn detect() {
         return;
     }
 
-    let system = krabb_file::Layout::system_standard(krabb_file::Os::current(), &|_| None);
+    #[cfg(not(windows))]
+    let installed = unit_path().is_file()
+        || krabb_file::Layout::system_standard(krabb_file::Os::current(), &|_| None)
+            .config()
+            .join("config.toml")
+            .is_file();
 
-    // On Windows the definition sits in the current home, which a person's own install has too.
-    let definition = cfg!(not(windows)) && unit_path().is_file();
-    let installed = definition || system.config().join("config.toml").is_file();
+    // Any account may create folders in ProgramData, and the definition sits in the current
+    // home, which a person's own install has too, so only a config administrators own counts.
+    #[cfg(windows)]
+    let installed = {
+        let config = windows_layout().config().to_path_buf();
+        let owned = |path: &Path| krabb_process::elevation::administered(path).unwrap_or(false);
+
+        owned(&config) && owned(&config.join("config.toml"))
+    };
 
     if installed {
         krabb_file::use_system();
     }
+}
+
+/// The system folders on Windows, in the ProgramData folder Windows names rather than any
+/// variable an administrator's terminal carries.
+#[cfg(windows)]
+pub(crate) fn windows_layout() -> krabb_file::Layout {
+    let data = krabb_process::elevation::program_data().ok();
+
+    krabb_file::Layout::system_standard(krabb_file::Os::Windows, &|name| {
+        (name == "ProgramData").then(|| data.clone()).flatten()
+    })
 }
 
 /// Runs this command again as the service account, when an administrator runs it against a
@@ -473,7 +495,7 @@ pub(crate) fn secure_updates() -> Result<Updates, PluginError> {
 pub(crate) fn prepare() -> Result<(), PluginError> {
     use crate::access::elevation::{ADMINISTRATORS, SYSTEM, folder};
 
-    let layout = krabb_file::Layout::current();
+    let layout = windows_layout();
     let service = format!("*{}", krabb_file::SERVICE_SID);
 
     let mut folders = krabb_file::Kind::ALL.map(|kind| layout.path(kind).to_path_buf()).to_vec();
@@ -563,12 +585,10 @@ pub(crate) fn give_back() -> Result<(), PluginError> {
     Ok(())
 }
 
-/// Gives what an administrator's update created in the system folders the folders' own
-/// permissions, which include the service account: a file moved in from elsewhere keeps the
-/// permissions it had there, which can leave the service out.
-///
-/// The service account may change these folders while the walk runs, so it never follows a
-/// link, and `icacls /L` changes a link itself rather than what it points to.
+/// Gives what an administrator's command made in the system folders the folders' own grants,
+/// which include the service account: a file an update moved in keeps the permissions it had
+/// where only administrators reach. Each item is checked and changed through one handle, and
+/// only what an administrator made there changes; what fails stays, and Krabb says how much.
 #[cfg(windows)]
 pub(crate) fn give_back() -> Result<(), PluginError> {
     use std::os::windows::fs::MetadataExt;
@@ -584,9 +604,11 @@ pub(crate) fn give_back() -> Result<(), PluginError> {
     };
 
     let since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(began.max(0) as u64);
-    let layout = krabb_file::Layout::current();
+    let layout = windows_layout();
+    let home = layout.data().to_path_buf();
     let mut pending = krabb_file::Kind::ALL.map(|kind| layout.path(kind).to_path_buf()).to_vec();
     let mut seen = std::collections::HashSet::new();
+    let mut left = 0;
 
     while let Some(folder) = pending.pop() {
         if !seen.insert(folder.clone()) {
@@ -608,26 +630,23 @@ pub(crate) fn give_back() -> Result<(), PluginError> {
                 continue;
             }
 
-            if metadata.created().is_ok_and(|created| created >= since) {
-                let program = krabb_process::elevation::system("icacls.exe");
-                let output = command_output(
-                    std::process::Command::new(program).arg(&path).args(["/reset", "/L", "/Q"]),
-                )?;
-
-                if !output.status.success() {
-                    return Err(format!(
-                        "Could not give {} back to the service. {}",
-                        path.display(),
-                        windows_command_detail(&output)
-                    )
-                    .into());
-                }
+            if metadata.created().is_ok_and(|created| created >= since)
+                && !krabb_file::hand_back(&path, &home).unwrap_or(false)
+            {
+                left += 1;
             }
 
             if metadata.is_dir() {
                 pending.push(path);
             }
         }
+    }
+
+    if left > 0 {
+        eprintln!(
+            "Left {left} new items in the system folders as they are, since they are links, have \
+             more than one name, or another account made them."
+        );
     }
 
     Ok(())

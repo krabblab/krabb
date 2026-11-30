@@ -1655,17 +1655,16 @@ fn system_ready(executable: &Path) -> Result<(), Box<dyn std::error::Error + Sen
             .into());
     }
 
-    // A person may replace a program in a profile, which the service would then run.
+    // Anyone who could replace the program could run anything as the service, and only
+    // Program Files keeps every other account from changing what it holds.
     let lower = |path: &Path| path.to_string_lossy().to_lowercase();
+    let protected = krabb_process::elevation::program_files()
+        .map(|folder| format!("{}\\", lower(&folder).trim_end_matches('\\')))?;
 
-    let profiles = std::env::var_os("USERPROFILE")
-        .and_then(|profile| Path::new(&profile).parent().map(lower))
-        .map(|profiles| format!("{}\\", profiles.trim_end_matches('\\')));
-
-    if profiles.is_some_and(|profiles| lower(executable).starts_with(&profiles)) {
+    if !lower(executable).starts_with(&protected) {
         return Err(format!(
-            "The service cannot run {}, which a person can change.\nInstall Krabb for everyone \
-             first, such as with `$env:KRABB_PREFIX = \"C:\\Program Files\\Krabb\"` for \
+            "The service cannot run {}, which other accounts may change.\nInstall Krabb for \
+             everyone first, such as with `$env:KRABB_PREFIX = \"C:\\Program Files\\Krabb\"` for \
              install.ps1 in an administrator terminal.",
             executable.display()
         )

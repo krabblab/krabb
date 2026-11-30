@@ -42,7 +42,9 @@ use windows_sys::Win32::{
             WaitForSingleObject,
         },
     },
-    UI::Shell::{FOLDERID_ProgramData, KF_FLAG_DEFAULT, SHGetKnownFolderPath},
+    UI::Shell::{
+        FOLDERID_ProgramData, FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+    },
 };
 
 /// The flag the owner's own program starts with to hand one admin command to the task.
@@ -82,17 +84,20 @@ pub fn root() -> io::Result<PathBuf> {
 
 /// The machine's ProgramData folder, from Windows rather than a variable anyone can set.
 pub fn program_data() -> io::Result<PathBuf> {
+    known(&FOLDERID_ProgramData)
+}
+
+/// The machine's Program Files folder, which only administrators can change.
+pub fn program_files() -> io::Result<PathBuf> {
+    known(&FOLDERID_ProgramFiles)
+}
+
+fn known(id: &windows_sys::core::GUID) -> io::Result<PathBuf> {
     let mut path = std::ptr::null_mut();
 
-    // SAFETY: the folder ID is a valid static GUID, and PATH receives a string CoTaskMemFree
-    // releases.
+    // SAFETY: ID is a valid static GUID, and PATH receives a string CoTaskMemFree releases.
     let result = unsafe {
-        SHGetKnownFolderPath(
-            &FOLDERID_ProgramData,
-            KF_FLAG_DEFAULT as u32,
-            std::ptr::null_mut(),
-            &mut path,
-        )
+        SHGetKnownFolderPath(id, KF_FLAG_DEFAULT as u32, std::ptr::null_mut(), &mut path)
     };
 
     // SAFETY: PATH is a terminated string the call allocated when it succeeded.

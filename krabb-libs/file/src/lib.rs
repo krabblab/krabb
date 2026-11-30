@@ -615,6 +615,186 @@ pub fn service(path: impl AsRef<Path>) -> io::Result<()> {
     Ok(())
 }
 
+/// Gives the item at PATH, inside the system home WITHIN, the grants of the system folders:
+/// SYSTEM, Administrators, and the service account. An update moves files in from folders only
+/// administrators reach, and a moved file keeps the permissions it had there.
+///
+/// It works on one open handle, which a link swapped in later cannot redirect, and only on what
+/// an administrator made there: an item owned by Administrators or SYSTEM, with a single name,
+/// that is not a link and really lives in WITHIN. Anything else is left as it is, and the
+/// answer says whether the item changed.
+#[cfg(windows)]
+pub fn hand_back(path: &Path, within: &Path) -> io::Result<bool> {
+    use std::os::windows::{
+        ffi::OsStringExt,
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    };
+
+    use windows_sys::Win32::{
+        Foundation::{ERROR_SUCCESS, LocalFree},
+        Security::{
+            Authorization::{
+                ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+                GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT, SetSecurityInfo,
+            },
+            DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, OWNER_SECURITY_INFORMATION,
+            PROTECTED_DACL_SECURITY_INFORMATION,
+        },
+        Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, GetFileInformationByHandle, GetFinalPathNameByHandleW,
+        },
+    };
+
+    const READ_CONTROL: u32 = 0x0002_0000;
+    const WRITE_DAC: u32 = 0x0004_0000;
+    const READ_ATTRIBUTES: u32 = 0x80;
+    const MODIFY: &str = "0x1301bf";
+
+    let file = fs::OpenOptions::new()
+        .access_mode(READ_CONTROL | WRITE_DAC | READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+
+    let handle = file.as_raw_handle();
+    let metadata = file.metadata()?;
+
+    if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Ok(false);
+    }
+
+    // SAFETY: the structure is plain C data the call fills.
+    let mut information = unsafe { std::mem::zeroed::<BY_HANDLE_FILE_INFORMATION>() };
+
+    // SAFETY: HANDLE is open and INFORMATION is sized for the answer.
+    if unsafe { GetFileInformationByHandle(handle, &mut information) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    if !metadata.is_dir() && information.nNumberOfLinks != 1 {
+        return Ok(false);
+    }
+
+    let mut buffer = vec![0_u16; 32_768];
+
+    // SAFETY: HANDLE is open and BUFFER holds the length given.
+    let length =
+        unsafe { GetFinalPathNameByHandleW(handle, buffer.as_mut_ptr(), buffer.len() as u32, 0) }
+            as usize;
+
+    if length == 0 || length >= buffer.len() {
+        return Err(io::Error::last_os_error());
+    }
+
+    let lower = |path: &Path| path.to_string_lossy().to_lowercase();
+    let real = lower(Path::new(&std::ffi::OsString::from_wide(&buffer[..length])));
+    let home = lower(&fs::canonicalize(within)?);
+
+    if !real.starts_with(&format!("{}\\", home.trim_end_matches('\\'))) {
+        return Ok(false);
+    }
+
+    let (mut owner, mut descriptor) = (std::ptr::null_mut(), std::ptr::null_mut());
+
+    // SAFETY: HANDLE is open for READ_CONTROL, and DESCRIPTOR receives the buffer OWNER points
+    // into, which LocalFree releases.
+    let read = unsafe {
+        GetSecurityInfo(
+            handle,
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+
+    if read != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(read as i32));
+    }
+
+    let mut text = std::ptr::null_mut();
+
+    // SAFETY: OWNER points into DESCRIPTOR, and TEXT receives a string LocalFree releases.
+    let converted = unsafe { ConvertSidToStringSidW(owner, &mut text) } != 0;
+
+    let sid = converted.then(|| {
+        // SAFETY: TEXT is a terminated string the call allocated.
+        let length = (0..).take_while(|index| unsafe { *text.add(*index) } != 0).count();
+
+        // SAFETY: TEXT holds LENGTH units before its terminator.
+        String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, length) })
+    });
+
+    // SAFETY: both buffers came from the calls above and are freed once.
+    unsafe {
+        if !text.is_null() {
+            LocalFree(text.cast());
+        }
+
+        LocalFree(descriptor);
+    }
+
+    if !matches!(sid.as_deref(), Some("S-1-5-32-544" | "S-1-5-18")) {
+        return Ok(false);
+    }
+
+    let inheritance = if metadata.is_dir() { "OICI" } else { "" };
+
+    let sddl = format!(
+        "D:P(A;{inheritance};FA;;;SY)(A;{inheritance};FA;;;BA)(A;{inheritance};{MODIFY};;;{SERVICE_SID})\0"
+    )
+    .encode_utf16()
+    .collect::<Vec<_>>();
+
+    let mut security = std::ptr::null_mut();
+
+    // SAFETY: SDDL is terminated, and SECURITY receives a descriptor LocalFree releases.
+    let made = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut security,
+            std::ptr::null_mut(),
+        )
+    };
+
+    if made == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    let (mut present, mut defaulted, mut dacl) = (0, 0, std::ptr::null_mut());
+
+    // SAFETY: SECURITY is valid and DACL points into it.
+    let got =
+        unsafe { GetSecurityDescriptorDacl(security, &mut present, &mut dacl, &mut defaulted) };
+
+    // SAFETY: HANDLE is open for WRITE_DAC and DACL is the list read above.
+    let written = (got != 0).then(|| unsafe {
+        SetSecurityInfo(
+            handle,
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            dacl,
+            std::ptr::null(),
+        )
+    });
+
+    // SAFETY: SECURITY came from the conversion above and is freed once.
+    unsafe { LocalFree(security.cast()) };
+
+    match written {
+        Some(ERROR_SUCCESS) => Ok(true),
+        Some(error) => Err(io::Error::from_raw_os_error(error as i32)),
+        None => Err(io::Error::last_os_error()),
+    }
+}
+
 #[cfg(windows)]
 fn owner(path: &Path) -> io::Result<String> {
     use std::os::windows::ffi::OsStrExt;
