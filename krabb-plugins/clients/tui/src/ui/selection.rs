@@ -36,14 +36,14 @@ impl Mark {
     }
 }
 
-/// Columns of a wrapped row that open TARGET when the terminal supports links. An ADDRESS shows
-/// a short form of the target, so copying puts the whole target in its place.
+/// Columns of a wrapped row that open TARGET when the terminal supports links. A SITE shows only
+/// the target's host, so copying puts the whole target in its place.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Link {
     pub(super) row: usize,
     pub(super) columns: Range<u16>,
     pub(super) target: String,
-    pub(super) address: bool,
+    pub(super) site: bool,
 }
 
 /// Wrapped rows with the marks that tell selection and copying what each row holds, and the
@@ -173,8 +173,8 @@ pub(super) fn extract(
     let mut started = false;
     let end = last.row.min(lines.len().min(marks.len()).saturating_sub(1));
 
-    // The address being copied, so one that wraps onto the next row is copied once.
-    let mut address: Option<&str> = None;
+    // The target being copied for a site, so one that wraps onto the next row is copied once.
+    let mut copying: Option<&str> = None;
 
     for row in first.row..=end {
         let mark = marks[row];
@@ -192,14 +192,14 @@ pub(super) fn extract(
             }
 
             if mark.joint != Joint::Glue {
-                address = None;
+                copying = None;
             }
         }
 
         started = true;
 
         let columns = span(mark, row, first, last);
-        let addresses = addresses(links, row);
+        let sites = sites(links, row);
 
         for (column, grapheme) in cells(&lines[row]) {
             let width = UnicodeWidthStr::width(grapheme).max(1).min(usize::from(u16::MAX)) as u16;
@@ -208,19 +208,19 @@ pub(super) fn extract(
                 continue;
             }
 
-            let shown = addresses.iter().find(|link| link.columns.contains(&column));
+            let site = sites.iter().find(|link| link.columns.contains(&column));
 
-            match shown {
-                Some(link) if address == Some(link.target.as_str()) => {}
+            match site {
+                Some(link) if copying == Some(link.target.as_str()) => {}
 
                 Some(link) => {
                     text.extend(link.target.chars().map(pasteable));
-                    address = Some(&link.target);
+                    copying = Some(&link.target);
                 }
 
                 None => {
                     text.extend(grapheme.chars().map(pasteable));
-                    address = None;
+                    copying = None;
                 }
             }
         }
@@ -229,11 +229,11 @@ pub(super) fn extract(
     text
 }
 
-/// The address links on ROW of LINKS, which are sorted by row.
-fn addresses(links: &[Link], row: usize) -> Vec<&Link> {
+/// The site links on ROW of LINKS, which are sorted by row.
+fn sites(links: &[Link], row: usize) -> Vec<&Link> {
     let first = links.partition_point(|link| link.row < row);
 
-    links[first..].iter().take_while(|link| link.row == row).filter(|link| link.address).collect()
+    links[first..].iter().take_while(|link| link.row == row).filter(|link| link.site).collect()
 }
 
 /// CHARACTER as it may reach a clipboard: control and invisible reordering marks become a

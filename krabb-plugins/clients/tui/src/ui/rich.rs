@@ -22,8 +22,8 @@ const CELL_MIN: usize = 3;
 /// Links tagged in one render. Later links still show their address but open no link.
 const LINK_TAGS: usize = 256;
 
-/// Marks the short address shown after a link label until `tag_links` reads the mark back.
-const ADDRESS: Modifier = Modifier::SLOW_BLINK;
+/// Marks the site shown after a link label until `tag_links` reads the mark back.
+const SITE: Modifier = Modifier::SLOW_BLINK;
 
 /// The longest link target a terminal is asked to open. Each cell of a tagged link carries the
 /// target, so a longer one shows only its address.
@@ -152,9 +152,11 @@ fn segments(
             let target = &links[index].1;
             let faint = Style::default().fg(Color::DarkGray);
 
-            if index < LINK_TAGS && openable(target) {
+            let site = site(target).filter(|_| index < LINK_TAGS && openable(target));
+
+            if let Some(site) = site {
                 segments.push((" (".into(), faint));
-                segments.push((site(target), tag(faint, index).add_modifier(ADDRESS)));
+                segments.push((site, tag(faint, index).add_modifier(SITE)));
                 segments.push((")".into(), faint));
             } else {
                 segments.push((format!(" ({})", visible(target)), tag(faint, index)));
@@ -165,15 +167,18 @@ fn segments(
     segments
 }
 
-/// The site TARGET points to, such as `ansa.it` for `https://www.ansa.it/sito/`, or the whole
-/// target when it names none.
-fn site(target: &str) -> String {
-    let rest = target.split_once("://").map_or(target, |(_, rest)| rest);
+/// The site an `http` or `https` TARGET points to, such as `ansa.it` for
+/// `https://www.ansa.it/sito/`, when its host is plain ASCII. Any other target shows whole, since
+/// user names, escapes, backslashes, and look-alike letters can make a host read as another.
+fn site(target: &str) -> Option<String> {
+    let rest = target.strip_prefix("https://").or_else(|| target.strip_prefix("http://"))?;
     let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-    let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
     let host = host.strip_prefix("www.").unwrap_or(host);
 
-    visible(if host.is_empty() { target } else { host })
+    let plain =
+        |character: char| character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | ':');
+
+    (!host.is_empty() && host.chars().all(plain)).then(|| host.to_owned())
 }
 
 /// The marker that opens a list item in TEXT: its indent, bullet or number, and checkbox.
@@ -444,9 +449,9 @@ fn tag_links(rows: &mut Rows, links: &[(Range<usize>, String)]) {
             let width = span.width().min(usize::from(u16::MAX)) as u16;
 
             let mark = span.style.underline_color.take();
-            let address = span.style.add_modifier.contains(ADDRESS);
+            let site = span.style.add_modifier.contains(SITE);
 
-            span.style.add_modifier.remove(ADDRESS);
+            span.style.add_modifier.remove(SITE);
 
             if let Some(Color::Indexed(index)) = mark
                 && let Some((_, target)) = links.get(usize::from(index))
@@ -457,7 +462,7 @@ fn tag_links(rows: &mut Rows, links: &[(Range<usize>, String)]) {
                         if last.row == row
                             && last.columns.end == column
                             && last.target == *target
-                            && last.address == address =>
+                            && last.site == site =>
                     {
                         last.columns.end = column.saturating_add(width);
                     }
@@ -466,7 +471,7 @@ fn tag_links(rows: &mut Rows, links: &[(Range<usize>, String)]) {
                         row,
                         columns: column..column.saturating_add(width),
                         target: target.clone(),
-                        address,
+                        site,
                     }),
                 }
             }
@@ -870,11 +875,11 @@ mod tests {
         let source = "[ANSA](https://www.ansa.it/sito/notizie/cronaca/2026/11/29/agenda.html) \
                       and [mail](mailto:desk@example.com)";
 
+        let shown = text(&render(source, 200));
         let rows = render(source, 22);
-        let shown = text(&rows);
 
         assert!(shown.contains("(ansa.it)"));
-        assert!(shown.contains("(example.com)"));
+        assert!(shown.contains("(mailto:desk@example.com)"));
         assert!(!shown.contains("/sito/"));
 
         let first = super::super::selection::Point { row: 0, column: 0 };
@@ -888,8 +893,17 @@ mod tests {
              (mailto:desk@example.com)"
         );
 
-        assert_eq!(site("https://user@www.example.org:8080/a?b#c"), "example.org:8080");
-        assert_eq!(site("file:///tmp/a"), "file:///tmp/a");
+        assert_eq!(site("https://www.example.org:8080/a?b#c").as_deref(), Some("example.org:8080"));
+
+        for misleading in [
+            "https://evil.com\\@bank.com/",
+            "https://user@bank.com/",
+            "https://b%61nk.com/",
+            "https://\u{430}nsa.it/",
+            "mailto:a@evil.com,b@good.com",
+        ] {
+            assert_eq!(site(misleading), None, "{misleading}");
+        }
     }
 
     #[test]
@@ -901,12 +915,12 @@ mod tests {
         assert_eq!(
             rows.links,
             [
-                Link { row: 0, columns: 4..8, target: "https://ansa.it".into(), address: false },
-                Link { row: 0, columns: 10..17, target: "https://ansa.it".into(), address: true },
+                Link { row: 0, columns: 4..8, target: "https://ansa.it".into(), site: false },
+                Link { row: 0, columns: 10..17, target: "https://ansa.it".into(), site: true },
             ]
         );
 
-        assert!(spans_of(&rows).iter().all(|span| !span.style.add_modifier.contains(ADDRESS)));
+        assert!(spans_of(&rows).iter().all(|span| !span.style.add_modifier.contains(SITE)));
 
         assert!(spans_of(&rows).iter().all(|span| span.style.underline_color.is_none()));
         assert!(styled(&rows, "ANSA").add_modifier.contains(Modifier::UNDERLINED));
@@ -921,8 +935,7 @@ mod tests {
 
         buffer.set_string(0, 0, "ab界", Style::default());
 
-        let link =
-            Link { row: 0, columns: 1..4, target: "https://x.example".into(), address: false };
+        let link = Link { row: 0, columns: 1..4, target: "https://x.example".into(), site: false };
 
         hyperlink(&mut buffer, Rect::new(0, 0, 6, 1), 0, &link);
 

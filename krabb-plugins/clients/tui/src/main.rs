@@ -4977,9 +4977,9 @@ fn stream_text(request: Request) -> Option<String> {
     params["event"]["text"].as_str().map(str::to_owned)
 }
 
-/// The progress lines shown in one turn, and streamed text held back while it may only repeat
-/// one. A provider can stream the plan it also sent as a progress update, which would otherwise
-/// show the same line twice until the turn ends.
+/// The progress lines shown since the last streamed text, and streamed text held back while it
+/// may only repeat one. A provider can stream the plan it also sent as a progress update, which
+/// would otherwise show the same line twice until the turn ends.
 #[derive(Default)]
 struct Echo {
     progress: Vec<String>,
@@ -4990,8 +4990,9 @@ struct Echo {
 impl Echo {
     /// The part of TEXT to show: nothing while the streamed text so far may still repeat a
     /// progress line, the rest once it has repeated one whole, and everything held once it
-    /// differs. The space after a repeat goes too, so the reply still starts the draft.
-    fn pass(&mut self, text: &str) -> String {
+    /// differs. The space after a repeat goes too, so the reply still starts the draft. Once text
+    /// shows, later text is the reply itself, so it is never taken for a repeat.
+    fn shown(&mut self, text: &str) -> String {
         let text = if self.repeated { text.trim_start() } else { text };
 
         if text.is_empty() {
@@ -5019,6 +5020,11 @@ impl Echo {
 
             self.held.clear();
             self.repeated = rest.is_empty();
+
+            if !rest.is_empty() {
+                self.progress.clear();
+            }
+
             return rest;
         }
 
@@ -5026,7 +5032,14 @@ impl Echo {
             return String::new();
         }
 
+        self.progress.clear();
         std::mem::take(&mut self.held)
+    }
+
+    /// Forgets held text after a tool step, which ends the text it belonged to.
+    fn step(&mut self) {
+        self.held.clear();
+        self.repeated = false;
     }
 }
 
@@ -5209,7 +5222,7 @@ async fn control_as(
                     }
 
                     streamed.clear();
-                    echo.held.clear();
+                    echo.step();
                     continue;
                 }
 
@@ -5230,7 +5243,7 @@ async fn control_as(
 
                 if value["event"] == "text" {
                     if let Some(text) = value["text"].as_str() {
-                        let text = if system_output { text.to_owned() } else { echo.pass(text) };
+                        let text = if system_output { text.to_owned() } else { echo.shown(text) };
                         let text = text.as_str();
 
                         streamed.push_str(text);
@@ -9019,6 +9032,26 @@ mod tests {
                 super::EngineEvent::Progress("I'll check the news.".into()),
                 super::EngineEvent::AssistantText("Here are ".into()),
                 super::EngineEvent::AssistantText("the headlines.".into()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reply_that_later_quotes_the_plan_keeps_it() {
+        let events = streamed_events(vec![
+            json!({"event":"system", "progress":true, "text":"Check the news."}),
+            json!({"event":"text", "text":"Steps:\n"}),
+            json!({"event":"text", "text":"Check the news."}),
+            json!({"done":true, "text":"Steps:\nCheck the news."}),
+        ])
+        .await;
+
+        assert_eq!(
+            events,
+            [
+                super::EngineEvent::Progress("Check the news.".into()),
+                super::EngineEvent::AssistantText("Steps:\n".into()),
+                super::EngineEvent::AssistantText("Check the news.".into()),
             ]
         );
     }

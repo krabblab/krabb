@@ -77,6 +77,9 @@ const INPUT_CLOSED: &str = concat!(
 const INPUT_MAX_ROWS: usize = 5;
 const COMPOSER_GAP_ROWS: u16 = 1;
 const MESSAGE_GAP_ROWS: usize = 1;
+
+/// The shortest window that leaves a blank row between the tab bar and the conversation.
+const BAR_GAP_HEIGHT: u16 = 12;
 const GENERATION_FRAME_INTERVAL: Duration = Duration::from_millis(40);
 const TYPEWRITER_INTERVAL: Duration = Duration::from_millis(16);
 const SESSION_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
@@ -250,6 +253,9 @@ struct App {
     reusable_layout: Option<TranscriptLayout>,
     reveal_queue: VecDeque<String>,
     reveal_bytes: usize,
+    /// The typewriter waits for the rest of a link or table, so it stops ticking until more
+    /// text arrives or the turn ends.
+    reveal_waiting: bool,
     input: Vec<char>,
     cursor: usize,
     attachments: Vec<crate::attachments::Attachment>,
@@ -783,7 +789,9 @@ where
                 persist_pending(&home, &mut app, host).await;
             }
 
-            _ = tokio::time::sleep(TYPEWRITER_INTERVAL), if !app.reveal_queue.is_empty() => {
+            _ = tokio::time::sleep(TYPEWRITER_INTERVAL),
+                if !app.reveal_queue.is_empty() && !app.reveal_waiting =>
+            {
                 app.reveal_next();
             }
 
@@ -2442,8 +2450,6 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         || app.session_working
         || app.running_command.is_some();
 
-    let composer_gap = COMPOSER_GAP_ROWS;
-
     let picker_gap = if popup_rows > 0 { COMPOSER_GAP_ROWS } else { 0 };
 
     if app.input_cursor_needs_visibility {
@@ -2455,9 +2461,12 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
 
     // The bar appears once a second tab opens, so a single session looks as it always has.
     let (bar_area, main_area) = if app.tab_labels.len() > 1 {
+        // A short window keeps its rows for the conversation rather than the gap under the bar.
+        let gap = u16::from(frame.area().height >= BAR_GAP_HEIGHT);
+
         let rows = Layout::default()
             .direction(Direction::Vertical)
-            .constraints([Constraint::Length(1), Constraint::Length(1), Constraint::Min(1)])
+            .constraints([Constraint::Length(1), Constraint::Length(gap), Constraint::Min(1)])
             .split(frame.area());
 
         (Some(rows[0]), rows[2])
@@ -2469,7 +2478,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Min(1),
-            Constraint::Length(composer_gap),
+            Constraint::Length(COMPOSER_GAP_ROWS),
             Constraint::Length(popup_rows),
             Constraint::Length(picker_gap),
             Constraint::Length(input_rows as u16 + 2),
@@ -4546,6 +4555,7 @@ impl App {
 
     fn finish_generation(&mut self, interrupted: bool) {
         self.generation_active = false;
+        self.reveal_waiting = false;
         self.generation_started = None;
         self.interrupt_requested = false;
         self.reply_pending = false;
@@ -4966,6 +4976,8 @@ impl App {
     }
 
     fn show_output(&mut self, value: String) {
+        self.reveal_waiting = false;
+
         if self.typewriter {
             for grapheme in value.graphemes(true) {
                 if self.reveal_bytes.saturating_add(grapheme.len()) > TRANSCRIPT_LIMIT {
@@ -5003,12 +5015,19 @@ impl App {
             let opens = front == "[" || line_start && front == "|";
 
             let bytes = if opens {
-                let ahead = self.queued_ahead();
+                let (ahead, cut) = self.queued_ahead();
 
-                match reveal_step(&ahead, line_start, self.generation_active) {
+                // A cut look-ahead may hold the end of the link or table, so it can't wait on it.
+                let more = self.generation_active && !cut;
+
+                match reveal_step(&ahead, line_start, more) {
                     RevealStep::Whole(bytes) => bytes,
-                    RevealStep::Wait => break,
                     RevealStep::Plain => front.len(),
+
+                    RevealStep::Wait => {
+                        self.reveal_waiting = true;
+                        break;
+                    }
                 }
             } else {
                 front.len()
@@ -5030,19 +5049,20 @@ impl App {
         self.append_visible(&visible);
     }
 
-    /// The start of the text waiting to be revealed, up to `REVEAL_LOOKAHEAD` bytes.
-    fn queued_ahead(&self) -> String {
+    /// The start of the text waiting to be revealed, up to `REVEAL_LOOKAHEAD` bytes, and whether
+    /// more is queued beyond it.
+    fn queued_ahead(&self) -> (String, bool) {
         let mut ahead = String::new();
 
         for grapheme in &self.reveal_queue {
             if ahead.len() + grapheme.len() > REVEAL_LOOKAHEAD {
-                break;
+                return (ahead, true);
             }
 
             ahead.push_str(grapheme);
         }
 
-        ahead
+        (ahead, false)
     }
 
     fn reveal_all(&mut self) {
@@ -5945,6 +5965,29 @@ mod tests {
         let stray = format!("[{}", "x".repeat(REVEAL_LOOKAHEAD));
 
         assert_eq!(reveal_step(&stray, false, true), Plain);
+    }
+
+    #[test]
+    fn a_long_table_with_wide_characters_never_stalls_the_typewriter() {
+        let mut app = App {
+            name: "Krabb".into(),
+            session: "tui".into(),
+            generation_active: true,
+            typewriter: true,
+            ..App::default()
+        };
+
+        let rows = "| é — ✓ | 界 |\n".repeat(400);
+
+        app.push_assistant_text(format!("Intro\n{rows}"));
+
+        for _ in 0..40 {
+            app.reveal_next();
+        }
+
+        // Only the table's last rows, which may still grow, wait for the rest of the reply.
+        assert!(app.transcript.len() > super::REVEAL_LOOKAHEAD);
+        assert!(app.reveal_bytes < super::REVEAL_LOOKAHEAD);
     }
 
     #[test]
