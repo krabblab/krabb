@@ -683,6 +683,15 @@ pub(crate) fn env_for(
         }
     }
 
+    // The real desktop, which only an explicit opt-in drives, needs the person's X authority.
+    if manifest.id == "computer" {
+        for name in ["XAUTHORITY", "HOME"] {
+            if let Ok(value) = std::env::var(name) {
+                values.push((name.into(), value));
+            }
+        }
+    }
+
     if manifest.id == "browser" {
         for name in ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "KRABB_BROWSER_EGRESS_PROXY"]
         {

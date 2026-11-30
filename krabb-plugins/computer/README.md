@@ -36,6 +36,20 @@ application in the session, configure its absolute executable path and optional
 JSON argument array with `KRABB_COMPUTER_STARTUP` and
 `KRABB_COMPUTER_STARTUP_ARGS`. The model cannot choose or change that command.
 
+### Linux Real Desktop
+
+To let Krabb drive the person's own X11 desktop instead, opt in explicitly and
+name its display; Krabb uses `XAUTHORITY`, or `~/.Xauthority`, to reach it:
+
+```bash
+export KRABB_COMPUTER_MODE=interactive
+export KRABB_COMPUTER_ALLOW_HOST_CONTROL=1
+export KRABB_COMPUTER_DISPLAY=:0
+```
+
+The session then moves the real pointer and types into the real windows, so it
+sees whatever the signed-in person sees.
+
 ### macOS And Windows Interactive Desktop
 
 Set both explicit opt-in settings before starting the plugin:

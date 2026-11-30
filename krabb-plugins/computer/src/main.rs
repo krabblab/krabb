@@ -100,6 +100,9 @@ struct ComputerState {
     application: Option<Child>,
     application_group: Option<u32>,
     auth_dir: Option<PathBuf>,
+    /// The person's own X authority, when the session drives their real desktop.
+    #[cfg(target_os = "linux")]
+    host_authority: Option<PathBuf>,
 }
 
 impl Drop for ComputerState {
@@ -300,6 +303,20 @@ async fn open_with_config(
     xvfb: &str,
     startup: Option<(std::ffi::OsString, Vec<std::ffi::OsString>)>,
 ) -> krabb_core::Result<Value> {
+    if mode == "interactive" {
+        if startup.is_some() {
+            return Err(denied("KRABB_COMPUTER_STARTUP applies only to the isolated desktop."));
+        }
+
+        let host_control = std::env::var("KRABB_COMPUTER_ALLOW_HOST_CONTROL").unwrap_or_default();
+
+        let authority = std::env::var_os("XAUTHORITY").map(PathBuf::from).or_else(|| {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".Xauthority"))
+        });
+
+        return open_host(state, owner, display, host_control == "1", authority).await;
+    }
+
     if mode != "isolated" || !valid_display(display) {
         return Err(denied(
             "Computer access requires KRABB_COMPUTER_MODE=isolated and a dedicated X11 display above :0.",
@@ -451,6 +468,45 @@ async fn open_with_config(
     Ok(json!({"opened": true, "session_id": session_id, "display": display}))
 }
 
+/// Opens the person's own desktop on DISPLAY, which only an explicit opt-in allows: the session
+/// then moves their real pointer and types into their real windows.
+#[cfg(target_os = "linux")]
+async fn open_host(
+    state: &mut ComputerState,
+    owner: &str,
+    display: &str,
+    allowed: bool,
+    authority: Option<PathBuf>,
+) -> krabb_core::Result<Value> {
+    if !allowed || display.is_empty() {
+        return Err(denied(
+            "Controlling the real desktop requires KRABB_COMPUTER_MODE=interactive, \
+             KRABB_COMPUTER_ALLOW_HOST_CONTROL=1, and its display in KRABB_COMPUTER_DISPLAY.",
+        ));
+    }
+
+    if state.owner.is_some() {
+        return Err(denied("The desktop is already owned by another session."));
+    }
+
+    let authority = authority
+        .ok_or_else(|| denied("The desktop's X11 authorization is unknown, so set XAUTHORITY."))?;
+
+    if run_with_authority("xdotool", &["getdisplaygeometry"], display, &authority).await.is_err() {
+        return Err(denied("Could not reach the desktop on that display."));
+    }
+
+    let session_id = session_id()?;
+
+    state.owner = Some(owner.into());
+    state.session_id = Some(session_id.clone());
+    state.last_used = Some(std::time::Instant::now());
+    state.display = Some(display.into());
+    state.host_authority = Some(authority);
+
+    Ok(json!({"opened": true, "session_id": session_id, "display": display, "mode": "interactive"}))
+}
+
 async fn close(
     state: &mut ComputerState,
     owner: &str,
@@ -477,6 +533,11 @@ async fn close(
     state.session_id = None;
     state.last_used = None;
     state.display = None;
+
+    #[cfg(target_os = "linux")]
+    {
+        state.host_authority = None;
+    }
 
     cleanup?;
 
@@ -520,6 +581,11 @@ async fn expire_session(state: &mut ComputerState) -> krabb_core::Result<()> {
     state.last_used = None;
     state.display = None;
 
+    #[cfg(target_os = "linux")]
+    {
+        state.host_authority = None;
+    }
+
     cleanup.map(|_| ())
 }
 
@@ -536,6 +602,10 @@ fn owned_authority(
 
     #[cfg(target_os = "linux")]
     {
+        if let Some(authority) = &state.host_authority {
+            return Ok(authority.clone());
+        }
+
         state
             .auth_dir
             .as_ref()
@@ -1374,8 +1444,8 @@ fn tool_specs() -> Vec<ToolSpec> {
 mod tests {
     use super::{
         COORDINATE_LIMIT, ComputerState, InputRelease, SESSION_IDLE, TEST_COMMAND_DIRECTORY,
-        bounded_integer, mouse_button, open_with_config, owned_display, tool_specs, valid_display,
-        valid_key,
+        bounded_integer, close, mouse_button, open_host, open_with_config, owned_display,
+        tool_specs, valid_display, valid_key,
     };
 
     use krabb_core::types::Request;
@@ -1559,6 +1629,35 @@ mod tests {
         assert_eq!(closed["closed"], true);
         assert!(state.lock().await.owner.is_none());
         assert!(!auth_dir.exists());
+    }
+
+    #[tokio::test]
+    async fn drives_the_real_desktop_only_when_the_person_opts_in() {
+        let _ = fake_commands();
+        let authority = TEST_COMMAND_DIRECTORY.get().unwrap().join("Xauthority");
+        let mut state = ComputerState::default();
+
+        let refused = open_host(&mut state, "owner-a", ":0", false, Some(authority.clone())).await;
+
+        assert!(refused.is_err());
+        assert!(state.owner.is_none());
+
+        let opened =
+            open_host(&mut state, "owner-a", ":0", true, Some(authority.clone())).await.unwrap();
+
+        assert_eq!(opened["mode"], "interactive");
+        assert!(state.auth_dir.is_none(), "no isolated display was started");
+
+        let state = Mutex::new(state);
+        let displays = invoke(&state, "owner-a", "computer_displays", json!({})).await.unwrap();
+
+        assert_eq!(displays["width"], 1280);
+
+        let session = opened["session_id"].clone();
+
+        close(&mut *state.lock().await, "owner-a", &json!({"session_id": session})).await.unwrap();
+
+        assert!(state.lock().await.host_authority.is_none());
     }
 
     #[tokio::test]
