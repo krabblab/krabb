@@ -45,11 +45,21 @@ fn confine(roots: &[PathBuf], hidden: &Path) -> Confinement {
     Confinement::new(roots, &[hidden.to_path_buf()]).unwrap()
 }
 
-/// Whether `cmd /C SCRIPT` succeeds in CONFINEMENT, started in ROOT.
+/// Whether `cmd /C SCRIPT` succeeds in CONFINEMENT, started in ROOT; what it printed shows in
+/// the test's output, so a failure on a CI runner explains itself.
 fn runs(confinement: &Confinement, root: &Path, script: &str) -> bool {
     let mut command = confinement.command("cmd.exe");
 
-    command.arg("/C").raw_arg(script).current_dir(root).output().unwrap().status.success()
+    let output = command.arg("/C").raw_arg(script).current_dir(root).output().unwrap();
+
+    println!(
+        "{script}: {}\nstdout: {}\nstderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+
+    output.status.success()
 }
 
 #[test]
@@ -63,6 +73,8 @@ fn a_folder_command_reaches_only_its_folder_and_never_a_hidden_one() {
     std::fs::write(outside.0.join("note"), "kept").unwrap();
 
     let confinement = confine(std::slice::from_ref(&root.0), &hidden);
+
+    assert!(runs(&confinement, &root.0, "ver"));
 
     assert!(runs(&confinement, &root.0, "echo made> made.txt"));
     assert!(runs(&confinement, &root.0, "type made.txt"));

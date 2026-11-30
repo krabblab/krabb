@@ -155,9 +155,9 @@ pub(crate) fn container(root: &Path) -> String {
     format!("krabb.sandbox.{hash:016x}")
 }
 
-/// PROGRAM as a full path found on `PATH`, as Rust looks programs up, so CreateProcess never
-/// searches the folder a command starts in, where a workspace could plant its own `git.exe`.
-/// A path, or a name found nowhere, goes as given.
+/// PROGRAM as a full path found on `PATH`, as Rust looks programs up, so CreateProcess does not
+/// search the folder a command starts in first, where a workspace could plant its own `git.exe`.
+/// A path, or a name found nowhere on `PATH`, goes as given, and still runs confined.
 pub(crate) fn locate(program: &OsStr) -> PathBuf {
     let path = Path::new(program);
 
@@ -165,14 +165,12 @@ pub(crate) fn locate(program: &OsStr) -> PathBuf {
         return path.to_path_buf();
     }
 
-    let extensions = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
-
+    // Only programs, as Rust looks them up: a `.cmd` shim would reparse the arguments.
     let names = match path.extension() {
         Some(_) => vec![path.to_path_buf()],
 
-        None => extensions
-            .split(';')
-            .filter(|extension| !extension.is_empty())
+        None => [".exe", ".com"]
+            .iter()
             .map(|extension| {
                 let mut name = program.to_os_string();
 
@@ -256,7 +254,7 @@ fn refuse_profile(root: &Path) -> io::Result<()> {
     }
 
     let Some(profile) = profile() else {
-        return Ok(());
+        return Err(refused());
     };
 
     let lower = |path: &Path| plain(path).to_string_lossy().to_lowercase();

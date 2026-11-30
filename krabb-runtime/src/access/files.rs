@@ -52,8 +52,8 @@ pub(crate) fn sandbox_key(root: &Path) -> std::io::Result<String> {
 
     let key = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
 
-    // The daemon and the tools plugin can both start first; the first key written wins, so
-    // they never name one folder's sandbox two ways.
+    // Two host processes, such as the daemon and the CLI, can both start first; the first key
+    // written wins, so they never name one folder's sandbox two ways.
     let created = std::fs::OpenOptions::new().write(true).create_new(true).open(&path);
 
     match created {
