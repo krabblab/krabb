@@ -42,11 +42,14 @@ fn located(command: &str) -> bool {
     !command.contains(['\\', ':']) && !command.contains("//")
 }
 
+// The parser keeps only a program's name, so the path it was given by shows as a reason.
 #[cfg(target_os = "macos")]
 fn located(command: &str) -> bool {
-    let parsed = krabb_core::command::parse(command, super::dialect());
+    use krabb_core::command::Reason;
 
-    parsed.segments.iter().all(|segment| !segment.program.contains('/'))
+    let verdict = krabb_core::command::parse(command, super::dialect()).verdict();
+
+    !verdict.reasons.iter().any(|reason| matches!(reason, Reason::ProgramPath(_)))
 }
 
 #[cfg(windows)]
