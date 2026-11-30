@@ -52,6 +52,25 @@ fn stop_path(path: &Path) -> PathBuf {
     path.with_file_name("service-stop")
 }
 
+/// The lock a running launcher holds beside the settings at PATH.
+#[cfg(target_os = "windows")]
+const LAUNCHER: &str = ".logon.lock";
+
+/// The running launcher's process ID, for a stop it does not answer.
+#[cfg(target_os = "windows")]
+fn launcher_path(path: &Path) -> PathBuf {
+    path.with_file_name("service-launcher.pid")
+}
+
+/// Whether a launcher for the task at PATH runs, which Task Scheduler may no longer show after
+/// ending the task.
+#[cfg(target_os = "windows")]
+fn launching(path: &Path) -> bool {
+    let folder = path.parent().unwrap_or(Path::new("."));
+
+    matches!(crate::lock_at(folder, LAUNCHER), Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists)
+}
+
 /// The task definition for the account SID that runs DAEMON with the settings at SAVED.
 #[cfg(any(target_os = "windows", test))]
 pub(crate) fn definition(daemon: &Path, saved: &Path, sid: &str) -> String {
@@ -244,7 +263,11 @@ pub(crate) fn reinstall(
 #[cfg(target_os = "windows")]
 pub(crate) fn remove(path: &Path) -> Result<(), PluginError> {
     act(path, ServiceAction::Stop)?;
-    schtasks(&["/Delete", "/TN", TASK, "/F"], "remove the logon task")?;
+
+    // A task already deleted by hand leaves only its files to remove.
+    if state()? != ServiceState::NotInstalled {
+        schtasks(&["/Delete", "/TN", TASK, "/F"], "remove the logon task")?;
+    }
 
     match std::fs::remove_file(saved_path(path)) {
         Ok(()) => Ok(()),
@@ -254,21 +277,21 @@ pub(crate) fn remove(path: &Path) -> Result<(), PluginError> {
 }
 
 /// Starts, stops, or restarts the task defined at PATH. A stop marks itself and asks the daemon
-/// to end, so the launcher ends with it, and ends the task only when the daemon does not. A
-/// restart only asks the daemon to end: the launcher starts it again, which works when the
-/// daemon asks for it too.
+/// to end, so the launcher ends with it, and ends the launcher only when it does not. A restart
+/// only asks the daemon to end: the launcher starts it again, which works when the daemon asks
+/// for it too.
 #[cfg(target_os = "windows")]
 pub(crate) fn act(path: &Path, action: ServiceAction) -> Result<(), PluginError> {
-    let running = match state()? {
-        ServiceState::NotInstalled => {
-            return Err("The logon task is missing, so reinstall it with `krabb service install \
-                        --force`."
-                .into());
-        }
+    let state = state()?;
 
-        ServiceState::Inactive => false,
-        _ => true,
-    };
+    if state == ServiceState::NotInstalled && action != ServiceAction::Stop {
+        return Err(
+            "The logon task is missing, so reinstall it with `krabb service install --force`."
+                .into(),
+        );
+    }
+
+    let running = state == ServiceState::Active || launching(path);
 
     match action {
         ServiceAction::Start if running => Ok(()),
@@ -281,22 +304,51 @@ pub(crate) fn act(path: &Path, action: ServiceAction) -> Result<(), PluginError>
             schtasks(&["/Run", "/TN", TASK], "start the logon task")
         }
 
-        ServiceAction::Stop => {
-            krabb_file::save(stop_path(path), b"")?;
-            shutdown(path)?;
+        ServiceAction::Stop => stop(path),
+    }
+}
 
-            let deadline = std::time::Instant::now() + STOP_WAIT;
+/// Stops the launcher of the task at PATH and the daemon it runs, waiting until the launcher
+/// lets go of its lock, so no process holds the binaries an update replaces.
+#[cfg(target_os = "windows")]
+fn stop(path: &Path) -> Result<(), PluginError> {
+    krabb_file::save(stop_path(path), b"")?;
+    shutdown(path)?;
 
-            while std::time::Instant::now() < deadline {
-                if state()? == ServiceState::Inactive {
-                    return Ok(());
-                }
+    let released = || {
+        let deadline = std::time::Instant::now() + STOP_WAIT;
 
-                std::thread::sleep(std::time::Duration::from_secs(1));
+        while std::time::Instant::now() < deadline {
+            if !launching(path) {
+                return true;
             }
 
-            schtasks(&["/End", "/TN", TASK], "stop the logon task")
+            std::thread::sleep(std::time::Duration::from_secs(1));
         }
+
+        false
+    };
+
+    if released() {
+        return Ok(());
+    }
+
+    // The job ends the daemon with its launcher, so ending the launcher's tree ends both.
+    let _ = schtasks(&["/End", "/TN", TASK], "stop the logon task");
+
+    if let Ok(id) = std::fs::read_to_string(launcher_path(path)) {
+        let _ = command_output(std::process::Command::new("taskkill.exe").args([
+            "/PID",
+            id.trim(),
+            "/T",
+            "/F",
+        ]));
+    }
+
+    if released() {
+        Ok(())
+    } else {
+        Err("The logon task did not stop, so end krabb-daemon.exe in Task Manager.".into())
     }
 }
 
@@ -361,9 +413,13 @@ pub async fn task(saved: PathBuf) -> Result<(), PluginError> {
     let settings = read(&saved)?;
     let folder = saved.parent().ok_or("The logon task's settings have no folder.")?;
 
-    let Ok(_launcher) = crate::lock_at(folder, ".logon.lock") else {
-        return Ok(());
+    let _launcher = match crate::lock_at(folder, LAUNCHER) {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+        Err(error) => return Err(error.into()),
     };
+
+    krabb_file::save(launcher_path(&saved), std::process::id().to_string())?;
 
     let stop = stop_path(&saved);
     let launched = std::time::SystemTime::now();
