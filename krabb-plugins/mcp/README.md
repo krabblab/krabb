@@ -1,9 +1,5 @@
 # MCP
 
-> **Experimental:** This plugin is not fully tested and is outside the supported
-> v0.1 scope. See the [functional test matrix](../../FUNCTIONAL.md) for the
-> components included in v0.1.
-
 Install the released plugin with:
 
 ```sh
@@ -44,6 +40,40 @@ krabb service restart
   handshake, so no session state carries between calls. Resources, prompts, and
   OAuth are not offered.
 
+## Serving Krabb Agents
+
+`krabb mcp serve` lets MCP clients reach Krabb's
+[named agents](../../krabb-docs/configuration.md#remote-agents), the same agents and
+tokens the A2A server uses. It needs the daemon running and serves until interrupted.
+
+```sh
+krabb client token partner
+krabb service restart
+krabb mcp serve --listen 127.0.0.1:8789
+```
+
+- The server offers four tools: `agents_list`, `agent_send` (`agent`, `text`,
+  optional `context`), `task_read`, and `task_cancel` (`task`). A message starts a
+  durable task, and messages with the same `context` share one conversation. The
+  daemon, not the plugin, matches the token to a client, so a caller reaches only
+  the agents its client lists and only the tasks it started. A refusal the caller
+  can act on, such as an agent it may not reach, comes back as a tool error.
+- Over Streamable HTTP, clients POST JSON-RPC to `/mcp` with `Authorization: Bearer
+  <token>`. A missing or wrong token gets 401, a browser `Origin` other than a
+  loopback one gets 403, notifications get 202, and `GET` gets 405. The server
+  answers with JSON and keeps no session. It listens only on a loopback address;
+  put a reverse proxy with TLS in front to reach it from elsewhere.
+- Over stdio, an MCP client starts `krabb mcp serve --stdio` itself and sets
+  `KRABB_MCP_TOKEN` to the client's token. Only MCP messages go to standard output.
+- The server stops with its CLI. It serves eight HTTP connections at once, and a
+  caller has ten seconds to send a request.
+
+Check the server with a script that plays the host, over HTTP and stdio:
+
+```sh
+KRABB_MCP_PLUGIN="$PWD/target/debug/krabb-plugin-mcp" python3 krabb-plugins/mcp/tests/serving.py
+```
+
 ## Transport Bridge
 
 The plugin bridges MCP JSON-RPC requests over a short-lived stdio process or
@@ -71,8 +101,8 @@ cargo build --locked -p krabb-plugin-mcp
 KRABB_MCP_PLUGIN="$PWD/target/debug/krabb-plugin-mcp" python3 krabb-plugins/mcp/tests/functional.py
 ```
 
-CI runs the functional check, a scripted stdio and HTTP server, on Linux, macOS,
-and Windows.
+CI runs the functional check, a scripted stdio and HTTP server, and the server
+check on Linux, macOS, and Windows.
 
 HTTP response streams are bounded to 4 MiB, stdio frames to 1 MiB, and transport
 calls have a 30-second deadline. Oversized host protocol responses are rejected.

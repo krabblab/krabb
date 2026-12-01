@@ -660,7 +660,9 @@ takes the new token. A remote client gets tools and the shell only when its entr
 sets `tools = true` or `shell = true`, whatever the preset. It cannot answer
 approval prompts, so its approval is `off` unless set to `auto`, and `prompt` is
 refused. With `off`, tools that change anything are refused and the turn continues.
-A remote client's ID cannot be a built-in client's, and it takes no `worktree`.
+[The MCP plugin](../krabb-plugins/mcp/README.md#serving-krabb-agents) serves these
+agents too. A remote client's ID cannot be a built-in client's, and it takes no
+`worktree`.
 Agent instructions guide the model, while grants, approvals, and tool settings are
 what Krabb enforces. [The A2A plugin](../krabb-plugins/a2a/README.md#server-mode)
 serves these agents.

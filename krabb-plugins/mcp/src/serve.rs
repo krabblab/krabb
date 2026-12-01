@@ -27,19 +27,38 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const HOST_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECTIONS: usize = 8;
 
-/// The lines of an MCP client on the CLI's input, while `--stdio` serves them.
-static STDIN: OnceLock<Mutex<Option<mpsc::UnboundedSender<Value>>>> = OnceLock::new();
+/// The most client lines kept before the stdio server starts reading them.
+const PENDING_LIMIT: usize = 64;
 
-fn stdin_channel() -> &'static Mutex<Option<mpsc::UnboundedSender<Value>>> {
-    STDIN.get_or_init(|| Mutex::new(None))
+/// Where relayed client lines go: to a running stdio server, or held until one starts, since
+/// the first line can arrive before the command that starts it.
+#[derive(Default)]
+struct Relay {
+    sender: Option<mpsc::UnboundedSender<Value>>,
+    pending: Vec<Value>,
 }
 
-/// Passes one relayed `stdin` note to a stdio server, if one runs.
-pub(crate) fn stdin(params: &Value) {
-    let channel = stdin_channel().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+fn relay() -> std::sync::MutexGuard<'static, Relay> {
+    static RELAY: OnceLock<Mutex<Relay>> = OnceLock::new();
 
-    if let Some(sender) = channel.as_ref() {
-        let _ = sender.send(params.clone());
+    RELAY
+        .get_or_init(|| Mutex::new(Relay::default()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Passes one relayed `stdin` note to the stdio server, or holds it until the server starts.
+pub(crate) fn stdin(params: &Value) {
+    let mut relay = relay();
+
+    match relay.sender.as_ref() {
+        Some(sender) => {
+            let _ = sender.send(params.clone());
+        }
+
+        None if relay.pending.len() < PENDING_LIMIT => relay.pending.push(params.clone()),
+
+        None => {}
     }
 }
 
@@ -69,7 +88,15 @@ async fn stdio(token: Option<&str>, emitter: &mut Emitter) -> krabb_core::Result
 
     let (sender, mut lines) = mpsc::unbounded_channel();
 
-    *stdin_channel().lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
+    {
+        let mut relay = relay();
+
+        for held in relay.pending.drain(..) {
+            let _ = sender.send(held);
+        }
+
+        relay.sender = Some(sender);
+    }
 
     // Output is the MCP stream itself, so nothing but its messages is written there.
     while let Some(note) = tokio::select! {
@@ -97,7 +124,7 @@ async fn stdio(token: Option<&str>, emitter: &mut Emitter) -> krabb_core::Result
         }
     }
 
-    *stdin_channel().lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    relay().sender = None;
 
     Ok(json!({"stopped": true}))
 }
@@ -479,4 +506,187 @@ async fn write(
     stream.shutdown().await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOKEN: &str = "partner-token";
+
+    /// A host with one client, one agent, and one finished task.
+    fn answers(method: &str, params: &Value) -> krabb_test::host::Answer {
+        if params["token"] != TOKEN {
+            return Err((-32001, "The remote client token is not valid.".into()));
+        }
+
+        match method {
+            "host/remote.agents" => Ok(json!({"client": "partner", "agents": ["travel"]})),
+
+            "host/remote.send" if params["agent"] == "travel" => {
+                Ok(json!({"task": "task-1", "status": "queued", "context": params["context"]}))
+            }
+
+            "host/remote.send" => Err((-32003, "This client may not reach that agent.".into())),
+
+            "host/remote.task" if params["task"] == "task-1" => {
+                Ok(json!({"task": "task-1", "state": "completed", "text": "Take the train."}))
+            }
+
+            "host/remote.cancel" => Err((-32002, "The task has already ended.".into())),
+            _ => Err((-32004, "Task not found.".into())),
+        }
+    }
+
+    async fn emitter() -> Emitter {
+        krabb_test::host::emitter(crate::hello(), answers).await
+    }
+
+    fn call_tool(name: &str, arguments: Value) -> Value {
+        json!({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}})
+    }
+
+    #[tokio::test]
+    async fn mcp_messages_reach_only_what_the_host_grants() {
+        let mut emitter = emitter().await;
+
+        let initialized = answer(
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}),
+            TOKEN,
+            &mut emitter,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(initialized["result"]["protocolVersion"], VERSION);
+
+        let note = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+
+        assert!(answer(&note, TOKEN, &mut emitter).await.unwrap().is_none());
+
+        let sent = answer(
+            &call_tool("agent_send", json!({"agent": "travel", "text": "Hi"})),
+            TOKEN,
+            &mut emitter,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(sent["result"]["structuredContent"]["task"], "task-1");
+
+        for (name, arguments, text) in [
+            ("agent_send", json!({"agent": "private", "text": "x"}), "may not reach"),
+            ("task_read", json!({"task": "task-9"}), "not found"),
+            ("task_cancel", json!({"task": "task-1"}), "already ended"),
+        ] {
+            let refused = answer(&call_tool(name, arguments), TOKEN, &mut emitter).await.unwrap();
+            let result = &refused.unwrap()["result"];
+
+            assert_eq!(result["isError"], true, "{name}");
+            assert!(result["content"][0]["text"].as_str().unwrap().contains(text), "{name}");
+        }
+
+        let guessed = answer(&call_tool("agents_list", json!({})), "guess", &mut emitter).await;
+
+        assert!(matches!(guessed, Err(Refusal::Unauthorized)));
+
+        let unknown = json!({"jsonrpc": "2.0", "id": 2, "method": "prompts/list"});
+
+        assert_eq!(answer(&unknown, TOKEN, &mut emitter).await.unwrap_err().code(), -32601);
+        assert!(answer(&call_tool("missing", json!({})), TOKEN, &mut emitter).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn the_http_server_checks_tokens_origins_and_methods() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+
+        tokio::spawn(listen(listener, emitter().await));
+
+        let request = |method: &str, path: &str, headers: &str, body: &str| {
+            format!(
+                "{method} {path} HTTP/1.1\r\nHost: x\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+        };
+
+        let exchange = |text: String| {
+            let address = address.clone();
+
+            async move {
+                let mut stream = TcpStream::connect(&address).await.unwrap();
+
+                stream.write_all(text.as_bytes()).await.unwrap();
+
+                let mut response = String::new();
+
+                stream.read_to_string(&mut response).await.unwrap();
+
+                response.split_whitespace().nth(1).unwrap().parse::<u16>().unwrap()
+            }
+        };
+
+        let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
+        let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).to_string();
+        let note = json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string();
+
+        assert_eq!(exchange(request("POST", "/mcp", &bearer, &list)).await, 200);
+        assert_eq!(exchange(request("POST", "/mcp", &bearer, &note)).await, 202);
+        assert_eq!(exchange(request("POST", "/mcp", "", &list)).await, 401);
+        assert_eq!(exchange(request("GET", "/mcp", &bearer, "")).await, 405);
+        assert_eq!(exchange(request("POST", "/other", &bearer, &list)).await, 404);
+        assert_eq!(exchange(request("POST", "/mcp", &bearer, "not json")).await, 400);
+
+        let foreign = format!("{bearer}Origin: https://evil.example\r\n");
+
+        assert_eq!(exchange(request("POST", "/mcp", &foreign, &list)).await, 403);
+
+        let guessed = "Authorization: Bearer guess\r\n";
+        let tool = call_tool("agents_list", json!({})).to_string();
+
+        assert_eq!(exchange(request("POST", "/mcp", guessed, &tool)).await, 401);
+    }
+
+    #[tokio::test]
+    async fn a_stdio_server_answers_lines_including_ones_sent_before_it_started() {
+        let (sender, mut events) = tokio::sync::mpsc::channel(16);
+        let mut emitter = Emitter::new(sender);
+
+        let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).to_string();
+
+        stdin(&json!({"line": list}));
+        stdin(&json!({"line": "not json"}));
+        stdin(&json!({"line": "  "}));
+        stdin(&json!({"closed": true}));
+
+        let params = json!({"args": ["serve", "--stdio"], "token": TOKEN});
+        let stopped = run(&params, &mut emitter).await.unwrap();
+
+        assert_eq!(stopped["stopped"], true);
+
+        let first = events.recv().await.unwrap();
+        let text = first["params"]["event"]["text"].as_str().unwrap();
+
+        assert_eq!(
+            serde_json::from_str::<Value>(text).unwrap()["result"]["tools"][0]["name"],
+            "agents_list"
+        );
+
+        let second = events.recv().await.unwrap();
+
+        assert!(second["params"]["event"]["text"].as_str().unwrap().contains("-32700"));
+
+        let without = run(&json!({"args": ["serve", "--stdio"]}), &mut emitter).await;
+
+        assert!(without.unwrap_err().to_string().contains("KRABB_MCP_TOKEN"));
+
+        for wrong in [json!(["serve", "--listen", "0.0.0.0:1"]), json!(["serve", "--x"])] {
+            assert!(run(&json!({"args": wrong}), &mut emitter).await.is_err());
+        }
+
+        assert!(loopback("http://localhost:3000") && !loopback("https://evil.example"));
+    }
 }

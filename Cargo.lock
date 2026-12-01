@@ -2230,6 +2230,7 @@ dependencies = [
  "krabb-file",
  "krabb-log",
  "krabb-process",
+ "krabb-test",
  "reqwest",
  "serde",
  "serde_json",

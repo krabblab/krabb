@@ -37,6 +37,7 @@ plugins and do not have separate manual checks.
 | Discord    | [x]    |
 | Gemini     | [x]    |
 | Local      | [ ]    |
+| MCP        | [ ]    |
 | Memory     | [x]    |
 | Ollama     | [x]    |
 | OpenAI     | [x]    |
