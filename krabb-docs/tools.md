@@ -64,6 +64,23 @@ Krabb itself owns these tools, and plugins cannot register their names.
 | --- | --- |
 | `data_query` | Create, explore, and change structured databases, tables, and records. |
 
+## Computer Plugin
+
+| Tool | Purpose |
+| --- | --- |
+| `computer_open` | Claim the configured display for this session. |
+| `computer_close` | Release the owned display. |
+| `computer_displays` | Read the owned display's dimensions. |
+| `computer_windows` | List visible window titles and bounds. |
+| `computer_screenshot` | Capture the owned display as an image. |
+| `computer_move` | Move the pointer. |
+| `computer_click` | Click a mouse button. |
+| `computer_double_click` | Double click. |
+| `computer_drag` | Drag between two points. |
+| `computer_scroll` | Scroll by display steps. |
+| `computer_keypress` | Press a key or key combination. |
+| `computer_type` | Type text. |
+
 ## Experimental
 
 These plugins are outside the supported v0.1 scope.
@@ -86,23 +103,6 @@ These plugins are outside the supported v0.1 scope.
 | `browser_press` | Press a key or key combination. |
 | `browser_scroll` | Scroll an owned tab. |
 | `browser_wait` | Wait for a locator. |
-
-### Computer
-
-| Tool | Purpose |
-| --- | --- |
-| `computer_open` | Claim the configured display for this session. |
-| `computer_close` | Release the owned display. |
-| `computer_displays` | Read the owned display's dimensions. |
-| `computer_windows` | List visible window titles and bounds. |
-| `computer_screenshot` | Capture the owned display as an image. |
-| `computer_move` | Move the pointer. |
-| `computer_click` | Click a mouse button. |
-| `computer_double_click` | Double click. |
-| `computer_drag` | Drag between two points. |
-| `computer_scroll` | Scroll by display steps. |
-| `computer_keypress` | Press a key or key combination. |
-| `computer_type` | Type text. |
 
 ### Runner
 

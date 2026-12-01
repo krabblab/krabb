@@ -1,9 +1,5 @@
 # Computer Plugin
 
-> **Experimental:** This plugin is not fully tested and is outside the supported
-> v0.1 scope. See the [functional test matrix](../../FUNCTIONAL.md) for the
-> components included in v0.1.
-
 The computer plugin provides bounded pointer, keyboard, window-list, and
 screenshot tools. By default every operating system runs the session on an
 isolated desktop the person never sees: an X11 session owned by the plugin on
