@@ -231,6 +231,14 @@ async fn answer(
     )
     .await?;
 
+    // A message in reply only acknowledges the answer, so the task's own state comes from
+    // the next inspection rather than ending the operation with that message.
+    let mut result = result;
+
+    if result["status"] == "message" {
+        result["status"] = json!("working");
+    }
+
     receipt(result, Some(input.handle))
 }
 

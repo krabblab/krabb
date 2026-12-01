@@ -267,6 +267,9 @@ pub(crate) async fn start(
     Ok(ToolResult::text("The operation receipt is saved. The host will monitor its handle."))
 }
 
+const UNCONFIRMED: &str = "Krabb could not confirm that your answer reached the remote agent. \
+    Check the remote task before you answer again.";
+
 pub(crate) async fn monitor(
     context: &tasks::Context,
     task: &state::Task,
@@ -331,7 +334,12 @@ pub(crate) async fn monitor(
             .record_operation_cancel(&task.id, key)?;
     }
 
-    let answer = if cancelling {
+    let stopped = cancelling
+        || task.status.stopping()
+        || task.status.terminal()
+        || task.status == TaskStatus::Paused;
+
+    let answer = if stopped {
         None
     } else {
         context
@@ -362,9 +370,21 @@ pub(crate) async fn monitor(
 
     let result = tokio::select! {
         biased;
-        _ = context.stop.notified() => return Ok(()),
-        _ = cancel.cancelled() => return Ok(()),
-        result = tokio::time::timeout(Duration::from_secs(120), plugin.call(request)) => result,
+        _ = context.stop.notified() => None,
+        _ = cancel.cancelled() => None,
+        result = tokio::time::timeout(Duration::from_secs(120), plugin.call(request)) => Some(result),
+    };
+
+    let Some(result) = result else {
+        if answer.is_some() {
+            context.sessions.lock().map_err(|_| crate::state::POISONED)?.refuse_operation_input(
+                &task.id,
+                key,
+                UNCONFIRMED,
+            )?;
+        }
+
+        return Ok(());
     };
 
     let result = match result {
@@ -390,8 +410,7 @@ pub(crate) async fn monitor(
                 "This runner cannot pass your answer to the remote task. Cancel the task and \
                  delegate it again with your answer."
             } else {
-                "Krabb could not confirm that your answer reached the remote agent. Check the \
-                 remote task before you answer again."
+                UNCONFIRMED
             };
 
             store.refuse_operation_input(&task.id, key, text)?;
@@ -399,7 +418,9 @@ pub(crate) async fn monitor(
         }
     }
 
-    match result.and_then(|response| read_receipt(response, "Operation inspection")) {
+    let label = if answer.is_some() { "Operation answer" } else { "Operation inspection" };
+
+    match result.and_then(|response| read_receipt(response, label)) {
         Ok(receipt) => {
             let terminal = receipt.state.terminal();
 

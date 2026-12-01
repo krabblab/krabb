@@ -7,7 +7,8 @@
 The A2A plugin is a client for the released Agent2Agent Protocol 1.0 JSON-RPC
 binding. Configure `KRABB_A2A_AGENT_CARD` with an agent-card URL, then use
 `krabb a2a discover`, `krabb a2a send PROMPT`, `krabb a2a status --task ID`,
-or `krabb a2a cancel --task ID`. Add `--return-immediately` to request a
+or `krabb a2a cancel --task ID`. Add `--task ID` to `send` to continue a task,
+such as one waiting for input. Add `--return-immediately` to request a
 non-blocking task response, then poll it with `status`.
 
 The client discovers the JSON-RPC endpoint and streaming capability from the

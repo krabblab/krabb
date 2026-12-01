@@ -1483,14 +1483,49 @@ async fn an_answer_reaches_the_waiting_remote_task_once() {
 
     poll(&fixture).await;
 
-    let store = fixture.context.sessions.lock().unwrap();
-    let task = &store.tasks[&fixture.id];
+    assert_eq!(sent(&fixture).len(), 1);
+
+    {
+        let store = fixture.context.sessions.lock().unwrap();
+        let task = &store.tasks[&fixture.id];
+
+        assert_eq!(task.status, TaskStatus::Waiting);
+        assert!(task.instruction.contains("Use the 2025 report."));
+    }
+
+    adapter.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_answer_is_never_sent_after_the_person_pauses_or_cancels() {
+    for action in [Action::Pause, Action::Cancel] {
+        let fixture = fixture();
+        let (adapter, _) = waiting(&fixture).await;
+
+        answer(&fixture, Action::Steer, "Use the 2025 report.");
+        control(&fixture, action);
+        poll(&fixture).await;
+        poll(&fixture).await;
+
+        assert!(sent(&fixture).is_empty(), "{action:?}");
+
+        adapter.stop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn the_same_question_asked_again_shows_again() {
+    let fixture = fixture();
+    let (adapter, _) = waiting(&fixture).await;
+
+    fs::write(fixture.context.home.join("remote"), "waiting").unwrap();
+
+    answer(&fixture, Action::Steer, "Use the 2025 report.");
+    poll(&fixture).await;
 
     assert_eq!(sent(&fixture).len(), 1);
-    assert_eq!(task.status, TaskStatus::Waiting);
-    assert!(task.instruction.contains("Use the 2025 report."));
+    assert_eq!(notice(&fixture), "Which source should I use?");
 
-    drop(store);
     adapter.stop().await.unwrap();
 }
 

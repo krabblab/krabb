@@ -110,7 +110,14 @@ impl Store {
             }
 
             match command.action {
-                Action::Pause | Action::Cancel => task.restart = false,
+                Action::Pause | Action::Cancel => {
+                    task.restart = false;
+
+                    // The person stopped the work, so an answer they gave earlier must not go out.
+                    if let Some(operation) = task.operation.as_mut() {
+                        operation.input = None;
+                    }
+                }
 
                 Action::Steer if next == TaskStatus::Pausing => {
                     task.restart = task.deferred.is_none()

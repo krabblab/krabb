@@ -451,8 +451,15 @@ impl Store {
 
         let answer = operation.input.clone();
 
+        // Forgetting the question's detail lets the same question, asked again, show again.
         self.change(|store| {
-            store.tasks.get_mut(id).unwrap().operation.as_mut().unwrap().input = None;
+            let operation = store.tasks.get_mut(id).unwrap().operation.as_mut().unwrap();
+
+            operation.input = None;
+
+            if waiting && let Some(receipt) = operation.receipt.as_mut() {
+                receipt.detail = None;
+            }
         })?;
 
         if waiting {
