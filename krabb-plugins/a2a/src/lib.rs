@@ -913,6 +913,7 @@ mod tests {
     mod credentials;
     mod operations;
     mod replies;
+    mod serving;
 
     use super::{
         A2aConfig, A2aRequest, artifact_text, execute_with, rpc_endpoint, task_summary, task_text,

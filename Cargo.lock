@@ -2082,6 +2082,7 @@ dependencies = [
  "futures-util",
  "krabb-core",
  "krabb-log",
+ "krabb-test",
  "reqwest",
  "serde",
  "serde_json",
@@ -2096,6 +2097,7 @@ dependencies = [
  "krabb-core",
  "krabb-log",
  "krabb-process",
+ "krabb-test",
  "serde_json",
  "tokio",
 ]

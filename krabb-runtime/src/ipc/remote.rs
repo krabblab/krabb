@@ -86,11 +86,8 @@ pub(super) fn send(params: &Value, state: &State) -> io::Result<Value> {
 
     store.ensure(&session, &model)?;
 
-    // The agent's current model applies to its existing conversations too.
-    let stale = store
-        .sessions
-        .get(&session)
-        .is_some_and(|saved| saved.model != model && saved.status != "working");
+    let stale =
+        store.sessions.get(&session).is_some_and(|saved| saved.model != model && !saved.replying());
 
     // A changed agent model applies to its existing conversations, between turns only.
     if stale {
@@ -151,7 +148,8 @@ pub(super) fn cancel(params: &Value, state: &State) -> io::Result<Value> {
     tasks::apply(state, &request.task, |store| {
         let task = owned(store, &client, &request.task)?;
 
-        if task.status.terminal() {
+        // A reporting task has its result already, and A2A shows it as completed.
+        if task.status.terminal() || task.status == TaskStatus::Reporting {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, ENDED));
         }
 
@@ -298,15 +296,15 @@ mod tests {
 
         cancel(&query(ALPHA), &state).unwrap();
 
-        state.sessions.lock().unwrap().tasks.get_mut(&id).unwrap().status = TaskStatus::Completed;
-
-        assert_eq!(cancel(&query(ALPHA), &state).unwrap_err().to_string(), ENDED);
-
-        state.sessions.lock().unwrap().tasks.get_mut(&id).unwrap().status = TaskStatus::Cancelled;
-
         let status = state.sessions.lock().unwrap().tasks[&id].status;
 
         assert!(matches!(status, TaskStatus::Cancelled | TaskStatus::Cancelling), "{status:?}");
+
+        for ended in [TaskStatus::Reporting, TaskStatus::Completed] {
+            state.sessions.lock().unwrap().tasks.get_mut(&id).unwrap().status = ended;
+
+            assert_eq!(cancel(&query(ALPHA), &state).unwrap_err().to_string(), ENDED);
+        }
     }
 
     #[test]

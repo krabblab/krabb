@@ -96,7 +96,9 @@ fn output_keeps_the_end_within_the_agent_limit() {
     assert_eq!((killed.code, killed.truncated), (None, true));
 }
 
-fn shell(result: serde_json::Value) -> impl FnMut(&str, &serde_json::Value) -> super::host::Answer {
+fn shell(
+    result: serde_json::Value,
+) -> impl FnMut(&str, &serde_json::Value) -> krabb_test::host::Answer {
     move |method, params| {
         assert_eq!(method, "host/tool");
         assert_eq!(params["name"], "shell_run");
@@ -107,8 +109,11 @@ fn shell(result: serde_json::Value) -> impl FnMut(&str, &serde_json::Value) -> s
 
 #[tokio::test]
 async fn a_finished_command_answers_every_terminal_method_until_released() {
-    let emitter =
-        super::host::emitter(shell(json!({"status": 3, "stdout": "out", "stderr": "err"}))).await;
+    let emitter = krabb_test::host::emitter(
+        crate::hello(),
+        shell(json!({"status": 3, "stdout": "out", "stderr": "err"})),
+    )
+    .await;
 
     let mut terminals = crate::terminal::Terminals::new();
     let root = workspace();
@@ -147,7 +152,9 @@ async fn a_finished_command_answers_every_terminal_method_until_released() {
 
 #[tokio::test]
 async fn an_agent_keeps_at_most_sixteen_terminals() {
-    let emitter = super::host::emitter(shell(json!({"status": 0, "stdout": ""}))).await;
+    let emitter =
+        krabb_test::host::emitter(crate::hello(), shell(json!({"status": 0, "stdout": ""}))).await;
+
     let mut terminals = crate::terminal::Terminals::new();
     let params = json!({"command": "true"});
 
@@ -162,8 +169,10 @@ async fn an_agent_keeps_at_most_sixteen_terminals() {
 
 #[tokio::test]
 async fn a_refused_shell_command_is_the_agents_error() {
-    let emitter =
-        super::host::emitter(|_, _| Err((-32000, "Krabb approval blocked the tool.".into()))).await;
+    let emitter = krabb_test::host::emitter(crate::hello(), |_, _| {
+        Err((-32000, "Krabb approval blocked the tool.".into()))
+    })
+    .await;
 
     let mut terminals = crate::terminal::Terminals::new();
 

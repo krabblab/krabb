@@ -6,7 +6,7 @@ fn workspace() -> PathBuf {
 
 #[tokio::test]
 async fn files_reach_the_confined_tools_by_their_real_names() {
-    let emitter = tests::host::emitter(|method, params| {
+    let emitter = krabb_test::host::emitter(crate::hello(), |method, params| {
         assert_eq!(method, "host/tool");
 
         match params["name"].as_str().unwrap() {
@@ -37,8 +37,10 @@ async fn files_reach_the_confined_tools_by_their_real_names() {
 
 #[tokio::test]
 async fn a_tool_error_reaches_the_agent() {
-    let emitter =
-        tests::host::emitter(|_, _| Err((-32000, "Krabb approval blocked the tool.".into()))).await;
+    let emitter = krabb_test::host::emitter(crate::hello(), |_, _| {
+        Err((-32000, "Krabb approval blocked the tool.".into()))
+    })
+    .await;
 
     let path = workspace().join("notes.txt").display().to_string();
     let write = json!({"path": path, "content": "new"});

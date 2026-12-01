@@ -143,12 +143,12 @@ fn public(value: &str) -> krabb_core::Result<String> {
 }
 
 #[derive(Clone)]
-struct Server {
-    emitter: Emitter,
-    base: Arc<str>,
+pub(crate) struct Server {
+    pub(crate) emitter: Emitter,
+    pub(crate) base: Arc<str>,
 }
 
-async fn serve(listener: TcpListener, server: Server) {
+pub(crate) async fn serve(listener: TcpListener, server: Server) {
     let capacity = Arc::new(Semaphore::new(CONNECTIONS));
 
     loop {
