@@ -115,6 +115,11 @@ fn another_version_and_malformed_requests_are_refused() {
 
     assert!(foreign.contains("another Krabb version"), "{foreign}");
 
+    // A newer plugin's new request still learns that the helper must be set up again.
+    let newer = ask(&socket, br#"{"protocol":2,"op":"record_screen"}"#);
+
+    assert!(newer.contains("another Krabb version"), "{newer}");
+
     let malformed = ask(&socket, br#"{"protocol":1,"op":"delete_everything"}"#);
 
     assert!(malformed.contains("malformed"), "{malformed}");

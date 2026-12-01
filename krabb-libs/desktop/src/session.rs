@@ -39,8 +39,10 @@ const LIMIT: u64 = 256 * 1024;
 /// How long either side waits for the other to read or write a message.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The most windows one answer carries.
+/// The most windows one answer carries, and the longest title or program name in it, which
+/// together keep an answer within the message limit.
 const WINDOWS: usize = 256;
+const TEXT: usize = 256;
 
 /// What the plugin asks the helper.
 #[derive(Debug, Serialize, Deserialize)]
@@ -87,7 +89,9 @@ pub fn serve(socket: &Path, owner: u32, session: &impl Session) -> io::Result<()
     let listener = bind(socket)?;
 
     for stream in listener.incoming() {
+        // Running out of descriptors fails every accept at once; a pause keeps that from spinning.
         let Ok(stream) = stream else {
+            std::thread::sleep(Duration::from_millis(100));
             continue;
         };
 
@@ -122,11 +126,24 @@ fn answer(stream: &UnixStream, session: &impl Session) -> io::Result<()> {
 
     let line = read_line(stream)?;
 
+    // A newer plugin may ask for something this helper does not know, so the version is read
+    // on its own first to tell the person to set the helper up again.
+    let version = serde_json::from_str::<serde_json::Value>(&line)
+        .ok()
+        .and_then(|message| message.get("protocol")?.as_u64());
+
     let result = match serde_json::from_str::<Asked>(&line) {
-        Ok(asked) if asked.protocol != PROTOCOL => Err(io::Error::other(FOREIGN)),
+        _ if version.is_some_and(|version| version != u64::from(PROTOCOL)) => {
+            Err(io::Error::other(FOREIGN))
+        }
 
         Ok(Asked { request: Request::Windows, .. }) => session.windows().map(|mut windows| {
             windows.truncate(WINDOWS);
+
+            for window in &mut windows {
+                window.title = window.title.chars().take(TEXT).collect();
+                window.app = window.app.chars().take(TEXT).collect();
+            }
 
             Answer { windows: Some(windows), ..Answer::default() }
         }),

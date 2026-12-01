@@ -606,7 +606,8 @@ impl Drop for Held {
 }
 
 /// Waits until WINDOW's thread has asked for its next message ROUNDS times, so the messages
-/// posted before have been handled while the modifiers still read as held.
+/// posted before have been handled while the modifiers still read as held. A program that
+/// waits in a loop taking only sent messages can still see the key after they are let go.
 fn settle(window: HWND, rounds: usize) -> io::Result<()> {
     let deadline = Instant::now() + SETTLE;
 

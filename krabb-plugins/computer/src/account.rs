@@ -221,33 +221,62 @@ fn create(account: &str) -> Result<(), String> {
 }
 
 fn skip_setup_screens(home: &Path, user: u32) -> Result<(), String> {
-    let preferences = home.join("Library/Preferences/com.apple.SetupAssistant");
-
-    let write = |values: &[&str]| {
-        run(as_account(user, home, "/usr/bin/defaults").arg("write").arg(&preferences).args(values))
-    };
-
-    for key in SETUP_SCREENS {
-        write(&[key, "-bool", "true"])?;
-    }
-
-    let versions = [
-        ("LastSeenCloudProductVersion", "-productVersion"),
-        ("LastSeenBuddyBuildVersion", "-buildVersion"),
-    ];
-
-    for (key, flag) in versions {
-        let version = Command::new("/usr/bin/sw_vers")
+    let version = |flag: &str| -> Result<String, String> {
+        let output = Command::new("/usr/bin/sw_vers")
             .arg(flag)
             .output()
             .map_err(|error| error.to_string())?;
 
-        let version = String::from_utf8_lossy(&version.stdout).trim().to_owned();
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
 
-        write(&[key, &version])?;
+    let mut entries = SETUP_SCREENS
+        .iter()
+        .map(|key| format!("    <key>{key}</key>\n    <true/>\n"))
+        .collect::<String>();
+
+    let texts = [
+        ("LastSeenCloudProductVersion", version("-productVersion")?),
+        ("LastSeenBuddyBuildVersion", version("-buildVersion")?),
+    ];
+
+    for (key, value) in texts {
+        // A version is digits, dots, and letters; anything else would not be a version.
+        if !value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'.') {
+            return Err(format!("sw_vers returned an unexpected version: {value}"));
+        }
+
+        entries.push_str(&format!("    <key>{key}</key>\n    <string>{value}</string>\n"));
     }
 
-    write(&["LastPrivacyBundleVersion", "2"])
+    entries.push_str("    <key>LastPrivacyBundleVersion</key>\n    <integer>2</integer>\n");
+
+    // The file is written whole rather than through `defaults`: under sudo, `defaults` reaches
+    // the preferences daemon of the person who ran sudo, not the desktop account's.
+    let preferences = home.join("Library/Preferences");
+
+    run(as_account(user, home, "/bin/mkdir").arg("-p").arg(&preferences))?;
+
+    write_as_account(
+        user,
+        home,
+        &preferences.join("com.apple.SetupAssistant.plist"),
+        &plist(&entries),
+    )
+}
+
+/// A property list holding ENTRIES, which are already keys and values.
+fn plist(entries: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+    "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+{entries}</dict>
+</plist>
+"#
+    )
 }
 
 /// Copies this binary where the desktop account can run it and only root can change it.
@@ -306,23 +335,24 @@ fn launch_agent(
 
     let agent = folder.join(format!("{LABEL}.plist"));
 
-    let plist = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
-    "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
+    let arguments = [
+        helper.display().to_string(),
+        "session".into(),
+        "--owner-id".into(),
+        owner.to_string(),
+        "--socket".into(),
+        socket.display().to_string(),
+    ];
+
+    let arguments =
+        arguments.iter().map(|argument| format!("        <string>{argument}</string>\n"));
+
+    let entries = format!(
+        r#"    <key>Label</key>
     <string>{LABEL}</string>
     <key>ProgramArguments</key>
     <array>
-        <string>{helper}</string>
-        <string>session</string>
-        <string>--owner-id</string>
-        <string>{owner}</string>
-        <string>--socket</string>
-        <string>{socket}</string>
-    </array>
+{}    </array>
     <key>LimitLoadToSessionType</key>
     <string>Aqua</string>
     <key>ProcessType</key>
@@ -331,17 +361,20 @@ fn launch_agent(
     <true/>
     <key>KeepAlive</key>
     <true/>
-</dict>
-</plist>
 "#,
-        helper = helper.display(),
-        socket = socket.display(),
+        arguments.collect::<String>(),
     );
 
-    // tee writes as the account and is replaced whole, so a link at the path only ever reaches
-    // the account's own files.
+    write_as_account(user, home, &agent, &plist(&entries))?;
+
+    Ok(agent)
+}
+
+/// Writes CONTENTS to PATH as the account USER, readable by everyone, so a link planted at
+/// the path only ever reaches the account's own files.
+fn write_as_account(user: u32, home: &Path, path: &Path, contents: &str) -> Result<(), String> {
     let mut writer = as_account(user, home, "/usr/bin/tee")
-        .arg(&agent)
+        .arg(path)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .spawn()
@@ -350,19 +383,17 @@ fn launch_agent(
     writer
         .stdin
         .take()
-        .ok_or("Could not write the launch agent.")?
-        .write_all(plist.as_bytes())
+        .ok_or("Could not write as the desktop account.")?
+        .write_all(contents.as_bytes())
         .map_err(|error| error.to_string())?;
 
     let status = writer.wait().map_err(|error| error.to_string())?;
 
     if !status.success() {
-        return Err(format!("Could not write the launch agent: {status}."));
+        return Err(format!("Could not write {}: {status}.", path.display()));
     }
 
-    run(as_account(user, home, "/bin/chmod").arg("644").arg(&agent))?;
-
-    Ok(agent)
+    run(as_account(user, home, "/bin/chmod").arg("644").arg(path))
 }
 
 /// Loads AGENT into the account's open session, if there is one; a new session loads it at
