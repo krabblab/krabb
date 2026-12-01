@@ -69,6 +69,16 @@ protection starts with the next one. Run `sudo krabb status` to see that folder'
 point. After installing a release from before 0.1.0-rc.9 by hand, remove that folder.
 `krabb service uninstall` removes the service and keeps every folder.
 
+On Windows, run `krabb service install --system` in an administrator terminal, after
+installing Krabb for everyone with `$env:KRABB_PREFIX = "C:\Program Files\Krabb"` for
+`install.ps1`, since a person could change a program in their profile. The service runs as
+`NT SERVICE\Krabb`, and its folders give only SYSTEM, Administrators, and that account any
+access; the install refuses a folder another account made. Commands from an administrator
+terminal use the system home whenever one is installed. They run with the administrator's
+rights, and what they write takes the folders' permissions, so the service reads it; an
+update also gives back the files it moved in. Its update state stays in
+`%ProgramData%\krabb-updates`, which only administrators can change.
+
 ## Moving An Older Home
 
 Homes from before 0.1.0-rc.7 kept every kind in `~/.config/krabb`. Moving one into the
