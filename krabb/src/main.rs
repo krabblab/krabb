@@ -5,9 +5,16 @@ use std::{future::Future, process::ExitCode};
 #[cfg(test)]
 use krabb_runtime as _;
 
+// A command this program confines on Windows starts through it again, before any runtime.
+#[cfg(not(test))]
+fn main() -> ExitCode {
+    krabb_runtime::confined();
+    start()
+}
+
 #[tokio::main]
 #[cfg(not(test))]
-async fn main() -> ExitCode {
+async fn start() -> ExitCode {
     if let Some(code) = krabb_runtime::pdf_child() {
         return code;
     }
