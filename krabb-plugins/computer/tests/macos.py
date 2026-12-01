@@ -189,7 +189,8 @@ try:
 
     assert dimensions["width"] > 0 and dimensions["height"] > 0, dimensions
 
-    deadline = time.monotonic() + 90
+    # A fresh account takes one to two minutes to draw its first desktop on CI runners.
+    deadline = time.monotonic() + 240
 
     while lit(screenshot()) < 0.2:
         if time.monotonic() > deadline:
