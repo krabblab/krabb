@@ -1,5 +1,9 @@
 #![forbid(unsafe_code)]
 
+mod run;
+mod state;
+mod threads;
+
 use krabb_core::{
     plugin::{Emitter, serve_events_concurrent},
     types::{
@@ -36,7 +40,9 @@ impl Security {
     fn parse(token: String, origins: &str) -> krabb_core::Result<Self> {
         if token.len() < 32 || !token.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(krabb_core::Error::Denied(
-                "Set KRABB_AG_UI_TOKEN to a random token of at least 32 ASCII characters.".into(),
+                "AG-UI needs a token to protect its endpoint.\n\
+                 Set KRABB_AG_UI_TOKEN to a random token of at least 32 ASCII characters."
+                    .into(),
             ));
         }
 
@@ -49,7 +55,9 @@ impl Security {
 
         if origins.iter().any(|origin| !loopback_origin(origin) || origin.contains(['\r', '\n'])) {
             return Err(krabb_core::Error::Denied(
-                "AG-UI origins must be loopback HTTP origins.".into(),
+                "AG-UI origins must be loopback HTTP origins.\n\
+                 Set KRABB_AG_UI_ORIGINS to origins such as http://localhost:3000."
+                    .into(),
             ));
         }
 
@@ -62,11 +70,39 @@ const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 #[cfg(test)]
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(100);
 const HEADER_LIMIT: usize = 8 * 1024;
+
+/// What a browser frontend may send, for every answer and its preflight.
+const CORS: &str = "Access-Control-Allow-Methods: POST, DELETE, OPTIONS\r\n\
+                    Access-Control-Allow-Headers: Authorization, Content-Type, Accept\r\n";
+
 const BODY_LIMIT: usize = 128 * 1024;
 
-#[tokio::main]
-async fn main() -> std::process::ExitCode {
-    krabb_log::run_plugin("ag-ui", plugin_main()).await
+/// Windows gives the main thread 1 MiB of stack, which the plugin's futures outgrow, so they
+/// run on a worker thread with room to spare, as the tools plugin does.
+fn main() -> std::process::ExitCode {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .thread_stack_size(8 * 1024 * 1024)
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+
+        Err(error) => {
+            eprintln!("Could not start the AG-UI plugin runtime: {error}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+
+    runtime.block_on(async {
+        match tokio::spawn(krabb_log::run_plugin("ag-ui", plugin_main())).await {
+            Ok(code) => code,
+
+            Err(error) => {
+                eprintln!("The AG-UI plugin task failed: {error}");
+                std::process::ExitCode::FAILURE
+            }
+        }
+    })
 }
 
 async fn plugin_main() -> krabb_core::Result<()> {
@@ -112,7 +148,12 @@ async fn start_command(
     let bound_address = start_listener(address, emitter.clone(), Security::configured()?).await?;
     let mut emitter = emitter;
 
-    emitter.event(json!({"text":format!("AG-UI listening on {bound_address}")})).await?;
+    let started = format!(
+        "✓ Serving AG-UI on http://{bound_address}.\n\
+         Point your AG-UI frontend there with KRABB_AG_UI_TOKEN as its bearer token.\n"
+    );
+
+    emitter.event(json!({"text": started})).await?;
 
     tokio::signal::ctrl_c().await.map_err(|error| {
         krabb_core::Error::Protocol(format!("AG-UI shutdown signal failed: {error}."))
@@ -123,7 +164,10 @@ async fn start_command(
 
 fn listen_address(value: Option<&str>) -> krabb_core::Result<SocketAddr> {
     value.unwrap_or("127.0.0.1:8787").parse::<SocketAddr>().map_err(|error| {
-        krabb_core::Error::Denied(format!("Invalid AG-UI listen address: {error}."))
+        krabb_core::Error::Denied(format!(
+            "The AG-UI listen address is invalid because {error}.\n\
+             Set KRABB_AG_UI_LISTEN to an address such as 127.0.0.1:8787."
+        ))
     })
 }
 
@@ -151,6 +195,7 @@ async fn start_listener(
 
 async fn serve(listener: TcpListener, emitter: Emitter, security: Security) {
     let capacity = Arc::new(Semaphore::new(4));
+    let threads = threads::Threads::configured();
 
     loop {
         let (stream, _) = match listener.accept().await {
@@ -203,24 +248,31 @@ async fn serve(listener: TcpListener, emitter: Emitter, security: Security) {
 
         let emitter = emitter.clone();
         let security = security.clone();
+        let threads = threads.clone();
 
         tokio::spawn(async move {
             let _permit = permit;
 
-            if let Err(error) = handle_connection(stream, security, |params, events| async move {
-                let response = emitter
-                    .call_stream("host/model_stream", params, |event| {
-                        let _ = events.send(event);
-                        std::future::ready(Ok(()))
-                    })
-                    .await?;
-                let result = response.result.ok_or_else(|| {
-                    krabb_core::Error::Protocol("Host model request failed.".into())
-                })?;
+            if let Err(error) = handle_connection(stream, security, threads, |params, events| {
+                let emitter = emitter.clone();
 
-                serde_json::from_value(result).map_err(|error| {
-                    krabb_core::Error::Protocol(format!("Invalid host model response: {error}."))
-                })
+                async move {
+                    let response = emitter
+                        .call_stream("host/model_stream", params, |event| {
+                            let _ = events.send(event);
+                            std::future::ready(Ok(()))
+                        })
+                        .await?;
+                    let result = response.result.ok_or_else(|| {
+                        krabb_core::Error::Protocol("Host model request failed.".into())
+                    })?;
+
+                    serde_json::from_value(result).map_err(|error| {
+                        krabb_core::Error::Protocol(format!(
+                            "Invalid host model response: {error}."
+                        ))
+                    })
+                }
             })
             .await
             {
@@ -233,10 +285,11 @@ async fn serve(listener: TcpListener, emitter: Emitter, security: Security) {
 async fn handle_connection<F, Fut>(
     mut stream: TcpStream,
     security: Security,
-    generate: F,
+    threads: threads::Threads,
+    mut generate: F,
 ) -> krabb_core::Result<()>
 where
-    F: FnOnce(Value, mpsc::UnboundedSender<Value>) -> Fut,
+    F: FnMut(Value, mpsc::UnboundedSender<Value>) -> Fut,
     Fut: Future<Output = krabb_core::Result<ModelReply>>,
 {
     let request = tokio::time::timeout(REQUEST_TIMEOUT, read_request(&mut stream))
@@ -264,6 +317,19 @@ where
             .await;
     }
 
+    if request.method == "DELETE"
+        && let Some(id) = request.path.strip_prefix("/threads/")
+    {
+        let status = match threads.remove(&threads::id_from_path(id)) {
+            Ok(true) => (204, "No Content"),
+            Ok(false) => (404, "Not Found"),
+            Err(_) => (400, "Bad Request"),
+        };
+
+        return write_response(&mut stream, status.0, status.1, "application/json", "", origin)
+            .await;
+    }
+
     if request.method != "POST" || request.path != "/" {
         return write_response(&mut stream, 404, "Not Found", "application/json", "{}", origin)
             .await;
@@ -285,124 +351,76 @@ where
         }
     };
 
-    let run = match RunInput::parse(&input) {
-        Ok(run) => run,
-
-        Err(_) => {
-            return write_response(
-                &mut stream,
-                400,
-                "Bad Request",
-                "application/json",
-                "{\"error\":\"Invalid AG-UI run input.\"}",
-                origin,
-            )
-            .await;
-        }
-    };
-
-    write_sse_headers(&mut stream, origin).await?;
-    write_sse_event(
-        &mut stream,
-        &json!({"type":"RUN_STARTED","threadId":run.thread_id,"runId":run.run_id}),
-    )
-    .await?;
-
-    if let Some(state) = run.state.as_ref() {
-        write_sse_event(&mut stream, &json!({"type":"STATE_SNAPSHOT","snapshot":state})).await?;
-    }
-
-    let params = run.model_request();
-    let (event_sender, mut event_receiver) = mpsc::unbounded_channel();
-    let generation = generate(params, event_sender);
-    tokio::pin!(generation);
-    let mut stream_state = RunStream::new(&run);
-    let mut disconnect_probe = [0_u8; 1];
-
-    loop {
-        tokio::select! {
-            disconnected = stream.read(&mut disconnect_probe) => {
-                if disconnected.is_err() || disconnected.is_ok_and(|read| read == 0) {
-                    break;
-                }
-            }
-
-            result = &mut generation => {
-                match result {
-                    Ok(reply) => {
-                        while let Ok(event) = event_receiver.try_recv() {
-                            for event in stream_state.push(&run, event)? {
-                                write_sse_event(&mut stream, &event).await?;
-                            }
-                        }
-
-                        for event in stream_state.fallback(&run, &reply)? {
-                            write_sse_event(&mut stream, &event).await?;
-                        }
-
-                        for event in stream_state.finish(&run, &reply) {
-                            write_sse_event(&mut stream, &event).await?;
-                        }
-                    }
-
-                    Err(_) => {
-                        let event = json!({
-            "type":"RUN_ERROR",
-            "threadId":run.thread_id,
-            "runId":run.run_id,
-            "message":"The configured model request failed.",
-            "code":"MODEL_REQUEST_FAILED"
-                        });
-
-                        write_sse_event(&mut stream, &event).await?;
-                    }
-                }
-
-                break;
-            }
-
-            Some(event) = event_receiver.recv() => {
-                for event in stream_state.push(&run, event)? {
-                    write_sse_event(&mut stream, &event).await?;
-                }
-            }
-        }
-    }
-
-    finish_sse(&mut stream).await
+    run::respond(&mut stream, origin, &threads, input, &mut generate).await
 }
 
 struct RunStream {
+    failed: bool,
+    /// The round's message ID, from which its tool call IDs are made.
+    base: String,
     message_id: String,
     message_open: bool,
     text: String,
-    tools: Vec<Value>,
     pending_tools: Vec<String>,
     error: Option<String>,
-    index: usize,
+    /// The tool calls streamed, by the ID the frontend saw, name, and arguments.
+    calls: Vec<(String, String, Value)>,
+    /// Messages started again after the final text differed from the streamed one.
+    restarts: usize,
 }
 
 impl RunStream {
-    fn new(run: &RunInput) -> Self {
-        Self {
-            message_id: format!("{}-message", run.run_id),
-            message_open: false,
-            text: String::new(),
-            tools: Vec::new(),
-            pending_tools: Vec::new(),
-            error: None,
-            index: 0,
+    /// The ID of the assistant message of one ROUND, so continued rounds never reuse one.
+    fn message_id(run: &RunInput, round: usize) -> String {
+        match round {
+            0 => format!("{}-message", run.run_id),
+            round => format!("{}-message-round-{round}", run.run_id),
         }
     }
 
-    fn push(&mut self, run: &RunInput, value: Value) -> krabb_core::Result<Vec<Value>> {
+    /// The ID for the tool call at PLACE in this round when the model gave none.
+    fn tool_id(&self, place: usize) -> String {
+        format!("{}-tool-{place}", self.base)
+    }
+
+    /// Takes the model's error from REPLY when the stream did not carry one, so a failed round
+    /// is known before anything it asked for is applied.
+    fn fail(&mut self, reply: &ModelReply) -> bool {
+        if self.error.is_none() {
+            self.error = reply.events.iter().find_map(|event| match event {
+                Event::Error { message } => Some(message.clone()),
+                _ => None,
+            });
+        }
+
+        self.error.is_some()
+    }
+
+    /// The event that closes the open text message, so other events never land inside it.
+    fn close(&mut self) -> Option<Value> {
+        let open = std::mem::take(&mut self.message_open);
+
+        open.then(|| json!({"type":"TEXT_MESSAGE_END","messageId":self.message_id}))
+    }
+
+    fn new(run: &RunInput, round: usize) -> Self {
+        Self {
+            failed: false,
+            base: Self::message_id(run, round),
+            message_id: Self::message_id(run, round),
+            message_open: false,
+            text: String::new(),
+            pending_tools: Vec::new(),
+            error: None,
+            calls: Vec::new(),
+            restarts: 0,
+        }
+    }
+
+    fn push(&mut self, value: Value) -> krabb_core::Result<Vec<Value>> {
         let event: Event = serde_json::from_value(value).map_err(|error| {
             krabb_core::Error::Protocol(format!("Invalid model stream event: {error}."))
         })?;
-
-        if matches!(event, Event::Tool { .. }) {
-            self.tools.push(serde_json::to_value(&event)?);
-        }
 
         let mapped = match event {
             Event::Text { text } | Event::Done { text } if !text.is_empty() => {
@@ -421,9 +439,15 @@ impl RunStream {
             }
 
             Event::Tool { name, args, id, .. } => {
-                let tool_call_id =
-                    id.unwrap_or_else(|| format!("{}-tool-{}", run.run_id, self.index));
-                self.index += 1;
+                let tool_call_id = id.unwrap_or_else(|| self.tool_id(self.calls.len()));
+
+                self.calls.push((tool_call_id.clone(), name.clone(), args.clone()));
+
+                // State changes are the plugin's to answer and never reach the frontend.
+                if name == state::TOOL {
+                    return Ok(Vec::new());
+                }
+
                 self.pending_tools.push(tool_call_id.clone());
                 vec![
                     json!({"type":"TOOL_CALL_START","toolCallId":tool_call_id,"toolCallName":name,"parentMessageId":self.message_id}),
@@ -443,22 +467,32 @@ impl RunStream {
         Ok(mapped)
     }
 
-    fn fallback(&mut self, run: &RunInput, reply: &ModelReply) -> krabb_core::Result<Vec<Value>> {
+    fn fallback(&mut self, reply: &ModelReply) -> krabb_core::Result<Vec<Value>> {
         let mut events = Vec::new();
 
-        let mut delivered = self.tools.clone();
+        // A final call may carry details its streamed copy lacked, so calls match by name and
+        // arguments alone.
+        let mut delivered = self
+            .calls
+            .iter()
+            .map(|(_, name, args)| (name.clone(), args.clone()))
+            .collect::<Vec<_>>();
 
         for event in &reply.events {
-            if matches!(event, Event::Text { .. } | Event::Done { .. }) {
-                continue;
-            }
+            match event {
+                Event::Text { .. } | Event::Done { .. } => {}
 
-            let value = serde_json::to_value(event)?;
+                Event::Tool { name, args, .. } => {
+                    let seen = delivered.iter().position(|call| call.0 == *name && call.1 == *args);
 
-            if let Some(index) = delivered.iter().position(|seen| seen == &value) {
-                delivered.remove(index);
-            } else {
-                events.extend(self.push(run, value)?);
+                    if let Some(index) = seen {
+                        delivered.remove(index);
+                    } else {
+                        events.extend(self.push(serde_json::to_value(event)?)?);
+                    }
+                }
+
+                _ => events.extend(self.push(serde_json::to_value(event)?)?),
             }
         }
 
@@ -478,6 +512,9 @@ impl RunStream {
         let missing = match krabb_core::types::continuation(&self.text, &final_text) {
             Some(missing) => missing.to_owned(),
 
+            // A reply that ends with tool calls alone leaves the streamed text as the answer.
+            None if final_text.is_empty() => String::new(),
+
             None => {
                 if self.message_open {
                     events.push(json!({"type":"TEXT_MESSAGE_END","messageId":self.message_id}));
@@ -485,51 +522,30 @@ impl RunStream {
                 }
 
                 self.text.clear();
-                self.index += 1;
-                self.message_id = format!("{}-message-{}", run.run_id, self.index);
+                self.restarts += 1;
+                self.message_id = format!("{}-{}", self.base, self.restarts);
                 final_text
             }
         };
 
         if !missing.is_empty() {
-            events.extend(self.push(run, serde_json::to_value(Event::Text { text: missing })?)?);
+            events.extend(self.push(serde_json::to_value(Event::Text { text: missing })?)?);
         }
 
         Ok(events)
     }
 
-    fn finish(&mut self, run: &RunInput, reply: &ModelReply) -> Vec<Value> {
-        if self.error.is_none() {
-            self.error = reply.events.iter().find_map(|event| match event {
-                Event::Error { message } => Some(message.clone()),
-                _ => None,
-            });
-        }
+    /// The events that close this generation: the whole run, unless it CONTINUES with the
+    /// results of state changes.
+    fn finish(&mut self, run: &RunInput, reply: &ModelReply, continues: bool) -> Vec<Value> {
+        self.fail(reply);
 
-        if self.pending_tools.is_empty() {
-            self.pending_tools = reply
-                .events
-                .iter()
-                .enumerate()
-                .filter_map(|(index, event)| {
-                    if let Event::Tool { id, .. } = event {
-                        Some(id.clone().unwrap_or_else(|| format!("{}-tool-{index}", run.run_id)))
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-        }
-
-        let mut events = Vec::new();
-
-        if self.message_open {
-            events.push(json!({"type":"TEXT_MESSAGE_END","messageId":self.message_id}));
-        }
+        let mut events = self.close().into_iter().collect::<Vec<_>>();
 
         if let Some(message) = self.error.take() {
+            self.failed = true;
             events.push(json!({"type":"RUN_ERROR","threadId":run.thread_id,"runId":run.run_id,"message":message,"code":"MODEL_RUN_FAILED"}));
-        } else {
+        } else if !continues {
             let outcome = if self.pending_tools.is_empty() {
                 json!({"type":"success"})
             } else {
@@ -667,7 +683,7 @@ async fn write_response(
         .unwrap_or_default();
 
     let response = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {content_length}\r\n{access_control_origin}Access-Control-Allow-Methods: POST, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Accept\r\nConnection: close\r\n\r\n{body}"
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {content_length}\r\n{access_control_origin}{CORS}Connection: close\r\n\r\n{body}"
     );
 
     stream
@@ -681,7 +697,7 @@ async fn write_sse_headers(stream: &mut TcpStream, origin: Option<&str>) -> krab
         .map(|value| format!("Access-Control-Allow-Origin: {value}\r\nVary: Origin\r\n"))
         .unwrap_or_default();
     let headers = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nTransfer-Encoding: chunked\r\n{access_control_origin}Access-Control-Allow-Methods: POST, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Accept\r\nConnection: close\r\n\r\n"
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nTransfer-Encoding: chunked\r\n{access_control_origin}{CORS}Connection: close\r\n\r\n"
     );
 
     stream.write_all(headers.as_bytes()).await?;
@@ -712,7 +728,6 @@ struct RunInput {
     run_id: String,
     messages: Vec<Message>,
     tools: Vec<ToolSpec>,
-    state: Option<Value>,
 }
 
 impl RunInput {
@@ -855,6 +870,13 @@ impl RunInput {
                     return Err(krabb_core::Error::Limit("AG-UI tool name is too long.".into()));
                 }
 
+                if name == state::TOOL {
+                    return Err(krabb_core::Error::Protocol(format!(
+                        "AG-UI tool name {} is the plugin's own.",
+                        state::TOOL
+                    )));
+                }
+
                 Ok(ToolSpec {
                     name: name.to_owned(),
                     description: tool["description"].as_str().map(str::to_owned),
@@ -903,7 +925,6 @@ impl RunInput {
                 .to_owned(),
             messages,
             tools,
-            state,
         })
     }
 
@@ -917,111 +938,13 @@ impl RunInput {
             tools: self.tools.clone(),
         })
     }
-
-    #[cfg(test)]
-    fn events(&self, reply: &ModelReply) -> Vec<Value> {
-        let mut events = Vec::new();
-        let mut message_open = false;
-        let mut text_seen = false;
-        let mut pending_tools = Vec::new();
-        let message_id = format!("{}-message", self.run_id);
-        let mut error = None;
-
-        for (index, event) in reply.events.iter().enumerate() {
-            match event {
-                Event::Text { text } | Event::Done { text } => {
-                    if !text.is_empty() {
-                        if !message_open {
-                            events.push(json!({
-                                "type":"TEXT_MESSAGE_START",
-                                "messageId":message_id,
-                                "role":"assistant"
-                            }));
-                            message_open = true;
-                        }
-
-                        text_seen = true;
-                        events.push(json!({
-                            "type":"TEXT_MESSAGE_CONTENT",
-                            "messageId":message_id,
-                            "delta":text
-                        }));
-                    }
-                }
-
-                Event::Tool { name, args, id, .. } => {
-                    let tool_call_id =
-                        id.clone().unwrap_or_else(|| format!("{}-tool-{index}", self.run_id));
-                    pending_tools.push(tool_call_id.clone());
-                    events.push(json!({
-                        "type":"TOOL_CALL_START",
-                        "toolCallId":tool_call_id,
-                        "toolCallName":name,
-                        "parentMessageId":message_id
-                    }));
-                    events.push(json!({
-                        "type":"TOOL_CALL_ARGS",
-                        "toolCallId":tool_call_id,
-                        "delta":args.to_string()
-                    }));
-                    events.push(json!({"type":"TOOL_CALL_END","toolCallId":tool_call_id}));
-                }
-
-                Event::Error { message } => error = Some(message.clone()),
-
-                Event::Context { .. } => {}
-            }
-        }
-
-        if !text_seen && !reply.text.is_empty() {
-            events.push(json!({
-                "type":"TEXT_MESSAGE_START",
-                "messageId":message_id,
-                "role":"assistant"
-            }));
-            events.push(json!({
-                "type":"TEXT_MESSAGE_CONTENT",
-                "messageId":message_id,
-                "delta":reply.text
-            }));
-            message_open = true;
-        }
-
-        if message_open {
-            events.push(json!({"type":"TEXT_MESSAGE_END","messageId":message_id}));
-        }
-
-        if let Some(message) = error {
-            events.push(json!({
-                "type":"RUN_ERROR",
-                "threadId":self.thread_id,
-                "runId":self.run_id,
-                "message":message,
-                "code":"MODEL_RUN_FAILED"
-            }));
-        } else {
-            let outcome = if pending_tools.is_empty() {
-                json!({"type":"success"})
-            } else {
-                json!({"type":"success","pendingToolCallIds":pending_tools})
-            };
-
-            events.push(json!({
-                "type":"RUN_FINISHED",
-                "threadId":self.thread_id,
-                "runId":self.run_id,
-                "outcome":outcome
-            }));
-        }
-
-        events
-    }
 }
 
 #[cfg(test)]
 mod tests {
     mod admission;
     mod replies;
+    mod rounds;
 
     #[test]
     fn validates_authentication_configuration() {
@@ -1077,10 +1000,11 @@ mod tests {
             let mut client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
             let (server, _) = listener.accept().await.unwrap();
             client.write_all(fragment.as_bytes()).await.unwrap();
-            let result = handle_connection(server, test_security(), |_, _| async {
-                panic!("stalled request reached model")
-            })
-            .await;
+            let result =
+                handle_connection(server, test_security(), threads::Threads::off(), |_, _| async {
+                    panic!("stalled request reached model")
+                })
+                .await;
 
             assert!(result.unwrap_err().to_string().contains("timed out"));
         }
@@ -1110,10 +1034,18 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let mut client = TcpStream::connect(address).await.unwrap();
         let (server, _) = listener.accept().await.unwrap();
-        let handler =
-            tokio::spawn(handle_connection(server, test_security(), move |_, _| async move {
-                Ok(reply)
-            }));
+        let mut reply = Some(reply);
+
+        let handler = tokio::spawn(handle_connection(
+            server,
+            test_security(),
+            threads::Threads::off(),
+            move |_, _| {
+                let reply = reply.take().expect("one generation");
+
+                async move { Ok(reply) }
+            },
+        ));
 
         client.write_all(request.as_bytes()).await.unwrap();
 
@@ -1129,9 +1061,12 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let mut client = TcpStream::connect(address).await.unwrap();
         let (server, _) = listener.accept().await.unwrap();
-        let handler = tokio::spawn(handle_connection(server, test_security(), |_, _| async {
-            Err(krabb_core::Error::Denied("model unavailable".into()))
-        }));
+        let handler = tokio::spawn(handle_connection(
+            server,
+            test_security(),
+            threads::Threads::off(),
+            |_, _| async { Err(krabb_core::Error::Denied("model unavailable".into())) },
+        ));
 
         client.write_all(request.as_bytes()).await.unwrap();
 
@@ -1149,6 +1084,20 @@ mod tests {
         let (mut server, _) = listener.accept().await.unwrap();
         client.write_all(bytes).await.unwrap();
         read_request(&mut server).await
+    }
+
+    /// The events the run streams for REPLY when its events arrive as the model streams them.
+    fn shipped(run: &RunInput, reply: &ModelReply) -> Vec<Value> {
+        let mut stream = RunStream::new(run, 0);
+        let mut events = Vec::new();
+
+        for event in &reply.events {
+            events.extend(stream.push(serde_json::to_value(event).unwrap()).unwrap());
+        }
+
+        events.extend(stream.fallback(reply).unwrap());
+        events.extend(stream.finish(run, reply, false));
+        events
     }
 
     fn reply(text: &str) -> ModelReply {
@@ -1182,16 +1131,16 @@ mod tests {
         };
 
         for streamed_tool in [false, true] {
-            let mut stream = RunStream::new(&run);
-            stream.push(&run, json!({"kind":"text", "text":"part"})).unwrap();
+            let mut stream = RunStream::new(&run, 0);
+            stream.push(json!({"kind":"text", "text":"part"})).unwrap();
 
             if streamed_tool {
-                stream.push(&run, serde_json::to_value(&tool).unwrap()).unwrap();
+                stream.push(serde_json::to_value(&tool).unwrap()).unwrap();
             }
 
             let mut reply = reply("partial response");
             reply.events = vec![Event::Text { text: "partial response".into() }, tool.clone()];
-            let events = stream.fallback(&run, &reply).unwrap();
+            let events = stream.fallback(&reply).unwrap();
 
             assert_eq!(stream.text, "partial response");
             assert_eq!(
@@ -1205,7 +1154,7 @@ mod tests {
             );
 
             assert_eq!(stream.pending_tools, vec!["call"]);
-            assert!(stream.fallback(&run, &reply).unwrap().is_empty());
+            assert!(stream.fallback(&reply).unwrap().is_empty());
         }
     }
 
@@ -1214,11 +1163,15 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
         let (server, _) = listener.accept().await.unwrap();
-        let handler =
-            tokio::spawn(handle_connection(server, test_security(), |_, events| async move {
+        let handler = tokio::spawn(handle_connection(
+            server,
+            test_security(),
+            threads::Threads::off(),
+            |_, events| async move {
                 events.send(json!({"kind":"text", "text":"part"})).unwrap();
                 Ok(reply("partial response"))
-            }));
+            },
+        ));
         let body =
             r#"{"threadId":"thread","runId":"run","messages":[{"role":"user","content":"hello"}]}"#;
         client.write_all(format!(
@@ -1244,8 +1197,8 @@ mod tests {
         .unwrap();
 
         assert_eq!(run.messages[0].content, vec![Content::Text { text: "hello".into() }]);
-        assert_eq!(run.events(&reply("answer"))[0]["type"], "TEXT_MESSAGE_START");
-        assert_eq!(run.events(&reply("answer")).last().unwrap()["type"], "RUN_FINISHED");
+        assert_eq!(shipped(&run, &reply("answer"))[0]["type"], "TEXT_MESSAGE_START");
+        assert_eq!(shipped(&run, &reply("answer")).last().unwrap()["type"], "RUN_FINISHED");
     }
 
     #[test]
@@ -1270,7 +1223,9 @@ mod tests {
         assert!(matches!(request.messages[0].content[0], Content::ToolCall { .. }));
         assert_eq!(request.messages[1].role, Role::Tool);
         assert_eq!(request.messages[1].sender.as_deref(), Some("call-1"));
-        assert_eq!(run.state, Some(json!({"count":2})));
+        let context = serde_json::to_string(&request.messages).unwrap();
+
+        assert!(context.contains(r#"\"count\":2"#), "{context}");
     }
 
     #[test]
@@ -1290,7 +1245,7 @@ mod tests {
             thought_signature: None,
         });
 
-        let events = run.events(&tool_reply);
+        let events = shipped(&run, &tool_reply);
 
         assert_eq!(events[0]["type"], "TOOL_CALL_START");
         assert_eq!(events[1]["type"], "TOOL_CALL_ARGS");
@@ -1301,7 +1256,7 @@ mod tests {
 
         failed_reply.events.push(Event::Error { message: "failed".into() });
 
-        assert_eq!(run.events(&failed_reply).last().unwrap()["type"], "RUN_ERROR");
+        assert_eq!(shipped(&run, &failed_reply).last().unwrap()["type"], "RUN_ERROR");
     }
 
     #[test]
@@ -1317,7 +1272,7 @@ mod tests {
         streamed.events =
             vec![Event::Text { text: "hello ".into() }, Event::Text { text: "world".into() }];
 
-        let events = run.events(&streamed);
+        let events = shipped(&run, &streamed);
         let deltas = events
             .iter()
             .filter(|event| event["type"] == "TEXT_MESSAGE_CONTENT")
@@ -1445,12 +1400,22 @@ mod tests {
         let mut client = TcpStream::connect(address).await.unwrap();
         let (server, _) = listener.accept().await.unwrap();
         let (release, wait) = oneshot::channel();
-        let handler =
-            tokio::spawn(handle_connection(server, test_security(), move |_, events| async move {
-                events.send(json!({"kind":"text","text":"live"})).unwrap();
-                let _ = wait.await;
-                Ok(reply("live"))
-            }));
+        let mut wait = Some(wait);
+
+        let handler = tokio::spawn(handle_connection(
+            server,
+            test_security(),
+            threads::Threads::off(),
+            move |_, events| {
+                let wait = wait.take().expect("one generation");
+
+                async move {
+                    events.send(json!({"kind":"text","text":"live"})).unwrap();
+                    let _ = wait.await;
+                    Ok(reply("live"))
+                }
+            },
+        ));
         let body = r#"{"threadId":"thread-1","runId":"run-live","messages":[{"role":"user","content":"hello"}]}"#;
         let request = format!(
             "POST / HTTP/1.1\r\nAuthorization: Bearer test-token\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",
@@ -1497,12 +1462,22 @@ mod tests {
         let mut client = TcpStream::connect(address).await.unwrap();
         let (server, _) = listener.accept().await.unwrap();
         let (cancelled, cancelled_rx) = oneshot::channel::<()>();
-        let handler =
-            tokio::spawn(handle_connection(server, test_security(), move |_, _| async move {
-                let _cancelled = cancelled;
-                std::future::pending::<()>().await;
-                Ok(reply("unreachable"))
-            }));
+        let mut cancelled = Some(cancelled);
+
+        let handler = tokio::spawn(handle_connection(
+            server,
+            test_security(),
+            threads::Threads::off(),
+            move |_, _| {
+                let cancelled = cancelled.take();
+
+                async move {
+                    let _cancelled = cancelled;
+                    std::future::pending::<()>().await;
+                    Ok(reply("unreachable"))
+                }
+            },
+        ));
         let body = r#"{"threadId":"thread-1","runId":"run-cancel","messages":[{"role":"user","content":"hello"}]}"#;
         let request = format!(
             "POST / HTTP/1.1\r\nAuthorization: Bearer test-token\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",
@@ -1551,7 +1526,7 @@ mod tests {
         .await;
 
         assert!(response.starts_with("HTTP/1.1 204 No Content"));
-        assert!(response.contains("Access-Control-Allow-Methods: POST, OPTIONS"));
+        assert!(response.contains("Access-Control-Allow-Methods: POST, DELETE, OPTIONS"));
     }
 
     #[tokio::test]
