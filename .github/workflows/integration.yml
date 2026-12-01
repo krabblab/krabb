@@ -113,6 +113,98 @@ jobs:
         env:
           KRABB_COMPUTER_PLUGIN: ${{ github.workspace }}/target/debug/krabb-plugin-computer
 
+  whisper:
+    name: Whisper (${{ matrix.os }})
+    if: >-
+      inputs.packages == '' ||
+      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-whisper')
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+
+    defaults:
+      run:
+        shell: bash
+
+    env:
+      WHISPER_VERSION: v1.8.7
+      WHISPER_MODEL: ggml-tiny.en-q5_1.bin
+      WHISPER_MODEL_SHA256: c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b
+
+    steps:
+      - name: Checkout
+        if: inputs.local != 'true'
+        uses: actions/checkout@v7
+
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.100
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+        with:
+          save-if: ${{ github.event_name != 'pull_request' }}
+
+      # A pinned release and model, so the check needs no network once cached.
+      - name: Cache Whisper
+        id: whisper
+        uses: actions/cache@v4
+
+        with:
+          path: ${{ runner.temp }}/whisper
+          key: whisper-${{ runner.os }}-${{ env.WHISPER_VERSION }}-${{ env.WHISPER_MODEL }}
+
+      - name: Build whisper.cpp
+        if: steps.whisper.outputs.cache-hit != 'true'
+        run: |
+          root="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/whisper"
+
+          git clone --depth 1 -b "$WHISPER_VERSION" https://github.com/ggml-org/whisper.cpp "$root/src"
+
+          cmake -S "$root/src" -B "$root/build" -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DGGML_NATIVE=OFF
+          cmake --build "$root/build" --config Release --target whisper-cli -j 4
+
+          curl -fsSL -o "$root/$WHISPER_MODEL" \
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$WHISPER_MODEL"
+
+      - name: Check the Model
+        run: |
+          root="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/whisper"
+
+          echo "$WHISPER_MODEL_SHA256  $root/$WHISPER_MODEL" | shasum -a 256 -c -
+
+      - name: Build Whisper Plugin
+        run: cargo build --locked -p krabb-plugin-whisper
+
+      - name: Run Whisper Functional Check
+        run: |
+          # Windows tools and Git Bash both read forward-slash drive paths.
+          root="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/whisper"
+          workspace="$(cygpath -m "$GITHUB_WORKSPACE" 2>/dev/null || echo "$GITHUB_WORKSPACE")"
+          cli=$(find "$root/build/bin" -name 'whisper-cli*' -type f | head -1)
+          plugin="$workspace/target/debug/krabb-plugin-whisper"
+          python=python3
+
+          if [ "$RUNNER_OS" = Windows ]; then
+            plugin="$plugin.exe"
+            python=python
+          fi
+
+          export KRABB_WHISPER_PLUGIN="$plugin"
+          export KRABB_WHISPER_COMMAND="$cli"
+          export KRABB_WHISPER_MODEL="$root/$WHISPER_MODEL"
+          export KRABB_WHISPER_SAMPLE="$root/src/samples/jfk.wav"
+
+          "$python" krabb-plugins/whisper/tests/functional.py
+
   sandbox:
     name: Sandbox
     if: >-

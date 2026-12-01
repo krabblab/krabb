@@ -45,3 +45,4 @@ plugins and do not have separate manual checks.
 | Tools      | [x]    |
 | TUI        | [x]    |
 | WhatsApp   | [x]    |
+| Whisper    | [ ]    |

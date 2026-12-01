@@ -357,6 +357,7 @@ All Krabb configuration variables use the `KRABB_` prefix:
 | `KRABB_MEDIA` | Download storage override; defaults to `data/media` under Krabb home |
 | `KRABB_WHISPER` | Default speech plugin ID |
 | `KRABB_WHISPER_COMMAND` | Local Whisper-compatible executable |
+| `KRABB_WHISPER_ARGS` | JSON array of arguments for that executable, with `{input}` for the audio file |
 | `KRABB_PLAYWRIGHT_MODULE` | Explicit Playwright package entry point for the browser plugin |
 | `KRABB_PLAYWRIGHT_BROWSERS_PATH` | Optional Chromium cache directory when it differs from Playwright's default |
 | `KRABB_NODE` | Optional Node.js executable path for the browser worker |
