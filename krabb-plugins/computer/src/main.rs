@@ -25,6 +25,9 @@ mod native;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod hidden;
 
+#[cfg(target_os = "macos")]
+mod account;
+
 use serde_json::{Value, json};
 #[cfg(target_os = "linux")]
 use tokio::process::Command;
@@ -51,6 +54,11 @@ static TEST_COMMAND_DIRECTORY: std::sync::OnceLock<std::path::PathBuf> = std::sy
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
+    #[cfg(target_os = "macos")]
+    if let Some(code) = account::command(&std::env::args_os().skip(1).collect::<Vec<_>>()) {
+        return code;
+    }
+
     krabb_log::run_plugin("computer", plugin_main()).await
 }
 
@@ -297,24 +305,22 @@ fn open_hidden(
 
     #[cfg(target_os = "macos")]
     let size = {
-        if startup.is_some() {
-            return Err(denied(
-                "KRABB_COMPUTER_STARTUP is not available on the isolated macOS desktop; sign in \
-                 to the desktop account once and add the program to its Login Items instead.",
-            ));
-        }
-
         let user = std::env::var("KRABB_COMPUTER_DESKTOP_USER").unwrap_or_default();
         let password = std::env::var("KRABB_COMPUTER_DESKTOP_PASSWORD").unwrap_or_default();
 
         if user.is_empty() || password.is_empty() {
             return Err(denied(
                 "The isolated macOS desktop needs KRABB_COMPUTER_DESKTOP_USER and \
-                 KRABB_COMPUTER_DESKTOP_PASSWORD; run `krabb computer` to set them.",
+                 KRABB_COMPUTER_DESKTOP_PASSWORD; run `krabb computer setup` to set them.",
             ));
         }
 
-        hidden::open(&user, &password)?
+        let startup = match startup {
+            None => None,
+            Some(startup) => Some(startup_text(startup)?),
+        };
+
+        hidden::open(&user, &password, startup)?
     };
 
     let display = format!("{}x{}", size["width"], size["height"]);
@@ -325,6 +331,23 @@ fn open_hidden(
     state.display = Some(display.clone());
 
     Ok(json!({"opened": true, "session_id": session_id, "display": display, "mode": "isolated"}))
+}
+
+/// The helper takes text, so the configured program and its arguments must be text.
+#[cfg(target_os = "macos")]
+fn startup_text(
+    (program, arguments): (std::ffi::OsString, Vec<std::ffi::OsString>),
+) -> krabb_core::Result<(String, Vec<String>)> {
+    let invalid = |_| denied("KRABB_COMPUTER_STARTUP must be valid text on macOS.");
+
+    let program = program.into_string().map_err(invalid)?;
+
+    let arguments = arguments
+        .into_iter()
+        .map(|argument| argument.into_string().map_err(invalid))
+        .collect::<krabb_core::Result<Vec<_>>>()?;
+
+    Ok((program, arguments))
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]

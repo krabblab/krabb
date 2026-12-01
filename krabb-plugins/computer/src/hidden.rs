@@ -38,9 +38,13 @@ pub(super) fn open(name: &str, startup: Option<String>) -> krabb_core::Result<Va
 }
 
 /// Logs in to Screen Sharing on this Mac as the dedicated account USER, which shows that
-/// account's own session.
+/// account's own session, and starts STARTUP there through the session's helper once it runs.
 #[cfg(target_os = "macos")]
-pub(super) fn open(user: &str, password: &str) -> krabb_core::Result<Value> {
+pub(super) fn open(
+    user: &str,
+    password: &str,
+    startup: Option<(String, Vec<String>)>,
+) -> krabb_core::Result<Value> {
     // Apple's login does not prove who answers, and any local user may listen on the port while
     // Screen Sharing is off. While its launchd job holds the port, macOS lets no other account
     // take it, so the password goes only to the system's own server.
@@ -62,7 +66,48 @@ pub(super) fn open(user: &str, password: &str) -> krabb_core::Result<Value> {
 
     *slot() = Some(desktop);
 
+    if let Some((program, arguments)) = startup {
+        let helper = helper(user)?;
+
+        // The helper starts with the session the login above has only just opened, which can
+        // take minutes; the desktop is usable meanwhile, so the program starts in the background.
+        std::thread::spawn(move || {
+            let started = helper
+                .wait(HELPER_START)
+                .and_then(|()| helper.start(&program, &arguments).map(|_| ()));
+
+            if let Err(error) = started {
+                eprintln!("Could not start the configured desktop application: {error}");
+            }
+        });
+    }
+
     Ok(json!({"width": width, "height": height}))
+}
+
+/// How long a new session may take to start its helper; CI runners take over a minute.
+#[cfg(target_os = "macos")]
+const HELPER_START: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// The helper inside the session of the desktop account USER.
+#[cfg(target_os = "macos")]
+fn helper(user: &str) -> krabb_core::Result<krabb_desktop::session::Helper> {
+    let (account, _) = krabb_desktop::session::account(user)
+        .map_err(|_| denied(format!("There is no account named {user} on this Mac.")))?;
+
+    Ok(krabb_desktop::session::Helper::new(krabb_desktop::session::socket(user), account))
+}
+
+#[cfg(target_os = "macos")]
+fn unreachable(error: std::io::Error) -> krabb_core::Error {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        return denied(error.to_string());
+    }
+
+    denied(format!(
+        "The isolated desktop's helper does not answer ({error}). Run the desktop setup from \
+         the computer plugin's README, then open the desktop again."
+    ))
 }
 
 #[cfg(target_os = "macos")]
@@ -118,17 +163,29 @@ pub(super) fn display_info() -> krabb_core::Result<Value> {
     Ok(json!({"display": "isolated", "width": width, "height": height}))
 }
 
-/// Screen Sharing sends only pixels, so the macOS session's windows are found in a screenshot.
+/// The windows of the dedicated account's session, as its helper sees them.
 #[cfg(target_os = "macos")]
 pub(super) fn list_windows() -> krabb_core::Result<Value> {
-    Err(denied(
-        "The isolated macOS desktop cannot list its windows; take a screenshot to find them.",
-    ))
+    // The helper outlives a closed desktop, so only an open one may be asked.
+    if !active() {
+        return Err(denied("The isolated desktop is closed."));
+    }
+
+    let user = std::env::var("KRABB_COMPUTER_DESKTOP_USER").unwrap_or_default();
+
+    let windows = helper(&user)?.windows().map_err(unreachable)?;
+
+    Ok(listing(windows))
 }
 
 #[cfg(target_os = "windows")]
 pub(super) fn list_windows() -> krabb_core::Result<Value> {
     let windows = with(|desktop| desktop.windows())?;
+
+    Ok(listing(windows))
+}
+
+fn listing(windows: Vec<krabb_desktop::Window>) -> Value {
     let truncated = windows.len() > 64;
 
     let windows = windows
@@ -136,17 +193,23 @@ pub(super) fn list_windows() -> krabb_core::Result<Value> {
         .filter(|window| !window.title.trim().is_empty())
         .take(64)
         .map(|window| {
-            json!({
+            let mut entry = json!({
                 "title": window.title.trim().chars().take(512).collect::<String>(),
                 "x": window.x,
                 "y": window.y,
                 "width": window.width,
                 "height": window.height
-            })
+            });
+
+            if !window.app.is_empty() {
+                entry["app"] = json!(window.app.chars().take(256).collect::<String>());
+            }
+
+            entry
         })
         .collect::<Vec<_>>();
 
-    Ok(json!({"windows": windows, "truncated": truncated}))
+    json!({"windows": windows, "truncated": truncated})
 }
 
 pub(super) fn capture_screen(format: &str) -> krabb_core::Result<Value> {
@@ -253,22 +316,68 @@ pub(super) fn press_key(value: &str) -> krabb_core::Result<()> {
     with(|desktop| desktop.press(&keys))
 }
 
-/// Presses one key. A window message cannot hold a modifier down for the program, so
-/// combinations are refused rather than sent wrong.
+/// Presses a key or a combination such as `ctrl+s`, holding the modifiers around the key.
 #[cfg(target_os = "windows")]
 pub(super) fn press_key(value: &str) -> krabb_core::Result<()> {
-    if value.contains('+') {
-        return Err(denied("The isolated desktop presses one key at a time, without modifiers."));
-    }
+    let mut names = value.split('+').collect::<Vec<_>>();
+    let name = names.pop().unwrap_or_default();
 
-    if let Some(key) = virtual_key(value) {
-        return with(|desktop| desktop.key(key));
-    }
+    let mut modifiers = names.into_iter().map(modifier).collect::<krabb_core::Result<Vec<_>>>()?;
 
-    let mut characters = value.chars();
+    let key = match virtual_key(name) {
+        Some(key) => key,
+
+        // Alone, a character is typed as itself, whatever key the layout puts it on.
+        None if modifiers.is_empty() => return type_character(name),
+
+        None => {
+            // `ctrl+A` means the A key, as people write shortcuts, not Ctrl+Shift+A.
+            let character = single(name).map(|character| character.to_ascii_lowercase());
+
+            let (key, needed) = character.and_then(krabb_desktop::key_for).ok_or_else(|| {
+                denied("key must be a supported key name or a character on this keyboard.")
+            })?;
+
+            modifiers.extend(needed);
+            key
+        }
+    };
+
+    modifiers.sort_unstable();
+    modifiers.dedup();
+
+    with(|desktop| desktop.key(key, &modifiers))
+}
+
+#[cfg(target_os = "windows")]
+fn type_character(name: &str) -> krabb_core::Result<()> {
+    let character = single(name).ok_or_else(|| denied("key must be a supported key name."))?;
+
+    with(|desktop| desktop.type_text(&character.to_string()))
+}
+
+#[cfg(target_os = "windows")]
+fn single(name: &str) -> Option<char> {
+    let mut characters = name.chars();
 
     match (characters.next(), characters.next()) {
-        (Some(character), None) => with(|desktop| desktop.type_text(&character.to_string())),
+        (Some(character), None) => Some(character),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn modifier(name: &str) -> krabb_core::Result<u16> {
+    match name.to_ascii_uppercase().as_str() {
+        "CTRL" | "CONTROL" => Ok(krabb_desktop::CONTROL),
+        "SHIFT" => Ok(krabb_desktop::SHIFT),
+        "ALT" | "OPTION" => Ok(krabb_desktop::ALT),
+
+        "WIN" | "META" | "CMD" | "COMMAND" | "SUPER" => Err(denied(
+            "The Windows key's shortcuts belong to the shell, which the isolated desktop does \
+             not run.",
+        )),
+
         _ => Err(denied("key must be a supported key name.")),
     }
 }

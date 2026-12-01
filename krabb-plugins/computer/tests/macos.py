@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the computer plugin's isolated macOS desktop: a dedicated account's own session,
-reached through Screen Sharing on this Mac."""
+reached through Screen Sharing on this Mac, whose helper lists its windows and starts the
+program KRABB_COMPUTER_STARTUP names."""
 
 import base64
 import json
@@ -200,15 +201,35 @@ try:
     # A fresh account takes one to two minutes to draw its first desktop on CI runners.
     deadline = time.monotonic() + 240
 
-    while lit(screenshot()) < 0.2:
+    while (share := lit(screenshot())) < 0.2:
+        print(f"The desktop is {share:.0%} lit.", flush=True)
+
         if time.monotonic() > deadline:
             raise AssertionError("The dedicated account's session never drew its desktop.")
 
         time.sleep(2)
 
-    refused = call("computer_windows", {"session_id": session_id}, allow_error=True)
+    if os.environ.get("KRABB_COMPUTER_STARTUP"):
+        program = os.path.basename(os.environ["KRABB_COMPUTER_STARTUP"])
+        # The helper starts the program in the background once the session runs.
+        deadline = time.monotonic() + 120
 
-    assert "screenshot" in refused.get("message", ""), refused
+        while True:
+            listed = call("computer_windows", {"session_id": session_id})["windows"]
+
+            if any(window.get("app") == program for window in listed):
+                break
+
+            if time.monotonic() > deadline:
+                raise AssertionError(f"{program} never listed a window: {listed}")
+
+            time.sleep(2)
+
+        # The windows come from the account's session, never the signed-in person's.
+        assert all(window["width"] > 0 for window in listed), listed
+
+        # A window opening later would change the screen during the checks below.
+        time.sleep(5)
 
     before = steady()
 
