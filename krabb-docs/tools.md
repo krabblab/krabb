@@ -70,19 +70,7 @@ Krabb itself owns these tools, and plugins cannot register their names.
 | --- | --- |
 | `state_update` | Change the shared state of an AG-UI frontend with JSON Patch operations. |
 
-## Runner Plugin
-
-| Tool | Purpose |
-| --- | --- |
-| `runner_delegate` | Start an external A2A agent task that the host monitors and resumes. |
-
-Runner offers each declared operation as `runner_<operation>`.
-
-## Experimental
-
-These plugins are outside the supported v0.1 scope.
-
-### Browser
+## Browser Plugin
 
 | Tool | Purpose |
 | --- | --- |
@@ -100,6 +88,18 @@ These plugins are outside the supported v0.1 scope.
 | `browser_press` | Press a key or key combination. |
 | `browser_scroll` | Scroll an owned tab. |
 | `browser_wait` | Wait for a locator. |
+
+## Runner Plugin
+
+| Tool | Purpose |
+| --- | --- |
+| `runner_delegate` | Start an external A2A agent task that the host monitors and resumes. |
+
+Runner offers each declared operation as `runner_<operation>`.
+
+## Experimental
+
+These plugins are outside the supported v0.1 scope.
 
 ### Computer
 

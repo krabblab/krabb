@@ -23,8 +23,8 @@ installed process plugins.
 The supported experience includes Telegram, Discord, Codex, Anthropic and
 OpenAI APIs, Ollama Local/Cloud, ACP, A2A, AG-UI, a full terminal UI, local
 coding tools, persistent memory, scheduled tasks, MCP integrations, and local
-Whisper transcription. Experimental browser automation and computer control are
-available as optional plugins with separate system dependencies. Computer
+Whisper transcription. Browser automation is an optional plugin with separate
+system dependencies, and experimental computer control is another. Computer
 control uses isolated Xvfb on Linux and explicitly enabled interactive desktop
 access on macOS and Windows.
 
@@ -168,7 +168,7 @@ their model is explicitly pinned; their history is preserved.
 
 ## Product Boundary
 
-Browser automation and computer control stay experimental plugins. Video,
+Computer control stays an experimental plugin. Video,
 text-to-speech, Telegram webhooks, email/calendar/smart-home integrations, hosted
 multi-tenancy, Claude Code delegation, and Claude subscription OAuth are outside
 the current product boundary. They require a proven use case and a design that preserves Krabb’s

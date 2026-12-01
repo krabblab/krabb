@@ -1,9 +1,5 @@
 # Browser Plugin
 
-> **Experimental:** This plugin is not fully tested and is outside the supported
-> v0.1 scope. See the [functional test matrix](../../FUNCTIONAL.md) for the
-> components included in v0.1.
-
 The browser plugin provides isolated Chromium sessions through Playwright. The
 Krabb process plugin is Rust; a long-lived Node.js worker owns Playwright and
 the browser process. Browser sessions use clean contexts and do not inherit a
@@ -17,6 +13,7 @@ Chromium does not inherit proxy credentials or the host process environment.
 - [Tools](#tools)
 - [Example](#example)
 - [Permissions And Limits](#permissions-and-limits)
+- [Platforms And Isolation](#platforms-and-isolation)
 - [Development](#development)
 
 ## Dependencies
@@ -125,6 +122,27 @@ downloads. Sessions expire after ten idle minutes; closing the final session
 stops the worker and browser process tree. Screenshots are limited to 4 MiB and
 temporary images are not persisted in session transcripts.
 
+## Platforms And Isolation
+
+The plugin runs on Linux, macOS, and Windows wherever Playwright's Chromium does,
+and CI runs the full integration check on all three. Each platform needs Node.js
+22 or later, Playwright 1.64.1, and its matching Chromium build. On Linux,
+`playwright install --with-deps chromium` also installs the system libraries
+Chromium needs.
+
+The boundary is the browser context and the network path, not an operating-system
+sandbox:
+
+- Each session is a clean, headless Chromium context with no personal profile,
+  no downloads, no uploads, no service workers, and no media permissions. It never
+  attaches to a browser you already run.
+- Every request and WebSocket goes to an exact allowed host, through the
+  configured egress proxy, and never to a private address. The proxy must repeat
+  those checks when it resolves and connects.
+- Mutating actions wait for Krabb's approval, and page content is untrusted input.
+- For a stronger boundary, run Krabb under an OS or container network policy as
+  well.
+
 ## Development
 
 Build and test with:
@@ -139,8 +157,8 @@ Protocol tests use a fake worker and make no public or paid requests. The local
 Playwright fixture checks context isolation, navigation, screenshots, form
 interaction, coordinate freshness, tab lifecycle, and blocked private-network
 redirects. Cancellation stops the worker and Chromium process tree; Windows
-uses `taskkill` for process cleanup. The fixture passed on Linux with
-Playwright 1.64.1 and matching Chromium:
+uses `taskkill` for process cleanup. CI runs the fixture on Linux, macOS, and
+Windows with Playwright 1.64.1 and matching Chromium:
 
 ```sh
 cargo build --locked -p krabb-plugin-browser

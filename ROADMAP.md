@@ -263,7 +263,7 @@ agent identities, roles, and delegation introduced by later milestones.
   and one channel or client. Verify both remote and local inference paths without
   requiring every provider or optional component in a basic installation.
 - Scope component acceptance to the [v0.1 functional matrix](FUNCTIONAL.md).
-  Exclude draft Browser, Computer, and MCP
+  Exclude draft Computer and MCP
   integrations from this release's completion criteria. Existing draft code does not establish
   released support; graduate automation and interoperability through their later
   milestones.
