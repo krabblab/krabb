@@ -10,7 +10,7 @@
 use super::*;
 
 use crate::{
-    remote::{ENDED, Grant, MISSING, UNAUTHORIZED, UNGRANTED, UNKNOWN, UNPERMITTED},
+    remote::{ENDED, Grant, INVALID, MISSING, UNAUTHORIZED, UNGRANTED, UNKNOWN, UNPERMITTED},
     sharing::Principal,
     state::TaskStatus,
 };
@@ -95,7 +95,7 @@ fn task_input() -> Value {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Listing {
+struct Credential {
     token: String,
 }
 
@@ -136,9 +136,9 @@ fn client(state: &State, token: &str) -> io::Result<String> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, UNAUTHORIZED))
 }
 
-/// The caller's client, its agents, and the operations its grants allow.
+/// The caller's client and the operations its grants allow.
 pub(super) fn catalog(params: &Value, state: &State) -> io::Result<Value> {
-    let request: Listing = serde_json::from_value(params.clone()).map_err(io::Error::other)?;
+    let request: Credential = serde_json::from_value(params.clone()).map_err(io::Error::other)?;
 
     let client = client(state, &request.token)?;
     let config = &state.config.clients[&client];
@@ -156,7 +156,7 @@ pub(super) fn catalog(params: &Value, state: &State) -> io::Result<Value> {
         })
         .collect::<Vec<_>>();
 
-    Ok(json!({"client": client, "agents": reachable(state, &client), "operations": operations}))
+    Ok(json!({"client": client, "operations": operations}))
 }
 
 /// Runs one operation for the caller, once its token and grants allow it.
@@ -183,9 +183,7 @@ pub(super) fn call(params: &Value, state: &State) -> io::Result<Value> {
 }
 
 fn arguments<T: DeserializeOwned>(caller: &Caller) -> io::Result<T> {
-    serde_json::from_value(caller.arguments.clone()).map_err(|error| {
-        io::Error::new(io::ErrorKind::InvalidInput, format!("The arguments are invalid: {error}."))
-    })
+    serde_json::from_value(caller.arguments.clone()).map_err(|error| invalid(&error.to_string()))
 }
 
 /// The agents CLIENT may reach, by name only.
@@ -210,7 +208,7 @@ fn send(state: &State, caller: Caller) -> io::Result<Value> {
     let request: Message = arguments(&caller)?;
 
     let Some(id) = caller.id.filter(|id| !id.is_empty()) else {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "A request ID is required."));
+        return Err(invalid("a request ID is required"));
     };
 
     let client = caller.client;
@@ -222,8 +220,11 @@ fn send(state: &State, caller: Caller) -> io::Result<Value> {
 
     let context = match request.context {
         Some(context) if !context.is_empty() && context.len() <= CONTEXT_LIMIT => context,
-        Some(_) => return Err(io::Error::other("The context identifier is invalid.")),
-        None => crate::remote::generate().map_err(io::Error::other)?,
+        Some(_) => return Err(invalid("the context must be 1 to 256 bytes")),
+
+        // Derived from the request ID, so a retry of a lost reply lands in the same
+        // conversation and replays its task instead of starting another.
+        None => digest(&format!("context\0{client}\0{id}"), 16),
     };
 
     let session = session(&client, &request.agent, &context);
@@ -262,10 +263,18 @@ fn send(state: &State, caller: Caller) -> io::Result<Value> {
 /// The conversation for one caller, agent, and context. Hashing keeps any context the caller
 /// chooses to a valid session ID, and the caller and agent keep conversations apart.
 fn session(client: &str, agent: &str, context: &str) -> String {
-    let digest = Sha256::digest(format!("{client}\0{agent}\0{context}").as_bytes());
-    let hex = digest.iter().take(12).map(|byte| format!("{byte:02x}")).collect::<String>();
+    format!("remote-{}", digest(&format!("{client}\0{agent}\0{context}"), 12))
+}
 
-    format!("remote-{hex}")
+/// The first BYTES bytes of TEXT's SHA-256, in hex.
+fn digest(text: &str, bytes: usize) -> String {
+    let digest = Sha256::digest(text.as_bytes());
+
+    digest.iter().take(bytes).map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn invalid(reason: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, format!("{INVALID}: {reason}."))
 }
 
 /// A task's state and result, for the caller that started it.
@@ -513,6 +522,28 @@ mod tests {
         assert_eq!(described["operations"][1]["input"]["required"], json!(["agent", "text"]));
         assert_eq!(described["operations"][1]["mutates"], true);
         assert!(state.sessions.lock().unwrap().tasks.is_empty());
+    }
+
+    #[test]
+    fn a_retried_request_without_a_context_replays_its_task() {
+        let state = fixture("retry");
+
+        let message = |id: &str| {
+            call(
+                &json!({"token": ALPHA, "operation": "agent_send", "id": id,
+                    "arguments": {"agent": "research", "text": "Plan the trip."}}),
+                &state,
+            )
+            .unwrap()
+        };
+
+        let first = message("request-1");
+        let retried = message("request-1");
+
+        assert_eq!((&retried["task"], &retried["context"]), (&first["task"], &first["context"]));
+        assert_eq!(retried["replayed"], true);
+        assert_ne!(message("request-2")["context"], first["context"]);
+        assert_eq!(state.sessions.lock().unwrap().tasks.len(), 2);
     }
 
     #[test]

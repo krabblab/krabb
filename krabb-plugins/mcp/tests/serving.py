@@ -42,7 +42,7 @@ def host(method, params):
         if params["token"] == TOKEN:
             operations += [operation("agent_send", True), operation("task_cancel", True)]
 
-        return {"result": {"client": "partner", "agents": ["travel"], "operations": operations}}
+        return {"result": {"client": "partner", "operations": operations}}
 
     if method != "host/remote.call":
         return {"error": {"code": -32601, "message": "Unexpected."}}

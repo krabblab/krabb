@@ -348,16 +348,18 @@ method answer `-32601`, which a plugin must treat as a denial.
 A plugin command that serves remote clients, such as `krabb a2a serve`, calls
 `host/remote.catalog` and `host/remote.call`, each with the remote caller's
 `token`. The CLI forwards them to the daemon, which matches the token's hash to a
-configured client and acts only as that client. `catalog` answers the client, its
-agents, and the `operations` its grants allow, each with a `name`, `description`,
+configured client and acts only as that client. `catalog` answers the client and
+the `operations` its grants allow, each with a `name`, `description`,
 JSON Schema `input`, and whether it `mutates`, so a server lists them without
 deciding what is allowed. `call` runs one `operation` with its `arguments` and, for
-`agent_send`, a request `id` that replays a repeated request. `agents_list` and
+`agent_send`, a request `id` that replays a repeated request, also one sent without
+a `context`. `agents_list` and
 `task_read` need the `read` grant; `agent_send` (an `agent` the client lists,
 `text`, and an optional `context`) and `task_cancel` need `create`. Tasks are only
 those the same client started. Refusals use `-32001` for an unknown token, `-32003`
 for an agent the client may not reach, `-32004` for a task it cannot see, `-32005`
-for an operation its grants do not allow, and `-32602` for an unknown operation.
+for an operation its grants do not allow, and `-32602` for an unknown operation or
+invalid arguments.
 The plugin never receives the daemon's IPC token.
 
 Test plugins with malformed frames, oversized frames, cancellation, process

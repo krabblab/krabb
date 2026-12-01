@@ -350,6 +350,7 @@ impl Server {
                 -32001 => Refusal { status: 401, code: REFUSED, message: UNAUTHORIZED.into() },
                 -32003 | -32005 => Refusal { status: 403, code: REFUSED, message: error.message },
                 -32004 => Refusal::rpc(TASK_NOT_FOUND, "Task not found."),
+                -32602 => Refusal::rpc(-32602, &error.message),
                 -32002 => Refusal::rpc(TASK_NOT_CANCELABLE, "The task has already ended."),
                 _ => Refusal::rpc(-32603, &error.message),
             });

@@ -610,7 +610,7 @@ mod tests {
 
         match (method, params["operation"].as_str().unwrap_or_default()) {
             ("host/remote.catalog", _) => {
-                Ok(json!({"client": "partner", "agents": ["travel"], "operations": operations}))
+                Ok(json!({"client": "partner", "operations": operations}))
             }
 
             (_, "agents_list") => Ok(json!({"client": "partner", "agents": ["travel"]})),

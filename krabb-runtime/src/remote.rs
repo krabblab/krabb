@@ -32,6 +32,9 @@ pub(crate) const UNPERMITTED: &str = "This client is not granted that operation.
 
 pub(crate) const UNKNOWN: &str = "This operation does not exist.";
 
+/// The start of every refusal for arguments an operation cannot take.
+pub(crate) const INVALID: &str = "The arguments are invalid";
+
 /// The JSON-RPC code a bridge answers for each refusal, so a server can map it to its protocol.
 pub(crate) fn code(message: &str) -> i64 {
     match message {
@@ -41,6 +44,7 @@ pub(crate) fn code(message: &str) -> i64 {
         ENDED => -32002,
         UNPERMITTED => -32005,
         UNKNOWN => -32602,
+        _ if message.starts_with(INVALID) => -32602,
         _ => -32000,
     }
 }
@@ -134,15 +138,15 @@ pub(crate) fn validate(
 
         if client.grants.is_some() && client.token.is_none() {
             return Err(format!(
-                "Client `{id}` has grants but no token, and only remote clients take grants.
-Run                  `krabb client token {id}`, or remove its grants."
+                "Client `{id}` has grants but no token, and only remote clients take grants.\nRun \
+                 `krabb client token {id}`, or remove its grants."
             ));
         }
 
         if client.grants.as_ref().is_some_and(Vec::is_empty) {
             return Err(format!(
-                "Client `{id}` has no grants, so it could do nothing.
-Grant it read or create,                  or remove its token."
+                "Client `{id}` has no grants, so it could do nothing.\nGrant it read or create, \
+                 or remove its token."
             ));
         }
 
