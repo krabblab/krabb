@@ -1,0 +1,335 @@
+//! Tells whether an admin request comes from the real tools plugin, which only the daemon starts,
+//! rather than from another plugin of the same account, which Linux keeps from admin rights with
+//! no-new-privileges and macOS and Windows cannot.
+//!
+//! The request's process must run the tools plugin, its parent the same program, and that
+//! parent's parent Krabb's daemon or CLI, each started before the next, so a reused process ID
+//! cannot stand in. As on Linux, a plugin that rewrites Krabb's own programs on disk is beyond
+//! this check; it stops a plugin from asking for admin rights itself.
+
+use std::path::{Path, PathBuf};
+
+/// The program a request must come from.
+const TOOLS: &str = "krabb-plugin-tools";
+
+/// The programs that start the tools plugin.
+const STARTERS: [&str; 2] = ["krabb-daemon", "krabb"];
+
+/// Root's copy of Krabb that the macOS sudoers rule names, in the folder only root may change.
+pub const HELPER: &str = "/Library/PrivilegedHelperTools/it.airscript.krabb.elevate";
+
+/// The admin level the helper runs commands up to, which only root may change.
+pub const LEVEL: &str = "/Library/PrivilegedHelperTools/it.airscript.krabb.elevate.level";
+
+/// The flag the helper starts with when sudo runs it for the tools plugin.
+pub const SUDO: &str = "--krabb-sudo";
+
+/// What the check needs to know about one running process.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Process {
+    pub parent: u32,
+    pub path: PathBuf,
+    /// When it started, in any unit that orders processes on this machine.
+    pub started: u64,
+}
+
+/// Whether the process PID is the tools plugin's own request, started by the plugin the daemon
+/// started.
+pub fn verified(pid: u32) -> bool {
+    accepted(pid, &|pid| process(pid))
+}
+
+/// Whether PID, looked up with FIND, is the tools plugin's request: the tools program, started
+/// by the tools plugin.
+pub fn accepted(pid: u32, find: &impl Fn(u32) -> Option<Process>) -> bool {
+    let Some(request) = find(pid) else {
+        return false;
+    };
+
+    let plugin = find(request.parent);
+
+    named(&request.path, &[TOOLS])
+        && plugin
+            .as_ref()
+            .is_some_and(|plugin| plugin.path == request.path && plugin.started <= request.started)
+        && started(request.parent, find)
+}
+
+/// Whether PID, looked up with FIND, is the tools plugin the daemon or CLI started, as sudo's
+/// caller is on macOS.
+pub fn started(pid: u32, find: &impl Fn(u32) -> Option<Process>) -> bool {
+    let Some(plugin) = find(pid) else {
+        return false;
+    };
+
+    let starter = find(plugin.parent);
+
+    named(&plugin.path, &[TOOLS])
+        && starter.is_some_and(|starter| {
+            named(&starter.path, &STARTERS) && starter.started <= plugin.started
+        })
+}
+
+/// The process PID as this system reports it, for `started` and `accepted`.
+pub fn lookup(pid: u32) -> Option<Process> {
+    process(pid)
+}
+
+fn named(path: &Path, names: &[&str]) -> bool {
+    let stem = path.file_stem().map(|stem| stem.to_string_lossy().to_lowercase());
+
+    stem.is_some_and(|stem| names.contains(&stem.as_str()))
+}
+
+#[cfg(windows)]
+fn process(pid: u32) -> Option<Process> {
+    use std::os::windows::ffi::OsStringExt;
+
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE},
+        System::{
+            Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+                TH32CS_SNAPPROCESS,
+            },
+            Threading::{
+                GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32,
+                PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+            },
+        },
+    };
+
+    // SAFETY: OpenProcess only opens a handle, closed below.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+
+    if handle.is_null() {
+        return None;
+    }
+
+    let mut buffer = vec![0_u16; 32_768];
+    let mut length = buffer.len() as u32;
+
+    // SAFETY: HANDLE is open and BUFFER holds LENGTH units.
+    let named = unsafe {
+        QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, buffer.as_mut_ptr(), &mut length)
+    } != 0;
+
+    let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+
+    // SAFETY: HANDLE is open and the four times are valid for the call.
+    let timed =
+        unsafe { GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) } != 0;
+
+    // SAFETY: HANDLE is owned here and closed once.
+    unsafe { CloseHandle(handle) };
+
+    if !named || !timed {
+        return None;
+    }
+
+    let path = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..length as usize]));
+    let started = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+
+    // SAFETY: a snapshot of processes, closed below.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+
+    if snapshot == INVALID_HANDLE_VALUE {
+        return None;
+    }
+
+    // SAFETY: the structure is plain C data, sized before the first call.
+    let mut entry = unsafe { std::mem::zeroed::<PROCESSENTRY32W>() };
+
+    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+
+    let mut parent = None;
+
+    // SAFETY: SNAPSHOT is valid and ENTRY is sized.
+    let mut more = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
+
+    while more && parent.is_none() {
+        parent = (entry.th32ProcessID == pid).then_some(entry.th32ParentProcessID);
+
+        // SAFETY: as above.
+        more = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
+    }
+
+    // SAFETY: SNAPSHOT is owned here and closed once.
+    unsafe { CloseHandle(snapshot) };
+
+    Some(Process { parent: parent?, path, started })
+}
+
+#[cfg(target_os = "macos")]
+fn process(pid: u32) -> Option<Process> {
+    let pid = i32::try_from(pid).ok()?;
+    let mut buffer = vec![0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+
+    // SAFETY: BUFFER holds the size given.
+    let length =
+        unsafe { libc::proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
+
+    if length <= 0 {
+        return None;
+    }
+
+    buffer.truncate(length as usize);
+
+    // SAFETY: the structure is plain C data that the call fills.
+    let mut info = unsafe { std::mem::zeroed::<libc::proc_bsdinfo>() };
+
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+
+    // SAFETY: INFO holds SIZE bytes.
+    let read = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&mut info as *mut libc::proc_bsdinfo).cast(),
+            size,
+        )
+    };
+
+    if read != size {
+        return None;
+    }
+
+    let path =
+        PathBuf::from(std::ffi::OsString::from(String::from_utf8_lossy(&buffer).into_owned()));
+
+    let started = info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec;
+
+    Some(Process { parent: info.pbi_ppid, path, started })
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn process(_: u32) -> Option<Process> {
+    None
+}
+
+/// Keeps other processes of this account from writing into this one or starting processes as
+/// its child, which would let a plugin pass as the daemon or the tools plugin. They may still
+/// wait for it, read its basic state, and end it.
+#[cfg(windows)]
+pub fn shield() -> std::io::Result<()> {
+    use windows_sys::Win32::{
+        Foundation::{ERROR_SUCCESS, LocalFree},
+        Security::{
+            Authorization::{
+                ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+                SE_KERNEL_OBJECT, SetSecurityInfo,
+            },
+            DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl,
+            PROTECTED_DACL_SECURITY_INFORMATION,
+        },
+        System::Threading::GetCurrentProcess,
+    };
+
+    // SYNCHRONIZE, PROCESS_QUERY_LIMITED_INFORMATION, and PROCESS_TERMINATE.
+    const LIMITED: &str = "0x101001";
+
+    let user = crate::elevation::account()?;
+
+    // OWNER RIGHTS takes away the owner's implicit right to change these entries back.
+    let sddl = format!(
+        "D:P(A;;0x1fffff;;;SY)(A;;0x1fffff;;;BA)(A;;{LIMITED};;;OW)(A;;{LIMITED};;;{user})"
+    )
+    .encode_utf16()
+    .chain(Some(0))
+    .collect::<Vec<_>>();
+
+    let mut security = std::ptr::null_mut();
+
+    // SAFETY: SDDL is terminated, and SECURITY receives a descriptor LocalFree releases.
+    let made = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut security,
+            std::ptr::null_mut(),
+        )
+    };
+
+    if made == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+
+    let (mut present, mut defaulted, mut dacl) = (0, 0, std::ptr::null_mut());
+
+    // SAFETY: SECURITY is valid, and DACL points into it.
+    let got =
+        unsafe { GetSecurityDescriptorDacl(security, &mut present, &mut dacl, &mut defaulted) };
+
+    let failed = std::io::Error::last_os_error();
+
+    // SAFETY: the pseudo handle names this process with every right, and DACL is read above.
+    let written = (got != 0).then(|| unsafe {
+        SetSecurityInfo(
+            GetCurrentProcess(),
+            SE_KERNEL_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            dacl,
+            std::ptr::null(),
+        )
+    });
+
+    // SAFETY: SECURITY came from the conversion above and is freed once.
+    unsafe { LocalFree(security.cast()) };
+
+    match written {
+        Some(ERROR_SUCCESS) => Ok(()),
+        Some(error) => Err(std::io::Error::from_raw_os_error(error as i32)),
+        None => Err(failed),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table(rows: &[(u32, u32, &str, u64)]) -> impl Fn(u32) -> Option<Process> + use<> {
+        let rows = rows
+            .iter()
+            .map(|(pid, parent, path, started)| {
+                (*pid, Process { parent: *parent, path: PathBuf::from(path), started: *started })
+            })
+            .collect::<Vec<_>>();
+
+        move |pid| rows.iter().find(|(id, _)| *id == pid).map(|(_, process)| process.clone())
+    }
+
+    #[test]
+    fn accepts_only_the_tools_plugin_started_by_the_daemon() {
+        let tools = "/opt/krabb/plugins/tools/bin/krabb-plugin-tools";
+
+        let real =
+            table(&[(1, 0, "/opt/krabb/bin/krabb-daemon", 1), (2, 1, tools, 2), (3, 2, tools, 3)]);
+
+        assert!(accepted(3, &real));
+
+        // Another plugin starts the tools program to ask in its name.
+        let forged = table(&[
+            (1, 0, "/opt/krabb/bin/krabb-daemon", 1),
+            (5, 1, "/x/evil", 2),
+            (3, 5, tools, 3),
+        ]);
+
+        assert!(!accepted(3, &forged));
+
+        // A plugin starts its own copy of the tools plugin, which then asks.
+        let copied = table(&[(5, 1, "/x/evil", 2), (6, 5, tools, 3), (7, 6, tools, 4)]);
+
+        assert!(!accepted(7, &copied));
+
+        // A process that took a gone parent's ID after the request started.
+        let reused =
+            table(&[(1, 0, "/opt/krabb/bin/krabb-daemon", 9), (2, 1, tools, 2), (3, 2, tools, 3)]);
+
+        assert!(!accepted(3, &reused));
+        assert!(!accepted(99, &real));
+    }
+}

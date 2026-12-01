@@ -481,7 +481,6 @@ fn denied(message: impl Into<String>) -> krabb_core::Error {
 
 #[cfg(test)]
 // Some fixtures here serve only Unix tests.
-#[cfg_attr(not(unix), allow(unused_imports, dead_code))]
 mod tests {
     #[cfg(target_os = "linux")]
     mod lifecycle;
@@ -490,6 +489,13 @@ mod tests {
     use krabb_core::types::{Capability, Request};
     use reqwest::Client;
     use serde_json::json;
+
+    fn shell_available() -> bool {
+        std::process::Command::new("sh")
+            .args(["-c", "exit 0"])
+            .output()
+            .is_ok_and(|output| output.status.success())
+    }
 
     #[test]
     fn describes_mcp_capability() {
@@ -545,9 +551,13 @@ mod tests {
         assert_eq!(description.result.unwrap()["transport"][0], "stdio");
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn executes_stdio_requests_after_initialization() {
+        // The fake servers are shell scripts; Windows runs them where Git's `sh` is installed.
+        if !shell_available() {
+            return;
+        }
+
         let script = r#"
 read line
 case "$line" in *'"method":"initialize"'*) ;; *) exit 1;; esac
@@ -580,9 +590,13 @@ exit 0
         assert_eq!(value["result"]["tools"], json!([]));
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn handles_stdio_initialization_and_failures() {
+        // The fake servers are shell scripts; Windows runs them where Git's `sh` is installed.
+        if !shell_available() {
+            return;
+        }
+
         let initialize = r#"read line
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}'
 read line

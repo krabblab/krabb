@@ -97,11 +97,7 @@ Krabb itself owns these tools, and plugins cannot register their names.
 
 Runner offers each declared operation as `runner_<operation>`.
 
-## Experimental
-
-These plugins are outside the supported v0.1 scope.
-
-### Computer
+## Computer Plugin
 
 | Tool | Purpose |
 | --- | --- |
@@ -118,6 +114,9 @@ These plugins are outside the supported v0.1 scope.
 | `computer_keypress` | Press a key or key combination. |
 | `computer_type` | Type text. |
 
+## Experimental
+
+These plugins are outside the supported v0.1 scope.
 
 ### MCP
 
