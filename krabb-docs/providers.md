@@ -312,7 +312,7 @@ requests to the same process are serialized.
 | Capability | Plugins | What it provides |
 | --- | --- | --- |
 | `tool` | Tools, Browser, Computer | Filesystem and Git operations, approved shell access, browser automation, and desktop control. |
-| `mcp`, `resource` | MCP | Access to tools and resources exposed by MCP servers. |
+| `mcp`, `resource`, `tool` | MCP | Tools of connected MCP servers, offered to the model under Krabb's approvals. |
 | `memory` | Memory | Scoped agent memory records with search and management commands. |
 | `scheduler` | Scheduler | Persistent scheduled agent tasks and controlled execution. |
 | `store` | SQLite | Agent-accessible structured data, key/value values, leases, durable queue records, and event deduplication. |

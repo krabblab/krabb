@@ -191,6 +191,58 @@ jobs:
           KRABB_ACP_PLUGIN="$plugin" KRABB_TOOLS_PLUGIN="$tools" \
             "$python" krabb-plugins/acp/tests/functional.py
 
+  mcp:
+    name: MCP (${{ matrix.os }})
+    timeout-minutes: 20
+    if: >-
+      inputs.packages == '' ||
+      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-mcp')
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        if: inputs.local != 'true'
+        uses: actions/checkout@v7
+
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.100
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+        with:
+          save-if: ${{ github.event_name != 'pull_request' }}
+
+      - name: Build MCP Plugin
+        run: cargo build --locked -p krabb-plugin-mcp
+
+      - name: Run MCP Functional Check
+        run: |
+          # Windows tools and Git Bash both read forward-slash drive paths.
+          workspace="$(cygpath -m "$GITHUB_WORKSPACE" 2>/dev/null || echo "$GITHUB_WORKSPACE")"
+          plugin="$workspace/target/debug/krabb-plugin-mcp"
+          python=python3
+
+          if [ "$RUNNER_OS" = Windows ]; then
+            plugin="$plugin.exe"
+            python=python
+          fi
+
+          KRABB_MCP_PLUGIN="$plugin" "$python" krabb-plugins/mcp/tests/functional.py
+
   ag-ui:
     name: AG-UI (${{ matrix.os }})
     if: >-

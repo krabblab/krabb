@@ -627,6 +627,8 @@ fn admission_failure_does_not_publish_a_task_or_orphan_its_journal() {
     assert!(recovered.sessions.values().all(|session| !session.is_work()));
 }
 
+/// Only the built-in tools plugin's failed listing ends a turn, since another plugin's tools are
+/// skipped instead.
 #[tokio::test]
 async fn a_tool_listing_failure_leaves_no_foreground_task_to_recover() {
     const TOOLS: &str = r#"
@@ -637,10 +639,10 @@ for line in sys.stdin:
         continue
     method = request.get('method')
     if method == 'hello':
-        reply = {'result':{'protocol':{'major':0,'minor':1},'id':'files','version':'0.1.0',
+        reply = {'result':{'protocol':{'major':0,'minor':1},'id':'tools','version':'0.1.0',
                  'capabilities':['tool']}}
     elif method == 'tools/list':
-        reply = {'error':{'code':-32000,'message':'Tool listing failed.'}}
+        reply = {'result':{'tools':'not a list'}}
     else:
         reply = {'result':{}}
     print(json.dumps({'jsonrpc':'2.0','id':request['id'], **reply}), flush=True)

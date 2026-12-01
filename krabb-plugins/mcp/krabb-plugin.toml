@@ -1,7 +1,12 @@
 id = "mcp"
 version = "0.1.0-rc.5"
-capabilities = ["mcp", "resource"]
+capabilities = ["mcp", "resource", "tool"]
 permissions = ["network", "process"]
+
+[[commands]]
+name = "mcp"
+description = "Connect MCP servers whose tools Krabb's model may use."
+interactive = false
 
 [protocol]
 major = 0

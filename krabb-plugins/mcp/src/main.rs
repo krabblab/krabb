@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
 
+mod servers;
+
 use std::{process::Stdio, time::Duration};
 
 use krabb_core::{
     jsonl,
     plugin::serve_with,
-    types::{Capability, Hello, Protocol, Request, Response},
+    types::{Capability, CommandSpec, Hello, Protocol, Request, Response},
 };
 
 use futures_util::{Stream, StreamExt};
@@ -23,9 +25,32 @@ const FRAME: usize = 1024 * 1024;
 const BODY_LIMIT: usize = krabb_core::jsonl::MAX / 2;
 const DEADLINE: Duration = Duration::from_secs(30);
 
-#[tokio::main]
-async fn main() -> std::process::ExitCode {
-    krabb_log::run_plugin("mcp", plugin_main()).await
+/// Windows gives the main thread 1 MiB of stack, which the plugin's futures outgrow, so they
+/// run on a worker thread with room to spare, as the tools plugin does.
+fn main() -> std::process::ExitCode {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .thread_stack_size(8 * 1024 * 1024)
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+
+        Err(error) => {
+            eprintln!("Could not start the MCP plugin runtime: {error}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+
+    runtime.block_on(async {
+        match tokio::spawn(krabb_log::run_plugin("mcp", plugin_main())).await {
+            Ok(code) => code,
+
+            Err(error) => {
+                eprintln!("The MCP plugin task failed: {error}");
+                std::process::ExitCode::FAILURE
+            }
+        }
+    })
 }
 
 async fn plugin_main() -> krabb_core::Result<()> {
@@ -48,8 +73,12 @@ fn hello() -> Hello {
         protocol: Protocol::CURRENT,
         id: "mcp".into(),
         version: env!("CARGO_PKG_VERSION").into(),
-        capabilities: vec![Capability::Mcp, Capability::Resource],
-        commands: vec![],
+        capabilities: vec![Capability::Mcp, Capability::Resource, Capability::Tool],
+        commands: vec![CommandSpec {
+            name: "mcp".into(),
+            description: "Connect MCP servers whose tools Krabb's model may use.".into(),
+            interactive: false,
+        }],
     }
 }
 
@@ -66,6 +95,24 @@ async fn call(client: &Client, request: Request) -> krabb_core::Result<Option<Re
             "transport": ["stdio", "http"],
             "methods": ["tools/list", "tools/call", "resources/list", "prompts/list"]
         }),
+
+        // A broken registry must not keep Krabb's other tools from loading.
+        "tools/list" => match servers::Registry::load() {
+            Ok(registry) => json!({"tools": registry.specs()}),
+
+            Err(error) => {
+                tracing::warn!(%error, "MCP servers could not be read");
+                json!({"tools": []})
+            }
+        },
+
+        "command" if params["name"] == "mcp" => {
+            let args = params["args"].as_array().cloned().unwrap_or_default();
+
+            json!({"text": servers::command(client, &args).await?})
+        }
+
+        tool if tool.starts_with("mcp_") => servers::call(client, tool, &params).await?,
 
         _ => return Ok(None),
     };
@@ -455,7 +502,12 @@ mod tests {
         let hello = hello();
 
         assert_eq!(hello.id, "mcp");
-        assert_eq!(hello.capabilities, vec![Capability::Mcp, Capability::Resource]);
+        assert_eq!(
+            hello.capabilities,
+            vec![Capability::Mcp, Capability::Resource, Capability::Tool]
+        );
+
+        assert_eq!(hello.commands[0].name, "mcp");
         assert!(denied("failed").to_string().ends_with('.'));
         assert!(safe_url("https://example.test/mcp"));
         assert!(!safe_url("https://user:password@example.test/mcp"));

@@ -167,6 +167,75 @@ pub struct ToolSpec {
     pub schema: Value,
 }
 
+impl ToolSpec {
+    /// Whether the host can offer this tool: a bounded name, description, and schema whose every
+    /// part declares a type it understands.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        let spec = self;
+
+        if spec.name.is_empty()
+            || spec.name.len() > 128
+            || !spec
+                .name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+            || !spec.schema.is_object()
+            || spec.schema["type"] != "object"
+            || !spec.schema["properties"].is_object()
+            || serde_json::to_vec(&spec.schema).is_ok_and(|schema| schema.len() > 64 * 1024)
+            || spec.description.as_ref().is_some_and(|description| description.len() > 4_096)
+            || schema_definition(&spec.schema, 0).is_err()
+        {
+            return Err(format!("Tool `{}` has an invalid definition.", spec.name));
+        }
+
+        Ok(())
+    }
+}
+
+fn schema_definition(schema: &Value, depth: usize) -> Result<(), String> {
+    if depth > 8 || !schema.is_object() {
+        return Err("Tool schema is too deep or malformed.".into());
+    }
+
+    let kind = schema["type"].as_str().ok_or("Tool schema must declare a type.")?;
+
+    if !matches!(kind, "object" | "array" | "string" | "integer" | "number" | "boolean") {
+        return Err("Tool schema declares an unsupported type.".into());
+    }
+
+    if let Some(properties) = schema.get("properties") {
+        let properties =
+            properties.as_object().ok_or("Tool schema properties must be an object.")?;
+
+        if properties.len() > 128 {
+            return Err("Tool schema declares too many properties.".into());
+        }
+
+        for property in properties.values() {
+            schema_definition(property, depth + 1)?;
+        }
+    }
+
+    if let Some(items) = schema.get("items") {
+        schema_definition(items, depth + 1)?;
+    }
+
+    if let Some(required) = schema.get("required") {
+        let required = required.as_array().ok_or("Tool schema required must be an array.")?;
+
+        if required.len() > 128 || required.iter().any(|item| !item.is_string()) {
+            return Err("Tool schema has invalid required fields.".into());
+        }
+    }
+
+    if schema.get("additionalProperties").is_some_and(|value| !value.is_boolean()) {
+        return Err("Tool schema additionalProperties must be boolean.".into());
+    }
+
+    Ok(())
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ToolResult {
     pub content: Vec<ToolContent>,
