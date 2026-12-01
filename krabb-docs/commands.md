@@ -868,6 +868,12 @@ agent; an authentication-required session error is reported by the adapter.
 `krabb ag-ui` serves until
 interrupted, with bounded model work for each HTTP run.
 
+`krabb client token <id>` creates or replaces a remote client's bearer token,
+prints it once, and keeps only its hash (`--json` prints `{"client", "token"}`).
+`krabb a2a serve [--listen 127.0.0.1:8788]` serves the client's granted
+[remote agents](configuration.md#remote-agents) over A2A until interrupted. It needs
+the daemon running and listens only on a loopback address.
+
 Provider-specific setup and supported agent protocols are in
 [Providers](providers.md). Each integration's README describes its limits.
 

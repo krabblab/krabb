@@ -292,6 +292,7 @@ async fn http(
 ) -> (u16, Value) {
     let mut stream = TcpStream::connect(address).await.unwrap();
     let body = if method == "GET" { String::new() } else { body.to_string() };
+
     let authorization = token.map(|token| format!("Authorization: Bearer {token}\r\n"));
 
     let request = format!(
@@ -321,9 +322,11 @@ fn send(id: &str, context: &str, text: &str) -> Value {
 
 async fn a2a_callers_reach_only_their_granted_agents() {
     let mut fixture = Fixture::new().await;
+
     let issued: Value =
         serde_json::from_str(&fixture.cli(&["client", "token", "partner", "--json"]).await)
             .unwrap();
+
     let token = issued["token"].as_str().unwrap().to_owned();
 
     fixture.start_host().await;

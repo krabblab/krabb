@@ -30,6 +30,7 @@ plugins and do not have separate manual checks.
 | ---------- | ------ |
 | ACP        | [ ]    |
 | AG-UI      | [ ]    |
+| A2A        | [ ]    |
 | Anthropic  | [x]    |
 | Codex      | [x]    |
 | Discord    | [x]    |

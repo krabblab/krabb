@@ -49,6 +49,7 @@ fn caller(state: &State, token: &str) -> io::Result<String> {
 /// The agents the caller may reach, with their names only.
 pub(super) fn agents(params: &Value, state: &State) -> io::Result<Value> {
     let request: Caller = serde_json::from_value(params.clone()).map_err(io::Error::other)?;
+
     let client = caller(state, &request.token)?;
 
     let names = state.config.clients[&client]
@@ -230,6 +231,7 @@ mod tests {
             agents(&json!({"token": ALPHA}), &state).unwrap()["agents"],
             json!(["research"])
         );
+
         assert_eq!(agents(&json!({"token": BETA}), &state).unwrap()["agents"], json!([]));
         assert!(start(&state, BETA, "request-1").unwrap_err().to_string().contains("may not"));
 

@@ -497,6 +497,7 @@ mod tests {
     #[test]
     fn a_path_names_an_agent_only_with_a_configurable_name() {
         assert_eq!(agent("/agents/research").as_deref(), Some("research"));
+
         assert_eq!(
             agent("/agents/research/.well-known/agent-card.json").as_deref(),
             Some("research")

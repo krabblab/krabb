@@ -248,6 +248,10 @@ reviewed arguments and the host approval flag reach the tools plugin.
 ACP permission requests use the additive `host/approve` method without a protocol bump:
 the host shows a printable, bounded question, and a plugin on an older host treats its
 `-32601` answer as a denial.
+Remote clients are configured clients with a token hash and a list of named agents.
+The daemon authenticates each `remote.*` IPC request by that token, in constant time,
+and checks the grant and task ownership itself, so the bridging plugin holds no
+authority of its own.
 ACP response reads use the shared bounded JSONL decoder, rejecting oversized frames
 without waiting for a newline or EOF. Memory reloads propagate filesystem errors and
 preserve active state; only invalid contents trigger corruption recovery. Browser
