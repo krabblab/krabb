@@ -10,7 +10,7 @@ use crate::{sharing::Principal, state::TaskStatus};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::remote::{MISSING, UNAUTHORIZED, UNGRANTED};
+use crate::remote::{ENDED, MISSING, UNAUTHORIZED, UNGRANTED};
 
 /// The longest context identifier a remote caller may choose.
 const CONTEXT_LIMIT: usize = 256;
@@ -87,7 +87,16 @@ pub(super) fn send(params: &Value, state: &State) -> io::Result<Value> {
     store.ensure(&session, &model)?;
 
     // The agent's current model applies to its existing conversations too.
-    store.set_model(&session, &model)?;
+    let stale = store
+        .sessions
+        .get(&session)
+        .is_some_and(|saved| saved.model != model && saved.status != "working");
+
+    // A changed agent model applies to its existing conversations, between turns only.
+    if stale {
+        store.set_model(&session, &model)?;
+    }
+
     store.set_context(&session, &context)?;
 
     let submission = tasks::Submission {
@@ -137,20 +146,24 @@ pub(super) fn cancel(params: &Value, state: &State) -> io::Result<Value> {
     let request: TaskQuery = serde_json::from_value(params.clone()).map_err(io::Error::other)?;
     let client = caller(state, &request.token)?;
 
-    let revision = {
-        let store = state.sessions.lock().map_err(lock)?;
+    // The revision is read under the same lock that applies the cancel, so a busy task cannot
+    // make it stale.
+    tasks::apply(state, &request.task, |store| {
+        let task = owned(store, &client, &request.task)?;
 
-        owned(&store, &client, &request.task)?.revision
-    };
+        if task.status.terminal() {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, ENDED));
+        }
 
-    let command = krabb_core::task::Command {
-        id: format!("remote-cancel-{revision}"),
-        action: krabb_core::task::Action::Cancel,
-        revision,
-        instruction: String::new(),
-    };
+        let command = krabb_core::task::Command {
+            id: format!("remote-cancel-{}", task.revision),
+            action: krabb_core::task::Action::Cancel,
+            revision: task.revision,
+            instruction: String::new(),
+        };
 
-    tasks::apply(state, &request.task, |store| store.control_task(&request.task, &command))
+        store.control_task(&request.task, &command)
+    })
 }
 
 /// The task, only when CLIENT started it.
@@ -284,6 +297,12 @@ mod tests {
         }
 
         cancel(&query(ALPHA), &state).unwrap();
+
+        state.sessions.lock().unwrap().tasks.get_mut(&id).unwrap().status = TaskStatus::Completed;
+
+        assert_eq!(cancel(&query(ALPHA), &state).unwrap_err().to_string(), ENDED);
+
+        state.sessions.lock().unwrap().tasks.get_mut(&id).unwrap().status = TaskStatus::Cancelled;
 
         let status = state.sessions.lock().unwrap().tasks[&id].status;
 

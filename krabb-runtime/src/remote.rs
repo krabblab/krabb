@@ -26,12 +26,15 @@ pub(crate) const UNGRANTED: &str = "This client may not reach that agent.";
 /// Another client's task reads as missing, so a caller cannot learn which task IDs exist.
 pub(crate) const MISSING: &str = "Task not found.";
 
+pub(crate) const ENDED: &str = "The task has already ended.";
+
 /// The JSON-RPC code a bridge answers for each refusal, so a server can map it to its protocol.
 pub(crate) fn code(message: &str) -> i64 {
     match message {
         UNAUTHORIZED => -32001,
         UNGRANTED => -32003,
         MISSING => -32004,
+        ENDED => -32002,
         _ => -32000,
     }
 }

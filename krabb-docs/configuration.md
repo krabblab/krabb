@@ -654,16 +654,16 @@ instructions = "Plan trips by rail."
 agents = ["travel"]
 ```
 
-`krabb client token partner` creates or replaces the client's token, prints it
-once, and saves only its hash as `token`. Restart Krabb with
-`krabb service restart` so it takes the new token. A remote client gets tools and
-the shell only when its entry sets `tools = true` or `shell = true`, whatever the
-preset. It cannot answer approval prompts, so its approval is `off` unless set to
-`auto`, and `prompt` is refused. With `off`, tools that change anything are refused
-and the turn continues. A remote client's ID cannot be a built-in client's, and it
-takes no `worktree`. Agent instructions guide the model, while grants, approvals,
-and tool settings are what Krabb enforces. [The A2A plugin](../krabb-plugins/a2a/README.md#server-mode) serves
-these agents.
+`krabb client token partner` creates or replaces the client's token, prints it once,
+and saves only its hash as `token`. Restart Krabb with `krabb service restart` so it
+takes the new token. A remote client gets tools and the shell only when its entry
+sets `tools = true` or `shell = true`, whatever the preset. It cannot answer
+approval prompts, so its approval is `off` unless set to `auto`, and `prompt` is
+refused. With `off`, tools that change anything are refused and the turn continues.
+A remote client's ID cannot be a built-in client's, and it takes no `worktree`.
+Agent instructions guide the model, while grants, approvals, and tool settings are
+what Krabb enforces. [The A2A plugin](../krabb-plugins/a2a/README.md#server-mode)
+serves these agents.
 
 ## Update Policy
 

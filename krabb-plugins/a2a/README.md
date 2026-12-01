@@ -84,7 +84,8 @@ krabb a2a serve --listen 127.0.0.1:8788
 - Each agent has a card at `/agents/<name>/.well-known/agent-card.json` and an
   endpoint at `/agents/<name>`. Cards are public and do not say whether an agent
   exists. They give the endpoint as an absolute URL on the listening address, or
-  on `--url https://agents.example` when a reverse proxy serves it elsewhere.
+  on `--url https://agents.example` when a reverse proxy serves it elsewhere. A
+  path in `--url`, such as `/krabb`, may reach the server with or without it.
 - Another Krabb reaches an agent with its full card URL, such as
   `KRABB_A2A_AGENT_CARD=http://127.0.0.1:8788/agents/travel/.well-known/agent-card.json`
   and the token as `KRABB_A2A_TOKEN`.

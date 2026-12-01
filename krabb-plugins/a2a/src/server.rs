@@ -152,8 +152,16 @@ async fn serve(listener: TcpListener, server: Server) {
     let capacity = Arc::new(Semaphore::new(CONNECTIONS));
 
     loop {
-        let Ok((mut stream, _)) = listener.accept().await else {
-            return;
+        // A failed accept, such as running out of file handles, passes, so the server keeps
+        // serving rather than stopping while its CLI still runs.
+        let mut stream = match listener.accept().await {
+            Ok((stream, _)) => stream,
+
+            Err(error) => {
+                tracing::warn!(%error, "A2A accept failed");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                continue;
+            }
         };
 
         let Ok(permit) = Arc::clone(&capacity).try_acquire_owned() else {
@@ -193,15 +201,19 @@ impl Server {
             Err(_) => return Err(krabb_core::Error::Denied("The A2A request timed out.".into())),
         };
 
-        let Some(agent) = agent(&request.path) else {
+        let path = self.route(&request.path);
+
+        let Some(agent) = agent(&path) else {
             return respond(&mut stream, 404, &json!({"error": "not found"})).await;
         };
 
-        if request.method == "GET" && request.path.ends_with("/.well-known/agent-card.json") {
+        let endpoint = format!("/agents/{agent}");
+
+        if request.method == "GET" && path == format!("{endpoint}/.well-known/agent-card.json") {
             return respond(&mut stream, 200, &card(&agent, &self.base)).await;
         }
 
-        if request.method != "POST" || request.path != format!("/agents/{agent}") {
+        if request.method != "POST" || path != endpoint {
             return respond(&mut stream, 404, &json!({"error": "not found"})).await;
         }
 
@@ -223,6 +235,18 @@ impl Server {
         };
 
         respond(&mut stream, status, &body).await
+    }
+
+    /// The request path without a query, and without the `--url` path a proxy may pass along.
+    fn route(&self, target: &str) -> String {
+        let path = target.split('?').next().unwrap_or_default();
+        let prefix = Url::parse(&self.base).map(|url| url.path().trim_end_matches('/').to_owned());
+
+        match prefix {
+            Ok(prefix) if !prefix.is_empty() => path.strip_prefix(&prefix).unwrap_or(path),
+            _ => path,
+        }
+        .to_owned()
     }
 
     async fn rpc(&self, agent: &str, token: &str, call: &Value) -> Result<Value, Refusal> {
@@ -301,12 +325,6 @@ impl Server {
     }
 
     async fn cancel(&self, token: &str, task: &str) -> Result<Value, Refusal> {
-        let current = self.task(token, task).await?;
-
-        if final_state(&current) {
-            return Err(Refusal::rpc(TASK_NOT_CANCELABLE, "The task has already ended."));
-        }
-
         self.host("host/remote.cancel", json!({"token": token, "task": task})).await?;
         self.task(token, task).await
     }
@@ -322,6 +340,7 @@ impl Server {
                 -32001 => Refusal { status: 401, code: REFUSED, message: UNAUTHORIZED.into() },
                 -32003 => Refusal { status: 403, code: REFUSED, message: error.message },
                 -32004 => Refusal::rpc(TASK_NOT_FOUND, "Task not found."),
+                -32002 => Refusal::rpc(TASK_NOT_CANCELABLE, "The task has already ended."),
                 _ => Refusal::rpc(-32603, &error.message),
             });
         }
@@ -478,10 +497,10 @@ async fn read(stream: &mut TcpStream) -> Result<Incoming, Unreadable> {
         }
     }
 
+    // Only a POST carries a body here, so other methods need no length.
     let length = match (method.as_str(), length) {
-        ("GET", None) => 0,
-        (_, Some(length)) => length,
-        (_, None) => return Err(Unreadable::Length),
+        ("POST", None) => return Err(Unreadable::Length),
+        (_, length) => length.unwrap_or(0),
     };
 
     if length > REQUEST_LIMIT {
@@ -595,6 +614,24 @@ mod tests {
         for path in ["/agents/", "/agents/Research", "/agents/../x", "/other/research"] {
             assert!(agent(path).is_none(), "{path}");
         }
+    }
+
+    #[test]
+    fn a_proxy_prefix_and_a_query_do_not_change_the_route() {
+        let (output, _events) = tokio::sync::mpsc::channel(1);
+        let emitter = Emitter::new(output);
+
+        let proxied = Server { emitter: emitter.clone(), base: Arc::from("https://host/krabb") };
+
+        assert_eq!(proxied.route("/krabb/agents/travel?x=1"), "/agents/travel");
+        assert_eq!(proxied.route("/agents/travel"), "/agents/travel");
+
+        let direct = Server { emitter, base: Arc::from("http://127.0.0.1:8788") };
+
+        assert_eq!(
+            direct.route("/agents/travel/.well-known/agent-card.json"),
+            "/agents/travel/.well-known/agent-card.json"
+        );
     }
 
     #[test]
