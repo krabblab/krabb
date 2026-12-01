@@ -1,9 +1,5 @@
 # Runner
 
-> **Experimental:** This plugin is not fully tested and is outside the supported
-> v0.1 scope. See the [functional test matrix](../../FUNCTIONAL.md) for the
-> components included in v0.1.
-
 Runner provides optional extended execution for background requests. Install it with:
 
 ```sh
@@ -37,9 +33,11 @@ Replacing or restarting runner invalidates previously discovered offers; new wor
 must discover capabilities again. Existing saved handles remain available for
 reconciliation, including handles admitted through older adapters.
 
-`delegate` supports inspection, result collection, and cancellation requests.
-It does not offer backend pause, events/wait, input submission, idempotent
-start, or recovery by admission ID. Losing a start receipt blocks replay because
+`delegate` supports inspection, result collection, cancellation requests, and
+answers to a remote task that waits for input. A2A offers no backend pause, and
+it does not promise to deduplicate a start or find a task by its admission ID,
+so runner offers neither. The host inspects with backoff instead of waiting on
+remote events. Losing a start receipt blocks replay because
 the remote effect may already exist. The host retains the receipt and handle,
 releases inference while waiting, and inspects with backoff. A plugin outage never
 authorizes another start or a synchronous fallback.
@@ -49,11 +47,31 @@ cancel, or steer the saved task. These host controls still work when runner is
 missing. A pause records intent and retains the external result when it settles;
 a cancellation records intent and requests interruption only when supported.
 Neither receipt claims that a remote operation stopped before confirmation.
+
+## Answering The Remote Agent
+
+A remote agent can stop and ask a question. Krabb blocks the task and shows the
+question in the originating conversation. Answer it there, by resuming or
+steering the task, and runner sends your answer to that same remote task, which
+then continues. The answer is sent once. If runner cannot confirm it arrived,
+the task stays blocked with a notice, so check the remote task before you answer
+again. An answer given after the remote task stopped waiting is not sent.
 Visibility and context sharing do not grant control from another conversation.
+
+## Development And Verification
 
 Run the native protocol and process recovery fixtures without paid APIs:
 
 ```sh
 cargo test --locked -p krabb-plugin-runner
 cargo test --locked -p krabb-runtime --test operations
+```
+
+CI also drives the plugin against a local A2A agent that asks a question before
+it finishes, on Linux, macOS, and Windows, with a script that plays the host:
+
+```sh
+cargo build --locked -p krabb-plugin-runner
+KRABB_RUNNER_PLUGIN="$PWD/target/debug/krabb-plugin-runner" \
+  python3 krabb-plugins/runner/tests/functional.py
 ```

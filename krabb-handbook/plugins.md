@@ -482,6 +482,7 @@ discover this interface once per runner process before using it.
 | `operation.inspect` | `name`, `handle` | Current state and any final result |
 | `operation.cancel` | `name`, `handle` | Backend state after the cancellation request |
 | `operation.result` | `name`, `handle` | Terminal receipt or an error while work continues |
+| `operation.input` | `name`, `handle`, `text` | Receipt after the backend took the person's answer |
 
 A receipt contains `state`, an optional opaque `handle`, an optional normalized
 tool `result`, and optional `detail`. Active states require a handle. Successful
@@ -498,6 +499,10 @@ and scheduled runs do not expose this interface. The configured mutation approva
 policy applies before admission. The model supplies a contextual acknowledgement;
 the host saves intent before dispatch and the receipt before handoff. Monitoring
 uses no inference and backs off to at most five minutes between inspections.
+When an operation waits for input, the person's answer in the originating
+conversation goes to `operation.input` once. A runner without the method answers
+`-32601`, and the host blocks the task with a notice instead of dropping the answer.
+An answer the host cannot confirm is reported, never sent again.
 Adapter outages retry inspection of the saved handle, not the external start.
 An operation past the optional `operations.max_seconds` allowance receives a
 cancellation request when supported and blocks for review once it settles. A
