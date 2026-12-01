@@ -7,7 +7,7 @@
 use std::{
     ffi::OsString,
     fs,
-    io::Write,
+    io::{IsTerminal, Write},
     os::unix::{
         fs::{PermissionsExt, chown},
         process::CommandExt,
@@ -72,6 +72,25 @@ pub(super) fn command(arguments: &[OsString]) -> Option<ExitCode> {
     })
 }
 
+/// TEXT in bold Coral, as DESIGN.md sets titles and marks, on a terminal that shows color.
+fn accent(text: &str) -> String {
+    let plain = std::env::var_os("NO_COLOR").is_some()
+        || std::env::var("TERM").is_ok_and(|term| matches!(term.as_str(), "dumb" | "mono"))
+        || !std::io::stdout().is_terminal();
+
+    if plain { text.to_owned() } else { format!("\x1b[1;38;2;255;111;44m{text}\x1b[0m") }
+}
+
+/// Prints a finished step.
+fn done(step: &str) {
+    println!("{} {step}", accent("✓"));
+}
+
+/// A failure that names its cause and the next action, as every setup error does.
+fn fault(what: &str, cause: impl std::fmt::Display) -> String {
+    format!("Could not {what} because {cause}.\nRun the desktop setup again once that is fixed.")
+}
+
 /// The value after FLAG in ARGUMENTS.
 fn option(arguments: &[OsString], flag: &str) -> Option<String> {
     let at = arguments.iter().position(|argument| argument == flag)?;
@@ -126,13 +145,17 @@ fn serve(arguments: &[OsString]) -> Result<(), String> {
 /// and installs the helper that starts with its session.
 fn setup(arguments: &[OsString]) -> Result<(), String> {
     if !rustix::process::geteuid().is_root() {
-        return Err("Run the desktop setup as an administrator, with sudo.".into());
+        return Err("The desktop setup changes another account, so it needs an administrator.\n\
+                    Run it again with sudo."
+            .into());
     }
 
     let account = option(arguments, "--account").unwrap_or_else(|| ACCOUNT.into());
 
     if !valid(&account) {
-        return Err("The account name must be lowercase letters, digits, - or _.".into());
+        return Err("The account name must use lowercase letters, digits, - or _.\n\
+                    Pass --account with a name such as krabb-desktop."
+            .into());
     }
 
     let owner = owner(arguments)?;
@@ -142,13 +165,18 @@ fn setup(arguments: &[OsString]) -> Result<(), String> {
 
         Err(_) => {
             create(&account)?;
-            session::account(&account).map_err(|error| error.to_string())?
+            done(&format!("Created the account {account}."));
+
+            session::account(&account).map_err(|error| fault("find the new account", error))?
         }
     };
 
-    // macOS numbers the accounts people sign in to from 501; lower ones belong to the system.
+    // macOS numbers the accounts people sign in to from 501, and lower ones belong to the
+    // system.
     if user < 501 || user == owner {
-        return Err("The desktop account must be a person's account of its own, not yours.".into());
+        return Err("The desktop account must be a separate account that people sign in to.\n\
+                    Pass --account with another name, such as krabb-desktop."
+            .into());
     }
 
     // A home an interrupted earlier setup never made; /Users is root's, so making it is safe.
@@ -159,6 +187,7 @@ fn setup(arguments: &[OsString]) -> Result<(), String> {
     // The account owns its home and may plant links there, so everything written inside it
     // is written as the account: a link can then reach only what the account could anyway.
     skip_setup_screens(&home, user)?;
+    done(&format!("Skipped the first sign-in screens of {account}."));
 
     let helper = install_helper()?;
     let socket = session::socket(&account);
@@ -168,14 +197,21 @@ fn setup(arguments: &[OsString]) -> Result<(), String> {
     let agent = launch_agent(&home, user, &helper, &socket, owner)?;
 
     reload(user, &agent);
+    done(&format!("Installed the desktop helper for {account}."));
+
+    // macOS lets only a person turn on Screen Sharing and grant its permissions.
+    println!();
+    println!("{}", accent("Screen Sharing"));
+    println!("Turn on Screen Sharing in System Settings, General, Sharing, and allow {account}.");
 
     println!(
-        "The account {account} is ready. Two steps remain for a person:\n\
-         1. Turn on Screen Sharing in System Settings, General, Sharing, and allow {account}.\n\
-         2. Run `krabb computer setup` to save the account's password.\n\
-         Window titles also need Screen Recording for the helper, granted in {account}'s own \
-         session; without it, windows are listed by their program's name."
+        "Window titles also need Screen Recording for the helper, granted in {account}'s own \
+         session."
     );
+
+    println!("Without it, windows show their program's name.");
+    println!();
+    println!("Save the account's password with `krabb computer setup`.");
 
     Ok(())
 }
@@ -191,16 +227,27 @@ fn valid(account: &str) -> bool {
 /// The account ID the helper answers: `--owner`, or the person who ran sudo.
 fn owner(arguments: &[OsString]) -> Result<u32, String> {
     let owner = match option(arguments, "--owner") {
-        Some(name) => session::account(&name).map_err(|error| error.to_string())?.0,
+        Some(name) => {
+            session::account(&name)
+                .map_err(|_| {
+                    format!(
+                        "There is no account named {name}.\n\
+                     Pass --owner with the account that runs Krabb."
+                    )
+                })?
+                .0
+        }
 
-        None => std::env::var("SUDO_UID")
-            .ok()
-            .and_then(|user| user.parse::<u32>().ok())
-            .ok_or("Pass --owner with the account that runs Krabb.")?,
+        None => std::env::var("SUDO_UID").ok().and_then(|user| user.parse::<u32>().ok()).ok_or(
+            "Krabb could not tell which account runs it.\n\
+                 Pass --owner with that account's name.",
+        )?,
     };
 
     if owner == 0 {
-        return Err("Krabb runs as a person's account, not root; pass --owner.".into());
+        return Err("Krabb runs in a person's account, not as root.\n\
+                    Pass --owner with that account's name."
+            .into());
     }
 
     Ok(owner)
@@ -208,7 +255,8 @@ fn owner(arguments: &[OsString]) -> Result<u32, String> {
 
 /// Creates the standard account ACCOUNT; sysadminctl asks the person for its password.
 fn create(account: &str) -> Result<(), String> {
-    println!("Creating the account {account}; choose its password when asked.");
+    println!("{}", accent("Desktop account"));
+    println!("Choose a password for {account} when asked.");
 
     run(Command::new("/usr/sbin/sysadminctl").args([
         "-addUser",
@@ -225,7 +273,7 @@ fn skip_setup_screens(home: &Path, user: u32) -> Result<(), String> {
         let output = Command::new("/usr/bin/sw_vers")
             .arg(flag)
             .output()
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| fault("prepare the desktop account", error))?;
 
         let version = String::from_utf8_lossy(&output.stdout).trim().to_owned();
 
@@ -233,7 +281,7 @@ fn skip_setup_screens(home: &Path, user: u32) -> Result<(), String> {
         let plain = version.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'.');
 
         if !output.status.success() || version.is_empty() || !plain {
-            return Err(format!("sw_vers {flag} returned no usable version."));
+            return Err(fault("read the macOS version", "sw_vers returned none"));
         }
 
         Ok(version)
@@ -291,13 +339,17 @@ fn install_helper() -> Result<PathBuf, String> {
 
     let helper = folder.join("krabb-computer-session");
     let staged = folder.join(".krabb-computer-session.new");
-    let current = std::env::current_exe().map_err(|error| error.to_string())?;
 
-    fs::copy(&current, &staged).map_err(|error| format!("Could not copy the helper: {error}"))?;
-    chown(&staged, Some(0), Some(0)).map_err(|error| error.to_string())?;
+    let current =
+        std::env::current_exe().map_err(|error| fault("prepare the desktop account", error))?;
+
+    fs::copy(&current, &staged).map_err(|error| fault("copy the desktop helper", error))?;
+    chown(&staged, Some(0), Some(0))
+        .map_err(|error| fault("prepare the desktop account", error))?;
     fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))
-        .map_err(|error| error.to_string())?;
-    fs::rename(&staged, &helper).map_err(|error| error.to_string())?;
+        .map_err(|error| fault("prepare the desktop account", error))?;
+
+    fs::rename(&staged, &helper).map_err(|error| fault("prepare the desktop account", error))?;
 
     Ok(helper)
 }
@@ -313,17 +365,19 @@ fn socket_folder(socket: &Path, user: u32) -> Result<(), String> {
 fn real_folder(folder: &Path, user: u32, mode: u32) -> Result<(), String> {
     if fs::symlink_metadata(folder).is_ok_and(|metadata| !metadata.is_dir()) {
         return Err(format!(
-            "{} is not a folder; remove it and run setup again.",
+            "{} is not a folder.\nRemove it, then run the desktop setup again.",
             folder.display()
         ));
     }
 
-    fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+    fs::create_dir_all(folder).map_err(|error| fault("prepare the desktop account", error))?;
 
     let group = if user == 0 { 0 } else { STAFF };
 
-    chown(folder, Some(user), Some(group)).map_err(|error| error.to_string())?;
-    fs::set_permissions(folder, fs::Permissions::from_mode(mode)).map_err(|error| error.to_string())
+    chown(folder, Some(user), Some(group))
+        .map_err(|error| fault("prepare the desktop account", error))?;
+    fs::set_permissions(folder, fs::Permissions::from_mode(mode))
+        .map_err(|error| fault("prepare the desktop account", error))
 }
 
 fn launch_agent(
@@ -382,19 +436,22 @@ fn write_as_account(user: u32, home: &Path, path: &Path, contents: &str) -> Resu
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .spawn()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| fault("prepare the desktop account", error))?;
 
     writer
         .stdin
         .take()
         .ok_or("Could not write as the desktop account.")?
         .write_all(contents.as_bytes())
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| fault("prepare the desktop account", error))?;
 
-    let status = writer.wait().map_err(|error| error.to_string())?;
+    let status = writer.wait().map_err(|error| fault("prepare the desktop account", error))?;
 
     if !status.success() {
-        return Err(format!("Could not write {}: {status}.", path.display()));
+        return Err(fault(
+            &format!("write {}", path.display()),
+            format!("tee ended with {status}"),
+        ));
     }
 
     run(as_account(user, home, "/bin/chmod").arg("644").arg(path))
@@ -428,7 +485,8 @@ fn reload(user: u32, agent: &Path) {
         .is_ok_and(|status| status.success());
 
     if !loaded {
-        eprintln!("The helper starts at the account's next sign-in; sign it out to load it now.");
+        println!("The helper starts at the account's next sign-in.");
+        println!("Sign the account out to start it now.");
     }
 }
 
@@ -448,10 +506,11 @@ fn as_account(user: u32, home: &Path, program: &str) -> Command {
 }
 
 fn run(command: &mut Command) -> Result<(), String> {
-    let status = command.status().map_err(|error| error.to_string())?;
+    let program = command.get_program().to_string_lossy().into_owned();
+    let status = command.status().map_err(|error| fault(&format!("run {program}"), error))?;
 
     if !status.success() {
-        return Err(format!("{command:?} failed with {status}."));
+        return Err(fault(&format!("finish {program}"), format!("it ended with {status}")));
     }
 
     Ok(())
