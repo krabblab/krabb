@@ -189,8 +189,7 @@ def steady():
 try:
     call("hello", host=False)
 
-    # The open waits for the new session's helper to start the configured program.
-    opened = call("computer_open", patience=240)
+    opened = call("computer_open")
     session_id = opened["session_id"]
 
     assert opened["mode"] == "isolated", opened
@@ -202,7 +201,9 @@ try:
     # A fresh account takes one to two minutes to draw its first desktop on CI runners.
     deadline = time.monotonic() + 240
 
-    while lit(screenshot()) < 0.2:
+    while (share := lit(screenshot())) < 0.2:
+        print(f"The desktop is {share:.0%} lit.", flush=True)
+
         if time.monotonic() > deadline:
             raise AssertionError("The dedicated account's session never drew its desktop.")
 
@@ -210,7 +211,8 @@ try:
 
     if os.environ.get("KRABB_COMPUTER_STARTUP"):
         program = os.path.basename(os.environ["KRABB_COMPUTER_STARTUP"])
-        deadline = time.monotonic() + 60
+        # The helper starts the program in the background once the session runs.
+        deadline = time.monotonic() + 120
 
         while True:
             listed = call("computer_windows", {"session_id": session_id})["windows"]

@@ -38,7 +38,7 @@ pub(super) fn open(name: &str, startup: Option<String>) -> krabb_core::Result<Va
 }
 
 /// Logs in to Screen Sharing on this Mac as the dedicated account USER, which shows that
-/// account's own session, and starts STARTUP there through the session's helper.
+/// account's own session, and starts STARTUP there through the session's helper once it runs.
 #[cfg(target_os = "macos")]
 pub(super) fn open(
     user: &str,
@@ -67,28 +67,27 @@ pub(super) fn open(
     *slot() = Some(desktop);
 
     if let Some((program, arguments)) = startup {
-        let started = helper(user).and_then(|helper| {
-            // The helper starts with the session, which the login above has only just opened.
-            helper.wait(HELPER_START).map_err(unreachable)?;
+        let helper = helper(user)?;
 
-            helper.start(&program, &arguments).map_err(|error| {
-                denied(format!("Could not start the configured desktop application: {error}"))
-            })
+        // The helper starts with the session the login above has only just opened, which can
+        // take minutes; the desktop is usable meanwhile, so the program starts in the background.
+        std::thread::spawn(move || {
+            let started = helper
+                .wait(HELPER_START)
+                .and_then(|()| helper.start(&program, &arguments).map(|_| ()));
+
+            if let Err(error) = started {
+                eprintln!("Could not start the configured desktop application: {error}");
+            }
         });
-
-        if let Err(error) = started {
-            close();
-            return Err(error);
-        }
     }
 
     Ok(json!({"width": width, "height": height}))
 }
 
-/// How long a new session may take to start its helper, leaving the login time within the
-/// host's two-minute limit for one call.
+/// How long a new session may take to start its helper; CI runners take over a minute.
 #[cfg(target_os = "macos")]
-const HELPER_START: std::time::Duration = std::time::Duration::from_secs(90);
+const HELPER_START: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// The helper inside the session of the desktop account USER.
 #[cfg(target_os = "macos")]
