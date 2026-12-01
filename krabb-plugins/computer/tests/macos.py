@@ -210,7 +210,11 @@ try:
 
     assert after != before, "cmd+space did not open Spotlight on the isolated desktop."
 
-    call("computer_keypress", {"session_id": session_id, "key": "escape"})
+    # Clicking beside Spotlight closes it, which shows that the pointer reaches the session too.
+    call("computer_click", {"session_id": session_id, "x": 20, "y": dimensions["height"] // 2})
+    time.sleep(3)
+
+    assert middle(screenshot()) != after, "A click did not close Spotlight on the isolated desktop."
     call("computer_close", {"session_id": session_id})
 
     session_id = None

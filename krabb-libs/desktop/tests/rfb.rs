@@ -235,10 +235,10 @@ fn input_arrives_as_pointer_and_key_events() {
         vec![5, 0, 0, 3, 0, 1],
         vec![5, 4, 0, 3, 0, 1],
         vec![5, 0, 0, 3, 0, 1],
-        vec![4, 1, 0, 0, 0, 0, 0xff, 0xe7],
+        vec![4, 1, 0, 0, 0, 0, 0xff, 0xeb],
         vec![4, 1, 0, 0, 0, 0, 0, 0x20],
         vec![4, 0, 0, 0, 0, 0, 0, 0x20],
-        vec![4, 0, 0, 0, 0, 0, 0xff, 0xe7],
+        vec![4, 0, 0, 0, 0, 0, 0xff, 0xeb],
     ]
     .concat();
 

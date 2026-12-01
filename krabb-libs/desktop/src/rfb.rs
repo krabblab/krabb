@@ -511,7 +511,8 @@ pub fn keysym(name: &str) -> Option<u32> {
         "SHIFT" => 0xffe1,
         "CTRL" | "CONTROL" => 0xffe3,
         "ALT" | "OPTION" => 0xffe9,
-        "META" | "CMD" | "COMMAND" | "SUPER" => 0xffe7,
+        // Apple's server takes Super, not Meta, as Command.
+        "META" | "CMD" | "COMMAND" | "SUPER" => 0xffeb,
 
         upper => {
             if let Some(number) = upper.strip_prefix('F').and_then(|n| n.parse::<u32>().ok()) {
