@@ -208,13 +208,13 @@ fn send(state: &State, caller: Caller) -> io::Result<Value> {
         return Err(invalid("a request ID is required"));
     };
 
-    // Checked before the conversation is saved, so a refused message leaves nothing behind.
+    // Checked before the conversation is saved, so a malformed message leaves nothing behind.
     if id.len() > crate::META_LIMIT {
         return Err(invalid("the request ID is too long"));
     }
 
     if request.text.trim().is_empty() || request.text.len() > crate::TEXT_LIMIT {
-        return Err(invalid("the text must be visible and at most 256 KiB"));
+        return Err(invalid("the text must be visible and within the text limit"));
     }
 
     let client = caller.client;
@@ -260,7 +260,7 @@ fn send(state: &State, caller: Caller) -> io::Result<Value> {
     };
 
     let mut started = tasks::enqueue_in(submission, state, &mut store).map_err(|error| {
-        if error.to_string() == tasks::REUSED {
+        if error.kind() == io::ErrorKind::AlreadyExists {
             invalid("this request ID was already used for another message")
         } else {
             error
@@ -539,6 +539,9 @@ mod tests {
         let blank = start_with(&state, "request-1", "  ");
 
         assert!(blank.unwrap_err().to_string().starts_with(INVALID));
+        assert!(
+            state.sessions.lock().unwrap().sessions.keys().all(|id| !id.starts_with("remote-"))
+        );
 
         start_with(&state, "request-1", "Plan the trip.").unwrap();
 
