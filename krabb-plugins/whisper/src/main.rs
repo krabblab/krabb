@@ -29,15 +29,39 @@ const ARGUMENT_LIMIT: usize = 1024;
 /// Where the audio file goes among the configured arguments.
 const INPUT: &str = "{input}";
 
+/// Windows gives the main thread 1 MiB of stack, which the plugin's futures outgrow, so they
+/// run on a worker thread with room to spare, as the tools plugin does.
 #[cfg(not(test))]
-#[tokio::main]
-async fn main() -> std::process::ExitCode {
-    krabb_log::run_plugin("whisper", plugin_main()).await
+fn main() -> std::process::ExitCode {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .thread_stack_size(8 * 1024 * 1024)
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+
+        Err(error) => {
+            eprintln!("Could not start the whisper plugin runtime: {error}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+
+    runtime.block_on(async {
+        match tokio::spawn(krabb_log::run_plugin("whisper", plugin_main())).await {
+            Ok(code) => code,
+
+            Err(error) => {
+                eprintln!("The whisper plugin task failed: {error}");
+                std::process::ExitCode::FAILURE
+            }
+        }
+    })
 }
 
 #[cfg(not(test))]
 async fn plugin_main() -> krabb_core::Result<()> {
     let root = media_root();
+
     let policy = Policy { root, ..Policy::default() };
 
     serve_with(hello(), move |request| {
