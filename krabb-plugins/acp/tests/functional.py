@@ -26,7 +26,7 @@ tools_plugin = executable("KRABB_TOOLS_PLUGIN")
 home = os.path.realpath(tempfile.mkdtemp(prefix="krabb-acp-"))
 workspace = os.path.join(home, "workspace")
 
-os.makedirs(workspace)
+os.makedirs(os.path.join(workspace, "sub"))
 
 with open(os.path.join(workspace, "notes.txt"), "w", newline="\n") as notes:
     notes.write("first\nsecond\nthird\n")
@@ -86,7 +86,11 @@ def call_tools(method, params):
     tools_process.stdin.flush()
 
     while True:
-        response = json.loads(tools_process.stdout.readline())
+        line = tools_process.stdout.readline()
+
+        assert line, "the tools plugin closed stdout before answering"
+
+        response = json.loads(line)
 
         if response.get("id") == tool_calls and "method" not in response:
             return response
@@ -154,7 +158,7 @@ try:
     assert result["sessionId"] == "functional" and result["stopReason"] == "end_turn", result
 
     assert len(questions) == 2 and "Edit notes.txt" in questions[0], questions
-    assert tools == ["file_read", "file_write", "shell_run"], tools
+    assert tools == ["file_read", "file_write", "shell_run", "shell_run", "shell_run"], tools
 
     with open(os.path.join(workspace, "notes.txt"), encoding="utf-8") as notes:
         assert notes.read() == "fixed\n"

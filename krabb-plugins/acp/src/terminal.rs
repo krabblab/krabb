@@ -62,7 +62,9 @@ impl Terminals {
             "terminal/wait_for_exit" => Ok(status),
             "terminal/kill" => Ok(json!({})),
 
-            _ => Err(krabb_core::Error::Denied(format!("Unknown ACP terminal method {method}."))),
+            _ => Err(krabb_core::Error::Denied(format!(
+                "Krabb does not support {method}. Use an ACP v1 terminal method."
+            ))),
         }
     }
 
@@ -186,7 +188,15 @@ pub(crate) fn command_line(
     } else {
         std::iter::once(command)
             .chain(args)
-            .map(|part| quote(part, windows))
+            .enumerate()
+            .map(|(index, part)| {
+                // cmd does not recognize a quoted builtin such as `dir` or `echo`.
+                if index == 0 && windows && plain(part) {
+                    Ok(part.to_owned())
+                } else {
+                    quote(part, windows)
+                }
+            })
             .collect::<krabb_core::Result<Vec<_>>>()?
             .join(" ")
     };
@@ -196,6 +206,9 @@ pub(crate) fn command_line(
 
         // Exiting when `cd` fails keeps every later command of shell text out of the root.
         if !relative.is_empty() {
+            // A leading `./` keeps a directory named `-` from meaning the previous one.
+            let relative = if windows { relative } else { format!("./{relative}") };
+
             let directory = quote(&relative, windows)?;
 
             line = if windows {
@@ -207,6 +220,14 @@ pub(crate) fn command_line(
     }
 
     Ok(line)
+}
+
+/// A program word cmd reads as one word without quotes.
+fn plain(part: &str) -> bool {
+    !part.is_empty()
+        && part.chars().all(|character| {
+            character.is_alphanumeric() || matches!(character, '.' | '_' | '-' | ':' | '\\' | '/')
+        })
 }
 
 fn quote(part: &str, windows: bool) -> krabb_core::Result<String> {

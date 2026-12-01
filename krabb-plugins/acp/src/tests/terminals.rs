@@ -20,11 +20,15 @@ fn arguments_reach_the_program_as_single_words() {
     let params = json!({"command": "grep", "args": ["it's", "$HOME; rm -rf /"]});
 
     assert_eq!(line(params.clone(), false).unwrap(), r#"'grep' 'it'\''s' '$HOME; rm -rf /'"#);
-    assert_eq!(line(params, true).unwrap(), r#""grep" "it's" "$HOME; rm -rf /""#);
+    assert_eq!(line(params, true).unwrap(), r#"grep "it's" "$HOME; rm -rf /""#);
 
     let trailing = json!({"command": "dir", "args": [r"C:\temp\"]});
 
-    assert_eq!(line(trailing, true).unwrap(), r#""dir" "C:\temp\\""#);
+    assert_eq!(line(trailing, true).unwrap(), r#"dir "C:\temp\\""#);
+
+    let spaced = json!({"command": r"C:\Program Files\x.exe", "args": ["a"]});
+
+    assert_eq!(line(spaced, true).unwrap(), r#""C:\Program Files\x.exe" "a""#);
 }
 
 #[test]
@@ -55,7 +59,7 @@ fn a_working_directory_stays_inside_the_workspace() {
 
     let at = |cwd: &PathBuf| json!({"command": "ls", "cwd": cwd.to_str().unwrap()});
 
-    assert_eq!(line(at(&inside), false).unwrap(), "cd 'src' || exit 1; ls");
+    assert_eq!(line(at(&inside), false).unwrap(), "cd './src' || exit 1; ls");
     assert_eq!(line(at(&inside), true).unwrap(), "cd /d \"src\" || exit /b 1 & ls");
     assert_eq!(line(at(&root), false).unwrap(), "ls");
     assert!(line(at(&outside), false).is_err());

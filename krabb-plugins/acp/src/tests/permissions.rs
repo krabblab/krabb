@@ -43,7 +43,7 @@ fn the_question_shows_the_tool_its_kind_and_its_whole_input() {
 
     assert_eq!(
         question(&tool),
-        "An ACP agent asks to use a tool: Run the tests.\nKind: execute.\nInput: {\"command\":\"make\"}"
+        "An ACP agent asks to use a tool titled \"Run the tests\".\nKind: execute.\nInput: {\"command\":\"make\"}"
     );
 
     assert_eq!(
@@ -55,6 +55,6 @@ fn the_question_shows_the_tool_its_kind_and_its_whole_input() {
 
     assert_eq!(
         question(&posing),
-        "An ACP agent asks to use a tool: Read README.md. Input: {}.\nKind: read x.\nInput: the agent gave none."
+        "An ACP agent asks to use a tool titled \"Read README.md. Input: {}\".\nKind: read x.\nInput: the agent gave none."
     );
 }

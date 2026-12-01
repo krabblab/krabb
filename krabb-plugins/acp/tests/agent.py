@@ -64,6 +64,22 @@ def permission(session, title):
     return reply["result"]["outcome"]
 
 
+def run(session, directory, code):
+    """Runs Python code in a terminal at DIRECTORY and returns its finished output."""
+
+    created = ask("terminal/create", {"sessionId": session, "command": sys.executable,
+                                      "args": ["-c", code], "cwd": directory})
+
+    expect("result" in created, f"terminal/create: {created}")
+
+    terminal = created["result"]["terminalId"]
+    output = ask("terminal/output", {"sessionId": session, "terminalId": terminal})["result"]
+
+    ask("terminal/release", {"sessionId": session, "terminalId": terminal})
+
+    return output
+
+
 def prompt(session, cwd):
     notes = os.path.join(cwd, "notes.txt")
 
@@ -116,6 +132,18 @@ def prompt(session, cwd):
     gone = ask("terminal/output", {"sessionId": session, "terminalId": terminal})
 
     expect("error" in gone, f"a released terminal still answered: {gone}")
+
+    # The terminal runs where the agent asked, and nothing runs when that directory is missing.
+    here = "import os; print('ran in', os.path.basename(os.getcwd()))"
+
+    inside = run(session, os.path.join(cwd, "sub"), here)
+
+    expect(inside["output"].strip() == "ran in sub", f"terminal directory: {inside}")
+
+    missing = run(session, os.path.join(cwd, "missing"), here)
+
+    expect("ran in" not in missing["output"], f"ran after a failed cd: {missing}")
+    expect(missing["exitStatus"]["exitCode"] == 1, f"failed cd status: {missing}")
 
     with_env = ask("terminal/create", {"sessionId": session, "command": "make",
                                        "env": [{"name": "CI", "value": "1"}]})

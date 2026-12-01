@@ -115,6 +115,7 @@ jobs:
 
   acp:
     name: ACP (${{ matrix.os }})
+    timeout-minutes: 20
     if: >-
       inputs.packages == '' ||
       contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-acp') ||

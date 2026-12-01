@@ -20,7 +20,7 @@ pub(crate) fn question(tool: &Value) -> String {
     let title = tool["title"].as_str().map(one_line).filter(|title| !title.is_empty());
 
     let mut question = match title {
-        Some(title) => format!("An ACP agent asks to use a tool: {title}."),
+        Some(title) => format!("An ACP agent asks to use a tool titled \"{title}\"."),
         None => "An ACP agent asks to use a tool.".to_owned(),
     };
 

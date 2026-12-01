@@ -741,6 +741,10 @@ async fn host_shell(
         (process, confinement)
     };
 
+    #[cfg(windows)]
+    process.current_dir(shell_directory(root));
+
+    #[cfg(not(windows))]
     process.current_dir(root);
 
     #[cfg(target_os = "linux")]
@@ -782,6 +786,18 @@ fn sudo_note(command: &str) -> String {
     )
 }
 
+/// cmd refuses a `\\?\` verbatim path as its current directory, as it does a UNC path, and
+/// starts in the Windows directory instead, so a drive path drops the prefix.
+#[cfg(any(windows, test))]
+fn shell_directory(root: &Path) -> PathBuf {
+    let drive = root
+        .to_str()
+        .and_then(|text| text.strip_prefix(r"\\?\"))
+        .filter(|rest| rest.as_bytes().get(1) == Some(&b':'));
+
+    drive.map_or_else(|| root.to_owned(), PathBuf::from)
+}
+
 #[cfg(any(windows, test))]
 fn windows_shell(mut process: Command, command: &str) -> Command {
     // Rust quotes arguments for the C runtime and escapes inner quotes as `\"`, which cmd does
@@ -789,6 +805,7 @@ fn windows_shell(mut process: Command, command: &str) -> Command {
     #[cfg(windows)]
     process.raw_arg(format!("/S /C \"{command}\""));
 
+    // Only the environment test builds this elsewhere, and it never runs the process.
     #[cfg(not(windows))]
     process.args(["/S", "/C", command]);
 
@@ -808,6 +825,17 @@ mod windows_shell_environment {
 
         assert!(found);
         assert_eq!(process.as_std().get_program(), "cmd");
+    }
+
+    #[test]
+    fn cmd_starts_in_a_drive_path_without_the_verbatim_prefix() {
+        use std::path::Path;
+
+        let directory = |path: &str| super::shell_directory(Path::new(path));
+
+        assert_eq!(directory(r"\\?\C:\work"), Path::new(r"C:\work"));
+        assert_eq!(directory(r"\\?\UNC\server\share"), Path::new(r"\\?\UNC\server\share"));
+        assert_eq!(directory("/tmp/work"), Path::new("/tmp/work"));
     }
 
     #[cfg(windows)]

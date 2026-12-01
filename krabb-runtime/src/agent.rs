@@ -239,7 +239,11 @@ pub(crate) fn agent_approval(
 ) -> Response {
     let Some(question) = params["question"].as_str().map(str::trim).filter(|text| !text.is_empty())
     else {
-        return Response::fail(id, -32602, "An approval question is required.");
+        return Response::fail(
+            id,
+            -32602,
+            "An approval question is required. Send the question the person should answer.",
+        );
     };
 
     // The question comes from an external agent, so it must neither drive the person's
@@ -252,7 +256,11 @@ pub(crate) fn agent_approval(
     let question = format!("{shown}\nApprove?");
 
     if question.len() > APPROVAL_TEXT_LIMIT {
-        return Response::fail(id, -32000, "The request exceeds the approval display limit.");
+        return Response::fail(
+            id,
+            -32000,
+            "The request exceeds the approval display limit. Shorten it so it can be reviewed.",
+        );
     }
 
     let approved = match approval_mode {
