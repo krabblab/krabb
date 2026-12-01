@@ -36,11 +36,22 @@ env:
 
 jobs:
   browser:
-    name: Browser
+    name: Browser (${{ matrix.os }})
+    timeout-minutes: 30
     if: >-
       inputs.packages == '' ||
       contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-browser')
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - name: Checkout
@@ -61,8 +72,11 @@ jobs:
 
       - name: Install Playwright and Chromium
         run: |
-          npm install --prefix "$RUNNER_TEMP/krabb-playwright" playwright@1.64.1
-          "$RUNNER_TEMP/krabb-playwright/node_modules/.bin/playwright" install --with-deps chromium
+          # Windows tools and Git Bash both read forward-slash drive paths.
+          home="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/krabb-playwright"
+
+          npm install --prefix "$home" playwright@1.64.1
+          node "$home/node_modules/playwright/cli.js" install --with-deps chromium
 
       - name: Build Browser Plugin
         run: cargo build --locked -p krabb-plugin-browser
@@ -71,10 +85,18 @@ jobs:
         run: node --test krabb-plugins/browser/tests/routes.mjs krabb-plugins/browser/tests/tabs.mjs
 
       - name: Run Browser Integration
-        run: node krabb-plugins/browser/tests/integration.mjs
-        env:
-          KRABB_BROWSER_PLUGIN: ${{ github.workspace }}/target/debug/krabb-plugin-browser
-          KRABB_PLAYWRIGHT_MODULE: ${{ runner.temp }}/krabb-playwright/node_modules/playwright/index.js
+        run: |
+          workspace="$(cygpath -m "$GITHUB_WORKSPACE" 2>/dev/null || echo "$GITHUB_WORKSPACE")"
+          home="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/krabb-playwright"
+          plugin="$workspace/target/debug/krabb-plugin-browser"
+
+          if [ "$RUNNER_OS" = Windows ]; then
+            plugin="$plugin.exe"
+          fi
+
+          KRABB_BROWSER_PLUGIN="$plugin" \
+          KRABB_PLAYWRIGHT_MODULE="$home/node_modules/playwright/index.js" \
+            node krabb-plugins/browser/tests/integration.mjs
 
   computer:
     name: Computer

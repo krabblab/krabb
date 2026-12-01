@@ -70,6 +70,25 @@ Krabb itself owns these tools, and plugins cannot register their names.
 | --- | --- |
 | `state_update` | Change the shared state of an AG-UI frontend with JSON Patch operations. |
 
+## Browser Plugin
+
+| Tool | Purpose |
+| --- | --- |
+| `browser_open` | Start an isolated browser session. |
+| `browser_close` | Close an owned browser session. |
+| `browser_navigate` | Navigate an owned tab to an allowed URL. |
+| `browser_tabs` | List tabs in an owned session. |
+| `browser_new_tab` | Create a tab in an owned session. |
+| `browser_close_tab` | Close a tab in an owned session. |
+| `browser_snapshot` | Return visible text and interactive controls. |
+| `browser_screenshot` | Capture a viewport, page, or element image. |
+| `browser_click` | Click a locator or a point from the latest screenshot. |
+| `browser_fill` | Fill an editable locator. |
+| `browser_select` | Select an option from a locator. |
+| `browser_press` | Press a key or key combination. |
+| `browser_scroll` | Scroll an owned tab. |
+| `browser_wait` | Wait for a locator. |
+
 ## Runner Plugin
 
 | Tool | Purpose |
@@ -98,25 +117,6 @@ Runner offers each declared operation as `runner_<operation>`.
 ## Experimental
 
 These plugins are outside the supported v0.1 scope.
-
-### Browser
-
-| Tool | Purpose |
-| --- | --- |
-| `browser_open` | Start an isolated browser session. |
-| `browser_close` | Close an owned browser session. |
-| `browser_navigate` | Navigate an owned tab to an allowed URL. |
-| `browser_tabs` | List tabs in an owned session. |
-| `browser_new_tab` | Create a tab in an owned session. |
-| `browser_close_tab` | Close a tab in an owned session. |
-| `browser_snapshot` | Return visible text and interactive controls. |
-| `browser_screenshot` | Capture a viewport, page, or element image. |
-| `browser_click` | Click a locator or a point from the latest screenshot. |
-| `browser_fill` | Fill an editable locator. |
-| `browser_select` | Select an option from a locator. |
-| `browser_press` | Press a key or key combination. |
-| `browser_scroll` | Scroll an owned tab. |
-| `browser_wait` | Wait for a locator. |
 
 ### MCP
 

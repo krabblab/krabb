@@ -26,8 +26,8 @@ coding tools, persistent memory, scheduled tasks, MCP integrations, and local
 Whisper transcription. Computer control runs on an isolated desktop on every
 operating system: Xvfb on Linux, a hidden desktop on Windows, and a dedicated
 account's own session on macOS, with the signed-in desktop only after explicit
-opt-in. Experimental browser automation is available as an optional plugin with
-separate system dependencies.
+opt-in. Browser automation is an optional plugin with separate system
+dependencies.
 
 Brand positioning:
 
@@ -169,8 +169,7 @@ their model is explicitly pinned; their history is preserved.
 
 ## Product Boundary
 
-Browser automation stays an experimental plugin. Video,
-text-to-speech, Telegram webhooks, email/calendar/smart-home integrations, hosted
+Video, text-to-speech, Telegram webhooks, email/calendar/smart-home integrations, hosted
 multi-tenancy, Claude Code delegation, and Claude subscription OAuth are outside
 the current product boundary. They require a proven use case and a design that preserves Krabb’s
 small core before entering the roadmap.
