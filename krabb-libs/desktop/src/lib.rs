@@ -27,7 +27,7 @@ mod quartz;
 pub mod session;
 
 #[cfg(windows)]
-pub use hidden::{ALT, CONTROL, Desktop, SHIFT, Window, key_for};
+pub use hidden::{ALT, CONTROL, Desktop, SHIFT, key_for};
 
 #[cfg(unix)]
 pub use rfb::{Viewer, keysym};

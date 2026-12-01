@@ -64,24 +64,38 @@ $env:KRABB_COMPUTER_MODE = 'isolated'
 `KRABB_COMPUTER_STARTUP` and `KRABB_COMPUTER_STARTUP_ARGS` start one program on
 it, as on Linux. Screenshots draw each window into one picture, and clicks,
 scrolls, keys, and text reach the window under the point as window messages.
-Most ordinary programs work; ones that read raw input or draw only through the
-GPU may not, and key combinations with modifiers such as Ctrl are refused,
-since a window message cannot hold a modifier down for the program.
+Key combinations such as `ctrl+s` or `alt+f4` hold their modifiers in the
+program's keyboard state while it handles the key. Most ordinary programs work;
+ones that read raw input or draw only through the GPU may not, since full
+parity would need a second Windows session or a virtual machine. Windows key
+shortcuts belong to the shell, which the hidden desktop does not run, so `win`
+combinations are refused.
 
 ### macOS Isolated Desktop
 
 macOS runs the session in the login session of a dedicated account, reached
 through Screen Sharing on this Mac. Logging in that way starts the account's own
 session off screen, so the signed-in person's desktop never shows it and never
-receives its input. Set it up once as an administrator:
+receives its input. Set it up once:
 
-1. Add a standard account for Krabb in System Settings, Users & Groups, or with
-   `sudo sysadminctl -addUser krabb-desktop -fullName "Krabb Desktop" -password -`.
-2. Sign in to that account once to finish its setup screens, then sign out.
-3. Turn on Screen Sharing in System Settings, General, Sharing, and allow
-   access only for that account and anyone else who needs it.
-4. Run `krabb computer` to save the account name and its password, which Krabb
-   keeps with its other secrets, and select isolated mode:
+1. As an administrator, run the plugin's desktop setup. It creates the
+   `krabb-desktop` account when missing (asking for its password), skips the
+   account's first sign-in screens, and installs a helper that starts with the
+   account's session:
+
+   ```sh
+   bin="$HOME/Library/Application Support/Krabb/plugins/computer/bin"
+   sudo "$bin/krabb-plugin-computer" desktop-setup
+   ```
+
+   Pass `--account <name>` for another account, and `--owner <name>` when the
+   account that runs Krabb is not the one using sudo.
+2. Turn on Screen Sharing in System Settings, General, Sharing, and allow access
+   only for that account and anyone else who needs it. macOS lets only a person
+   do this on a real Mac, since System Integrity Protection guards its privacy
+   permissions.
+3. Run `krabb computer setup` to save the account name and its password, which
+   Krabb keeps with its other secrets, and select isolated mode:
 
 ```sh
 export KRABB_COMPUTER_MODE=isolated
@@ -91,9 +105,12 @@ The plugin connects only to Screen Sharing on `127.0.0.1`, and Apple's login
 encrypts the password. Screen Sharing itself also listens on the network, so
 keep the macOS firewall on or restrict access to trusted hosts. Screenshots,
 clicks, drags, scrolling, keys, and key combinations such as `cmd+space` work.
-Screen Sharing sends only pixels, so `computer_windows` is refused; find windows
-in a screenshot instead. `KRABB_COMPUTER_STARTUP` is not available here: add the
-program to the account's Login Items to start it with the session.
+The helper lists the session's windows for `computer_windows` and starts
+`KRABB_COMPUTER_STARTUP` there, as on Linux. It answers only the account that
+ran the setup, and the plugin talks only to a helper running as the desktop
+account. Window titles need Screen Recording for the helper, granted once in the
+desktop account's own session; without it, each window shows its program's
+name. After a plugin update, run the desktop setup again so the helper matches.
 
 ### macOS And Windows Interactive Desktop
 
@@ -180,9 +197,11 @@ KRABB_COMPUTER_PLUGIN="$PWD/target/debug/krabb-plugin-computer" \
 ```
 
 The `krabb-desktop` library's tests cover the Screen Sharing client against a
-local fake server on every Unix system, and the Windows hidden desktop on
-Windows. The macOS CI job also logs in to a dedicated account's own session on
-the runner, captures it, and checks that a key combination changes it. The
+local fake server and the session helper's channel on every Unix system, and the
+Windows hidden desktop, typed text, and key combinations on Windows. The macOS
+CI job runs the desktop setup, logs in to the dedicated account's own session on
+the runner, checks that the startup program's window is listed, captures the
+session, and checks that a key combination changes it. The
 interactive backends that control the signed-in desktop compile in the native
 workspace matrix and still need manual checks on deployments that opt into host
 control. See

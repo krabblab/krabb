@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the computer plugin's isolated macOS desktop: a dedicated account's own session,
-reached through Screen Sharing on this Mac."""
+reached through Screen Sharing on this Mac, whose helper lists its windows and starts the
+program KRABB_COMPUTER_STARTUP names."""
 
 import base64
 import json
@@ -188,7 +189,8 @@ def steady():
 try:
     call("hello", host=False)
 
-    opened = call("computer_open")
+    # The open waits for the new session's helper to start the configured program.
+    opened = call("computer_open", patience=240)
     session_id = opened["session_id"]
 
     assert opened["mode"] == "isolated", opened
@@ -206,9 +208,26 @@ try:
 
         time.sleep(2)
 
-    refused = call("computer_windows", {"session_id": session_id}, allow_error=True)
+    if os.environ.get("KRABB_COMPUTER_STARTUP"):
+        program = os.path.basename(os.environ["KRABB_COMPUTER_STARTUP"])
+        deadline = time.monotonic() + 60
 
-    assert "screenshot" in refused.get("message", ""), refused
+        while True:
+            listed = call("computer_windows", {"session_id": session_id})["windows"]
+
+            if any(window.get("app") == program for window in listed):
+                break
+
+            if time.monotonic() > deadline:
+                raise AssertionError(f"{program} never listed a window: {listed}")
+
+            time.sleep(2)
+
+        # The windows come from the account's session, never the signed-in person's.
+        assert all(window["width"] > 0 for window in listed), listed
+
+        # A window opening later would change the screen during the checks below.
+        time.sleep(5)
 
     before = steady()
 

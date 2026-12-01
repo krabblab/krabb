@@ -152,22 +152,12 @@ jobs:
           sudo sysadminctl -addUser krabb-desktop -fullName "Krabb Desktop" -password "$password"
           sudo createhomedir -c -u krabb-desktop
 
-      # A person finishes these screens at the account's first sign-in; the runner has no one.
-      - name: Skip the Account's Setup Screens
-        run: |
-          prefs=/Users/krabb-desktop/Library/Preferences/com.apple.SetupAssistant
-          for key in DidSeeCloudSetup DidSeeSiriSetup DidSeePrivacy DidSeeScreenTime \
-              DidSeeAppearanceSetup DidSeeAccessibility DidSeeTouchIDSetup DidSeeActivationLock \
-              DidSeeiCloudLoginForStorageServices DidSeeTrueTone DidSeeLockdownMode \
-              DidSeeIntelligence DidSeeTermsOfAddress DidSeeApplePaySetup DidSeeAvatarSetup \
-              DidSeeSyncSetup DidSeeSyncSetup2 SkipFirstLoginOptimization; do
-            sudo defaults write "$prefs" "$key" -bool true
-          done
-
-          sudo defaults write "$prefs" LastSeenCloudProductVersion "$(sw_vers -productVersion)"
-          sudo defaults write "$prefs" LastSeenBuddyBuildVersion "$(sw_vers -buildVersion)"
-          sudo defaults write "$prefs" LastPrivacyBundleVersion 2
-          sudo chown -R krabb-desktop:staff /Users/krabb-desktop/Library
+      # The setup a person runs: the account exists already, so it skips its first sign-in
+      # screens and installs the helper that lists windows and starts programs in its session.
+      - name: Set Up the Desktop Account
+        run: >-
+          sudo target/release/krabb-plugin-computer desktop-setup
+          --account krabb-desktop --owner "$USER"
 
       # System Settings grants Screen Sharing its privacy permissions when a person turns it on;
       # the runner's protection is off, so CI writes the same grants directly.
@@ -198,6 +188,7 @@ jobs:
         run: python3 krabb-plugins/computer/tests/macos.py
         env:
           KRABB_COMPUTER_PLUGIN: ${{ github.workspace }}/target/release/krabb-plugin-computer
+          KRABB_COMPUTER_STARTUP: /System/Applications/Calculator.app/Contents/MacOS/Calculator
 
       - name: Show the Account's Session
         if: failure()
@@ -205,6 +196,7 @@ jobs:
           who
           uid=$(id -u krabb-desktop)
           ps -axo uid,comm | awk -v uid="$uid" '$1 == uid' | sed 's|.*/||' | sort | uniq -c | head -40
+          sudo launchctl print "gui/$uid/dev.krabb.computer.session" | head -30 || true
           log show --last 5m --style compact --predicate 'process == "screensharingd"' | tail -40
 
       - name: Check the Account Had Its Own Session
