@@ -142,6 +142,9 @@ pub(crate) async fn external_command_at(
     let serving = matches!(name.as_str(), "a2a" | "mcp")
         && command_args.first().is_some_and(|argument| argument == "serve");
 
+    // A stdio MCP server's output is the protocol stream, so nothing else may reach it.
+    let stdio = name == "mcp" && command_args == ["serve", "--stdio"];
+
     let acp_workspace = if name == "acp" {
         let workspace = workspace_root().canonicalize()?;
         let selected = command_args
@@ -267,7 +270,13 @@ pub(crate) async fn external_command_at(
 
         // An MCP client that starts `krabb mcp serve --stdio` talks over this process's own input
         // and output, so each line goes on to the plugin, and the client's token with it.
-        if name == "mcp" && command_args.iter().any(|argument| argument == "--stdio") {
+        if stdio {
+            if json {
+                return Err("`--json` does not apply to `krabb mcp serve --stdio`.\nRun it \
+                    without `--json`, since its output is the MCP stream."
+                    .into());
+            }
+
             params["token"] = serde_json::json!(std::env::var("KRABB_MCP_TOKEN").ok());
             stdio_relay(relay);
         } else {
@@ -347,6 +356,11 @@ pub(crate) async fn external_command_at(
     }
 
     let value = response.result.ok_or("Plugin command returned no result.")?;
+
+    if stdio {
+        return Ok(());
+    }
+
     let output = if name == "data" && !json {
         format_data_command_output(&command_args, &value)
     } else {
@@ -928,6 +942,9 @@ pub(crate) fn external_command_output(
     Ok(serde_json::to_string_pretty(value)?)
 }
 
+/// The longest input line relayed, kept well inside one plugin frame.
+const RELAY_LINE_LIMIT: usize = 512 * 1024;
+
 /// Sends each line of this process's input to the plugin as a `stdin` note, then one note saying
 /// the input closed. Reading blocks, so it runs on its own thread.
 fn stdio_relay(relay: tokio::sync::mpsc::UnboundedSender<Request>) {
@@ -940,10 +957,26 @@ fn stdio_relay(relay: tokio::sync::mpsc::UnboundedSender<Request>) {
             params,
         };
 
-        for line in std::io::stdin().lock().lines() {
-            let Ok(line) = line else {
-                break;
-            };
+        let mut input = std::io::stdin().lock();
+        let mut bytes = Vec::new();
+
+        loop {
+            bytes.clear();
+
+            match input.read_until(b'\n', &mut bytes) {
+                Ok(0) | Err(_) => break,
+
+                Ok(_) => {}
+            }
+
+            // A line too large for one plugin frame is left out, as one the plugin could not
+            // read, rather than ending the session.
+            if bytes.len() > RELAY_LINE_LIMIT {
+                continue;
+            }
+
+            let line = String::from_utf8_lossy(&bytes);
+            let line = line.trim_end_matches(['\r', '\n']);
 
             if relay.send(note(serde_json::json!({"line": line}))).is_err() {
                 return;

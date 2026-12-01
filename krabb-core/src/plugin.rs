@@ -81,6 +81,12 @@ impl Emitter {
             return Err(Error::Limit("plugin emitted too many events".into()));
         }
 
+        self.stream_event(event).await
+    }
+
+    /// Sends EVENT without counting it, for a command that serves until stopped, such as a
+    /// server writing each reply. Each event is still bounded by the frame size.
+    pub async fn stream_event(&mut self, event: Value) -> Result<()> {
         let note = Request::Note {
             jsonrpc: "2.0".into(),
             method: "event".into(),
@@ -414,6 +420,33 @@ where
     let handle = Arc::new(handle);
     let mut workers = tokio::task::JoinSet::new();
     let mut active = BTreeMap::<u64, tokio::task::AbortHandle>::new();
+    let (notes, mut queued) = mpsc::unbounded_channel::<Request>();
+
+    let ordered = {
+        let handle = Arc::clone(&handle);
+        let sender = sender.clone();
+        let calls = Arc::clone(&calls);
+        let replies = Arc::clone(&replies);
+        let streams = Arc::clone(&streams);
+        let closed = Arc::clone(&closed);
+
+        tokio::spawn(async move {
+            while let Some(note) = queued.recv().await {
+                let emitter = Emitter {
+                    output: sender.clone(),
+                    events: Arc::new(AtomicUsize::new(0)),
+                    calls: Arc::clone(&calls),
+                    replies: Arc::clone(&replies),
+                    streams: Arc::clone(&streams),
+                    closed: Arc::clone(&closed),
+                };
+
+                // A note has no reply, so its failure has nobody to report to.
+                let _ = handle(note, emitter).await;
+            }
+        })
+    };
+
     let result = async {
         loop {
             tokio::select! {
@@ -445,6 +478,13 @@ where
                             handle.abort();
                         }
 
+                        continue;
+                    }
+
+                    // Notes carry no reply and may depend on their order, such as relayed input
+                    // lines, so they go in order to one task and are never dropped.
+                    if matches!(request, Request::Note { .. }) {
+                        let _ = notes.send(request);
                         continue;
                     }
 
@@ -597,6 +637,8 @@ where
     }
     .await;
 
+    drop(notes);
+    ordered.abort();
     reader.abort();
     workers.shutdown().await;
     drop(sender);
@@ -1445,7 +1487,8 @@ impl Process {
                     } else {
                         notes = notes.saturating_add(1);
 
-                        if notes > NOTES {
+                        // A listen serves until it is stopped, so only each note's size bounds it.
+                        if limit.is_some() && notes > NOTES {
                             return Err(Error::Limit(
                                 "plugin emitted too many stream notifications".into(),
                             ));
@@ -1687,6 +1730,60 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[tokio::test]
+    async fn a_burst_of_notes_reaches_the_handler_in_order() {
+        let (input, mut host) = tokio::io::duplex(1 << 20);
+        let (plugin_read, plugin_write) = tokio::io::split(input);
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&seen);
+
+        let hello = Hello {
+            formats: vec![],
+            protocol: Protocol::CURRENT,
+            id: "ordered".into(),
+            version: "0.1.0".into(),
+            capabilities: vec![],
+            commands: vec![],
+        };
+
+        tokio::spawn(serve_io_events_concurrent(
+            hello,
+            tokio::io::BufReader::new(plugin_read),
+            plugin_write,
+            move |request, _| {
+                let recorded = Arc::clone(&recorded);
+
+                async move {
+                    if let Request::Note { params, .. } = request {
+                        recorded.lock().unwrap().push(params["n"].as_u64().unwrap());
+                    }
+
+                    Ok(None)
+                }
+            },
+        ));
+
+        let mut lines = String::new();
+
+        for n in 0..200 {
+            lines.push_str(&format!(
+                "{{\"jsonrpc\":\"2.0\",\"method\":\"line\",\"params\":{{\"n\":{n}}}}}\n"
+            ));
+        }
+
+        tokio::io::AsyncWriteExt::write_all(&mut host, lines.as_bytes()).await.unwrap();
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while seen.lock().unwrap().len() < 200 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(*seen.lock().unwrap(), (0..200).collect::<Vec<u64>>());
+    }
+
     #[tokio::test]
     async fn a_plugin_still_open_for_writing_starts_once_it_is_closed() {
         use std::{io::Write, os::unix::fs::PermissionsExt};

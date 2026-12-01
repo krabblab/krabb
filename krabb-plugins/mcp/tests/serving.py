@@ -193,6 +193,15 @@ try:
 
     check(stdio)
 
+    # A client may send many lines at once, and each gets its reply, in order.
+    for n in range(50):
+        server.send({"method": "stdin", "params": {
+            "line": json.dumps({"jsonrpc": "2.0", "id": 100 + n, "method": "ping"})}})
+
+    burst = [json.loads(server.events.get(timeout=30))["id"] for _ in range(50)]
+
+    assert burst == list(range(100, 150)), burst
+
     server.send({"method": "stdin", "params": {"line": "not json"}})
 
     assert json.loads(server.events.get(timeout=30))["error"]["code"] == -32700
