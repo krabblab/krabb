@@ -619,7 +619,12 @@ async fn tool_registry(
         return Ok(registry);
     }
 
-    for (plugin_id, plugin) in plugins.all().await {
+    // The built-in tools plugin registers first, so no other plugin can take its tool names.
+    let mut listed = plugins.all().await;
+
+    listed.sort_by_key(|(plugin_id, _)| plugin_id != "tools");
+
+    for (plugin_id, plugin) in listed {
         if !plugin.supports(Capability::Tool) {
             continue;
         }
@@ -639,7 +644,15 @@ async fn tool_registry(
 
         let definitions = match response {
             Ok(Ok(response)) if response.error.is_none() => {
-                let result = response.result.ok_or("Tool listing returned no result.")?;
+                let result = match response.result {
+                    Some(result) => result,
+                    None if builtin => return Err("Tool listing returned no result.".into()),
+
+                    None => {
+                        warn!(plugin = %plugin_id, "A plugin's tool listing had no result.");
+                        continue;
+                    }
+                };
 
                 match serde_json::from_value::<Vec<ToolSpec>>(result["tools"].clone()) {
                     Ok(definitions) => definitions,
@@ -674,7 +687,8 @@ async fn tool_registry(
 
         for definition in definitions.into_iter().take(128) {
             let checked = validate_tool_spec(&definition);
-            let taken = registry.owners.contains_key(&definition.name);
+            let taken = registry.owners.contains_key(&definition.name)
+                || HOST_TOOLS.contains(&definition.name.as_str());
 
             if builtin {
                 checked?;

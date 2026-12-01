@@ -62,6 +62,16 @@ pub(crate) struct Tool {
     pub(crate) schema: Value,
 }
 
+impl Tool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: self.name.clone(),
+            description: self.description.clone(),
+            schema: self.schema.clone(),
+        }
+    }
+}
+
 // A flattened transport cannot refuse unknown fields, so the server entry accepts them.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub(crate) struct Server {
@@ -124,22 +134,19 @@ impl Registry {
         self.servers
             .iter()
             .flat_map(|server| &server.tools)
-            .map(|tool| ToolSpec {
-                name: tool.name.clone(),
-                description: tool.description.clone(),
-                schema: tool.schema.clone(),
-            })
+            .map(Tool::spec)
             .filter(|spec| spec.validate().is_ok() && seen.insert(spec.name.clone()))
             .take(OFFERED_LIMIT)
             .collect()
     }
 
+    /// The tool called TOOL, among those `specs` could offer, so the two never disagree.
     fn find(&self, tool: &str) -> Option<(&Server, &Tool)> {
         self.servers.iter().find_map(|server| {
             server
                 .tools
                 .iter()
-                .find(|candidate| candidate.name == tool)
+                .find(|candidate| candidate.name == tool && candidate.spec().validate().is_ok())
                 .map(|found| (server, found))
         })
     }
@@ -170,7 +177,8 @@ async fn exchange(
     method: &str,
     params: Value,
 ) -> krabb_core::Result<Value> {
-    timeout(DEADLINE, exchange_within(client, transport, method, params))
+    // The bridge keeps its own deadline per request, so this one only bounds the whole exchange.
+    timeout(DEADLINE * 2, exchange_within(client, transport, method, params))
         .await
         .map_err(|_| denied("The MCP server took too long to answer"))?
 }
@@ -249,7 +257,8 @@ async fn discover(
         listed.extend(page["tools"].as_array().into_iter().flatten().cloned());
         cursor = page["nextCursor"].clone();
 
-        if cursor.is_null() || listed.len() >= TOOL_LIMIT {
+        // Some listed tools may be left out, so reading stops at a looser count.
+        if cursor.is_null() || listed.len() >= TOOL_LIMIT * 4 {
             break;
         }
     }

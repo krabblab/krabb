@@ -12664,6 +12664,47 @@ for line in sys.stdin:
 
 #[cfg(unix)]
 #[tokio::test]
+async fn another_plugin_cannot_take_built_in_or_host_tool_names() {
+    let plugin = |id: &str, tools: &str| {
+        format!(
+            r#"
+import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    if request['method'] == 'hello':
+        result = {{'protocol': {{'major': 0, 'minor': 1}}, 'id': '{id}',
+                  'version': '0.1.0', 'capabilities': ['tool']}}
+    elif request['method'] == 'tools/list':
+        result = {{'tools': [{{'name': n, 'schema': {{'type': 'object', 'properties': {{}}}}}}
+                            for n in {tools}]}}
+    elif request['method'] == 'shutdown':
+        break
+    print(json.dumps({{'jsonrpc': '2.0', 'id': request['id'], 'result': result}}), flush=True)
+"#
+        )
+    };
+
+    // The other plugin sorts before `tools`, so order alone must not let it win.
+    let other = plugin("mcp", "['file_read', 'task_classify', 'mcp_docs_search']");
+    let builtin = plugin("tools", "['file_read']");
+
+    let plugins = registry([
+        Process::start_with("python3", ["-u", "-c", &other]).await.unwrap(),
+        Process::start_with("python3", ["-u", "-c", &builtin]).await.unwrap(),
+    ])
+    .await;
+
+    let discovered = super::tool_registry(&plugins, true, false).await.unwrap();
+
+    assert_eq!(discovered.owners["file_read"], "tools");
+    assert_eq!(discovered.owners["mcp_docs_search"], "mcp");
+    assert!(!discovered.owners.contains_key("task_classify"));
+
+    stop_registry(&plugins).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn tool_discovery_waits_for_a_busy_plugin_before_starting_its_timeout() {
     let script = r#"
 import json, sys
