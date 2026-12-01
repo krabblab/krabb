@@ -60,6 +60,14 @@ pub(crate) enum Grant {
     Create,
 }
 
+impl Grant {
+    /// Whether holding this grant also allows OTHER. Each inclusion is named, so a grant added
+    /// later is never implied by an existing one.
+    fn includes(self, other: Grant) -> bool {
+        self == other || matches!((self, other), (Grant::Create, Grant::Read))
+    }
+}
+
 /// Whether CLIENT holds GRANT. A client that names no grants keeps both, as before grants
 /// existed.
 pub(crate) fn holds(client: &ClientConfig, grant: Grant) -> bool {
@@ -67,7 +75,7 @@ pub(crate) fn holds(client: &ClientConfig, grant: Grant) -> bool {
         return true;
     };
 
-    grants.iter().any(|held| *held == grant || *held == Grant::Create)
+    grants.iter().any(|held| held.includes(grant))
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

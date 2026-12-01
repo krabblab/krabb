@@ -60,7 +60,8 @@ krabb mcp serve --listen 127.0.0.1:8789
   same `context` share one conversation. The daemon, not the plugin, matches the
   token to a client, so a caller reaches only the agents its client lists and only
   the tasks it started. A refusal the caller can act on, such as an agent it may not
-  reach, comes back as a tool error.
+  reach, comes back as a tool error; an unknown tool or invalid arguments get a
+  `-32602` protocol error.
 - Over Streamable HTTP, clients POST JSON-RPC to `/mcp` with `Authorization: Bearer
   <token>`. A missing or wrong token gets 401, a browser `Origin` other than a
   loopback one gets 403, an `MCP-Protocol-Version` other than `2025-06-18` gets 400,

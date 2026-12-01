@@ -44,7 +44,7 @@ const OPERATIONS: [Operation; 4] = [
         description: "List the Krabb agents this client may reach.",
         grant: Grant::Read,
         mutates: false,
-        input: || object(json!({}), &[]),
+        input: || schema(json!({}), &[]),
         run: agents,
     },
     Operation {
@@ -54,7 +54,7 @@ const OPERATIONS: [Operation; 4] = [
         grant: Grant::Create,
         mutates: true,
         input: || {
-            object(
+            schema(
                 json!({
                     "agent": {"type": "string"},
                     "text": {"type": "string"},
@@ -84,13 +84,13 @@ const OPERATIONS: [Operation; 4] = [
     },
 ];
 
-fn object(properties: Value, required: &[&str]) -> Value {
+fn schema(properties: Value, required: &[&str]) -> Value {
     json!({"type": "object", "properties": properties, "required": required,
         "additionalProperties": false})
 }
 
 fn task_input() -> Value {
-    object(json!({"task": {"type": "string"}}), &["task"])
+    schema(json!({"task": {"type": "string"}}), &["task"])
 }
 
 #[derive(Deserialize)]
@@ -186,20 +186,17 @@ fn arguments<T: DeserializeOwned>(caller: &Caller) -> io::Result<T> {
     serde_json::from_value(caller.arguments.clone()).map_err(|error| invalid(&error.to_string()))
 }
 
-/// The agents CLIENT may reach, by name only.
-fn reachable(state: &State, client: &str) -> Vec<String> {
-    state.config.clients[client]
-        .agents
-        .iter()
-        .filter(|name| state.config.agents.contains_key(*name))
-        .cloned()
-        .collect()
-}
-
+/// The agents the caller may reach, by name only.
 fn agents(state: &State, caller: Caller) -> io::Result<Value> {
     let Empty {} = arguments(&caller)?;
 
-    Ok(json!({"client": caller.client, "agents": reachable(state, &caller.client)}))
+    let names = state.config.clients[&caller.client]
+        .agents
+        .iter()
+        .filter(|name| state.config.agents.contains_key(*name))
+        .collect::<Vec<_>>();
+
+    Ok(json!({"client": caller.client, "agents": names}))
 }
 
 /// Starts a durable task with one of the caller's agents, in the conversation its context
@@ -210,6 +207,15 @@ fn send(state: &State, caller: Caller) -> io::Result<Value> {
     let Some(id) = caller.id.filter(|id| !id.is_empty()) else {
         return Err(invalid("a request ID is required"));
     };
+
+    // Checked before the conversation is saved, so a refused message leaves nothing behind.
+    if id.len() > crate::META_LIMIT {
+        return Err(invalid("the request ID is too long"));
+    }
+
+    if request.text.trim().is_empty() || request.text.len() > crate::TEXT_LIMIT {
+        return Err(invalid("the text must be visible and at most 256 KiB"));
+    }
 
     let client = caller.client;
     let granted = state.config.clients[&client].agents.contains(&request.agent);
@@ -253,7 +259,13 @@ fn send(state: &State, caller: Caller) -> io::Result<Value> {
         instructions: agent.instructions.clone(),
     };
 
-    let mut started = tasks::enqueue_in(submission, state, &mut store)?;
+    let mut started = tasks::enqueue_in(submission, state, &mut store).map_err(|error| {
+        if error.to_string() == tasks::REUSED {
+            invalid("this request ID was already used for another message")
+        } else {
+            error
+        }
+    })?;
 
     started["context"] = json!(context);
 
@@ -387,6 +399,14 @@ mod tests {
         )
     }
 
+    fn start_with(state: &State, id: &str, text: &str) -> io::Result<Value> {
+        call(
+            &json!({"token": ALPHA, "operation": "agent_send", "id": id, "arguments":
+                {"agent": "research", "context": "trip", "text": text}}),
+            state,
+        )
+    }
+
     fn agents(state: &State, token: &str) -> Value {
         run(state, token, "agents_list", json!({})).unwrap()["agents"].clone()
     }
@@ -516,12 +536,22 @@ mod tests {
 
         assert!(anonymous.unwrap_err().to_string().contains("request ID"));
 
+        let blank = start_with(&state, "request-1", "  ");
+
+        assert!(blank.unwrap_err().to_string().starts_with(INVALID));
+
+        start_with(&state, "request-1", "Plan the trip.").unwrap();
+
+        let reused = start_with(&state, "request-1", "Plan another trip.");
+
+        assert!(reused.unwrap_err().to_string().starts_with(INVALID));
+
         let described = catalog(&json!({"token": ALPHA}), &state).unwrap();
 
         assert_eq!(described["client"], "alpha");
         assert_eq!(described["operations"][1]["input"]["required"], json!(["agent", "text"]));
         assert_eq!(described["operations"][1]["mutates"], true);
-        assert!(state.sessions.lock().unwrap().tasks.is_empty());
+        assert_eq!(state.sessions.lock().unwrap().tasks.len(), 1);
     }
 
     #[test]

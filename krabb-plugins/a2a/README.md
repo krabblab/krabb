@@ -98,7 +98,9 @@ krabb a2a serve --listen 127.0.0.1:8788
 - `SendMessage` starts a durable task in the conversation its `contextId` names,
   or in a new one. With `returnImmediately`, it answers at once; otherwise it waits
   up to a minute for the result. A repeated `messageId` returns the same task
-  instead of running it again. `GetTask` and `CancelTask` act on the caller's own
+  instead of running it again, also without a `contextId`, whose conversation then
+  follows from the `messageId`. Invalid input, such as a `contextId` over 256
+  bytes, gets `-32602`. `GetTask` and `CancelTask` act on the caller's own
   tasks, and another caller's task reads as not found (`-32001`). A task that has
   ended cannot be cancelled (`-32002`). Each task names its `contextId`, also after
   the server restarts.

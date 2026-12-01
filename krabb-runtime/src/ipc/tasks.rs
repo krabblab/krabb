@@ -28,6 +28,9 @@ pub(super) fn defer(params: &Value, state: &State) -> io::Result<Value> {
 }
 
 /// Applies a saved control, then stops an active step and wakes the worker as needed.
+/// The refusal for a request ID that already names a different request.
+pub(super) const REUSED: &str = "This request identity is already in use.";
+
 pub(super) fn apply<R: serde::Serialize>(
     state: &State,
     id: &str,
@@ -179,7 +182,7 @@ pub(super) fn enqueue_in(
         };
 
         if !matches || task.provider != request.plugin {
-            return Err(io::Error::other("This request identity is already in use."));
+            return Err(io::Error::other(REUSED));
         }
 
         return Ok(json!({"task":task.id,"status":task.status,"replayed":true}));
