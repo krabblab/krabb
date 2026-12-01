@@ -3,8 +3,9 @@ $ErrorActionPreference = "Stop"
 function Show-Usage {
     Write-Output "Usage: install.ps1 [PLUGIN[@VERSION]]"
     Write-Output "Install Krabb core from a release, or one official plugin from the plugin index."
-    Write-Output "Environment: KRABB_VERSION and KRABB_RELEASE_BASE (core), KRABB_BIN, and"
-    Write-Output "KRABB_KEEP_PATH=1 to leave the user PATH unchanged."
+    Write-Output "Environment: KRABB_VERSION and KRABB_RELEASE_BASE (core), KRABB_PREFIX (such as"
+    Write-Output "C:\Program Files\Krabb for a system service), KRABB_BIN, and KRABB_KEEP_PATH=1 to"
+    Write-Output "leave the user PATH unchanged."
 }
 
 function Stop-Install([string] $Message) {
@@ -17,6 +18,14 @@ function Stop-Install([string] $Message) {
 
 function Write-Install([string] $Message) {
     Write-Output "[INFO] $Message"
+}
+
+# Where Krabb's programs go: the person's own folder, or KRABB_PREFIX, such as a folder only
+# administrators can change for a system service.
+$bin = if ($env:KRABB_PREFIX) {
+    Join-Path $env:KRABB_PREFIX "bin"
+} else {
+    Join-Path $env:LOCALAPPDATA "Krabb/bin"
 }
 
 if ($args.Count -eq 1 -and ($args[0] -eq "--help" -or $args[0] -eq "-h")) {
@@ -44,7 +53,7 @@ if ($plugin -ne "core") {
     $krabb = if ($env:KRABB_BIN) {
         $env:KRABB_BIN
     } else {
-        Join-Path $env:LOCALAPPDATA "Krabb/bin/krabb.exe"
+        Join-Path $bin "krabb.exe"
     }
     if (-not (Test-Path -LiteralPath $krabb -PathType Leaf)) {
         $command = Get-Command krabb.exe -ErrorAction SilentlyContinue
@@ -179,7 +188,7 @@ try {
     if (-not $file) { Stop-Install "The archive does not contain '$name.exe'." }
     $daemon = Get-ChildItem $tmp -Recurse -File -Filter "krabb-daemon.exe" | Select-Object -First 1
     if (-not $daemon) { Stop-Install "The archive does not contain 'krabb-daemon.exe'." }
-    $dest = Join-Path $env:LOCALAPPDATA "Krabb/bin"
+    $dest = $bin
     New-Item -ItemType Directory -Force -Path $dest | Out-Null
     $temporary = Join-Path $dest ".$name.exe.tmp"
     Copy-Item $file.FullName $temporary

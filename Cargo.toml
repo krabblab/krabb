@@ -3,6 +3,7 @@ members = [
     "krabb-core",
     "krabb-libs/bridge",
     "krabb-libs/date",
+    "krabb-libs/desktop",
     "krabb-libs/http",
     "krabb-libs/text",
     "krabb-libs/logging",

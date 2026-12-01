@@ -8,7 +8,8 @@ function Show-Usage {
     Write-Output "KRABB_HOME stays with plugins, settings, credentials, and conversations."
     Write-Output "-Purge  Also remove KRABB_HOME, its credential entry, and the stores Krabb created."
     Write-Output "-Yes    Skip the confirmation that -Purge asks for."
-    Write-Output "Environment: KRABB_HOME when no service is installed, and KRABB_KEEP_PATH=1."
+    Write-Output "Environment: KRABB_PREFIX, KRABB_HOME when no service is installed, and"
+    Write-Output "KRABB_KEEP_PATH=1."
 }
 
 function Stop-Uninstall([string] $Message) {
@@ -54,7 +55,11 @@ if ($Help) {
 $profileRoot = if ($env:HOME) { $env:HOME } else { $env:USERPROFILE }
 if (-not $profileRoot -or -not $env:LOCALAPPDATA) { Stop-Uninstall "USERPROFILE and LOCALAPPDATA must be set." }
 
-$bin = Join-Path $env:LOCALAPPDATA "Krabb\bin"
+$bin = if ($env:KRABB_PREFIX) {
+    Join-Path $env:KRABB_PREFIX "bin"
+} else {
+    Join-Path $env:LOCALAPPDATA "Krabb\bin"
+}
 $krabb = Join-Path $bin "krabb.exe"
 $daemon = Join-Path $bin "krabb-daemon.exe"
 $definition = Join-Path $profileRoot "krabb-service.xml"

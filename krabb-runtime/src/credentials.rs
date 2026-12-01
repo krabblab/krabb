@@ -140,6 +140,12 @@ pub(super) fn key_path(root: &Path) -> PathBuf {
 }
 
 pub(super) fn preference() -> Result<Option<bool>, Error> {
+    // The Windows service cannot read an administrator's own Credential Manager, so the
+    // system home keeps its key in a file, as the Unix service account's commands do.
+    if cfg!(windows) && krabb_file::system() {
+        return Ok(Some(false));
+    }
+
     preference_from(std::env::var("KRABB_KEYRING").ok().as_deref())
 }
 

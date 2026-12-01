@@ -407,8 +407,9 @@ jobs:
 
             $status = Invoke-Krabb --json service status
             if ($status.status -ne "installed") { throw "Service status reported '$($status.status)'." }
-            if (!(Get-Service -Name $status.name -ErrorAction SilentlyContinue)) {
-              throw "Windows has no $($status.name) service."
+            # A person's own install runs as a logon task; only a system install is a service.
+            if (!(Get-ScheduledTask -TaskName $status.name -ErrorAction SilentlyContinue)) {
+              throw "Windows has no $($status.name) logon task."
             }
           } finally {
             & $krabb service uninstall --yes
@@ -416,7 +417,7 @@ jobs:
           }
 
           if (Test-Path $installed.path) { throw "Service definition remains at $($installed.path)." }
-          if (Get-Service -Name Krabb -ErrorAction SilentlyContinue) { throw "Windows still has the Krabb service." }
+          if (Get-ScheduledTask -TaskName Krabb -ErrorAction SilentlyContinue) { throw "Windows still has the Krabb logon task." }
 
       - name: Upload Archives
         uses: actions/upload-artifact@v7

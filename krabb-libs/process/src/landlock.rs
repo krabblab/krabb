@@ -84,8 +84,12 @@ pub(crate) fn handled(abi: i64) -> Option<u64> {
 
 /// A ruleset that grants each GRANTED path, fully or, when not writable, read-only, the system
 /// paths read-only, and a few devices.
+/// The ruleset for GRANTED and SYSTEM paths. Of the granted paths, only the REQUIRED ones must
+/// exist: the parts carved out of a folder are other programs' too, which may remove them while
+/// the ruleset is built, and granting less is the safe side.
 pub(crate) fn ruleset(
     granted: &[(PathBuf, bool)],
+    required: &[PathBuf],
     system: &[PathBuf],
     abi: i64,
 ) -> io::Result<OwnedFd> {
@@ -114,7 +118,7 @@ pub(crate) fn ruleset(
     for (path, writable) in granted {
         let access = if *writable { handled } else { READ & handled };
 
-        add(&ruleset, path, access, true)?;
+        add(&ruleset, path, access, required.contains(path))?;
     }
 
     for path in system {
@@ -206,7 +210,7 @@ mod tests {
 
     #[test]
     fn refuses_a_ruleset_without_landlock() {
-        let error = ruleset(&[("/".into(), true)], &[], -1).unwrap_err();
+        let error = ruleset(&[("/".into(), true)], &["/".into()], &[], -1).unwrap_err();
 
         assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
     }
@@ -217,6 +221,14 @@ mod tests {
             return;
         }
 
-        assert!(ruleset(&[("/krabb-missing-root".into(), true)], &[], abi()).is_err());
+        assert!(
+            ruleset(
+                &[("/krabb-missing-root".into(), true)],
+                &["/krabb-missing-root".into()],
+                &[],
+                abi()
+            )
+            .is_err()
+        );
     }
 }

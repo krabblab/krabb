@@ -816,6 +816,10 @@ pub struct Process {
 struct Tree {
     child: Child,
     group: Option<u32>,
+
+    // Windows ends what a plugin started, orphans included, only through a job it began in.
+    #[cfg(windows)]
+    job: Option<krabb_process::TerminalJob>,
 }
 
 impl Drop for Tree {
@@ -826,12 +830,8 @@ impl Drop for Tree {
         }
 
         #[cfg(windows)]
-        if let Some(id) = self.group {
-            let _ = std::process::Command::new("taskkill")
-                .args(["/PID", &id.to_string(), "/T", "/F"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+        if let Some(job) = &self.job {
+            job.terminate();
         }
 
         let _ = self.child.start_kill();
@@ -924,6 +924,9 @@ impl Process {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
 
+        #[cfg(windows)]
+        command.creation_flags(krabb_process::CREATE_SUSPENDED);
+
         let child = spawn(&mut command).await?;
 
         #[cfg(unix)]
@@ -932,6 +935,35 @@ impl Process {
         #[cfg(windows)]
         let group = child.id();
 
+        #[cfg(windows)]
+        let mut child = child;
+
+        // The plugin starts suspended, so the job holds it before it can start anything else;
+        // one that cannot join stays suspended, so it is ended here.
+        #[cfg(windows)]
+        let job = {
+            let joined = krabb_process::TerminalJob::new().and_then(|job| {
+                let id =
+                    child.id().ok_or_else(|| std::io::Error::other("The plugin has no ID."))?;
+
+                job.assign_and_resume(id).map(|()| job)
+            });
+
+            match joined {
+                Ok(job) => Some(job),
+
+                Err(error) => {
+                    let _ = child.start_kill();
+
+                    return Err(Error::Io(error));
+                }
+            }
+        };
+
+        #[cfg(windows)]
+        let mut tree = Tree { child, group, job };
+
+        #[cfg(not(windows))]
         let mut tree = Tree { child, group };
 
         let stderr = tree.child.stderr.take().map(|mut stream| {
@@ -1013,7 +1045,7 @@ impl Process {
             }),
 
             Err(error) => {
-                stop_tree(&mut tree.child, tree.group).await;
+                stop_tree(&mut tree).await;
                 Err(error)
             }
         }
@@ -1432,7 +1464,7 @@ impl Process {
     }
 
     pub async fn restart(&mut self) -> Result<()> {
-        stop_tree(&mut self.tree.child, self.tree.group).await;
+        stop_tree(&mut self.tree).await;
         self.tree.group = None;
 
         let replacement = Self::start_owned(
@@ -1457,7 +1489,7 @@ impl Process {
 
         let _ = timeout(Duration::from_secs(2), self.tree.child.wait()).await;
 
-        stop_tree(&mut self.tree.child, self.tree.group).await;
+        stop_tree(&mut self.tree).await;
 
         // The group is gone and its ID may be reused, so later stops must not signal it.
         self.tree.group = None;
@@ -1469,15 +1501,22 @@ impl Process {
     }
 }
 
+#[cfg(any(unix, windows))]
+fn busy(error: &std::io::Error) -> bool {
+    krabb_process::busy(error)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn busy(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::ExecutableFileBusy
+}
+
 async fn spawn(command: &mut Command) -> std::io::Result<Child> {
     let mut attempt = 0;
 
     loop {
         match command.spawn() {
-            Err(error)
-                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
-                    && attempt < BUSY_RETRIES =>
-            {
+            Err(error) if busy(&error) && attempt < BUSY_RETRIES => {
                 attempt += 1;
                 tokio::time::sleep(BUSY_DELAY).await;
             }
@@ -1493,28 +1532,25 @@ fn writer(
     output.as_mut().ok_or_else(|| Error::Protocol("Plugin input is closed.".into()))
 }
 
-async fn stop_tree(child: &mut Child, group: Option<u32>) {
+/// Ends the plugin and everything it started, after the graceful phase its callers give it.
+async fn stop_tree(tree: &mut Tree) {
     #[cfg(unix)]
     // An empty session cannot gain members, so the grace period is only for survivors.
-    if let Some(group) = group.and_then(external_group)
+    if let Some(group) = tree.group.and_then(external_group)
         && kill_session(group, Signal::TERM)
     {
         tokio::time::sleep(Duration::from_millis(100)).await;
         kill_session(group, Signal::KILL);
     }
 
+    // A job ends every process in it, descendants whose parent already exited included.
     #[cfg(windows)]
-    if let Some(id) = group {
-        let _ = Command::new("taskkill")
-            .args(["/PID", &id.to_string(), "/T", "/F"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .await;
+    if let Some(job) = &tree.job {
+        job.terminate();
     }
 
-    let _ = child.kill().await;
-    let _ = child.wait().await;
+    let _ = tree.child.kill().await;
+    let _ = tree.child.wait().await;
 }
 
 #[cfg(unix)]

@@ -2,11 +2,23 @@
 
 use std::{future::Future, process::ExitCode};
 
+// A command this program confines on Windows starts through it again, before any runtime.
+#[cfg(not(test))]
+fn main() -> ExitCode {
+    krabb_runtime::confined();
+    start()
+}
+
 #[tokio::main]
 #[cfg(not(test))]
-async fn main() -> ExitCode {
+async fn start() -> ExitCode {
     if let Some(code) = krabb_runtime::pdf_child() {
         return code;
+    }
+
+    if let Err(error) = krabb_runtime::shield() {
+        eprintln!("Could not protect the daemon process: {error}");
+        return ExitCode::FAILURE;
     }
 
     #[cfg(windows)]

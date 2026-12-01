@@ -1548,10 +1548,22 @@ async fn stop_terminal_readers(
 }
 
 #[cfg(any(windows, test))]
-fn windows_terminal_shell(command: &str) -> tokio::process::Command {
-    let mut process = tokio::process::Command::new("cmd.exe");
+fn windows_terminal_shell(
+    command: &str,
+    confinement: Option<&krabb_process::Confinement>,
+) -> tokio::process::Command {
+    let mut process = match confinement {
+        Some(confinement) => tokio::process::Command::from(confinement.command("cmd.exe")),
+        None => tokio::process::Command::new("cmd.exe"),
+    };
 
+    // cmd never undoes the quoting Rust adds around an argument, so the script goes as written.
+    #[cfg(windows)]
+    process.raw_arg(krabb_process::cmd_arguments(command));
+
+    #[cfg(not(windows))]
     process.args(["/C", command]);
+
     process.env("NoDefaultCurrentDirectoryInExePath", "1");
     process
 }
@@ -1560,7 +1572,7 @@ fn windows_terminal_shell(command: &str) -> tokio::process::Command {
 mod windows_terminal_environment {
     #[test]
     fn typed_cmd_never_runs_programs_from_the_current_directory() {
-        let process = super::windows_terminal_shell("findstr x");
+        let process = super::windows_terminal_shell("findstr x", None);
 
         let found = process.as_std().get_envs().any(|(name, value)| {
             name == "NoDefaultCurrentDirectoryInExePath" && value == Some("1".as_ref())
@@ -1666,6 +1678,10 @@ fn terminal_confinement(
     match krabb_process::roots(level, workspace, home.as_deref()) {
         Some(roots) if krabb_process::supports(&roots) => {
             let hidden = super::access::files::hidden(&state.home);
+
+            #[cfg(windows)]
+            krabb_process::sandbox_key(&super::access::files::sandbox_key(&state.home)?);
+
             krabb_process::Confinement::new(&roots, &hidden).map(Some)
         }
 
@@ -1676,9 +1692,9 @@ fn terminal_confinement(
 #[cfg(windows)]
 fn terminal_shell(
     command: &str,
-    _: Option<&krabb_process::Confinement>,
+    confinement: Option<&krabb_process::Confinement>,
 ) -> io::Result<tokio::process::Command> {
-    Ok(windows_terminal_shell(command))
+    Ok(windows_terminal_shell(command, confinement))
 }
 
 #[cfg(unix)]

@@ -447,14 +447,16 @@ impl Guide {
         crate::save_setting(&self.root, "preset", chosen.name().into())?;
         self.done(&format!("Security preset: {chosen}."));
 
-        match self.interactive && cfg!(target_os = "linux") && chosen != Preset::Chat {
+        let supported = cfg!(any(target_os = "linux", target_os = "macos", windows));
+
+        match self.interactive && supported && chosen != Preset::Chat {
             true => self.elevation(),
             false => Ok(Flow::Next),
         }
     }
 
-    /// Asks how much admin power the owner's approved commands get, then shows the sudoers rule
-    /// that level needs in full and writes it only when the person agrees.
+    /// Asks how much admin power the owner's approved commands get, then sets up what lets them
+    /// run: the sudoers rule on Linux and macOS, the admin task on Windows.
     fn elevation(&mut self) -> Result<Flow, Error> {
         let options = ELEVATIONS.map(|(_, line)| line);
 
@@ -466,6 +468,16 @@ impl Guide {
         crate::access::command::save_elevation(&self.root, Role::Owner, level)?;
         self.done(&format!("Owner admin level: {level}."));
 
+        #[cfg(windows)]
+        return self.task(level);
+
+        #[cfg(not(windows))]
+        self.rule(level)
+    }
+
+    /// Shows the sudoers rule LEVEL needs in full and writes it only when the person agrees.
+    #[cfg(not(windows))]
+    fn rule(&mut self, level: Elevation) -> Result<Flow, Error> {
         let user = crate::access::sudo::user()?;
         let found = crate::access::sudo::system;
 
@@ -488,7 +500,7 @@ impl Guide {
             None => Ok(Flow::Stop),
 
             Some(0) => {
-                crate::access::sudo::install(&rule)?;
+                crate::access::sudo::install(&rule, level)?;
                 self.done(&format!("Wrote the sudo rule to {path}."));
 
                 Ok(Flow::Next)
@@ -500,6 +512,45 @@ impl Guide {
                      Add it later with `krabb init preset`."
                 ));
 
+                Ok(Flow::Next)
+            }
+        }
+    }
+
+    /// Registers the task that runs approved admin commands up to LEVEL as SYSTEM, which only an
+    /// administrator can do, when the person agrees.
+    #[cfg(windows)]
+    fn task(&mut self, level: Elevation) -> Result<Flow, Error> {
+        let later = "Admin commands reply with the command to run until the task that runs them \
+                     is registered. Add it with `krabb init preset` in an administrator terminal.";
+
+        if level == Elevation::None {
+            return Ok(Flow::Next);
+        }
+
+        if !krabb_process::elevation::elevated() {
+            self.note(later);
+            return Ok(Flow::Next);
+        }
+
+        let question = self.question(&format!(
+            "Register the task that runs approved admin commands up to the {level} level?"
+        ));
+
+        eprintln!("{question}");
+
+        match crate::choice::pick(&["Register it now", "Not now"], 0)? {
+            None => Ok(Flow::Stop),
+
+            Some(0) => {
+                crate::access::elevation::install(level)?;
+                self.done("Registered the task that runs approved admin commands.");
+
+                Ok(Flow::Next)
+            }
+
+            Some(_) => {
+                self.note(later);
                 Ok(Flow::Next)
             }
         }
