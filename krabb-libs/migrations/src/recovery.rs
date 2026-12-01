@@ -229,7 +229,7 @@ fn same(left: &Path, right: &Path) -> io::Result<bool> {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -244,13 +244,28 @@ mod tests {
         fs::create_dir_all(home.join("plugins/tools")).unwrap();
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("secret"), "kept").unwrap();
+
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&outside, home.join("sessions")).unwrap();
+
+        // Windows lets only administrators, or Developer Mode, make links.
+        #[cfg(windows)]
+        if std::os::windows::fs::symlink_dir(&outside, home.join("sessions")).is_err() {
+            let _ = fs::remove_dir_all(&base);
+
+            return;
+        }
 
         assert!(confined(&home, "plugins/tools/manifest.json").is_ok());
         assert!(confined(&home, "sessions").is_ok());
         assert!(confined(&home, "sessions/secret").is_err());
         assert!(confined(&home, "../outside/secret").is_err());
-        assert!(confined(&home, "/etc/passwd").is_err());
+
+        assert!(
+            confined(&home, if cfg!(windows) { r"C:\Windows\win.ini" } else { "/etc/passwd" })
+                .is_err()
+        );
+
         assert!(confined(&home, "").is_err());
 
         let entries = [Entry { path: "sessions/secret".into(), present: false }];

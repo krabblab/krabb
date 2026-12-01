@@ -33,6 +33,7 @@ plugins and do not have separate manual checks.
 | A2A        | [ ]    |
 | Anthropic  | [x]    |
 | Codex      | [x]    |
+| Computer   | [ ]    |
 | Discord    | [x]    |
 | Gemini     | [x]    |
 | Local      | [ ]    |

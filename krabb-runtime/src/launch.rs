@@ -684,6 +684,15 @@ pub(crate) fn env_for(
         }
     }
 
+    // The real desktop, which only an explicit opt-in drives, needs the person's X authority.
+    if manifest.id == "computer" {
+        for name in ["XAUTHORITY", "HOME"] {
+            if let Ok(value) = std::env::var(name) {
+                values.push((name.into(), value));
+            }
+        }
+    }
+
     if manifest.id == "browser" {
         for name in ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "KRABB_BROWSER_EGRESS_PROXY"]
         {
@@ -718,6 +727,12 @@ pub(crate) fn env_for(
             access::files::user_home().and_then(|home| home.to_str().map(str::to_owned))
         {
             values.push(("KRABB_USER_HOME".into(), home));
+        }
+
+        // Without a stored key the plugin picks its own, which only costs it fresh sandboxes.
+        #[cfg(windows)]
+        if let Ok(key) = access::files::sandbox_key(root) {
+            values.push((krabb_process::SANDBOX_KEY.into(), key));
         }
 
         for name in ["KRABB_SANDBOX_RUNTIME", "KRABB_SANDBOX_IMAGE"] {
@@ -1036,6 +1051,13 @@ pub(crate) fn codex_auth() -> bool {
 }
 
 pub(crate) fn codex_home() -> Option<PathBuf> {
+    // An administrator's Codex sign-in belongs with the Windows system home the service reads,
+    // as the Unix service account's commands keep it.
+    #[cfg(windows)]
+    if krabb_file::system() && std::env::var_os("KRABB_CODEX_HOME").is_none() {
+        return Some(crate::system::windows_layout().data().join("codex"));
+    }
+
     std::env::var_os("KRABB_CODEX_HOME").map(PathBuf::from).or_else(|| {
         std::env::var_os("HOME")
             .or_else(|| std::env::var_os("USERPROFILE"))

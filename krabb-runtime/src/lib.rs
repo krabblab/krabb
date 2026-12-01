@@ -106,6 +106,27 @@ mod tools;
 
 pub use pdf::child as pdf_child;
 
+/// Runs the admin commands waiting for the Windows admin task, or the one sudo hands root's macOS
+/// helper, and exits when this process started as either; `krabb` calls it first thing in
+/// `main`.
+pub fn elevation() {
+    #[cfg(windows)]
+    access::elevation::serve_if_asked();
+
+    #[cfg(target_os = "macos")]
+    access::sudo::serve_if_asked();
+}
+
+/// Keeps other processes of the account from passing as the daemon, which the admin task trusts
+/// to start the tools plugin; the daemon calls it as it starts.
+pub fn shield() -> std::io::Result<()> {
+    #[cfg(windows)]
+    return krabb_process::caller::shield();
+
+    #[cfg(not(windows))]
+    Ok(())
+}
+
 use agent::*;
 use answer::*;
 use archive::*;
@@ -1812,6 +1833,13 @@ fn root_help_requested(args: &[String]) -> bool {
 pub async fn daemon() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     logging::initialize(logging::Mode::Daemon);
     serve().await
+}
+
+/// Runs the sandbox helper and exits when this process started as one, which on Windows is how
+/// a confined command starts; elsewhere it does nothing.
+pub fn confined() {
+    #[cfg(windows)]
+    krabb_process::confined();
 }
 
 /// The per-user logon task's entry: runs the daemon with the variables saved at ENVIRONMENT.

@@ -133,9 +133,33 @@ replies with the exact command for the owner to run instead. Package scripts run
 so a package command with configuration options or a local package file needs `full`, and
 so does any command that runs another part beside the admin one, other than a plain
 package query. When Krabb itself runs as root, package and service commands need their
-level without `sudo` too. On Linux, an approved admin command runs through `sudo` only
-when a sudoers rule lets Krabb's user run it without a password; `krabb init preset`
-offers that rule for the owner's level.
+level without `sudo` too. On Linux and macOS, an approved admin command runs through `sudo`
+only when a sudoers rule lets Krabb's user run it without a password; `krabb init preset`
+offers that rule for the owner's level. On macOS the rule names only root's copy of Krabb in
+`/Library/PrivilegedHelperTools`, which runs a command only for the tools plugin the daemon
+started and only within the level saved beside it: `packages` covers `softwareupdate` and
+`services` also `launchctl kickstart`, `start`, and `stop`; Homebrew runs without `sudo`. Run
+`krabb init preset` again after an update to refresh that copy.
+Any other shell command cannot start `sudo`, a launchd job, or an app on macOS, since macOS has
+no lock like Linux's no-new-privileges; a tool that applies its own macOS sandbox, such as
+`swift build`, then needs its option to skip it, such as `--disable-sandbox`.
+
+On Windows, `krabb init preset` run in an administrator terminal from the owner's own account
+registers a task that runs approved admin commands as SYSTEM, up to the owner's admin level,
+and that only the owner's account may start. Commands ask for admin rights as elsewhere:
+`packages` covers Chocolatey, such as `sudo choco install git`, and `services` also
+`sudo sc start` and `stop`. They run in the Windows system folder, so they name files by full
+path, and a package source, a package file, or `msiexec` needs `full`. The task runs a copy of
+Krabb kept where only administrators can write, so `krabb init preset` registers it again after
+an update. The OS sandbox keeps shell commands from the task, except an unconfined command at
+`system` files with `full` admin rights, which may do anything anyway.
+
+Other plugins cannot use admin rights themselves: on Linux no-new-privileges stops them, and on
+macOS and Windows root's helper and the admin task accept only the tools plugin's own request,
+whose process the daemon started; on Windows the daemon and the tools plugin also keep other
+processes of the account from writing into them. On every system a plugin runs as the owner's
+account, so one that rewrites Krabb's own programs on disk is beyond these checks; install only
+plugins you trust.
 
 **Rules** come from **Always allow** on an approval prompt, or `krabb approval allow`. A
 rule covers `shell_run` with the exact command, or `file_write` with the exact file path
@@ -175,8 +199,8 @@ When settings meet, the first of these that applies decides:
 | `advisory` | No container or OS sandbox is available, so commands can open any file Krabb's user can |
 | `unconfined` | The role has `system` files and `full` admin rights, so the shell runs without limits |
 
-Visibility is always enforced by Krabb itself. Windows has no OS sandbox, so file limits
-there are advisory unless a container is configured.
+Visibility is always enforced by Krabb itself, and file limits are enforced by the OS sandbox
+on Linux, macOS, and Windows, or by a configured container.
 
 ## Risky Settings
 
@@ -276,8 +300,9 @@ Use this only on a machine you are ready to rebuild.
   `/access [<role> <preset> [<admin level>] [confirm]]` for that channel or client; with no
   arguments it shows each role's preset and admin level there.
 - `krabb init preset` chooses a preset and offers the sudoers rule for the owner's admin
-  level.
+  level, or on Windows, in an administrator terminal, registers the admin task.
 - `krabb approval list`, `approve`, `deny`, `allow`, `rules`, and `forget` answer approvals
   and manage Always allow rules without a chat.
-- `krabb doctor` reports the shell placement, whether the sudoers rule is there, and each
-  channel that names no owner, admin, or member, where every sender is a guest.
+- `krabb doctor` reports the shell placement, whether the sudoers rule or the Windows admin
+  task is there, and each channel that names no owner, admin, or member, where every sender
+  is a guest.

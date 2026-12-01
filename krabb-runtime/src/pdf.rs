@@ -22,7 +22,6 @@ const WHOLE: &[u8] = b"krabb-pdf whole\n";
 const PART: &[u8] = b"krabb-pdf part\n";
 
 // Parsing is unbounded inside the PDF library, so a child holds the memory and is killed on time.
-#[cfg(target_os = "linux")]
 const MEMORY: u64 = 1024 * 1024 * 1024;
 
 static SLOT: Semaphore = Semaphore::const_new(1);
@@ -167,8 +166,13 @@ fn limit() {
     let _ = set_dumpable_behavior(DumpableBehavior::NotDumpable);
 }
 
+// The child cannot read a PDF without its limit, so one it cannot set ends it.
 #[cfg(not(target_os = "linux"))]
-fn limit() {}
+fn limit() {
+    if krabb_process::memory::limit(MEMORY).is_err() {
+        std::process::exit(1);
+    }
+}
 
 fn extract(bytes: &[u8]) -> Option<Vec<u8>> {
     let text = pdf_extract::extract_text_from_mem(bytes).ok()?;
