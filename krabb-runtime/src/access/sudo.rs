@@ -12,8 +12,18 @@ use crate::PluginError;
 
 pub(crate) const PATH: &str = "/etc/sudoers.d/krabb";
 
-const PACKAGES: [&str; 5] = ["apt-get", "apt", "dnf", "pacman", "zypper"];
-const SERVICES: [&str; 3] = ["start", "stop", "restart"];
+#[cfg(not(target_os = "macos"))]
+const PACKAGES: &[&str] = &["apt-get", "apt", "dnf", "pacman", "zypper"];
+
+#[cfg(target_os = "macos")]
+const PACKAGES: &[&str] = &["softwareupdate"];
+
+/// The program that manages services and the actions the `services` level lets it take.
+#[cfg(not(target_os = "macos"))]
+const SERVICES: (&str, &[&str]) = ("systemctl", &["start", "stop", "restart"]);
+
+#[cfg(target_os = "macos")]
+const SERVICES: (&str, &[&str]) = ("launchctl", &["kickstart", "start", "stop"]);
 
 /// Only root-owned system folders: a rule naming a program in a folder Krabb's user can write
 /// would let that user replace the program and run anything as root.
@@ -58,9 +68,13 @@ pub(crate) fn rule(
         Elevation::Services => {
             let mut commands = packages(&find);
 
-            if let Some(systemctl) = find("systemctl") {
-                commands
-                    .extend(SERVICES.map(|action| format!("{} {action} *", systemctl.display())));
+            let (manager, actions) = SERVICES;
+
+            if let Some(program) = find(manager) {
+                let rules =
+                    actions.iter().map(|action| format!("{} {action} *", program.display()));
+
+                commands.extend(rules);
             }
 
             commands
@@ -152,7 +166,7 @@ umask 0337
 draft=/etc/sudoers.d/.krabb.new
 rm -f \"$draft\"
 cat > \"$draft\"
-chown root:root \"$draft\"
+chown 0:0 \"$draft\"
 if visudo -cqf \"$draft\"; then mv -f \"$draft\" /etc/sudoers.d/krabb; else rm -f \"$draft\"; exit 1; fi";
 
 /// Whether sudo would run commands for Krabb's user without a password. `sudo -n -l` never

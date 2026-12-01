@@ -105,6 +105,13 @@ mod tools;
 
 pub use pdf::child as pdf_child;
 
+/// Runs the admin commands waiting for the Windows admin task and exits when this process
+/// started as that task; `krabb` calls it first thing in `main`.
+pub fn elevation() {
+    #[cfg(windows)]
+    access::elevation::serve_if_asked();
+}
+
 use agent::*;
 use answer::*;
 use archive::*;
