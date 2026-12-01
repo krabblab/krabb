@@ -60,6 +60,7 @@ fn main() -> std::process::ExitCode {
 
 async fn plugin_main() -> krabb_core::Result<()> {
     let state = Arc::new(Mutex::new(BrowserState::default()));
+
     let reaper_state = Arc::clone(&state);
 
     let reaper = tokio::spawn(async move {
