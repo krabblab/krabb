@@ -172,6 +172,77 @@ function Test-Service {
   }
 }
 
+function Test-System {
+  $bin = Join-Path $env:ProgramFiles "Krabb\bin"
+  $krabb = Join-Path $bin "krabb.exe"
+  $source = Join-Path $env:LOCALAPPDATA "Krabb\bin"
+
+  New-Item -ItemType Directory -Force -Path $bin | Out-Null
+  Copy-Item (Join-Path $source "krabb.exe"), (Join-Path $source "krabb-daemon.exe") $bin
+
+  # An administrator's own terminal, with no per-user home set, as the runner's elevated shell is.
+  $saved = Get-ChildItem Env: | Where-Object { $_.Name -like "KRABB_*" }
+  $saved | ForEach-Object { Remove-Item "Env:$($_.Name)" }
+
+  function Invoke-Admin {
+    $output = & $krabb @args
+    if ($LASTEXITCODE -ne 0) { throw "krabb $args failed: $output" }
+    return ($output | Out-String | ConvertFrom-Json)
+  }
+
+  try {
+    $unit = (Invoke-Admin --json service install --system).path
+    Invoke-Admin --json init | Out-Null
+    Invoke-Native "The system service did not start." { & $krabb service start }
+
+    $state = ""
+    for ($i = 0; $i -lt 60; $i++) {
+      $state = (Invoke-Admin --json status).daemon
+      if ($state -eq "running") { break }
+      Start-Sleep -Seconds 1
+    }
+
+    if ($state -ne "running") { throw "The system daemon is $state, not running." }
+
+    $doctor = Invoke-Admin --json doctor
+    if ($doctor.mode -ne "system") { throw "Doctor did not report system mode." }
+
+    # Only administrators, SYSTEM, and the service account reach the system home.
+    $folder = $doctor.folders.config.path
+    $access = (Get-Acl $folder).Access | ForEach-Object { $_.IdentityReference.Value }
+
+    if ($access -notcontains "NT SERVICE\Krabb") { throw "The service cannot reach $folder." }
+    if ($access -contains "BUILTIN\Users") { throw "Every user can reach $folder." }
+
+    $config = Join-Path $folder "config.toml"
+    $access = (Get-Acl $config).Access | ForEach-Object { $_.IdentityReference.Value }
+
+    if ($access -notcontains "NT SERVICE\Krabb") { throw "The service cannot read $config." }
+
+    Invoke-Native "The system service did not stop." { & $krabb service stop }
+    Invoke-Native "The system service did not uninstall." { & $krabb service uninstall --yes }
+
+    if (Test-Path $unit) { throw "Uninstall left $unit." }
+    if (!(Test-Path $config)) { throw "Uninstall removed the system config." }
+
+    if (Get-Service -Name Krabb -ErrorAction SilentlyContinue) {
+      throw "Windows still has the Krabb service."
+    }
+  } catch {
+    # Name who may reach each system folder, since access to them is what fails here.
+    $data = Join-Path $env:ProgramData "Krabb"
+    Get-ChildItem $data -Recurse -ErrorAction SilentlyContinue | Select-Object -First 40 |
+      ForEach-Object { "{0}  {1}" -f (Get-Acl $_.FullName).AccessToString, $_.FullName }
+    throw
+  } finally {
+    if (Get-Service -Name Krabb -ErrorAction SilentlyContinue) {
+      & $krabb service uninstall --yes | Out-Null
+    }
+
+    $saved | ForEach-Object { Set-Item "Env:$($_.Name)" $_.Value }
+  }
+}
+
 function Test-Uninstall {
   $bin = Join-Path $env:LOCALAPPDATA "Krabb\bin"
 
@@ -419,6 +490,7 @@ switch ($Step) {
   "health" { Test-Health }
   "daemon" { Test-Daemon }
   "service" { Test-Service }
+  "system" { Test-System }
   "uninstall" { Test-Uninstall }
   "broken" { New-Broken }
   "update-home" { Set-Home $false }

@@ -30,7 +30,8 @@ pub use cache::trim;
 
 // Stable SID for NT SERVICE\Krabb, as reported by `sc.exe showsid Krabb`.
 #[cfg(any(windows, test))]
-const SERVICE_SID: &str = "S-1-5-80-3700705418-1466718386-3227256717-750624257-2359456539";
+/// The SID of `NT SERVICE\\Krabb`, the account the Windows system service runs as.
+pub const SERVICE_SID: &str = "S-1-5-80-3700705418-1466718386-3227256717-750624257-2359456539";
 
 // The accounts that own files the Krabb service creates: SYSTEM, LocalService, which the
 // service runs as, and the service's own SID.
@@ -612,6 +613,174 @@ pub fn service(path: impl AsRef<Path>) -> io::Result<()> {
     }
 
     Ok(())
+}
+
+/// Gives the item at PATH, inside the system home WITHIN, the grants of the system folders:
+/// SYSTEM, Administrators, and the service account. An update moves files in from folders only
+/// administrators reach, and a moved file keeps the permissions it had there.
+///
+/// It works on one open handle, which a link swapped in later cannot redirect, and only on what
+/// an administrator made there: an item owned by Administrators or SYSTEM, with a single name,
+/// that is not a link and really lives in WITHIN. Anything else is left as it is, and the
+/// answer says whether the item changed.
+#[cfg(windows)]
+pub fn hand_back(path: &Path, within: &Path) -> io::Result<bool> {
+    use std::os::windows::{
+        ffi::OsStringExt,
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    };
+
+    use windows_sys::Win32::{
+        Foundation::{ERROR_SUCCESS, LocalFree},
+        Security::{
+            Authorization::{
+                ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+                GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT,
+            },
+            DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
+            PROTECTED_DACL_SECURITY_INFORMATION, SetKernelObjectSecurity,
+        },
+        Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, GetFileInformationByHandle, GetFinalPathNameByHandleW,
+        },
+    };
+
+    const READ_CONTROL: u32 = 0x0002_0000;
+    const WRITE_DAC: u32 = 0x0004_0000;
+    const READ_ATTRIBUTES: u32 = 0x80;
+    const MODIFY: &str = "0x1301bf";
+
+    let file = fs::OpenOptions::new()
+        .access_mode(READ_CONTROL | WRITE_DAC | READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+
+    let handle = file.as_raw_handle();
+    let metadata = file.metadata()?;
+
+    if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Ok(false);
+    }
+
+    // SAFETY: the structure is plain C data the call fills.
+    let mut information = unsafe { std::mem::zeroed::<BY_HANDLE_FILE_INFORMATION>() };
+
+    // SAFETY: HANDLE is open and INFORMATION is sized for the answer.
+    if unsafe { GetFileInformationByHandle(handle, &mut information) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    if !metadata.is_dir() && information.nNumberOfLinks != 1 {
+        return Ok(false);
+    }
+
+    let mut buffer = vec![0_u16; 32_768];
+
+    // SAFETY: HANDLE is open and BUFFER holds the length given.
+    let length =
+        unsafe { GetFinalPathNameByHandleW(handle, buffer.as_mut_ptr(), buffer.len() as u32, 0) }
+            as usize;
+
+    if length == 0 || length >= buffer.len() {
+        return Err(io::Error::last_os_error());
+    }
+
+    let lower = |path: &Path| path.to_string_lossy().to_lowercase();
+    let real = lower(Path::new(&std::ffi::OsString::from_wide(&buffer[..length])));
+    let home = lower(&fs::canonicalize(within)?);
+
+    if !real.starts_with(&format!("{}\\", home.trim_end_matches('\\'))) {
+        return Ok(false);
+    }
+
+    let (mut owner, mut descriptor) = (std::ptr::null_mut(), std::ptr::null_mut());
+
+    // SAFETY: HANDLE is open for READ_CONTROL, and DESCRIPTOR receives the buffer OWNER points
+    // into, which LocalFree releases.
+    let read = unsafe {
+        GetSecurityInfo(
+            handle,
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+
+    if read != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(read as i32));
+    }
+
+    let mut text = std::ptr::null_mut();
+
+    // SAFETY: OWNER points into DESCRIPTOR, and TEXT receives a string LocalFree releases.
+    let converted = unsafe { ConvertSidToStringSidW(owner, &mut text) } != 0;
+
+    let sid = converted.then(|| {
+        // SAFETY: TEXT is a terminated string the call allocated.
+        let length = (0..).take_while(|index| unsafe { *text.add(*index) } != 0).count();
+
+        // SAFETY: TEXT holds LENGTH units before its terminator.
+        String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, length) })
+    });
+
+    // SAFETY: both buffers came from the calls above and are freed once.
+    unsafe {
+        if !text.is_null() {
+            LocalFree(text.cast());
+        }
+
+        LocalFree(descriptor);
+    }
+
+    if !matches!(sid.as_deref(), Some("S-1-5-32-544" | "S-1-5-18")) {
+        return Ok(false);
+    }
+
+    let inheritance = if metadata.is_dir() { "OICI" } else { "" };
+
+    let sddl = format!(
+        "D:PAI(A;{inheritance};FA;;;SY)(A;{inheritance};FA;;;BA)(A;{inheritance};{MODIFY};;;{SERVICE_SID})\0"
+    )
+    .encode_utf16()
+    .collect::<Vec<_>>();
+
+    let mut security = std::ptr::null_mut();
+
+    // SAFETY: SDDL is terminated, and SECURITY receives a descriptor LocalFree releases.
+    let made = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut security,
+            std::ptr::null_mut(),
+        )
+    };
+
+    if made == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    // On the handle alone: a write by name would pass the grants down to whatever the folder
+    // already holds, links the service account placed included, which no check here has seen.
+    // SAFETY: HANDLE is open for WRITE_DAC and SECURITY is the descriptor made above.
+    let written = unsafe {
+        SetKernelObjectSecurity(
+            handle,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            security,
+        )
+    };
+
+    // SAFETY: SECURITY came from the conversion above and is freed once.
+    unsafe { LocalFree(security.cast()) };
+
+    if written == 0 { Err(io::Error::last_os_error()) } else { Ok(true) }
 }
 
 #[cfg(windows)]

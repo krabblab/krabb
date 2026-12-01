@@ -129,8 +129,7 @@ jobs:
       - name: Run Krabb As A Service
         run: ${{ env.KRABB_DRILL }} service
 
-      - if: matrix.os != 'windows'
-        name: Run Krabb As A System Service
+      - name: Run Krabb As A System Service
         run: ${{ env.KRABB_DRILL }} system
 
       - if: matrix.os != 'windows'

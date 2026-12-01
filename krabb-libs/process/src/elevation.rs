@@ -27,9 +27,13 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, LocalFree, WAIT_TIMEOUT},
     Security::{
-        Authorization::{ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT},
-        GetTokenInformation, OWNER_SECURITY_INFORMATION, PSID, TOKEN_ELEVATION, TOKEN_QUERY,
-        TOKEN_USER, TokenElevation, TokenUser,
+        Authorization::{
+            ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+            GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
+        },
+        DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
+        OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSID, TOKEN_ELEVATION,
+        TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
     },
     Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
@@ -42,7 +46,9 @@ use windows_sys::Win32::{
             WaitForSingleObject,
         },
     },
-    UI::Shell::{FOLDERID_ProgramData, KF_FLAG_DEFAULT, SHGetKnownFolderPath},
+    UI::Shell::{
+        FOLDERID_ProgramData, FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+    },
 };
 
 /// The flag the owner's own program starts with to hand one admin command to the task.
@@ -77,17 +83,25 @@ static REQUESTS: AtomicU64 = AtomicU64::new(0);
 /// The folder that holds everything the task uses. It sits right in ProgramData, which lets no
 /// one but administrators remove or rename what another account made there.
 pub fn root() -> io::Result<PathBuf> {
+    Ok(program_data()?.join("krabb-elevation"))
+}
+
+/// The machine's ProgramData folder, from Windows rather than a variable anyone can set.
+pub fn program_data() -> io::Result<PathBuf> {
+    known(&FOLDERID_ProgramData)
+}
+
+/// The machine's Program Files folder, which only administrators can change.
+pub fn program_files() -> io::Result<PathBuf> {
+    known(&FOLDERID_ProgramFiles)
+}
+
+fn known(id: &windows_sys::core::GUID) -> io::Result<PathBuf> {
     let mut path = std::ptr::null_mut();
 
-    // SAFETY: the folder ID is a valid static GUID, and PATH receives a string CoTaskMemFree
-    // releases.
+    // SAFETY: ID is a valid static GUID, and PATH receives a string CoTaskMemFree releases.
     let result = unsafe {
-        SHGetKnownFolderPath(
-            &FOLDERID_ProgramData,
-            KF_FLAG_DEFAULT as u32,
-            std::ptr::null_mut(),
-            &mut path,
-        )
+        SHGetKnownFolderPath(id, KF_FLAG_DEFAULT as u32, std::ptr::null_mut(), &mut path)
     };
 
     // SAFETY: PATH is a terminated string the call allocated when it succeeded.
@@ -97,7 +111,7 @@ pub fn root() -> io::Result<PathBuf> {
     unsafe { CoTaskMemFree(path.cast()) };
 
     folder
-        .map(|folder| PathBuf::from(OsString::from_wide(&folder)).join("krabb-elevation"))
+        .map(|folder| PathBuf::from(OsString::from_wide(&folder)))
         .ok_or_else(|| io::Error::from_raw_os_error(result))
 }
 
@@ -174,8 +188,13 @@ fn text(sid: PSID) -> io::Result<String> {
 /// Whether PATH is a real folder owned by administrators or SYSTEM, so no other account can
 /// change what is in it; a folder someone else made, or a link, is not.
 pub fn administered(path: &Path) -> io::Result<bool> {
+    Ok(matches!(owner(path)?.as_deref(), Some("S-1-5-32-544" | "S-1-5-18")))
+}
+
+/// The SID of the account that owns PATH, or none when PATH is a link.
+pub fn owner(path: &Path) -> io::Result<Option<String>> {
     if fs::symlink_metadata(path)?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Ok(false);
+        return Ok(None);
     }
 
     let name = path.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
@@ -205,7 +224,65 @@ pub fn administered(path: &Path) -> io::Result<bool> {
     // SAFETY: DESCRIPTOR came from the call above and is freed once.
     unsafe { LocalFree(descriptor) };
 
-    Ok(matches!(sid?.as_str(), "S-1-5-32-544" | "S-1-5-18"))
+    sid.map(Some)
+}
+
+/// Gives PATH only the access entries in ACES, written in SDDL, and none from the folders above.
+/// Windows passes them on to what PATH holds. Unlike `icacls`, SDDL takes any SID, such as a
+/// service's before the service exists.
+pub fn protect(path: &Path, aces: &str) -> io::Result<()> {
+    // An empty list would deny everyone, administrators included.
+    if aces.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "no access entries to give"));
+    }
+
+    let mut name = path.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
+    let sddl = format!("D:PAI{aces}").encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+    let mut security = std::ptr::null_mut();
+
+    // SAFETY: SDDL is terminated, and SECURITY receives a descriptor LocalFree releases.
+    let made = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut security,
+            std::ptr::null_mut(),
+        )
+    };
+
+    if made == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    let (mut present, mut defaulted, mut dacl) = (0, 0, std::ptr::null_mut());
+
+    // SAFETY: SECURITY is valid, and DACL points into it.
+    let got =
+        unsafe { GetSecurityDescriptorDacl(security, &mut present, &mut dacl, &mut defaulted) };
+
+    let failed = io::Error::last_os_error();
+
+    // SAFETY: NAME is terminated and DACL is the list read above.
+    let written = (got != 0).then(|| unsafe {
+        SetNamedSecurityInfoW(
+            name.as_mut_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            dacl,
+            std::ptr::null(),
+        )
+    });
+
+    // SAFETY: SECURITY came from the conversion above and is freed once.
+    unsafe { LocalFree(security.cast()) };
+
+    match written {
+        Some(0) => Ok(()),
+        Some(error) => Err(io::Error::from_raw_os_error(error as i32)),
+        None => Err(failed),
+    }
 }
 
 /// Whether this process runs with an administrator's full rights, as registering the task needs.
