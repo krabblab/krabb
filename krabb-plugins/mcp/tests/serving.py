@@ -61,8 +61,10 @@ class Plugin:
         self.process = subprocess.Popen([plugin], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         env={**os.environ, "KRABB_HOME": home},
                                         encoding="utf-8", bufsize=1)
+
         self.events = queue.Queue()
         self.lock = threading.Lock()
+
         threading.Thread(target=self.read, daemon=True).start()
 
     def send(self, message):
@@ -112,6 +114,7 @@ def check(answer):
 
     sent = answer(tool("agent_send", {"agent": "travel", "text": "To Lyon?",
                                       "context": "holiday"}, 4))["result"]
+
     task = sent["structuredContent"]["task"]
 
     read = answer(tool("task_read", {"task": task}, 5))["result"]
@@ -143,6 +146,7 @@ def post(address, body, token=TOKEN, origin=None, method="POST"):
         headers["Origin"] = origin
 
     connection.request(method, "/mcp", json.dumps(body) if body is not None else None, headers)
+
     response = connection.getresponse()
     text = response.read().decode()
 
@@ -152,7 +156,9 @@ def post(address, body, token=TOKEN, origin=None, method="POST"):
 try:
     # Streamable HTTP.
     server = Plugin()
+
     server.send({"id": 1, "method": "hello", "params": {}})
+
     server.send({"id": 2, "method": "command", "params": {
         "name": "mcp", "args": ["serve", "--listen", "127.0.0.1:0"]}})
 
@@ -174,7 +180,9 @@ try:
 
     # stdio: the CLI relays its input as notes, and output comes back as events.
     server = Plugin()
+
     server.send({"id": 1, "method": "hello", "params": {}})
+
     server.send({"id": 2, "method": "command", "params": {
         "name": "mcp", "args": ["serve", "--stdio"], "token": TOKEN}})
 
