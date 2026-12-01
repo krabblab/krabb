@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 krabb-log.workspace = true
 krabb-core = { path = "../../krabb-core" }
+krabb-file = { path = "../../krabb-libs/file" }
 serde_json.workspace = true
 subtle.workspace = true
 tokio.workspace = true

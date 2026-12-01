@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+mod state;
+mod threads;
+
 use krabb_core::{
     plugin::{Emitter, serve_events_concurrent},
     types::{
@@ -151,6 +154,7 @@ async fn start_listener(
 
 async fn serve(listener: TcpListener, emitter: Emitter, security: Security) {
     let capacity = Arc::new(Semaphore::new(4));
+    let threads = threads::Threads::configured();
 
     loop {
         let (stream, _) = match listener.accept().await {
@@ -203,24 +207,31 @@ async fn serve(listener: TcpListener, emitter: Emitter, security: Security) {
 
         let emitter = emitter.clone();
         let security = security.clone();
+        let threads = threads.clone();
 
         tokio::spawn(async move {
             let _permit = permit;
 
-            if let Err(error) = handle_connection(stream, security, |params, events| async move {
-                let response = emitter
-                    .call_stream("host/model_stream", params, |event| {
-                        let _ = events.send(event);
-                        std::future::ready(Ok(()))
-                    })
-                    .await?;
-                let result = response.result.ok_or_else(|| {
-                    krabb_core::Error::Protocol("Host model request failed.".into())
-                })?;
+            if let Err(error) = handle_connection(stream, security, threads, |params, events| {
+                let emitter = emitter.clone();
 
-                serde_json::from_value(result).map_err(|error| {
-                    krabb_core::Error::Protocol(format!("Invalid host model response: {error}."))
-                })
+                async move {
+                    let response = emitter
+                        .call_stream("host/model_stream", params, |event| {
+                            let _ = events.send(event);
+                            std::future::ready(Ok(()))
+                        })
+                        .await?;
+                    let result = response.result.ok_or_else(|| {
+                        krabb_core::Error::Protocol("Host model request failed.".into())
+                    })?;
+
+                    serde_json::from_value(result).map_err(|error| {
+                        krabb_core::Error::Protocol(format!(
+                            "Invalid host model response: {error}."
+                        ))
+                    })
+                }
             })
             .await
             {
@@ -233,10 +244,11 @@ async fn serve(listener: TcpListener, emitter: Emitter, security: Security) {
 async fn handle_connection<F, Fut>(
     mut stream: TcpStream,
     security: Security,
-    generate: F,
+    threads: threads::Threads,
+    mut generate: F,
 ) -> krabb_core::Result<()>
 where
-    F: FnOnce(Value, mpsc::UnboundedSender<Value>) -> Fut,
+    F: FnMut(Value, mpsc::UnboundedSender<Value>) -> Fut,
     Fut: Future<Output = krabb_core::Result<ModelReply>>,
 {
     let request = tokio::time::timeout(REQUEST_TIMEOUT, read_request(&mut stream))
@@ -264,6 +276,19 @@ where
             .await;
     }
 
+    if request.method == "DELETE"
+        && let Some(id) = request.path.strip_prefix("/threads/")
+    {
+        let status = match threads.remove(&decode(id)) {
+            Ok(true) => (204, "No Content"),
+            Ok(false) => (404, "Not Found"),
+            Err(_) => (400, "Bad Request"),
+        };
+
+        return write_response(&mut stream, status.0, status.1, "application/json", "", origin)
+            .await;
+    }
+
     if request.method != "POST" || request.path != "/" {
         return write_response(&mut stream, 404, "Not Found", "application/json", "{}", origin)
             .await;
@@ -285,6 +310,20 @@ where
         }
     };
 
+    let invalid = "{\"error\":\"Invalid AG-UI run input.\"}";
+
+    let Some((mut input, replayed, asked)) = thread_input(&threads, input) else {
+        return write_response(
+            &mut stream,
+            400,
+            "Bad Request",
+            "application/json",
+            invalid,
+            origin,
+        )
+        .await;
+    };
+
     let run = match RunInput::parse(&input) {
         Ok(run) => run,
 
@@ -294,7 +333,7 @@ where
                 400,
                 "Bad Request",
                 "application/json",
-                "{\"error\":\"Invalid AG-UI run input.\"}",
+                invalid,
                 origin,
             )
             .await;
@@ -308,71 +347,295 @@ where
     )
     .await?;
 
+    if replayed {
+        write_sse_event(
+            &mut stream,
+            &json!({"type":"MESSAGES_SNAPSHOT","messages":input["messages"]}),
+        )
+        .await?;
+    }
+
     if let Some(state) = run.state.as_ref() {
         write_sse_event(&mut stream, &json!({"type":"STATE_SNAPSHOT","snapshot":state})).await?;
     }
 
-    let params = run.model_request();
+    // A frontend that reconnects with no new message gets the thread back without a model run.
+    if !asked {
+        let finished = json!({"type":"RUN_FINISHED","threadId":run.thread_id,"runId":run.run_id,
+                              "outcome":{"type":"success"}});
+
+        write_sse_event(&mut stream, &finished).await?;
+        return finish_sse(&mut stream).await;
+    }
+
+    let mut state = run.state.clone().unwrap_or_else(|| json!({}));
+
+    for round in 0..STATE_ROUNDS {
+        let run = RunInput::parse(&input)?;
+
+        let last = round + 1 == STATE_ROUNDS;
+
+        let Some((reply, changes)) =
+            generate_round(&mut stream, &run, round, last, &mut generate).await?
+        else {
+            break;
+        };
+
+        // State changes are the plugin's to answer, so the model continues with their results.
+        if changes.is_empty() {
+            if let Some(message) = assistant_message(&run, round, &reply) {
+                push_message(&mut input, message);
+            }
+
+            break;
+        }
+
+        let mut calls = Vec::new();
+        let mut results = Vec::new();
+
+        for (id, arguments) in changes {
+            let result = match state::apply(&mut state, &arguments, BODY_LIMIT) {
+                Ok(delta) => {
+                    write_sse_event(&mut stream, &json!({"type":"STATE_DELTA","delta":delta}))
+                        .await?;
+
+                    "The state is updated.".to_owned()
+                }
+
+                Err(error) => format!("The state was not changed: {error}"),
+            };
+
+            calls.push(json!({
+                "id": id,
+                "type": "function",
+                "function": {"name": state::TOOL, "arguments": arguments.to_string()}
+            }));
+
+            results.push(json!({
+                "id": format!("{id}-result"),
+                "role": "tool",
+                "toolCallId": id,
+                "content": result
+            }));
+        }
+
+        push_message(
+            &mut input,
+            json!({"id": RunStream::message_id(&run, round), "role": "assistant",
+                   "content": reply.text, "toolCalls": calls}),
+        );
+
+        for result in results {
+            push_message(&mut input, result);
+        }
+
+        input["state"] = state.clone();
+    }
+
+    let thread = threads::Thread {
+        messages: input["messages"].as_array().cloned().unwrap_or_default(),
+        state: Some(state).filter(|state| !state.is_null() && *state != json!({})),
+    };
+
+    if let Err(error) = threads.save(&run.thread_id, &thread) {
+        tracing::warn!(%error, "AG-UI thread could not be kept");
+    }
+
+    finish_sse(&mut stream).await
+}
+
+/// How many times one run may continue the model after it changed the state.
+const STATE_ROUNDS: usize = 4;
+
+/// INPUT with its thread's stored messages and state filled in, whether the stored messages
+/// added any the frontend did not send, and whether it sent any; none when its thread ID
+/// cannot name a thread.
+fn thread_input(threads: &threads::Threads, mut input: Value) -> Option<(Value, bool, bool)> {
+    let Some(id) = input["threadId"].as_str().filter(|id| !id.is_empty()) else {
+        return Some((input, false, true));
+    };
+
+    let stored = match threads.load(id) {
+        Ok(stored) => stored,
+
+        // A thread that cannot be read starts again rather than blocking the frontend.
+        Err(error) if error.kind() != std::io::ErrorKind::InvalidInput => {
+            tracing::warn!(%error, "AG-UI thread could not be read");
+            threads::Thread::default()
+        }
+
+        Err(_) => return None,
+    };
+
+    let incoming = input["messages"].as_array().cloned().unwrap_or_default();
+    let messages = threads::merge(&stored.messages, &incoming);
+    let replayed = messages.len() > incoming.len();
+
+    input["messages"] = Value::Array(messages);
+
+    if input.get("state").is_none_or(Value::is_null)
+        && let Some(state) = stored.state
+    {
+        input["state"] = state;
+    }
+
+    Some((input, replayed, !incoming.is_empty()))
+}
+
+fn push_message(input: &mut Value, message: Value) {
+    if let Some(messages) = input["messages"].as_array_mut() {
+        messages.push(message);
+    }
+}
+
+/// The assistant's answer in AG-UI's message format, for the thread to keep.
+fn assistant_message(run: &RunInput, round: usize, reply: &ModelReply) -> Option<Value> {
+    let calls = reply
+        .events
+        .iter()
+        .enumerate()
+        .filter_map(|(index, event)| match event {
+            Event::Tool { name, args, id, .. } if name != state::TOOL => Some(json!({
+                "id": id.clone().unwrap_or_else(|| format!("{}-tool-{index}", run.run_id)),
+                "type": "function",
+                "function": {"name": name, "arguments": args.to_string()}
+            })),
+
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+
+    if reply.text.is_empty() && calls.is_empty() {
+        return None;
+    }
+
+    let mut message = json!({
+        "id": RunStream::message_id(run, round),
+        "role": "assistant",
+        "content": reply.text
+    });
+
+    if !calls.is_empty() {
+        message["toolCalls"] = Value::Array(calls);
+    }
+
+    Some(message)
+}
+
+/// The thread ID in a request path, with its percent-escapes decoded.
+fn decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+
+    while index < bytes.len() {
+        let escaped = (bytes[index] == b'%')
+            .then(|| bytes.get(index + 1..index + 3))
+            .flatten()
+            .and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok());
+
+        match escaped {
+            Some(byte) => {
+                decoded.push(byte);
+                index += 3;
+            }
+
+            None => {
+                decoded.push(bytes[index]);
+                index += 1;
+            }
+        }
+    }
+
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
+/// Streams one model generation of RUN to the frontend. Returns the reply with the state
+/// changes it asked for, or none once the run has ended: by an error, or the frontend leaving.
+async fn generate_round<F, Fut>(
+    stream: &mut TcpStream,
+    run: &RunInput,
+    round: usize,
+    last: bool,
+    generate: &mut F,
+) -> krabb_core::Result<Option<(ModelReply, Vec<(String, Value)>)>>
+where
+    F: FnMut(Value, mpsc::UnboundedSender<Value>) -> Fut,
+    Fut: Future<Output = krabb_core::Result<ModelReply>>,
+{
+    let mut params = run.model_request();
+    let spec = serde_json::to_value(state::spec())?;
+
+    // An empty tool list is left out of the request, so the state tool may start one.
+    match params["tools"].as_array_mut() {
+        Some(tools) => tools.push(spec),
+        None => params["tools"] = json!([spec]),
+    }
+
     let (event_sender, mut event_receiver) = mpsc::unbounded_channel();
     let generation = generate(params, event_sender);
     tokio::pin!(generation);
-    let mut stream_state = RunStream::new(&run);
+    let mut stream_state = RunStream::new(run, round);
     let mut disconnect_probe = [0_u8; 1];
 
     loop {
         tokio::select! {
             disconnected = stream.read(&mut disconnect_probe) => {
                 if disconnected.is_err() || disconnected.is_ok_and(|read| read == 0) {
-                    break;
+                    return Ok(None);
                 }
             }
 
             result = &mut generation => {
-                match result {
-                    Ok(reply) => {
-                        while let Ok(event) = event_receiver.try_recv() {
-                            for event in stream_state.push(&run, event)? {
-                                write_sse_event(&mut stream, &event).await?;
-                            }
-                        }
+                let Ok(reply) = result else {
+                    let event = json!({
+                        "type":"RUN_ERROR",
+                        "threadId":run.thread_id,
+                        "runId":run.run_id,
+                        "message":"The configured model request failed.",
+                        "code":"MODEL_REQUEST_FAILED"
+                    });
 
-                        for event in stream_state.fallback(&run, &reply)? {
-                            write_sse_event(&mut stream, &event).await?;
-                        }
+                    write_sse_event(stream, &event).await?;
+                    return Ok(None);
+                };
 
-                        for event in stream_state.finish(&run, &reply) {
-                            write_sse_event(&mut stream, &event).await?;
-                        }
-                    }
-
-                    Err(_) => {
-                        let event = json!({
-            "type":"RUN_ERROR",
-            "threadId":run.thread_id,
-            "runId":run.run_id,
-            "message":"The configured model request failed.",
-            "code":"MODEL_REQUEST_FAILED"
-                        });
-
-                        write_sse_event(&mut stream, &event).await?;
+                while let Ok(event) = event_receiver.try_recv() {
+                    for event in stream_state.push(run, event)? {
+                        write_sse_event(stream, &event).await?;
                     }
                 }
 
-                break;
+                for event in stream_state.fallback(run, &reply)? {
+                    write_sse_event(stream, &event).await?;
+                }
+
+                let changes = stream_state.state_changes(&reply);
+                let continues =
+                    !last && !changes.is_empty() && stream_state.pending_tools.is_empty();
+
+                for event in stream_state.finish(run, &reply, continues) {
+                    write_sse_event(stream, &event).await?;
+                }
+
+                if stream_state.failed {
+                    return Ok(None);
+                }
+
+                return Ok(Some((reply, if continues { changes } else { Vec::new() })));
             }
 
             Some(event) = event_receiver.recv() => {
-                for event in stream_state.push(&run, event)? {
-                    write_sse_event(&mut stream, &event).await?;
+                for event in stream_state.push(run, event)? {
+                    write_sse_event(stream, &event).await?;
                 }
             }
         }
     }
-
-    finish_sse(&mut stream).await
 }
 
 struct RunStream {
+    failed: bool,
     message_id: String,
     message_open: bool,
     text: String,
@@ -383,9 +646,35 @@ struct RunStream {
 }
 
 impl RunStream {
-    fn new(run: &RunInput) -> Self {
+    /// The ID of the assistant message of one ROUND, so continued rounds never reuse one.
+    fn message_id(run: &RunInput, round: usize) -> String {
+        match round {
+            0 => format!("{}-message", run.run_id),
+            round => format!("{}-message-round-{round}", run.run_id),
+        }
+    }
+
+    /// The state changes REPLY asked for, by tool call ID, which never reach the frontend.
+    fn state_changes(&self, reply: &ModelReply) -> Vec<(String, Value)> {
+        reply
+            .events
+            .iter()
+            .enumerate()
+            .filter_map(|(index, event)| match event {
+                Event::Tool { name, args, id, .. } if name == state::TOOL => Some((
+                    id.clone().unwrap_or_else(|| format!("{}-state-{index}", self.message_id)),
+                    args.clone(),
+                )),
+
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn new(run: &RunInput, round: usize) -> Self {
         Self {
-            message_id: format!("{}-message", run.run_id),
+            failed: false,
+            message_id: Self::message_id(run, round),
             message_open: false,
             text: String::new(),
             tools: Vec::new(),
@@ -419,6 +708,8 @@ impl RunStream {
                 );
                 events
             }
+
+            Event::Tool { name, .. } if name == state::TOOL => Vec::new(),
 
             Event::Tool { name, args, id, .. } => {
                 let tool_call_id =
@@ -498,7 +789,9 @@ impl RunStream {
         Ok(events)
     }
 
-    fn finish(&mut self, run: &RunInput, reply: &ModelReply) -> Vec<Value> {
+    /// The events that close this generation: the whole run, unless it CONTINUES with the
+    /// results of state changes.
+    fn finish(&mut self, run: &RunInput, reply: &ModelReply, continues: bool) -> Vec<Value> {
         if self.error.is_none() {
             self.error = reply.events.iter().find_map(|event| match event {
                 Event::Error { message } => Some(message.clone()),
@@ -511,12 +804,12 @@ impl RunStream {
                 .events
                 .iter()
                 .enumerate()
-                .filter_map(|(index, event)| {
-                    if let Event::Tool { id, .. } = event {
+                .filter_map(|(index, event)| match event {
+                    Event::Tool { name, id, .. } if name != state::TOOL => {
                         Some(id.clone().unwrap_or_else(|| format!("{}-tool-{index}", run.run_id)))
-                    } else {
-                        None
                     }
+
+                    _ => None,
                 })
                 .collect();
         }
@@ -525,11 +818,13 @@ impl RunStream {
 
         if self.message_open {
             events.push(json!({"type":"TEXT_MESSAGE_END","messageId":self.message_id}));
+            self.message_open = false;
         }
 
         if let Some(message) = self.error.take() {
+            self.failed = true;
             events.push(json!({"type":"RUN_ERROR","threadId":run.thread_id,"runId":run.run_id,"message":message,"code":"MODEL_RUN_FAILED"}));
-        } else {
+        } else if !continues {
             let outcome = if self.pending_tools.is_empty() {
                 json!({"type":"success"})
             } else {
@@ -1022,6 +1317,7 @@ impl RunInput {
 mod tests {
     mod admission;
     mod replies;
+    mod rounds;
 
     #[test]
     fn validates_authentication_configuration() {
@@ -1077,10 +1373,11 @@ mod tests {
             let mut client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
             let (server, _) = listener.accept().await.unwrap();
             client.write_all(fragment.as_bytes()).await.unwrap();
-            let result = handle_connection(server, test_security(), |_, _| async {
-                panic!("stalled request reached model")
-            })
-            .await;
+            let result =
+                handle_connection(server, test_security(), threads::Threads::off(), |_, _| async {
+                    panic!("stalled request reached model")
+                })
+                .await;
 
             assert!(result.unwrap_err().to_string().contains("timed out"));
         }
@@ -1110,10 +1407,18 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let mut client = TcpStream::connect(address).await.unwrap();
         let (server, _) = listener.accept().await.unwrap();
-        let handler =
-            tokio::spawn(handle_connection(server, test_security(), move |_, _| async move {
-                Ok(reply)
-            }));
+        let mut reply = Some(reply);
+
+        let handler = tokio::spawn(handle_connection(
+            server,
+            test_security(),
+            threads::Threads::off(),
+            move |_, _| {
+                let reply = reply.take().expect("one generation");
+
+                async move { Ok(reply) }
+            },
+        ));
 
         client.write_all(request.as_bytes()).await.unwrap();
 
@@ -1129,9 +1434,12 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let mut client = TcpStream::connect(address).await.unwrap();
         let (server, _) = listener.accept().await.unwrap();
-        let handler = tokio::spawn(handle_connection(server, test_security(), |_, _| async {
-            Err(krabb_core::Error::Denied("model unavailable".into()))
-        }));
+        let handler = tokio::spawn(handle_connection(
+            server,
+            test_security(),
+            threads::Threads::off(),
+            |_, _| async { Err(krabb_core::Error::Denied("model unavailable".into())) },
+        ));
 
         client.write_all(request.as_bytes()).await.unwrap();
 
@@ -1182,7 +1490,7 @@ mod tests {
         };
 
         for streamed_tool in [false, true] {
-            let mut stream = RunStream::new(&run);
+            let mut stream = RunStream::new(&run, 0);
             stream.push(&run, json!({"kind":"text", "text":"part"})).unwrap();
 
             if streamed_tool {
@@ -1214,11 +1522,15 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
         let (server, _) = listener.accept().await.unwrap();
-        let handler =
-            tokio::spawn(handle_connection(server, test_security(), |_, events| async move {
+        let handler = tokio::spawn(handle_connection(
+            server,
+            test_security(),
+            threads::Threads::off(),
+            |_, events| async move {
                 events.send(json!({"kind":"text", "text":"part"})).unwrap();
                 Ok(reply("partial response"))
-            }));
+            },
+        ));
         let body =
             r#"{"threadId":"thread","runId":"run","messages":[{"role":"user","content":"hello"}]}"#;
         client.write_all(format!(
@@ -1445,12 +1757,22 @@ mod tests {
         let mut client = TcpStream::connect(address).await.unwrap();
         let (server, _) = listener.accept().await.unwrap();
         let (release, wait) = oneshot::channel();
-        let handler =
-            tokio::spawn(handle_connection(server, test_security(), move |_, events| async move {
-                events.send(json!({"kind":"text","text":"live"})).unwrap();
-                let _ = wait.await;
-                Ok(reply("live"))
-            }));
+        let mut wait = Some(wait);
+
+        let handler = tokio::spawn(handle_connection(
+            server,
+            test_security(),
+            threads::Threads::off(),
+            move |_, events| {
+                let wait = wait.take().expect("one generation");
+
+                async move {
+                    events.send(json!({"kind":"text","text":"live"})).unwrap();
+                    let _ = wait.await;
+                    Ok(reply("live"))
+                }
+            },
+        ));
         let body = r#"{"threadId":"thread-1","runId":"run-live","messages":[{"role":"user","content":"hello"}]}"#;
         let request = format!(
             "POST / HTTP/1.1\r\nAuthorization: Bearer test-token\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",
@@ -1497,12 +1819,22 @@ mod tests {
         let mut client = TcpStream::connect(address).await.unwrap();
         let (server, _) = listener.accept().await.unwrap();
         let (cancelled, cancelled_rx) = oneshot::channel::<()>();
-        let handler =
-            tokio::spawn(handle_connection(server, test_security(), move |_, _| async move {
-                let _cancelled = cancelled;
-                std::future::pending::<()>().await;
-                Ok(reply("unreachable"))
-            }));
+        let mut cancelled = Some(cancelled);
+
+        let handler = tokio::spawn(handle_connection(
+            server,
+            test_security(),
+            threads::Threads::off(),
+            move |_, _| {
+                let cancelled = cancelled.take();
+
+                async move {
+                    let _cancelled = cancelled;
+                    std::future::pending::<()>().await;
+                    Ok(reply("unreachable"))
+                }
+            },
+        ));
         let body = r#"{"threadId":"thread-1","runId":"run-cancel","messages":[{"role":"user","content":"hello"}]}"#;
         let request = format!(
             "POST / HTTP/1.1\r\nAuthorization: Bearer test-token\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",

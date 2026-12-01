@@ -7,7 +7,7 @@ fn retains_final_answers_after_a_different_streamed_prefix() {
     ]}))
     .unwrap();
 
-    let mut stream = RunStream::new(&run);
+    let mut stream = RunStream::new(&run, 0);
 
     stream.push(&run, json!({"kind":"text","text":"I'll check that."})).unwrap();
 
@@ -37,7 +37,7 @@ fn a_clipped_final_answer_adds_only_its_limit_notice_after_the_stream() {
     ]}))
     .unwrap();
 
-    let mut stream = RunStream::new(&run);
+    let mut stream = RunStream::new(&run, 0);
 
     stream.push(&run, json!({"kind":"text","text":"A long streamed answer"})).unwrap();
 
