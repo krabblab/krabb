@@ -29,8 +29,9 @@ struct Seen {
 }
 
 /// Runs a fake Screen Sharing server for one client. It logs the client in when ACCEPT is
-/// true, then serves each picture request with PICTURE and records everything else sent.
-fn serve(accept: bool, picture: Vec<u8>) -> (u16, thread::JoinHandle<Seen>) {
+/// true, then answers each picture request with the next of REPLIES and records everything
+/// else the client sends.
+fn serve(accept: bool, replies: Vec<Vec<u8>>) -> (u16, thread::JoinHandle<Seen>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
 
@@ -61,6 +62,7 @@ fn serve(accept: bool, picture: Vec<u8>) -> (u16, thread::JoinHandle<Seen>) {
 
         let setup = read(&mut stream, 20 + 12);
         let mut after = Vec::new();
+        let mut replies = replies.into_iter();
 
         loop {
             let mut kind = [0];
@@ -75,14 +77,9 @@ fn serve(accept: bool, picture: Vec<u8>) -> (u16, thread::JoinHandle<Seen>) {
                 continue;
             }
 
-            read(&mut stream, 9);
-
-            let mut update = vec![2, 0, 0, 0, 1];
-
-            update.extend([0u16, 0, WIDTH, HEIGHT].iter().flat_map(|value| value.to_be_bytes()));
-            update.extend(0i32.to_be_bytes());
-            update.extend(&picture);
-            stream.write_all(&update).unwrap();
+            after.push(kind[0]);
+            after.extend(read(&mut stream, 9));
+            stream.write_all(&replies.next().unwrap()).unwrap();
         }
 
         Seen { user, password, setup, after }
@@ -141,9 +138,52 @@ fn picture() -> Vec<u8> {
     (0..u8::try_from(WIDTH * HEIGHT * 4).unwrap()).collect()
 }
 
+/// A bell, then one update holding RECTANGLES of (x, y, width, height, encoding, pixels).
+fn update(rectangles: &[(u16, u16, u16, u16, i32, Vec<u8>)]) -> Vec<u8> {
+    let mut message = vec![2, 0, 0];
+
+    message.extend(u16::try_from(rectangles.len()).unwrap().to_be_bytes());
+
+    for (x, y, width, height, encoding, pixels) in rectangles {
+        message.extend([x, y, width, height].iter().flat_map(|value| value.to_be_bytes()));
+        message.extend(encoding.to_be_bytes());
+        message.extend(pixels);
+    }
+
+    message
+}
+
+fn full() -> Vec<u8> {
+    update(&[(0, 0, WIDTH, HEIGHT, 0, picture())])
+}
+
+/// The picture requests the client sent, as (width, height), among the other messages.
+fn requests(after: &[u8]) -> Vec<(u16, u16)> {
+    let mut found = Vec::new();
+    let mut index = 0;
+
+    while index < after.len() {
+        let length = match after[index] {
+            3 => 10,
+            4 => 8,
+            _ => 6,
+        };
+
+        if after[index] == 3 {
+            let field = |at: usize| u16::from_be_bytes([after[index + at], after[index + at + 1]]);
+
+            found.push((field(6), field(8)));
+        }
+
+        index += length;
+    }
+
+    found
+}
+
 #[test]
 fn logs_in_with_encrypted_credentials_and_captures_the_session() {
-    let (port, server) = serve(true, picture());
+    let (port, server) = serve(true, vec![full()]);
 
     let mut viewer = Viewer::connect(("127.0.0.1", port), "krabb-desktop", "pass word").unwrap();
     let frame = viewer.capture().unwrap();
@@ -177,7 +217,7 @@ fn a_refused_login_is_an_error() {
 
 #[test]
 fn input_arrives_as_pointer_and_key_events() {
-    let (port, server) = serve(true, picture());
+    let (port, server) = serve(true, vec![full()]);
 
     let mut viewer = Viewer::connect(("127.0.0.1", port), "krabb-desktop", "secret").unwrap();
 
@@ -204,7 +244,7 @@ fn input_arrives_as_pointer_and_key_events() {
 
 #[test]
 fn a_point_outside_the_screen_is_refused_before_sending() {
-    let (port, server) = serve(true, picture());
+    let (port, server) = serve(true, vec![full()]);
 
     let mut viewer = Viewer::connect(("127.0.0.1", port), "krabb-desktop", "secret").unwrap();
 
@@ -218,7 +258,7 @@ fn a_point_outside_the_screen_is_refused_before_sending() {
 
 #[test]
 fn credentials_that_do_not_fit_are_refused() {
-    let (port, _server) = serve(true, picture());
+    let (port, _server) = serve(true, vec![full()]);
 
     let error = Viewer::connect(("127.0.0.1", port), &"x".repeat(64), "secret")
         .err()
@@ -237,4 +277,53 @@ fn key_names_map_to_x11_symbols() {
     assert_eq!(keysym("€"), Some(0x0100_20ac));
     assert_eq!(keysym("Option"), Some(0xffe9));
     assert_eq!(keysym("nonsense"), None);
+}
+
+#[test]
+fn a_resized_screen_is_captured_again_at_its_new_size() {
+    let resize = update(&[(0, 0, 2, 1, -223, Vec::new())]);
+    let small = update(&[(0, 0, 2, 1, 0, vec![7; 8])]);
+    let (port, server) = serve(true, vec![resize, small]);
+
+    let mut viewer = Viewer::connect(("127.0.0.1", port), "krabb-desktop", "secret").unwrap();
+    let frame = viewer.capture().unwrap();
+
+    assert_eq!((frame.width, frame.height), (2, 1));
+    assert_eq!(frame.pixels, vec![7; 8]);
+    assert_eq!(viewer.size(), (2, 1));
+
+    drop(viewer);
+
+    assert_eq!(requests(&server.join().unwrap().after), [(4, 2), (2, 1)]);
+}
+
+#[test]
+fn a_rectangle_outside_the_screen_is_an_error() {
+    let outside = update(&[(3, 0, 2, 1, 0, vec![0; 8])]);
+    let (port, _server) = serve(true, vec![outside]);
+
+    let mut viewer = Viewer::connect(("127.0.0.1", port), "krabb-desktop", "secret").unwrap();
+
+    assert_eq!(viewer.capture().err().unwrap().kind(), std::io::ErrorKind::InvalidData);
+}
+
+#[test]
+fn a_drag_to_a_refused_point_never_presses_the_button() {
+    let (port, server) = serve(true, vec![full()]);
+
+    let mut viewer = Viewer::connect(("127.0.0.1", port), "krabb-desktop", "secret").unwrap();
+
+    assert!(viewer.drag(0, 0, i32::MAX, 1).is_err());
+
+    viewer.drag(0, 0, 3, 1).unwrap();
+
+    drop(viewer);
+
+    let after = server.join().unwrap().after;
+    let pointer = after.chunks_exact(6).collect::<Vec<_>>();
+
+    assert_eq!(pointer[0], [5, 0, 0, 0, 0, 0]);
+    assert_eq!(pointer[1], [5, 1, 0, 0, 0, 0]);
+    assert_eq!(pointer.last().unwrap(), &[5, 0, 0, 3, 0, 1]);
+    assert!(pointer[2..pointer.len() - 1].iter().all(|event| event[1] == 1));
 }

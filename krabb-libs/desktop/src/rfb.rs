@@ -9,7 +9,7 @@ use std::{
     io::{self, Read, Write},
     net::{TcpStream, ToSocketAddrs},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use aes::{
@@ -23,8 +23,26 @@ use crate::{Button, Frame};
 
 const VERSION: &[u8; 12] = b"RFB 003.889\n";
 const APPLE_LOGIN: u8 = 30;
+const SHARED: u8 = 1;
+
+const SET_PIXEL_FORMAT: u8 = 0;
+const SET_ENCODINGS: u8 = 2;
+const UPDATE_REQUEST: u8 = 3;
+const KEY_EVENT: u8 = 4;
+const POINTER_EVENT: u8 = 5;
+
+const UPDATE: u8 = 0;
+const COLOUR_MAP: u8 = 1;
+const BELL: u8 = 2;
+const CUT_TEXT: u8 = 3;
+
 const RAW: i32 = 0;
 const DESKTOP_SIZE: i32 = -223;
+
+const LEFT: u8 = 1;
+const RIGHT: u8 = 4;
+const WHEEL_UP: u8 = 8;
+const WHEEL_DOWN: u8 = 16;
 
 /// The largest picture accepted, so a misbehaving server cannot make the plugin allocate
 /// without bound.
@@ -35,6 +53,12 @@ const KEY_LIMIT: usize = 512;
 
 /// The longest name or clipboard text read from the server and thrown away.
 const TEXT_LIMIT: usize = 1024 * 1024;
+
+/// The most notches one scroll sends, so one call cannot flood the session.
+const SCROLL_LIMIT: u32 = 50;
+
+/// How often one picture may restart because the screen changed size meanwhile.
+const RESIZE_LIMIT: usize = 3;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 const PAUSE: Duration = Duration::from_millis(30);
@@ -70,46 +94,52 @@ impl Viewer {
 
     /// Takes a full picture of the session's screen.
     pub fn capture(&mut self) -> io::Result<Frame> {
-        let request = [&[3, 0][..], &0u16.to_be_bytes(), &0u16.to_be_bytes()].concat();
-        let size = [self.width.to_be_bytes(), self.height.to_be_bytes()].concat();
+        let deadline = Instant::now() + TIMEOUT;
 
-        self.stream.write_all(&[request, size].concat())?;
+        for _ in 0..=RESIZE_LIMIT {
+            self.request()?;
 
-        let mut frame = self.blank();
+            let mut frame = self.blank();
 
-        loop {
-            match self.byte()? {
-                0 => {
-                    self.update(&mut frame)?;
+            while Instant::now() < deadline {
+                match self.byte()? {
+                    UPDATE => {
+                        if self.update(&mut frame)? {
+                            break;
+                        }
 
-                    return Ok(frame);
-                }
-
-                1 => {
-                    self.skip(1)?;
-                    let _first = self.short()?;
-                    let count = usize::from(self.short()?);
-                    self.skip(count * 6)?;
-                }
-
-                2 => {}
-
-                3 => {
-                    self.skip(3)?;
-                    let length = self.long()? as usize;
-
-                    if length > TEXT_LIMIT {
-                        return Err(invalid("Screen Sharing sent too much clipboard text."));
+                        return Ok(frame);
                     }
 
-                    self.skip(length)?;
-                }
+                    COLOUR_MAP => {
+                        self.skip(3)?;
+                        let count = usize::from(self.short()?);
+                        self.skip(count * 6)?;
+                    }
 
-                kind => {
-                    return Err(invalid(format!("Screen Sharing sent unknown message {kind}.")));
+                    BELL => {}
+
+                    CUT_TEXT => {
+                        self.skip(3)?;
+                        let length = self.long()? as usize;
+
+                        if length > TEXT_LIMIT {
+                            return Err(invalid("Screen Sharing sent too much clipboard text."));
+                        }
+
+                        self.skip(length)?;
+                    }
+
+                    kind => {
+                        return Err(invalid(format!(
+                            "Screen Sharing sent unknown message {kind}."
+                        )));
+                    }
                 }
             }
         }
+
+        Err(io::Error::new(io::ErrorKind::TimedOut, "Screen Sharing sent no complete picture."))
     }
 
     pub fn hover(&mut self, x: i32, y: i32) -> io::Result<()> {
@@ -118,8 +148,8 @@ impl Viewer {
 
     pub fn click(&mut self, x: i32, y: i32, button: Button, double: bool) -> io::Result<()> {
         let mask = match button {
-            Button::Left => 1,
-            Button::Right => 4,
+            Button::Left => LEFT,
+            Button::Right => RIGHT,
         };
 
         self.pointer(x, y, 0)?;
@@ -133,27 +163,39 @@ impl Viewer {
     }
 
     pub fn drag(&mut self, x: i32, y: i32, to_x: i32, to_y: i32) -> io::Result<()> {
-        const STEPS: i32 = 10;
+        const STEPS: i64 = 10;
 
+        // Both ends are checked first, so the button is never left down at a refused point.
+        self.place(to_x, to_y)?;
         self.pointer(x, y, 0)?;
-        self.pointer(x, y, 1)?;
+        self.pointer(x, y, LEFT)?;
+
+        let mut result = Ok(());
 
         for step in 1..=STEPS {
-            let along_x = x + (to_x - x) * step / STEPS;
-            let along_y = y + (to_y - y) * step / STEPS;
+            let along = |from: i32, to: i32| {
+                (i64::from(from) + (i64::from(to) - i64::from(from)) * step / STEPS) as i32
+            };
 
-            self.pointer(along_x, along_y, 1)?;
+            result = self.pointer(along(x, to_x), along(y, to_y), LEFT);
+
+            if result.is_err() {
+                break;
+            }
+
             thread::sleep(PAUSE);
         }
 
-        self.pointer(to_x, to_y, 0)
+        let released = self.pointer(to_x, to_y, 0);
+
+        result.and(released)
     }
 
     /// Scrolls by AMOUNT notches at the point: down when positive, up when negative.
     pub fn scroll(&mut self, x: i32, y: i32, amount: i32) -> io::Result<()> {
-        let mask = if amount > 0 { 16 } else { 8 };
+        let mask = if amount > 0 { WHEEL_DOWN } else { WHEEL_UP };
 
-        for _ in 0..amount.unsigned_abs().min(50) {
+        for _ in 0..amount.unsigned_abs().min(SCROLL_LIMIT) {
             self.pointer(x, y, mask)?;
             self.pointer(x, y, 0)?;
         }
@@ -230,7 +272,7 @@ impl Viewer {
             return Err(refused("Screen Sharing refused the account name or password."));
         }
 
-        self.stream.write_all(&[1])?;
+        self.stream.write_all(&[SHARED])?;
 
         self.width = self.short()?;
         self.height = self.short()?;
@@ -247,10 +289,15 @@ impl Viewer {
 
         // 32-bit true colour with red, green, and blue at shifts 16, 8, and 0, little-endian,
         // so each pixel arrives as BGRA bytes like a Windows picture.
-        let format = [0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0];
-        let encodings =
-            [&[2, 0][..], &2u16.to_be_bytes(), &RAW.to_be_bytes(), &DESKTOP_SIZE.to_be_bytes()]
-                .concat();
+        let format =
+            [SET_PIXEL_FORMAT, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0];
+        let encodings = [
+            &[SET_ENCODINGS, 0][..],
+            &2u16.to_be_bytes(),
+            &RAW.to_be_bytes(),
+            &DESKTOP_SIZE.to_be_bytes(),
+        ]
+        .concat();
 
         self.stream.write_all(&[&format[..], &encodings].concat())
     }
@@ -287,13 +334,31 @@ impl Viewer {
             cipher.encrypt_block(GenericArray::from_mut_slice(block.as_mut_slice()));
         }
 
-        self.stream.write_all(&[credentials, padded(&public, length)].concat())
+        let mut message = [credentials, padded(&public, length)].concat();
+        let sent = self.stream.write_all(&message);
+
+        message.fill(0);
+
+        sent
     }
 
-    fn update(&mut self, frame: &mut Frame) -> io::Result<()> {
+    fn request(&mut self) -> io::Result<()> {
+        let mut message = vec![UPDATE_REQUEST, 0];
+
+        for value in [0, 0, self.width, self.height] {
+            message.extend_from_slice(&value.to_be_bytes());
+        }
+
+        self.stream.write_all(&message)
+    }
+
+    /// Reads one update into FRAME, and reports whether the screen changed size, which makes
+    /// the picture stale.
+    fn update(&mut self, frame: &mut Frame) -> io::Result<bool> {
         self.skip(1)?;
 
         let count = self.short()?;
+        let mut resized = false;
 
         for _ in 0..count {
             let x = usize::from(self.short()?);
@@ -311,6 +376,7 @@ impl Viewer {
                     self.check_size()?;
 
                     *frame = self.blank();
+                    resized = true;
                 }
 
                 other => {
@@ -319,7 +385,7 @@ impl Viewer {
             }
         }
 
-        Ok(())
+        Ok(resized)
     }
 
     fn rectangle(
@@ -348,22 +414,28 @@ impl Viewer {
     }
 
     fn pointer(&mut self, x: i32, y: i32, mask: u8) -> io::Result<()> {
-        let inside = |value: i32, limit: u16| u16::try_from(value).ok().filter(|&v| v < limit);
-
-        let (Some(x), Some(y)) = (inside(x, self.width), inside(y, self.height)) else {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "The point is outside the isolated desktop.",
-            ));
-        };
-
-        let message = [&[5, mask][..], &x.to_be_bytes(), &y.to_be_bytes()].concat();
+        let (x, y) = self.place(x, y)?;
+        let message = [&[POINTER_EVENT, mask][..], &x.to_be_bytes(), &y.to_be_bytes()].concat();
 
         self.stream.write_all(&message)
     }
 
+    /// The point as screen coordinates, or an error when it is off the screen.
+    fn place(&self, x: i32, y: i32) -> io::Result<(u16, u16)> {
+        let inside = |value: i32, limit: u16| u16::try_from(value).ok().filter(|&v| v < limit);
+
+        match (inside(x, self.width), inside(y, self.height)) {
+            (Some(x), Some(y)) => Ok((x, y)),
+
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "The point is outside the isolated desktop.",
+            )),
+        }
+    }
+
     fn key(&mut self, key: u32, down: bool) -> io::Result<()> {
-        let message = [&[4, u8::from(down), 0, 0][..], &key.to_be_bytes()].concat();
+        let message = [&[KEY_EVENT, u8::from(down), 0, 0][..], &key.to_be_bytes()].concat();
 
         self.stream.write_all(&message)
     }
@@ -505,6 +577,6 @@ fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
-fn refused(message: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::PermissionDenied, message)
+fn refused(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, message.into())
 }

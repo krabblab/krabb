@@ -6,9 +6,9 @@ use std::{io::Cursor, sync::Mutex};
 
 use base64::Engine;
 use image::{DynamicImage, ImageFormat, RgbaImage};
+use krabb_desktop::Button;
 #[cfg(target_os = "windows")]
 use krabb_desktop::Desktop;
-use krabb_desktop::{Button, Frame};
 #[cfg(target_os = "macos")]
 use krabb_desktop::{Viewer as Desktop, keysym};
 use serde_json::{Value, json};
@@ -41,6 +41,16 @@ pub(super) fn open(name: &str, startup: Option<String>) -> krabb_core::Result<Va
 /// account's own session.
 #[cfg(target_os = "macos")]
 pub(super) fn open(user: &str, password: &str) -> krabb_core::Result<Value> {
+    // Apple's login does not prove who answers, and any local user may listen on the port while
+    // Screen Sharing is off. While its launchd job holds the port, macOS lets no other account
+    // take it, so the password goes only to the system's own server.
+    if !screen_sharing() {
+        return Err(denied(
+            "Screen Sharing is off, so the isolated desktop cannot open. Turn it on in System \
+             Settings, General, Sharing.",
+        ));
+    }
+
     let desktop = Desktop::connect(("127.0.0.1", 5900), user, password).map_err(|error| {
         denied(format!(
             "Could not log in to the isolated desktop through Screen Sharing: {error} \
@@ -53,6 +63,17 @@ pub(super) fn open(user: &str, password: &str) -> krabb_core::Result<Value> {
     *slot() = Some(desktop);
 
     Ok(json!({"width": width, "height": height}))
+}
+
+#[cfg(target_os = "macos")]
+fn screen_sharing() -> bool {
+    std::process::Command::new("/bin/launchctl")
+        .args(["print", "system/com.apple.screensharing"])
+        .env_clear()
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 /// Ends the hidden desktop and the session's hold on it.
@@ -73,7 +94,22 @@ fn with<T>(work: impl FnOnce(&mut Desktop) -> std::io::Result<T>) -> krabb_core:
     let mut guard = slot();
     let desktop = guard.as_mut().ok_or_else(|| denied("The isolated desktop is closed."))?;
 
-    work(desktop).map_err(|error| denied(format!("The isolated desktop failed: {error}")))
+    work(desktop).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::InvalidInput {
+            return denied(error.to_string());
+        }
+
+        // A failed read can stop partway through a message, so the connection cannot be
+        // trusted for the next one.
+        #[cfg(target_os = "macos")]
+        guard.take();
+
+        denied(format!("The isolated desktop failed and must be opened again: {error}"))
+    })
+}
+
+fn coordinate(value: i64) -> krabb_core::Result<i32> {
+    i32::try_from(value).map_err(|_| denied("The point is outside the isolated desktop."))
 }
 
 pub(super) fn display_info() -> krabb_core::Result<Value> {
@@ -120,7 +156,7 @@ pub(super) fn capture_screen(format: &str) -> krabb_core::Result<Value> {
         _ => return Err(denied("format must be png or jpeg.")),
     };
 
-    let frame: Frame = with(|desktop| desktop.capture())?;
+    let frame = with(|desktop| desktop.capture())?;
     let (width, height) = (frame.width, frame.height);
 
     // Both desktops draw BGRA, and images hold RGBA.
@@ -171,7 +207,9 @@ pub(super) fn capture_screen(format: &str) -> krabb_core::Result<Value> {
 }
 
 pub(super) fn move_pointer(x: i64, y: i64) -> krabb_core::Result<()> {
-    with(|desktop| desktop.hover(x as i32, y as i32))
+    let (x, y) = (coordinate(x)?, coordinate(y)?);
+
+    with(|desktop| desktop.hover(x, y))
 }
 
 pub(super) fn click_pointer(x: i64, y: i64, button: &str, double: bool) -> krabb_core::Result<()> {
@@ -181,11 +219,16 @@ pub(super) fn click_pointer(x: i64, y: i64, button: &str, double: bool) -> krabb
         _ => return Err(denied("The isolated desktop clicks with the left or right button.")),
     };
 
-    with(|desktop| desktop.click(x as i32, y as i32, button, double))
+    let (x, y) = (coordinate(x)?, coordinate(y)?);
+
+    with(|desktop| desktop.click(x, y, button, double))
 }
 
 pub(super) fn drag_pointer(x: i64, y: i64, to_x: i64, to_y: i64) -> krabb_core::Result<()> {
-    with(|desktop| desktop.drag(x as i32, y as i32, to_x as i32, to_y as i32))
+    let (x, y) = (coordinate(x)?, coordinate(y)?);
+    let (to_x, to_y) = (coordinate(to_x)?, coordinate(to_y)?);
+
+    with(|desktop| desktop.drag(x, y, to_x, to_y))
 }
 
 pub(super) fn scroll_pointer(x: i64, y: i64, amount: i64) -> krabb_core::Result<()> {
@@ -193,7 +236,10 @@ pub(super) fn scroll_pointer(x: i64, y: i64, amount: i64) -> krabb_core::Result<
     #[cfg(target_os = "windows")]
     let amount = -amount;
 
-    with(|desktop| desktop.scroll(x as i32, y as i32, amount as i32))
+    let (x, y) = (coordinate(x)?, coordinate(y)?);
+    let amount = amount.clamp(-1000, 1000) as i32;
+
+    with(|desktop| desktop.scroll(x, y, amount))
 }
 
 /// Presses a key or a combination such as `cmd+space`, holding the modifiers around the key.

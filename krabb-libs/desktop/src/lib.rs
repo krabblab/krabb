@@ -14,6 +14,8 @@
 #[cfg(windows)]
 mod hidden;
 
+// Only macOS has Screen Sharing, but the client builds on every Unix system so its tests run
+// against a fake server on Linux too.
 #[cfg(unix)]
 mod rfb;
 

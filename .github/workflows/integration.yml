@@ -198,6 +198,14 @@ jobs:
         env:
           KRABB_COMPUTER_PLUGIN: ${{ github.workspace }}/target/debug/krabb-plugin-computer
 
+      - name: Show the Account's Session
+        if: failure()
+        run: |
+          who
+          uid=$(id -u krabb-desktop)
+          ps -axo uid,comm | awk -v uid="$uid" '$1 == uid' | sed 's|.*/||' | sort | uniq -c | head -40
+          log show --last 5m --style compact --predicate 'process == "screensharingd"' | tail -40
+
       - name: Check the Account Had Its Own Session
         run: |
           who

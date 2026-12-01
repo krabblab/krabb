@@ -1,5 +1,3 @@
-use crate::{Button, Frame};
-
 use std::{
     ffi::OsStr,
     io,
@@ -29,6 +27,8 @@ use windows_sys::Win32::{
         WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP,
     },
 };
+
+use crate::{Button, Frame};
 
 /// The flags a button message carries for the button held down.
 const MK_LBUTTON: u32 = 0x1;

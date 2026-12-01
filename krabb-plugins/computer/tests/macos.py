@@ -77,36 +77,92 @@ def call(method, arguments=None, host=True, allow_error=False):
 
 
 def screenshot():
-    """Returns the session's screen as raw PNG scanlines, so two pictures can be compared."""
+    """Returns the session's screen as rows of RGB pixels, decoded from the plugin's PNG."""
     result = call("computer_screenshot", {"session_id": session_id})
     image = base64.b64decode(result["content"][1]["uri"].split(",", 1)[1], validate=True)
 
     assert image.startswith(b"\x89PNG\r\n\x1a\n")
 
-    data, offset = b"", 8
+    data, offset, header = b"", 8, None
 
     while offset < len(image):
         length, kind = struct.unpack(">I4s", image[offset : offset + 8])
+        body = image[offset + 8 : offset + 8 + length]
 
-        if kind == b"IDAT":
-            data += image[offset + 8 : offset + 8 + length]
+        if kind == b"IHDR":
+            header = struct.unpack(">IIBBBBB", body)
+        elif kind == b"IDAT":
+            data += body
 
         offset += 12 + length
 
-    return zlib.decompress(data)
+    width, height, depth, colour = header[:4]
+
+    assert depth == 8 and colour == 6, header
+
+    return unfilter(zlib.decompress(data), width, height, 4)
 
 
-def lit(scanlines):
-    return sum(1 for byte in scanlines[::97] if byte > 16)
+def unfilter(data, width, height, size):
+    """Undoes PNG's per-row filters and drops alpha, so bytes are real pixel values."""
+    stride = width * size
+    rows, previous, offset = [], bytearray(stride), 0
+
+    for _ in range(height):
+        kind, row = data[offset], bytearray(data[offset + 1 : offset + 1 + stride])
+        offset += 1 + stride
+
+        for index in range(stride):
+            left = row[index - size] if index >= size else 0
+            up = previous[index]
+            corner = previous[index - size] if index >= size else 0
+
+            if kind == 1:
+                row[index] = (row[index] + left) & 255
+            elif kind == 2:
+                row[index] = (row[index] + up) & 255
+            elif kind == 3:
+                row[index] = (row[index] + (left + up) // 2) & 255
+            elif kind == 4:
+                row[index] = (row[index] + paeth(left, up, corner)) & 255
+
+        rows.append(bytes(byte for index, byte in enumerate(row) if index % size != 3))
+        previous = row
+
+    return rows
+
+
+def paeth(left, up, corner):
+    guess = left + up - corner
+    to_left, to_up, to_corner = abs(guess - left), abs(guess - up), abs(guess - corner)
+
+    if to_left <= to_up and to_left <= to_corner:
+        return left
+
+    return up if to_up <= to_corner else corner
+
+
+def lit(rows):
+    """The share of sampled pixels that are not black."""
+    samples = [row[index : index + 3] for row in rows[::16] for index in range(0, len(row), 48)]
+
+    return sum(1 for pixel in samples if max(pixel) > 16) / len(samples)
+
+
+def middle(rows):
+    """The band across the upper middle of the screen, where Spotlight opens."""
+    height = len(rows)
+
+    return [row[len(row) // 4 : len(row) * 3 // 4] for row in rows[height // 8 : height // 2]]
 
 
 def steady():
     """Waits until the screen stops changing on its own, so a later change comes from input."""
-    previous = screenshot()
+    previous = middle(screenshot())
 
     for _ in range(20):
         time.sleep(2)
-        current = screenshot()
+        current = middle(screenshot())
 
         if current == previous:
             return current
@@ -130,7 +186,7 @@ try:
 
     deadline = time.monotonic() + 90
 
-    while lit(screenshot()) < 1000:
+    while lit(screenshot()) < 0.2:
         if time.monotonic() > deadline:
             raise AssertionError("The dedicated account's session never drew its desktop.")
 
@@ -145,9 +201,9 @@ try:
     call("computer_keypress", {"session_id": session_id, "key": "cmd+space"})
     time.sleep(3)
 
-    after = screenshot()
+    after = middle(screenshot())
 
-    assert after != before, "cmd+space did not change the isolated desktop."
+    assert after != before, "cmd+space did not open Spotlight on the isolated desktop."
 
     call("computer_keypress", {"session_id": session_id, "key": "escape"})
     call("computer_close", {"session_id": session_id})
