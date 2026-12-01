@@ -1,9 +1,5 @@
 # AG-UI Plugin
 
-> **Experimental:** This plugin is not fully tested and is outside the supported
-> v0.1 scope. See the [functional test matrix](../../FUNCTIONAL.md) for the
-> components included in v0.1.
-
 The AG-UI plugin serves a local HTTP endpoint that accepts AG-UI run input and
 streams events as chunked server-sent events. It calls the configured Krabb
 model through the host. The listener binds to `127.0.0.1:8787` by default; set
@@ -24,10 +20,9 @@ bound address. Send a JSON run input to `POST /` with `threadId`, `runId`, and
 `messages`. Text and tool events are forwarded as the configured model streams
 them. Client tools are returned with `pendingToolCallIds`; the frontend executes
 those tools and sends their results in a later run. Client state and context are
-passed as untrusted model context, and input state is emitted as `STATE_SNAPSHOT`.
+passed as untrusted model context, and the state is emitted as `STATE_SNAPSHOT`.
 Model failures produce `RUN_ERROR` events.
 
-The plugin does not mutate client state or persist AG-UI thread sessions.
 Disconnecting a run cancels its pending host request; the host restarts the
 configured model process to clear its in-flight protocol stream. Human approval
 for frontend tools remains the frontend's responsibility. The host still
@@ -39,3 +34,40 @@ bytes; ID-only references resolve from earlier messages in the same run input.
 Missing targets are marked unavailable. Standard AG-UI inputs without this extension
 remain unchanged. A final answer that differs from its streamed prefix starts a new
 assistant message, preserving both the earlier progress and the complete final text.
+
+## Threads And State
+
+The plugin keeps each thread's messages and state between runs, in
+`data/plugins/ag-ui/threads` under Krabb's home. A frontend may send the whole
+history, as AG-UI usually does, or only its new messages: the plugin adds the
+earlier ones and sends the full thread back as `MESSAGES_SNAPSHOT`. A run with no
+new message replays the thread and its `STATE_SNAPSHOT` without asking the model,
+which lets a frontend reconnect. A run that omits `state` continues with the
+thread's last state. `DELETE /threads/<threadId>`, with the same token, forgets a
+thread. Each thread is limited to 1 MiB, dropping its oldest messages first, and
+the 256 most recently used threads are kept; thread IDs are limited to 128 bytes.
+Two runs on one thread at the same time each keep their own result, the later
+one last.
+
+The model can change the shared state with an `update_state` tool the plugin
+answers itself: JSON Patch `add`, `replace`, and `remove` operations, at most 64
+per call, all applied or none, within the 128 KiB state limit. Each change
+reaches the frontend as a `STATE_DELTA` event with those operations, and the
+model then continues with the result, up to four times in one run. The call
+never reaches the frontend as a tool call.
+
+## Development And Verification
+
+```sh
+cargo test --locked -p krabb-plugin-ag-ui
+```
+
+Unit tests cover authentication, origins, admission, streaming, thread merging
+and limits, state patches, and state rounds. CI also drives the endpoint on
+Linux, macOS, and Windows with a script that plays the host and a frontend:
+
+```sh
+cargo build --locked -p krabb-plugin-ag-ui
+KRABB_AG_UI_PLUGIN="$PWD/target/debug/krabb-plugin-ag-ui" \
+  python3 krabb-plugins/ag-ui/tests/functional.py
+```
