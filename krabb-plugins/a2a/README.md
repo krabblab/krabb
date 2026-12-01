@@ -1,9 +1,5 @@
 # A2A
 
-> **Experimental:** This plugin is not fully tested and is outside the supported
-> v0.1 scope. See the [functional test matrix](../../FUNCTIONAL.md) for the
-> components included in v0.1.
-
 The A2A plugin is a client for the released Agent2Agent Protocol 1.0 JSON-RPC
 binding. Configure `KRABB_A2A_AGENT_CARD` with an agent-card URL, then use
 `krabb a2a discover`, `krabb a2a send PROMPT`, `krabb a2a status --task ID`,
@@ -21,8 +17,8 @@ share that origin. For separate discovery and RPC hosts, explicitly set
 cards on the configured discovery origin. Unrelated `--card` overrides cannot
 reuse the configured token or mapping. Discovery requests never carry the token.
 Untrusted RPC origins are rejected before sending task content, even without a token.
-A2A server mode is not implemented. It rejects non-HTTPS endpoints except
-loopback fixtures and never follows redirects.
+It rejects non-HTTPS endpoints except loopback fixtures and never follows
+redirects. To let other agents reach Krabb, see [Server Mode](#server-mode).
 
 ## OAuth Client Credentials
 
@@ -72,3 +68,52 @@ available for previously saved handles. The runtime's local process-recovery fix
 runner and this backend. Run `cargo test --locked -p krabb-runtime --test operations` to exercise
 host, adapter, and backend restarts, lost start/cancel receipts, and original-conversation
 completion without paid APIs.
+
+## Server Mode
+
+`krabb a2a serve` lets other agents reach Krabb's
+[named agents](../../krabb-docs/configuration.md#remote-agents) over A2A 1.0
+JSON-RPC. It needs the daemon running and serves until interrupted.
+
+```sh
+krabb client token partner
+krabb service restart
+krabb a2a serve --listen 127.0.0.1:8788
+```
+
+- Each agent has a card at `/agents/<name>/.well-known/agent-card.json` and an
+  endpoint at `/agents/<name>`. Cards are public and do not say whether an agent
+  exists. They give the endpoint as an absolute URL on the listening address, or
+  on `--url https://agents.example` when a reverse proxy serves it elsewhere. A
+  path in `--url`, such as `/krabb`, may reach the server with or without it.
+- Another Krabb reaches an agent with its full card URL, such as
+  `KRABB_A2A_AGENT_CARD=http://127.0.0.1:8788/agents/travel/.well-known/agent-card.json`
+  and the token as `KRABB_A2A_TOKEN`.
+- Every request needs `Authorization: Bearer <token>`. The daemon, not the
+  plugin, matches the token to a client, so a caller reaches only the agents its
+  client lists and only the tasks it started. A missing or wrong token gets 401,
+  and an agent the client may not reach gets 403. Requests need a
+  `Content-Length`; chunked bodies get 411.
+- `SendMessage` starts a durable task in the conversation its `contextId` names,
+  or in a new one. With `returnImmediately`, it answers at once; otherwise it waits
+  up to a minute for the result. A repeated `messageId` returns the same task
+  instead of running it again. `GetTask` and `CancelTask` act on the caller's own
+  tasks, and another caller's task reads as not found (`-32001`). A task that has
+  ended cannot be cancelled (`-32002`). Each task names its `contextId`, also after
+  the server restarts.
+- A task waiting on its owner, such as one blocked for review, reads as working,
+  since the caller cannot act on it. Krabb tasks take no follow-up messages, so
+  continue in the same context instead.
+- The server stops with its CLI, so it never keeps the port after the command
+  ends. It serves eight connections at once, and a caller has ten seconds to send
+  its request.
+- The server listens only on a loopback address. To reach it from elsewhere, put a
+  reverse proxy with TLS in front. A2A defines HTTP bindings only, so there is no
+  stdio mode.
+
+The runtime's `remote` test runs a real daemon, this server, and a model on
+Linux, macOS, and Windows in CI:
+
+```sh
+cargo test --locked -p krabb-runtime --test remote
+```

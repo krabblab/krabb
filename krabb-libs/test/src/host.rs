@@ -1,19 +1,21 @@
-//! A host for unit tests: it serves the plugin over in-memory pipes and answers its host
+//! A host for plugin unit tests: it serves a plugin over in-memory pipes and answers its host
 //! calls, so code that asks the host can run without Krabb.
 
 use krabb_core::{
     plugin::{Emitter, serve_io_events},
-    types::Response,
+    types::{Hello, Response},
 };
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 /// The host's answer to one call: a result, or a JSON-RPC error code and message.
-pub(crate) type Answer = Result<Value, (i64, String)>;
+pub type Answer = Result<Value, (i64, String)>;
 
-/// An emitter whose host calls ANSWER answers, by method and params.
-pub(crate) async fn emitter(
+/// An emitter for the plugin that HELLO describes, whose host calls ANSWER answers by method
+/// and params.
+pub async fn emitter(
+    hello: Hello,
     mut answer: impl FnMut(&str, &Value) -> Answer + Send + 'static,
 ) -> Emitter {
     let (plugin, host) = tokio::io::duplex(1 << 20);
@@ -33,8 +35,7 @@ pub(crate) async fn emitter(
         };
 
         let _ =
-            serve_io_events(crate::hello(), BufReader::new(plugin_read), plugin_write, &mut handle)
-                .await;
+            serve_io_events(hello, BufReader::new(plugin_read), plugin_write, &mut handle).await;
     });
 
     host_write

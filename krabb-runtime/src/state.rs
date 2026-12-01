@@ -166,6 +166,9 @@ pub struct Session {
     pub id: String,
     #[serde(default)]
     pub kind: SessionKind,
+    /// The context a remote client named this conversation by, such as an A2A `contextId`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<krabb_core::scope::Principal>,
     pub model: String,
@@ -255,6 +258,7 @@ impl Session {
         Self {
             id,
             kind,
+            context: None,
             source: None,
             model,
             pinned,
@@ -1909,6 +1913,19 @@ impl Store {
         })
     }
 
+    /// Records the context a remote client named session ID by, once.
+    pub fn set_context(&mut self, id: &str, context: &str) -> std::io::Result<()> {
+        if self.sessions.get(id).is_none_or(|session| session.context.is_some()) {
+            return Ok(());
+        }
+
+        self.change(|store| {
+            if let Some(session) = store.sessions.get_mut(id) {
+                session.context = Some(context.to_owned());
+            }
+        })
+    }
+
     pub fn set_model(&mut self, id: &str, model: &str) -> std::io::Result<()> {
         if model.trim().is_empty() {
             return Err(std::io::Error::new(
@@ -2153,6 +2170,7 @@ impl Store {
                 Session {
                     id: target,
                     kind: SessionKind::Conversation,
+                    context: None,
                     source: source.source,
                     model: source.model,
                     pinned: source.pinned,
@@ -4517,6 +4535,7 @@ mod tests {
             Session {
                 kind: super::SessionKind::Conversation,
                 id: "safe".into(),
+                context: None,
                 source: None,
                 model: "model".into(),
                 pinned: true,

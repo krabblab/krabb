@@ -345,6 +345,16 @@ and non-interactive runs deny. The host shows the question with control characte
 replaced and refuses one beyond the approval display limit. Hosts without this
 method answer `-32601`, which a plugin must treat as a denial.
 
+A plugin command that serves remote clients, such as `krabb a2a serve`, calls
+`host/remote.agents`, `host/remote.send`, `host/remote.task`, and
+`host/remote.cancel`, each with the remote caller's `token`. The CLI forwards them
+to the daemon, which matches the token's hash to a configured client and acts only
+as that client: `send` takes an `agent` the client lists, a `context`, a request
+`id`, and `text`, and starts a durable task. `task` and `cancel` take a `task` the
+same client started. Refusals use `-32001` for an unknown token, `-32003` for an
+agent the client may not reach, and `-32004` for a task it cannot see. The plugin
+never receives the daemon's IPC token.
+
 Test plugins with malformed frames, oversized frames, cancellation, process
 exit, unknown methods, and protocol mismatch before publishing an archive.
 

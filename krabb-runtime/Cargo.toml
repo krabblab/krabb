@@ -42,9 +42,14 @@ unicode-width.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
+krabb-plugin-a2a = { path = "../krabb-plugins/a2a" }
 krabb-plugin-runner = { path = "../krabb-plugins/runner" }
 tokio = { workspace = true, features = ["test-util"] }
 
 [[test]]
 name = "operations"
+harness = false
+
+[[test]]
+name = "remote"
 harness = false

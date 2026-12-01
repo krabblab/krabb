@@ -47,6 +47,8 @@ pub struct Emitter {
     calls: Arc<AtomicU64>,
     replies: Arc<SyncMutex<BTreeMap<u64, oneshot::Sender<crate::types::Response>>>>,
     streams: Arc<SyncMutex<BTreeMap<u64, mpsc::UnboundedSender<Value>>>>,
+    /// Set once the host's input ends, so a handler that serves until stopped can stop too.
+    closed: Arc<tokio::sync::watch::Sender<bool>>,
 }
 
 /// How long a plugin waits for the host to answer one call. A tool call can wait for a person
@@ -64,7 +66,14 @@ impl Emitter {
             calls: Arc::new(AtomicU64::new(1)),
             replies: Arc::new(SyncMutex::new(BTreeMap::new())),
             streams: Arc::new(SyncMutex::new(BTreeMap::new())),
+            closed: Arc::new(tokio::sync::watch::channel(false).0),
         }
+    }
+
+    /// Resolves once the host closes the plugin's input. A handler that runs until stopped,
+    /// such as a server, selects on it so the plugin never outlives its host.
+    pub async fn closed(&self) {
+        let _ = self.closed.subscribe().wait_for(|closed| *closed).await;
     }
 
     pub async fn event(&mut self, event: Value) -> Result<()> {
@@ -253,12 +262,14 @@ where
     let replies = Arc::new(SyncMutex::new(BTreeMap::new()));
     let streams = Arc::new(SyncMutex::new(BTreeMap::new()));
     let calls = Arc::new(AtomicU64::new(1));
+    let closed = Arc::new(tokio::sync::watch::channel(false).0);
     let reader = tokio::spawn(read_input(
         input,
         incoming,
         Arc::clone(&replies),
         Arc::clone(&streams),
         Arc::clone(&calls),
+        Arc::clone(&closed),
     ));
 
     let writer = tokio::spawn(async move {
@@ -322,6 +333,7 @@ where
                         calls: Arc::clone(&calls),
                         replies: Arc::clone(&replies),
                         streams: Arc::clone(&streams),
+                        closed: Arc::clone(&closed),
                     };
 
                     match handle(request, emitter).await {
@@ -379,12 +391,14 @@ where
     let replies = Arc::new(SyncMutex::new(BTreeMap::new()));
     let streams = Arc::new(SyncMutex::new(BTreeMap::new()));
     let calls = Arc::new(AtomicU64::new(1));
+    let closed = Arc::new(tokio::sync::watch::channel(false).0);
     let reader = tokio::spawn(read_input(
         input,
         incoming,
         Arc::clone(&replies),
         Arc::clone(&streams),
         Arc::clone(&calls),
+        Arc::clone(&closed),
     ));
 
     let writer = tokio::spawn(async move {
@@ -502,6 +516,7 @@ where
                                 calls: Arc::clone(&calls),
                                 replies: Arc::clone(&replies),
                                 streams: Arc::clone(&streams),
+                                closed: Arc::clone(&closed),
                             };
 
                             let worker = workers.spawn(async move {
@@ -600,6 +615,20 @@ enum Incoming {
 }
 
 async fn read_input<R>(
+    input: R,
+    incoming: mpsc::Sender<Incoming>,
+    replies: Arc<SyncMutex<BTreeMap<u64, oneshot::Sender<crate::types::Response>>>>,
+    streams: Arc<SyncMutex<BTreeMap<u64, mpsc::UnboundedSender<Value>>>>,
+    calls: Arc<AtomicU64>,
+    closed: Arc<tokio::sync::watch::Sender<bool>>,
+) where
+    R: AsyncBufRead + Unpin,
+{
+    read_frames(input, incoming, replies, streams, calls).await;
+    closed.send_replace(true);
+}
+
+async fn read_frames<R>(
     mut input: R,
     incoming: mpsc::Sender<Incoming>,
     replies: Arc<SyncMutex<BTreeMap<u64, oneshot::Sender<crate::types::Response>>>>,
@@ -2356,8 +2385,12 @@ fn main() {
             emitter.replies.clone(),
             emitter.streams.clone(),
             emitter.calls.clone(),
+            emitter.closed.clone(),
         )
         .await;
+
+        // The input ended, so a handler waiting on it may stop.
+        tokio::time::timeout(Duration::from_secs(1), emitter.closed()).await.unwrap();
 
         assert!(matches!(
             received.recv().await,

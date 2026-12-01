@@ -40,6 +40,7 @@ attachments are retained in the selected conversation storage. See
 - [Visibility](#visibility)
 - [Worktrees](#worktrees)
 - [Plugin Selection](#plugin-selection)
+- [Remote Agents](#remote-agents)
 - [Update Policy](#update-policy)
 - [State And Recovery](#state-and-recovery)
 - [Troubleshooting](#troubleshooting)
@@ -635,6 +636,34 @@ Krabb rejects other capabilities, repeated IDs, and plugins that are not
 installed or do not declare the capability. `krabb plugin use <id> --for
 <capability> [--also]` edits this table, keeps the rest of the file, and applies
 it to a running daemon. See [Plugin Composition](../krabb-handbook/plugins.md#plugin-composition).
+
+## Remote Agents
+
+Other agents reach Krabb through named agents. Each `[agents.<name>]` picks a
+provider, an optional model, and optional instructions of up to 4 KiB that frame
+every request it takes. A remote client is a `[clients.<id>]` entry that lists the
+agents it may reach and holds the hash of its bearer token:
+
+```toml
+[agents.travel]
+provider = "openai"
+model = "gpt-5.5"
+instructions = "Plan trips by rail."
+
+[clients.partner]
+agents = ["travel"]
+```
+
+`krabb client token partner` creates or replaces the client's token, prints it once,
+and saves only its hash as `token`. Restart Krabb with `krabb service restart` so it
+takes the new token. A remote client gets tools and the shell only when its entry
+sets `tools = true` or `shell = true`, whatever the preset. It cannot answer
+approval prompts, so its approval is `off` unless set to `auto`, and `prompt` is
+refused. With `off`, tools that change anything are refused and the turn continues.
+A remote client's ID cannot be a built-in client's, and it takes no `worktree`.
+Agent instructions guide the model, while grants, approvals, and tool settings are
+what Krabb enforces. [The A2A plugin](../krabb-plugins/a2a/README.md#server-mode)
+serves these agents.
 
 ## Update Policy
 

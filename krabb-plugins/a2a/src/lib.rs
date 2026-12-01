@@ -2,6 +2,7 @@
 
 mod oauth;
 mod operation;
+mod server;
 
 use krabb_core::{
     plugin::{Emitter, serve_events},
@@ -106,6 +107,11 @@ async fn call(
     }
 
     let args = params["args"].as_array().cloned().unwrap_or_default();
+
+    if args.first().and_then(Value::as_str) == Some("serve") {
+        return server::run(&args, &mut emitter).await.map(|result| Some(Response::ok(id, result)));
+    }
+
     let request = A2aRequest::parse(&args)?;
     let result = execute(client, request, &mut emitter).await?;
 
@@ -907,6 +913,7 @@ mod tests {
     mod credentials;
     mod operations;
     mod replies;
+    mod serving;
 
     use super::{
         A2aConfig, A2aRequest, artifact_text, execute_with, rpc_endpoint, task_summary, task_text,

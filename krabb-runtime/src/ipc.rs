@@ -1,5 +1,6 @@
 mod attach;
 mod queue;
+mod remote;
 mod requests;
 mod tasks;
 
@@ -142,6 +143,10 @@ fn control_method(method: &str) -> bool {
             | "task.control"
             | "task.message"
             | "session.enqueue"
+            | "remote.agents"
+            | "remote.send"
+            | "remote.task"
+            | "remote.cancel"
             | "session.queue"
             | "session.unqueue"
             | "session.cancel"
@@ -2478,6 +2483,10 @@ fn dispatch(request: &IpcRequest, state: &State) -> io::Result<IpcResponse> {
         "task.control" => tasks::control(&request.params, state)?,
         "task.message" => tasks::message(&request.params, state)?,
         "session.enqueue" => tasks::enqueue(&request.params, state)?,
+        "remote.agents" => remote::agents(&request.params, state)?,
+        "remote.send" => remote::send(&request.params, state)?,
+        "remote.task" => remote::task(&request.params, state)?,
+        "remote.cancel" => remote::cancel(&request.params, state)?,
         "session.queue" => queue::add(&request.params, state)?,
         "session.unqueue" => queue::remove(&request.params, state)?,
         "session.next" => queue::next(&request.params, state)?,
