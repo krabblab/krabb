@@ -120,6 +120,7 @@ def answer(message):
         # policy lets commands reach the whole machine. Other systems keep the confinement.
         if sys.platform == "win32":
             arguments["reach"] = "host"
+
         response = call_tools(params["name"], arguments)
 
         answered = {"id": message["id"]}
