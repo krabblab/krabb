@@ -68,9 +68,32 @@ const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(10
 const HEADER_LIMIT: usize = 8 * 1024;
 const BODY_LIMIT: usize = 128 * 1024;
 
-#[tokio::main]
-async fn main() -> std::process::ExitCode {
-    krabb_log::run_plugin("ag-ui", plugin_main()).await
+/// Windows gives the main thread 1 MiB of stack, which the plugin's futures outgrow, so they
+/// run on a worker thread with room to spare, as the tools plugin does.
+fn main() -> std::process::ExitCode {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .thread_stack_size(8 * 1024 * 1024)
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+
+        Err(error) => {
+            eprintln!("Could not start the AG-UI plugin runtime: {error}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+
+    runtime.block_on(async {
+        match tokio::spawn(krabb_log::run_plugin("ag-ui", plugin_main())).await {
+            Ok(code) => code,
+
+            Err(error) => {
+                eprintln!("The AG-UI plugin task failed: {error}");
+                std::process::ExitCode::FAILURE
+            }
+        }
+    })
 }
 
 async fn plugin_main() -> krabb_core::Result<()> {
@@ -338,9 +361,29 @@ impl RunStream {
         }
     }
 
-    /// The text of the assistant message as the frontend has it.
-    fn text(&self) -> &str {
-        &self.text
+    /// The ID for the tool call at PLACE in this round when the model gave none.
+    fn tool_id(&self, place: usize) -> String {
+        format!("{}-tool-{place}", self.base)
+    }
+
+    /// Takes the model's error from REPLY when the stream did not carry one, so a failed round
+    /// is known before anything it asked for is applied.
+    fn fail(&mut self, reply: &ModelReply) -> bool {
+        if self.error.is_none() {
+            self.error = reply.events.iter().find_map(|event| match event {
+                Event::Error { message } => Some(message.clone()),
+                _ => None,
+            });
+        }
+
+        self.error.is_some()
+    }
+
+    /// The event that closes the open text message, so other events never land inside it.
+    fn close(&mut self) -> Option<Value> {
+        let open = std::mem::take(&mut self.message_open);
+
+        open.then(|| json!({"type":"TEXT_MESSAGE_END","messageId":self.message_id}))
     }
 
     fn new(run: &RunInput, round: usize) -> Self {
@@ -379,7 +422,7 @@ impl RunStream {
             }
 
             Event::Tool { name, args, id, .. } => {
-                let tool_call_id = id.unwrap_or_else(|| run::tool_id(&self.base, self.calls.len()));
+                let tool_call_id = id.unwrap_or_else(|| self.tool_id(self.calls.len()));
 
                 self.calls.push((tool_call_id.clone(), name.clone(), args.clone()));
 
@@ -419,21 +462,20 @@ impl RunStream {
             .collect::<Vec<_>>();
 
         for event in &reply.events {
-            let value = serde_json::to_value(event)?;
-
             match event {
                 Event::Text { .. } | Event::Done { .. } => {}
 
                 Event::Tool { name, args, .. } => {
                     let seen = delivered.iter().position(|call| call.0 == *name && call.1 == *args);
 
-                    match seen {
-                        Some(index) => drop(delivered.remove(index)),
-                        None => events.extend(self.push(value)?),
+                    if let Some(index) = seen {
+                        delivered.remove(index);
+                    } else {
+                        events.extend(self.push(serde_json::to_value(event)?)?);
                     }
                 }
 
-                _ => events.extend(self.push(value)?),
+                _ => events.extend(self.push(serde_json::to_value(event)?)?),
             }
         }
 
@@ -452,6 +494,9 @@ impl RunStream {
 
         let missing = match krabb_core::types::continuation(&self.text, &final_text) {
             Some(missing) => missing.to_owned(),
+
+            // A reply that ends with tool calls alone leaves the streamed text as the answer.
+            None if final_text.is_empty() => String::new(),
 
             None => {
                 if self.message_open {
@@ -476,19 +521,9 @@ impl RunStream {
     /// The events that close this generation: the whole run, unless it CONTINUES with the
     /// results of state changes.
     fn finish(&mut self, run: &RunInput, reply: &ModelReply, continues: bool) -> Vec<Value> {
-        if self.error.is_none() {
-            self.error = reply.events.iter().find_map(|event| match event {
-                Event::Error { message } => Some(message.clone()),
-                _ => None,
-            });
-        }
+        self.fail(reply);
 
-        let mut events = Vec::new();
-
-        if self.message_open {
-            events.push(json!({"type":"TEXT_MESSAGE_END","messageId":self.message_id}));
-            self.message_open = false;
-        }
+        let mut events = self.close().into_iter().collect::<Vec<_>>();
 
         if let Some(message) = self.error.take() {
             self.failed = true;

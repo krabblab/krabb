@@ -217,3 +217,55 @@ async fn a_state_change_beside_a_frontend_tool_still_applies_and_keeps_one_call_
 
     let _ = std::fs::remove_dir_all(place);
 }
+
+#[tokio::test]
+async fn a_failed_round_changes_no_state() {
+    let place = folder("failed");
+    let threads = threads::Threads::at(place.clone());
+
+    let body = r#"{"threadId":"t","runId":"r","state":{"step":1},
+                   "messages":[{"id":"u","role":"user","content":"next"}]}"#;
+
+    let mut failed = state_change(json!([{"op": "replace", "path": "/step", "value": 2}]));
+
+    failed.events.push(Event::Error { message: "overloaded".into() });
+
+    let (response, _) = run(threads.clone(), "POST", "/", body, vec![failed]).await;
+
+    assert!(!response.contains("STATE_DELTA"), "{response}");
+    assert!(response.contains("RUN_ERROR"), "{response}");
+    assert_eq!(threads.load("t").unwrap().state, Some(json!({"step": 1})));
+
+    let _ = std::fs::remove_dir_all(place);
+}
+
+#[test]
+fn a_final_call_with_new_details_is_the_streamed_one() {
+    let run = RunInput::parse(&json!({"threadId":"t","runId":"r",
+                                      "messages":[{"role":"user","content":"go"}]}))
+    .unwrap();
+
+    let streamed = Event::Tool {
+        name: "confirm".into(),
+        args: json!({"ok": true}),
+        id: None,
+        thought_signature: None,
+    };
+
+    let mut stream = RunStream::new(&run, 0);
+    let mut events = stream.push(serde_json::to_value(&streamed).unwrap()).unwrap();
+
+    let final_call = Event::Tool {
+        name: "confirm".into(),
+        args: json!({"ok": true}),
+        id: Some("provider-id".into()),
+        thought_signature: None,
+    };
+
+    events.extend(stream.fallback(&ModelReply { events: vec![final_call], ..reply("") }).unwrap());
+
+    let starts = events.iter().filter(|event| event["type"] == "TOOL_CALL_START").count();
+
+    assert_eq!(starts, 1);
+    assert_eq!(stream.calls[0].0, "r-message-tool-0");
+}

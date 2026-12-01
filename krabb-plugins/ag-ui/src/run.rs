@@ -207,7 +207,7 @@ async fn generate_round<F, Fut>(
     run: &RunInput,
     round: usize,
     last: bool,
-    state: &mut Value,
+    current: &mut Value,
     generate: &mut F,
 ) -> krabb_core::Result<Option<Generation>>
 where
@@ -249,9 +249,7 @@ where
 
     let Ok(reply) = reply else {
         // A message already started is closed, so the frontend sees a complete one.
-        if stream_state.message_open {
-            let end = json!({"type":"TEXT_MESSAGE_END","messageId":stream_state.message_id});
-
+        if let Some(end) = stream_state.close() {
             write_sse_event(stream, &end).await?;
         }
 
@@ -280,14 +278,25 @@ where
     let (changes, frontend): (Vec<_>, Vec<_>) =
         stream_state.calls.iter().cloned().partition(|(_, name, _)| name == state::TOOL);
 
+    // A failed round applies nothing, as the run's error tells the frontend.
+    let failed = stream_state.fail(&reply);
+    let changes = if failed { Vec::new() } else { changes };
+
     let continues = !last && !changes.is_empty() && frontend.is_empty();
     let mut changed = false;
     let mut calls = Vec::new();
     let mut results = Vec::new();
 
-    // Each change reaches the frontend before the run's closing events, which end its stream.
+    // Each change reaches the frontend after the text message and before the run's closing
+    // events, which end its stream.
+    if !changes.is_empty()
+        && let Some(end) = stream_state.close()
+    {
+        write_sse_event(stream, &end).await?;
+    }
+
     for (id, _, arguments) in &changes {
-        let result = match state::apply(state, arguments, BODY_LIMIT) {
+        let result = match state::apply(current, arguments, BODY_LIMIT) {
             Ok(delta) => {
                 write_sse_event(stream, &json!({"type":"STATE_DELTA","delta":delta})).await?;
                 changed = true;
@@ -315,14 +324,10 @@ where
 
     Ok(Some(Generation {
         message_id: stream_state.message_id.clone(),
-        text: stream_state.text().to_owned(),
+        text: stream_state.text.clone(),
         calls,
         results,
         changed,
         continues,
     }))
-}
-
-pub(crate) fn tool_id(prefix: &str, place: usize) -> String {
-    format!("{prefix}-tool-{place}")
 }
