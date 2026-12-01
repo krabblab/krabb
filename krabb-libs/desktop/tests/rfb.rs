@@ -110,8 +110,8 @@ fn login(stream: &mut TcpStream) -> (String, String) {
     let key = Md5::digest(padded(&shared));
     let cipher = Aes128::new(GenericArray::from_slice(&key));
 
-    for block in credentials.chunks_exact_mut(16) {
-        cipher.decrypt_block(GenericArray::from_mut_slice(block));
+    for block in credentials.as_chunks_mut::<16>().0 {
+        cipher.decrypt_block(GenericArray::from_mut_slice(block.as_mut_slice()));
     }
 
     (text(&credentials[..64]), text(&credentials[64..]))

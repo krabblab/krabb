@@ -29,7 +29,6 @@ fn primary_monitor() -> krabb_core::Result<Monitor> {
 }
 
 pub(super) fn display_info() -> krabb_core::Result<Value> {
-    #[cfg(target_os = "windows")]
     if super::hidden::active() {
         return super::hidden::display_info();
     }
@@ -48,7 +47,6 @@ pub(super) fn display_info() -> krabb_core::Result<Value> {
 }
 
 pub(super) fn list_windows() -> krabb_core::Result<Value> {
-    #[cfg(target_os = "windows")]
     if super::hidden::active() {
         return super::hidden::list_windows();
     }
@@ -93,7 +91,6 @@ pub(super) fn list_windows() -> krabb_core::Result<Value> {
 }
 
 pub(super) fn capture_screen(format: &str) -> krabb_core::Result<Value> {
-    #[cfg(target_os = "windows")]
     if super::hidden::active() {
         return super::hidden::capture_screen(format);
     }
@@ -153,7 +150,6 @@ pub(super) fn capture_screen(format: &str) -> krabb_core::Result<Value> {
 }
 
 pub(super) fn move_pointer(x: i64, y: i64) -> krabb_core::Result<()> {
-    #[cfg(target_os = "windows")]
     if super::hidden::active() {
         return super::hidden::move_pointer(x, y);
     }
@@ -164,7 +160,6 @@ pub(super) fn move_pointer(x: i64, y: i64) -> krabb_core::Result<()> {
 }
 
 pub(super) fn click_pointer(x: i64, y: i64, button: &str, double: bool) -> krabb_core::Result<()> {
-    #[cfg(target_os = "windows")]
     if super::hidden::active() {
         return super::hidden::click_pointer(x, y, button, double);
     }
@@ -193,7 +188,6 @@ pub(super) fn drag_pointer(
     to_y: i64,
     button: &str,
 ) -> krabb_core::Result<()> {
-    #[cfg(target_os = "windows")]
     if super::hidden::active() {
         let _ = button;
         return super::hidden::drag_pointer(x, y, to_x, to_y);
@@ -215,7 +209,6 @@ pub(super) fn drag_pointer(
 }
 
 pub(super) fn scroll_pointer(x: i64, y: i64, amount: i64) -> krabb_core::Result<()> {
-    #[cfg(target_os = "windows")]
     if super::hidden::active() {
         return super::hidden::scroll_pointer(x, y, amount);
     }
@@ -230,7 +223,6 @@ pub(super) fn scroll_pointer(x: i64, y: i64, amount: i64) -> krabb_core::Result<
 }
 
 pub(super) fn press_key(value: &str) -> krabb_core::Result<()> {
-    #[cfg(target_os = "windows")]
     if super::hidden::active() {
         return super::hidden::press_key(value);
     }
@@ -265,7 +257,6 @@ pub(super) fn press_key(value: &str) -> krabb_core::Result<()> {
 }
 
 pub(super) fn type_text(text: &str) -> krabb_core::Result<()> {
-    #[cfg(target_os = "windows")]
     if super::hidden::active() {
         return super::hidden::type_text(text);
     }

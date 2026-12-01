@@ -1,11 +1,16 @@
-//! The isolated Windows desktop: programs Krabb starts run on a hidden desktop that the person
-//! never sees and that their input never reaches, as Xvfb keeps them apart on Linux.
+//! The isolated desktop on Windows and macOS: programs Krabb drives run where the person never
+//! sees them and their input never reaches, as Xvfb keeps them apart on Linux. Windows uses a
+//! hidden desktop; macOS uses a dedicated account's own session through Screen Sharing.
 
 use std::{io::Cursor, sync::Mutex};
 
 use base64::Engine;
 use image::{DynamicImage, ImageFormat, RgbaImage};
-use krabb_desktop::{Button, Desktop};
+#[cfg(target_os = "windows")]
+use krabb_desktop::Desktop;
+use krabb_desktop::{Button, Frame};
+#[cfg(target_os = "macos")]
+use krabb_desktop::{Viewer as Desktop, keysym};
 use serde_json::{Value, json};
 
 use crate::{IMAGE_LIMIT, denied};
@@ -14,6 +19,7 @@ use crate::{IMAGE_LIMIT, denied};
 static HIDDEN: Mutex<Option<Desktop>> = Mutex::new(None);
 
 /// Makes the hidden desktop NAME and starts STARTUP on it, when given.
+#[cfg(target_os = "windows")]
 pub(super) fn open(name: &str, startup: Option<String>) -> krabb_core::Result<Value> {
     let desktop = Desktop::create(name)
         .map_err(|error| denied(format!("Could not create the isolated desktop: {error}")))?;
@@ -23,6 +29,24 @@ pub(super) fn open(name: &str, startup: Option<String>) -> krabb_core::Result<Va
             denied(format!("Could not start the configured desktop application: {error}"))
         })?;
     }
+
+    let (width, height) = desktop.size();
+
+    *slot() = Some(desktop);
+
+    Ok(json!({"width": width, "height": height}))
+}
+
+/// Logs in to Screen Sharing on this Mac as the dedicated account USER, which shows that
+/// account's own session.
+#[cfg(target_os = "macos")]
+pub(super) fn open(user: &str, password: &str) -> krabb_core::Result<Value> {
+    let desktop = Desktop::connect(("127.0.0.1", 5900), user, password).map_err(|error| {
+        denied(format!(
+            "Could not log in to the isolated desktop through Screen Sharing: {error} \
+             Check that Screen Sharing is on and allows the account {user}."
+        ))
+    })?;
 
     let (width, height) = desktop.size();
 
@@ -45,9 +69,9 @@ fn slot() -> std::sync::MutexGuard<'static, Option<Desktop>> {
     HIDDEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn with<T>(work: impl FnOnce(&Desktop) -> std::io::Result<T>) -> krabb_core::Result<T> {
-    let guard = slot();
-    let desktop = guard.as_ref().ok_or_else(|| denied("The isolated desktop is closed."))?;
+fn with<T>(work: impl FnOnce(&mut Desktop) -> std::io::Result<T>) -> krabb_core::Result<T> {
+    let mut guard = slot();
+    let desktop = guard.as_mut().ok_or_else(|| denied("The isolated desktop is closed."))?;
 
     work(desktop).map_err(|error| denied(format!("The isolated desktop failed: {error}")))
 }
@@ -58,8 +82,17 @@ pub(super) fn display_info() -> krabb_core::Result<Value> {
     Ok(json!({"display": "isolated", "width": width, "height": height}))
 }
 
+/// Screen Sharing sends only pixels, so the macOS session's windows are found in a screenshot.
+#[cfg(target_os = "macos")]
 pub(super) fn list_windows() -> krabb_core::Result<Value> {
-    let windows = with(Desktop::windows)?;
+    Err(denied(
+        "The isolated macOS desktop cannot list its windows; take a screenshot to find them.",
+    ))
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn list_windows() -> krabb_core::Result<Value> {
+    let windows = with(|desktop| desktop.windows())?;
     let truncated = windows.len() > 64;
 
     let windows = windows
@@ -87,13 +120,13 @@ pub(super) fn capture_screen(format: &str) -> krabb_core::Result<Value> {
         _ => return Err(denied("format must be png or jpeg.")),
     };
 
-    let frame = with(Desktop::capture)?;
+    let frame: Frame = with(|desktop| desktop.capture())?;
     let (width, height) = (frame.width, frame.height);
 
-    // Windows draws BGRA, and images hold RGBA.
+    // Both desktops draw BGRA, and images hold RGBA.
     let mut pixels = frame.pixels;
 
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
         pixel[3] = 255;
     }
@@ -156,11 +189,27 @@ pub(super) fn drag_pointer(x: i64, y: i64, to_x: i64, to_y: i64) -> krabb_core::
 }
 
 pub(super) fn scroll_pointer(x: i64, y: i64, amount: i64) -> krabb_core::Result<()> {
-    with(|desktop| desktop.scroll(x as i32, y as i32, -(amount as i32)))
+    // A positive amount scrolls down; the Windows wheel counts up as positive.
+    #[cfg(target_os = "windows")]
+    let amount = -amount;
+
+    with(|desktop| desktop.scroll(x as i32, y as i32, amount as i32))
+}
+
+/// Presses a key or a combination such as `cmd+space`, holding the modifiers around the key.
+#[cfg(target_os = "macos")]
+pub(super) fn press_key(value: &str) -> krabb_core::Result<()> {
+    let keys = value
+        .split('+')
+        .map(|name| keysym(name).ok_or_else(|| denied("key must be a supported key name.")))
+        .collect::<krabb_core::Result<Vec<_>>>()?;
+
+    with(|desktop| desktop.press(&keys))
 }
 
 /// Presses one key. A window message cannot hold a modifier down for the program, so
 /// combinations are refused rather than sent wrong.
+#[cfg(target_os = "windows")]
 pub(super) fn press_key(value: &str) -> krabb_core::Result<()> {
     if value.contains('+') {
         return Err(denied("The isolated desktop presses one key at a time, without modifiers."));
@@ -182,6 +231,7 @@ pub(super) fn type_text(text: &str) -> krabb_core::Result<()> {
     with(|desktop| desktop.type_text(text))
 }
 
+#[cfg(target_os = "windows")]
 fn virtual_key(value: &str) -> Option<u16> {
     let key = match value.to_ascii_uppercase().as_str() {
         "ENTER" | "RETURN" => 0x0D,

@@ -22,7 +22,7 @@ use rustix::process::{Pid, Signal, kill_process_group};
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod native;
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod hidden;
 
 use serde_json::{Value, json};
@@ -246,17 +246,9 @@ async fn open(state: &mut ComputerState, owner: &str) -> krabb_core::Result<Valu
         open_with_config(state, owner, &mode, &display, &xvfb, startup).await
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     if std::env::var("KRABB_COMPUTER_MODE").is_ok_and(|mode| mode == "isolated") {
         return open_hidden(state, owner, startup);
-    }
-
-    #[cfg(target_os = "macos")]
-    if std::env::var("KRABB_COMPUTER_MODE").is_ok_and(|mode| mode == "isolated") {
-        return Err(denied(
-            "macOS has no isolated desktop yet; use KRABB_COMPUTER_MODE=interactive to opt in to \
-             the real desktop.",
-        ));
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -277,7 +269,7 @@ async fn open(state: &mut ComputerState, owner: &str) -> krabb_core::Result<Valu
 
 /// Opens a hidden desktop of the session's own, which the person never sees and whose input
 /// never reaches theirs, and starts the configured program on it.
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn open_hidden(
     state: &mut ComputerState,
     owner: &str,
@@ -289,16 +281,41 @@ fn open_hidden(
 
     let session_id = session_id()?;
 
-    // Windows takes one command line; each part is quoted so a space stays inside it.
-    let command = startup.map(|(program, arguments)| {
-        std::iter::once(program)
-            .chain(arguments)
-            .map(|part| format!("\"{}\"", part.to_string_lossy().replace('"', "\\\"")))
-            .collect::<Vec<_>>()
-            .join(" ")
-    });
+    #[cfg(target_os = "windows")]
+    let size = {
+        // Windows takes one command line; each part is quoted so a space stays inside it.
+        let command = startup.map(|(program, arguments)| {
+            std::iter::once(program)
+                .chain(arguments)
+                .map(|part| format!("\"{}\"", part.to_string_lossy().replace('"', "\\\"")))
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
 
-    let size = hidden::open(&format!("krabb-{session_id}"), command)?;
+        hidden::open(&format!("krabb-{session_id}"), command)?
+    };
+
+    #[cfg(target_os = "macos")]
+    let size = {
+        if startup.is_some() {
+            return Err(denied(
+                "KRABB_COMPUTER_STARTUP is not available on the isolated macOS desktop; sign in \
+                 to the desktop account once and add the program to its Login Items instead.",
+            ));
+        }
+
+        let user = std::env::var("KRABB_COMPUTER_DESKTOP_USER").unwrap_or_default();
+        let password = std::env::var("KRABB_COMPUTER_DESKTOP_PASSWORD").unwrap_or_default();
+
+        if user.is_empty() || password.is_empty() {
+            return Err(denied(
+                "The isolated macOS desktop needs KRABB_COMPUTER_DESKTOP_USER and \
+                 KRABB_COMPUTER_DESKTOP_PASSWORD; run `krabb computer` to set them.",
+            ));
+        }
+
+        hidden::open(&user, &password)?
+    };
     let display = format!("{}x{}", size["width"], size["height"]);
 
     state.owner = Some(owner.into());
@@ -577,7 +594,7 @@ async fn close(
     let cleanup =
         state.auth_dir.take().map(fs::remove_dir_all).transpose().map_err(krabb_core::Error::Io);
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     hidden::close();
 
     state.owner = None;
@@ -627,7 +644,7 @@ async fn expire_session(state: &mut ComputerState) -> krabb_core::Result<()> {
     let cleanup =
         state.auth_dir.take().map(fs::remove_dir_all).transpose().map_err(krabb_core::Error::Io);
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     hidden::close();
 
     state.owner = None;

@@ -283,8 +283,8 @@ impl Viewer {
         place(&mut credentials[..64], user)?;
         place(&mut credentials[64..], password)?;
 
-        for block in credentials.chunks_exact_mut(16) {
-            cipher.encrypt_block(GenericArray::from_mut_slice(block));
+        for block in credentials.as_chunks_mut::<16>().0 {
+            cipher.encrypt_block(GenericArray::from_mut_slice(block.as_mut_slice()));
         }
 
         self.stream.write_all(&[credentials, padded(&public, length)].concat())
