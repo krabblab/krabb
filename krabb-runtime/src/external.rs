@@ -139,7 +139,8 @@ pub(crate) async fn external_command_at(
         return tui_command(path, &command_args, &root, &config).await;
     }
 
-    let serving = name == "a2a" && command_args.first().is_some_and(|argument| argument == "serve");
+    let serving = matches!(name.as_str(), "a2a" | "mcp")
+        && command_args.first().is_some_and(|argument| argument == "serve");
 
     let acp_workspace = if name == "acp" {
         let workspace = workspace_root().canonicalize()?;
@@ -261,12 +262,20 @@ pub(crate) async fn external_command_at(
         let workspace = workspace_root().canonicalize().unwrap_or_else(|_| workspace_root());
         let bridge = Bridge::new(&config);
 
-        let listener = process.listen_stream_async(
-            Request::call(
-                1,
-                "command",
-                serde_json::json!({"name": name, "args": &command_args, "json": json}),
-            ),
+        let mut params = serde_json::json!({"name": name, "args": &command_args, "json": json});
+        let (relay, inbound) = tokio::sync::mpsc::unbounded_channel();
+
+        // An MCP client that starts `krabb mcp serve --stdio` talks over this process's own input
+        // and output, so each line goes on to the plugin, and the client's token with it.
+        if name == "mcp" && command_args.iter().any(|argument| argument == "--stdio") {
+            params["token"] = serde_json::json!(std::env::var("KRABB_MCP_TOKEN").ok());
+            stdio_relay(relay);
+        } else {
+            drop(relay);
+        }
+
+        let listener = process.listen_inbound_async(
+            Request::call(1, "command", params),
             |request| {
                 // Event text is printed as the plugin wrote it, line endings included.
                 if let Some(text) = command_event_text(&request) {
@@ -294,6 +303,7 @@ pub(crate) async fn external_command_at(
                     events,
                 )
             },
+            inbound,
         );
         tokio::pin!(listener);
 
@@ -916,6 +926,32 @@ pub(crate) fn external_command_output(
     }
 
     Ok(serde_json::to_string_pretty(value)?)
+}
+
+/// Sends each line of this process's input to the plugin as a `stdin` note, then one note saying
+/// the input closed. Reading blocks, so it runs on its own thread.
+fn stdio_relay(relay: tokio::sync::mpsc::UnboundedSender<Request>) {
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+
+        let note = |params: serde_json::Value| Request::Note {
+            jsonrpc: "2.0".into(),
+            method: "stdin".into(),
+            params,
+        };
+
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else {
+                break;
+            };
+
+            if relay.send(note(serde_json::json!({"line": line}))).is_err() {
+                return;
+            }
+        }
+
+        let _ = relay.send(note(serde_json::json!({"closed": true})));
+    });
 }
 
 #[cfg(test)]

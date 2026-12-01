@@ -1197,6 +1197,24 @@ impl Process {
         self.call_stream_with_lifetime(request, None, note, call, None).await
     }
 
+    /// Listens like `listen_stream_async`, and also sends the plugin each request INBOUND yields,
+    /// such as the lines a CLI relays from its own input.
+    pub async fn listen_inbound_async<F, Fut, C, Cfut>(
+        &mut self,
+        request: Request,
+        note: F,
+        call: C,
+        inbound: mpsc::UnboundedReceiver<Request>,
+    ) -> Result<Response>
+    where
+        F: FnMut(Request) -> Fut,
+        Fut: Future<Output = Result<()>>,
+        C: FnMut(Request, mpsc::UnboundedSender<Request>) -> Cfut,
+        Cfut: Future<Output = Result<Response>>,
+    {
+        self.call_stream_with_lifetime(request, None, note, call, Some(inbound)).await
+    }
+
     async fn call_stream_with_lifetime<F, Fut, C, Cfut>(
         &mut self,
         request: Request,
@@ -1248,9 +1266,11 @@ impl Process {
 
                                 forwarded += 1;
 
+                                // A call's notes are counted, while a listen serves until it is
+                                // stopped, so only each note's size bounds it.
                                 if !matches!(event, Request::Note { .. })
                                     || !event.valid()
-                                    || forwarded > NOTES
+                                    || (limit.is_some() && forwarded > NOTES)
                                     || serde_json::to_vec(&event)?.len().saturating_add(1) > FRAME
                                 {
                                     return Err(Error::Protocol(
