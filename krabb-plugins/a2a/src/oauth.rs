@@ -7,12 +7,15 @@ use super::*;
 
 use std::{
     collections::BTreeMap,
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
 /// Renews a token this long before the server says it expires, so a request never races it.
 const MARGIN: Duration = Duration::from_secs(60);
+
+/// How long a grant may take, kept short because requests for this configuration wait on it.
+const GRANT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long a token without `expires_in` is kept.
 const FALLBACK: Duration = Duration::from_secs(300);
@@ -20,7 +23,11 @@ const FALLBACK: Duration = Duration::from_secs(300);
 /// The longest access token kept, which also bounds what a token server can make Krabb hold.
 const TOKEN_LIMIT: usize = 8 * 1024;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The longest a token is kept, whatever `expires_in` says, which also keeps the renewal time
+/// representable.
+const LIFETIME_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
+
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct OAuth {
     pub(crate) token_url: String,
     pub(crate) client_id: String,
@@ -28,46 +35,82 @@ pub(crate) struct OAuth {
     pub(crate) scope: Option<String>,
 }
 
+/// Shows the settings without the secret, so a logged configuration never leaks it.
+impl std::fmt::Debug for OAuth {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OAuth")
+            .field("token_url", &self.token_url)
+            .field("client_id", &self.client_id)
+            .field("scope", &self.scope)
+            .finish_non_exhaustive()
+    }
+}
+
 struct Cached {
     token: String,
     renew: Instant,
 }
 
-type Key = (String, String, Option<String>);
+/// The secret is part of the key, so a rotated secret never reuses the old one's token.
+type Key = (String, String, String, Option<String>);
 
-fn cache() -> &'static tokio::sync::Mutex<BTreeMap<Key, Cached>> {
-    static CACHE: OnceLock<tokio::sync::Mutex<BTreeMap<Key, Cached>>> = OnceLock::new();
+type Slot = Arc<tokio::sync::Mutex<Option<Cached>>>;
 
-    CACHE.get_or_init(|| tokio::sync::Mutex::new(BTreeMap::new()))
+/// One slot per configuration, so a slow token server holds up only its own requests.
+fn slot(key: Key) -> Slot {
+    static SLOTS: OnceLock<std::sync::Mutex<BTreeMap<Key, Slot>>> = OnceLock::new();
+
+    let mut slots = SLOTS
+        .get_or_init(|| std::sync::Mutex::new(BTreeMap::new()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    Arc::clone(slots.entry(key).or_default())
 }
 
 impl OAuth {
     fn key(&self) -> Key {
-        (self.token_url.clone(), self.client_id.clone(), self.scope.clone())
+        (
+            self.token_url.clone(),
+            self.client_id.clone(),
+            self.client_secret.clone(),
+            self.scope.clone(),
+        )
     }
 
     /// A valid access token, from memory or a new client credentials grant.
     pub(crate) async fn token(&self, client: &reqwest::Client) -> krabb_core::Result<String> {
-        // Holding the lock while fetching keeps concurrent requests to one grant.
-        let mut cached = cache().lock().await;
+        let slot = slot(self.key());
 
-        if let Some(entry) = cached.get(&self.key())
+        // Holding the slot while fetching keeps concurrent requests to one grant.
+        let mut cached = slot.lock().await;
+
+        if let Some(entry) = cached.as_ref()
             && Instant::now() < entry.renew
         {
             return Ok(entry.token.clone());
         }
 
         let (token, lifetime) = self.grant(client).await?;
-        let renew = Instant::now() + lifetime.saturating_sub(MARGIN);
 
-        cached.insert(self.key(), Cached { token: token.clone(), renew });
+        // A short-lived token is still kept for half its life rather than asked for each time.
+        let renew = Instant::now() + lifetime.saturating_sub(MARGIN.min(lifetime / 2));
+
+        *cached = Some(Cached { token: token.clone(), renew });
 
         Ok(token)
     }
 
-    /// Drops the kept token after the agent rejected it, so the next request asks again.
-    pub(crate) async fn forget(&self) {
-        cache().lock().await.remove(&self.key());
+    /// Drops TOKEN after the agent rejected it, so the next request asks again. A newer token
+    /// another request already fetched stays.
+    pub(crate) async fn forget(&self, token: &str) {
+        let slot = slot(self.key());
+        let mut cached = slot.lock().await;
+
+        if cached.as_ref().is_some_and(|entry| entry.token == token) {
+            *cached = None;
+        }
     }
 
     async fn grant(&self, client: &reqwest::Client) -> krabb_core::Result<(String, Duration)> {
@@ -82,6 +125,7 @@ impl OAuth {
 
         let response = client
             .post(url)
+            .timeout(GRANT_TIMEOUT)
             .basic_auth(encode(&self.client_id), Some(encode(&self.client_secret)))
             .header("Content-Type", "application/x-www-form-urlencoded")
             .header("Accept", "application/json")
@@ -89,7 +133,9 @@ impl OAuth {
             .send()
             .await
             .map_err(|error| {
-                krabb_core::Error::Denied(format!("The A2A token request failed: {error}."))
+                krabb_core::Error::Denied(format!(
+                    "The A2A token request failed: {error}.\nCheck the OAuth token URL."
+                ))
             })?;
 
         let status = response.status();
@@ -101,7 +147,7 @@ impl OAuth {
 
             return Err(krabb_core::Error::Denied(format!(
                 "The A2A token server refused the client credentials with {status} (error \
-                 {code}). Check the client ID, secret, and scope."
+                 {code}).\nCheck the client ID, secret, and scope."
             )));
         }
 
@@ -114,7 +160,10 @@ fn parse(value: &Value) -> krabb_core::Result<(String, Duration)> {
         .as_str()
         .filter(|token| !token.trim().is_empty() && token.len() <= TOKEN_LIMIT)
         .ok_or_else(|| {
-            krabb_core::Error::Protocol("The A2A token response had no usable access token.".into())
+            krabb_core::Error::Protocol(
+                "The A2A token response had no usable access token.\nCheck the OAuth token URL."
+                    .into(),
+            )
         })?;
 
     let bearer =
@@ -122,11 +171,18 @@ fn parse(value: &Value) -> krabb_core::Result<(String, Duration)> {
 
     if !bearer {
         return Err(krabb_core::Error::Protocol(
-            "The A2A token server returned a token that is not a bearer token.".into(),
+            "The A2A token server returned a token that is not a bearer token.\nUse a token \
+             server that issues bearer tokens."
+                .into(),
         ));
     }
 
-    let lifetime = value["expires_in"].as_u64().map_or(FALLBACK, Duration::from_secs);
+    // Some servers send `expires_in` as a string.
+    let seconds = value["expires_in"]
+        .as_u64()
+        .or_else(|| value["expires_in"].as_str().and_then(|text| text.trim().parse().ok()));
+
+    let lifetime = seconds.map_or(FALLBACK, Duration::from_secs).min(LIFETIME_LIMIT);
 
     Ok((token.to_owned(), lifetime))
 }
@@ -170,6 +226,15 @@ mod tests {
 
         assert_eq!(lasting.1, FALLBACK);
 
+        let forever =
+            parse(&json!({"access_token":"abc","token_type":"Bearer","expires_in":u64::MAX}));
+
+        assert_eq!(forever.unwrap().1, LIFETIME_LIMIT);
+
+        let text = parse(&json!({"access_token":"abc","token_type":"Bearer","expires_in":"90"}));
+
+        assert_eq!(text.unwrap().1, Duration::from_secs(90));
+
         for value in [
             json!({"access_token":"abc","token_type":"mac"}),
             json!({"token_type":"Bearer"}),
@@ -178,5 +243,19 @@ mod tests {
         ] {
             assert!(parse(&value).is_err(), "{value}");
         }
+    }
+
+    #[test]
+    fn the_secret_never_shows_in_debug_output() {
+        let oauth = OAuth {
+            token_url: "https://auth.example/token".into(),
+            client_id: "krabb".into(),
+            client_secret: "s3cret".into(),
+            scope: None,
+        };
+
+        let shown = format!("{oauth:?}");
+
+        assert!(shown.contains("krabb") && !shown.contains("s3cret"));
     }
 }

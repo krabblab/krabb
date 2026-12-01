@@ -9,6 +9,15 @@ name = "a2a"
 description = "Discover and collaborate with a remote A2A agent."
 interactive = false
 
+[[settings]]
+name = "KRABB_A2A_TOKEN_URL"
+
+[[settings]]
+name = "KRABB_A2A_CLIENT_ID"
+
+[[settings]]
+name = "KRABB_A2A_SCOPE"
+
 [protocol]
 major = 0
 minor = 2
@@ -20,3 +29,15 @@ help = "Only if the remote agent requires one, and it is sent only to the agent 
 [setup.KRABB_A2A_CLIENT_SECRET]
 label = "OAuth client secret"
 help = "Only for OAuth client credentials, with KRABB_A2A_TOKEN_URL and KRABB_A2A_CLIENT_ID set."
+
+[setup.KRABB_A2A_TOKEN_URL]
+label = "OAuth token URL"
+help = "Only for OAuth client credentials. The secret is sent here, so use the server's HTTPS URL."
+
+[setup.KRABB_A2A_CLIENT_ID]
+label = "OAuth client ID"
+help = "Only for OAuth client credentials, with the token URL and client secret."
+
+[setup.KRABB_A2A_SCOPE]
+label = "OAuth scope"
+help = "Optional space-separated scopes the token server should grant."

@@ -28,8 +28,8 @@ loopback fixtures and never follows redirects.
 
 For agents that issue tokens through OAuth 2.0, set `KRABB_A2A_TOKEN_URL`,
 `KRABB_A2A_CLIENT_ID`, and `KRABB_A2A_CLIENT_SECRET`, with optional
-space-separated `KRABB_A2A_SCOPE`. Store the secret with
-`krabb plugin setup a2a`, which keeps it in the credential vault. Krabb then asks
+space-separated `KRABB_A2A_SCOPE`. `krabb plugin setup a2a` asks for each of
+them and keeps the secret in the credential vault. Krabb then asks
 the token URL for an access token with the client credentials grant and sends it
 as the bearer token, under the same origin rules as `KRABB_A2A_TOKEN`.
 

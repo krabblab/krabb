@@ -16,7 +16,7 @@ use std::time::Duration;
 const BODY_LIMIT: usize = krabb_core::jsonl::MAX / 2;
 
 /// The error an agent's 401 produces, which also tells Krabb to drop a kept OAuth token.
-const UNAUTHORIZED: &str = "The A2A agent rejected Krabb's credentials with 401 Unauthorized. \
+const UNAUTHORIZED: &str = "The A2A agent rejected Krabb's credentials with 401 Unauthorized.\n\
     Check the token or the OAuth client credentials.";
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(120);
@@ -298,13 +298,13 @@ impl A2aConfig {
         if count < parts.len() {
             return Err(krabb_core::Error::Denied(format!(
                 "OAuth needs {prefix}_TOKEN_URL, {prefix}_CLIENT_ID, and {prefix}_CLIENT_SECRET \
-                 together. Set the missing ones or remove the others."
+                 together.\nSet the missing ones or remove the others."
             )));
         }
 
         if set(&self.token) {
             return Err(krabb_core::Error::Denied(format!(
-                "{prefix}_TOKEN and OAuth client credentials are both set. Keep only one of them."
+                "{prefix}_TOKEN and OAuth client credentials are both set.\nKeep only one of them."
             )));
         }
 
@@ -392,11 +392,15 @@ async fn dispatch(
 
     let result = exchange(client, request, &endpoint, card, token, emitter).await;
 
+    // Only the 401 itself drops the token, never an agent's error text that quotes it.
+    let unauthorized = krabb_core::Error::Denied(UNAUTHORIZED.into()).to_string();
+
     if let Err(error) = &result
-        && error.to_string().contains(UNAUTHORIZED)
+        && error.to_string() == unauthorized
         && let Some(oauth) = config.oauth()?
+        && let Some(token) = token
     {
-        oauth.forget().await;
+        oauth.forget(token).await;
     }
 
     result
