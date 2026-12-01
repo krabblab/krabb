@@ -125,7 +125,7 @@ when a reply does not arrive.
 | --- | --- | --- |
 | Intelligence | Connects Krabb to the models it thinks with. | OpenAI, Anthropic, Gemini, OpenRouter, Codex, Ollama, Local Server |
 | Channels | Connects Krabb to chat channels for receiving and sending messages. | Telegram, Discord, WhatsApp, Signal, Slack |
-| Agent Interoperability | Connects external agents and local agent clients. | AG-UI; ACP, A2A (experimental) |
+| Agent Interoperability | Connects external agents and local agent clients. | ACP, AG-UI; A2A (experimental) |
 | Tools | Provides filesystem, Git, shell, browser, and desktop operations under host policy. | Tools; Browser, Computer (experimental) |
 | MCP | Connects MCP servers and exposes their tools and resources. | MCP (experimental) |
 | Memory | Saves and searches scoped agent memories. | Memory |

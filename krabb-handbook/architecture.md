@@ -245,6 +245,9 @@ shutdown-aware restart operation as `service restart`.
 ACP host tool approvals normalize the workspace before displaying complete arguments.
 Requests exceeding the approval display limits are rejected before confirmation; only
 reviewed arguments and the host approval flag reach the tools plugin.
+ACP permission requests use the additive `host/approve` method without a protocol bump:
+the host shows a printable, bounded question, and a plugin on an older host treats its
+`-32601` answer as a denial.
 ACP response reads use the shared bounded JSONL decoder, rejecting oversized frames
 without waiting for a newline or EOF. Memory reloads propagate filesystem errors and
 preserve active state; only invalid contents trigger corruption recovery. Browser

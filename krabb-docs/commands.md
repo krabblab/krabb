@@ -856,10 +856,12 @@ krabb ask [--provider <id>] [--model <name>] [--quote <text>] <prompt...>
 Place options before the prompt. To start a prompt with a hyphen, use `--`,
 for example `krabb ask -- --explain this option`.
 
-`krabb acp --workspace <path> <prompt>` routes filesystem requests through the
-tools plugin. The selected directory must stay under the configured workspace;
-writes require the configured approval policy. Approval prompts go to stderr;
-JSON mode and noninteractive execution deny operations requiring a prompt.
+`krabb acp --workspace <path> <prompt>` routes the agent's file and terminal
+requests through the tools plugin, and its permission requests through Krabb's
+approval mode. The selected directory must stay under the configured workspace.
+Writes, terminal commands, and permission requests follow the approval mode, and
+terminals also need the shell enabled. Approval prompts go to stderr. JSON mode and
+noninteractive execution deny operations requiring a prompt.
 `--session <id>` resumes the requested ACP session, including agents returning an
 empty load result. Advertised authentication methods do not block an already signed-in
 agent; an authentication-required session error is reported by the adapter.

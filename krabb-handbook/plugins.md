@@ -863,11 +863,11 @@ local executable and returns normalized transcription text.
 ## Agent Interoperability
 
 ACP starts a configured local agent, creates or resumes its protocol sessions,
-and forwards text, progress, and tool status updates. Its filesystem callbacks
-use Krabb's confined tools and approval policy. The current adapter does not
-advertise terminal access, cannot answer generic ACP permission requests, and
-does not implement cancellation. ACP agents run their own tools and model
-workflow.
+and forwards text, progress, and tool status updates. Its filesystem and
+terminal callbacks use Krabb's confined tools and approval policy, and its
+permission requests go to the host through `host/approve`. Terminals run each
+command to completion through the shell tool. The adapter does not implement
+cancellation. ACP agents run their own tools and model workflow.
 
 A2A is a client for discovering remote agents, sending messages, streaming
 task updates, checking status, and requesting cancellation. Streamed artifact

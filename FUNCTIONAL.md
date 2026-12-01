@@ -28,6 +28,7 @@ plugins and do not have separate manual checks.
 
 | Plugin     | Tested |
 | ---------- | ------ |
+| ACP        | [ ]    |
 | AG-UI      | [ ]    |
 | Anthropic  | [x]    |
 | Codex      | [x]    |
