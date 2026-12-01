@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod oauth;
 mod operation;
 
 use krabb_core::{
@@ -13,6 +14,11 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 const BODY_LIMIT: usize = krabb_core::jsonl::MAX / 2;
+
+/// The error an agent's 401 produces, which also tells Krabb to drop a kept OAuth token.
+const UNAUTHORIZED: &str = "The A2A agent rejected Krabb's credentials with 401 Unauthorized. \
+    Check the token or the OAuth client credentials.";
+
 const RPC_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub async fn serve() -> krabb_core::Result<()> {
@@ -237,12 +243,25 @@ struct A2aConfig {
     card: Option<String>,
     rpc_origin: Option<String>,
     token: Option<String>,
+    token_url: Option<String>,
+    client_id: Option<String>,
+    client_secret: Option<String>,
+    scope: Option<String>,
     prefix: &'static str,
 }
 
 impl Default for A2aConfig {
     fn default() -> Self {
-        Self { card: None, rpc_origin: None, token: None, prefix: PREFIX }
+        Self {
+            card: None,
+            rpc_origin: None,
+            token: None,
+            token_url: None,
+            client_id: None,
+            client_secret: None,
+            scope: None,
+            prefix: PREFIX,
+        }
     }
 }
 
@@ -254,8 +273,64 @@ impl A2aConfig {
             card: variable("AGENT_CARD"),
             rpc_origin: variable("RPC_ORIGIN"),
             token: variable("TOKEN"),
+            token_url: variable("TOKEN_URL"),
+            client_id: variable("CLIENT_ID"),
+            client_secret: variable("CLIENT_SECRET"),
+            scope: variable("SCOPE"),
             prefix,
         }
+    }
+
+    /// The OAuth client credentials, when the token URL, client ID, and secret are all set.
+    fn oauth(&self) -> krabb_core::Result<Option<oauth::OAuth>> {
+        let set =
+            |value: &Option<String>| value.as_deref().is_some_and(|text| !text.trim().is_empty());
+
+        let parts = [&self.token_url, &self.client_id, &self.client_secret];
+        let count = parts.iter().filter(|part| set(part)).count();
+
+        if count == 0 {
+            return Ok(None);
+        }
+
+        let prefix = self.prefix;
+
+        if count < parts.len() {
+            return Err(krabb_core::Error::Denied(format!(
+                "OAuth needs {prefix}_TOKEN_URL, {prefix}_CLIENT_ID, and {prefix}_CLIENT_SECRET \
+                 together. Set the missing ones or remove the others."
+            )));
+        }
+
+        if set(&self.token) {
+            return Err(krabb_core::Error::Denied(format!(
+                "{prefix}_TOKEN and OAuth client credentials are both set. Keep only one of them."
+            )));
+        }
+
+        Ok(Some(oauth::OAuth {
+            token_url: self.token_url.clone().unwrap_or_default(),
+            client_id: self.client_id.clone().unwrap_or_default(),
+            client_secret: self.client_secret.clone().unwrap_or_default(),
+            scope: self.scope.clone(),
+        }))
+    }
+
+    /// Whether requests carry a credential, which then goes only to the configured card.
+    fn credentialed(&self) -> bool {
+        let set =
+            |value: &Option<String>| value.as_deref().is_some_and(|text| !text.trim().is_empty());
+
+        set(&self.token) || set(&self.token_url) || set(&self.client_id) || set(&self.client_secret)
+    }
+
+    /// The bearer for the agent: the static token, or an OAuth access token.
+    async fn credential(&self, client: &reqwest::Client) -> krabb_core::Result<Option<String>> {
+        if let Some(oauth) = self.oauth()? {
+            return oauth.token(client).await.map(Some);
+        }
+
+        Ok(self.token.clone().filter(|token| !token.trim().is_empty()))
     }
 }
 
@@ -312,8 +387,29 @@ async fn dispatch(
         ));
     }
 
-    let token = config.token.as_deref();
+    let credential = config.credential(client).await?;
+    let token = credential.as_deref();
 
+    let result = exchange(client, request, &endpoint, card, token, emitter).await;
+
+    if let Err(error) = &result
+        && error.to_string().contains(UNAUTHORIZED)
+        && let Some(oauth) = config.oauth()?
+    {
+        oauth.forget().await;
+    }
+
+    result
+}
+
+async fn exchange(
+    client: &reqwest::Client,
+    request: A2aRequest,
+    endpoint: &Url,
+    card: &Value,
+    token: Option<&str>,
+    emitter: &mut Emitter,
+) -> krabb_core::Result<Value> {
     match request.action.as_str() {
         "send" => {
             let streaming = request.stream.unwrap_or(card["capabilities"]["streaming"] == true);
@@ -343,9 +439,9 @@ async fn dispatch(
             });
 
             let result = if streaming {
-                stream_message(client, &endpoint, params, token, emitter).await?
+                stream_message(client, endpoint, params, token, emitter).await?
             } else {
-                rpc(client, &endpoint, "SendMessage", params, token).await?
+                rpc(client, endpoint, "SendMessage", params, token).await?
             };
 
             Ok(task_summary(&result))
@@ -353,14 +449,14 @@ async fn dispatch(
 
         "status" => {
             let result =
-                rpc(client, &endpoint, "GetTask", json!({"id": request.task}), token).await?;
+                rpc(client, endpoint, "GetTask", json!({"id": request.task}), token).await?;
 
             Ok(task_summary(&result))
         }
 
         "cancel" => {
             let result =
-                rpc(client, &endpoint, "CancelTask", json!({"id": request.task}), token).await?;
+                rpc(client, endpoint, "CancelTask", json!({"id": request.task}), token).await?;
 
             Ok(task_summary(&result))
         }
@@ -371,6 +467,7 @@ async fn dispatch(
 
 fn authorize_endpoint(card: &Url, endpoint: &Url, config: &A2aConfig) -> krabb_core::Result<()> {
     let configured_card = config.card.as_deref().map(validate_url).transpose()?;
+
     let configured_origin = config.rpc_origin.as_deref().map(validate_url).transpose()?;
     let matches_card = configured_card.as_ref().is_some_and(|url| url.origin() == card.origin());
     let trusted = if matches_card { configured_origin.as_ref().unwrap_or(card) } else { card };
@@ -383,7 +480,7 @@ fn authorize_endpoint(card: &Url, endpoint: &Url, config: &A2aConfig) -> krabb_c
         )));
     }
 
-    if config.token.as_deref().is_some_and(|token| !token.trim().is_empty()) && !matches_card {
+    if config.credentialed() && !matches_card {
         return Err(krabb_core::Error::Denied(
             "A2A bearer credentials require the configured agent card origin; an unrelated --card \
                 override cannot reuse them."
@@ -471,6 +568,10 @@ async fn rpc(
         .await
         .map_err(|error| krabb_core::Error::Denied(format!("A2A request failed: {error}.")))?;
 
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(krabb_core::Error::Denied(UNAUTHORIZED.into()));
+    }
+
     let value = read_json(response, "A2A response").await?;
 
     if let Some(error) = value.get("error") {
@@ -507,6 +608,10 @@ async fn stream_message(
         .send()
         .await
         .map_err(|error| krabb_core::Error::Denied(format!("A2A stream failed: {error}.")))?;
+
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(krabb_core::Error::Denied(UNAUTHORIZED.into()));
+    }
 
     if !response.status().is_success() {
         return Err(krabb_core::Error::Denied(format!(
@@ -624,6 +729,33 @@ fn accumulate_event(result: &mut Value, event: &Value) {
 
 async fn read_json(response: reqwest::Response, label: &str) -> krabb_core::Result<Value> {
     let status = response.status();
+    let bytes = read_bytes(response, label).await?;
+
+    if !status.is_success() {
+        return Err(krabb_core::Error::Denied(format!("{label} was rejected with {status}.")));
+    }
+
+    serde_json::from_slice(&bytes)
+        .map_err(|error| krabb_core::Error::Protocol(format!("{label} was invalid JSON: {error}.")))
+}
+
+/// A bounded JSON body read at any status, so an error response can still be inspected.
+async fn read_body(response: reqwest::Response, label: &str) -> krabb_core::Result<Value> {
+    let status = response.status();
+
+    let bytes = read_bytes(response, label).await?;
+
+    match serde_json::from_slice(&bytes) {
+        Ok(value) => Ok(value),
+        Err(_) if !status.is_success() => Ok(Value::Null),
+
+        Err(error) => {
+            Err(krabb_core::Error::Protocol(format!("{label} was invalid JSON: {error}.")))
+        }
+    }
+}
+
+async fn read_bytes(response: reqwest::Response, label: &str) -> krabb_core::Result<Vec<u8>> {
     let mut stream = response.bytes_stream();
     let mut bytes = Vec::new();
 
@@ -638,12 +770,7 @@ async fn read_json(response: reqwest::Response, label: &str) -> krabb_core::Resu
         bytes.extend_from_slice(&chunk);
     }
 
-    if !status.is_success() {
-        return Err(krabb_core::Error::Denied(format!("{label} was rejected with {status}.")));
-    }
-
-    serde_json::from_slice(&bytes)
-        .map_err(|error| krabb_core::Error::Protocol(format!("{label} was invalid JSON: {error}.")))
+    Ok(bytes)
 }
 
 async fn emit_stream_event(
@@ -773,6 +900,7 @@ fn event_boundary(buffer: &[u8]) -> Option<(usize, usize)> {
 
 #[cfg(test)]
 mod tests {
+    mod credentials;
     mod operations;
     mod replies;
 
@@ -821,8 +949,15 @@ mod tests {
                     .unwrap(),
                 );
                 let body = body.replace("MOCK_ENDPOINT", &format!("http://{address}"));
+
+                // A leading status code, as in "401 application/json", sets the response status.
+                let (status, content_type) = match content_type.split_once(' ') {
+                    Some((code, rest)) if code.parse::<u16>().is_ok() => (code.to_owned(), rest),
+                    _ => ("200".to_owned(), content_type.as_str()),
+                };
+
                 let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: \
+                    "HTTP/1.1 {status} Fixture\r\nContent-Type: {content_type}\r\nContent-Length: \
                         {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );

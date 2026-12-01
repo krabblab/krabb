@@ -21,7 +21,9 @@ maintain a second task database. Arbitrary local process execution is unavailabl
 Set `KRABB_RUNNER_AGENT_CARD` to an agent-card URL or supply `card` in the operation arguments.
 Without a valid configured card, the declaration requires `card`, so the host rejects incomplete
 requests before recording any dispatch. `KRABB_RUNNER_RPC_ORIGIN` explicitly trusts a separate RPC
-origin for the configured card. Optional `KRABB_RUNNER_TOKEN` is declared as a secret in the
+origin for the configured card. For OAuth client credentials, set `KRABB_RUNNER_TOKEN_URL`,
+`KRABB_RUNNER_CLIENT_ID`, `KRABB_RUNNER_CLIENT_SECRET`, and optional `KRABB_RUNNER_SCOPE`, as the
+[A2A plugin](../a2a/README.md#oauth-client-credentials) describes. Optional `KRABB_RUNNER_TOKEN` is declared as a secret in the
 manifest and can be stored through `krabb plugin setup runner`. Discovery never receives this token.
 Unrelated card overrides cannot reuse it or the configured origin mapping. Redirects and non-HTTPS
 endpoints outside loopback are rejected.
@@ -69,8 +71,9 @@ cargo test --locked -p krabb-plugin-runner
 cargo test --locked -p krabb-runtime --test operations
 ```
 
-CI also drives the plugin against a local A2A agent that asks a question before
-it finishes, on Linux, macOS, and Windows, with a script that plays the host:
+CI also drives the plugin against a local A2A agent that issues OAuth tokens and
+asks a question before it finishes, on Linux, macOS, and Windows, with a script
+that plays the host:
 
 ```sh
 cargo build --locked -p krabb-plugin-runner

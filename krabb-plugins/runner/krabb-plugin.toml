@@ -2,7 +2,7 @@ id = "runner"
 version = "0.1.0-rc.5"
 capabilities = ["runner"]
 permissions = ["network"]
-secrets = ["KRABB_RUNNER_TOKEN"]
+secrets = ["KRABB_RUNNER_TOKEN", "KRABB_RUNNER_CLIENT_SECRET"]
 
 [protocol]
 major = 0
@@ -11,3 +11,7 @@ minor = 2
 [setup.KRABB_RUNNER_TOKEN]
 label = "Bearer token"
 help = "Only if the runner requires one, and discovery never receives it."
+
+[setup.KRABB_RUNNER_CLIENT_SECRET]
+label = "OAuth client secret"
+help = "Only for OAuth client credentials, with KRABB_RUNNER_TOKEN_URL and KRABB_RUNNER_CLIENT_ID set."

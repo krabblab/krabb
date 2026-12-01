@@ -2,7 +2,7 @@ id = "a2a"
 version = "0.1.0-rc.5"
 capabilities = ["agent"]
 permissions = ["network"]
-secrets = ["KRABB_A2A_TOKEN"]
+secrets = ["KRABB_A2A_TOKEN", "KRABB_A2A_CLIENT_SECRET"]
 
 [[commands]]
 name = "a2a"
@@ -16,3 +16,7 @@ minor = 2
 [setup.KRABB_A2A_TOKEN]
 label = "Bearer token"
 help = "Only if the remote agent requires one, and it is sent only to the agent card's origin."
+
+[setup.KRABB_A2A_CLIENT_SECRET]
+label = "OAuth client secret"
+help = "Only for OAuth client credentials, with KRABB_A2A_TOKEN_URL and KRABB_A2A_CLIENT_ID set."
