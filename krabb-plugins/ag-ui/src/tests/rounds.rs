@@ -199,7 +199,11 @@ async fn a_state_change_beside_a_frontend_tool_still_applies_and_keeps_one_call_
     // The frontend answers its tool first, so the model is not continued yet.
 
     assert_eq!(requests.len(), 1);
-    assert!(response.contains("STATE_DELTA"), "{response}");
+
+    // A frontend's stream ends at the run's closing event, so the change must come first.
+    let delta = response.find("STATE_DELTA").expect("a state delta");
+
+    assert!(delta < response.find("RUN_FINISHED").unwrap(), "{response}");
     assert!(response.contains(r#""pendingToolCallIds":["r-message-tool-1"]"#), "{response}");
 
     let kept = threads.load("t").unwrap();

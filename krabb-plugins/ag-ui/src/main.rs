@@ -321,11 +321,10 @@ struct RunStream {
     message_id: String,
     message_open: bool,
     text: String,
-    tools: Vec<Value>,
     pending_tools: Vec<String>,
     error: Option<String>,
-    /// Tool calls streamed so far, which number those the model gave no ID.
-    calls: usize,
+    /// The tool calls streamed, by the ID the frontend saw, name, and arguments.
+    calls: Vec<(String, String, Value)>,
     /// Messages started again after the final text differed from the streamed one.
     restarts: usize,
 }
@@ -339,9 +338,9 @@ impl RunStream {
         }
     }
 
-    /// The tool calls of REPLY by ID, name, and arguments, with the IDs streamed for them.
-    fn calls(&self, reply: &ModelReply) -> Vec<(String, String, Value)> {
-        run::tool_calls(&self.base, &reply.events)
+    /// The text of the assistant message as the frontend has it.
+    fn text(&self) -> &str {
+        &self.text
     }
 
     fn new(run: &RunInput, round: usize) -> Self {
@@ -351,10 +350,9 @@ impl RunStream {
             message_id: Self::message_id(run, round),
             message_open: false,
             text: String::new(),
-            tools: Vec::new(),
             pending_tools: Vec::new(),
             error: None,
-            calls: 0,
+            calls: Vec::new(),
             restarts: 0,
         }
     }
@@ -363,10 +361,6 @@ impl RunStream {
         let event: Event = serde_json::from_value(value).map_err(|error| {
             krabb_core::Error::Protocol(format!("Invalid model stream event: {error}."))
         })?;
-
-        if matches!(event, Event::Tool { .. }) {
-            self.tools.push(serde_json::to_value(&event)?);
-        }
 
         let mapped = match event {
             Event::Text { text } | Event::Done { text } if !text.is_empty() => {
@@ -385,16 +379,14 @@ impl RunStream {
             }
 
             Event::Tool { name, args, id, .. } => {
-                let place = self.calls;
+                let tool_call_id = id.unwrap_or_else(|| run::tool_id(&self.base, self.calls.len()));
 
-                self.calls += 1;
+                self.calls.push((tool_call_id.clone(), name.clone(), args.clone()));
 
                 // State changes are the plugin's to answer and never reach the frontend.
                 if name == state::TOOL {
                     return Ok(Vec::new());
                 }
-
-                let tool_call_id = id.unwrap_or_else(|| run::tool_id(&self.base, place));
 
                 self.pending_tools.push(tool_call_id.clone());
                 vec![
@@ -418,19 +410,30 @@ impl RunStream {
     fn fallback(&mut self, reply: &ModelReply) -> krabb_core::Result<Vec<Value>> {
         let mut events = Vec::new();
 
-        let mut delivered = self.tools.clone();
+        // A final call may carry details its streamed copy lacked, so calls match by name and
+        // arguments alone.
+        let mut delivered = self
+            .calls
+            .iter()
+            .map(|(_, name, args)| (name.clone(), args.clone()))
+            .collect::<Vec<_>>();
 
         for event in &reply.events {
-            if matches!(event, Event::Text { .. } | Event::Done { .. }) {
-                continue;
-            }
-
             let value = serde_json::to_value(event)?;
 
-            if let Some(index) = delivered.iter().position(|seen| seen == &value) {
-                delivered.remove(index);
-            } else {
-                events.extend(self.push(value)?);
+            match event {
+                Event::Text { .. } | Event::Done { .. } => {}
+
+                Event::Tool { name, args, .. } => {
+                    let seen = delivered.iter().position(|call| call.0 == *name && call.1 == *args);
+
+                    match seen {
+                        Some(index) => drop(delivered.remove(index)),
+                        None => events.extend(self.push(value)?),
+                    }
+                }
+
+                _ => events.extend(self.push(value)?),
             }
         }
 
@@ -478,15 +481,6 @@ impl RunStream {
                 Event::Error { message } => Some(message.clone()),
                 _ => None,
             });
-        }
-
-        if self.pending_tools.is_empty() {
-            self.pending_tools = self
-                .calls(reply)
-                .into_iter()
-                .filter(|(_, name, _)| name != state::TOOL)
-                .map(|(id, _, _)| id)
-                .collect();
         }
 
         let mut events = Vec::new();
@@ -891,105 +885,6 @@ impl RunInput {
             tools: self.tools.clone(),
         })
     }
-
-    #[cfg(test)]
-    fn events(&self, reply: &ModelReply) -> Vec<Value> {
-        let mut events = Vec::new();
-        let mut message_open = false;
-        let mut text_seen = false;
-        let mut pending_tools = Vec::new();
-        let message_id = format!("{}-message", self.run_id);
-        let mut error = None;
-
-        for (index, event) in reply.events.iter().enumerate() {
-            match event {
-                Event::Text { text } | Event::Done { text } => {
-                    if !text.is_empty() {
-                        if !message_open {
-                            events.push(json!({
-                                "type":"TEXT_MESSAGE_START",
-                                "messageId":message_id,
-                                "role":"assistant"
-                            }));
-                            message_open = true;
-                        }
-
-                        text_seen = true;
-                        events.push(json!({
-                            "type":"TEXT_MESSAGE_CONTENT",
-                            "messageId":message_id,
-                            "delta":text
-                        }));
-                    }
-                }
-
-                Event::Tool { name, args, id, .. } => {
-                    let tool_call_id =
-                        id.clone().unwrap_or_else(|| format!("{}-tool-{index}", self.run_id));
-                    pending_tools.push(tool_call_id.clone());
-                    events.push(json!({
-                        "type":"TOOL_CALL_START",
-                        "toolCallId":tool_call_id,
-                        "toolCallName":name,
-                        "parentMessageId":message_id
-                    }));
-                    events.push(json!({
-                        "type":"TOOL_CALL_ARGS",
-                        "toolCallId":tool_call_id,
-                        "delta":args.to_string()
-                    }));
-                    events.push(json!({"type":"TOOL_CALL_END","toolCallId":tool_call_id}));
-                }
-
-                Event::Error { message } => error = Some(message.clone()),
-
-                Event::Context { .. } => {}
-            }
-        }
-
-        if !text_seen && !reply.text.is_empty() {
-            events.push(json!({
-                "type":"TEXT_MESSAGE_START",
-                "messageId":message_id,
-                "role":"assistant"
-            }));
-            events.push(json!({
-                "type":"TEXT_MESSAGE_CONTENT",
-                "messageId":message_id,
-                "delta":reply.text
-            }));
-            message_open = true;
-        }
-
-        if message_open {
-            events.push(json!({"type":"TEXT_MESSAGE_END","messageId":message_id}));
-        }
-
-        if let Some(message) = error {
-            events.push(json!({
-                "type":"RUN_ERROR",
-                "threadId":self.thread_id,
-                "runId":self.run_id,
-                "message":message,
-                "code":"MODEL_RUN_FAILED"
-            }));
-        } else {
-            let outcome = if pending_tools.is_empty() {
-                json!({"type":"success"})
-            } else {
-                json!({"type":"success","pendingToolCallIds":pending_tools})
-            };
-
-            events.push(json!({
-                "type":"RUN_FINISHED",
-                "threadId":self.thread_id,
-                "runId":self.run_id,
-                "outcome":outcome
-            }));
-        }
-
-        events
-    }
 }
 
 #[cfg(test)]
@@ -1138,6 +1033,20 @@ mod tests {
         read_request(&mut server).await
     }
 
+    /// The events the run streams for REPLY when its events arrive as the model streams them.
+    fn shipped(run: &RunInput, reply: &ModelReply) -> Vec<Value> {
+        let mut stream = RunStream::new(run, 0);
+        let mut events = Vec::new();
+
+        for event in &reply.events {
+            events.extend(stream.push(serde_json::to_value(event).unwrap()).unwrap());
+        }
+
+        events.extend(stream.fallback(reply).unwrap());
+        events.extend(stream.finish(run, reply, false));
+        events
+    }
+
     fn reply(text: &str) -> ModelReply {
         ModelReply {
             timing: None,
@@ -1235,8 +1144,8 @@ mod tests {
         .unwrap();
 
         assert_eq!(run.messages[0].content, vec![Content::Text { text: "hello".into() }]);
-        assert_eq!(run.events(&reply("answer"))[0]["type"], "TEXT_MESSAGE_START");
-        assert_eq!(run.events(&reply("answer")).last().unwrap()["type"], "RUN_FINISHED");
+        assert_eq!(shipped(&run, &reply("answer"))[0]["type"], "TEXT_MESSAGE_START");
+        assert_eq!(shipped(&run, &reply("answer")).last().unwrap()["type"], "RUN_FINISHED");
     }
 
     #[test]
@@ -1283,7 +1192,7 @@ mod tests {
             thought_signature: None,
         });
 
-        let events = run.events(&tool_reply);
+        let events = shipped(&run, &tool_reply);
 
         assert_eq!(events[0]["type"], "TOOL_CALL_START");
         assert_eq!(events[1]["type"], "TOOL_CALL_ARGS");
@@ -1294,7 +1203,7 @@ mod tests {
 
         failed_reply.events.push(Event::Error { message: "failed".into() });
 
-        assert_eq!(run.events(&failed_reply).last().unwrap()["type"], "RUN_ERROR");
+        assert_eq!(shipped(&run, &failed_reply).last().unwrap()["type"], "RUN_ERROR");
     }
 
     #[test]
@@ -1310,7 +1219,7 @@ mod tests {
         streamed.events =
             vec![Event::Text { text: "hello ".into() }, Event::Text { text: "world".into() }];
 
-        let events = run.events(&streamed);
+        let events = shipped(&run, &streamed);
         let deltas = events
             .iter()
             .filter(|event| event["type"] == "TEXT_MESSAGE_CONTENT")

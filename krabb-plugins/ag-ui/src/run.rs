@@ -3,7 +3,7 @@
 
 use std::future::Future;
 
-use krabb_core::types::{Event, ModelReply};
+use krabb_core::types::ModelReply;
 use serde_json::{Value, json};
 use tokio::{io::AsyncReadExt, net::TcpStream, sync::mpsc};
 
@@ -52,14 +52,10 @@ where
 
     // A reconnecting frontend gets its thread back, empty for one never kept, without a model
     // run; only a run with something to answer must parse.
-    let run = match asked.then(|| RunInput::parse(&input)).transpose() {
-        Ok(run) => run,
-
-        Err(_) => {
-            return write_response(stream, 400, "Bad Request", "application/json", INVALID, origin)
-                .await;
-        }
-    };
+    if asked && RunInput::parse(&input).is_err() {
+        return write_response(stream, 400, "Bad Request", "application/json", INVALID, origin)
+            .await;
+    }
 
     write_sse_headers(stream, origin).await?;
     write_sse_event(stream, &json!({"type":"RUN_STARTED","threadId":thread_id,"runId":run_id}))
@@ -76,59 +72,51 @@ where
         write_sse_event(stream, &json!({"type":"STATE_SNAPSHOT","snapshot":state})).await?;
     }
 
-    let Some(run) = run else {
+    if !asked {
         let finished = json!({"type":"RUN_FINISHED","threadId":thread_id,"runId":run_id,
                               "outcome":{"type":"success"}});
 
         write_sse_event(stream, &finished).await?;
         return finish_sse(stream).await;
-    };
+    }
 
     let mut current = state.clone().unwrap_or_else(|| json!({}));
 
     for round in 0..STATE_ROUNDS {
-        let run = RunInput::parse(&input)?;
-        let last = round + 1 == STATE_ROUNDS;
+        // Every message added since the first round is the plugin's own, so this only fails
+        // on a fault; the run then ends with an error rather than in silence.
+        let Ok(run) = RunInput::parse(&input) else {
+            let failed = json!({"type":"RUN_ERROR","threadId":thread_id,"runId":run_id,
+                                "message":"The run could not continue.","code":"RUN_INVALID"});
 
-        let Some(generation) = generate_round(stream, &run, round, last, generate).await? else {
+            write_sse_event(stream, &failed).await?;
             break;
         };
 
-        let (mut calls, mut results) = (Vec::new(), Vec::new());
+        let last = round + 1 == STATE_ROUNDS;
 
-        // Every state change is applied, even when the run ends here; only continuing the model
-        // depends on whether the frontend has tools to answer first.
-        for (id, arguments) in &generation.changes {
-            let result = match state::apply(&mut current, arguments, BODY_LIMIT) {
-                Ok(delta) => {
-                    write_sse_event(stream, &json!({"type":"STATE_DELTA","delta":delta})).await?;
-                    state = Some(current.clone());
+        let Some(generation) =
+            generate_round(stream, &run, round, last, &mut current, generate).await?
+        else {
+            break;
+        };
 
-                    "The state is updated.".to_owned()
-                }
-
-                Err(error) => format!("The state was not changed: {error}"),
-            };
-
-            calls.push(call(id, state::TOOL, arguments));
-            results.push(json!({"id": format!("{id}-result"), "role": "tool",
-                                "toolCallId": id, "content": result}));
+        if generation.changed {
+            state = Some(current.clone());
         }
 
-        calls.extend(generation.frontend.iter().map(|(id, name, args)| call(id, name, args)));
-
-        if !generation.reply.text.is_empty() || !calls.is_empty() {
+        if !generation.text.is_empty() || !generation.calls.is_empty() {
             let mut message = json!({"id": generation.message_id, "role": "assistant",
-                                     "content": generation.reply.text});
+                                     "content": generation.text});
 
-            if !calls.is_empty() {
-                message["toolCalls"] = Value::Array(calls);
+            if !generation.calls.is_empty() {
+                message["toolCalls"] = Value::Array(generation.calls);
             }
 
             push_message(&mut input, message);
         }
 
-        for result in results {
+        for result in generation.results {
             push_message(&mut input, result);
         }
 
@@ -136,9 +124,7 @@ where
             break;
         }
 
-        if let Some(state) = &state {
-            input["state"] = state.clone();
-        }
+        input["state"] = current.clone();
     }
 
     let thread = threads::Thread {
@@ -146,7 +132,7 @@ where
         state: state.filter(|state| *state != json!({})),
     };
 
-    if let Err(error) = threads.save(&run.thread_id, &thread) {
+    if let Err(error) = threads.save(&thread_id, &thread) {
         tracing::warn!(%error, "AG-UI thread could not be kept");
     }
 
@@ -199,25 +185,29 @@ fn call(id: &str, name: &str, arguments: &Value) -> Value {
            "function": {"name": name, "arguments": arguments.to_string()}})
 }
 
-/// What one model generation left for the run.
+/// What one model generation left for the thread.
 struct Generation {
-    reply: ModelReply,
+    /// The assistant message as the frontend has it.
     message_id: String,
-    /// The state changes asked for, by call ID.
-    changes: Vec<(String, Value)>,
-    /// The frontend's tool calls, by call ID, name, and arguments.
-    frontend: Vec<(String, String, Value)>,
+    text: String,
+    /// Every tool call in AG-UI's format, the state changes' first.
+    calls: Vec<Value>,
+    /// The plugin's answers to the state changes.
+    results: Vec<Value>,
+    changed: bool,
     /// The model continues with the results of its state changes.
     continues: bool,
 }
 
-/// Streams one model generation of RUN to the frontend; none once the run has ended by an
-/// error or the frontend leaving.
+/// Streams one model generation of RUN to the frontend and applies its state changes to STATE
+/// before the generation's closing events; none once the run has ended by an error or the
+/// frontend leaving.
 async fn generate_round<F, Fut>(
     stream: &mut TcpStream,
     run: &RunInput,
     round: usize,
     last: bool,
+    state: &mut Value,
     generate: &mut F,
 ) -> krabb_core::Result<Option<Generation>>
 where
@@ -239,7 +229,7 @@ where
     let mut stream_state = RunStream::new(run, round);
     let mut disconnect_probe = [0_u8; 1];
 
-    loop {
+    let reply = loop {
         tokio::select! {
             disconnected = stream.read(&mut disconnect_probe) => {
                 if disconnected.is_err() || disconnected.is_ok_and(|read| read == 0) {
@@ -247,55 +237,7 @@ where
                 }
             }
 
-            result = &mut generation => {
-                let Ok(reply) = result else {
-                    let event = json!({
-                        "type":"RUN_ERROR",
-                        "threadId":run.thread_id,
-                        "runId":run.run_id,
-                        "message":"The configured model request failed.",
-                        "code":"MODEL_REQUEST_FAILED"
-                    });
-
-                    write_sse_event(stream, &event).await?;
-                    return Ok(None);
-                };
-
-                while let Ok(event) = event_receiver.try_recv() {
-                    for event in stream_state.push(event)? {
-                        write_sse_event(stream, &event).await?;
-                    }
-                }
-
-                for event in stream_state.fallback(&reply)? {
-                    write_sse_event(stream, &event).await?;
-                }
-
-                let calls = stream_state.calls(&reply);
-
-                let (changes, frontend): (Vec<_>, Vec<_>) =
-                    calls.into_iter().partition(|(_, name, _)| name == state::TOOL);
-
-                let continues = !last && !changes.is_empty() && frontend.is_empty();
-
-                for event in stream_state.finish(run, &reply, continues) {
-                    write_sse_event(stream, &event).await?;
-                }
-
-                if stream_state.failed {
-                    return Ok(None);
-                }
-
-                let changes = changes.into_iter().map(|(id, _, args)| (id, args)).collect();
-
-                return Ok(Some(Generation {
-                    message_id: RunStream::message_id(run, round),
-                    reply,
-                    changes,
-                    frontend,
-                    continues,
-                }));
-            }
+            result = &mut generation => break result,
 
             Some(event) = event_receiver.recv() => {
                 for event in stream_state.push(event)? {
@@ -303,21 +245,82 @@ where
                 }
             }
         }
-    }
-}
+    };
 
-/// The tool calls in EVENTS by ID, name, and arguments, an ID made from PREFIX and the call's
-/// place among them standing in for one the model did not give.
-pub(crate) fn tool_calls(prefix: &str, events: &[Event]) -> Vec<(String, String, Value)> {
-    events
-        .iter()
-        .filter_map(|event| match event {
-            Event::Tool { name, args, id, .. } => Some((id.clone(), name.clone(), args.clone())),
-            _ => None,
-        })
-        .enumerate()
-        .map(|(place, (id, name, args))| (id.unwrap_or_else(|| tool_id(prefix, place)), name, args))
-        .collect()
+    let Ok(reply) = reply else {
+        // A message already started is closed, so the frontend sees a complete one.
+        if stream_state.message_open {
+            let end = json!({"type":"TEXT_MESSAGE_END","messageId":stream_state.message_id});
+
+            write_sse_event(stream, &end).await?;
+        }
+
+        let event = json!({
+            "type":"RUN_ERROR",
+            "threadId":run.thread_id,
+            "runId":run.run_id,
+            "message":"The configured model request failed.",
+            "code":"MODEL_REQUEST_FAILED"
+        });
+
+        write_sse_event(stream, &event).await?;
+        return Ok(None);
+    };
+
+    while let Ok(event) = event_receiver.try_recv() {
+        for event in stream_state.push(event)? {
+            write_sse_event(stream, &event).await?;
+        }
+    }
+
+    for event in stream_state.fallback(&reply)? {
+        write_sse_event(stream, &event).await?;
+    }
+
+    let (changes, frontend): (Vec<_>, Vec<_>) =
+        stream_state.calls.iter().cloned().partition(|(_, name, _)| name == state::TOOL);
+
+    let continues = !last && !changes.is_empty() && frontend.is_empty();
+    let mut changed = false;
+    let mut calls = Vec::new();
+    let mut results = Vec::new();
+
+    // Each change reaches the frontend before the run's closing events, which end its stream.
+    for (id, _, arguments) in &changes {
+        let result = match state::apply(state, arguments, BODY_LIMIT) {
+            Ok(delta) => {
+                write_sse_event(stream, &json!({"type":"STATE_DELTA","delta":delta})).await?;
+                changed = true;
+
+                "The state is updated.".to_owned()
+            }
+
+            Err(error) => format!("The state was not changed: {error}"),
+        };
+
+        calls.push(call(id, state::TOOL, arguments));
+        results.push(json!({"id": format!("{id}-result"), "role": "tool",
+                            "toolCallId": id, "content": result}));
+    }
+
+    calls.extend(frontend.iter().map(|(id, name, arguments)| call(id, name, arguments)));
+
+    for event in stream_state.finish(run, &reply, continues) {
+        write_sse_event(stream, &event).await?;
+    }
+
+    if stream_state.failed {
+        return Ok(None);
+    }
+
+    Ok(Some(Generation {
+        message_id: stream_state.message_id.clone(),
+        text: stream_state.text().to_owned(),
+        calls,
+        results,
+        changed,
+        continues,
+    }))
 }
 
 pub(crate) fn tool_id(prefix: &str, place: usize) -> String {
