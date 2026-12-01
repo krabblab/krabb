@@ -660,6 +660,10 @@ takes the new token. A remote client gets tools and the shell only when its entr
 sets `tools = true` or `shell = true`, whatever the preset. It cannot answer
 approval prompts, so its approval is `off` unless set to `auto`, and `prompt` is
 refused. With `off`, tools that change anything are refused and the turn continues.
+`grants` sets what a remote client may do with its agents: `read` lists them and
+reads the tasks the client started, and `create` also starts and cancels tasks. A
+client without `grants` has both, as in `grants = ["create"]`; an empty list is
+refused, and only remote clients take grants.
 [The MCP plugin](../krabb-plugins/mcp/README.md#serving-krabb-agents) serves these
 agents too. A remote client's ID cannot be a built-in client's, and it takes no
 `worktree`.

@@ -1240,6 +1240,9 @@ struct ClientConfig {
     /// The hash of a remote client's bearer token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     token: Option<String>,
+    /// What a remote client may do with its agents; both grants when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    grants: Option<Vec<remote::Grant>>,
 }
 
 impl Default for ClientConfig {
@@ -1258,6 +1261,7 @@ impl Default for ClientConfig {
             roles: BTreeMap::new(),
             agents: Vec::new(),
             token: None,
+            grants: None,
         }
     }
 }

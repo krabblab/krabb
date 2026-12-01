@@ -52,18 +52,22 @@ krabb service restart
 krabb mcp serve --listen 127.0.0.1:8789
 ```
 
-- The server offers four tools: `agents_list`, `agent_send` (`agent`, `text`,
-  optional `context`), `task_read`, and `task_cancel` (`task`). A message starts a
-  durable task, and messages with the same `context` share one conversation. The
-  daemon, not the plugin, matches the token to a client, so a caller reaches only
-  the agents its client lists and only the tasks it started. A refusal the caller
-  can act on, such as an agent it may not reach, comes back as a tool error.
+- The server offers the tools its client's
+  [grants](../../krabb-docs/configuration.md#remote-agents) allow: `agents_list` and
+  `task_read` (`task`) with `read`, and also `agent_send` (`agent`, `text`, optional
+  `context`) and `task_cancel` (`task`) with `create`. Krabb defines the tools, and
+  marks the read-only ones. A message starts a durable task, and messages with the
+  same `context` share one conversation. The daemon, not the plugin, matches the
+  token to a client, so a caller reaches only the agents its client lists and only
+  the tasks it started. A refusal the caller can act on, such as an agent it may not
+  reach, comes back as a tool error.
 - Over Streamable HTTP, clients POST JSON-RPC to `/mcp` with `Authorization: Bearer
   <token>`. A missing or wrong token gets 401, a browser `Origin` other than a
   loopback one gets 403, an `MCP-Protocol-Version` other than `2025-06-18` gets 400,
   a chunked body gets 411, notifications and client responses get 202, and `GET`
-  gets 405. The server answers with JSON, refuses batches, and keeps no session. It listens only on a loopback address;
-  put a reverse proxy with TLS in front to reach it from elsewhere.
+  gets 405. The server answers with JSON, refuses batches, and keeps no session. It
+  listens only on a loopback address; put a reverse proxy with TLS in front to reach
+  it from elsewhere.
 - Over stdio, an MCP client starts `krabb mcp serve --stdio` itself and sets
   `KRABB_MCP_TOKEN` to the client's token. A wrong token stops the server at once.
   Only MCP messages go to standard output, so `--json` is refused there. Lines are

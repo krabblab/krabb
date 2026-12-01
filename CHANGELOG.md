@@ -80,7 +80,7 @@ Semantic Versioning.
 - Give agents file, Git, shell, browser, and desktop tools with access controls on every platform.
 - Keep each role's data in its own chat and its shell within its files level, using Landlock or the macOS sandbox.
 - Connect agents and tools through ACP, A2A, AG-UI, and MCP.
-- Let other agents reach named Krabb agents over A2A and MCP, each client with its own token.
+- Let other agents reach named Krabb agents over A2A and MCP, each client with its own token and grants.
 - Save memories and organize data across conversations.
 - Run scheduled tasks once and deliver results independently to multiple chats.
 - Send images to supported models and transcribe voice locally.

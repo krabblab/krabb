@@ -87,7 +87,7 @@ async fn stdio(token: Option<&str>, emitter: &mut Emitter) -> krabb_core::Result
     })?;
 
     // A wrong token stops here, before the client's first message gets an answer.
-    match host(emitter, "host/remote.agents", json!({"token": token})).await {
+    match host(emitter, "host/remote.catalog", json!({"token": token})).await {
         Ok(_) => {}
 
         Err(Refusal::Unauthorized) => {
@@ -278,7 +278,7 @@ async fn connection(mut stream: TcpStream, mut emitter: Emitter) -> krabb_core::
 
     // Every request proves its token, so a wrong one is refused whatever it asks, and one Krabb
     // cannot check is refused too.
-    match host(&emitter, "host/remote.agents", json!({"token": token})).await {
+    match host(&emitter, "host/remote.catalog", json!({"token": token})).await {
         Ok(_) => {}
         Err(Refusal::Unauthorized) => return write(&mut stream, 401, None).await,
 
@@ -366,7 +366,7 @@ async fn answer(
         }),
 
         "ping" => json!({}),
-        "tools/list" => json!({"tools": tools()}),
+        "tools/list" => tools(token, emitter).await?,
         "tools/call" => call(&message["params"], token, emitter).await?,
         _ => return Err(Refusal::Rpc(-32601, "This MCP method is not supported.".into())),
     };
@@ -374,66 +374,43 @@ async fn answer(
     Ok(Some(json!({"jsonrpc": "2.0", "id": id, "result": result})))
 }
 
-fn tools() -> Value {
-    let task = json!({"type": "object", "properties": {"task": {"type": "string"}},
-        "required": ["task"]});
+/// The tools this client's grants allow, from Krabb's catalog, so the server never decides
+/// what a client may do.
+async fn tools(token: &str, emitter: &Emitter) -> Result<Value, Refusal> {
+    let catalog = host(emitter, "host/remote.catalog", json!({"token": token})).await?;
 
-    json!([
-        {"name": "agents_list", "description": "List the Krabb agents this client may reach.",
-         "inputSchema": {"type": "object", "properties": {}}},
-        {"name": "agent_send",
-         "description": "Send a message to a Krabb agent. It starts a task; read its result with \
-             task_read.",
-         "inputSchema": {"type": "object", "properties": {
-             "agent": {"type": "string"}, "text": {"type": "string"},
-             "context": {"type": "string",
-                 "description": "Keep messages with the same context in one conversation."}
-         }, "required": ["agent", "text"]}},
-        {"name": "task_read", "description": "Read a task's state and, once done, its result.",
-         "inputSchema": task},
-        {"name": "task_cancel", "description": "Cancel a task this client started.",
-         "inputSchema": task}
-    ])
+    let tools = catalog["operations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|operation| {
+            json!({
+                "name": operation["name"],
+                "description": operation["description"],
+                "inputSchema": operation["input"],
+                "annotations": {"readOnlyHint": operation["mutates"] == false},
+            })
+        })
+        .collect::<Vec<_>>();
+
+    Ok(json!({"tools": tools}))
 }
 
-/// Runs one tool. A refusal the caller can act on is a tool error, which the client's model
-/// sees, and only a bad token refuses the request itself.
+/// Runs one tool as a Krabb operation. A refusal the caller can act on is a tool error, which
+/// the client's model sees; only a bad token or an unknown tool refuses the request itself.
 async fn call(params: &Value, token: &str, emitter: &mut Emitter) -> Result<Value, Refusal> {
-    let arguments = &params["arguments"];
-
-    let host = match params["name"].as_str().unwrap_or_default() {
-        "agents_list" => host(emitter, "host/remote.agents", json!({"token": token})).await,
-
-        "agent_send" => {
-            let id = format!("mcp-{}", unique());
-
-            host(
-                emitter,
-                "host/remote.send",
-                json!({"token": token, "agent": arguments["agent"], "context": arguments["context"],
-                    "id": id, "text": arguments["text"]}),
-            )
-            .await
-        }
-
-        "task_read" => {
-            host(emitter, "host/remote.task", json!({"token": token, "task": arguments["task"]}))
-                .await
-        }
-
-        "task_cancel" => {
-            let task = json!({"token": token, "task": arguments["task"]});
-
-            match host(emitter, "host/remote.cancel", task.clone()).await {
-                Ok(_) => host(emitter, "host/remote.task", task).await,
-                refused => refused,
-            }
-        }
-
-        _ => return Err(Refusal::Rpc(-32602, "This tool does not exist.".into())),
+    let Some(name) = params["name"].as_str() else {
+        return Err(Refusal::Rpc(-32602, "The tool name is missing.".into()));
     };
 
-    match host {
+    let request = json!({
+        "token": token,
+        "operation": name,
+        "arguments": params["arguments"],
+        "id": format!("mcp-{}", unique()),
+    });
+
+    match host(emitter, "host/remote.call", request).await {
         Ok(value) => {
             // MCP requires structured content to be an object.
             let structured = if value.is_object() { value } else { json!({"result": value}) };
@@ -441,6 +418,8 @@ async fn call(params: &Value, token: &str, emitter: &mut Emitter) -> Result<Valu
             Ok(json!({"content": [{"type": "text", "text": structured.to_string()}],
                 "structuredContent": structured}))
         }
+
+        Err(Refusal::Rpc(-32602, message)) => Err(Refusal::Rpc(-32602, message)),
 
         Err(Refusal::Rpc(_, message)) => {
             Ok(json!({"content": [{"type": "text", "text": message}], "isError": true}))
@@ -607,27 +586,52 @@ mod tests {
 
     const TOKEN: &str = "partner-token";
 
+    /// A client granted only `read`.
+    const READER: &str = "reader-token";
+
+    fn operation(name: &str, mutates: bool) -> Value {
+        json!({"name": name, "description": format!("Run {name}."),
+            "input": {"type": "object", "properties": {}}, "mutates": mutates})
+    }
+
     /// A host with one client, one agent, and one finished task.
     fn answers(method: &str, params: &Value) -> krabb_test::host::Answer {
-        if params["token"] != TOKEN {
+        if params["token"] != TOKEN && params["token"] != READER {
             return Err((-32001, "The remote client token is not valid.".into()));
         }
 
-        match method {
-            "host/remote.agents" => Ok(json!({"client": "partner", "agents": ["travel"]})),
+        let mut operations = vec![operation("agents_list", false), operation("task_read", false)];
 
-            "host/remote.send" if params["agent"] == "travel" => {
-                Ok(json!({"task": "task-1", "status": "queued", "context": params["context"]}))
+        if params["token"] == TOKEN {
+            operations.extend([operation("agent_send", true), operation("task_cancel", true)]);
+        }
+
+        let arguments = &params["arguments"];
+
+        match (method, params["operation"].as_str().unwrap_or_default()) {
+            ("host/remote.catalog", _) => {
+                Ok(json!({"client": "partner", "agents": ["travel"], "operations": operations}))
             }
 
-            "host/remote.send" => Err((-32003, "This client may not reach that agent.".into())),
+            (_, "agents_list") => Ok(json!({"client": "partner", "agents": ["travel"]})),
 
-            "host/remote.task" if params["task"] == "task-1" => {
+            (_, "agent_send" | "task_cancel") if params["token"] == READER => {
+                Err((-32005, "This client is not granted that operation.".into()))
+            }
+
+            (_, "agent_send") if arguments["agent"] == "travel" => {
+                Ok(json!({"task": "task-1", "status": "queued", "context": arguments["context"]}))
+            }
+
+            (_, "agent_send") => Err((-32003, "This client may not reach that agent.".into())),
+
+            (_, "task_read") if arguments["task"] == "task-1" => {
                 Ok(json!({"task": "task-1", "state": "completed", "text": "Take the train."}))
             }
 
-            "host/remote.cancel" => Err((-32002, "The task has already ended.".into())),
-            _ => Err((-32004, "Task not found.".into())),
+            (_, "task_cancel") => Err((-32002, "The task has already ended.".into())),
+            (_, "task_read") => Err((-32004, "Task not found.".into())),
+            _ => Err((-32602, "This operation does not exist.".into())),
         }
     }
 
@@ -689,7 +693,48 @@ mod tests {
         let unknown = json!({"jsonrpc": "2.0", "id": 2, "method": "prompts/list"});
 
         assert_eq!(answer(&unknown, TOKEN, &mut emitter).await.unwrap_err().code(), -32601);
-        assert!(answer(&call_tool("missing", json!({})), TOKEN, &mut emitter).await.is_err());
+
+        let missing = answer(&call_tool("missing", json!({})), TOKEN, &mut emitter).await;
+
+        assert_eq!(missing.unwrap_err().code(), -32602);
+    }
+
+    #[tokio::test]
+    async fn the_tools_a_client_sees_and_runs_follow_its_krabb_grants() {
+        let mut emitter = emitter().await;
+        let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+
+        let listed = |reply: Option<Value>| {
+            reply.unwrap()["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|tool| (tool["name"].clone(), tool["annotations"]["readOnlyHint"].clone()))
+                .collect::<Vec<_>>()
+        };
+
+        let everything = listed(answer(&list, TOKEN, &mut emitter).await.unwrap());
+
+        assert_eq!(everything.len(), 4);
+        assert!(everything.contains(&(json!("agent_send"), json!(false))));
+
+        let reading = listed(answer(&list, READER, &mut emitter).await.unwrap());
+
+        assert_eq!(
+            reading,
+            [(json!("agents_list"), json!(true)), (json!("task_read"), json!(true))]
+        );
+
+        let sent = call_tool("agent_send", json!({"agent": "travel", "text": "Hi"}));
+        let refused = answer(&sent, READER, &mut emitter).await.unwrap().unwrap();
+
+        assert_eq!(refused["result"]["isError"], true);
+        assert!(refused["result"]["content"][0]["text"].as_str().unwrap().contains("not granted"));
+
+        let read = call_tool("task_read", json!({"task": "task-1"}));
+        let reply = answer(&read, READER, &mut emitter).await.unwrap().unwrap();
+
+        assert_eq!(reply["result"]["structuredContent"]["text"], "Take the train.");
     }
 
     #[tokio::test]

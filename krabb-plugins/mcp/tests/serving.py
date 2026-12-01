@@ -19,39 +19,62 @@ if not plugin or not os.path.isfile(plugin):
     raise SystemExit(f"No plugin executable at {plugin}. Build it, then set KRABB_MCP_PLUGIN.")
 
 TOKEN = "partner-token"
+READER = "reader-token"
 home = tempfile.mkdtemp(prefix="krabb-mcp-serve-")
 tasks = {}
 
 
-def host(method, params):
-    """The host's answer to a remote-client call: one client, one agent, and its tasks."""
+def operation(name, mutates):
+    return {"name": name, "description": f"Run {name}.", "mutates": mutates,
+            "input": {"type": "object", "properties": {}}}
 
-    if params.get("token") != TOKEN:
+
+def host(method, params):
+    """The host's answer to a remote-client call: one client, one agent, and its tasks. The
+    reader token is granted only `read`."""
+
+    if params.get("token") not in (TOKEN, READER):
         return {"error": {"code": -32001, "message": "The remote client token is not valid."}}
 
-    if method == "host/remote.agents":
+    if method == "host/remote.catalog":
+        operations = [operation("agents_list", False), operation("task_read", False)]
+
+        if params["token"] == TOKEN:
+            operations += [operation("agent_send", True), operation("task_cancel", True)]
+
+        return {"result": {"client": "partner", "agents": ["travel"], "operations": operations}}
+
+    if method != "host/remote.call":
+        return {"error": {"code": -32601, "message": "Unexpected."}}
+
+    name, arguments = params["operation"], params.get("arguments") or {}
+
+    if name in ("agent_send", "task_cancel") and params["token"] == READER:
+        return {"error": {"code": -32005, "message": "This client is not granted that operation."}}
+
+    if name == "agents_list":
         return {"result": {"client": "partner", "agents": ["travel"]}}
 
-    if method == "host/remote.send":
-        if params["agent"] != "travel":
+    if name == "agent_send":
+        if arguments["agent"] != "travel":
             return {"error": {"code": -32003, "message": "This client may not reach that agent."}}
 
         task = f"task-{len(tasks) + 1}"
         tasks[task] = "completed"
 
-        return {"result": {"task": task, "status": "queued", "context": params.get("context")}}
+        return {"result": {"task": task, "status": "queued", "context": arguments.get("context")}}
 
-    if method in ("host/remote.task", "host/remote.cancel"):
-        if params["task"] not in tasks:
+    if name in ("task_read", "task_cancel"):
+        if arguments["task"] not in tasks:
             return {"error": {"code": -32004, "message": "Task not found."}}
 
-        if method == "host/remote.cancel":
+        if name == "task_cancel":
             return {"error": {"code": -32002, "message": "The task has already ended."}}
 
-        return {"result": {"task": params["task"], "state": "completed",
+        return {"result": {"task": arguments["task"], "state": "completed",
                            "text": "Take the train.", "context": "holiday"}}
 
-    return {"error": {"code": -32601, "message": "Unexpected."}}
+    return {"error": {"code": -32602, "message": "This operation does not exist."}}
 
 
 class Plugin:
@@ -175,6 +198,17 @@ try:
     assert post(address, note, origin="https://evil.example")[0] == 403
     assert post(address, note, origin="http://localhost:3000")[0] == 202
     assert post(address, None, method="GET")[0] == 405
+
+    # A client granted only `read` sees and runs only the read-only tools.
+    listed = post(address, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, token=READER)[1]
+    reading = sorted(item["name"] for item in listed["result"]["tools"])
+
+    assert reading == ["agents_list", "task_read"], reading
+
+    refused = post(address, tool("agent_send", {"agent": "travel", "text": "x"}, 2),
+                   token=READER)[1]["result"]
+
+    assert refused["isError"] is True and "not granted" in refused["content"][0]["text"], refused
 
     server.stop()
 

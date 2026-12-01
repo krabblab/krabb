@@ -346,14 +346,19 @@ replaced and refuses one beyond the approval display limit. Hosts without this
 method answer `-32601`, which a plugin must treat as a denial.
 
 A plugin command that serves remote clients, such as `krabb a2a serve`, calls
-`host/remote.agents`, `host/remote.send`, `host/remote.task`, and
-`host/remote.cancel`, each with the remote caller's `token`. The CLI forwards them
-to the daemon, which matches the token's hash to a configured client and acts only
-as that client: `send` takes an `agent` the client lists, a `context`, a request
-`id`, and `text`, and starts a durable task. `task` and `cancel` take a `task` the
-same client started. Refusals use `-32001` for an unknown token, `-32003` for an
-agent the client may not reach, and `-32004` for a task it cannot see. The plugin
-never receives the daemon's IPC token.
+`host/remote.catalog` and `host/remote.call`, each with the remote caller's
+`token`. The CLI forwards them to the daemon, which matches the token's hash to a
+configured client and acts only as that client. `catalog` answers the client, its
+agents, and the `operations` its grants allow, each with a `name`, `description`,
+JSON Schema `input`, and whether it `mutates`, so a server lists them without
+deciding what is allowed. `call` runs one `operation` with its `arguments` and, for
+`agent_send`, a request `id` that replays a repeated request. `agents_list` and
+`task_read` need the `read` grant; `agent_send` (an `agent` the client lists,
+`text`, and an optional `context`) and `task_cancel` need `create`. Tasks are only
+those the same client started. Refusals use `-32001` for an unknown token, `-32003`
+for an agent the client may not reach, `-32004` for a task it cannot see, `-32005`
+for an operation its grants do not allow, and `-32602` for an unknown operation.
+The plugin never receives the daemon's IPC token.
 
 Test plugins with malformed frames, oversized frames, cancellation, process
 exit, unknown methods, and protocol mismatch before publishing an archive.

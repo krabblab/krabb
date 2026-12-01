@@ -220,9 +220,7 @@ pub(crate) async fn agent_request(
             .await
         }
 
-        "host/remote.agents" | "host/remote.send" | "host/remote.task" | "host/remote.cancel" => {
-            Ok(remote_request(id, &method, params).await)
-        }
+        "host/remote.catalog" | "host/remote.call" => Ok(remote_request(id, &method, params).await),
 
         "host/approve" => Ok(agent_approval(id, &params, bridge.approval, |question| {
             confirm_action(false, json, question).unwrap_or(false)

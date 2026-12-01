@@ -546,6 +546,11 @@ responsibility for the outcome and minimizing human coordination effort.
   authorized Krabb operations to external clients. Normalize both directions at
   the plugin boundary and enforce identity, agent scope, and grants in the host.
   Neither direction grants implicit access to the other or unrestricted proxying.
+- Grow the remote catalog that MCP and A2A share, each operation behind a grant:
+  task lists, waits, input, steering, pause and resume; conversations and
+  attachments; task update streams with resumable cursors; and schedules that run
+  only after owner approval. Never expose raw tools, memory, stores, approvals, or
+  configuration to remote clients.
 - Prefer MCP client connections for application integrations when a compatible
   server exposes the required operations. Provide guided connection setup,
   authentication and credential renewal, capability discovery, health reporting,
