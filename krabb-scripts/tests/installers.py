@@ -34,7 +34,7 @@ class Installers(unittest.TestCase):
 
         self.release.mkdir()
 
-        self.bin = self.root / ('local/Krabb/bin' if WINDOWS else 'prefix/bin')
+        self.bin = self.root / 'prefix/bin'
 
         self.bin.mkdir(parents=True)
 
