@@ -4,6 +4,7 @@ use std::{
     os::windows::ffi::OsStrExt,
     sync::mpsc::{Receiver, Sender, channel},
     thread::JoinHandle,
+    time::{Duration, Instant},
 };
 
 use windows_sys::Win32::{
@@ -49,8 +50,11 @@ pub const ALT: u16 = 0x12;
 /// The keys whose messages carry the extended-key flag, as the keyboard sends them.
 const EXTENDED: [u16; 10] = [0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E];
 
-/// How long the program may take to handle each message before Krabb stops waiting.
+/// How long the program may take to handle each message before Krabb asks again.
 const PATIENCE_MS: u32 = 1000;
+
+/// How long a key combination may take in all before Krabb lets the modifiers go.
+const SETTLE: Duration = Duration::from_secs(10);
 
 /// Every right on the desktop for the account that makes it, which no one else holds.
 const DESKTOP_RIGHTS: u32 = 0x01FF | 0x000F_0000;
@@ -295,10 +299,10 @@ impl Desktop {
             // Each key message may bring a character message, and one round trip covers one.
             let posted = 2 * (modifiers.len() + 1);
 
-            settle(window, 2 * posted + 1);
-            drop(held);
+            let settled = settle(window, 2 * posted + 1);
 
-            Ok(())
+            drop(held);
+            settled
         })?
     }
 
@@ -600,9 +604,13 @@ impl Drop for Held {
 }
 
 /// Waits until WINDOW's thread has asked for its next message ROUNDS times, so the messages
-/// posted before have been handled; a hung program ends the wait.
-fn settle(window: HWND, rounds: usize) {
-    for _ in 0..rounds {
+/// posted before have been handled while the modifiers still read as held.
+fn settle(window: HWND, rounds: usize) -> io::Result<()> {
+    let deadline = Instant::now() + SETTLE;
+
+    let mut left = rounds;
+
+    while left > 0 {
         let mut answer = 0;
 
         // SAFETY: WM_NULL does nothing; the call returns once the thread takes sent messages.
@@ -610,10 +618,23 @@ fn settle(window: HWND, rounds: usize) {
             SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, PATIENCE_MS, &mut answer)
         };
 
-        if sent == 0 {
-            return;
+        if sent != 0 {
+            left -= 1;
+            continue;
         }
+
+        // A busy program would read the key after the modifiers are let go, typing it plain.
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "The program did not take the key combination in time; it may not have applied.",
+            ));
+        }
+
+        std::thread::sleep(Duration::from_millis(100));
     }
+
+    Ok(())
 }
 
 fn post_key(window: HWND, key: u16, system: bool) {

@@ -189,7 +189,15 @@ impl Helper {
     }
 
     fn connect(&self) -> io::Result<UnixStream> {
-        let stream = UnixStream::connect(&self.socket)?;
+        // The helper opens its socket to everyone just after binding it, so a refusal here is
+        // a moment to wait out; only the peer check below is final.
+        let stream = UnixStream::connect(&self.socket).map_err(|error| {
+            if error.kind() == io::ErrorKind::PermissionDenied {
+                return io::Error::new(io::ErrorKind::ConnectionRefused, error);
+            }
+
+            error
+        })?;
 
         if peer(&stream)? != self.account {
             return Err(io::Error::new(

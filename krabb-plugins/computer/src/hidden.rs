@@ -85,9 +85,10 @@ pub(super) fn open(
     Ok(json!({"width": width, "height": height}))
 }
 
-/// How long a new session may take to start its helper; CI runners take over a minute.
+/// How long a new session may take to start its helper, leaving the login time within the
+/// host's two-minute limit for one call.
 #[cfg(target_os = "macos")]
-const HELPER_START: std::time::Duration = std::time::Duration::from_secs(150);
+const HELPER_START: std::time::Duration = std::time::Duration::from_secs(90);
 
 /// The helper inside the session of the desktop account USER.
 #[cfg(target_os = "macos")]
@@ -328,7 +329,10 @@ pub(super) fn press_key(value: &str) -> krabb_core::Result<()> {
         None if modifiers.is_empty() => return type_character(name),
 
         None => {
-            let (key, needed) = single(name).and_then(krabb_desktop::key_for).ok_or_else(|| {
+            // `ctrl+A` means the A key, as people write shortcuts, not Ctrl+Shift+A.
+            let character = single(name).map(|character| character.to_ascii_lowercase());
+
+            let (key, needed) = character.and_then(krabb_desktop::key_for).ok_or_else(|| {
                 denied("key must be a supported key name or a character on this keyboard.")
             })?;
 
