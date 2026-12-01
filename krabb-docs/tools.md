@@ -118,7 +118,6 @@ These plugins are outside the supported v0.1 scope.
 | `browser_scroll` | Scroll an owned tab. |
 | `browser_wait` | Wait for a locator. |
 
-
 ### MCP
 
 The MCP plugin bridges requests to MCP servers and offers no model tools of its own.
