@@ -744,8 +744,10 @@ async fn host_shell(
     #[cfg(windows)]
     process.current_dir(shell_directory(root));
 
+    // An inherited PWD names another directory, so the shell would ask getcwd, which the
+    // macOS sandbox refuses because it hides the workspace's parents.
     #[cfg(not(windows))]
-    process.current_dir(root);
+    process.current_dir(root).env("PWD", root);
 
     #[cfg(target_os = "linux")]
     if elevate {
@@ -3359,6 +3361,21 @@ mod tests {
         let _ = fs::remove_dir_all(default_root);
         let _ = fs::remove_dir_all(selected_root);
         let _ = fs::remove_file(outside_file);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shell_starts_with_pwd_naming_its_directory() {
+        let root = test_root("krabb-tools-pwd");
+
+        fs::create_dir_all(&root).unwrap();
+
+        let output = shell("printf %s \"$PWD\"", &root).await.unwrap();
+
+        assert_eq!(String::from_utf8_lossy(&output.stdout), root.display().to_string());
+        assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
