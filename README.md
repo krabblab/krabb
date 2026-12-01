@@ -132,7 +132,7 @@ when a reply does not arrive.
 | Scheduling | Creates and runs scheduled agent tasks. | Scheduler |
 | Background Execution | Runs extended background operations through external agents. | Runner (experimental) |
 | Storage | Persists values, leases, and delivery state. | SQLite |
-| Speech | Transcribes voice recordings with a local Whisper-compatible executable. | Whisper (experimental) |
+| Speech | Transcribes voice recordings with a local Whisper-compatible executable. | Whisper |
 | Terminal Client | Provides an interactive terminal interface to the daemon. | TUI |
 
 Plugins outside the [v0.1 functional test matrix](FUNCTIONAL.md) are experimental,
