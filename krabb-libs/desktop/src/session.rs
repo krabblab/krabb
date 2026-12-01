@@ -34,13 +34,13 @@ const FOREIGN: &str =
     "The desktop helper is from another Krabb version; run the desktop setup again.";
 
 /// The longest message either side reads.
-const LIMIT: u64 = 256 * 1024;
+const LIMIT: u64 = 1024 * 1024;
 
 /// How long either side waits for the other to read or write a message.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The most windows one answer carries, and the longest title or program name in it, which
-/// together keep an answer within the message limit.
+/// together keep an answer within the message limit even when every character is escaped.
 const WINDOWS: usize = 256;
 const TEXT: usize = 256;
 

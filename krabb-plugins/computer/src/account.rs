@@ -227,7 +227,16 @@ fn skip_setup_screens(home: &Path, user: u32) -> Result<(), String> {
             .output()
             .map_err(|error| error.to_string())?;
 
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        let version = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+
+        // A version is digits, dots, and letters; anything else would not be a version.
+        let plain = version.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'.');
+
+        if !output.status.success() || version.is_empty() || !plain {
+            return Err(format!("sw_vers {flag} returned no usable version."));
+        }
+
+        Ok(version)
     };
 
     let mut entries = SETUP_SCREENS
@@ -235,21 +244,16 @@ fn skip_setup_screens(home: &Path, user: u32) -> Result<(), String> {
         .map(|key| format!("    <key>{key}</key>\n    <true/>\n"))
         .collect::<String>();
 
-    let texts = [
+    let versions = [
         ("LastSeenCloudProductVersion", version("-productVersion")?),
         ("LastSeenBuddyBuildVersion", version("-buildVersion")?),
     ];
 
-    for (key, value) in texts {
-        // A version is digits, dots, and letters; anything else would not be a version.
-        if !value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'.') {
-            return Err(format!("sw_vers returned an unexpected version: {value}"));
-        }
-
+    for (key, value) in versions {
         entries.push_str(&format!("    <key>{key}</key>\n    <string>{value}</string>\n"));
     }
 
-    entries.push_str("    <key>LastPrivacyBundleVersion</key>\n    <integer>2</integer>\n");
+    entries.push_str("    <key>LastPrivacyBundleVersion</key>\n    <string>2</string>\n");
 
     // The file is written whole rather than through `defaults`: under sudo, `defaults` reaches
     // the preferences daemon of the person who ran sudo, not the desktop account's.
