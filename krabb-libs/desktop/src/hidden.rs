@@ -1,3 +1,5 @@
+use crate::{Button, Frame};
+
 use std::{
     ffi::OsStr,
     io,
@@ -35,13 +37,6 @@ const MK_RBUTTON: u32 = 0x2;
 /// Every right on the desktop for the account that makes it, which no one else holds.
 const DESKTOP_RIGHTS: u32 = 0x01FF | 0x000F_0000;
 
-/// The mouse button a click uses.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Button {
-    Left,
-    Right,
-}
-
 /// A window on the desktop, where it is on screen.
 pub struct Window {
     pub title: String,
@@ -49,13 +44,6 @@ pub struct Window {
     pub y: i32,
     pub width: u32,
     pub height: u32,
-}
-
-/// A picture of the desktop, as rows of BGRA pixels from the top.
-pub struct Frame {
-    pub width: u32,
-    pub height: u32,
-    pub pixels: Vec<u8>,
 }
 
 type Job = Box<dyn FnOnce() + Send>;

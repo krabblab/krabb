@@ -1,14 +1,38 @@
-//! A hidden Windows desktop the computer plugin owns, the Windows counterpart of Linux's Xvfb.
+//! Private desktops for Krabb's computer plugin, the counterparts of Linux's Xvfb.
 //!
-//! Windows shows and sends input only to the desktop on screen, so programs Krabb starts here
-//! stay out of the person's sight and reach. Screenshots draw each window with `PrintWindow`
-//! into one picture, and input goes to the window under the point as window messages. Most
-//! ordinary programs work; ones that read raw input or draw only through the GPU may not.
+//! On Windows, a hidden desktop keeps the programs Krabb starts out of the person's sight and
+//! reach. Screenshots draw each window with `PrintWindow` into one picture, and input goes to
+//! the window under the point as window messages. Most ordinary programs work; ones that read
+//! raw input or draw only through the GPU may not.
+//!
+//! On macOS, a dedicated account's own login session plays that part. The plugin reaches it
+//! through Screen Sharing on this machine with the Remote Framebuffer protocol, so the person's
+//! session never shows it or receives its input.
 
 #![allow(unsafe_code)]
 
 #[cfg(windows)]
 mod hidden;
 
+#[cfg(unix)]
+mod rfb;
+
 #[cfg(windows)]
-pub use hidden::{Button, Desktop, Frame, Window};
+pub use hidden::{Desktop, Window};
+
+#[cfg(unix)]
+pub use rfb::{Viewer, keysym};
+
+/// A picture of the desktop, as rows of BGRA pixels from the top.
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+/// The mouse button a click uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    Left,
+    Right,
+}

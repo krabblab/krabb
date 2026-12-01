@@ -2022,6 +2022,10 @@ dependencies = [
 name = "krabb-desktop"
 version = "0.1.0-rc.8"
 dependencies = [
+ "aes 0.8.4",
+ "getrandom 0.4.3",
+ "md-5",
+ "num-bigint",
  "windows-sys 0.61.2",
 ]
 

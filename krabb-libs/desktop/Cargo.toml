@@ -1,12 +1,18 @@
 [package]
 name = "krabb-desktop"
-description = "Private hidden desktop for Krabb's computer plugin on Windows"
+description = "Private desktops for Krabb's computer plugin on Windows and macOS"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 publish = false
+
+[target.'cfg(unix)'.dependencies]
+aes = "0.8"
+getrandom.workspace = true
+md-5 = "0.10"
+num-bigint = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
