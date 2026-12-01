@@ -110,7 +110,14 @@ impl Store {
             }
 
             match command.action {
-                Action::Pause | Action::Cancel => task.restart = false,
+                Action::Pause | Action::Cancel => {
+                    task.restart = false;
+
+                    // The person stopped the work, so an answer they gave earlier must not go out.
+                    if let Some(operation) = task.operation.as_mut() {
+                        operation.input = None;
+                    }
+                }
 
                 Action::Steer if next == TaskStatus::Pausing => {
                     task.restart = task.deferred.is_none()
@@ -138,6 +145,22 @@ impl Store {
             if !instruction.is_empty() {
                 task.instruction.push_str("\n\nUser clarification:\n");
                 task.instruction.push_str(instruction);
+            }
+
+            // An answer to a remote task that waits for input goes to that task, not only to
+            // the instructions a later turn reads.
+            let waiting = task
+                .operation
+                .as_ref()
+                .and_then(|operation| operation.receipt.as_ref())
+                .is_some_and(|receipt| receipt.state == krabb_core::operation::State::Waiting);
+
+            if task.observing()
+                && waiting
+                && matches!(command.action, Action::Resume | Action::Steer)
+                && !instruction.is_empty()
+            {
+                task.operation.as_mut().unwrap().input = Some(instruction.to_owned());
             }
 
             if next == TaskStatus::Queued || task.observing() {

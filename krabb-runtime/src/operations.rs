@@ -1,5 +1,5 @@
 use super::*;
-use krabb_core::operation::{self, Query, Receipt, Spec, Start};
+use krabb_core::operation::{self, Input, Query, Receipt, Spec, Start};
 use state::TaskStatus;
 
 /// The plugin trusted as the runner unless the owner selects another one by name.
@@ -267,6 +267,9 @@ pub(crate) async fn start(
     Ok(ToolResult::text("The operation receipt is saved. The host will monitor its handle."))
 }
 
+const UNCONFIRMED: &str = "Krabb could not confirm that your answer reached the remote agent. \
+    Check the remote task before you answer again.";
+
 pub(crate) async fn monitor(
     context: &tasks::Context,
     task: &state::Task,
@@ -331,22 +334,60 @@ pub(crate) async fn monitor(
             .record_operation_cancel(&task.id, key)?;
     }
 
+    let stopped = cancelling
+        || task.status.stopping()
+        || task.status.terminal()
+        || task.status == TaskStatus::Paused;
+
+    let answer = if stopped {
+        None
+    } else {
+        context
+            .sessions
+            .lock()
+            .map_err(|_| crate::state::POISONED)?
+            .take_operation_input(&task.id, key)?
+    };
+
     let query = Query {
         name: operation.spec.name.clone(),
         handle: receipt.handle.clone().ok_or("Operation handle not found.")?,
     };
 
-    let request = Request::call(
-        task.step.saturating_mul(1_000).saturating_add(900),
-        if cancelling { operation::CANCEL } else { operation::INSPECT },
-        serde_json::to_value(query)?,
-    );
+    let (method, params) = match &answer {
+        Some(text) => {
+            let input = Input { name: query.name, handle: query.handle, text: text.clone() };
+
+            (operation::INPUT, serde_json::to_value(input)?)
+        }
+
+        None if cancelling => (operation::CANCEL, serde_json::to_value(query)?),
+        None => (operation::INSPECT, serde_json::to_value(query)?),
+    };
+
+    let request =
+        Request::call(task.step.saturating_mul(1_000).saturating_add(900), method, params);
 
     let result = tokio::select! {
         biased;
-        _ = context.stop.notified() => return Ok(()),
-        _ = cancel.cancelled() => return Ok(()),
-        result = tokio::time::timeout(Duration::from_secs(120), plugin.call(request)) => result,
+        _ = context.stop.notified() => None,
+        _ = cancel.cancelled() => None,
+
+        result = tokio::time::timeout(Duration::from_secs(120), plugin.call(request)) => {
+            Some(result)
+        }
+    };
+
+    let Some(result) = result else {
+        if answer.is_some() {
+            context.sessions.lock().map_err(|_| crate::state::POISONED)?.refuse_operation_input(
+                &task.id,
+                key,
+                UNCONFIRMED,
+            )?;
+        }
+
+        return Ok(());
     };
 
     let result = match result {
@@ -360,7 +401,31 @@ pub(crate) async fn monitor(
         store.retry_operation_cancel(&task.id, key)?;
     }
 
-    match result.and_then(|response| read_receipt(response, "Operation inspection")) {
+    // An answer is a remote effect, so one Krabb cannot confirm is reported, never resent.
+    if answer.is_some() {
+        let refusal = match &result {
+            Ok(response) => response.error.as_ref().map(|error| error.code),
+            Err(_) => Some(-32000),
+        };
+
+        if let Some(code) = refusal {
+            let text = if code == -32601 {
+                "This runner cannot pass your answer to the remote task. Cancel the task and \
+                 delegate it again with your answer."
+            } else {
+                UNCONFIRMED
+            };
+
+            store.refuse_operation_input(&task.id, key, text)?;
+            return Ok(());
+        }
+
+        store.answered_operation(&task.id, key)?;
+    }
+
+    let label = if answer.is_some() { "Operation answer" } else { "Operation inspection" };
+
+    match result.and_then(|response| read_receipt(response, label)) {
         Ok(receipt) => {
             let terminal = receipt.state.terminal();
 

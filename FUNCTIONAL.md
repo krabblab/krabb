@@ -40,6 +40,7 @@ plugins and do not have separate manual checks.
 | Ollama     | [x]    |
 | OpenAI     | [x]    |
 | OpenRouter | [x]    |
+| Runner     | [ ]    |
 | Scheduler  | [x]    |
 | Signal     | [x]    |
 | Slack      | [x]    |

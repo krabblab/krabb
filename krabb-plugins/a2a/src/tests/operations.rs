@@ -214,3 +214,95 @@ async fn discovery_declares_cancellation_and_refuses_unsupported_methods() {
         .is_err()
     );
 }
+
+#[tokio::test]
+async fn an_answer_continues_the_waiting_remote_task() {
+    let metadata = card("MOCK_ENDPOINT", false);
+
+    let (base, server) = mock_server(vec![
+        ("application/json".into(), metadata),
+        ("application/json".into(), response("TASK_STATE_WORKING")),
+    ])
+    .await;
+
+    let input = operation::Input {
+        name: "delegate".into(),
+        handle: json!({"card":base, "endpoint":format!("{base}/rpc"), "task":"remote-task-1"})
+            .to_string(),
+        text: "Use the 2025 report.".into(),
+    };
+
+    let (output, _events) = tokio::sync::mpsc::channel(8);
+    let mut emitter = krabb_core::plugin::Emitter::new(output);
+
+    let result = crate::operation::call(
+        &client(),
+        1,
+        operation::INPUT,
+        serde_json::to_value(&input).unwrap(),
+        &mut emitter,
+        &A2aConfig::default(),
+    )
+    .await
+    .unwrap();
+
+    let receipt: Receipt = serde_json::from_value(result.result.unwrap()).unwrap();
+
+    assert_eq!(receipt.state, State::Running);
+    assert_eq!(receipt.handle.as_deref(), Some(input.handle.as_str()));
+
+    let requests = server.await.unwrap();
+
+    let sent = requests
+        .iter()
+        .filter_map(|request| request.split_once("\r\n\r\n"))
+        .filter_map(|(_, body)| serde_json::from_str::<Value>(body).ok())
+        .find(|value| value["method"] == "SendMessage")
+        .unwrap();
+
+    assert_eq!(sent["params"]["message"]["taskId"], "remote-task-1");
+    assert_eq!(sent["params"]["message"]["parts"][0]["text"], "Use the 2025 report.");
+}
+
+#[tokio::test]
+async fn a_message_acknowledging_an_answer_does_not_end_the_operation() {
+    let (base, server) = mock_server(vec![
+        ("application/json".into(), card("MOCK_ENDPOINT", false)),
+        (
+            "application/json".into(),
+            json!({"jsonrpc":"2.0","id":1,"result":{
+                "messageId":"reply-1","role":"ROLE_AGENT","parts":[{"text":"Thanks, working on it."}]
+            }})
+            .to_string(),
+        ),
+    ])
+    .await;
+
+    let input = operation::Input {
+        name: "delegate".into(),
+        handle: json!({"card":base, "endpoint":format!("{base}/rpc"), "task":"remote-task-1"})
+            .to_string(),
+        text: "Use the 2025 report.".into(),
+    };
+
+    let (output, _events) = tokio::sync::mpsc::channel(8);
+    let mut emitter = krabb_core::plugin::Emitter::new(output);
+
+    let result = crate::operation::call(
+        &client(),
+        1,
+        operation::INPUT,
+        serde_json::to_value(&input).unwrap(),
+        &mut emitter,
+        &A2aConfig::default(),
+    )
+    .await
+    .unwrap();
+
+    let receipt: Receipt = serde_json::from_value(result.result.unwrap()).unwrap();
+
+    assert_eq!(receipt.state, State::Running);
+    assert!(receipt.result.is_none());
+
+    server.await.unwrap();
+}

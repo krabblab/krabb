@@ -1,7 +1,7 @@
 use super::*;
 
 use krabb_core::{
-    operation::{self, Query, Receipt, Spec, Start, State},
+    operation::{self, Input, Query, Receipt, Spec, Start, State},
     types::ToolResult,
 };
 
@@ -59,6 +59,10 @@ pub(super) async fn call(
 
         operation::INSPECT | operation::CANCEL | operation::RESULT => {
             inspect(client, method, serde_json::from_value(params)?, emitter, config).await?
+        }
+
+        operation::INPUT => {
+            answer(client, serde_json::from_value(params)?, emitter, config).await?
         }
 
         _ => return Ok(Response::fail(id, -32601, "Unsupported operation method.")),
@@ -165,14 +169,7 @@ async fn inspect(
     query.validate()?;
     check_name(&query.name)?;
 
-    let handle: Handle = serde_json::from_str(&query.handle)?;
-
-    validate_url(&handle.card)?;
-    validate_url(&handle.endpoint)?;
-
-    if handle.task.is_empty() || handle.task.len() > ID_LIMIT {
-        return Err(krabb_core::Error::Denied("Invalid remote operation handle.".into()));
-    }
+    let handle = Handle::read(&query.handle)?;
 
     let result = execute_with(
         client,
@@ -201,6 +198,63 @@ async fn inspect(
     }
 
     Ok(receipt)
+}
+
+/// Continues the waiting remote task with the person's answer, as A2A does: a message that
+/// names the task. The receipt is the task's state after the agent took the answer.
+async fn answer(
+    client: &reqwest::Client,
+    input: Input,
+    emitter: &mut Emitter,
+    config: &A2aConfig,
+) -> krabb_core::Result<Receipt> {
+    input.validate()?;
+    check_name(&input.name)?;
+
+    let handle = Handle::read(&input.handle)?;
+
+    let result = execute_with(
+        client,
+        A2aRequest {
+            action: "send".into(),
+            card: Some(handle.card),
+            context: None,
+            task: Some(handle.task),
+            prompt: input.text,
+            stream: Some(false),
+            return_immediately: true,
+            message: None,
+            endpoint: Some(handle.endpoint),
+        },
+        emitter,
+        config,
+    )
+    .await?;
+
+    // A message in reply only acknowledges the answer, so the task's own state comes from
+    // the next inspection rather than ending the operation with that message.
+    let mut result = result;
+
+    if result["status"] == "message" {
+        result["status"] = json!("working");
+    }
+
+    receipt(result, Some(input.handle))
+}
+
+impl Handle {
+    fn read(text: &str) -> krabb_core::Result<Self> {
+        let handle: Self = serde_json::from_str(text)?;
+
+        validate_url(&handle.card)?;
+        validate_url(&handle.endpoint)?;
+
+        if handle.task.is_empty() || handle.task.len() > ID_LIMIT {
+            return Err(krabb_core::Error::Denied("Invalid remote operation handle.".into()));
+        }
+
+        Ok(handle)
+    }
 }
 
 fn check_name(name: &str) -> krabb_core::Result<()> {

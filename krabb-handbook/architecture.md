@@ -274,12 +274,16 @@ the model supplies one contextual message through the host-owned `task_classify`
 Elapsed time and tool activity alone never create waiting messages.
 Background execution has two capability modes with the same durability guarantees.
 Minimal execution uses ordinary bounded, checkpointed agent turns in the host.
-Extended execution uses the optional [runner plugin](../krabb-plugins/runner/README.md).
-The host owns one generic registry, durable identity/checkpoints, permissions,
-resource accounting, control receipts, recovery coordination, and pending delivery.
-Runner owns extended execution machinery and negotiates start, inspection/events,
-supported interruption, and collection capabilities. Core contains only normalized
-contracts. Scheduler triggers are independent of either mode.
+Extended execution uses the optional [runner
+plugin](../krabb-plugins/runner/README.md). The host owns one generic registry,
+durable identity/checkpoints, permissions, resource accounting, control receipts,
+recovery coordination, and pending delivery. Runner owns extended execution
+machinery and negotiates start, inspection/events, supported interruption, answers
+to waiting work, and collection capabilities. Core contains only normalized
+contracts. `operation.input` needs no declaration flag: an older runner answers
+`-32601`, and the host takes the answer from its store before sending it, so an
+interrupted send is never repeated. Scheduler triggers are independent of either
+mode.
 
 New extended tools are advertised only for runner and its negotiated operations.
 The initial runner operation delegates to a durable external A2A backend using the

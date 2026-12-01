@@ -130,7 +130,7 @@ when a reply does not arrive.
 | MCP | Connects MCP servers and exposes their tools and resources. | MCP (experimental) |
 | Memory | Saves and searches scoped agent memories. | Memory |
 | Scheduling | Creates and runs scheduled agent tasks. | Scheduler |
-| Background Execution | Runs extended background operations through external agents. | Runner (experimental) |
+| Background Execution | Runs extended background operations through external agents. | Runner |
 | Storage | Persists values, leases, and delivery state. | SQLite |
 | Speech | Transcribes voice recordings with a local Whisper-compatible executable. | Whisper |
 | Terminal Client | Provides an interactive terminal interface to the daemon. | TUI |

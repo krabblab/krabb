@@ -8,6 +8,10 @@ pub const START: &str = "operation.start";
 pub const INSPECT: &str = "operation.inspect";
 pub const CANCEL: &str = "operation.cancel";
 pub const RESULT: &str = "operation.result";
+
+/// Sends a person's answer to an operation that waits for input. A runner without it answers
+/// `-32601`, so hosts must not treat it as part of every runner.
+pub const INPUT: &str = "operation.input";
 pub const LIMIT: usize = 256 * 1024;
 const PAYLOAD_LIMIT: usize = 64 * 1024;
 pub const HANDLE_LIMIT: usize = 4_096;
@@ -35,6 +39,14 @@ pub struct Start {
 pub struct Query {
     pub name: String,
     pub handle: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Input {
+    pub name: String,
+    pub handle: String,
+    pub text: String,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -106,6 +118,18 @@ impl Start {
 impl Query {
     pub fn validate(&self) -> Result<()> {
         if !identity(&self.name) || self.handle.is_empty() || self.handle.len() > HANDLE_LIMIT {
+            return Err(invalid());
+        }
+
+        Ok(())
+    }
+}
+
+impl Input {
+    pub fn validate(&self) -> Result<()> {
+        Query { name: self.name.clone(), handle: self.handle.clone() }.validate()?;
+
+        if self.text.trim().is_empty() || self.text.len() > PAYLOAD_LIMIT {
             return Err(invalid());
         }
 
@@ -196,5 +220,17 @@ mod tests {
         );
 
         assert!(Query { name: "delegate".into(), handle: "x".repeat(4_097) }.validate().is_err());
+    }
+
+    #[test]
+    fn an_answer_is_bounded_text_for_a_valid_handle() {
+        let input =
+            Input { name: "delegate".into(), handle: "opaque".into(), text: "Use 2025.".into() };
+
+        input.validate().unwrap();
+
+        assert!(Input { text: "  ".into(), ..input.clone() }.validate().is_err());
+        assert!(Input { text: "x".repeat(64 * 1024 + 1), ..input.clone() }.validate().is_err());
+        assert!(Input { handle: String::new(), ..input }.validate().is_err());
     }
 }
