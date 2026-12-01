@@ -626,8 +626,8 @@ impl Server {
             }
         }
 
-        let mut child = command
-            .spawn()
+        let mut child = spawn(&mut command)
+            .await
             .map_err(|error| denied(&format!("Codex app-server could not start: {error}.")))?;
 
         let output =
@@ -1081,10 +1081,11 @@ async fn check_version(
     Ok(())
 }
 
-async fn executable_output(command: &mut Command) -> std::io::Result<std::process::Output> {
+/// Starts COMMAND, trying again for a moment while an update still writes the program.
+async fn spawn(command: &mut Command) -> std::io::Result<tokio::process::Child> {
     for attempt in 0..3 {
-        match command.output().await {
-            Err(error) if attempt < 2 && executable_busy(&error) => {
+        match command.spawn() {
+            Err(error) if attempt < 2 && krabb_process::busy(&error) => {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
 
@@ -1095,17 +1096,8 @@ async fn executable_output(command: &mut Command) -> std::io::Result<std::proces
     unreachable!()
 }
 
-fn executable_busy(error: &std::io::Error) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        error.raw_os_error() == Some(26)
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = error;
-        false
-    }
+async fn executable_output(command: &mut Command) -> std::io::Result<std::process::Output> {
+    spawn(command).await?.wait_with_output().await
 }
 
 fn binary() -> OsString {
@@ -1524,11 +1516,12 @@ mod tests {
         assert!(!version_reported(true, ""));
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn retries_temporary_executable_busy_errors() {
-        assert!(super::executable_busy(&std::io::Error::from_raw_os_error(26)));
-        assert!(!super::executable_busy(&std::io::Error::from_raw_os_error(2)));
+        let busy = if cfg!(windows) { 32 } else { 26 };
+
+        assert!(krabb_process::busy(&std::io::Error::from_raw_os_error(busy)));
+        assert!(!krabb_process::busy(&std::io::Error::from_raw_os_error(2)));
     }
 
     #[test]

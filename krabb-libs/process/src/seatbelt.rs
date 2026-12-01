@@ -60,6 +60,18 @@ pub(crate) const PROFILE: &str = r#"(version 1)
     (subpath "/dev/fd"))
 "#;
 
+/// The rule that keeps a command from starting sudo, which macOS has no no-new-privileges lock to
+/// refuse. The system volume is sealed and apart from the data volume, so no hard link can give
+/// sudo another path.
+const NO_SUDO: &str = "(deny process-exec (literal \"/usr/bin/sudo\"))\n";
+
+/// Allows everything a command could do anyway, except starting sudo, for the commands that run
+/// outside the sandbox without being approved as admin commands. A launchd job or an app opened
+/// through LaunchServices would start outside this profile, where sudo is open again.
+pub(crate) fn unprivileged() -> String {
+    format!("(version 1)\n(allow default)\n(deny job-creation lsopen)\n{NO_SUDO}")
+}
+
 /// The profile with a read rule for each SYSTEM part, a denial for each HIDDEN path, and a grant
 /// for the TEMP parameter and each granted path, passed as `SYSTEM<n>`, `HIDDEN<n>`, and
 /// `GRANT<n>` parameters so no path is ever spliced into the profile text; WRITABLE says which
@@ -91,6 +103,8 @@ pub(crate) fn profile(system: usize, hidden: usize, writable: &[bool]) -> String
         ));
     }
 
+    // Last, so no grant can allow sudo again.
+    profile.push_str(NO_SUDO);
     profile
 }
 
@@ -107,7 +121,7 @@ pub(crate) fn available() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{PROFILE, available, profile};
+    use super::{NO_SUDO, PROFILE, available, profile};
 
     #[test]
     fn applies_profiles_on_this_mac() {
@@ -128,5 +142,28 @@ mod tests {
         let grant = profile.find("(param \"GRANT0\")");
 
         assert!(system < denial && denial < grant && system.is_some());
+    }
+
+    #[test]
+    fn no_grant_can_allow_sudo_again() {
+        assert!(profile(1, 1, &[true, false]).ends_with(NO_SUDO));
+    }
+
+    #[test]
+    fn an_unprivileged_command_cannot_start_sudo() {
+        let sudo = |mut command: std::process::Command| {
+            command.args(["-c", "sudo -n true"]).output().unwrap().status.success()
+        };
+
+        assert!(!sudo(crate::unprivileged("/bin/sh")));
+
+        let plain = crate::unprivileged("/bin/sh").args(["-c", "echo fine"]).output().unwrap();
+
+        assert!(plain.status.success(), "{}", String::from_utf8_lossy(&plain.stderr));
+
+        // The runners let sudo run without a password, so the check above is not vacuous there.
+        if std::env::var_os("CI").is_some() {
+            assert!(sudo(std::process::Command::new("/bin/sh")));
+        }
     }
 }

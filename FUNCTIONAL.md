@@ -31,6 +31,7 @@ plugins and do not have separate manual checks.
 | AG-UI      | [ ]    |
 | Anthropic  | [x]    |
 | Codex      | [x]    |
+| Computer   | [ ]    |
 | Discord    | [x]    |
 | Gemini     | [x]    |
 | Local      | [ ]    |

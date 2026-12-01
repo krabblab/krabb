@@ -6,8 +6,8 @@ run-name: >-
 on:
   push:
     branches: [main]
+  # Every base, so a pull request stacked on another one gets its checks too.
   pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:

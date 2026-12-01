@@ -15,8 +15,22 @@ pub struct Packages {
 }
 
 const SYSTEM: &[&str] = &[
-    "apt", "apt-get", "aptitude", "dnf", "yum", "zypper", "pacman", "apk", "snap", "port", "dpkg",
-    "rpm", "emerge", "choco", "msiexec",
+    "apt",
+    "apt-get",
+    "aptitude",
+    "dnf",
+    "yum",
+    "zypper",
+    "pacman",
+    "apk",
+    "snap",
+    "port",
+    "dpkg",
+    "rpm",
+    "emerge",
+    "choco",
+    "msiexec",
+    "softwareupdate",
 ];
 
 const USER: &[&str] = &[
@@ -150,6 +164,16 @@ fn action<'a>(manager: &str, args: &'a [&'a str]) -> Option<(Action, &'a [&'a st
                 Action::Remove
             } else {
                 return None;
+            };
+
+            Some((action, rest))
+        }
+
+        "softwareupdate" => {
+            let action = match first {
+                "-i" | "--install" => Action::Install,
+                "-l" | "--list" | "--history" => Action::Query,
+                _ => return None,
             };
 
             Some((action, rest))
