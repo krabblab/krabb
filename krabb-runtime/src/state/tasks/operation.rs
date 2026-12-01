@@ -480,7 +480,7 @@ impl Store {
     pub fn answered_operation(&mut self, id: &str, key: &str) -> std::io::Result<()> {
         let task = self.task(id)?;
 
-        if !task.operation.as_ref().is_some_and(|operation| operation.start.id == key) {
+        if task.operation.as_ref().is_none_or(|operation| operation.start.id != key) {
             return Ok(());
         }
 
@@ -502,7 +502,7 @@ impl Store {
     ) -> std::io::Result<()> {
         let task = self.task(id)?;
 
-        if !task.operation.as_ref().is_some_and(|operation| operation.start.id == key) {
+        if task.operation.as_ref().is_none_or(|operation| operation.start.id != key) {
             return Ok(());
         }
 
