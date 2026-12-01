@@ -29,7 +29,7 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::{
         CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, ChildWindowFromPointEx, GUITHREADINFO,
         GetGUIThreadInfo, GetSystemMetrics, GetWindowRect, GetWindowThreadProcessId, IsIconic,
-        IsWindowVisible, PW_RENDERFULLCONTENT, PostMessageW, SM_CXSCREEN, SM_CYSCREEN,
+        IsWindow, IsWindowVisible, PW_RENDERFULLCONTENT, PostMessageW, SM_CXSCREEN, SM_CYSCREEN,
         SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK,
         WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_RBUTTONDOWN,
         WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
@@ -624,6 +624,12 @@ fn settle(window: HWND, rounds: usize) -> io::Result<()> {
         if sent != 0 {
             left -= 1;
             continue;
+        }
+
+        // A key such as Ctrl+W or Alt+F4 may close the window, which then took the key.
+        // SAFETY: IsWindow only reads whether the handle still names a window.
+        if unsafe { IsWindow(window) } == 0 {
+            return Ok(());
         }
 
         // A busy program would read the key after the modifiers are let go, typing it plain.
