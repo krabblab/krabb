@@ -338,6 +338,13 @@ with the completed reply. Bridges should preserve opaque context and thought
 signatures with assistant tool calls. The host has a bounded live continuation
 cache for clients that omit these fields; it does not survive a daemon restart.
 
+Agent plugins that relay an external agent's permission request call
+`host/approve` with a `question`, and the host answers `{"approved": bool}` from
+the approval mode: off denies, auto allows, and prompt asks the person, while JSON
+and non-interactive runs deny. The host shows the question with control characters
+replaced and refuses one beyond the approval display limit. Hosts without this
+method answer `-32601`, which a plugin must treat as a denial.
+
 Test plugins with malformed frames, oversized frames, cancellation, process
 exit, unknown methods, and protocol mismatch before publishing an archive.
 
