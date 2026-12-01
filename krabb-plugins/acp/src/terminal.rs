@@ -222,11 +222,11 @@ pub(crate) fn command_line(
     Ok(line)
 }
 
-/// A program word cmd reads as one word without quotes.
+/// A program word cmd reads as one word without quotes. A `/` would end it, as in `dir/w`.
 fn plain(part: &str) -> bool {
     !part.is_empty()
         && part.chars().all(|character| {
-            character.is_alphanumeric() || matches!(character, '.' | '_' | '-' | ':' | '\\' | '/')
+            character.is_alphanumeric() || matches!(character, '.' | '_' | '-' | ':' | '\\')
         })
 }
 

@@ -29,6 +29,15 @@ fn arguments_reach_the_program_as_single_words() {
     let spaced = json!({"command": r"C:\Program Files\x.exe", "args": ["a"]});
 
     assert_eq!(line(spaced, true).unwrap(), r#""C:\Program Files\x.exe" "a""#);
+
+    let operator = json!({"command": "a&b", "args": ["x"]});
+
+    assert_eq!(line(operator, true).unwrap(), r#""a&b" "x""#);
+
+    let slashed = json!({"command": "./node_modules/.bin/eslint", "args": ["src"]});
+
+    assert_eq!(line(slashed, true).unwrap(), r#""./node_modules/.bin/eslint" "src""#);
+    assert!(line(json!({"command": "%COMSPEC%", "args": ["x"]}), true).is_err());
 }
 
 #[test]

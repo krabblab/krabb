@@ -42,14 +42,15 @@ and under Krabb's approval mode.
   each command asks for approval like any other shell command. A command without
   arguments runs as shell text. With arguments, every part is quoted as one
   word, except a plain program name on Windows, since cmd does not run a quoted
-  builtin such as `dir`. On Windows an argument may not contain `"`, `%`, or `!`. `cwd` must
-  be a path inside the workspace, and the command stops if changing to it fails.
-  A terminal with environment variables is refused, since the shell tool cannot
-  set them. `terminal/output`, `terminal/wait_for_exit`, `terminal/kill`, and
-  `terminal/release` answer from the finished result. Output is stdout followed
-  by stderr, keeping its end within `outputByteLimit`. The exit status carries
-  the exit code only, so a command stopped by a signal reports neither a code
-  nor a signal. An agent may keep 16 terminals until it releases one.
+  builtin such as `dir`. On Windows an argument may not contain `"`, `%`, or
+  `!`. `cwd` must be a path inside the workspace, and the command stops if
+  changing to it fails. A terminal with environment variables is refused, since
+  the shell tool cannot set them. `terminal/output`, `terminal/wait_for_exit`,
+  `terminal/kill`, and `terminal/release` answer from the finished result.
+  Output is stdout followed by stderr, keeping its end within `outputByteLimit`.
+  The exit status carries the exit code only, so a command stopped by a signal
+  reports neither a code nor a signal. An agent may keep 16 terminals until it
+  releases one.
 
 In prompt mode, an agent that asks permission before a write or a terminal
 command gets two questions: its own permission request, then Krabb's approval of
