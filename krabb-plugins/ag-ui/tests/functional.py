@@ -19,6 +19,9 @@ plugin = os.environ.get("KRABB_AG_UI_PLUGIN")
 if not plugin:
     raise SystemExit("Set KRABB_AG_UI_PLUGIN to the built plugin executable.")
 
+if not os.path.isfile(plugin):
+    raise SystemExit(f"No plugin executable at {plugin}. Build it, then set KRABB_AG_UI_PLUGIN.")
+
 home = tempfile.mkdtemp(prefix="krabb-ag-ui-")
 token = secrets.token_hex(24)
 
