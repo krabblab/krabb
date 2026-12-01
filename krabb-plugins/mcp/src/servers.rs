@@ -8,7 +8,7 @@ use super::*;
 
 use krabb_core::types::{TEXT_LIMIT, ToolContent, ToolResult, ToolSpec};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{collections::BTreeSet, path::PathBuf};
 
 /// The most servers, and tools per server, Krabb keeps.
 const SERVER_LIMIT: usize = 32;
@@ -17,9 +17,18 @@ const TOOL_LIMIT: usize = 64;
 /// The most tools offered to the model across all servers, so they cannot crowd its context.
 const OFFERED_LIMIT: usize = 128;
 
+/// The most pages of a server's tool list read, as a bound on a server that never ends it.
+const PAGE_LIMIT: usize = 8;
+
 /// The largest schema and description kept for one tool, so a server cannot flood the model.
 const SCHEMA_LIMIT: usize = 16 * 1024;
 const DESCRIPTION_LIMIT: usize = 1024;
+
+/// The longest tool name the host accepts.
+const NAME_LIMIT: usize = 128;
+
+/// The largest image the host accepts in a tool result, decoded.
+const IMAGE_LIMIT: usize = 4 * 1024 * 1024;
 
 /// The largest registry file read back.
 const REGISTRY_LIMIT: u64 = 4 * 1024 * 1024;
@@ -91,25 +100,37 @@ impl Registry {
 
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
+
+            // The registry can hold a bearer token, so even its folder is the owner's alone.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+
+                std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+            }
         }
 
-        // The registry can hold a server's bearer token, so only the owner may read it.
         krabb_file::save(&path, serde_json::to_vec_pretty(self)?)?;
         krabb_file::private(&path)?;
 
         Ok(())
     }
 
+    /// The tools offered to the model, each checked as the host checks it, so a file edited by
+    /// hand cannot offer one the host would refuse.
     pub(crate) fn specs(&self) -> Vec<ToolSpec> {
+        let mut seen = BTreeSet::new();
+
         self.servers
             .iter()
             .flat_map(|server| &server.tools)
-            .take(OFFERED_LIMIT)
             .map(|tool| ToolSpec {
                 name: tool.name.clone(),
                 description: tool.description.clone(),
                 schema: tool.schema.clone(),
             })
+            .filter(|spec| spec.validate().is_ok() && seen.insert(spec.name.clone()))
+            .take(OFFERED_LIMIT)
             .collect()
     }
 
@@ -122,11 +143,39 @@ impl Registry {
                 .map(|found| (server, found))
         })
     }
+
+    /// The tool names other servers already offer.
+    fn taken(&self, except: &str) -> BTreeSet<String> {
+        self.servers
+            .iter()
+            .filter(|server| server.name != except)
+            .flat_map(|server| server.tools.iter().map(|tool| tool.name.clone()))
+            .collect()
+    }
+
+    fn offered(&self, except: &str) -> usize {
+        self.servers
+            .iter()
+            .filter(|server| server.name != except)
+            .map(|server| server.tools.len())
+            .sum()
+    }
 }
 
-/// Sends one MCP request to SERVER and returns its result. HTTP servers get the initialize
-/// handshake first, as stdio children already do.
+/// Sends one MCP request to SERVER and returns its result, within one deadline for the whole
+/// exchange. HTTP servers get the initialize handshake first, as stdio children already do.
 async fn exchange(
+    client: &Client,
+    transport: &Transport,
+    method: &str,
+    params: Value,
+) -> krabb_core::Result<Value> {
+    timeout(DEADLINE, exchange_within(client, transport, method, params))
+        .await
+        .map_err(|_| denied("The MCP server took too long to answer"))?
+}
+
+async fn exchange_within(
     client: &Client,
     transport: &Transport,
     method: &str,
@@ -150,14 +199,14 @@ async fn exchange(
             let started =
                 http(client, &json!({"url": url, "token": token, "request": initialize})).await?;
 
-            if started.get("error").is_some() {
-                return Err(denied("The MCP server refused to initialize"));
+            if started.get("error").is_some() || started["result"]["protocolVersion"] != VERSION {
+                return Err(denied(
+                    "The MCP server refused to initialize or uses another protocol version",
+                ));
             }
 
-            let session = started["session_id"].clone();
-            let version = started["result"]["protocolVersion"].clone();
-            let base = json!({"url": url, "token": token, "session_id": session,
-                "protocol_version": version});
+            let base = json!({"url": url, "token": token, "session_id": started["session_id"],
+                "protocol_version": VERSION});
 
             let mut note = base.clone();
 
@@ -181,41 +230,74 @@ async fn exchange(
     Ok(response.get("result").cloned().unwrap_or(Value::Null))
 }
 
-/// The server's tools, bounded and named for Krabb.
+/// The server's tools, each one the host would accept and none whose name another server's
+/// tools already use.
 async fn discover(
     client: &Client,
     server: &str,
     transport: &Transport,
+    taken: &BTreeSet<String>,
 ) -> krabb_core::Result<Vec<Tool>> {
-    let listed = exchange(client, transport, "tools/list", json!({})).await?;
-    let mut tools = Vec::new();
+    let mut listed = Vec::new();
+    let mut cursor = Value::Null;
 
-    for tool in listed["tools"].as_array().into_iter().flatten().take(TOOL_LIMIT) {
-        let Some(remote) = tool["name"].as_str().filter(|name| !name.is_empty()) else {
-            continue;
-        };
+    for _ in 0..PAGE_LIMIT {
+        let params = if cursor.is_null() { json!({}) } else { json!({"cursor": cursor}) };
 
-        let schema = tool.get("inputSchema").cloned().unwrap_or(json!({"type": "object"}));
+        let page = exchange(client, transport, "tools/list", params).await?;
 
-        if serde_json::to_vec(&schema)?.len() > SCHEMA_LIMIT || schema["type"] != "object" {
-            continue;
+        listed.extend(page["tools"].as_array().into_iter().flatten().cloned());
+        cursor = page["nextCursor"].clone();
+
+        if cursor.is_null() || listed.len() >= TOOL_LIMIT {
+            break;
         }
-
-        let description = tool["description"]
-            .as_str()
-            .map(|text| text.chars().take(DESCRIPTION_LIMIT).collect::<String>());
-
-        tools.push(Tool {
-            name: tool_name(server, remote),
-            remote: remote.to_owned(),
-            description,
-            schema,
-        });
     }
 
-    tools.dedup_by(|a, b| a.name == b.name);
+    let mut names = taken.clone();
+    let mut tools = Vec::new();
+
+    for tool in &listed {
+        if tools.len() == TOOL_LIMIT {
+            break;
+        }
+
+        if let Some(kept) = keep(server, tool)
+            && names.insert(kept.name.clone())
+        {
+            tools.push(kept);
+        }
+    }
 
     Ok(tools)
+}
+
+/// A listed tool as Krabb offers it, or nothing when the host would refuse it.
+fn keep(server: &str, tool: &Value) -> Option<Tool> {
+    let remote = tool["name"].as_str().filter(|name| !name.is_empty())?;
+    let name = tool_name(server, remote);
+
+    let mut schema = tool.get("inputSchema").cloned().unwrap_or(json!({"type": "object"}));
+
+    // A tool without arguments may omit its properties, which the host requires.
+    if schema.is_object() && schema.get("properties").is_none() {
+        schema["properties"] = json!({});
+    }
+
+    let description =
+        tool["description"].as_str().map(|text| text.chars().take(DESCRIPTION_LIMIT).collect());
+
+    let spec = ToolSpec { name: name.clone(), description, schema };
+
+    let fits = name.len() <= NAME_LIMIT
+        && serde_json::to_vec(&spec.schema).is_ok_and(|bytes| bytes.len() <= SCHEMA_LIMIT);
+
+    (fits && spec.validate().is_ok()).then(|| Tool {
+        name,
+        remote: remote.to_owned(),
+        description: spec.description,
+        schema: spec.schema,
+    })
 }
 
 /// `mcp_<server>_<tool>` with only lowercase letters, digits, and underscores, as Krabb's tools
@@ -266,7 +348,16 @@ pub(crate) async fn call(client: &Client, tool: &str, params: &Value) -> krabb_c
 pub(crate) fn result_content(result: &Value) -> ToolResult {
     let mut content = Vec::new();
 
-    for item in result["content"].as_array().into_iter().flatten().take(8) {
+    // A tool error is the server's answer, so the model sees it as the result, marked.
+    if result["isError"] == true {
+        content.push(ToolContent::Text { text: "The MCP tool reported an error.".into() });
+    }
+
+    for item in result["content"].as_array().into_iter().flatten() {
+        if content.len() == 8 {
+            break;
+        }
+
         match item["type"].as_str() {
             Some("text") => {
                 let text = item["text"].as_str().unwrap_or_default();
@@ -280,6 +371,12 @@ pub(crate) fn result_content(result: &Value) -> ToolResult {
                     continue;
                 };
 
+                // The host refuses a whole result for one image it cannot show, so such an
+                // image is left out instead.
+                if !mime.starts_with("image/") || data.len() / 4 * 3 > IMAGE_LIMIT {
+                    continue;
+                }
+
                 content.push(ToolContent::Image {
                     uri: format!("data:{mime};base64,{data}"),
                     alt: None,
@@ -290,15 +387,16 @@ pub(crate) fn result_content(result: &Value) -> ToolResult {
         }
     }
 
-    if content.is_empty() {
-        content.push(ToolContent::Text { text: "The MCP tool returned no text.".into() });
-    }
+    let marked = usize::from(result["isError"] == true);
 
-    // A tool error is the server's answer, so the model sees it as the result.
-    if result["isError"] == true
-        && let Some(ToolContent::Text { text }) = content.first_mut()
-    {
-        *text = clip(&format!("The MCP tool reported an error: {text}"), TEXT_LIMIT);
+    // Nothing usable came back, so structured content or a note stands in.
+    if content.len() == marked {
+        let text = match result.get("structuredContent") {
+            Some(structured) => clip(&structured.to_string(), TEXT_LIMIT),
+            None => "The MCP tool returned no text.".into(),
+        };
+
+        content.push(ToolContent::Text { text });
     }
 
     ToolResult { content, metadata: None }
@@ -324,16 +422,18 @@ pub(crate) async fn command(client: &Client, args: &[Value]) -> krabb_core::Resu
         ["refresh", rest @ ..] => refresh(client, rest).await,
         ["list"] | [] => list(),
 
-        _ => {
-            Err(denied("Unknown mcp command.\nUse `krabb mcp add`, `list`, `refresh`, or `remove`"))
-        }
+        _ => Err(denied(
+            "That is not an mcp command.\nRun `krabb mcp add`, `krabb mcp list`, `krabb mcp \
+             refresh`, or `krabb mcp remove`",
+        )),
     }
 }
 
 async fn add(client: &Client, name: &str, rest: &[&str]) -> krabb_core::Result<String> {
     if !valid_name(name) {
         return Err(denied(
-            "An MCP server name uses lowercase letters, digits, or hyphens.\nChoose another name",
+            "An MCP server name uses up to 32 lowercase letters, digits, or hyphens.\nRun `krabb \
+             mcp add` with such a name",
         ));
     }
 
@@ -342,33 +442,34 @@ async fn add(client: &Client, name: &str, rest: &[&str]) -> krabb_core::Result<S
 
     if registry.servers.iter().any(|server| server.name == name) {
         return Err(denied(format!(
-            "An MCP server named {name} is already connected.\nRemove it first, or refresh it"
+            "An MCP server named {name} is already connected.\nRun `krabb mcp refresh {name}`, \
+             or `krabb mcp remove {name}` first"
         )));
     }
 
     if registry.servers.len() >= SERVER_LIMIT {
         return Err(denied(format!(
-            "Krabb keeps at most {SERVER_LIMIT} MCP servers.\nRemove one first"
+            "Krabb keeps at most {SERVER_LIMIT} MCP servers.\nRun `krabb mcp remove <name>` first"
         )));
     }
 
-    let tools = discover(client, name, &transport).await?;
-    let count = tools.len();
-    let offered = registry.servers.iter().map(|server| server.tools.len()).sum::<usize>();
+    let tools = discover(client, name, &transport, &registry.taken(name)).await?;
 
-    if offered + count > OFFERED_LIMIT {
+    if registry.offered(name) + tools.len() > OFFERED_LIMIT {
         return Err(denied(format!(
-            "Krabb offers at most {OFFERED_LIMIT} MCP tools, and {name} would pass that.
-Remove              a server first"
+            "Krabb offers at most {OFFERED_LIMIT} MCP tools, and {name} would pass that.\nRun \
+             `krabb mcp remove <name>` first"
         )));
     }
+
+    let count = tools.len();
 
     registry.servers.push(Server { name: name.to_owned(), transport, tools });
     registry.save()?;
 
     Ok(format!(
         "✓ Connected MCP server {name} with {count} tools.\nRestart Krabb with `krabb service \
-         restart` so the model can use them.\n"
+         restart` so the model can use them."
     ))
 }
 
@@ -378,14 +479,20 @@ fn transport(rest: &[&str]) -> krabb_core::Result<Transport> {
         ["--url", url, more @ ..] => {
             if !safe_url(url) {
                 return Err(denied(
-                    "An MCP URL must use HTTPS, or HTTP on loopback.\nUse another URL",
+                    "An MCP URL must use HTTPS, or HTTP on loopback.\nRun `krabb mcp add` with \
+                     such a URL",
                 ));
             }
 
             let token = match more {
                 [] => None,
                 ["--token", token] if !token.is_empty() => Some((*token).to_owned()),
-                _ => return Err(denied("Use --token TOKEN after --url URL")),
+
+                _ => {
+                    return Err(denied(
+                        "A token follows --url.\nRun `krabb mcp add <name> --url URL --token TOKEN`",
+                    ));
+                }
             };
 
             Ok(Transport::Http { url: (*url).to_owned(), token })
@@ -397,8 +504,8 @@ fn transport(rest: &[&str]) -> krabb_core::Result<Transport> {
         }),
 
         _ => Err(denied(
-            "Give the server's transport.\nUse --command PROGRAM [ARGS...] or --url URL [--token \
-             TOKEN]",
+            "An MCP server needs a transport.\nRun `krabb mcp add <name> --command PROGRAM \
+             [ARGS...]` or `krabb mcp add <name> --url URL`",
         )),
     }
 }
@@ -417,55 +524,75 @@ fn remove(name: &str) -> krabb_core::Result<String> {
 
     Ok(format!(
         "✓ Removed MCP server {name}.\nRestart Krabb with `krabb service restart` so its tools \
-         leave the model.\n"
+         leave the model."
     ))
 }
 
+/// Rediscovers each named server, or all of them. One server's failure is reported and leaves
+/// its saved tools as they were.
 async fn refresh(client: &Client, names: &[&str]) -> krabb_core::Result<String> {
     let mut registry = Registry::load()?;
-    let mut lines = String::new();
+    let mut lines = Vec::new();
 
-    for server in &mut registry.servers {
-        if !names.is_empty() && !names.contains(&server.name.as_str()) {
-            continue;
+    let chosen = registry
+        .servers
+        .iter()
+        .filter(|server| names.is_empty() || names.contains(&server.name.as_str()))
+        .map(|server| (server.name.clone(), server.transport.clone()))
+        .collect::<Vec<_>>();
+
+    for (name, transport) in chosen {
+        let found = discover(client, &name, &transport, &registry.taken(&name)).await;
+
+        match found {
+            Ok(tools) if registry.offered(&name) + tools.len() <= OFFERED_LIMIT => {
+                lines.push(format!("✓ Refreshed MCP server {name} with {} tools.", tools.len()));
+
+                if let Some(server) = registry.servers.iter_mut().find(|server| server.name == name) {
+                    server.tools = tools;
+                }
+            }
+
+            Ok(_) => lines.push(format!(
+                "MCP server {name} now lists more tools than Krabb offers, so it kept its tools.\nRun `krabb mcp remove <name>` for another server, then refresh again."
+            )),
+
+            Err(error) => lines.push(format!(
+                "MCP server {name} could not be refreshed: {error}\nCheck the server, then run `krabb mcp refresh {name}` again."
+            )),
         }
-
-        server.tools = discover(client, &server.name, &server.transport).await?;
-        lines.push_str(&format!(
-            "✓ Refreshed MCP server {} with {} tools.\n",
-            server.name,
-            server.tools.len()
-        ));
     }
 
     registry.save()?;
 
     if lines.is_empty() {
-        return Ok("No MCP server matched.\nRun `krabb mcp list`.\n".into());
+        return Ok("No MCP server matched.\nRun `krabb mcp list` to see them.".into());
     }
 
-    Ok(lines)
+    Ok(lines.join("\n"))
 }
 
 fn list() -> krabb_core::Result<String> {
     let registry = Registry::load()?;
 
     if registry.servers.is_empty() {
-        return Ok("No MCP servers are connected.\nAdd one with `krabb mcp add`.\n".into());
+        return Ok("No MCP servers are connected.\nAdd one with `krabb mcp add`.".into());
     }
 
-    let mut lines = String::new();
+    let lines = registry
+        .servers
+        .iter()
+        .map(|server| {
+            let place = match &server.transport {
+                Transport::Stdio { command, .. } => command.clone(),
+                Transport::Http { url, .. } => url.clone(),
+            };
 
-    for server in &registry.servers {
-        let place = match &server.transport {
-            Transport::Stdio { command, .. } => command.clone(),
-            Transport::Http { url, .. } => url.clone(),
-        };
+            format!("MCP server {} offers {} tools from {place}.", server.name, server.tools.len())
+        })
+        .collect::<Vec<_>>();
 
-        lines.push_str(&format!("{}: {} tools from {place}\n", server.name, server.tools.len()));
-    }
-
-    Ok(lines)
+    Ok(lines.join("\n"))
 }
 
 #[cfg(test)]
@@ -492,6 +619,49 @@ mod tests {
         let text = serde_json::to_vec(&registry).unwrap();
 
         assert_eq!(serde_json::from_slice::<Registry>(&text).unwrap(), registry);
+    }
+
+    #[test]
+    fn only_tools_the_host_accepts_are_kept() {
+        let plain = keep("docs", &json!({"name": "ping"})).unwrap();
+
+        assert_eq!(plain.schema, json!({"type": "object", "properties": {}}));
+
+        let optional = json!({"name": "find", "inputSchema": {"type": "object", "properties": {
+            "limit": {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+        }}});
+
+        assert!(keep("docs", &optional).is_none());
+        assert!(keep("docs", &json!({"name": "x".repeat(200)})).is_none());
+        assert!(keep("docs", &json!({"description": "no name"})).is_none());
+    }
+
+    #[test]
+    fn offered_tools_never_repeat_a_name() {
+        let tool = |name: &str| Tool {
+            name: name.into(),
+            remote: name.into(),
+            description: None,
+            schema: json!({"type": "object", "properties": {}}),
+        };
+
+        let server = |name: &str, tools| Server {
+            name: name.into(),
+            transport: Transport::Stdio { command: "x".into(), args: vec![] },
+            tools,
+        };
+
+        let registry = Registry {
+            servers: vec![
+                server("a-b", vec![tool("mcp_a_b_c"), tool("mcp_a_b_d")]),
+                server("a", vec![tool("mcp_a_b_c")]),
+            ],
+        };
+
+        let names = registry.specs().into_iter().map(|spec| spec.name).collect::<Vec<_>>();
+
+        assert_eq!(names, ["mcp_a_b_c", "mcp_a_b_d"]);
+        assert_eq!(registry.taken("a"), BTreeSet::from(["mcp_a_b_c".into(), "mcp_a_b_d".into()]));
     }
 
     #[test]
@@ -545,14 +715,20 @@ mod tests {
         );
 
         let failed = result_content(&json!({"isError": true,
-            "content": [{"type": "text", "text": "No such file."}]}));
+            "content": [{"type": "image", "data": "aGk=", "mimeType": "image/png"}]}));
 
         assert_eq!(
-            failed.content,
-            vec![ToolContent::Text {
-                text: "The MCP tool reported an error: No such file.".into()
-            }]
+            failed.content[0],
+            ToolContent::Text { text: "The MCP tool reported an error.".into() }
         );
+
+        assert_eq!(failed.content.len(), 2);
+
+        let refused = result_content(&json!({"content": [
+            {"type": "image", "data": "aGk=", "mimeType": "text/html"}
+        ], "structuredContent": {"count": 3}}));
+
+        assert_eq!(refused.content, vec![ToolContent::Text { text: "{\"count\":3}".into() }]);
 
         let empty = result_content(&json!({}));
 

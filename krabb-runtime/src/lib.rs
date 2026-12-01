@@ -632,61 +632,65 @@ async fn tool_registry(
                 .call_locked(process, Request::call(1, "tools/list", serde_json::json!({}))),
         )
         .await;
+
         registry.cleanup.finish().await?;
+
+        let builtin = plugin_id == "tools";
+
         let definitions = match response {
             Ok(Ok(response)) if response.error.is_none() => {
                 let result = response.result.ok_or("Tool listing returned no result.")?;
-                serde_json::from_value::<Vec<ToolSpec>>(result["tools"].clone())?
+
+                match serde_json::from_value::<Vec<ToolSpec>>(result["tools"].clone()) {
+                    Ok(definitions) => definitions,
+                    Err(error) if builtin => return Err(error.into()),
+
+                    Err(error) => {
+                        warn!(plugin = %plugin_id, %error, "A plugin's tool listing was invalid.");
+                        continue;
+                    }
+                }
             }
 
             Ok(Ok(response))
-                if plugin_id == "tools"
-                    && response.error.as_ref().is_some_and(|error| error.code == -32601) =>
+                if builtin && response.error.as_ref().is_some_and(|error| error.code == -32601) =>
             {
                 tools(shell_enabled)
             }
 
-            Ok(Ok(_)) if plugin_id == "tools" => tools(shell_enabled),
+            Ok(Ok(_)) if builtin => tools(shell_enabled),
+            Ok(Err(_)) | Err(_) if builtin => tools(shell_enabled),
 
-            Ok(Ok(response)) => {
-                if let Some(error) = response.error {
-                    return Err(format!(
-                        "Plugin {plugin_id} could not list tools: {}",
-                        error.message
-                    )
-                    .into());
-                }
-
-                return Err(format!("Plugin {plugin_id} returned an invalid tool listing.").into());
+            // Another plugin's failure leaves its tools out of this turn, never the whole turn.
+            Ok(Ok(_)) | Ok(Err(_)) | Err(_) => {
+                warn!(plugin = %plugin_id, "A plugin's tools could not be listed, so this turn skips them.");
+                continue;
             }
-
-            Ok(Err(error)) if plugin_id == "tools" => {
-                let _ = error;
-                tools(shell_enabled)
-            }
-
-            Ok(Err(error)) => {
-                return Err(format!("Plugin {plugin_id} tool listing failed: {error}").into());
-            }
-
-            Err(_) if plugin_id == "tools" => tools(shell_enabled),
-
-            Err(_) => return Err(format!("Plugin {plugin_id} tool listing timed out.").into()),
         };
 
-        if definitions.len() > 128 {
+        if builtin && definitions.len() > 128 {
             return Err(format!("Plugin {plugin_id} listed too many tools.").into());
         }
 
-        for definition in definitions {
-            validate_tool_spec(&definition)?;
+        for definition in definitions.into_iter().take(128) {
+            let checked = validate_tool_spec(&definition);
+            let taken = registry.owners.contains_key(&definition.name);
 
-            if registry.owners.insert(definition.name.clone(), plugin_id.clone()).is_some() {
-                return Err(
-                    format!("Multiple plugins registered tool `{}`.", definition.name).into()
-                );
+            if builtin {
+                checked?;
+
+                if taken {
+                    return Err(
+                        format!("Multiple plugins registered tool `{}`.", definition.name).into()
+                    );
+                }
+            } else if checked.is_err() || taken {
+                warn!(plugin = %plugin_id, tool = %definition.name, "A plugin's tool was invalid or \
+                    taken, so this turn skips it.");
+                continue;
             }
 
+            registry.owners.insert(definition.name.clone(), plugin_id.clone());
             registry.specs.push(definition);
         }
     }
@@ -695,66 +699,7 @@ async fn tool_registry(
 }
 
 fn validate_tool_spec(spec: &ToolSpec) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    if spec.name.is_empty()
-        || spec.name.len() > 128
-        || !spec
-            .name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-        || !spec.schema.is_object()
-        || spec.schema["type"] != "object"
-        || !spec.schema["properties"].is_object()
-        || serde_json::to_vec(&spec.schema).is_ok_and(|schema| schema.len() > 64 * 1024)
-        || spec.description.as_ref().is_some_and(|description| description.len() > 4_096)
-        || validate_schema_definition(&spec.schema, 0).is_err()
-    {
-        return Err(format!("Tool `{}` has an invalid definition.", spec.name).into());
-    }
-
-    Ok(())
-}
-
-fn validate_schema_definition(schema: &Value, depth: usize) -> Result<(), String> {
-    if depth > 8 || !schema.is_object() {
-        return Err("Tool schema is too deep or malformed.".into());
-    }
-
-    let kind = schema["type"].as_str().ok_or("Tool schema must declare a type.")?;
-
-    if !matches!(kind, "object" | "array" | "string" | "integer" | "number" | "boolean") {
-        return Err("Tool schema declares an unsupported type.".into());
-    }
-
-    if let Some(properties) = schema.get("properties") {
-        let properties =
-            properties.as_object().ok_or("Tool schema properties must be an object.")?;
-
-        if properties.len() > 128 {
-            return Err("Tool schema declares too many properties.".into());
-        }
-
-        for property in properties.values() {
-            validate_schema_definition(property, depth + 1)?;
-        }
-    }
-
-    if let Some(items) = schema.get("items") {
-        validate_schema_definition(items, depth + 1)?;
-    }
-
-    if let Some(required) = schema.get("required") {
-        let required = required.as_array().ok_or("Tool schema required must be an array.")?;
-
-        if required.len() > 128 || required.iter().any(|item| !item.is_string()) {
-            return Err("Tool schema has invalid required fields.".into());
-        }
-    }
-
-    if schema.get("additionalProperties").is_some_and(|value| !value.is_boolean()) {
-        return Err("Tool schema additionalProperties must be boolean.".into());
-    }
-
-    Ok(())
+    spec.validate().map_err(Into::into)
 }
 
 fn validate_registered_args(

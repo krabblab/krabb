@@ -119,7 +119,9 @@ try:
 
         failed = call(f"mcp_{server}_fail", {"arguments": {}, "host": {}})
 
-        assert "reported an error: It failed." in failed["content"][0]["text"], failed
+        texts = [item.get("text") for item in failed["content"]]
+
+        assert texts == ["The MCP tool reported an error.", "It failed."], failed
 
     # The registry is private, and a bad name, a duplicate, or an unsafe URL is refused.
     registry = os.path.join(home, "data", "plugins", "mcp", "servers.json")

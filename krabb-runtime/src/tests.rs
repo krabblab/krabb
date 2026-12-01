@@ -12636,6 +12636,34 @@ async fn prompts_for_signed_approval_before_mutating_tools() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn another_plugins_invalid_or_duplicate_tools_never_break_the_turn() {
+    let script = r#"
+import json, sys
+good = {'name': 'mcp_docs_search', 'schema': {'type': 'object', 'properties': {}}}
+for line in sys.stdin:
+    request = json.loads(line)
+    if request['method'] == 'hello':
+        result = {'protocol': {'major': 0, 'minor': 1}, 'id': 'mcp',
+                  'version': '0.1.0', 'capabilities': ['tool']}
+    elif request['method'] == 'tools/list':
+        result = {'tools': [good, good, {'name': 'mcp_docs_broken', 'schema': {'type': 'object'}}]}
+    elif request['method'] == 'shutdown':
+        break
+    print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}), flush=True)
+"#;
+
+    let plugin = Process::start_with("python3", ["-u", "-c", script]).await.unwrap();
+    let plugins = registry([plugin]).await;
+    let discovered = super::tool_registry(&plugins, true, false).await.unwrap();
+
+    assert_eq!(discovered.owners.keys().collect::<Vec<_>>(), ["mcp_docs_search"]);
+    assert_eq!(discovered.specs.len(), 1);
+
+    stop_registry(&plugins).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn tool_discovery_waits_for_a_busy_plugin_before_starting_its_timeout() {
     let script = r#"
 import json, sys

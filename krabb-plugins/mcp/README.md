@@ -24,16 +24,22 @@ krabb service restart
   server and its tools in the plugin's private data folder. A name uses lowercase
   letters, digits, or hyphens. `--command` starts a local program with optional
   arguments, and `--url` reaches a Streamable HTTP server over HTTPS, or HTTP on
-  loopback, with an optional bearer `--token`, kept in that private folder.
+  loopback, with an optional bearer `--token`, kept in that private folder. A token
+  typed on the command line also stays in your shell history, so clear it there.
+  Krabb runs `--command` with the daemon's `PATH`, so give an absolute path when that
+  differs from your shell's.
 - `krabb mcp list`, `krabb mcp refresh [<name>...]`, and `krabb mcp remove <name>`
   show, rediscover, and disconnect servers. Restart Krabb after a change so the
   model sees it.
 - Each tool is offered as `mcp_<server>_<tool>`. Krabb cannot verify what a
   server's tool does, so every call asks for approval unless the approval mode is
   `auto`. A server's description of its tool is untrusted input.
+- Only tools Krabb can offer are kept: a tool whose schema uses `anyOf`, `$ref`, or
+  a list of types, or whose name another server's tool already takes, is left out.
+  A broken registry, or a plugin's invalid tool, never stops Krabb's other tools.
 - Bounds: 32 servers, 64 tools each and 128 offered in all, 16 KiB schemas, 1 KiB
-  descriptions, and the transport limits below. Results keep text and images, up to
-  eight items.
+  descriptions, and 30 seconds per call. Results keep text and images, up to eight
+  items, and an image that is not `image/*` or is over 4 MiB is left out.
 - Each call starts a stdio server afresh, and HTTP calls repeat the initialize
   handshake, so no session state carries between calls. Resources, prompts, and
   OAuth are not offered.

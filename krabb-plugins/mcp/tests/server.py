@@ -26,7 +26,11 @@ def answer(request):
         result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
                   "serverInfo": {"name": "fixture", "version": "1"}}
     elif method == "tools/list":
-        result = {"tools": TOOLS}
+        # Two pages, so a client must follow the cursor.
+        if request.get("params", {}).get("cursor") == "page-2":
+            result = {"tools": TOOLS[2:]}
+        else:
+            result = {"tools": TOOLS[:2], "nextCursor": "page-2"}
     elif method == "tools/call":
         name = request["params"]["name"]
         arguments = request["params"].get("arguments", {})
