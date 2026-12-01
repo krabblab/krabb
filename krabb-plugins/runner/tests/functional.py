@@ -2,6 +2,7 @@
 """Drive the runner plugin as Krabb does: this script plays the host, sending operation requests,
 and a local A2A agent that asks a question before it finishes the delegated work."""
 
+import base64
 import http.server
 import json
 import os
@@ -20,8 +21,13 @@ QUESTION = "Which year should the report cover?"
 ANSWER = "Use 2025."
 REPORT = "The 2025 report is ready."
 
+# The agent issues tokens through OAuth client credentials and accepts only those.
+CLIENT = ("krabb", "functional-secret")
+ACCESS = "functional-access-token"
+
 # What the remote agent received, and the state of each of its tasks.
 answers = []
+grants = []
 tasks = {}
 
 
@@ -55,7 +61,26 @@ class Agent(http.server.BaseHTTPRequestHandler):
                                              "url": f"{origin}/rpc"}]})
 
     def do_POST(self):
-        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+
+        if self.path == "/token":
+            expected = "Basic " + base64.b64encode(":".join(CLIENT).encode()).decode()
+            granted = self.headers.get("Authorization") == expected
+
+            grants.append(body.decode())
+
+            self.reply({"access_token": ACCESS, "token_type": "Bearer", "expires_in": 3600}
+                       if granted else {"error": "invalid_client"})
+
+            return
+
+        if self.headers.get("Authorization") != f"Bearer {ACCESS}":
+            self.send_response(401)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        request = json.loads(body)
         method = request["method"]
         params = request["params"]
 
@@ -104,6 +129,9 @@ environment = {
     **os.environ,
     "KRABB_HOME": home,
     "KRABB_RUNNER_AGENT_CARD": f"http://127.0.0.1:{server.server_port}/.well-known/agent-card.json",
+    "KRABB_RUNNER_TOKEN_URL": f"http://127.0.0.1:{server.server_port}/token",
+    "KRABB_RUNNER_CLIENT_ID": CLIENT[0],
+    "KRABB_RUNNER_CLIENT_SECRET": CLIENT[1],
 }
 
 process = subprocess.Popen([plugin], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -174,6 +202,9 @@ try:
 
     assert cancelled["state"] == "cancelled", cancelled
     assert len(tasks) == 2 and len(answers) == 1, (tasks, answers)
+
+    # One grant served every request, since the token is kept until it nears expiry.
+    assert grants == ["grant_type=client_credentials"], grants
 
     print("Runner functional check passed.")
 finally:

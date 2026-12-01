@@ -21,9 +21,31 @@ share that origin. For separate discovery and RPC hosts, explicitly set
 cards on the configured discovery origin. Unrelated `--card` overrides cannot
 reuse the configured token or mapping. Discovery requests never carry the token.
 Untrusted RPC origins are rejected before sending task content, even without a token.
-OAuth and A2A
-server mode are not implemented. It rejects non-HTTPS endpoints except
+A2A server mode is not implemented. It rejects non-HTTPS endpoints except
 loopback fixtures and never follows redirects.
+
+## OAuth Client Credentials
+
+For agents that issue tokens through OAuth 2.0, set `KRABB_A2A_TOKEN_URL`,
+`KRABB_A2A_CLIENT_ID`, and `KRABB_A2A_CLIENT_SECRET`, with optional
+space-separated `KRABB_A2A_SCOPE`. `krabb plugin setup a2a` asks for each of
+them and keeps the secret in the credential vault. Krabb then asks
+the token URL for an access token with the client credentials grant and sends it
+as the bearer token, under the same origin rules as `KRABB_A2A_TOKEN`.
+
+- The token URL is configured, never taken from the agent card, since the client
+  secret goes there. It must use HTTPS except on loopback, and redirects are not
+  followed. Discovery and the agent never receive the secret.
+- The access token stays in memory and is renewed a minute before it expires. A
+  token without an expiry is kept for five minutes. When the agent rejects it with
+  401, Krabb drops it and the next request asks for a new one, without repeating
+  the rejected request.
+- Neither the secret nor a token is logged. A refused grant reports the server's
+  error code only.
+- Set either `KRABB_A2A_TOKEN` or the OAuth variables, not both. Half a
+  configuration is refused with the names to set.
+
+The runner plugin takes the same settings with the `KRABB_RUNNER_` prefix.
 
 Add `--quote "Earlier message"` to a message request to include bounded reference
 context alongside the prompt. The adapter sends ordinary protocol text; it does

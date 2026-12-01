@@ -2,7 +2,16 @@ id = "runner"
 version = "0.1.0-rc.5"
 capabilities = ["runner"]
 permissions = ["network"]
-secrets = ["KRABB_RUNNER_TOKEN"]
+secrets = ["KRABB_RUNNER_TOKEN", "KRABB_RUNNER_CLIENT_SECRET"]
+
+[[settings]]
+name = "KRABB_RUNNER_TOKEN_URL"
+
+[[settings]]
+name = "KRABB_RUNNER_CLIENT_ID"
+
+[[settings]]
+name = "KRABB_RUNNER_SCOPE"
 
 [protocol]
 major = 0
@@ -11,3 +20,19 @@ minor = 2
 [setup.KRABB_RUNNER_TOKEN]
 label = "Bearer token"
 help = "Only if the runner requires one, and discovery never receives it."
+
+[setup.KRABB_RUNNER_CLIENT_SECRET]
+label = "OAuth client secret"
+help = "Only for OAuth client credentials, with KRABB_RUNNER_TOKEN_URL and KRABB_RUNNER_CLIENT_ID set."
+
+[setup.KRABB_RUNNER_TOKEN_URL]
+label = "OAuth token URL"
+help = "Only for OAuth client credentials. The secret is sent here, so use the server's HTTPS URL."
+
+[setup.KRABB_RUNNER_CLIENT_ID]
+label = "OAuth client ID"
+help = "Only for OAuth client credentials, with the token URL and client secret."
+
+[setup.KRABB_RUNNER_SCOPE]
+label = "OAuth scope"
+help = "Optional space-separated scopes the token server should grant."

@@ -412,6 +412,10 @@ All Krabb configuration variables use the `KRABB_` prefix:
 | `KRABB_A2A_AGENT_CARD` | Remote A2A agent card URL |
 | `KRABB_A2A_RPC_ORIGIN` | Explicit trusted RPC origin when different from the configured agent card origin |
 | `KRABB_A2A_TOKEN` | Optional bearer token bound to the configured A2A origin or explicit RPC mapping |
+| `KRABB_A2A_TOKEN_URL` | OAuth token endpoint for client credentials; HTTPS except on loopback |
+| `KRABB_A2A_CLIENT_ID` | OAuth client ID, used with `KRABB_A2A_TOKEN_URL` |
+| `KRABB_A2A_CLIENT_SECRET` | OAuth client secret, kept in the credential vault |
+| `KRABB_A2A_SCOPE` | Optional space-separated OAuth scopes |
 | `KRABB_AG_UI_LISTEN` | Loopback AG-UI address; defaults to `127.0.0.1:8787` |
 | `KRABB_SANDBOX_RUNTIME` | `docker`, `podman`, or `off`; optional shell container that takes precedence over the OS sandbox and the host shell |
 | `KRABB_SANDBOX_IMAGE` | Locally available image used by the shell sandbox |
