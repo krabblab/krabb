@@ -177,10 +177,20 @@ fn parse(value: &Value) -> krabb_core::Result<(String, Duration)> {
         ));
     }
 
-    // Some servers send `expires_in` as a string.
-    let seconds = value["expires_in"]
-        .as_u64()
-        .or_else(|| value["expires_in"].as_str().and_then(|text| text.trim().parse().ok()));
+    // Some servers send `expires_in` as a string. One that is present but unusable, such as
+    // a negative number, counts as expired, so that token is used once and not kept.
+    let expiry = &value["expires_in"];
+
+    let seconds = if expiry.is_null() {
+        None
+    } else {
+        Some(
+            expiry
+                .as_u64()
+                .or_else(|| expiry.as_str().and_then(|text| text.trim().parse().ok()))
+                .unwrap_or(0),
+        )
+    };
 
     let lifetime = seconds.map_or(FALLBACK, Duration::from_secs).min(LIFETIME_LIMIT);
 
@@ -234,6 +244,10 @@ mod tests {
         let text = parse(&json!({"access_token":"abc","token_type":"Bearer","expires_in":"90"}));
 
         assert_eq!(text.unwrap().1, Duration::from_secs(90));
+
+        let negative = parse(&json!({"access_token":"abc","token_type":"Bearer","expires_in":-5}));
+
+        assert_eq!(negative.unwrap().1, Duration::ZERO);
 
         for value in [
             json!({"access_token":"abc","token_type":"mac"}),
