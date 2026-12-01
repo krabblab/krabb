@@ -994,7 +994,9 @@ fn stdio_relay(relay: tokio::sync::mpsc::UnboundedSender<Request>) {
 
             // The plugin answers what it could not be given, so the client never waits on it.
             let params = if bytes.len() > RELAY_LINE_LIMIT && !bytes.ends_with(b"\n") {
+                // A last line without an end still gets its answer before the input closes.
                 if !skip_line(&mut input) {
+                    let _ = relay.send(note(serde_json::json!({"oversize": true})));
                     break;
                 }
 
