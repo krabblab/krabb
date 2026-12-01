@@ -1,0 +1,482 @@
+//! `krabb mcp serve`: Krabb's named agents as an MCP server, over Streamable HTTP on a loopback
+//! address or over the CLI's own input and output.
+//!
+//! The server offers four tools that reach the host's remote-client methods with the caller's
+//! bearer token, which this plugin passes on unread: the host decides which client it is, which
+//! agents it may reach, and which tasks are its own.
+
+use super::*;
+
+use krabb_core::plugin::Emitter;
+
+use std::{
+    net::SocketAddr,
+    sync::{Arc, Mutex, OnceLock},
+};
+
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt as _},
+    net::{TcpListener, TcpStream},
+    sync::{Semaphore, mpsc},
+};
+
+const DEFAULT_LISTEN: &str = "127.0.0.1:8789";
+const HEADER_LIMIT: usize = 16 * 1024;
+const REQUEST_LIMIT: usize = 256 * 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const HOST_TIMEOUT: Duration = Duration::from_secs(30);
+const CONNECTIONS: usize = 8;
+
+/// The lines of an MCP client on the CLI's input, while `--stdio` serves them.
+static STDIN: OnceLock<Mutex<Option<mpsc::UnboundedSender<Value>>>> = OnceLock::new();
+
+fn stdin_channel() -> &'static Mutex<Option<mpsc::UnboundedSender<Value>>> {
+    STDIN.get_or_init(|| Mutex::new(None))
+}
+
+/// Passes one relayed `stdin` note to a stdio server, if one runs.
+pub(crate) fn stdin(params: &Value) {
+    let channel = stdin_channel().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    if let Some(sender) = channel.as_ref() {
+        let _ = sender.send(params.clone());
+    }
+}
+
+pub(crate) async fn run(params: &Value, emitter: &mut Emitter) -> krabb_core::Result<Value> {
+    let args = params["args"].as_array().cloned().unwrap_or_default();
+    let args = args.iter().filter_map(Value::as_str).collect::<Vec<_>>();
+
+    match args.as_slice() {
+        ["serve", "--stdio"] => stdio(params["token"].as_str(), emitter).await,
+        ["serve"] => http(DEFAULT_LISTEN, emitter).await,
+        ["serve", "--listen", address] => http(address, emitter).await,
+
+        _ => Err(denied(
+            "That is not a way to serve MCP.\nRun `krabb mcp serve --listen 127.0.0.1:8789` or \
+             `krabb mcp serve --stdio`",
+        )),
+    }
+}
+
+async fn stdio(token: Option<&str>, emitter: &mut Emitter) -> krabb_core::Result<Value> {
+    let token = token.filter(|token| !token.is_empty()).ok_or_else(|| {
+        denied(
+            "A stdio MCP client needs its Krabb token.\nSet KRABB_MCP_TOKEN to the token from \
+             `krabb client token <id>`",
+        )
+    })?;
+
+    let (sender, mut lines) = mpsc::unbounded_channel();
+
+    *stdin_channel().lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
+
+    // Output is the MCP stream itself, so nothing but its messages is written there.
+    while let Some(note) = tokio::select! {
+        note = lines.recv() => note,
+        () = emitter.closed() => None,
+    } {
+        if note["closed"] == true {
+            break;
+        }
+
+        let Some(line) = note["line"].as_str().filter(|line| !line.trim().is_empty()) else {
+            continue;
+        };
+
+        let reply = match serde_json::from_str::<Value>(line) {
+            Ok(message) => answer(&message, token, emitter).await.unwrap_or_else(|refusal| {
+                Some(error(&message["id"], refusal.code(), &refusal.message()))
+            }),
+
+            Err(_) => Some(error(&Value::Null, -32700, "The message is not valid JSON.")),
+        };
+
+        if let Some(reply) = reply {
+            emitter.event(json!({"kind": "text", "text": format!("{reply}\n")})).await?;
+        }
+    }
+
+    *stdin_channel().lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+
+    Ok(json!({"stopped": true}))
+}
+
+async fn http(address: &str, emitter: &mut Emitter) -> krabb_core::Result<Value> {
+    let address: SocketAddr = address.parse().map_err(|_| {
+        denied(format!(
+            "`{address}` is not an address.\nUse an IP address and port, such as {DEFAULT_LISTEN}"
+        ))
+    })?;
+
+    // Exposing the server beyond this machine is the owner's reverse proxy, not this plugin.
+    if !address.ip().is_loopback() {
+        return Err(denied(
+            "MCP serves only on a loopback address.\nPut a reverse proxy in front to reach it from \
+             elsewhere",
+        ));
+    }
+
+    let listener = TcpListener::bind(address).await.map_err(|error| {
+        denied(format!(
+            "MCP could not listen on {address}: {error}.\nChoose another address with --listen"
+        ))
+    })?;
+
+    let bound = listener.local_addr()?;
+
+    emitter
+        .event(json!({"kind": "text", "text": format!(
+            "✓ Started the MCP server on http://{bound}/mcp.\nGive each remote client a token \
+             with `krabb client token <id>`.\n"
+        )}))
+        .await?;
+
+    tokio::select! {
+        () = listen(listener, emitter.clone()) => {}
+
+        () = emitter.closed() => {}
+    }
+
+    Ok(json!({"stopped": true}))
+}
+
+async fn listen(listener: TcpListener, emitter: Emitter) {
+    let capacity = Arc::new(Semaphore::new(CONNECTIONS));
+
+    loop {
+        let mut stream = match listener.accept().await {
+            Ok((stream, _)) => stream,
+
+            Err(error) => {
+                tracing::warn!(%error, "MCP accept failed");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                continue;
+            }
+        };
+
+        let Ok(permit) = Arc::clone(&capacity).try_acquire_owned() else {
+            let _ = write(&mut stream, 503, None).await;
+            continue;
+        };
+
+        let emitter = emitter.clone();
+
+        tokio::spawn(async move {
+            let _permit = permit;
+
+            if let Err(error) = connection(stream, emitter).await {
+                tracing::debug!(%error, "MCP request failed");
+            }
+        });
+    }
+}
+
+async fn connection(mut stream: TcpStream, mut emitter: Emitter) -> krabb_core::Result<()> {
+    let request = tokio::time::timeout(REQUEST_TIMEOUT, read(&mut stream))
+        .await
+        .map_err(|_| denied("The MCP request timed out"))??;
+
+    if request.path.split('?').next() != Some("/mcp") {
+        return write(&mut stream, 404, None).await;
+    }
+
+    // A browser page on another site must not reach the server through the person's machine.
+    if request.origin.as_deref().is_some_and(|origin| !loopback(origin)) {
+        return write(&mut stream, 403, None).await;
+    }
+
+    if request.method != "POST" {
+        return write(&mut stream, 405, None).await;
+    }
+
+    let Some(token) = request.token else {
+        return write(&mut stream, 401, None).await;
+    };
+
+    let Ok(message) = serde_json::from_slice::<Value>(&request.body) else {
+        return write(&mut stream, 400, Some(&error(&Value::Null, -32700, "Invalid JSON."))).await;
+    };
+
+    match answer(&message, &token, &mut emitter).await {
+        Ok(Some(reply)) => write(&mut stream, 200, Some(&reply)).await,
+        Ok(None) => write(&mut stream, 202, None).await,
+        Err(Refusal::Unauthorized) => write(&mut stream, 401, None).await,
+
+        Err(refusal) => {
+            let reply = error(&message["id"], refusal.code(), &refusal.message());
+
+            write(&mut stream, 200, Some(&reply)).await
+        }
+    }
+}
+
+fn loopback(origin: &str) -> bool {
+    reqwest::Url::parse(origin)
+        .is_ok_and(|url| matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
+}
+
+#[derive(Debug)]
+enum Refusal {
+    Unauthorized,
+    Rpc(i64, String),
+}
+
+impl Refusal {
+    fn code(&self) -> i64 {
+        match self {
+            Self::Unauthorized => -32001,
+            Self::Rpc(code, _) => *code,
+        }
+    }
+
+    fn message(&self) -> String {
+        match self {
+            Self::Unauthorized => "A valid Krabb client token is required.".into(),
+            Self::Rpc(_, message) => message.clone(),
+        }
+    }
+}
+
+fn error(id: &Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+/// The reply to one MCP message, or nothing for a notification.
+async fn answer(
+    message: &Value,
+    token: &str,
+    emitter: &mut Emitter,
+) -> Result<Option<Value>, Refusal> {
+    let Some(id) = message.get("id").filter(|id| !id.is_null()) else {
+        return Ok(None);
+    };
+
+    let result = match message["method"].as_str().unwrap_or_default() {
+        "initialize" => json!({
+            "protocolVersion": VERSION,
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "krabb", "version": env!("CARGO_PKG_VERSION")}
+        }),
+
+        "ping" => json!({}),
+        "tools/list" => json!({"tools": tools()}),
+        "tools/call" => call(&message["params"], token, emitter).await?,
+        _ => return Err(Refusal::Rpc(-32601, "This MCP method is not supported.".into())),
+    };
+
+    Ok(Some(json!({"jsonrpc": "2.0", "id": id, "result": result})))
+}
+
+fn tools() -> Value {
+    let task = json!({"type": "object", "properties": {"task": {"type": "string"}},
+        "required": ["task"]});
+
+    json!([
+        {"name": "agents_list", "description": "List the Krabb agents this client may reach.",
+         "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "agent_send",
+         "description": "Send a message to a Krabb agent. It starts a task; read its result with \
+             task_read.",
+         "inputSchema": {"type": "object", "properties": {
+             "agent": {"type": "string"}, "text": {"type": "string"},
+             "context": {"type": "string",
+                 "description": "Keep messages with the same context in one conversation."}
+         }, "required": ["agent", "text"]}},
+        {"name": "task_read", "description": "Read a task's state and, once done, its result.",
+         "inputSchema": task},
+        {"name": "task_cancel", "description": "Cancel a task this client started.",
+         "inputSchema": task}
+    ])
+}
+
+/// Runs one tool. A refusal the caller can act on is a tool error, which the client's model
+/// sees, and only a bad token refuses the request itself.
+async fn call(params: &Value, token: &str, emitter: &mut Emitter) -> Result<Value, Refusal> {
+    let arguments = &params["arguments"];
+
+    let host = match params["name"].as_str().unwrap_or_default() {
+        "agents_list" => host(emitter, "host/remote.agents", json!({"token": token})).await,
+
+        "agent_send" => {
+            let id = format!("mcp-{}", unique());
+
+            host(
+                emitter,
+                "host/remote.send",
+                json!({"token": token, "agent": arguments["agent"], "context": arguments["context"],
+                    "id": id, "text": arguments["text"]}),
+            )
+            .await
+        }
+
+        "task_read" => {
+            host(emitter, "host/remote.task", json!({"token": token, "task": arguments["task"]}))
+                .await
+        }
+
+        "task_cancel" => {
+            let task = json!({"token": token, "task": arguments["task"]});
+
+            match host(emitter, "host/remote.cancel", task.clone()).await {
+                Ok(_) => host(emitter, "host/remote.task", task).await,
+                refused => refused,
+            }
+        }
+
+        _ => return Err(Refusal::Rpc(-32602, "This tool does not exist.".into())),
+    };
+
+    match host {
+        Ok(value) => Ok(json!({"content": [{"type": "text", "text": value.to_string()}],
+            "structuredContent": value})),
+
+        Err(Refusal::Rpc(_, message)) => {
+            Ok(json!({"content": [{"type": "text", "text": message}], "isError": true}))
+        }
+
+        Err(refusal) => Err(refusal),
+    }
+}
+
+async fn host(emitter: &Emitter, method: &str, params: Value) -> Result<Value, Refusal> {
+    let response = tokio::time::timeout(HOST_TIMEOUT, emitter.call(method, params))
+        .await
+        .map_err(|_| Refusal::Rpc(-32603, "Krabb took too long to answer.".into()))?
+        .map_err(|error| Refusal::Rpc(-32603, format!("Krabb could not answer: {error}.")))?;
+
+    match response.error {
+        Some(error) if error.code == -32001 => Err(Refusal::Unauthorized),
+        Some(error) => Err(Refusal::Rpc(error.code, error.message)),
+        None => Ok(response.result.unwrap_or(Value::Null)),
+    }
+}
+
+/// A request ID no earlier message from this server used.
+fn unique() -> String {
+    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or_default();
+
+    let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+    format!("{now}-{}-{count}", std::process::id())
+}
+
+struct Incoming {
+    method: String,
+    path: String,
+    token: Option<String>,
+    origin: Option<String>,
+    body: Vec<u8>,
+}
+
+async fn read(stream: &mut TcpStream) -> krabb_core::Result<Incoming> {
+    let mut bytes = Vec::with_capacity(1024);
+    let mut buffer = [0_u8; 4096];
+
+    let header_end = loop {
+        let count = stream.read(&mut buffer).await?;
+
+        if count == 0 {
+            return Err(denied("The MCP request ended early"));
+        }
+
+        bytes.extend_from_slice(&buffer[..count]);
+
+        if let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
+            break end + 4;
+        }
+
+        if bytes.len() > HEADER_LIMIT {
+            return Err(denied("The MCP request headers are too large"));
+        }
+    };
+
+    let header = String::from_utf8_lossy(&bytes[..header_end]).into_owned();
+    let mut lines = header.lines();
+    let mut first = lines.next().unwrap_or_default().split_whitespace();
+    let method = first.next().unwrap_or_default().to_owned();
+    let path = first.next().unwrap_or_default().to_owned();
+    let mut length = 0;
+    let mut token = None;
+    let mut origin = None;
+
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+
+        let value = value.trim();
+
+        if name.eq_ignore_ascii_case("content-length") {
+            length = value.parse::<usize>().map_err(|_| denied("Bad Content-Length"))?;
+        } else if name.eq_ignore_ascii_case("origin") {
+            origin = Some(value.to_owned());
+        } else if name.eq_ignore_ascii_case("authorization")
+            && let Some((scheme, rest)) = value.split_once(' ')
+            && scheme.eq_ignore_ascii_case("bearer")
+            && !rest.trim().is_empty()
+        {
+            token = Some(rest.trim().to_owned());
+        }
+    }
+
+    if length > REQUEST_LIMIT {
+        return Err(denied("The MCP request body is too large"));
+    }
+
+    let mut body = bytes[header_end..].to_vec();
+
+    while body.len() < length {
+        let count = stream.read(&mut buffer).await?;
+
+        if count == 0 {
+            return Err(denied("The MCP request ended early"));
+        }
+
+        body.extend_from_slice(&buffer[..count]);
+    }
+
+    body.truncate(length);
+
+    Ok(Incoming { method, path, token, origin, body })
+}
+
+async fn write(
+    stream: &mut TcpStream,
+    status: u16,
+    body: Option<&Value>,
+) -> krabb_core::Result<()> {
+    let reason = match status {
+        200 => "OK",
+        202 => "Accepted",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        _ => "Service Unavailable",
+    };
+
+    let body = body.map(Value::to_string).unwrap_or_default();
+    let extra = match status {
+        401 => "WWW-Authenticate: Bearer\r\n",
+        405 => "Allow: POST\r\n",
+        _ => "",
+    };
+
+    let response = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\n{extra}Content-Length: \
+         {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+
+    stream.write_all(response.as_bytes()).await?;
+    stream.shutdown().await?;
+
+    Ok(())
+}
