@@ -638,6 +638,8 @@ async fn write_message(writer: &mut ChildStdin, message: Value) -> krabb_core::R
 
 #[cfg(test)]
 mod tests {
+    mod files;
+    mod host;
     mod permissions;
     mod replies;
     mod terminals;

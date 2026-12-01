@@ -95,3 +95,82 @@ fn output_keeps_the_end_within_the_agent_limit() {
 
     assert_eq!((killed.code, killed.truncated), (None, true));
 }
+
+fn shell(result: serde_json::Value) -> impl FnMut(&str, &serde_json::Value) -> super::host::Answer {
+    move |method, params| {
+        assert_eq!(method, "host/tool");
+        assert_eq!(params["name"], "shell_run");
+
+        Ok(result.clone())
+    }
+}
+
+#[tokio::test]
+async fn a_finished_command_answers_every_terminal_method_until_released() {
+    let emitter =
+        super::host::emitter(shell(json!({"status": 3, "stdout": "out", "stderr": "err"}))).await;
+
+    let mut terminals = crate::terminal::Terminals::new();
+    let root = workspace();
+
+    let created = terminals
+        .call("terminal/create", &json!({"command": "make", "outputByteLimit": 4}), &root, &emitter)
+        .await
+        .unwrap();
+
+    let id = json!({"terminalId": created["terminalId"]});
+
+    let output = terminals.call("terminal/output", &id, &root, &emitter).await.unwrap();
+
+    assert_eq!(
+        output,
+        json!({"output": "terr", "truncated": true, "exitStatus": {"exitCode": 3, "signal": null}})
+    );
+
+    let exited = terminals.call("terminal/wait_for_exit", &id, &root, &emitter).await.unwrap();
+
+    assert_eq!(exited, json!({"exitCode": 3, "signal": null}));
+    assert_eq!(terminals.call("terminal/kill", &id, &root, &emitter).await.unwrap(), json!({}));
+    assert_eq!(terminals.call("terminal/release", &id, &root, &emitter).await.unwrap(), json!({}));
+
+    for method in ["terminal/output", "terminal/release"] {
+        assert!(terminals.call(method, &id, &root, &emitter).await.is_err());
+    }
+
+    assert!(terminals.call("terminal/output", &json!({}), &root, &emitter).await.is_err());
+
+    let unknown = json!({"terminalId": "x"});
+    let other = terminals.call("terminal/resize", &unknown, &root, &emitter).await;
+
+    assert!(other.is_err());
+}
+
+#[tokio::test]
+async fn an_agent_keeps_at_most_sixteen_terminals() {
+    let emitter = super::host::emitter(shell(json!({"status": 0, "stdout": ""}))).await;
+    let mut terminals = crate::terminal::Terminals::new();
+    let params = json!({"command": "true"});
+
+    for _ in 0..16 {
+        terminals.call("terminal/create", &params, &workspace(), &emitter).await.unwrap();
+    }
+
+    let error = terminals.call("terminal/create", &params, &workspace(), &emitter).await;
+
+    assert!(error.unwrap_err().to_string().contains("Release one"));
+}
+
+#[tokio::test]
+async fn a_refused_shell_command_is_the_agents_error() {
+    let emitter =
+        super::host::emitter(|_, _| Err((-32000, "Krabb approval blocked the tool.".into()))).await;
+
+    let mut terminals = crate::terminal::Terminals::new();
+
+    let error = terminals
+        .call("terminal/create", &json!({"command": "rm -rf build"}), &workspace(), &emitter)
+        .await
+        .unwrap_err();
+
+    assert!(error.to_string().contains("approval blocked"));
+}

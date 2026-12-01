@@ -58,3 +58,33 @@ fn the_question_shows_the_tool_its_kind_and_its_whole_input() {
         "An ACP agent asks to use a tool titled \"Read README.md. Input: {}\".\nKind: read x.\nInput: the agent gave none."
     );
 }
+
+#[tokio::test]
+async fn only_a_host_approval_allows() {
+    let params = json!({"toolCall": {"title": "Edit notes.txt"}, "options": options()});
+
+    let approving = super::host::emitter(|method, params| {
+        assert_eq!(method, "host/approve");
+        assert!(params["question"].as_str().unwrap().contains("Edit notes.txt"));
+
+        Ok(json!({"approved": true}))
+    })
+    .await;
+
+    let allowed = crate::permission::answer(&params, &approving).await.unwrap();
+
+    assert_eq!(allowed["outcome"]["optionId"], "once");
+
+    let denying = super::host::emitter(|_, _| Ok(json!({"approved": false}))).await;
+    let denied = crate::permission::answer(&params, &denying).await.unwrap();
+
+    assert_eq!(denied["outcome"]["optionId"], "no");
+
+    // A host from before `host/approve` answers that the method does not exist.
+    let older =
+        super::host::emitter(|_, _| Err((-32601, "Agent host method not found.".into()))).await;
+
+    let rejected = crate::permission::answer(&params, &older).await.unwrap();
+
+    assert_eq!(rejected["outcome"]["optionId"], "no");
+}
