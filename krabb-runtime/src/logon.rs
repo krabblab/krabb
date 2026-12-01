@@ -395,7 +395,8 @@ pub(crate) fn state() -> Result<ServiceState, PluginError> {
 
 #[cfg(target_os = "windows")]
 fn schtasks(args: &[&str], what: &str) -> Result<(), PluginError> {
-    let output = command_output(std::process::Command::new("schtasks.exe").args(args))?;
+    let program = krabb_process::elevation::system("schtasks.exe");
+    let output = command_output(std::process::Command::new(program).args(args))?;
 
     if output.status.success() {
         return Ok(());

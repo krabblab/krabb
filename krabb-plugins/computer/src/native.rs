@@ -29,6 +29,10 @@ fn primary_monitor() -> krabb_core::Result<Monitor> {
 }
 
 pub(super) fn display_info() -> krabb_core::Result<Value> {
+    if super::hidden::active() {
+        return super::hidden::display_info();
+    }
+
     let monitor = primary_monitor()?;
 
     let width = monitor
@@ -43,6 +47,10 @@ pub(super) fn display_info() -> krabb_core::Result<Value> {
 }
 
 pub(super) fn list_windows() -> krabb_core::Result<Value> {
+    if super::hidden::active() {
+        return super::hidden::list_windows();
+    }
+
     let all =
         Window::all().map_err(|error| denied(format!("Could not enumerate windows: {error}")))?;
     let windows = all
@@ -83,6 +91,10 @@ pub(super) fn list_windows() -> krabb_core::Result<Value> {
 }
 
 pub(super) fn capture_screen(format: &str) -> krabb_core::Result<Value> {
+    if super::hidden::active() {
+        return super::hidden::capture_screen(format);
+    }
+
     let (image_format, mime) = match format {
         "png" => (ImageFormat::Png, "image/png"),
         "jpeg" => (ImageFormat::Jpeg, "image/jpeg"),
@@ -138,12 +150,20 @@ pub(super) fn capture_screen(format: &str) -> krabb_core::Result<Value> {
 }
 
 pub(super) fn move_pointer(x: i64, y: i64) -> krabb_core::Result<()> {
+    if super::hidden::active() {
+        return super::hidden::move_pointer(x, y);
+    }
+
     input()?
         .move_mouse(x as i32, y as i32, Coordinate::Abs)
         .map_err(|error| denied(format!("Could not move the pointer: {error}")))
 }
 
 pub(super) fn click_pointer(x: i64, y: i64, button: &str, double: bool) -> krabb_core::Result<()> {
+    if super::hidden::active() {
+        return super::hidden::click_pointer(x, y, button, double);
+    }
+
     let button = mouse_button(button)?;
     let mut enigo = input()?;
     enigo
@@ -168,6 +188,11 @@ pub(super) fn drag_pointer(
     to_y: i64,
     button: &str,
 ) -> krabb_core::Result<()> {
+    if super::hidden::active() {
+        let _ = button;
+        return super::hidden::drag_pointer(x, y, to_x, to_y);
+    }
+
     let button = mouse_button(button)?;
     let mut enigo = input()?;
     enigo
@@ -184,6 +209,10 @@ pub(super) fn drag_pointer(
 }
 
 pub(super) fn scroll_pointer(x: i64, y: i64, amount: i64) -> krabb_core::Result<()> {
+    if super::hidden::active() {
+        return super::hidden::scroll_pointer(x, y, amount);
+    }
+
     let mut enigo = input()?;
     enigo
         .move_mouse(x as i32, y as i32, Coordinate::Abs)
@@ -194,6 +223,10 @@ pub(super) fn scroll_pointer(x: i64, y: i64, amount: i64) -> krabb_core::Result<
 }
 
 pub(super) fn press_key(value: &str) -> krabb_core::Result<()> {
+    if super::hidden::active() {
+        return super::hidden::press_key(value);
+    }
+
     let mut parts = value.split('+').collect::<Vec<_>>();
     let key = parts.pop().ok_or_else(|| denied("key is empty."))?;
     let key = parse_key(key)?;
@@ -224,6 +257,10 @@ pub(super) fn press_key(value: &str) -> krabb_core::Result<()> {
 }
 
 pub(super) fn type_text(text: &str) -> krabb_core::Result<()> {
+    if super::hidden::active() {
+        return super::hidden::type_text(text);
+    }
+
     input()?.text(text).map_err(|error| denied(format!("Could not type text: {error}")))
 }
 

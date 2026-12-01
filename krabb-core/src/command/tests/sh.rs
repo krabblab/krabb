@@ -386,6 +386,8 @@ fn deletions_services_and_packages_are_named() {
             ("pacman -Syu", Installs, "`pacman` updates packages"),
             ("pacman -Qi x", Unknown, "`pacman` looks up packages"),
             ("dpkg -i x.deb", Installs, "`dpkg` installs packages"),
+            ("softwareupdate -i -a", Installs, "`softwareupdate` installs packages"),
+            ("softwareupdate --list", Unknown, "`softwareupdate` looks up packages"),
             ("pip install requests", Installs, "`pip` installs packages"),
             ("python3 -m pip install x", Installs, "`pip` installs packages"),
             ("uv pip install x", Installs, "`uv pip` installs packages"),
@@ -653,4 +655,17 @@ fn patterns_and_name_lists_that_reach_other_files_ask() {
             ("cat a\u{a0}b", Unknown, "the command has an unusual space character"),
         ],
     );
+}
+
+#[test]
+fn an_elevated_program_named_by_path_keeps_its_path_as_a_reason() {
+    use crate::command::{Reason, parse};
+
+    let verdict = parse("sudo /tmp/softwareupdate -i -a", Sh).verdict();
+
+    assert!(verdict.reasons.iter().any(|reason| matches!(reason, Reason::ProgramPath(_))));
+
+    let plain = parse("sudo softwareupdate -i -a", Sh).verdict();
+
+    assert!(!plain.reasons.iter().any(|reason| matches!(reason, Reason::ProgramPath(_))));
 }
