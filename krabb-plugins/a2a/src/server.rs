@@ -6,7 +6,7 @@
 
 use super::*;
 
-use std::{collections::VecDeque, net::SocketAddr, sync::Arc};
+use std::{net::SocketAddr, sync::Arc};
 
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -17,27 +17,38 @@ use tokio::{
 const DEFAULT_LISTEN: &str = "127.0.0.1:8788";
 const HEADER_LIMIT: usize = 16 * 1024;
 const REQUEST_LIMIT: usize = 256 * 1024;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a caller may take to send its request, kept short so slow callers cannot hold the
+/// few connection slots.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long one call to the host may take before the caller gets an error.
+const HOST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Connections served at once; others get 503 rather than queueing without bound.
 const CONNECTIONS: usize = 8;
 
-/// How long a blocking SendMessage waits for its task to finish before answering with its state.
+/// How long a blocking SendMessage waits for its task before answering with its current state.
 const BLOCKING_LIMIT: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
-/// The task contexts this server remembers, so GetTask can name a task's context.
-const CONTEXT_LIMIT: usize = 1024;
-
-/// A2A's error for a task that does not exist.
+/// A2A's error codes.
 const TASK_NOT_FOUND: i64 = -32001;
+const TASK_NOT_CANCELABLE: i64 = -32002;
+const UNSUPPORTED: i64 = -32004;
+
+/// The JSON-RPC code that goes with a 401 or 403, apart from A2A's own codes.
+const REFUSED: i64 = -32600;
+
+const UNAUTHORIZED: &str = "A valid bearer token is required.";
 
 pub(crate) async fn run(args: &[Value], emitter: &mut Emitter) -> krabb_core::Result<Value> {
-    let address = listen(args)?;
+    let options = Options::parse(args)?;
 
-    let listener = TcpListener::bind(address).await.map_err(|error| {
+    let listener = TcpListener::bind(options.listen).await.map_err(|error| {
         krabb_core::Error::Denied(format!(
-            "A2A could not listen on {address}: {error}.\nChoose another address with --listen."
+            "A2A could not listen on {}: {error}.\nChoose another address with --listen.",
+            options.listen
         ))
     })?;
 
@@ -45,68 +56,100 @@ pub(crate) async fn run(args: &[Value], emitter: &mut Emitter) -> krabb_core::Re
         krabb_core::Error::Protocol(format!("The A2A listener address failed: {error}."))
     })?;
 
+    let base = options.url.unwrap_or_else(|| format!("http://{bound}"));
+
     emitter
         .event(json!({"kind": "text", "text": format!(
-            "✓ Serving A2A agents on http://{bound}/agents/<name>.\nGive each remote client a \
-             token with `krabb client token <id>`.\n"
+            "✓ Started the A2A server on http://{bound}.\nEach agent's card is at \
+             {base}/agents/<name>/.well-known/agent-card.json.\nGive each remote client a token \
+             with `krabb client token <id>`.\n"
         )}))
         .await?;
 
-    serve(listener, emitter.clone()).await;
+    // The server stops with its host, so it never keeps the port after the CLI is gone.
+    tokio::select! {
+        () = serve(listener, Server { emitter: emitter.clone(), base: Arc::from(base) }) => {}
+
+        () = emitter.closed() => {}
+    }
 
     Ok(json!({"stopped": true}))
 }
 
-fn listen(args: &[Value]) -> krabb_core::Result<SocketAddr> {
-    let mut address = DEFAULT_LISTEN.to_owned();
-    let mut index = 1;
+struct Options {
+    listen: SocketAddr,
+    url: Option<String>,
+}
 
-    while index < args.len() {
-        match args[index].as_str().unwrap_or_default() {
-            "--listen" => {
-                index += 1;
+impl Options {
+    fn parse(args: &[Value]) -> krabb_core::Result<Self> {
+        let mut listen = DEFAULT_LISTEN.to_owned();
+        let mut url = None;
+        let mut index = 1;
 
-                address = args.get(index).and_then(Value::as_str).unwrap_or_default().to_owned();
+        while index < args.len() {
+            let option = args[index].as_str().unwrap_or_default();
+            let value = args.get(index + 1).and_then(Value::as_str).unwrap_or_default();
+
+            match option {
+                "--listen" => listen = value.to_owned(),
+                "--url" => url = Some(public(value)?),
+
+                other => {
+                    return Err(krabb_core::Error::Denied(format!(
+                        "Unknown option for a2a serve: {other}.\nUse --listen ADDRESS or --url URL."
+                    )));
+                }
             }
 
-            other => {
-                return Err(krabb_core::Error::Denied(format!(
-                    "Unknown option for a2a serve: {other}.\nUse --listen ADDRESS."
-                )));
-            }
+            index += 2;
         }
 
-        index += 1;
-    }
+        let listen: SocketAddr = listen.parse().map_err(|_| {
+            krabb_core::Error::Denied(format!(
+                "`{listen}` is not an address.\nUse an IP address and port, such as \
+                 {DEFAULT_LISTEN}."
+            ))
+        })?;
 
-    let address: SocketAddr = address.parse().map_err(|_| {
+        // Exposing the server beyond this machine is the owner's reverse proxy, not this plugin.
+        if !listen.ip().is_loopback() {
+            return Err(krabb_core::Error::Denied(
+                "A2A serves only on a loopback address.\nPut a reverse proxy in front to reach \
+                 it from elsewhere, and pass its address with --url."
+                    .into(),
+            ));
+        }
+
+        Ok(Self { listen, url })
+    }
+}
+
+/// The public address callers use, such as a reverse proxy's, without a trailing slash.
+fn public(value: &str) -> krabb_core::Result<String> {
+    let url = Url::parse(value).ok().filter(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.host().is_some()
+            && url.query().is_none()
+            && url.fragment().is_none()
+    });
+
+    url.map(|url| url.as_str().trim_end_matches('/').to_owned()).ok_or_else(|| {
         krabb_core::Error::Denied(format!(
-            "`{address}` is not an address.\nUse an IP address and port, such as {DEFAULT_LISTEN}."
+            "`{value}` is not a public URL.\nUse an http or https URL, such as \
+             https://agents.example."
         ))
-    })?;
-
-    // Exposing the server beyond this machine is the owner's reverse proxy, not this plugin.
-    if !address.ip().is_loopback() {
-        return Err(krabb_core::Error::Denied(
-            "A2A serves only on a loopback address.\nPut a reverse proxy in front to reach it \
-             from elsewhere."
-                .into(),
-        ));
-    }
-
-    Ok(address)
+    })
 }
 
 #[derive(Clone)]
 struct Server {
     emitter: Emitter,
-    contexts: Arc<std::sync::Mutex<VecDeque<(String, String)>>>,
+    base: Arc<str>,
 }
 
-async fn serve(listener: TcpListener, emitter: Emitter) {
+async fn serve(listener: TcpListener, server: Server) {
     let capacity = Arc::new(Semaphore::new(CONNECTIONS));
-
-    let server = Server { emitter, contexts: Arc::new(std::sync::Mutex::new(VecDeque::new())) };
 
     loop {
         let Ok((mut stream, _)) = listener.accept().await else {
@@ -139,18 +182,23 @@ struct Incoming {
 
 impl Server {
     async fn connection(&self, mut stream: TcpStream) -> krabb_core::Result<()> {
-        let request = tokio::time::timeout(REQUEST_TIMEOUT, read(&mut stream))
-            .await
-            .map_err(|_| krabb_core::Error::Denied("The A2A request timed out.".into()))??;
+        let request = match tokio::time::timeout(REQUEST_TIMEOUT, read(&mut stream)).await {
+            Ok(Ok(request)) => request,
+
+            Ok(Err(Unreadable::Length)) => {
+                return respond(&mut stream, 411, &json!({"error": "length required"})).await;
+            }
+
+            Ok(Err(Unreadable::Other(error))) => return Err(error),
+            Err(_) => return Err(krabb_core::Error::Denied("The A2A request timed out.".into())),
+        };
 
         let Some(agent) = agent(&request.path) else {
             return respond(&mut stream, 404, &json!({"error": "not found"})).await;
         };
 
         if request.method == "GET" && request.path.ends_with("/.well-known/agent-card.json") {
-            let host = format!("/agents/{agent}");
-
-            return respond(&mut stream, 200, &card(&agent, &host)).await;
+            return respond(&mut stream, 200, &card(&agent, &self.base)).await;
         }
 
         if request.method != "POST" || request.path != format!("/agents/{agent}") {
@@ -158,10 +206,15 @@ impl Server {
         }
 
         let Some(token) = request.token else {
-            return respond(&mut stream, 401, &rpc_error(Value::Null, -32001, UNAUTHORIZED)).await;
+            return respond(&mut stream, 401, &rpc_error(Value::Null, REFUSED, UNAUTHORIZED)).await;
         };
 
-        let call: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+        let Ok(call) = serde_json::from_slice::<Value>(&request.body) else {
+            let error = rpc_error(Value::Null, -32700, "The request is not valid JSON.");
+
+            return respond(&mut stream, 200, &error).await;
+        };
+
         let id = call["id"].clone();
 
         let (status, body) = match self.rpc(&agent, &token, &call).await {
@@ -178,14 +231,7 @@ impl Server {
         match call["method"].as_str().unwrap_or_default() {
             "SendMessage" => self.send(agent, token, params).await,
             "GetTask" => self.task(token, identifier(&params["id"])?).await,
-
-            "CancelTask" => {
-                self.host("host/remote.cancel", json!({"token": token, "task": params["id"]}))
-                    .await?;
-
-                self.task(token, identifier(&params["id"])?).await
-            }
-
+            "CancelTask" => self.cancel(token, identifier(&params["id"])?).await,
             _ => Err(Refusal::rpc(-32601, "This A2A method is not supported.")),
         }
     }
@@ -196,10 +242,17 @@ impl Server {
         // Krabb tasks take no follow-up input, so a message for an earlier task is refused.
         if !message["taskId"].is_null() {
             return Err(Refusal::rpc(
-                -32004,
+                UNSUPPORTED,
                 "Krabb tasks take no follow-up messages. Send a new message in the same context.",
             ));
         }
+
+        let context = match &message["contextId"] {
+            Value::Null => None,
+            Value::String(context) if context.is_empty() => None,
+            Value::String(context) => Some(context.clone()),
+            _ => return Err(Refusal::rpc(-32602, "The contextId must be a string.")),
+        };
 
         let text = message["parts"]
             .as_array()
@@ -219,30 +272,22 @@ impl Server {
                 json!({
                     "token": token,
                     "agent": agent,
-                    "context": message["contextId"],
-                    "id": owned_identifier(&message["messageId"])?,
+                    "context": context,
+                    "id": identifier(&message["messageId"])?,
                     "text": text,
                 }),
             )
             .await?;
 
         let task = identifier(&started["task"])?.to_owned();
-
-        if let Some(context) = started["context"].as_str() {
-            self.remember(&task, context);
-        }
-
-        if params["configuration"]["returnImmediately"] == true {
-            return self.task(token, &task).await;
-        }
-
+        let blocking = params["configuration"]["returnImmediately"] != true;
         let deadline = tokio::time::Instant::now() + BLOCKING_LIMIT;
 
         loop {
             let current = self.task(token, &task).await?;
 
-            if final_state(&current) || tokio::time::Instant::now() >= deadline {
-                return Ok(current);
+            if !blocking || final_state(&current) || tokio::time::Instant::now() >= deadline {
+                return Ok(json!({"task": current}));
             }
 
             tokio::time::sleep(POLL_INTERVAL).await;
@@ -252,19 +297,30 @@ impl Server {
     async fn task(&self, token: &str, task: &str) -> Result<Value, Refusal> {
         let current = self.host("host/remote.task", json!({"token": token, "task": task})).await?;
 
-        Ok(a2a_task(&current, self.context(task)))
+        Ok(a2a_task(&current))
+    }
+
+    async fn cancel(&self, token: &str, task: &str) -> Result<Value, Refusal> {
+        let current = self.task(token, task).await?;
+
+        if final_state(&current) {
+            return Err(Refusal::rpc(TASK_NOT_CANCELABLE, "The task has already ended."));
+        }
+
+        self.host("host/remote.cancel", json!({"token": token, "task": task})).await?;
+        self.task(token, task).await
     }
 
     async fn host(&self, method: &str, params: Value) -> Result<Value, Refusal> {
-        let response =
-            self.emitter.call(method, params).await.map_err(|error| {
-                Refusal::rpc(-32603, &format!("Krabb could not answer: {error}."))
-            })?;
+        let response = tokio::time::timeout(HOST_TIMEOUT, self.emitter.call(method, params))
+            .await
+            .map_err(|_| Refusal::rpc(-32603, "Krabb took too long to answer."))?
+            .map_err(|error| Refusal::rpc(-32603, &format!("Krabb could not answer: {error}.")))?;
 
         if let Some(error) = response.error {
             return Err(match error.code {
-                -32001 => Refusal { status: 401, code: -32001, message: UNAUTHORIZED.into() },
-                -32003 => Refusal { status: 403, code: -32003, message: error.message },
+                -32001 => Refusal { status: 401, code: REFUSED, message: UNAUTHORIZED.into() },
+                -32003 => Refusal { status: 403, code: REFUSED, message: error.message },
                 -32004 => Refusal::rpc(TASK_NOT_FOUND, "Task not found."),
                 _ => Refusal::rpc(-32603, &error.message),
             });
@@ -272,25 +328,7 @@ impl Server {
 
         Ok(response.result.unwrap_or(Value::Null))
     }
-
-    fn remember(&self, task: &str, context: &str) {
-        let mut contexts = self.contexts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-
-        if contexts.len() == CONTEXT_LIMIT {
-            contexts.pop_front();
-        }
-
-        contexts.push_back((task.to_owned(), context.to_owned()));
-    }
-
-    fn context(&self, task: &str) -> Option<String> {
-        let contexts = self.contexts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-
-        contexts.iter().rev().find(|(id, _)| id == task).map(|(_, context)| context.clone())
-    }
 }
-
-const UNAUTHORIZED: &str = "A valid bearer token is required.";
 
 struct Refusal {
     status: u16,
@@ -311,10 +349,6 @@ fn identifier(value: &Value) -> Result<&str, Refusal> {
         .ok_or_else(|| Refusal::rpc(-32602, "A task or message ID is required."))
 }
 
-fn owned_identifier(value: &Value) -> Result<String, Refusal> {
-    identifier(value).map(str::to_owned)
-}
-
 fn rpc_error(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
@@ -333,12 +367,12 @@ fn agent(path: &str) -> Option<String> {
 }
 
 /// A public card. It does not say whether the agent exists, so cards reveal no configuration.
-fn card(agent: &str, path: &str) -> Value {
+fn card(agent: &str, base: &str) -> Value {
     json!({
         "name": agent,
         "description": format!("The Krabb agent {agent}."),
         "version": env!("CARGO_PKG_VERSION"),
-        "supportedInterfaces": [{"protocolBinding": "JSONRPC", "url": path,
+        "supportedInterfaces": [{"protocolBinding": "JSONRPC", "url": format!("{base}/agents/{agent}"),
             "protocolVersion": "1.0"}],
         "capabilities": {"streaming": false},
         "defaultInputModes": ["text/plain"],
@@ -359,7 +393,7 @@ fn final_state(task: &Value) -> bool {
 
 /// The A2A view of a Krabb task. A task blocked on its owner is still working to the caller,
 /// who cannot act on it.
-fn a2a_task(current: &Value, context: Option<String>) -> Value {
+fn a2a_task(current: &Value) -> Value {
     let state = match current["state"].as_str().unwrap_or_default() {
         "queued" => "TASK_STATE_SUBMITTED",
         "completed" | "reporting" => "TASK_STATE_COMPLETED",
@@ -368,23 +402,34 @@ fn a2a_task(current: &Value, context: Option<String>) -> Value {
         _ => "TASK_STATE_WORKING",
     };
 
+    let id = current["task"].as_str().unwrap_or_default();
     let mut status = json!({"state": state});
 
     if let Some(text) = current["text"].as_str() {
-        status["message"] = json!({"messageId": format!("{}-result", current["task"].as_str()
-            .unwrap_or_default()), "role": "ROLE_AGENT", "parts": [{"text": text}]});
+        status["message"] = json!({"messageId": format!("{id}-result"), "role": "ROLE_AGENT",
+            "parts": [{"text": text}]});
     }
 
-    let mut task = json!({"id": current["task"], "status": status});
-
-    if let Some(context) = context {
-        task["contextId"] = json!(context);
-    }
-
-    task
+    json!({"id": id, "contextId": current["context"], "status": status})
 }
 
-async fn read(stream: &mut TcpStream) -> krabb_core::Result<Incoming> {
+enum Unreadable {
+    /// A body without Content-Length, such as a chunked one, which this server does not read.
+    Length,
+    Other(krabb_core::Error),
+}
+
+impl From<std::io::Error> for Unreadable {
+    fn from(error: std::io::Error) -> Self {
+        Self::Other(error.into())
+    }
+}
+
+fn protocol(text: &str) -> Unreadable {
+    Unreadable::Other(krabb_core::Error::Protocol(text.into()))
+}
+
+async fn read(stream: &mut TcpStream) -> Result<Incoming, Unreadable> {
     let mut bytes = Vec::with_capacity(1024);
     let mut buffer = [0_u8; 4096];
 
@@ -392,7 +437,7 @@ async fn read(stream: &mut TcpStream) -> krabb_core::Result<Incoming> {
         let count = stream.read(&mut buffer).await?;
 
         if count == 0 {
-            return Err(krabb_core::Error::Protocol("The A2A request ended early.".into()));
+            return Err(protocol("The A2A request ended early."));
         }
 
         bytes.extend_from_slice(&buffer[..count]);
@@ -402,7 +447,7 @@ async fn read(stream: &mut TcpStream) -> krabb_core::Result<Incoming> {
         }
 
         if bytes.len() > HEADER_LIMIT {
-            return Err(krabb_core::Error::Limit("The A2A request headers are too large.".into()));
+            return Err(protocol("The A2A request headers are too large."));
         }
     };
 
@@ -411,30 +456,41 @@ async fn read(stream: &mut TcpStream) -> krabb_core::Result<Incoming> {
     let mut first = lines.next().unwrap_or_default().split_whitespace();
     let method = first.next().unwrap_or_default().to_owned();
     let path = first.next().unwrap_or_default().to_owned();
-    let mut length = 0;
+    let mut length = None;
     let mut token = None;
+    let mut continuing = false;
 
     for line in lines {
         let Some((name, value)) = line.split_once(':') else {
             continue;
         };
 
+        let value = value.trim();
+
         if name.eq_ignore_ascii_case("content-length") {
-            length = value.trim().parse::<usize>().map_err(|_| {
-                krabb_core::Error::Protocol("The A2A Content-Length is invalid.".into())
-            })?;
+            length = Some(value.parse::<usize>().map_err(|_| protocol("Bad Content-Length."))?);
+        } else if name.eq_ignore_ascii_case("transfer-encoding") {
+            return Err(Unreadable::Length);
+        } else if name.eq_ignore_ascii_case("expect") {
+            continuing = value.eq_ignore_ascii_case("100-continue");
         } else if name.eq_ignore_ascii_case("authorization") {
-            token = value
-                .trim()
-                .strip_prefix("Bearer ")
-                .map(str::trim)
-                .filter(|token| !token.is_empty())
-                .map(str::to_owned);
+            token = bearer(value);
         }
     }
 
+    let length = match (method.as_str(), length) {
+        ("GET", None) => 0,
+        (_, Some(length)) => length,
+        (_, None) => return Err(Unreadable::Length),
+    };
+
     if length > REQUEST_LIMIT {
-        return Err(krabb_core::Error::Limit("The A2A request body is too large.".into()));
+        return Err(protocol("The A2A request body is too large."));
+    }
+
+    // A client that waits for permission to send its body gets it.
+    if continuing && length > 0 {
+        stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").await?;
     }
 
     let mut body = bytes[header_end..].to_vec();
@@ -443,7 +499,7 @@ async fn read(stream: &mut TcpStream) -> krabb_core::Result<Incoming> {
         let count = stream.read(&mut buffer).await?;
 
         if count == 0 {
-            return Err(krabb_core::Error::Protocol("The A2A request ended early.".into()));
+            return Err(protocol("The A2A request ended early."));
         }
 
         body.extend_from_slice(&buffer[..count]);
@@ -454,12 +510,21 @@ async fn read(stream: &mut TcpStream) -> krabb_core::Result<Incoming> {
     Ok(Incoming { method, path, token, body })
 }
 
+/// The token of a Bearer authorization, whose scheme name is case-insensitive.
+fn bearer(value: &str) -> Option<String> {
+    let (scheme, token) = value.split_once(' ')?;
+    let token = token.trim();
+
+    (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then(|| token.to_owned())
+}
+
 async fn respond(stream: &mut TcpStream, status: u16, body: &Value) -> krabb_core::Result<()> {
     let reason = match status {
         200 => "OK",
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
+        411 => "Length Required",
         _ => "Service Unavailable",
     };
 
@@ -482,22 +547,46 @@ async fn respond(stream: &mut TcpStream, status: u16, body: &Value) -> krabb_cor
 mod tests {
     use super::*;
 
+    fn options(args: &[&str]) -> krabb_core::Result<Options> {
+        let args = std::iter::once("serve").chain(args.iter().copied()).map(Value::from);
+
+        Options::parse(&args.collect::<Vec<_>>())
+    }
+
     #[test]
     fn only_loopback_addresses_are_served() {
-        assert_eq!(listen(&[json!("serve")]).unwrap().to_string(), DEFAULT_LISTEN);
-        assert!(listen(&[json!("serve"), json!("--listen"), json!("[::1]:9000")]).is_ok());
+        assert_eq!(options(&[]).unwrap().listen.to_string(), DEFAULT_LISTEN);
+        assert!(options(&["--listen", "[::1]:9000"]).is_ok());
 
         for address in ["0.0.0.0:8788", "192.168.1.2:8788", "host"] {
-            assert!(listen(&[json!("serve"), json!("--listen"), json!(address)]).is_err());
+            assert!(options(&["--listen", address]).is_err(), "{address}");
         }
 
-        assert!(listen(&[json!("serve"), json!("--stdio")]).is_err());
+        assert!(options(&["--stdio"]).is_err());
+    }
+
+    #[test]
+    fn a_public_url_is_an_http_base_without_a_trailing_slash() {
+        let parsed = options(&["--url", "https://agents.example/krabb/"]).unwrap();
+
+        assert_eq!(parsed.url.as_deref(), Some("https://agents.example/krabb"));
+
+        for url in ["ftp://agents.example", "not a url", "https://agents.example/?q=1"] {
+            assert!(options(&["--url", url]).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_krabb_client_accepts_the_card_this_server_publishes() {
+        let card = card("travel", "http://127.0.0.1:8788");
+        let endpoint = crate::rpc_endpoint(&card).unwrap();
+
+        assert_eq!(endpoint.as_str(), "http://127.0.0.1:8788/agents/travel");
     }
 
     #[test]
     fn a_path_names_an_agent_only_with_a_configurable_name() {
         assert_eq!(agent("/agents/research").as_deref(), Some("research"));
-
         assert_eq!(
             agent("/agents/research/.well-known/agent-card.json").as_deref(),
             Some("research")
@@ -506,6 +595,14 @@ mod tests {
         for path in ["/agents/", "/agents/Research", "/agents/../x", "/other/research"] {
             assert!(agent(path).is_none(), "{path}");
         }
+    }
+
+    #[test]
+    fn the_bearer_scheme_is_case_insensitive() {
+        assert_eq!(bearer("Bearer abc").as_deref(), Some("abc"));
+        assert_eq!(bearer("bearer  abc ").as_deref(), Some("abc"));
+        assert_eq!(bearer("Basic abc"), None);
+        assert_eq!(bearer("Bearer "), None);
     }
 
     #[test]
@@ -518,15 +615,13 @@ mod tests {
             ("failed", "TASK_STATE_FAILED"),
             ("cancelling", "TASK_STATE_CANCELED"),
         ] {
-            let task = a2a_task(&json!({"task": "t", "state": state}), None);
+            let task = a2a_task(&json!({"task": "t", "state": state}));
 
             assert_eq!(task["status"]["state"], expected, "{state}");
         }
 
-        let done = a2a_task(
-            &json!({"task": "t", "state": "completed", "text": "Done."}),
-            Some("trip".into()),
-        );
+        let done = a2a_task(&json!({"task": "t", "state": "completed", "text": "Done.",
+            "context": "trip"}));
 
         assert_eq!(done["contextId"], "trip");
         assert_eq!(done["status"]["message"]["parts"][0]["text"], "Done.");

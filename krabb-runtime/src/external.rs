@@ -268,14 +268,15 @@ pub(crate) async fn external_command_at(
                 serde_json::json!({"name": name, "args": &command_args, "json": json}),
             ),
             |request| {
+                // Event text is printed as the plugin wrote it, line endings included.
                 if let Some(text) = command_event_text(&request) {
                     use std::io::Write;
 
                     if json {
-                        eprintln!("{text}");
+                        eprint!("{text}");
                         let _ = std::io::stderr().flush();
                     } else {
-                        println!("{text}");
+                        print!("{text}");
                         let _ = std::io::stdout().flush();
                     }
                 }

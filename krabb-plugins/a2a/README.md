@@ -83,19 +83,29 @@ krabb a2a serve --listen 127.0.0.1:8788
 
 - Each agent has a card at `/agents/<name>/.well-known/agent-card.json` and an
   endpoint at `/agents/<name>`. Cards are public and do not say whether an agent
-  exists.
+  exists. They give the endpoint as an absolute URL on the listening address, or
+  on `--url https://agents.example` when a reverse proxy serves it elsewhere.
+- Another Krabb reaches an agent with its full card URL, such as
+  `KRABB_A2A_AGENT_CARD=http://127.0.0.1:8788/agents/travel/.well-known/agent-card.json`
+  and the token as `KRABB_A2A_TOKEN`.
 - Every request needs `Authorization: Bearer <token>`. The daemon, not the
   plugin, matches the token to a client, so a caller reaches only the agents its
   client lists and only the tasks it started. A missing or wrong token gets 401,
-  and an agent the client may not reach gets 403.
+  and an agent the client may not reach gets 403. Requests need a
+  `Content-Length`; chunked bodies get 411.
 - `SendMessage` starts a durable task in the conversation its `contextId` names,
   or in a new one. With `returnImmediately`, it answers at once; otherwise it waits
   up to a minute for the result. A repeated `messageId` returns the same task
   instead of running it again. `GetTask` and `CancelTask` act on the caller's own
-  tasks, and another caller's task reads as not found.
+  tasks, and another caller's task reads as not found (`-32001`). A task that has
+  ended cannot be cancelled (`-32002`). Each task names its `contextId`, also after
+  the server restarts.
 - A task waiting on its owner, such as one blocked for review, reads as working,
   since the caller cannot act on it. Krabb tasks take no follow-up messages, so
   continue in the same context instead.
+- The server stops with its CLI, so it never keeps the port after the command
+  ends. It serves eight connections at once, and a caller has ten seconds to send
+  its request.
 - The server listens only on a loopback address. To reach it from elsewhere, put a
   reverse proxy with TLS in front. A2A defines HTTP bindings only, so there is no
   stdio mode.

@@ -38,8 +38,11 @@ async fn main() -> ExitCode {
     };
 
     match role.as_deref() {
-        Some("a2a") => return krabb_log::run_plugin("a2a", krabb_plugin_a2a::serve()).await,
-        Some("fixture") => return krabb_log::run_plugin("fixture", model()).await,
+        Some("a2a") => {
+            return worker(krabb_log::run_plugin("a2a", krabb_plugin_a2a::serve())).await;
+        }
+
+        Some("fixture") => return worker(krabb_log::run_plugin("fixture", model())).await,
         Some("cli") => return krabb_runtime::cli().await,
 
         Some("host") => {
@@ -69,6 +72,19 @@ async fn main() -> ExitCode {
     println!("ok");
 
     ExitCode::SUCCESS
+}
+
+/// Runs a plugin role on a worker thread with room to spare, as the real plugin binaries do,
+/// since Windows gives the main thread 1 MiB of stack.
+async fn worker(role: impl std::future::Future<Output = ExitCode> + Send + 'static) -> ExitCode {
+    let thread = std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(role)
+        })
+        .unwrap();
+
+    tokio::task::spawn_blocking(move || thread.join().unwrap()).await.unwrap()
 }
 
 /// A model that records what it was asked and always gives the same answer.
@@ -233,7 +249,7 @@ impl Fixture {
         let address = tokio::time::timeout(slow(30), async {
             while let Some(line) = lines.next_line().await.unwrap() {
                 if let Some(rest) = line.split("http://").nth(1) {
-                    return rest.split('/').next().unwrap().to_owned();
+                    return rest.split('/').next().unwrap().trim_end_matches('.').to_owned();
                 }
             }
 
@@ -355,7 +371,7 @@ async fn a2a_callers_reach_only_their_granted_agents() {
 
     // A blocking message waits for the agent's answer, in the caller's own context.
     let (status, reply) = http(&address, "POST", "/agents/travel", Some(&token), request).await;
-    let task = &reply["result"];
+    let task = &reply["result"]["task"];
 
     assert_eq!(status, 200, "{reply}");
     assert_eq!(task["status"]["state"], "TASK_STATE_COMPLETED", "{reply}");
@@ -381,6 +397,16 @@ async fn a2a_callers_reach_only_their_granted_agents() {
 
     assert!(generations.contains(INSTRUCTIONS) && generations.contains("Lyon"));
 
+    // The plugin stops with the CLI, so the port is free again.
     server.kill().await.unwrap();
+
+    tokio::time::timeout(slow(30), async {
+        while TcpStream::connect(&address).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("The A2A server outlived its CLI.");
+
     fixture.finish().await;
 }
