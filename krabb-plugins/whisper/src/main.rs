@@ -61,6 +61,7 @@ fn media_root() -> Option<std::path::PathBuf> {
 
 async fn call(policy: &Policy, request: Request) -> krabb_core::Result<Option<Response>> {
     let command = std::env::var("KRABB_WHISPER_COMMAND").ok();
+
     let arguments = std::env::var("KRABB_WHISPER_ARGS").ok();
 
     if let Request::Call { id, method, params, .. } = &request
