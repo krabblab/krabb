@@ -23,16 +23,49 @@ const FRAME_HEADROOM: usize = 64 * 1024;
 const OUTPUT_LIMIT: usize = (krabb_core::jsonl::MAX - FRAME_HEADROOM) / 2;
 const COMMAND_LIMIT: Duration = Duration::from_secs(120);
 const ERROR_LIMIT: usize = 4 * 1024;
+const ARGUMENT_COUNT: usize = 64;
+const ARGUMENT_LIMIT: usize = 1024;
 
+/// What a person checks when the configured command fails.
+const CHECK: &str =
+    "Check KRABB_WHISPER_COMMAND and KRABB_WHISPER_ARGS by running them on the audio file.";
+
+/// Where the audio file goes among the configured arguments.
+const INPUT: &str = "{input}";
+
+/// Windows gives the main thread 1 MiB of stack, which the plugin's futures outgrow, so they
+/// run on a worker thread with room to spare, as the tools plugin does.
 #[cfg(not(test))]
-#[tokio::main]
-async fn main() -> std::process::ExitCode {
-    krabb_log::run_plugin("whisper", plugin_main()).await
+fn main() -> std::process::ExitCode {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .thread_stack_size(8 * 1024 * 1024)
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+
+        Err(error) => {
+            eprintln!("Could not start the whisper plugin runtime: {error}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+
+    runtime.block_on(async {
+        match tokio::spawn(krabb_log::run_plugin("whisper", plugin_main())).await {
+            Ok(code) => code,
+
+            Err(error) => {
+                eprintln!("The whisper plugin task failed: {error}");
+                std::process::ExitCode::FAILURE
+            }
+        }
+    })
 }
 
 #[cfg(not(test))]
 async fn plugin_main() -> krabb_core::Result<()> {
     let root = media_root();
+
     let policy = Policy { root, ..Policy::default() };
 
     serve_with(hello(), move |request| {
@@ -56,6 +89,8 @@ fn media_root() -> Option<std::path::PathBuf> {
 
 async fn call(policy: &Policy, request: Request) -> krabb_core::Result<Option<Response>> {
     let command = std::env::var("KRABB_WHISPER_COMMAND").ok();
+
+    let arguments = std::env::var("KRABB_WHISPER_ARGS").ok();
 
     if let Request::Call { id, method, params, .. } = &request
         && method == "retained"
@@ -93,6 +128,7 @@ async fn call(policy: &Policy, request: Request) -> krabb_core::Result<Option<Re
             &policy,
             Request::call(*id, "transcribe", json!({"path":path})),
             command.as_deref(),
+            arguments.as_deref(),
         )
         .await;
     }
@@ -123,17 +159,19 @@ async fn call(policy: &Policy, request: Request) -> krabb_core::Result<Option<Re
             &policy,
             Request::call(*id, "transcribe", params["params"].clone()),
             command.as_deref(),
+            arguments.as_deref(),
         )
         .await;
     }
 
-    call_at(policy, request, command.as_deref()).await
+    call_at(policy, request, command.as_deref(), arguments.as_deref()).await
 }
 
 async fn call_at(
     policy: &Policy,
     request: Request,
     command: Option<&str>,
+    arguments: Option<&str>,
 ) -> krabb_core::Result<Option<Response>> {
     let (id, method, params) = match request {
         Request::Call { id, method, params, .. } => (id, method, params),
@@ -150,21 +188,25 @@ async fn call_at(
 
     let path = policy.path(path)?;
 
-    let command = command
-        .filter(|command| !command.trim().is_empty())
-        .ok_or_else(|| krabb_core::Error::Denied("A Whisper command is not configured.".into()))?;
+    let command = command.filter(|command| !command.trim().is_empty()).ok_or_else(|| {
+        krabb_core::Error::Denied(
+            "No Whisper command is configured.\n\
+                 Set KRABB_WHISPER_COMMAND to a local Whisper executable, then try again."
+                .into(),
+        )
+    })?;
 
     let mut process = Command::new(command);
 
-    process.arg(path);
+    process.args(command_arguments(arguments, &path)?);
 
-    let output = capture(process)
-        .await
-        .map_err(|error| krabb_core::Error::Denied(format!("Whisper failed: {error}.")))?;
+    let output = capture(process).await.map_err(|error| {
+        krabb_core::Error::Denied(format!("Whisper could not run because {error}.\n{CHECK}"))
+    })?;
 
     if !output.status.success() {
         return Err(krabb_core::Error::Denied(format!(
-            "Whisper failed: {}.",
+            "Whisper failed: {}\n{CHECK}",
             clip(&String::from_utf8_lossy(&output.stderr), ERROR_LIMIT)
         )));
     }
@@ -172,7 +214,11 @@ async fn call_at(
     let text = clip(&String::from_utf8_lossy(&output.stdout), OUTPUT_LIMIT);
 
     if text.is_empty() {
-        return Err(krabb_core::Error::Denied("Whisper returned no text.".into()));
+        return Err(krabb_core::Error::Denied(
+            "Whisper returned no text.\n\
+             Check that the command prints the transcript to standard output, then try again."
+                .into(),
+        ));
     }
 
     let response = Response::ok(id, json!({"text": text}));
@@ -184,6 +230,59 @@ async fn call_at(
     }
 
     Ok(Some(response))
+}
+
+/// The arguments for the command: ARGUMENTS as a JSON array of strings with `{input}` standing
+/// for the audio file at PATH, or the path alone when none are configured.
+fn command_arguments(
+    arguments: Option<&str>,
+    path: &std::path::Path,
+) -> krabb_core::Result<Vec<std::ffi::OsString>> {
+    let Some(arguments) = arguments.filter(|arguments| !arguments.trim().is_empty()) else {
+        return Ok(vec![path.as_os_str().to_owned()]);
+    };
+
+    let invalid = || {
+        krabb_core::Error::Denied(format!(
+            "KRABB_WHISPER_ARGS must be a JSON array of at most {ARGUMENT_COUNT} strings of \
+             at most {ARGUMENT_LIMIT} bytes, one of them holding {INPUT}.\n\
+             Set it like [\"-f\", \"{INPUT}\"], then try again."
+        ))
+    };
+
+    let arguments = serde_json::from_str::<Vec<String>>(arguments).map_err(|_| invalid())?;
+
+    let fits = arguments.len() <= ARGUMENT_COUNT
+        && arguments.iter().all(|argument| argument.len() <= ARGUMENT_LIMIT);
+
+    // Without the placeholder the command would never see the audio it is asked about.
+    if !fits || !arguments.iter().any(|argument| argument.contains(INPUT)) {
+        return Err(invalid());
+    }
+
+    arguments
+        .into_iter()
+        .map(|argument| {
+            if argument == INPUT {
+                return Ok(path.as_os_str().to_owned());
+            }
+
+            if !argument.contains(INPUT) {
+                return Ok(argument.into());
+            }
+
+            // Inside a longer argument the path is joined as text, which it must then be.
+            let text = path.to_str().ok_or_else(|| {
+                krabb_core::Error::Denied(
+                    "The audio path is not valid text, so it cannot join a longer argument.\n\
+                     Pass {input} as an argument of its own in KRABB_WHISPER_ARGS."
+                        .into(),
+                )
+            })?;
+
+            Ok(argument.replace(INPUT, text).into())
+        })
+        .collect()
 }
 
 fn clip(value: &str, limit: usize) -> String {
@@ -313,7 +412,7 @@ mod tests {
         assert!(call(&policy, Request::call(2, "transcribe", json!({}))).await.is_err());
 
         assert!(
-            call_at(&policy, Request::call(3, "transcribe", json!({"path": "voice"})), None)
+            call_at(&policy, Request::call(3, "transcribe", json!({"path": "voice"})), None, None)
                 .await
                 .is_err()
         );
@@ -370,6 +469,7 @@ mod tests {
             &policy,
             Request::call(1, "transcribe", json!({"path": "voice"})),
             script.to_str(),
+            None,
         )
         .await
         .unwrap()
@@ -385,7 +485,8 @@ mod tests {
             call_at(
                 &policy,
                 Request::call(2, "transcribe", json!({"path": "voice"})),
-                empty.to_str()
+                empty.to_str(),
+                None
             )
             .await
             .is_err()
@@ -399,13 +500,49 @@ mod tests {
             call_at(
                 &policy,
                 Request::call(3, "transcribe", json!({"path": "voice"})),
-                failed.to_str()
+                failed.to_str(),
+                None
             )
             .await
             .is_err()
         );
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn places_the_audio_among_configured_arguments() {
+        let path = std::path::Path::new("/media/voice.wav");
+
+        let plain = super::command_arguments(None, path).unwrap();
+
+        assert_eq!(plain, ["/media/voice.wav"]);
+
+        let configured = super::command_arguments(
+            Some(r#"["-m", "/models/tiny.bin", "-f", "{input}", "--output={input}.txt"]"#),
+            path,
+        )
+        .unwrap();
+
+        assert_eq!(
+            configured,
+            ["-m", "/models/tiny.bin", "-f", "/media/voice.wav", "--output=/media/voice.wav.txt"]
+        );
+
+        let refused =
+            [r#"["-m", "/models/tiny.bin"]"#, r#""{input}""#, r#"[1, "{input}"]"#, "not json"];
+
+        for arguments in refused {
+            assert!(super::command_arguments(Some(arguments), path).is_err(), "{arguments}");
+        }
+
+        let many = serde_json::to_string(&vec!["{input}"; 65]).unwrap();
+
+        assert!(super::command_arguments(Some(&many), path).is_err());
+
+        let long = serde_json::to_string(&["{input}".to_owned(), "x".repeat(1025)]).unwrap();
+
+        assert!(super::command_arguments(Some(&long), path).is_err());
     }
 
     #[tokio::test]

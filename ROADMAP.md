@@ -263,10 +263,10 @@ agent identities, roles, and delegation introduced by later milestones.
   and one channel or client. Verify both remote and local inference paths without
   requiring every provider or optional component in a basic installation.
 - Scope component acceptance to the [v0.1 functional matrix](FUNCTIONAL.md).
-  Exclude draft A2A, ACP, AG-UI, Browser, MCP, Runner, and Whisper
+  Exclude draft A2A, ACP, AG-UI, Browser, MCP, and Runner
   integrations from this release's completion criteria. Existing draft code does not establish
-  released support; graduate automation, interoperability, and speech through
-  their later milestones.
+  released support; graduate automation and interoperability through their later
+  milestones.
 - Support all six targets: x86_64 and aarch64 on each of Linux, macOS, and
   Windows. Build, package, and test every target in CI.
 - Keep one row per operating system (Linux, macOS, Windows) and one per
