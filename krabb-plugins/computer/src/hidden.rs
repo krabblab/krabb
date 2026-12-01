@@ -253,22 +253,65 @@ pub(super) fn press_key(value: &str) -> krabb_core::Result<()> {
     with(|desktop| desktop.press(&keys))
 }
 
-/// Presses one key. A window message cannot hold a modifier down for the program, so
-/// combinations are refused rather than sent wrong.
+/// Presses a key or a combination such as `ctrl+s`, holding the modifiers around the key.
 #[cfg(target_os = "windows")]
 pub(super) fn press_key(value: &str) -> krabb_core::Result<()> {
-    if value.contains('+') {
-        return Err(denied("The isolated desktop presses one key at a time, without modifiers."));
-    }
+    let mut names = value.split('+').collect::<Vec<_>>();
+    let name = names.pop().unwrap_or_default();
 
-    if let Some(key) = virtual_key(value) {
-        return with(|desktop| desktop.key(key));
-    }
+    let mut modifiers = names.into_iter().map(modifier).collect::<krabb_core::Result<Vec<_>>>()?;
 
-    let mut characters = value.chars();
+    let key = match virtual_key(name) {
+        Some(key) => key,
+
+        // Alone, a character is typed as itself, whatever key the layout puts it on.
+        None if modifiers.is_empty() => return type_character(name),
+
+        None => {
+            let (key, needed) = single(name).and_then(krabb_desktop::key_for).ok_or_else(|| {
+                denied("key must be a supported key name or a character on this keyboard.")
+            })?;
+
+            modifiers.extend(needed);
+            key
+        }
+    };
+
+    modifiers.sort_unstable();
+    modifiers.dedup();
+
+    with(|desktop| desktop.key(key, &modifiers))
+}
+
+#[cfg(target_os = "windows")]
+fn type_character(name: &str) -> krabb_core::Result<()> {
+    let character = single(name).ok_or_else(|| denied("key must be a supported key name."))?;
+
+    with(|desktop| desktop.type_text(&character.to_string()))
+}
+
+#[cfg(target_os = "windows")]
+fn single(name: &str) -> Option<char> {
+    let mut characters = name.chars();
 
     match (characters.next(), characters.next()) {
-        (Some(character), None) => with(|desktop| desktop.type_text(&character.to_string())),
+        (Some(character), None) => Some(character),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn modifier(name: &str) -> krabb_core::Result<u16> {
+    match name.to_ascii_uppercase().as_str() {
+        "CTRL" | "CONTROL" => Ok(krabb_desktop::CONTROL),
+        "SHIFT" => Ok(krabb_desktop::SHIFT),
+        "ALT" | "OPTION" => Ok(krabb_desktop::ALT),
+
+        "WIN" | "META" | "CMD" | "COMMAND" | "SUPER" => Err(denied(
+            "The Windows key's shortcuts belong to the shell, which the isolated desktop does \
+             not run.",
+        )),
+
         _ => Err(denied("key must be a supported key name.")),
     }
 }

@@ -17,14 +17,21 @@ use windows_sys::Win32::{
         StationsAndDesktops::{
             CloseDesktop, CreateDesktopW, EnumDesktopWindows, HDESK, SetThreadDesktop,
         },
-        Threading::{CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW},
+        Threading::{
+            AttachThreadInput, CreateProcessW, GetCurrentThreadId, PROCESS_INFORMATION,
+            STARTUPINFOW,
+        },
+    },
+    UI::Input::KeyboardAndMouse::{
+        GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, SetKeyboardState, VkKeyScanW,
     },
     UI::WindowsAndMessaging::{
         CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, ChildWindowFromPointEx, GUITHREADINFO,
         GetGUIThreadInfo, GetSystemMetrics, GetWindowRect, GetWindowThreadProcessId, IsIconic,
-        IsWindowVisible, PW_RENDERFULLCONTENT, PostMessageW, SM_CXSCREEN, SM_CYSCREEN, WM_CHAR,
-        WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-        WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP,
+        IsWindowVisible, PW_RENDERFULLCONTENT, PostMessageW, SM_CXSCREEN, SM_CYSCREEN,
+        SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_RBUTTONDOWN,
+        WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
     },
 };
 
@@ -33,6 +40,17 @@ use crate::{Button, Frame};
 /// The flags a button message carries for the button held down.
 const MK_LBUTTON: u32 = 0x1;
 const MK_RBUTTON: u32 = 0x2;
+
+/// The modifier keys a combination can hold, as virtual keys.
+pub const SHIFT: u16 = 0x10;
+pub const CONTROL: u16 = 0x11;
+pub const ALT: u16 = 0x12;
+
+/// The keys whose messages carry the extended-key flag, as the keyboard sends them.
+const EXTENDED: [u16; 10] = [0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E];
+
+/// How long the program may take to handle each message before Krabb stops waiting.
+const PATIENCE_MS: u32 = 1000;
 
 /// Every right on the desktop for the account that makes it, which no one else holds.
 const DESKTOP_RIGHTS: u32 = 0x01FF | 0x000F_0000;
@@ -243,14 +261,47 @@ impl Desktop {
         })
     }
 
-    /// Presses the virtual key KEY in the focused window.
-    pub fn key(&self, key: u16) -> io::Result<()> {
+    /// Presses the virtual key KEY in the focused window with MODIFIERS held down.
+    ///
+    /// A window message carries no modifiers: programs ask the keyboard state instead. Joining
+    /// the window's input thread shares that state, so the modifiers read as held until the
+    /// program has handled the key.
+    pub fn key(&self, key: u16, modifiers: &[u16]) -> io::Result<()> {
+        let modifiers = modifiers.to_vec();
+
         self.on_desktop(move || {
-            if let Some(window) = focused() {
-                post(window, WM_KEYDOWN, key as WPARAM, 1);
-                post(window, WM_KEYUP, key as WPARAM, 0xC000_0001_u32 as LPARAM);
+            let Some(window) = focused() else {
+                return Ok(());
+            };
+
+            if modifiers.is_empty() {
+                post_key(window, key, false);
+                return Ok(());
             }
-        })
+
+            let held = Held::press(window, &modifiers)?;
+
+            // Ctrl+Alt is how layouts type AltGr characters, which arrive as plain key messages.
+            let system = modifiers.contains(&ALT) && !modifiers.contains(&CONTROL);
+
+            for modifier in &modifiers {
+                post(window, down(system), *modifier as WPARAM, key_data(*modifier, false, system));
+            }
+
+            post_key(window, key, system);
+
+            for modifier in modifiers.iter().rev() {
+                post(window, up(system), *modifier as WPARAM, key_data(*modifier, true, system));
+            }
+
+            // Each key message may bring a character message, and one round trip covers one.
+            let posted = 2 * (modifiers.len() + 1);
+
+            settle(window, 2 * posted + 1);
+            drop(held);
+
+            Ok(())
+        })?
     }
 
     /// Types TEXT into the focused window.
@@ -464,6 +515,135 @@ fn focused() -> Option<HWND> {
     let read = unsafe { GetGUIThreadInfo(thread, &mut info) } != 0;
 
     Some(if read && !info.hwndFocus.is_null() { info.hwndFocus } else { top })
+}
+
+/// The virtual key that types CHARACTER on this keyboard layout, with the modifiers it needs.
+pub fn key_for(character: char) -> Option<(u16, Vec<u16>)> {
+    let mut units = [0_u16; 2];
+
+    let [unit] = character.encode_utf16(&mut units) else {
+        return None;
+    };
+
+    // SAFETY: VkKeyScanW only reads the layout.
+    let scan = unsafe { VkKeyScanW(*unit) };
+
+    if scan == -1 {
+        return None;
+    }
+
+    let (key, state) = ((scan as u16) & 0xFF, ((scan as u16) >> 8) & 0xFF);
+
+    let modifiers = [(1, SHIFT), (2, CONTROL), (4, ALT)]
+        .into_iter()
+        .filter(|(bit, _)| state & bit != 0)
+        .map(|(_, modifier)| modifier)
+        .collect();
+
+    Some((key, modifiers))
+}
+
+/// Modifiers held in a window thread's keyboard state, released when dropped.
+struct Held {
+    own: u32,
+    thread: u32,
+    saved: [u8; 256],
+}
+
+impl Held {
+    fn press(window: HWND, modifiers: &[u16]) -> io::Result<Self> {
+        // SAFETY: WINDOW is a live window; the thread IDs only name threads.
+        let (own, thread) = unsafe {
+            (GetCurrentThreadId(), GetWindowThreadProcessId(window, std::ptr::null_mut()))
+        };
+
+        // SAFETY: both threads are on this desktop; detached again in Drop.
+        if unsafe { AttachThreadInput(own, thread, TRUE) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+
+        let mut held = Self { own, thread, saved: [0; 256] };
+
+        // SAFETY: SAVED holds the 256 keys the call fills.
+        if unsafe { GetKeyboardState(held.saved.as_mut_ptr()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+
+        let mut state = held.saved;
+
+        for modifier in modifiers {
+            state[*modifier as usize] |= 0x80;
+        }
+
+        // SAFETY: STATE holds 256 keys; the shared state now reads the modifiers as held.
+        if unsafe { SetKeyboardState(state.as_ptr()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+
+        Ok(held)
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // SAFETY: SAVED is the state read before any change; then the threads part again.
+        unsafe {
+            SetKeyboardState(self.saved.as_ptr());
+            AttachThreadInput(self.own, self.thread, 0);
+        }
+    }
+}
+
+/// Waits until WINDOW's thread has asked for its next message ROUNDS times, so the messages
+/// posted before have been handled; a hung program ends the wait.
+fn settle(window: HWND, rounds: usize) {
+    for _ in 0..rounds {
+        let mut answer = 0;
+
+        // SAFETY: WM_NULL does nothing; the call returns once the thread takes sent messages.
+        let sent = unsafe {
+            SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, PATIENCE_MS, &mut answer)
+        };
+
+        if sent == 0 {
+            return;
+        }
+    }
+}
+
+fn post_key(window: HWND, key: u16, system: bool) {
+    post(window, down(system), key as WPARAM, key_data(key, false, system));
+    post(window, up(system), key as WPARAM, key_data(key, true, system));
+}
+
+fn down(system: bool) -> u32 {
+    if system { WM_SYSKEYDOWN } else { WM_KEYDOWN }
+}
+
+fn up(system: bool) -> u32 {
+    if system { WM_SYSKEYUP } else { WM_KEYUP }
+}
+
+/// The details a keyboard sends with KEY: one repeat, its scan code, and the transition bits.
+fn key_data(key: u16, released: bool, system: bool) -> LPARAM {
+    // SAFETY: MapVirtualKeyW only reads the layout.
+    let scan = unsafe { MapVirtualKeyW(key as u32, MAPVK_VK_TO_VSC) } & 0xFF;
+
+    let mut data = 1 | scan << 16;
+
+    if EXTENDED.contains(&key) {
+        data |= 1 << 24;
+    }
+
+    if system {
+        data |= 1 << 29;
+    }
+
+    if released {
+        data |= 0b11 << 30;
+    }
+
+    data as i32 as LPARAM
 }
 
 fn post(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {

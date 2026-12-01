@@ -2,7 +2,7 @@
 //!
 //! On Windows, a hidden desktop keeps the programs Krabb starts out of the person's sight and
 //! reach. Screenshots draw each window with `PrintWindow` into one picture, and input goes to
-//! the window under the point as window messages. Most ordinary programs work; ones that read
+//! the window under the point as window messages, with modifiers held in the keyboard state. Most ordinary programs work; ones that read
 //! raw input or draw only through the GPU may not.
 //!
 //! On macOS, a dedicated account's own login session plays that part. The plugin reaches it
@@ -20,7 +20,7 @@ mod hidden;
 mod rfb;
 
 #[cfg(windows)]
-pub use hidden::{Desktop, Window};
+pub use hidden::{ALT, CONTROL, Desktop, SHIFT, Window, key_for};
 
 #[cfg(unix)]
 pub use rfb::{Viewer, keysym};
