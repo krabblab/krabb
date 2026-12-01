@@ -27,6 +27,59 @@ pub(crate) fn hidden(root: &Path) -> Vec<PathBuf> {
     paths
 }
 
+/// The secret that names this machine's Windows sandboxes, kept in the data folder, which no
+/// confined command reaches, so a command cannot name another folder's sandbox and use its
+/// grants.
+#[cfg(windows)]
+pub(crate) fn sandbox_key(root: &Path) -> std::io::Result<String> {
+    let path = root.join("sandbox.key");
+
+    let valid = |key: &String| key.len() == 32 && key.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let stored = || -> std::io::Result<Option<String>> {
+        let bytes = krabb_file::load(&path, 64)?;
+
+        Ok(bytes.and_then(|bytes| String::from_utf8(bytes).ok()).filter(valid))
+    };
+
+    if let Some(key) = stored()? {
+        return Ok(key);
+    }
+
+    let mut bytes = [0_u8; 16];
+
+    getrandom::fill(&mut bytes)
+        .map_err(|_| std::io::Error::other("Secure random generation failed."))?;
+
+    let key = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+
+    // Two host processes, such as the daemon and the CLI, can both start first; the first key
+    // written wins, so they never name one folder's sandbox two ways.
+    let created = std::fs::OpenOptions::new().write(true).create_new(true).open(&path);
+
+    match created {
+        Ok(mut file) => {
+            use std::io::Write;
+
+            file.write_all(key.as_bytes())?;
+            file.sync_all()?;
+
+            Ok(key)
+        }
+
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => match stored()? {
+            Some(key) => Ok(key),
+
+            // A key cut short by a crash is replaced.
+            None => {
+                krabb_file::save(&path, &key)?;
+                Ok(key)
+            }
+        },
+
+        Err(error) => Err(error),
+    }
+}
+
 /// Every distinct folder of the home whose data folder is ROOT, and of the homes a move came
 /// from or went to, with the copies it set aside. Config, logs, cache, and the daemon's token
 /// may live apart from data, and an old home or a copy still holds credentials.

@@ -30,7 +30,7 @@ class Uninstallers(unittest.TestCase):
         self.root = Path(self.directory.name)
         extension = '.exe' if WINDOWS else ''
 
-        self.bin = self.root / ('user/AppData/Local/Krabb/bin' if WINDOWS else 'prefix/bin')
+        self.bin = self.root / 'prefix/bin'
         self.home = self.root / 'krabb-home'
         self.binaries = [self.bin / ('krabb' + extension), self.bin / ('krabb-daemon' + extension)]
         self.calls = self.root / 'calls'

@@ -2019,6 +2019,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "krabb-desktop"
+version = "0.1.0-rc.8"
+dependencies = [
+ "aes 0.8.4",
+ "getrandom 0.4.3",
+ "libc",
+ "md-5",
+ "num-bigint",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "krabb-file"
 version = "0.1.0-rc.8"
 dependencies = [
@@ -2148,6 +2164,7 @@ dependencies = [
  "krabb-core",
  "krabb-log",
  "krabb-openai",
+ "krabb-process",
  "serde_json",
  "tokio",
 ]
@@ -2161,6 +2178,7 @@ dependencies = [
  "getrandom 0.4.3",
  "image",
  "krabb-core",
+ "krabb-desktop",
  "krabb-log",
  "rustix 1.1.6",
  "serde_json",

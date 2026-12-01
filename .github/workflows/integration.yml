@@ -113,6 +113,98 @@ jobs:
         env:
           KRABB_COMPUTER_PLUGIN: ${{ github.workspace }}/target/debug/krabb-plugin-computer
 
+  desktop:
+    name: Isolated macOS Desktop
+    if: >-
+      inputs.packages == '' ||
+      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-computer')
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        if: inputs.local != 'true'
+        uses: actions/checkout@v7
+
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.100
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+        with:
+          save-if: ${{ github.event_name != 'pull_request' }}
+
+      # Release, as people run it: a debug build takes seconds to encode one full-screen PNG.
+      - name: Build Computer Plugin
+        run: cargo build --locked --release -p krabb-plugin-computer
+
+      # A throwaway account on a throwaway runner; the password only has to be unguessable.
+      - name: Add the Desktop Account
+        run: |
+          password=$(openssl rand -hex 16)
+          echo "::add-mask::$password"
+          echo "KRABB_COMPUTER_DESKTOP_USER=krabb-desktop" >> "$GITHUB_ENV"
+          echo "KRABB_COMPUTER_DESKTOP_PASSWORD=$password" >> "$GITHUB_ENV"
+
+          sudo sysadminctl -addUser krabb-desktop -fullName "Krabb Desktop" -password "$password"
+          sudo createhomedir -c -u krabb-desktop
+
+      # The setup a person runs: the account exists already, so it skips its first sign-in
+      # screens and installs the helper that lists windows and starts programs in its session.
+      - name: Set Up the Desktop Account
+        run: >-
+          sudo target/release/krabb-plugin-computer desktop-setup
+          --account krabb-desktop --owner "$USER"
+
+      # System Settings grants Screen Sharing its privacy permissions when a person turns it on;
+      # the runner's protection is off, so CI writes the same grants directly.
+      - name: Turn On Screen Sharing
+        run: |
+          db="/Library/Application Support/com.apple.TCC/TCC.db"
+          now=$(date +%s)
+          base=/System/Library/CoreServices/RemoteManagement
+
+          for client in com.apple.screensharing.agent com.apple.screensharing \
+              "$base/screensharingd.bundle/Contents/MacOS/screensharingd" \
+              "$base/ScreensharingAgent.bundle/Contents/MacOS/ScreensharingAgent"; do
+            case "$client" in /*) kind=1 ;; *) kind=0 ;; esac
+
+            for service in kTCCServiceScreenCapture kTCCServicePostEvent kTCCServiceAccessibility; do
+              sudo sqlite3 "$db" "insert or replace into access values('$service','$client',$kind,\
+          2,4,1,NULL,NULL,0,'UNUSED',NULL,0,$now,NULL,NULL,'UNUSED',$now);"
+            done
+          done
+
+          sudo "$base/ARDAgent.app/Contents/Resources/kickstart" -activate -configure -access -on \
+            -users krabb-desktop -privs -all -restart -agent
+          sudo launchctl enable system/com.apple.screensharing
+          sudo launchctl kickstart -k system/com.apple.screensharing
+          sleep 5
+
+      - name: Run Isolated Desktop Integration
+        run: python3 krabb-plugins/computer/tests/macos.py
+        env:
+          KRABB_COMPUTER_PLUGIN: ${{ github.workspace }}/target/release/krabb-plugin-computer
+          KRABB_COMPUTER_STARTUP: /System/Applications/Calculator.app/Contents/MacOS/Calculator
+
+      - name: Show the Account's Session
+        if: failure()
+        run: |
+          who
+          uid=$(id -u krabb-desktop)
+          ps -axo uid,comm | awk -v uid="$uid" '$1 == uid' | sed 's|.*/||' | sort | uniq -c | head -40
+          sudo launchctl print "gui/$uid/dev.krabb.computer.session" | head -30 || true
+          log show --last 5m --style compact --predicate 'process == "screensharingd"' | tail -40
+
+      - name: Check the Account Had Its Own Session
+        run: |
+          who
+          uid=$(id -u krabb-desktop)
+          ps -axo uid,comm | awk -v uid="$uid" '$1 == uid' | grep -q '/Dock$'
+
   whisper:
     name: Whisper (${{ matrix.os }})
     if: >-

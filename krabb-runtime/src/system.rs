@@ -35,15 +35,49 @@ pub(crate) fn detect() {
         return;
     }
 
+    #[cfg(not(windows))]
     let installed = unit_path().is_file()
         || krabb_file::Layout::system_standard(krabb_file::Os::current(), &|_| None)
             .config()
             .join("config.toml")
             .is_file();
 
+    // Any account may create folders in ProgramData, and the definition sits in the current
+    // home, which a person's own install has too, so only a folder administrators own counts;
+    // its config may belong to the service, which saves it.
+    #[cfg(windows)]
+    let installed = {
+        let config = windows_layout().config().to_path_buf();
+        let owned = krabb_process::elevation::administered(&config).unwrap_or(false);
+
+        // A folder that missed its protection lets any account add files, but none can make
+        // one administrators or the service account own. The install's own definition counts
+        // as on Linux, so the first commands after it, `krabb init` included, find the home.
+        let trusted = |name: &str| {
+            let owner = krabb_process::elevation::owner(&config.join(name)).ok().flatten();
+
+            owner.is_some_and(|owner| {
+                ["S-1-5-32-544", "S-1-5-18", krabb_file::SERVICE_SID].contains(&owner.as_str())
+            })
+        };
+
+        owned && (trusted("config.toml") || trusted("service.xml"))
+    };
+
     if installed {
         krabb_file::use_system();
     }
+}
+
+/// The system folders on Windows, in the ProgramData folder Windows names rather than any
+/// variable an administrator's terminal carries.
+#[cfg(windows)]
+pub(crate) fn windows_layout() -> krabb_file::Layout {
+    let data = krabb_process::elevation::program_data().ok();
+
+    krabb_file::Layout::system_standard(krabb_file::Os::Windows, &|name| {
+        (name == "ProgramData").then(|| data.clone()).flatten()
+    })
 }
 
 /// Runs this command again as the service account, when an administrator runs it against a
@@ -326,16 +360,21 @@ static PREPARING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// update state stays in the data folder, where an update an older release started still
 /// finishes, and where the last recovery point stays reachable when a newer update stops early.
 pub(crate) fn updates() -> Option<PathBuf> {
+    let folder = updates_folder().filter(|_| krabb_file::system())?;
+    let preparing = PREPARING.load(std::sync::atomic::Ordering::Relaxed);
+
+    (preparing || std::fs::symlink_metadata(folder.join(HOLDING)).is_ok()).then_some(folder)
+}
+
+/// Where root's update folder sits on this system, if it has one.
+fn updates_folder() -> Option<PathBuf> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    if krabb_file::system() {
-        let folder = PathBuf::from(UPDATES);
-        let preparing = PREPARING.load(std::sync::atomic::Ordering::Relaxed);
+    return Some(PathBuf::from(UPDATES));
 
-        if preparing || std::fs::symlink_metadata(folder.join(HOLDING)).is_ok() {
-            return Some(folder);
-        }
-    }
+    #[cfg(windows)]
+    return krabb_process::elevation::program_data().ok().map(|data| data.join("krabb-updates"));
 
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     None
 }
 
@@ -435,9 +474,53 @@ fn guarded(path: &Path) -> std::io::Result<bool> {
     Ok(metadata.is_dir() && metadata.uid() == 0 && !shared)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+/// Creates the administrators' update folder when one starts an update on a system install, and
+/// refuses one another account made, since the update trusts what it holds.
+#[cfg(windows)]
+pub(crate) fn secure_updates() -> Result<Updates, PluginError> {
+    use crate::access::elevation::{ADMINISTERED, folder};
+
+    if !krabb_file::system() || !crate::access::superuser() {
+        return Ok(Updates { preparing: None });
+    }
+
+    let path = updates_folder().ok_or("Could not find the ProgramData folder.")?;
+
+    folder(&path, ADMINISTERED)?;
+
+    let holding = std::fs::symlink_metadata(path.join(HOLDING)).is_ok();
+    let preparing = (!holding).then_some(path);
+
+    PREPARING.store(true, std::sync::atomic::Ordering::Relaxed);
+
+    Ok(Updates { preparing })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(crate) fn secure_updates() -> Result<Updates, PluginError> {
     Ok(Updates { preparing: None })
+}
+
+/// Creates the system folders where only administrators, SYSTEM, and the service account reach
+/// them, refusing any another account made, since the service trusts what they hold.
+#[cfg(windows)]
+pub(crate) fn prepare() -> Result<(), PluginError> {
+    use crate::access::elevation::{ADMINISTERED, folder, modifiable};
+
+    let layout = windows_layout();
+    let aces = format!("{ADMINISTERED}{}", modifiable(krabb_file::SERVICE_SID));
+
+    let mut folders = krabb_file::Kind::ALL.map(|kind| layout.path(kind).to_path_buf()).to_vec();
+
+    // Parents first, so each folder is made inside one already protected.
+    folders.sort_by_key(|folder| folder.components().count());
+    folders.dedup();
+
+    for path in folders {
+        folder(&path, &aces)?;
+    }
+
+    Ok(())
 }
 
 /// Gives what an administrator's update wrote in the system folders back to the service
@@ -511,7 +594,76 @@ pub(crate) fn give_back() -> Result<(), PluginError> {
     Ok(())
 }
 
-#[cfg(not(unix))]
+/// Gives what an administrator's command made in the system folders the folders' own grants,
+/// which include the service account: a file an update moved in keeps the permissions it had
+/// where only administrators reach. Each item is checked and changed through one handle, and
+/// only what an administrator made there changes; what fails stays, and Krabb says how much.
+#[cfg(windows)]
+pub(crate) fn give_back() -> Result<(), PluginError> {
+    use std::os::windows::fs::MetadataExt;
+
+    const REPARSE: u32 = 0x400;
+
+    if !krabb_file::system() || !crate::access::superuser() {
+        return Ok(());
+    }
+
+    let Some(began) = update_began() else {
+        return Ok(());
+    };
+
+    let since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(began.max(0) as u64);
+    let layout = windows_layout();
+    let home = layout.data().to_path_buf();
+    let mut pending = krabb_file::Kind::ALL.map(|kind| layout.path(kind).to_path_buf()).to_vec();
+    let mut seen = std::collections::HashSet::new();
+    let mut failed = 0;
+
+    while let Some(folder) = pending.pop() {
+        if !seen.insert(folder.clone()) {
+            continue;
+        }
+
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+
+        for entry in entries.flatten() {
+            let path = entry.path();
+
+            let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+
+            if metadata.file_attributes() & REPARSE != 0 {
+                continue;
+            }
+
+            // What the walk refuses, such as what the service made itself, stays as it is.
+            // A file the service made may refuse administrators, and stays as it is too.
+            let refused =
+                |error: &std::io::Error| error.kind() == std::io::ErrorKind::PermissionDenied;
+
+            if metadata.created().is_ok_and(|created| created >= since)
+                && krabb_file::hand_back(&path, &home).is_err_and(|error| !refused(&error))
+            {
+                failed += 1;
+            }
+
+            if metadata.is_dir() {
+                pending.push(path);
+            }
+        }
+    }
+
+    if failed > 0 {
+        eprintln!("Could not give {failed} new items in the system folders back to the service.");
+    }
+
+    Ok(())
+}
+
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn give_back() -> Result<(), PluginError> {
     Ok(())
 }

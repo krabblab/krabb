@@ -172,6 +172,203 @@ function Test-Service {
   }
 }
 
+function Test-System {
+  $bin = Join-Path $env:ProgramFiles "Krabb\bin"
+  $krabb = Join-Path $bin "krabb.exe"
+  $source = Join-Path $env:LOCALAPPDATA "Krabb\bin"
+
+  New-Item -ItemType Directory -Force -Path $bin | Out-Null
+  Copy-Item (Join-Path $source "krabb.exe"), (Join-Path $source "krabb-daemon.exe") $bin
+
+  # An administrator's own terminal, with no per-user home set, as the runner's elevated shell is.
+  $saved = Get-ChildItem Env: | Where-Object { $_.Name -like "KRABB_*" }
+  $saved | ForEach-Object { Remove-Item "Env:$($_.Name)" }
+
+  function Invoke-Admin {
+    $output = & $krabb @args
+    if ($LASTEXITCODE -ne 0) { throw "krabb $args failed: $output" }
+    return ($output | Out-String | ConvertFrom-Json)
+  }
+
+  try {
+    $unit = (Invoke-Admin --json service install --system).path
+    Invoke-Admin --json init | Out-Null
+    Invoke-Native "The system service did not start." { & $krabb service start }
+
+    $state = ""
+    for ($i = 0; $i -lt 60; $i++) {
+      $state = (Invoke-Admin --json status).daemon
+      if ($state -eq "running") { break }
+      Start-Sleep -Seconds 1
+    }
+
+    if ($state -ne "running") { throw "The system daemon is $state, not running." }
+
+    $doctor = Invoke-Admin --json doctor
+    if ($doctor.mode -ne "system") { throw "Doctor did not report system mode." }
+
+    # Only administrators, SYSTEM, and the service account reach the system home.
+    $folder = $doctor.folders.config.path
+    $access = (Get-Acl $folder).Access | ForEach-Object { $_.IdentityReference.Value }
+
+    if ($access -notcontains "NT SERVICE\Krabb") { throw "The service cannot reach $folder." }
+    if ($access -contains "BUILTIN\Users") { throw "Every user can reach $folder." }
+
+    $config = Join-Path $folder "config.toml"
+    $access = (Get-Acl $config).Access | ForEach-Object { $_.IdentityReference.Value }
+
+    if ($access -notcontains "NT SERVICE\Krabb") { throw "The service cannot read $config." }
+
+    Invoke-Native "The system service did not stop." { & $krabb service stop }
+    Invoke-Native "The system service did not uninstall." { & $krabb service uninstall --yes }
+
+    if (Test-Path $unit) { throw "Uninstall left $unit." }
+    if (!(Test-Path $config)) { throw "Uninstall removed the system config." }
+
+    if (Get-Service -Name Krabb -ErrorAction SilentlyContinue) {
+      throw "Windows still has the Krabb service."
+    }
+  } catch {
+    # Name who may reach each system folder, since access to them is what fails here.
+    $data = Join-Path $env:ProgramData "Krabb"
+    Get-ChildItem $data -Recurse -ErrorAction SilentlyContinue | Select-Object -First 40 |
+      ForEach-Object { "{0}  {1}" -f (Get-Acl $_.FullName).AccessToString, $_.FullName }
+    throw
+  } finally {
+    if (Get-Service -Name Krabb -ErrorAction SilentlyContinue) {
+      & $krabb service uninstall --yes | Out-Null
+    }
+
+    $saved | ForEach-Object { Set-Item "Env:$($_.Name)" $_.Value }
+  }
+}
+
+# Runs BODY with the variables in VALUES set, an empty value removing one, and restores them.
+function Use-Environment([hashtable] $Values, [scriptblock] $Body) {
+  $saved = @{}
+
+  foreach ($name in $Values.Keys) {
+    $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+    [Environment]::SetEnvironmentVariable($name, $Values[$name])
+  }
+
+  try {
+    & $Body
+  } finally {
+    foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+  }
+}
+
+function Test-Shell {
+  $tools = Join-Path $env:KRABB_HOME "plugins\tools\bin\krabb-plugin-tools.exe"
+  $archive = "krabb-tools-v*-$env:KRABB_TARGET.$env:KRABB_ARCHIVE"
+
+  if (!(Get-ChildItem (Join-Path $env:RUNNER_TEMP "release") -Filter $archive)) {
+    "The tools plugin comes from the published index; the host shell check is skipped."
+    return
+  }
+
+  if (!(Test-Path $tools)) { throw "The tools plugin is not installed." }
+
+  $workspace = Join-Path $env:RUNNER_TEMP "shell"
+  New-Item -ItemType Directory -Force -Path $workspace | Out-Null
+
+  $request = '{"jsonrpc":"2.0","id":1,"method":"shell_run",' +
+    '"params":{"command":"cd > marker","approve":true}}'
+
+  $values = @{
+    KRABB_ROOT = $workspace
+    KRABB_SHELL = "ask"
+    KRABB_SANDBOX_RUNTIME = $null
+    KRABB_SANDBOX_IMAGE = $null
+  }
+
+  $result = Use-Environment $values { $request | & $tools }
+  $replies = $result | ForEach-Object { $_ | ConvertFrom-Json }
+
+  if (!($replies | Where-Object { $_.id -eq 1 -and $_.result.status -eq 0 })) {
+    throw "The host shell did not run: $result"
+  }
+
+  $marker = (Get-Content (Join-Path $workspace "marker") -Raw).Trim()
+
+  if ($marker -ne (Resolve-Path $workspace).Path) {
+    throw "The host shell ran in $marker, not in the workspace."
+  }
+}
+
+function Test-Layout {
+  $base = Join-Path $env:RUNNER_TEMP "layout"
+  $legacy = Join-Path $base ".config\krabb"
+
+  # A home from before rc.7 kept every kind in one folder; its person's folders stay in BASE.
+  $person = @{
+    HOME = $base
+    USERPROFILE = $base
+    XDG_CONFIG_HOME = $null
+    LOCALAPPDATA = Join-Path $base "AppData\Local"
+    APPDATA = Join-Path $base "AppData\Roaming"
+  }
+
+  Use-Environment ($person + @{ KRABB_HOME = $legacy }) {
+    Invoke-Native "The one-folder home was not created." { krabb --json init | Out-Null }
+  }
+
+  $doctor = Use-Environment ($person + @{ KRABB_HOME = $null }) { Invoke-Krabb --json doctor }
+  $data = $doctor.folders.data.path
+
+  if ($data -eq $legacy) { throw "The first command left the home in $legacy." }
+
+  if (!(Test-Path (Join-Path $data "migrated.json"))) {
+    throw "The moved home has no record of the move."
+  }
+}
+
+function Test-Provision {
+  $folder = Join-Path $env:RUNNER_TEMP "provision"
+  $saved = @{}
+
+  $settings = @{
+    KRABB_HOME = $folder
+    KRABB_KEYRING = "0"
+    KRABB_PROVISION_INSTALL = "0"
+    KRABB_PROVISION_SERVICE = "0"
+    KRABB_PLUGINS = "telegram"
+    KRABB_OWNER_TELEGRAM = "123456789"
+    KRABB_TELEGRAM_TOKEN = "123456:fixture-token"
+  }
+
+  foreach ($name in $settings.Keys) {
+    $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+    [Environment]::SetEnvironmentVariable($name, $settings[$name])
+  }
+
+  try {
+    Invoke-Native "The provisioning script did not finish." {
+      pwsh -NoProfile -File ./krabb-scripts/provision.ps1
+    }
+
+    $items = (Invoke-Krabb --json plugin list).items
+    $health = ($items | Where-Object { $_.id -eq "telegram" }).health
+
+    if ($health -ne "configured") {
+      throw "Provisioning left Telegram $health, not configured."
+    }
+
+    $config = Get-Content (Join-Path $folder "config.toml") -Raw
+
+    if ($config -notmatch '(?m)^owner = "123456789"') {
+      throw "Provisioning did not save the owner."
+    }
+
+    if ($config -notmatch '(?m)^preset = "standard"') {
+      throw "Provisioning did not save the preset."
+    }
+  } finally {
+    foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+  }
+}
+
 function Test-Uninstall {
   $bin = Join-Path $env:LOCALAPPDATA "Krabb\bin"
 
@@ -419,6 +616,10 @@ switch ($Step) {
   "health" { Test-Health }
   "daemon" { Test-Daemon }
   "service" { Test-Service }
+  "system" { Test-System }
+  "shell" { Test-Shell }
+  "layout" { Test-Layout }
+  "provision" { Test-Provision }
   "uninstall" { Test-Uninstall }
   "broken" { New-Broken }
   "update-home" { Set-Home $false }

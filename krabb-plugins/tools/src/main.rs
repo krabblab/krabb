@@ -64,6 +64,27 @@ static FETCHES: OnceLock<Arc<Semaphore>> = OnceLock::new();
 static TEMP_FILES: AtomicU64 = AtomicU64::new(0);
 
 fn main() -> std::process::ExitCode {
+    // A command this program confines on Windows starts through it again.
+    #[cfg(windows)]
+    krabb_process::confined();
+
+    // The host hands over the secret that names this machine's sandboxes.
+    #[cfg(windows)]
+    if let Some(key) = std::env::var_os(krabb_process::SANDBOX_KEY) {
+        krabb_process::sandbox_key(&key.to_string_lossy());
+    }
+
+    // An approved admin command on Windows reaches the admin task through this program.
+    #[cfg(windows)]
+    krabb_process::elevation::requester();
+
+    // The admin task trusts this process as the tools plugin, so no other plugin may use it.
+    #[cfg(windows)]
+    if let Err(error) = krabb_process::caller::shield() {
+        eprintln!("Could not protect the tools plugin process: {error}");
+        return std::process::ExitCode::FAILURE;
+    }
+
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .thread_stack_size(8 * 1024 * 1024)
         .enable_all()
@@ -657,6 +678,10 @@ impl Bound<'_> {
         program: &str,
     ) -> std::io::Result<(Command, Option<krabb_process::Confinement>)> {
         let Some(bound) = bound else {
+            #[cfg(target_os = "macos")]
+            return Ok((Command::from(krabb_process::unprivileged(program)), None));
+
+            #[cfg(not(target_os = "macos"))]
             return Ok((Command::new(program), None));
         };
 
@@ -728,15 +753,31 @@ async fn host_shell(
     bound: Option<&Bound<'_>>,
     elevate: bool,
 ) -> std::io::Result<std::process::Output> {
+    // Windows has no sudo rule, so the admin task runs the command as SYSTEM.
+    #[cfg(windows)]
+    if elevate {
+        let mut process = Command::new(std::env::current_exe()?);
+
+        process.arg(krabb_process::elevation::REQUEST).current_dir(root);
+
+        return Box::pin(contained(process, Some(command.as_bytes()))).await;
+    }
+
     #[cfg(windows)]
     let (mut process, _confinement) = {
         let (process, confinement) = Bound::command(bound, "cmd")?;
         (windows_shell(process, command), confinement)
     };
 
+    // An approved admin command must be able to start sudo, which an unconfined command on macOS
+    // cannot.
     #[cfg(not(windows))]
     let (mut process, _confinement) = {
-        let (mut process, confinement) = Bound::command(bound, "sh")?;
+        let (mut process, confinement) = match elevate {
+            true => (Command::new("sh"), None),
+            false => Bound::command(bound, "sh")?,
+        };
+
         process.args(["-c", command]);
         (process, confinement)
     };
@@ -745,24 +786,39 @@ async fn host_shell(
 
     #[cfg(target_os = "linux")]
     if elevate {
-        return elevated(process).await;
+        return elevated(process, None).await;
     }
 
-    #[cfg(not(target_os = "linux"))]
+    // macOS runs an approved admin command through root's helper, which checks that this
+    // plugin asks and that its level covers the command.
+    #[cfg(target_os = "macos")]
+    if elevate {
+        let mut helper = Command::new("/usr/bin/sudo");
+
+        helper.args(["-n", krabb_process::caller::HELPER, krabb_process::caller::SUDO]);
+        helper.current_dir(root);
+
+        return elevated(helper, Some(command.as_bytes())).await;
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     let _ = elevate;
 
     Box::pin(contained(process, None)).await
 }
 
-/// Runs an approved admin command without the no-new-privileges lock. Its own session has
-/// no terminal and stdin is empty, so sudo fails at once instead of waiting for a password,
-/// and the session's process group still lets a timeout stop the whole command.
-#[cfg(target_os = "linux")]
-async fn elevated(mut command: Command) -> std::io::Result<std::process::Output> {
+/// Runs an approved admin command without the no-new-privileges lock or the macOS sudo guard.
+/// Its own session has no terminal and stdin is empty, so sudo fails at once instead of waiting
+/// for a password, and the session's process group still lets a timeout stop the whole command.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+async fn elevated(
+    mut command: Command,
+    input: Option<&[u8]>,
+) -> std::io::Result<std::process::Output> {
     command.env_remove("SUDO_ASKPASS");
     krabb_process::isolate_session(command.as_std_mut());
 
-    capture(command, None, Group::Session).await
+    capture(command, input, Group::Session).await
 }
 
 /// Whether sudo refused because it would have needed a password.
@@ -784,7 +840,13 @@ fn sudo_note(command: &str) -> String {
 
 #[cfg(any(windows, test))]
 fn windows_shell(mut process: Command, command: &str) -> Command {
+    // cmd never undoes the quoting Rust adds around an argument, so the script goes as written.
+    #[cfg(windows)]
+    process.raw_arg(krabb_process::cmd_arguments(command));
+
+    #[cfg(not(windows))]
     process.args(["/C", command]);
+
     process.env("NoDefaultCurrentDirectoryInExePath", "1");
     process
 }
@@ -1024,7 +1086,10 @@ enum Group {
     Own,
     /// The process group of a child that starts its own session itself before it runs, which
     /// makes it the group's leader already.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only Linux elevates"))]
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "macos")),
+        allow(dead_code, reason = "only Linux and macOS elevate through sudo")
+    )]
     Session,
 }
 
@@ -1224,10 +1289,7 @@ async fn spawn(command: &mut Command) -> std::io::Result<tokio::process::Child> 
 
     for attempt in 0..ATTEMPTS {
         match command.spawn() {
-            Err(error)
-                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
-                    && attempt + 1 < ATTEMPTS =>
-            {
+            Err(error) if krabb_process::busy(&error) && attempt + 1 < ATTEMPTS => {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
 
