@@ -106,11 +106,7 @@ As a server, `krabb mcp serve` offers MCP clients `agents_list`, `agent_send`, `
 
 Runner offers each declared operation as `runner_<operation>`.
 
-## Experimental
-
-These plugins are outside the supported v0.1 scope.
-
-### Computer
+## Computer Plugin
 
 | Tool | Purpose |
 | --- | --- |

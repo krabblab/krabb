@@ -205,14 +205,23 @@ fn concurrent_migrations_are_refused() {
     let _ = fs::remove_dir_all(root);
 }
 
-#[cfg(unix)]
 #[test]
 fn symbolic_links_are_restored_as_links() {
     let root = home("link");
     let store = root.join("store");
 
     fs::create_dir_all(root.join("plugins/tui")).unwrap();
+
+    #[cfg(unix)]
     std::os::unix::fs::symlink("/opt/build/tui", root.join("plugins/tui/bin")).unwrap();
+
+    // Windows lets only administrators, or Developer Mode, make links.
+    #[cfg(windows)]
+    if std::os::windows::fs::symlink_file("/opt/build/tui", root.join("plugins/tui/bin")).is_err() {
+        let _ = fs::remove_dir_all(root);
+
+        return;
+    }
 
     let entries = super::recovery::save(&root, &store, &["plugins".into(), "gone".into()]).unwrap();
 
@@ -234,6 +243,43 @@ fn symbolic_links_are_restored_as_links() {
     let missing = super::recovery::restore(&root, &store, &entries).unwrap_err();
 
     assert!(missing.to_string().contains("recovery point is missing plugins"));
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(windows)]
+#[test]
+fn read_only_files_stay_read_only() {
+    let root = home("readonly");
+    let store = root.join("store");
+    let readonly = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().readonly();
+
+    fs::create_dir_all(root.join("data")).unwrap();
+    fs::write(root.join("data/locked.txt"), "locked").unwrap();
+
+    let mut permissions = fs::metadata(root.join("data/locked.txt")).unwrap().permissions();
+
+    permissions.set_readonly(true);
+    fs::set_permissions(root.join("data/locked.txt"), permissions).unwrap();
+
+    let entries = super::recovery::save(&root, &store, &["data".into()]).unwrap();
+
+    assert!(readonly(&store.join("data/locked.txt")));
+
+    super::recovery::restore(&root, &store, &entries).unwrap();
+
+    assert_eq!(fs::read_to_string(root.join("data/locked.txt")).unwrap(), "locked");
+    assert!(readonly(&root.join("data/locked.txt")));
+
+    // A read-only file cannot be removed on Windows until it is writable again.
+    for path in [root.join("data/locked.txt"), store.join("data/locked.txt")] {
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+
+        let _ = fs::set_permissions(&path, permissions);
+    }
 
     let _ = fs::remove_dir_all(root);
 }
