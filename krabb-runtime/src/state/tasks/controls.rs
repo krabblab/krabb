@@ -140,6 +140,22 @@ impl Store {
                 task.instruction.push_str(instruction);
             }
 
+            // An answer to a remote task that waits for input goes to that task, not only to
+            // the instructions a later turn reads.
+            let waiting = task
+                .operation
+                .as_ref()
+                .and_then(|operation| operation.receipt.as_ref())
+                .is_some_and(|receipt| receipt.state == krabb_core::operation::State::Waiting);
+
+            if task.observing()
+                && waiting
+                && matches!(command.action, Action::Resume | Action::Steer)
+                && !instruction.is_empty()
+            {
+                task.operation.as_mut().unwrap().input = Some(instruction.to_owned());
+            }
+
             if next == TaskStatus::Queued || task.observing() {
                 task.failures = 0;
                 task.next = now();

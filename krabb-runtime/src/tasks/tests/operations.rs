@@ -78,6 +78,62 @@ fn control(fixture: &Fixture, action: Action) -> TaskStatus {
         .state
 }
 
+/// Answers the task's waiting operation through natural-language task control.
+fn answer(fixture: &Fixture, action: Action, text: &str) {
+    let mut store = fixture.context.sessions.lock().unwrap();
+
+    let revision = store.tasks[&fixture.id].revision;
+
+    let command =
+        Command { id: format!("answer-{revision}"), action, revision, instruction: text.into() };
+
+    store.control_task(&fixture.id, &command).unwrap();
+}
+
+fn notice(fixture: &Fixture) -> String {
+    let store = fixture.context.sessions.lock().unwrap();
+
+    serde_json::to_value(&store.tasks[&fixture.id].notice).unwrap()["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// A task whose delegated operation waits for the person's input.
+async fn waiting(fixture: &Fixture) -> (Arc<Live>, String) {
+    let adapter = backend(fixture, false).await;
+
+    let (run, key) = prepare(fixture, false);
+
+    fixture
+        .context
+        .sessions
+        .lock()
+        .unwrap()
+        .accept_operation(&run.id, &key, receipt(State::Waiting), None, unix_seconds())
+        .unwrap();
+
+    assert_eq!(fixture.context.sessions.lock().unwrap().tasks[&run.id].status, TaskStatus::Blocked);
+
+    (adapter, key)
+}
+
+async fn poll(fixture: &Fixture) {
+    let task = due(fixture);
+
+    crate::operations::monitor(&fixture.context, &task, &Cancellation::new()).await.unwrap();
+}
+
+fn sent(fixture: &Fixture) -> Vec<Value> {
+    fs::read_to_string(fixture.context.home.join("effects.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|request| request["method"] == "operation.input")
+        .map(|request| request["params"].clone())
+        .collect()
+}
+
 fn due(fixture: &Fixture) -> Task {
     let mut store = fixture.context.sessions.lock().unwrap();
 
@@ -112,9 +168,18 @@ for line in sys.stdin:
             'code':-32602,'message':'The delegate arguments are invalid.'
                 + (root / 'refuse').read_text()}}), flush=True)
         continue
-    elif method in ['operation.start','operation.inspect','operation.cancel']:
+    elif method in ['operation.start','operation.inspect','operation.cancel','operation.input']:
         with (root / 'effects.jsonl').open('a') as output:
             output.write(json.dumps(request) + '\n')
+        for refusal, code in [('refuse-input', -32601), ('fail-input', -32000)]:
+            if method == 'operation.input' and (root / refusal).exists():
+                print(json.dumps({'jsonrpc':'2.0','id':request['id'],'error':{
+                    'code':code,'message':'The answer was not taken.'}}), flush=True)
+                break
+        else:
+            refusal = None
+        if refusal:
+            continue
         if method == 'operation.cancel' and (root / 'crash-cancel').exists():
             (root / 'crash-cancel').unlink()
             sys.exit(1)
@@ -1397,4 +1462,101 @@ fn monitoring_polls_keep_the_task_revision_until_something_changes() {
     store.accept_operation(&run.id, &key, receipt(State::Completed), None, 5).unwrap();
 
     assert!(store.tasks[&run.id].revision > paused);
+}
+
+#[tokio::test]
+async fn an_answer_reaches_the_waiting_remote_task_once() {
+    let fixture = fixture();
+    let (adapter, _) = waiting(&fixture).await;
+
+    fs::write(fixture.context.home.join("remote"), "running").unwrap();
+
+    answer(&fixture, Action::Steer, "Use the 2025 report.");
+    poll(&fixture).await;
+
+    assert_eq!(
+        sent(&fixture),
+        vec![
+            json!({"name": "delegate", "handle": "opaque-handle", "text": "Use the 2025 report."})
+        ]
+    );
+
+    poll(&fixture).await;
+
+    let store = fixture.context.sessions.lock().unwrap();
+    let task = &store.tasks[&fixture.id];
+
+    assert_eq!(sent(&fixture).len(), 1);
+    assert_eq!(task.status, TaskStatus::Waiting);
+    assert!(task.instruction.contains("Use the 2025 report."));
+
+    drop(store);
+    adapter.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_runner_without_answers_blocks_the_task_with_a_next_step() {
+    let fixture = fixture();
+    let (adapter, _) = waiting(&fixture).await;
+
+    fs::write(fixture.context.home.join("refuse-input"), "").unwrap();
+
+    answer(&fixture, Action::Resume, "Use the 2025 report.");
+    poll(&fixture).await;
+
+    assert!(notice(&fixture).contains("cannot pass your answer"));
+
+    assert_eq!(
+        fixture.context.sessions.lock().unwrap().tasks[&fixture.id].status,
+        TaskStatus::Blocked
+    );
+
+    poll(&fixture).await;
+
+    assert_eq!(sent(&fixture).len(), 1);
+
+    adapter.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_unconfirmed_answer_is_reported_and_never_resent() {
+    let fixture = fixture();
+    let (adapter, _) = waiting(&fixture).await;
+
+    fs::write(fixture.context.home.join("fail-input"), "").unwrap();
+
+    answer(&fixture, Action::Steer, "Use the 2025 report.");
+    poll(&fixture).await;
+
+    assert!(notice(&fixture).contains("could not confirm"));
+
+    fs::remove_file(fixture.context.home.join("fail-input")).unwrap();
+    poll(&fixture).await;
+
+    assert_eq!(sent(&fixture).len(), 1);
+
+    adapter.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_answer_is_not_sent_once_the_remote_task_stops_waiting() {
+    let fixture = fixture();
+    let (adapter, key) = waiting(&fixture).await;
+
+    answer(&fixture, Action::Steer, "Use the 2025 report.");
+
+    fixture
+        .context
+        .sessions
+        .lock()
+        .unwrap()
+        .accept_operation(&fixture.id, &key, receipt(State::Running), None, unix_seconds())
+        .unwrap();
+
+    poll(&fixture).await;
+
+    assert!(sent(&fixture).is_empty());
+    assert!(notice(&fixture).contains("no longer waits"));
+
+    adapter.stop().await.unwrap();
 }

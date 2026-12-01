@@ -329,6 +329,11 @@ async fn dispatch(
                 message.as_object_mut().unwrap().remove("contextId");
             }
 
+            // A message that names a task continues it, such as one waiting for input.
+            if let Some(task) = &request.task {
+                message["taskId"] = json!(task);
+            }
+
             let params = json!({
                 "message": message,
                 "configuration": {

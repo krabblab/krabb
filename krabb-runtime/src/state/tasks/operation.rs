@@ -41,6 +41,9 @@ pub(crate) struct Operation {
     pub accepted: Option<u64>,
     #[serde(default)]
     pub exceeded: bool,
+    /// The person's answer for a remote task that waits for input, until it is sent once.
+    #[serde(default)]
+    pub input: Option<String>,
 }
 
 impl Operation {
@@ -160,6 +163,7 @@ impl Store {
             phase: Phase::Dispatching,
             receipt: None,
             cancel_sent: false,
+            input: None,
             polls: 0,
             failures: 0,
             accepted: None,
@@ -428,6 +432,74 @@ impl Store {
 
         self.change(|store| {
             store.tasks.get_mut(id).unwrap().operation.as_mut().unwrap().cancel_sent = true;
+        })
+    }
+
+    /// Takes the person's answer for a remote task that still waits for input. It leaves the
+    /// store before it is sent, so an interrupted send is never repeated.
+    pub fn take_operation_input(&mut self, id: &str, key: &str) -> std::io::Result<Option<String>> {
+        let task = self.task(id)?;
+
+        let Some(operation) = task.operation.as_ref().filter(|operation| {
+            operation.start.id == key && operation.active() && operation.input.is_some()
+        }) else {
+            return Ok(None);
+        };
+
+        let waiting =
+            operation.receipt.as_ref().is_some_and(|receipt| receipt.state == State::Waiting);
+
+        let answer = operation.input.clone();
+
+        self.change(|store| {
+            store.tasks.get_mut(id).unwrap().operation.as_mut().unwrap().input = None;
+        })?;
+
+        if waiting {
+            return Ok(answer);
+        }
+
+        self.refuse_operation_input(
+            id,
+            key,
+            "The remote task no longer waits for input, so Krabb did not send your answer. \
+             Steer the task again if the answer still applies.",
+        )?;
+
+        Ok(None)
+    }
+
+    /// Blocks the task with TEXT after an answer the runner refused or Krabb cannot confirm.
+    pub fn refuse_operation_input(
+        &mut self,
+        id: &str,
+        key: &str,
+        text: &str,
+    ) -> std::io::Result<()> {
+        let task = self.task(id)?;
+
+        if !task.operation.as_ref().is_some_and(|operation| operation.start.id == key) {
+            return Ok(());
+        }
+
+        self.change_tasks(|tasks| {
+            let task = tasks.get_mut(id).unwrap();
+
+            if !task.status.stopping()
+                && !task.status.terminal()
+                && task.status != TaskStatus::Paused
+            {
+                task.status = TaskStatus::Blocked;
+            }
+
+            task.revision = task.revision.saturating_add(1);
+            task.updated = now();
+
+            task.notice = Some(Notice {
+                id: format!("{id}-input-{}", task.revision),
+                text: text.into(),
+                model: false,
+            });
         })
     }
 

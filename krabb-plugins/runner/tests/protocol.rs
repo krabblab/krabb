@@ -51,6 +51,7 @@ async fn runner_negotiates_only_supported_operations_and_rejects_invalid_work_be
         ),
         (6, "operation.inspect", json!({"name":"delegate", "handle":"invalid"})),
         (7, "command", json!({"name":"a2a", "args":[]})),
+        (9, "operation.input", json!({"name":"delegate", "handle":"invalid", "text":"Yes."})),
         (8, "shutdown", json!({})),
     ] {
         let request = json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params});
@@ -90,7 +91,7 @@ async fn runner_negotiates_only_supported_operations_and_rejects_invalid_work_be
                 assert!(operation.cancel);
             }
 
-            3..=6 => assert!(response["error"].is_object()),
+            3..=6 | 9 => assert!(response["error"].is_object()),
             7 => assert_eq!(response["error"]["code"], -32601),
             _ => assert!(response["error"].is_null()),
         }
