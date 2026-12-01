@@ -26,6 +26,10 @@ const ERROR_LIMIT: usize = 4 * 1024;
 const ARGUMENT_COUNT: usize = 64;
 const ARGUMENT_LIMIT: usize = 1024;
 
+/// What a person checks when the configured command fails.
+const CHECK: &str =
+    "Check KRABB_WHISPER_COMMAND and KRABB_WHISPER_ARGS by running them on the audio file.";
+
 /// Where the audio file goes among the configured arguments.
 const INPUT: &str = "{input}";
 
@@ -184,21 +188,25 @@ async fn call_at(
 
     let path = policy.path(path)?;
 
-    let command = command
-        .filter(|command| !command.trim().is_empty())
-        .ok_or_else(|| krabb_core::Error::Denied("A Whisper command is not configured.".into()))?;
+    let command = command.filter(|command| !command.trim().is_empty()).ok_or_else(|| {
+        krabb_core::Error::Denied(
+            "No Whisper command is configured.\n\
+                 Set KRABB_WHISPER_COMMAND to a local Whisper executable, then try again."
+                .into(),
+        )
+    })?;
 
     let mut process = Command::new(command);
 
     process.args(command_arguments(arguments, &path)?);
 
-    let output = capture(process)
-        .await
-        .map_err(|error| krabb_core::Error::Denied(format!("Whisper failed: {error}.")))?;
+    let output = capture(process).await.map_err(|error| {
+        krabb_core::Error::Denied(format!("Whisper could not run because {error}.\n{CHECK}"))
+    })?;
 
     if !output.status.success() {
         return Err(krabb_core::Error::Denied(format!(
-            "Whisper failed: {}.",
+            "Whisper failed: {}\n{CHECK}",
             clip(&String::from_utf8_lossy(&output.stderr), ERROR_LIMIT)
         )));
     }
@@ -206,7 +214,11 @@ async fn call_at(
     let text = clip(&String::from_utf8_lossy(&output.stdout), OUTPUT_LIMIT);
 
     if text.is_empty() {
-        return Err(krabb_core::Error::Denied("Whisper returned no text.".into()));
+        return Err(krabb_core::Error::Denied(
+            "Whisper returned no text.\n\
+             Check that the command prints the transcript to standard output, then try again."
+                .into(),
+        ));
     }
 
     let response = Response::ok(id, json!({"text": text}));
@@ -233,7 +245,8 @@ fn command_arguments(
     let invalid = || {
         krabb_core::Error::Denied(format!(
             "KRABB_WHISPER_ARGS must be a JSON array of at most {ARGUMENT_COUNT} strings of \
-             at most {ARGUMENT_LIMIT} bytes, one of them holding {INPUT}."
+             at most {ARGUMENT_LIMIT} bytes, one of them holding {INPUT}.\n\
+             Set it like [\"-f\", \"{INPUT}\"], then try again."
         ))
     };
 
@@ -260,7 +273,11 @@ fn command_arguments(
 
             // Inside a longer argument the path is joined as text, which it must then be.
             let text = path.to_str().ok_or_else(|| {
-                krabb_core::Error::Denied("The audio path is not valid text.".into())
+                krabb_core::Error::Denied(
+                    "The audio path is not valid text, so it cannot join a longer argument.\n\
+                     Pass {input} as an argument of its own in KRABB_WHISPER_ARGS."
+                        .into(),
+                )
             })?;
 
             Ok(argument.replace(INPUT, text).into())
