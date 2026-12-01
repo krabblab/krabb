@@ -133,6 +133,8 @@ jobs:
     env:
       WHISPER_VERSION: v1.8.7
       WHISPER_COMMIT: 48f628a84833905ee4a0658ee6d4a5c915ce1997
+      # Bump when the build steps below change, so the cache holds the new build.
+      WHISPER_RECIPE: 1
       WHISPER_MODEL: ggml-tiny.en-q5_1.bin
       WHISPER_MODEL_SHA256: c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b
 
@@ -153,7 +155,7 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
 
-      # A pinned commit and model, rebuilt whenever this recipe changes.
+      # A pinned commit and model, rebuilt only when the recipe number changes.
       - name: Restore Whisper
         id: whisper
         uses: actions/cache/restore@v4
@@ -162,7 +164,7 @@ jobs:
           path: ${{ runner.temp }}/whisper
           key: >-
             whisper-${{ runner.os }}-${{ env.WHISPER_COMMIT }}-${{ env.WHISPER_MODEL }}-${{
-            hashFiles('.github/workflows/integration.yml') }}
+            env.WHISPER_RECIPE }}
 
       - name: Build whisper.cpp
         if: steps.whisper.outputs.cache-hit != 'true'
@@ -176,7 +178,8 @@ jobs:
           git -C "$root/src" checkout -q FETCH_HEAD
 
           cmake -S "$root/src" -B "$root/build" -DCMAKE_BUILD_TYPE=Release \
-            -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DGGML_NATIVE=OFF
+            -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DGGML_NATIVE=OFF \
+            -DGGML_METAL=OFF
           cmake --build "$root/build" --config Release --target whisper-cli -j 4
 
           curl -fsSL -o "$root/$WHISPER_MODEL" \
@@ -197,7 +200,13 @@ jobs:
         run: |
           root="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/whisper"
 
-          echo "$WHISPER_MODEL_SHA256  $root/$WHISPER_MODEL" | shasum -a 256 -c -
+          check="shasum -a 256"
+
+          if command -v sha256sum >/dev/null; then
+            check=sha256sum
+          fi
+
+          echo "$WHISPER_MODEL_SHA256  $root/$WHISPER_MODEL" | $check -c -
 
       - name: Build Whisper Plugin
         run: cargo build --locked -p krabb-plugin-whisper
@@ -207,7 +216,7 @@ jobs:
           # Windows tools and Git Bash both read forward-slash drive paths.
           root="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/whisper"
           workspace="$(cygpath -m "$GITHUB_WORKSPACE" 2>/dev/null || echo "$GITHUB_WORKSPACE")"
-          cli=$(find "$root/build/bin" -name 'whisper-cli*' -type f | head -1)
+          cli=$(find "$root/build/bin" -type f \( -name whisper-cli -o -name whisper-cli.exe \))
           plugin="$workspace/target/debug/krabb-plugin-whisper"
           python=python3
 

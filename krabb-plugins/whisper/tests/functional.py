@@ -45,7 +45,8 @@ try:
         input="".join(json.dumps(request) + "\n" for request in requests),
         capture_output=True,
         env=environment,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=180,
     )
 
