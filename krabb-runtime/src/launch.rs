@@ -618,6 +618,7 @@ pub(crate) fn env_for(
         "KRABB_DB",
         "KRABB_WHISPER",
         "KRABB_WHISPER_COMMAND",
+        "KRABB_WHISPER_ARGS",
         "KRABB_CODEX_CONTEXT_LENGTH",
         "KRABB_OPENAI_BASE_URL",
         "KRABB_OPENAI_MODEL",
