@@ -132,6 +132,7 @@ jobs:
 
     env:
       WHISPER_VERSION: v1.8.7
+      WHISPER_COMMIT: 48f628a84833905ee4a0658ee6d4a5c915ce1997
       WHISPER_MODEL: ggml-tiny.en-q5_1.bin
       WHISPER_MODEL_SHA256: c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b
 
@@ -152,21 +153,27 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
 
-      # A pinned release and model, so the check needs no network once cached.
-      - name: Cache Whisper
+      # A pinned commit and model, rebuilt whenever this recipe changes.
+      - name: Restore Whisper
         id: whisper
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
 
         with:
           path: ${{ runner.temp }}/whisper
-          key: whisper-${{ runner.os }}-${{ env.WHISPER_VERSION }}-${{ env.WHISPER_MODEL }}
+          key: >-
+            whisper-${{ runner.os }}-${{ env.WHISPER_COMMIT }}-${{ env.WHISPER_MODEL }}-${{
+            hashFiles('.github/workflows/integration.yml') }}
 
       - name: Build whisper.cpp
         if: steps.whisper.outputs.cache-hit != 'true'
         run: |
           root="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/whisper"
 
-          git clone --depth 1 -b "$WHISPER_VERSION" https://github.com/ggml-org/whisper.cpp "$root/src"
+          # A moved tag cannot change what is built: the commit is fetched by its hash.
+          git init -q "$root/src"
+          git -C "$root/src" fetch -q --depth 1 \
+            https://github.com/ggml-org/whisper.cpp "$WHISPER_COMMIT"
+          git -C "$root/src" checkout -q FETCH_HEAD
 
           cmake -S "$root/src" -B "$root/build" -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF -DGGML_NATIVE=OFF
@@ -174,6 +181,17 @@ jobs:
 
           curl -fsSL -o "$root/$WHISPER_MODEL" \
             "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$WHISPER_MODEL"
+
+      # Pull requests only read the cache, so none of them can seed what main runs.
+      - name: Save Whisper
+        if: >-
+          steps.whisper.outputs.cache-hit != 'true' &&
+          github.event_name != 'pull_request'
+        uses: actions/cache/save@v4
+
+        with:
+          path: ${{ runner.temp }}/whisper
+          key: ${{ steps.whisper.outputs.cache-primary-key }}
 
       - name: Check the Model
         run: |

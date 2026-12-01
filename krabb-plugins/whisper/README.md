@@ -18,6 +18,9 @@ export KRABB_WHISPER_COMMAND="$cpp/build/bin/whisper-cli"
 export KRABB_WHISPER_ARGS='["-m", "'"$cpp"'/models/ggml-base.bin", "-nt", "-np", "-f", "{input}"]'
 ```
 
+The value is JSON, so on Windows write paths with forward slashes, such as
+`C:/whisper.cpp/models/ggml-base.bin`.
+
 whisper.cpp reads WAV, MP3, FLAC, and Ogg Vorbis. Voice notes in Opus, such as
 Telegram's, need a whisper.cpp build with FFmpeg or a small script that converts
 them first. Each run may take up to two minutes and print up to the protocol's

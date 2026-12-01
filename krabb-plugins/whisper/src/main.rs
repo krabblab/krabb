@@ -61,7 +61,6 @@ fn media_root() -> Option<std::path::PathBuf> {
 
 async fn call(policy: &Policy, request: Request) -> krabb_core::Result<Option<Response>> {
     let command = std::env::var("KRABB_WHISPER_COMMAND").ok();
-
     let arguments = std::env::var("KRABB_WHISPER_ARGS").ok();
 
     if let Request::Call { id, method, params, .. } = &request
@@ -208,8 +207,8 @@ fn command_arguments(
 
     let invalid = || {
         krabb_core::Error::Denied(format!(
-            "KRABB_WHISPER_ARGS must be a JSON array of at most {ARGUMENT_COUNT} strings, \
-             one of them holding {INPUT}."
+            "KRABB_WHISPER_ARGS must be a JSON array of at most {ARGUMENT_COUNT} strings of \
+             at most {ARGUMENT_LIMIT} bytes, one of them holding {INPUT}."
         ))
     };
 
