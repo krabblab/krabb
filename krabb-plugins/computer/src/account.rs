@@ -112,9 +112,9 @@ impl Session for Here {
 
 /// The helper: answers the person who set the account up, inside the account's own session.
 fn serve(arguments: &[OsString]) -> Result<(), String> {
-    let owner = option(arguments, "--owner")
+    let owner = option(arguments, "--owner-id")
         .and_then(|owner| owner.parse::<u32>().ok())
-        .ok_or("session needs --owner with the account ID it answers.")?;
+        .ok_or("session needs --owner-id with the account ID it answers.")?;
 
     let socket = option(arguments, "--socket").ok_or("session needs --socket.")?;
 
@@ -146,8 +146,14 @@ fn setup(arguments: &[OsString]) -> Result<(), String> {
         }
     };
 
-    if user == 0 || user == owner {
-        return Err("The desktop account must be its own account, not root or yours.".into());
+    // macOS numbers the accounts people sign in to from 501; lower ones belong to the system.
+    if user < 501 || user == owner {
+        return Err("The desktop account must be a person's account of its own, not yours.".into());
+    }
+
+    // A home an interrupted earlier setup never made; /Users is root's, so making it is safe.
+    if !home.is_dir() {
+        run(Command::new("/usr/sbin/createhomedir").args(["-c", "-u", &account]))?;
     }
 
     // The account owns its home and may plant links there, so everything written inside it
@@ -211,9 +217,7 @@ fn create(account: &str) -> Result<(), String> {
         "Krabb Desktop",
         "-password",
         "-",
-    ]))?;
-
-    run(Command::new("/usr/sbin/createhomedir").args(["-c", "-u", account]))
+    ]))
 }
 
 fn skip_setup_screens(home: &Path, user: u32) -> Result<(), String> {
@@ -314,7 +318,7 @@ fn launch_agent(
     <array>
         <string>{helper}</string>
         <string>session</string>
-        <string>--owner</string>
+        <string>--owner-id</string>
         <string>{owner}</string>
         <string>--socket</string>
         <string>{socket}</string>

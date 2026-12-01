@@ -167,7 +167,10 @@ pub(super) fn display_info() -> krabb_core::Result<Value> {
 /// The windows of the dedicated account's session, as its helper sees them.
 #[cfg(target_os = "macos")]
 pub(super) fn list_windows() -> krabb_core::Result<Value> {
-    with(|_| Ok(()))?;
+    // The helper outlives a closed desktop, so only an open one may be asked.
+    if !active() {
+        return Err(denied("The isolated desktop is closed."));
+    }
 
     let user = std::env::var("KRABB_COMPUTER_DESKTOP_USER").unwrap_or_default();
 

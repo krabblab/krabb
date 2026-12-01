@@ -296,10 +296,12 @@ impl Desktop {
                 post(window, up(system), *modifier as WPARAM, key_data(*modifier, true, system));
             }
 
-            // Each key message may bring a character message, and one round trip covers one.
+            // Each key message may bring a character message, one round trip covers one, and
+            // the first round only reaches the thread before it takes the first message.
             let posted = 2 * (modifiers.len() + 1);
+            let rounds = 2 * posted + 1;
 
-            let settled = settle(window, 2 * posted + 1);
+            let settled = settle(window, rounds);
 
             drop(held);
             settled

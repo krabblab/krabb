@@ -315,17 +315,10 @@ fn open_hidden(
             ));
         }
 
-        // The helper takes text; the configured program and arguments are checked as text too.
-        let startup = startup
-            .map(|(program, arguments)| {
-                let text = |part: std::ffi::OsString| part.into_string().ok();
-
-                Some((text(program)?, arguments.into_iter().map(text).collect::<Option<_>>()?))
-            })
-            .map(|startup| {
-                startup.ok_or_else(|| denied("KRABB_COMPUTER_STARTUP must be valid text on macOS."))
-            })
-            .transpose()?;
+        let startup = match startup {
+            None => None,
+            Some(startup) => Some(startup_text(startup)?),
+        };
 
         hidden::open(&user, &password, startup)?
     };
@@ -338,6 +331,23 @@ fn open_hidden(
     state.display = Some(display.clone());
 
     Ok(json!({"opened": true, "session_id": session_id, "display": display, "mode": "isolated"}))
+}
+
+/// The helper takes text, so the configured program and its arguments must be text.
+#[cfg(target_os = "macos")]
+fn startup_text(
+    (program, arguments): (std::ffi::OsString, Vec<std::ffi::OsString>),
+) -> krabb_core::Result<(String, Vec<String>)> {
+    let invalid = |_| denied("KRABB_COMPUTER_STARTUP must be valid text on macOS.");
+
+    let program = program.into_string().map_err(invalid)?;
+
+    let arguments = arguments
+        .into_iter()
+        .map(|argument| argument.into_string().map_err(invalid))
+        .collect::<krabb_core::Result<Vec<_>>>()?;
+
+    Ok((program, arguments))
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
