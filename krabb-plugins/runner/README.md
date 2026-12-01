@@ -55,7 +55,8 @@ question in the originating conversation. Answer it there, by resuming or
 steering the task, and runner sends your answer to that same remote task, which
 then continues. The answer is sent once. If runner cannot confirm it arrived,
 the task stays blocked with a notice, so check the remote task before you answer
-again. An answer given after the remote task stopped waiting is not sent.
+again. An answer given after the remote task stopped waiting is not sent, and
+pausing or cancelling the task drops an answer that was not sent yet.
 Visibility and context sharing do not grant control from another conversation.
 
 ## Development And Verification

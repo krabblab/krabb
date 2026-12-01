@@ -372,7 +372,10 @@ pub(crate) async fn monitor(
         biased;
         _ = context.stop.notified() => None,
         _ = cancel.cancelled() => None,
-        result = tokio::time::timeout(Duration::from_secs(120), plugin.call(request)) => Some(result),
+
+        result = tokio::time::timeout(Duration::from_secs(120), plugin.call(request)) => {
+            Some(result)
+        }
     };
 
     let Some(result) = result else {
@@ -416,6 +419,8 @@ pub(crate) async fn monitor(
             store.refuse_operation_input(&task.id, key, text)?;
             return Ok(());
         }
+
+        store.answered_operation(&task.id, key)?;
     }
 
     let label = if answer.is_some() { "Operation answer" } else { "Operation inspection" };

@@ -1514,6 +1514,62 @@ async fn an_answer_is_never_sent_after_the_person_pauses_or_cancels() {
 }
 
 #[tokio::test]
+async fn a_stored_answer_waits_while_the_task_is_stopping() {
+    for status in [TaskStatus::Pausing, TaskStatus::Cancelling] {
+        let fixture = fixture();
+        let (adapter, _) = waiting(&fixture).await;
+
+        answer(&fixture, Action::Steer, "Use the 2025 report.");
+
+        {
+            let mut store = fixture.context.sessions.lock().unwrap();
+
+            store.tasks.get_mut(&fixture.id).unwrap().status = status;
+            store.save().unwrap();
+        }
+
+        poll(&fixture).await;
+
+        assert!(sent(&fixture).is_empty(), "{status:?}");
+
+        adapter.stop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_warning_about_an_unsent_answer_is_not_replaced_by_the_question() {
+    let fixture = fixture();
+    let (adapter, _) = waiting(&fixture).await;
+
+    fs::write(fixture.context.home.join("remote"), "waiting").unwrap();
+    fs::write(fixture.context.home.join("refuse-input"), "").unwrap();
+
+    answer(&fixture, Action::Steer, "Use the 2025 report.");
+    poll(&fixture).await;
+    poll(&fixture).await;
+
+    assert!(notice(&fixture).contains("cannot pass your answer"));
+
+    adapter.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_paused_question_shows_again_after_resuming() {
+    let fixture = fixture();
+    let (adapter, _) = waiting(&fixture).await;
+
+    fs::write(fixture.context.home.join("remote"), "waiting").unwrap();
+
+    control(&fixture, Action::Pause);
+    control(&fixture, Action::Resume);
+    poll(&fixture).await;
+
+    assert_eq!(notice(&fixture), "Which source should I use?");
+
+    adapter.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn the_same_question_asked_again_shows_again() {
     let fixture = fixture();
     let (adapter, _) = waiting(&fixture).await;

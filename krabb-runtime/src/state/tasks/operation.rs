@@ -252,7 +252,13 @@ impl Store {
             {
                 task.status = TaskStatus::Blocked;
 
-                if changed { receipt.detail.as_deref() } else { None }
+                // A task that leaves blocked, such as one resumed after a pause, shows the
+                // question again, since controls cleared the notice that held it.
+                if changed || status != TaskStatus::Blocked {
+                    receipt.detail.as_deref()
+                } else {
+                    None
+                }
             } else {
                 message
             };
@@ -451,15 +457,8 @@ impl Store {
 
         let answer = operation.input.clone();
 
-        // Forgetting the question's detail lets the same question, asked again, show again.
         self.change(|store| {
-            let operation = store.tasks.get_mut(id).unwrap().operation.as_mut().unwrap();
-
-            operation.input = None;
-
-            if waiting && let Some(receipt) = operation.receipt.as_mut() {
-                receipt.detail = None;
-            }
+            store.tasks.get_mut(id).unwrap().operation.as_mut().unwrap().input = None;
         })?;
 
         if waiting {
@@ -474,6 +473,24 @@ impl Store {
         )?;
 
         Ok(None)
+    }
+
+    /// Forgets the answered question, so the same question asked again shows again. Only a
+    /// confirmed answer does this, so a warning about an unsent one is never replaced.
+    pub fn answered_operation(&mut self, id: &str, key: &str) -> std::io::Result<()> {
+        let task = self.task(id)?;
+
+        if !task.operation.as_ref().is_some_and(|operation| operation.start.id == key) {
+            return Ok(());
+        }
+
+        self.change(|store| {
+            let operation = store.tasks.get_mut(id).unwrap().operation.as_mut().unwrap();
+
+            if let Some(receipt) = operation.receipt.as_mut() {
+                receipt.detail = None;
+            }
+        })
     }
 
     /// Blocks the task with TEXT after an answer the runner refused or Krabb cannot confirm.
