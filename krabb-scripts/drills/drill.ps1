@@ -243,6 +243,87 @@ function Test-System {
   }
 }
 
+# Runs BODY with the variables in VALUES set, an empty value removing one, and restores them.
+function Use-Environment([hashtable] $Values, [scriptblock] $Body) {
+  $saved = @{}
+
+  foreach ($name in $Values.Keys) {
+    $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+    [Environment]::SetEnvironmentVariable($name, $Values[$name])
+  }
+
+  try {
+    & $Body
+  } finally {
+    foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+  }
+}
+
+function Test-Shell {
+  $tools = Join-Path $env:KRABB_HOME "plugins\tools\bin\krabb-plugin-tools.exe"
+  $archive = "krabb-tools-v*-$env:KRABB_TARGET.$env:KRABB_ARCHIVE"
+
+  if (!(Get-ChildItem (Join-Path $env:RUNNER_TEMP "release") -Filter $archive)) {
+    "The tools plugin comes from the published index; the host shell check is skipped."
+    return
+  }
+
+  if (!(Test-Path $tools)) { throw "The tools plugin is not installed." }
+
+  $workspace = Join-Path $env:RUNNER_TEMP "shell"
+  New-Item -ItemType Directory -Force -Path $workspace | Out-Null
+
+  $request = '{"jsonrpc":"2.0","id":1,"method":"shell_run",' +
+    '"params":{"command":"cd > marker","approve":true}}'
+
+  $values = @{
+    KRABB_ROOT = $workspace
+    KRABB_SHELL = "ask"
+    KRABB_SANDBOX_RUNTIME = $null
+    KRABB_SANDBOX_IMAGE = $null
+  }
+
+  $result = Use-Environment $values { $request | & $tools }
+  $replies = $result | ForEach-Object { $_ | ConvertFrom-Json }
+
+  if (!($replies | Where-Object { $_.id -eq 1 -and $_.result.status -eq 0 })) {
+    throw "The host shell did not run: $result"
+  }
+
+  $marker = (Get-Content (Join-Path $workspace "marker") -Raw).Trim()
+
+  if ($marker -ne (Resolve-Path $workspace).Path) {
+    throw "The host shell ran in $marker, not in the workspace."
+  }
+}
+
+function Test-Layout {
+  $base = Join-Path $env:RUNNER_TEMP "layout"
+  $legacy = Join-Path $base ".config\krabb"
+
+  # A home from before rc.7 kept every kind in one folder; its person's folders stay in BASE.
+  $person = @{
+    HOME = $base
+    USERPROFILE = $base
+    XDG_CONFIG_HOME = $null
+    LOCALAPPDATA = Join-Path $base "AppData\Local"
+    APPDATA = Join-Path $base "AppData\Roaming"
+  }
+
+  Use-Environment ($person + @{ KRABB_HOME = $legacy }) {
+    Invoke-Native "The one-folder home was not created." { krabb --json init | Out-Null }
+  }
+
+  $doctor = Use-Environment ($person + @{ KRABB_HOME = $null }) { Invoke-Krabb --json doctor }
+  $data = $doctor.folders.data.path
+
+  if ($data -eq $legacy) { throw "The first command left the home in $legacy." }
+
+  if (!(Test-Path (Join-Path $data "migrated.json"))) {
+    throw "The moved home has no record of the move."
+  }
+}
+
 function Test-Provision {
   $folder = Join-Path $env:RUNNER_TEMP "provision"
   $saved = @{}
@@ -536,6 +617,8 @@ switch ($Step) {
   "daemon" { Test-Daemon }
   "service" { Test-Service }
   "system" { Test-System }
+  "shell" { Test-Shell }
+  "layout" { Test-Layout }
   "provision" { Test-Provision }
   "uninstall" { Test-Uninstall }
   "broken" { New-Broken }

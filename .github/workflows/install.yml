@@ -115,8 +115,7 @@ jobs:
       - name: Check Plugin Health
         run: ${{ env.KRABB_DRILL }} health
 
-      - if: matrix.os != 'windows'
-        name: Run The Host Shell
+      - name: Run The Host Shell
         run: ${{ env.KRABB_DRILL }} shell
 
       - name: Provision Unattended
@@ -131,8 +130,7 @@ jobs:
       - name: Run Krabb As A System Service
         run: ${{ env.KRABB_DRILL }} system
 
-      - if: matrix.os != 'windows'
-        name: Move A Home From Before rc.7
+      - name: Move A Home From Before rc.7
         run: ${{ env.KRABB_DRILL }} layout
 
       - name: Uninstall And Purge
