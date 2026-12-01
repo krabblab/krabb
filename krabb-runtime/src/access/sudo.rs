@@ -12,18 +12,10 @@ use crate::PluginError;
 
 pub(crate) const PATH: &str = "/etc/sudoers.d/krabb";
 
-#[cfg(not(target_os = "macos"))]
 const PACKAGES: &[&str] = &["apt-get", "apt", "dnf", "pacman", "zypper"];
 
-#[cfg(target_os = "macos")]
-const PACKAGES: &[&str] = &["softwareupdate"];
-
 /// The program that manages services and the actions the `services` level lets it take.
-#[cfg(not(target_os = "macos"))]
 const SERVICES: (&str, &[&str]) = ("systemctl", &["start", "stop", "restart"]);
-
-#[cfg(target_os = "macos")]
-const SERVICES: (&str, &[&str]) = ("launchctl", &["kickstart", "start", "stop"]);
 
 /// Only root-owned system folders: a rule naming a program in a folder Krabb's user can write
 /// would let that user replace the program and run anything as root.
@@ -58,6 +50,21 @@ pub(crate) fn rule(
 ) -> Result<Option<String>, PluginError> {
     if !valid_user(user) {
         return Err(format!("The user name {user:?} cannot go in a sudoers rule.").into());
+    }
+
+    // macOS has no no-new-privileges lock to keep other plugins from a rule that names programs,
+    // so its rule names only root's helper, which checks who asks and what it runs.
+    if cfg!(target_os = "macos") {
+        let helper = krabb_process::caller::HELPER;
+        let flag = krabb_process::caller::SUDO;
+
+        return Ok((level != Elevation::None).then(|| {
+            format!(
+                "# Written by krabb init for the {level} admin level.\n# Krabb asks before each \
+                 admin command unless an Always allow rule covers it.\n{user} ALL=(root) \
+                 NOPASSWD: {helper} {flag}\n"
+            )
+        }));
     }
 
     let commands = match level {
@@ -131,7 +138,7 @@ pub(crate) fn user() -> Result<String, PluginError> {
 /// the person's password in this terminal. The rule travels over stdin and visudo checks it
 /// inside the root-only folder, so no file Krabb's user can change is ever installed, and
 /// sudo ignores the temporary name because it contains a dot.
-pub(crate) fn install(rule: &str) -> Result<(), PluginError> {
+pub(crate) fn install(rule: &str, level: Elevation) -> Result<(), PluginError> {
     use std::io::Write;
 
     let mut command = match super::superuser() {
@@ -145,7 +152,18 @@ pub(crate) fn install(rule: &str) -> Result<(), PluginError> {
         }
     };
 
-    let mut child = command.args(["-c", INSTALL]).stdin(Stdio::piped()).spawn()?;
+    // On macOS the same run puts root's helper and its level in place, so one password does.
+    let script = if cfg!(target_os = "macos") {
+        format!("{HELPER_INSTALL}\n{INSTALL}")
+    } else {
+        INSTALL.to_owned()
+    };
+
+    let executable = std::env::current_exe()?;
+
+    command.args(["-c", &script, "sh"]).arg(executable).arg(level.to_string());
+
+    let mut child = command.stdin(Stdio::piped()).spawn()?;
 
     child.stdin.take().ok_or("The installer has no stdin.")?.write_all(rule.as_bytes())?;
 
@@ -160,6 +178,19 @@ pub(crate) fn install(rule: &str) -> Result<(), PluginError> {
 
 const SHELL: &str = "/bin/sh";
 
+/// Copies Krabb, the first argument, to root's helper and saves the second, the level, beside
+/// it, all owned by root in a folder only root may change.
+const HELPER_INSTALL: &str = "set -e
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+folder=/Library/PrivilegedHelperTools
+mkdir -p \"$folder\"
+test \"$(stat -f %u \"$folder\")\" = 0
+install -o 0 -g 0 -m 0755 \"$1\" \"$folder/it.airscript.krabb.elevate\"
+umask 0022
+printf '%s\\n' \"$2\" > \"$folder/.it.airscript.krabb.level.new\"
+chown 0:0 \"$folder/.it.airscript.krabb.level.new\"
+mv -f \"$folder/.it.airscript.krabb.level.new\" \"$folder/it.airscript.krabb.elevate.level\"";
+
 const INSTALL: &str = "set -e
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 0337
@@ -168,6 +199,66 @@ rm -f \"$draft\"
 cat > \"$draft\"
 chown 0:0 \"$draft\"
 if visudo -cqf \"$draft\"; then mv -f \"$draft\" /etc/sudoers.d/krabb; else rm -f \"$draft\"; exit 1; fi";
+
+/// Runs the admin command on stdin as root and exits when sudo started this as root's helper;
+/// `krabb` checks first thing in `main`.
+#[cfg(target_os = "macos")]
+pub(crate) fn serve_if_asked() {
+    if std::env::args_os().nth(1).as_deref() != Some(krabb_process::caller::SUDO.as_ref()) {
+        return;
+    }
+
+    let code = helper().unwrap_or_else(|error| {
+        eprintln!("Could not run the admin command: {error}");
+        1
+    });
+
+    std::process::exit(code);
+}
+
+/// Runs the command on stdin when sudo's caller is the tools plugin the daemon started and the
+/// level root saved covers it.
+#[cfg(target_os = "macos")]
+fn helper() -> Result<i32, PluginError> {
+    use std::io::Read;
+
+    use krabb_process::caller::{LEVEL, lookup, started};
+
+    const LIMIT: u64 = 64 * 1024;
+
+    // This runs as sudo's child, so sudo's own caller is the one asking.
+    let asking = lookup(std::os::unix::process::parent_id()).map(|sudo| sudo.parent);
+
+    if !asking.is_some_and(|pid| started(pid, &lookup)) {
+        return Err("only Krabb's tools plugin may ask for admin rights".into());
+    }
+
+    let saved = std::fs::read_to_string(LEVEL)?;
+    let level = serde_json::from_value::<Elevation>(serde_json::json!(saved.trim()))?;
+
+    let mut command = String::new();
+
+    std::io::stdin().take(LIMIT + 1).read_to_string(&mut command)?;
+
+    if command.len() as u64 > LIMIT {
+        return Err("the admin command is too long".into());
+    }
+
+    if !super::admin::permitted(&command, level) {
+        return Err(format!("the {level} admin level does not cover this command").into());
+    }
+
+    // Root's own folders only, so no program the person placed runs as root.
+    let status = Command::new("/bin/sh")
+        .arg("-c")
+        .arg(&command)
+        .env_clear()
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .stdin(Stdio::null())
+        .status()?;
+
+    Ok(status.code().unwrap_or(1))
+}
 
 /// Whether sudo would run commands for Krabb's user without a password. `sudo -n -l` never
 /// prompts, so this cannot hang.

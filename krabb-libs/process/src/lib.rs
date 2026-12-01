@@ -6,6 +6,21 @@ pub use confinement::{Confinement, Mechanism, SANDBOX_KEY, roots, supports};
 mod program;
 pub use program::program;
 
+pub mod caller;
+
+pub mod memory;
+
+/// Whether starting a program failed only because something is still writing it, such as an
+/// update replacing it, so a moment later it starts: Unix reports the file busy, and Windows a
+/// sharing or lock violation.
+pub fn busy(error: &std::io::Error) -> bool {
+    const SHARING_VIOLATION: i32 = 32;
+    const LOCK_VIOLATION: i32 = 33;
+
+    error.kind() == std::io::ErrorKind::ExecutableFileBusy
+        || cfg!(windows) && matches!(error.raw_os_error(), Some(SHARING_VIOLATION | LOCK_VIOLATION))
+}
+
 /// The arguments that make `cmd.exe` run COMMAND exactly as written. Without `/S` cmd strips the
 /// first and last quote of a script that starts with one, which can turn a quoted `&` into a
 /// second command the approval check never saw.

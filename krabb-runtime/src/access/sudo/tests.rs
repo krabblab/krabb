@@ -36,19 +36,21 @@ fn services_rule_adds_only_starting_stopping_and_restarting() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn macos_rules_name_software_update_and_launchctl() {
-    let found = installed(&["softwareupdate", "launchctl", "apt"]);
-    let rule = rule("krabb", Elevation::Services, found).unwrap().unwrap();
+fn macos_rules_name_only_roots_helper() {
+    let written = rule("krabb", Elevation::Services, installed(&["launchctl"])).unwrap().unwrap();
 
     assert!(
-        rule.ends_with(
-            "NOPASSWD: /usr/bin/softwareupdate, /usr/bin/launchctl kickstart *, \
-             /usr/bin/launchctl start *, /usr/bin/launchctl stop *\n"
+        written.ends_with(
+            "krabb ALL=(root) NOPASSWD: \
+             /Library/PrivilegedHelperTools/it.airscript.krabb.elevate --krabb-sudo\n"
         ),
-        "{rule}"
+        "{written}"
     );
+
+    assert_eq!(rule("krabb", Elevation::None, installed(&[])).unwrap(), None);
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn full_rule_allows_any_command() {
     let rule = rule("krabb", Elevation::Full, installed(&[])).unwrap().unwrap();
@@ -56,6 +58,7 @@ fn full_rule_allows_any_command() {
     assert!(rule.ends_with("krabb ALL=(ALL) NOPASSWD: ALL\n"), "{rule}");
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn no_rule_without_a_level_or_a_program() {
     assert_eq!(rule("krabb", Elevation::None, installed(PACKAGES)).unwrap(), None);

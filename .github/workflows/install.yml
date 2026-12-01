@@ -119,9 +119,8 @@ jobs:
         name: Run The Host Shell
         run: ${{ env.KRABB_DRILL }} shell
 
-      - if: matrix.os != 'windows'
-        name: Provision Unattended
-        run: bash krabb-scripts/drills/drill.sh provision
+      - name: Provision Unattended
+        run: ${{ env.KRABB_DRILL }} provision
 
       - name: Start, Stop, And Restart The Daemon
         run: ${{ env.KRABB_DRILL }} daemon

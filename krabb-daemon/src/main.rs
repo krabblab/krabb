@@ -16,6 +16,11 @@ async fn start() -> ExitCode {
         return code;
     }
 
+    if let Err(error) = krabb_runtime::shield() {
+        eprintln!("Could not protect the daemon process: {error}");
+        return ExitCode::FAILURE;
+    }
+
     #[cfg(windows)]
     if std::env::args_os().nth(1).is_some_and(|argument| argument == "--service") {
         return run(async { krabb_runtime::service_dispatch() }).await;
