@@ -2024,8 +2024,13 @@ version = "0.1.0-rc.8"
 dependencies = [
  "aes 0.8.4",
  "getrandom 0.4.3",
+ "libc",
  "md-5",
  "num-bigint",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "serde",
+ "serde_json",
  "windows-sys 0.61.2",
 ]
 

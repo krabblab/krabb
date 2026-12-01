@@ -35,7 +35,7 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::{Button, Frame};
+use crate::{Button, Frame, Window};
 
 /// The flags a button message carries for the button held down.
 const MK_LBUTTON: u32 = 0x1;
@@ -54,15 +54,6 @@ const PATIENCE_MS: u32 = 1000;
 
 /// Every right on the desktop for the account that makes it, which no one else holds.
 const DESKTOP_RIGHTS: u32 = 0x01FF | 0x000F_0000;
-
-/// A window on the desktop, where it is on screen.
-pub struct Window {
-    pub title: String,
-    pub x: i32,
-    pub y: i32,
-    pub width: u32,
-    pub height: u32,
-}
 
 type Job = Box<dyn FnOnce() + Send>;
 
@@ -179,7 +170,14 @@ impl Desktop {
                     let width = (rect.right - rect.left).max(0) as u32;
                     let height = (rect.bottom - rect.top).max(0) as u32;
 
-                    Window { title: title(window), x: rect.left, y: rect.top, width, height }
+                    Window {
+                        title: title(window),
+                        app: String::new(),
+                        x: rect.left,
+                        y: rect.top,
+                        width,
+                        height,
+                    }
                 })
                 .collect()
         })
