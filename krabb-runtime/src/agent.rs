@@ -220,8 +220,63 @@ pub(crate) async fn agent_request(
             .await
         }
 
+        "host/approve" => Ok(agent_approval(id, &params, bridge.approval, |question| {
+            confirm_action(false, json, question).unwrap_or(false)
+        })),
+
         _ => Ok(Response::fail(id, -32601, "Agent host method not found.")),
     }
+}
+
+/// Answers an agent plugin that relays an external agent's permission request. The approval
+/// mode decides, and only a person at a terminal turns a prompt into an approval, so JSON and
+/// unattended runs deny.
+pub(crate) fn agent_approval(
+    id: u64,
+    params: &serde_json::Value,
+    approval_mode: ApprovalMode,
+    confirm: impl FnOnce(&str) -> bool,
+) -> Response {
+    let Some(question) = params["question"].as_str().map(str::trim).filter(|text| !text.is_empty())
+    else {
+        return Response::fail(
+            id,
+            -32602,
+            "An approval question is required. Send the question the person should answer.",
+        );
+    };
+
+    // The question comes from an external agent, so it must neither drive the person's
+    // terminal nor reorder what they read.
+    let shown = crate::terminal::printable(question)
+        .chars()
+        .filter(|character| !bidirectional(*character))
+        .collect::<String>();
+
+    let question = format!("{shown}\nApprove?");
+
+    if question.len() > APPROVAL_TEXT_LIMIT {
+        return Response::fail(
+            id,
+            -32000,
+            "The request exceeds the approval display limit. Shorten it so it can be reviewed.",
+        );
+    }
+
+    let approved = match approval_mode {
+        ApprovalMode::Off => false,
+        ApprovalMode::Auto => true,
+        ApprovalMode::Prompt => confirm(&question),
+    };
+
+    Response::ok(id, serde_json::json!({"approved": approved}))
+}
+
+fn bidirectional(character: char) -> bool {
+    matches!(
+        character,
+        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 pub(crate) struct ModelStreamCancellation(Option<tokio::sync::oneshot::Sender<()>>);

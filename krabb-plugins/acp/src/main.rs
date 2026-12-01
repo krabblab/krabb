@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+mod permission;
+mod terminal;
+
 use krabb_core::{
     plugin::{Emitter, serve_events},
     types::{Capability, CommandSpec, Hello, Protocol, Request, Response},
@@ -7,6 +10,7 @@ use krabb_core::{
 
 use serde_json::{Value, json};
 use std::{path::PathBuf, process::Stdio, time::Duration};
+use terminal::Terminals;
 
 use tokio::{
     io::{AsyncWriteExt, BufReader},
@@ -18,9 +22,32 @@ const LINE_LIMIT: usize = krabb_core::jsonl::MAX / 2;
 const RPC_TIMEOUT: Duration = Duration::from_secs(120);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
-#[tokio::main]
-async fn main() -> std::process::ExitCode {
-    krabb_log::run_plugin("acp", plugin_main()).await
+/// Windows gives the main thread 1 MiB of stack, which the plugin's futures outgrow, so they
+/// run on a worker thread with room to spare, as the tools plugin does.
+fn main() -> std::process::ExitCode {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .thread_stack_size(8 * 1024 * 1024)
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+
+        Err(error) => {
+            eprintln!("Could not start the ACP plugin runtime: {error}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+
+    runtime.block_on(async {
+        match tokio::spawn(krabb_log::run_plugin("acp", plugin_main())).await {
+            Ok(code) => code,
+
+            Err(error) => {
+                eprintln!("The ACP plugin task failed: {error}");
+                std::process::ExitCode::FAILURE
+            }
+        }
+    })
 }
 
 async fn plugin_main() -> krabb_core::Result<()> {
@@ -196,30 +223,33 @@ async fn run_command(
         .take()
         .ok_or_else(|| krabb_core::Error::Protocol("ACP agent stdout was unavailable.".into()))?;
 
-    let mut writer = stdin;
-    let mut reader = BufReader::new(stdout);
+    let mut agent = Connection {
+        writer: stdin,
+        reader: BufReader::new(stdout),
+        terminals: Terminals::new(),
+        workspace: &workspace,
+    };
 
-    let initialized = rpc(
-        &mut writer,
-        &mut reader,
-        0,
-        "initialize",
-        json!({
-            "protocolVersion": 1,
-            "clientCapabilities": {
-                "fs": {"readTextFile": true, "writeTextFile": true}
-            },
+    let initialized = agent
+        .rpc(
+            0,
+            "initialize",
+            json!({
+                "protocolVersion": 1,
+                "clientCapabilities": {
+                    "fs": {"readTextFile": true, "writeTextFile": true},
+                    "terminal": true
+                },
 
-            "clientInfo": {
-                "name": "krabb",
-                "title": "Krabb",
-                "version": env!("CARGO_PKG_VERSION")
-            }
-        }),
-        &mut updates,
-        &workspace,
-    )
-    .await?;
+                "clientInfo": {
+                    "name": "krabb",
+                    "title": "Krabb",
+                    "version": env!("CARGO_PKG_VERSION")
+                }
+            }),
+            &mut updates,
+        )
+        .await?;
 
     if initialized["protocolVersion"] != 1 {
         return Err(krabb_core::Error::Protocol(
@@ -234,27 +264,18 @@ async fn run_command(
     }
 
     let setup = if let Some(session_id) = &request.session {
-        rpc(
-            &mut writer,
-            &mut reader,
-            1,
-            "session/load",
-            json!({"sessionId": session_id, "cwd": workspace, "mcpServers": []}),
-            &mut updates,
-            &workspace,
-        )
-        .await?
+        agent
+            .rpc(
+                1,
+                "session/load",
+                json!({"sessionId": session_id, "cwd": workspace, "mcpServers": []}),
+                &mut updates,
+            )
+            .await?
     } else {
-        rpc(
-            &mut writer,
-            &mut reader,
-            1,
-            "session/new",
-            json!({"cwd": workspace, "mcpServers": []}),
-            &mut updates,
-            &workspace,
-        )
-        .await?
+        agent
+            .rpc(1, "session/new", json!({"cwd": workspace, "mcpServers": []}), &mut updates)
+            .await?
     };
 
     let session_id =
@@ -262,21 +283,18 @@ async fn run_command(
             krabb_core::Error::Protocol("ACP setup returned no session ID.".into())
         })?;
 
-    let reply = rpc(
-        &mut writer,
-        &mut reader,
-        2,
-        "session/prompt",
-        json!({"sessionId": session_id, "prompt": [{"type": "text", "text": request.prompt}]}),
-        &mut updates,
-        &workspace,
-    )
-    .await?;
+    let reply = agent
+        .rpc(
+            2,
+            "session/prompt",
+            json!({"sessionId": session_id, "prompt": [{"type": "text", "text": request.prompt}]}),
+            &mut updates,
+        )
+        .await?;
 
     updates.flush().await?;
 
-    drop(reader);
-    drop(writer);
+    drop(agent);
 
     let status = match timeout(SHUTDOWN_TIMEOUT, child.wait()).await {
         Ok(status) => status?,
@@ -332,77 +350,127 @@ fn command_args_from(raw: &std::ffi::OsStr) -> krabb_core::Result<Vec<String>> {
         .collect()
 }
 
-async fn rpc(
-    writer: &mut ChildStdin,
-    reader: &mut BufReader<ChildStdout>,
-    id: u64,
-    method: &str,
-    params: Value,
-    updates: &mut Updates<'_>,
-    workspace: &std::path::Path,
-) -> krabb_core::Result<Value> {
-    write_message(writer, json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})).await?;
+/// The external agent's pipes and the client state Krabb keeps for it during one run.
+struct Connection<'a> {
+    writer: ChildStdin,
+    reader: BufReader<ChildStdout>,
+    terminals: Terminals,
+    workspace: &'a std::path::Path,
+}
 
-    loop {
-        let message: Value = timeout(RPC_TIMEOUT, krabb_core::jsonl::read(reader, LINE_LIMIT))
-            .await
-            .map_err(|_| krabb_core::Error::Protocol("ACP agent response timed out.".into()))??
-            .ok_or_else(|| krabb_core::Error::Protocol("ACP agent closed stdout.".into()))?;
+impl Connection<'_> {
+    /// Sends one request and answers the agent's own requests until its reply arrives.
+    async fn rpc(
+        &mut self,
+        id: u64,
+        method: &str,
+        params: Value,
+        updates: &mut Updates<'_>,
+    ) -> krabb_core::Result<Value> {
+        let Self { writer, reader, terminals, workspace } = self;
 
-        if message["method"] == "session/update" {
-            stream_update(&message["params"]["update"], updates).await?;
-            continue;
-        }
-
-        if message["method"] == "session/request_permission" {
-            let request_id = message["id"].clone();
-            let rejected = rejection(&message["params"]["options"]);
-
-            write_message(
-                writer,
-                json!({"jsonrpc":"2.0","id":request_id,"result":{"outcome":rejected}}),
-            )
+        write_message(writer, json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
             .await?;
 
-            continue;
-        }
+        loop {
+            let message: Value = timeout(RPC_TIMEOUT, krabb_core::jsonl::read(reader, LINE_LIMIT))
+                .await
+                .map_err(|_| krabb_core::Error::Protocol("ACP agent response timed out.".into()))??
+                .ok_or_else(|| krabb_core::Error::Protocol("ACP agent closed stdout.".into()))?;
 
-        if let Some(method) = message["method"].as_str()
-            && matches!(method, "fs/read_text_file" | "fs/write_text_file")
-        {
-            let request_id = message["id"].clone();
-            let result =
-                filesystem_request(method, &message["params"], workspace, updates.emitter).await;
-            let reply = match result {
-                Ok(result) => json!({"jsonrpc":"2.0","id":request_id,"result":result}),
-                Err(error) => json!({
-                    "jsonrpc":"2.0",
-                    "id":request_id,
-                    "error":{"code":-32000,"message":error.to_string()}
-                }),
-            };
-
-            write_message(writer, reply).await?;
-            continue;
-        }
-
-        if message["id"] == id {
-            if let Some(error) = message.get("error") {
-                return Err(krabb_core::Error::Denied(format!(
-                    "ACP agent rejected {method}: {}.",
-                    error["message"].as_str().unwrap_or("request failed")
-                )));
+            if message["method"] == "session/update" {
+                stream_update(&message["params"]["update"], updates).await?;
+                continue;
             }
 
-            return message
-                .get("result")
-                .cloned()
-                .ok_or_else(|| krabb_core::Error::Protocol("ACP response had no result.".into()));
+            if let Some(requested) = message["method"].as_str() {
+                let Some(request_id) = message.get("id").cloned() else {
+                    continue;
+                };
+
+                let reply = match agent_request(
+                    requested,
+                    &message["params"],
+                    workspace,
+                    terminals,
+                    updates,
+                )
+                .await
+                {
+                    Ok(result) => json!({"jsonrpc":"2.0","id":request_id,"result":result}),
+
+                    Err(AgentRequestError::Unsupported) => json!({
+                        "jsonrpc":"2.0",
+                        "id":request_id,
+                        "error":{"code":-32601,"message":format!("Krabb does not support {requested}.")}
+                    }),
+
+                    Err(AgentRequestError::Failed(error)) => json!({
+                        "jsonrpc":"2.0",
+                        "id":request_id,
+                        "error":{"code":-32000,"message":error.to_string()}
+                    }),
+                };
+
+                write_message(writer, reply).await?;
+                continue;
+            }
+
+            if message["id"] == id {
+                if let Some(error) = message.get("error") {
+                    return Err(krabb_core::Error::Denied(format!(
+                        "ACP agent rejected {method}: {}.",
+                        error["message"].as_str().unwrap_or("request failed")
+                    )));
+                }
+
+                return message.get("result").cloned().ok_or_else(|| {
+                    krabb_core::Error::Protocol("ACP response had no result.".into())
+                });
+            }
+
+            return Err(krabb_core::Error::Protocol(
+                "ACP agent returned an unexpected JSON-RPC message.".into(),
+            ));
+        }
+    }
+}
+
+enum AgentRequestError {
+    Unsupported,
+    Failed(krabb_core::Error),
+}
+
+impl From<krabb_core::Error> for AgentRequestError {
+    fn from(error: krabb_core::Error) -> Self {
+        Self::Failed(error)
+    }
+}
+
+/// Answers a request the external agent sends to Krabb as its ACP client.
+async fn agent_request(
+    method: &str,
+    params: &Value,
+    workspace: &std::path::Path,
+    terminals: &mut Terminals,
+    updates: &mut Updates<'_>,
+) -> Result<Value, AgentRequestError> {
+    let emitter = &*updates.emitter;
+
+    match method {
+        "session/request_permission" => Ok(permission::answer(params, emitter).await?),
+
+        "fs/read_text_file" | "fs/write_text_file" => {
+            Ok(filesystem_request(method, params, workspace, emitter).await?)
         }
 
-        return Err(krabb_core::Error::Protocol(
-            "ACP agent returned an unexpected JSON-RPC message.".into(),
-        ));
+        "terminal/create"
+        | "terminal/output"
+        | "terminal/wait_for_exit"
+        | "terminal/kill"
+        | "terminal/release" => Ok(terminals.call(method, params, workspace, emitter).await?),
+
+        _ => Err(AgentRequestError::Unsupported),
     }
 }
 
@@ -419,12 +487,12 @@ async fn filesystem_request(
     let relative = workspace_relative(path, workspace)?;
 
     let (tool, args) = if method == "fs/read_text_file" {
-        ("read", json!({"path":relative,"workspace":workspace}))
+        ("file_read", json!({"path":relative,"workspace":workspace}))
     } else {
         let content = params["content"].as_str().ok_or_else(|| {
             krabb_core::Error::Denied("ACP filesystem content is required.".into())
         })?;
-        ("write", json!({"path":relative,"text":content,"workspace":workspace}))
+        ("file_write", json!({"path":relative,"text":content,"workspace":workspace}))
     };
 
     let response =
@@ -436,7 +504,7 @@ async fn filesystem_request(
 
     let result = response.result.unwrap_or(Value::Null);
 
-    if tool == "read" {
+    if tool == "file_read" {
         let content = result["text"]
             .as_str()
             .ok_or_else(|| krabb_core::Error::Protocol("Krabb read returned no text.".into()))?;
@@ -449,7 +517,10 @@ async fn filesystem_request(
     }
 }
 
-fn workspace_relative(path: &str, workspace: &std::path::Path) -> krabb_core::Result<String> {
+pub(crate) fn workspace_relative(
+    path: &str,
+    workspace: &std::path::Path,
+) -> krabb_core::Result<String> {
     let path = PathBuf::from(path);
 
     if !path.is_absolute() {
@@ -485,19 +556,6 @@ fn select_lines(content: &str, line: Option<u64>, limit: Option<u64>) -> String 
     }
 
     selected
-}
-
-fn rejection(options: &Value) -> Value {
-    options
-        .as_array()
-        .and_then(|items| {
-            items
-                .iter()
-                .find(|item| matches!(item["kind"].as_str(), Some("reject_once" | "reject_always")))
-        })
-        .and_then(|item| item["optionId"].as_str())
-        .map(|option| json!({"outcome":"selected","optionId":option}))
-        .unwrap_or_else(|| json!({"outcome":"cancelled"}))
 }
 
 struct Updates<'a> {
@@ -539,10 +597,10 @@ async fn stream_update(update: &Value, updates: &mut Updates<'_>) -> krabb_core:
 
         Some("tool_call") => update["title"]
             .as_str()
-            .map(|title| json!({"kind":"text","text":format!("[External agent: {title}]")})),
-        Some("tool_call_update") => update["status"]
-            .as_str()
-            .map(|status| json!({"kind":"text","text":format!("[External agent tool {status}]")})),
+            .map(|title| json!({"kind":"text","text":format!("[External agent: {title}]\n")})),
+        Some("tool_call_update") => update["status"].as_str().map(
+            |status| json!({"kind":"text","text":format!("[External agent tool {status}]\n")}),
+        ),
         _ => None,
     };
 
@@ -580,13 +638,17 @@ async fn write_message(writer: &mut ChildStdin, message: Value) -> krabb_core::R
 
 #[cfg(test)]
 mod tests {
+    mod files;
+    mod host;
+    mod permissions;
     mod replies;
+    mod terminals;
     #[cfg(unix)]
     use super::run_command;
 
     use super::{
         RunRequest, command_args_from, command_args_from_optional, filesystem_request, hello,
-        rejection, safe_id, select_lines, stream_update, workspace_relative,
+        safe_id, select_lines, stream_update, workspace_relative,
     };
 
     use krabb_core::plugin::Emitter;
@@ -627,16 +689,6 @@ mod tests {
         assert!(!safe_id("../outside"));
         assert!(!safe_id(""));
         assert!(safe_id("session_1-abc"));
-    }
-
-    #[test]
-    fn permission_requests_choose_a_rejection_or_cancel() {
-        assert_eq!(
-            rejection(&json!([{"optionId":"reject-once","kind":"reject_once"}])),
-            json!({"outcome":"selected","optionId":"reject-once"})
-        );
-
-        assert_eq!(rejection(&json!([])), json!({"outcome":"cancelled"}));
     }
 
     #[test]
@@ -741,12 +793,12 @@ mod tests {
 
         assert_eq!(
             receiver.recv().await.unwrap()["params"]["event"]["text"],
-            "[External agent: Reading a file]"
+            "[External agent: Reading a file]\n"
         );
 
         assert_eq!(
             receiver.recv().await.unwrap()["params"]["event"]["text"],
-            "[External agent tool completed]"
+            "[External agent tool completed]\n"
         );
     }
 
@@ -836,9 +888,10 @@ mod tests {
             "    *'\"method\":\"session/load\"'*) printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}' ;;\n",
             "    *'\"method\":\"session/prompt\"'*)\n",
             "      printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"hello\"}}}}'\n",
-            "      printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"session/request_permission\",\"params\":{\"options\":[]}}'\n",
-            "      IFS= read -r permission_response\n",
-            "      case \"$permission_response\" in *'\"outcome\":\"cancelled\"'*) ;; *) exit 5 ;; esac\n",
+            "      printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"method\":\"vendor/note\",\"params\":{}}'\n",
+            "      printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"vendor/extension\",\"params\":{}}'\n",
+            "      IFS= read -r unsupported\n",
+            "      case \"$unsupported\" in *'\"code\":-32601'*) ;; *) exit 5 ;; esac\n",
             "      printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"stopReason\":\"end_turn\"}}'\n",
             "      exit 0 ;;\n",
             "  esac\n",

@@ -338,6 +338,13 @@ with the completed reply. Bridges should preserve opaque context and thought
 signatures with assistant tool calls. The host has a bounded live continuation
 cache for clients that omit these fields; it does not survive a daemon restart.
 
+Agent plugins that relay an external agent's permission request call
+`host/approve` with a `question`, and the host answers `{"approved": bool}` from
+the approval mode: off denies, auto allows, and prompt asks the person, while JSON
+and non-interactive runs deny. The host shows the question with control characters
+replaced and refuses one beyond the approval display limit. Hosts without this
+method answer `-32601`, which a plugin must treat as a denial.
+
 Test plugins with malformed frames, oversized frames, cancellation, process
 exit, unknown methods, and protocol mismatch before publishing an archive.
 
@@ -856,11 +863,11 @@ local executable and returns normalized transcription text.
 ## Agent Interoperability
 
 ACP starts a configured local agent, creates or resumes its protocol sessions,
-and forwards text, progress, and tool status updates. Its filesystem callbacks
-use Krabb's confined tools and approval policy. The current adapter does not
-advertise terminal access, cannot answer generic ACP permission requests, and
-does not implement cancellation. ACP agents run their own tools and model
-workflow.
+and forwards text, progress, and tool status updates. Its filesystem and
+terminal callbacks use Krabb's confined tools and approval policy, and its
+permission requests go to the host through `host/approve`. Terminals run each
+command to completion through the shell tool. The adapter does not implement
+cancellation. ACP agents run their own tools and model workflow.
 
 A2A is a client for discovering remote agents, sending messages, streaming
 task updates, checking status, and requesting cancellation. Streamed artifact

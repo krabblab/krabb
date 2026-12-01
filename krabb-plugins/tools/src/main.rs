@@ -782,7 +782,13 @@ async fn host_shell(
         (process, confinement)
     };
 
-    process.current_dir(root);
+    #[cfg(windows)]
+    process.current_dir(shell_directory(root));
+
+    // An inherited PWD names another directory, so the shell would ask getcwd, which the
+    // macOS sandbox refuses because it hides the workspace's parents.
+    #[cfg(not(windows))]
+    process.current_dir(root).env("PWD", root);
 
     #[cfg(target_os = "linux")]
     if elevate {
@@ -838,6 +844,18 @@ fn sudo_note(command: &str) -> String {
     )
 }
 
+/// cmd refuses a `\\?\` verbatim path as its current directory, as it does a UNC path, and
+/// starts in the Windows directory instead, so a drive path drops the prefix.
+#[cfg(any(windows, test))]
+fn shell_directory(root: &Path) -> PathBuf {
+    let drive = root
+        .to_str()
+        .and_then(|text| text.strip_prefix(r"\\?\"))
+        .filter(|rest| rest.as_bytes().get(1) == Some(&b':'));
+
+    drive.map_or_else(|| root.to_owned(), PathBuf::from)
+}
+
 #[cfg(any(windows, test))]
 fn windows_shell(mut process: Command, command: &str) -> Command {
     // cmd never undoes the quoting Rust adds around an argument, so the script goes as written.
@@ -863,6 +881,29 @@ mod windows_shell_environment {
 
         assert!(found);
         assert_eq!(process.as_std().get_program(), "cmd");
+    }
+
+    #[test]
+    fn cmd_starts_in_a_drive_path_without_the_verbatim_prefix() {
+        use std::path::Path;
+
+        let directory = |path: &str| super::shell_directory(Path::new(path));
+
+        assert_eq!(directory(r"\\?\C:\work"), Path::new(r"C:\work"));
+        assert_eq!(directory(r"\\?\UNC\server\share"), Path::new(r"\\?\UNC\server\share"));
+        assert_eq!(directory("/tmp/work"), Path::new("/tmp/work"));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn cmd_receives_quoted_words_unchanged() {
+        let line = r#"echo "a & b" "c\d""#;
+
+        let output =
+            super::windows_shell(tokio::process::Command::new("cmd"), line).output().await.unwrap();
+
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), r#""a & b" "c\d""#);
     }
 }
 
@@ -3374,6 +3415,21 @@ mod tests {
         let _ = fs::remove_dir_all(default_root);
         let _ = fs::remove_dir_all(selected_root);
         let _ = fs::remove_file(outside_file);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shell_starts_with_pwd_naming_its_directory() {
+        let root = test_root("krabb-tools-pwd");
+
+        fs::create_dir_all(&root).unwrap();
+
+        let output = shell("printf %s \"$PWD\"", &root).await.unwrap();
+
+        assert_eq!(String::from_utf8_lossy(&output.stdout), root.display().to_string());
+        assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]

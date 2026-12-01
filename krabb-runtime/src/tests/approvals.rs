@@ -1028,3 +1028,66 @@ for line in sys.stdin:
 
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn agent_approvals_follow_the_approval_mode() {
+    let params = serde_json::json!({"question": "Run the tests?"});
+
+    let answer = |mode, confirmed: bool| {
+        let response = crate::agent::agent_approval(7, &params, mode, |_| confirmed);
+
+        response.result.unwrap()["approved"].as_bool().unwrap()
+    };
+
+    assert!(!answer(ApprovalMode::Off, true));
+    assert!(answer(ApprovalMode::Auto, false));
+    assert!(answer(ApprovalMode::Prompt, true));
+    assert!(!answer(ApprovalMode::Prompt, false));
+}
+
+#[test]
+fn agent_approvals_show_a_printable_bounded_question() {
+    let mut asked = String::new();
+
+    let params = serde_json::json!({"question": "  Delete \u{1b}[2Jold \u{202e}files?  "});
+
+    crate::agent::agent_approval(7, &params, ApprovalMode::Prompt, |question| {
+        asked = question.to_owned();
+        true
+    });
+
+    assert_eq!(asked, "Delete \u{fffd}[2Jold files?\nApprove?");
+
+    let long = serde_json::json!({"question": "x".repeat(APPROVAL_TEXT_LIMIT)});
+
+    let response = crate::agent::agent_approval(7, &long, ApprovalMode::Prompt, |_| {
+        panic!("an oversized question must not reach the person")
+    });
+
+    assert!(response.error.unwrap().message.contains("approval display limit"));
+
+    for params in [serde_json::json!({}), serde_json::json!({"question": "  "})] {
+        let response = crate::agent::agent_approval(7, &params, ApprovalMode::Auto, |_| true);
+
+        assert_eq!(response.error.unwrap().code, -32602);
+    }
+}
+
+#[tokio::test]
+async fn agent_plugins_reach_host_approvals_through_the_bridge() {
+    let empty = || Arc::new(tokio::sync::Mutex::new(None));
+
+    let response = crate::agent::agent_request(
+        Request::call(9, "host/approve", serde_json::json!({"question": "Edit main.rs?"})),
+        empty(),
+        empty(),
+        std::env::temp_dir(),
+        crate::agent::Bridge { approval: ApprovalMode::Off, limit: Duration::from_secs(5) },
+        true,
+        tokio::sync::mpsc::unbounded_channel().0,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(response.result.unwrap(), serde_json::json!({"approved": false}));
+}
