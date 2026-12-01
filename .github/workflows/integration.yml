@@ -137,8 +137,9 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
 
+      # Release, as people run it: a debug build takes seconds to encode one full-screen PNG.
       - name: Build Computer Plugin
-        run: cargo build --locked -p krabb-plugin-computer
+        run: cargo build --locked --release -p krabb-plugin-computer
 
       # A throwaway account on a throwaway runner; the password only has to be unguessable.
       - name: Add the Desktop Account
@@ -196,7 +197,7 @@ jobs:
       - name: Run Isolated Desktop Integration
         run: python3 krabb-plugins/computer/tests/macos.py
         env:
-          KRABB_COMPUTER_PLUGIN: ${{ github.workspace }}/target/debug/krabb-plugin-computer
+          KRABB_COMPUTER_PLUGIN: ${{ github.workspace }}/target/release/krabb-plugin-computer
 
       - name: Show the Account's Session
         if: failure()

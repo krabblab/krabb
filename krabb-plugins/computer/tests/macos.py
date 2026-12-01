@@ -31,8 +31,10 @@ next_id = 1
 session_id = None
 
 
-def call(method, arguments=None, host=True, allow_error=False):
+def call(method, arguments=None, host=True, allow_error=False, patience=30):
     global next_id
+
+    started = time.monotonic()
 
     request_id = next_id
 
@@ -50,7 +52,7 @@ def call(method, arguments=None, host=True, allow_error=False):
 
     process.stdin.flush()
 
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + patience
 
     while time.monotonic() < deadline:
         ready, _, _ = select.select([process.stdout], [], [], max(0, deadline - time.monotonic()))
@@ -62,6 +64,8 @@ def call(method, arguments=None, host=True, allow_error=False):
 
         if response.get("id") != request_id:
             continue
+
+        print(f"{method} answered in {time.monotonic() - started:.1f}s", flush=True)
 
         if "error" in response:
             if allow_error:
@@ -78,7 +82,8 @@ def call(method, arguments=None, host=True, allow_error=False):
 
 def screenshot():
     """Returns the session's screen as rows of RGB pixels, decoded from the plugin's PNG."""
-    result = call("computer_screenshot", {"session_id": session_id})
+    # The first picture waits for the account's new session to come up.
+    result = call("computer_screenshot", {"session_id": session_id}, patience=90)
     image = base64.b64decode(result["content"][1]["uri"].split(",", 1)[1], validate=True)
 
     assert image.startswith(b"\x89PNG\r\n\x1a\n")
