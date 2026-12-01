@@ -105,13 +105,13 @@ async fn a_refused_change_is_reported_to_the_model_and_rounds_are_bounded() {
     let body = r#"{"threadId":"t","runId":"r","state":{},
                    "messages":[{"id":"u","role":"user","content":"loop"}]}"#;
 
-    let replies = (0..STATE_ROUNDS)
+    let replies = (0..run::STATE_ROUNDS)
         .map(|_| state_change(json!([{"op": "remove", "path": "/missing"}])))
         .collect();
 
     let (response, requests) = run(threads::Threads::off(), "POST", "/", body, replies).await;
 
-    assert_eq!(requests.len(), STATE_ROUNDS);
+    assert_eq!(requests.len(), run::STATE_ROUNDS);
     assert!(!response.contains("STATE_DELTA"), "{response}");
     assert_eq!(response.matches("RUN_FINISHED").count(), 1, "{response}");
     assert!(requests[1]["messages"].to_string().contains("was not changed"));
@@ -162,7 +162,54 @@ async fn threads_keep_messages_and_state_between_runs() {
 
     let (forgotten, _) = run(threads, "POST", "/", reconnect, Vec::new()).await;
 
-    assert!(forgotten.starts_with("HTTP/1.1 400"), "{forgotten}");
+    assert!(forgotten.contains(r#""messages":[]"#), "{forgotten}");
+
+    let _ = std::fs::remove_dir_all(place);
+}
+
+#[tokio::test]
+async fn a_state_change_beside_a_frontend_tool_still_applies_and_keeps_one_call_id() {
+    let place = folder("mixed");
+    let threads = threads::Threads::at(place.clone());
+
+    let body = r#"{"threadId":"t","runId":"r","state":{"step":1},
+                   "tools":[{"name":"confirm"}],
+                   "messages":[{"id":"u","role":"user","content":"next step"}]}"#;
+
+    let mixed = ModelReply {
+        events: vec![
+            Event::Tool {
+                name: state::TOOL.into(),
+                args: json!({"operations": [{"op": "replace", "path": "/step", "value": 2}]}),
+                id: None,
+                thought_signature: None,
+            },
+            Event::Tool {
+                name: "confirm".into(),
+                args: json!({}),
+                id: None,
+                thought_signature: None,
+            },
+        ],
+        ..reply("")
+    };
+
+    let (response, requests) = run(threads.clone(), "POST", "/", body, vec![mixed]).await;
+
+    // The frontend answers its tool first, so the model is not continued yet.
+
+    assert_eq!(requests.len(), 1);
+    assert!(response.contains("STATE_DELTA"), "{response}");
+    assert!(response.contains(r#""pendingToolCallIds":["r-message-tool-1"]"#), "{response}");
+
+    let kept = threads.load("t").unwrap();
+
+    assert_eq!(kept.state, Some(json!({"step": 2})));
+
+    let stored = serde_json::to_string(&kept.messages).unwrap();
+
+    assert!(stored.contains(r#""id":"r-message-tool-1""#), "{stored}");
+    assert!(stored.contains(r#""toolCallId":"r-message-tool-0""#), "{stored}");
 
     let _ = std::fs::remove_dir_all(place);
 }

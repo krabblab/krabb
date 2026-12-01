@@ -112,6 +112,7 @@ try:
     replies.put({"events": [{"kind": "tool", "name": "update_state", "id": "change",
                              "args": {"operations": [
                                  {"op": "add", "path": "/items/-", "value": "milk"}]}}]})
+
     replies.put({"text": "Added milk.", "stream": [{"kind": "text", "text": "Added milk."}]})
 
     status, events = run("POST", "/", {
@@ -146,14 +147,15 @@ try:
     assert "Add milk." in contents and "Added milk." in contents, contents
     assert state == {"items": ["milk"]}, state
 
-    # Forgetting the thread leaves nothing to reconnect to.
+    # Forgetting the thread leaves an empty one to reconnect to.
     status, _ = run("DELETE", "/threads/shopping")
 
     assert status == 204, status
 
-    status, _ = run("POST", "/", {"threadId": "shopping", "runId": "third", "messages": []})
+    status, events = run("POST", "/", {"threadId": "shopping", "runId": "third", "messages": []})
+    snapshot = next(event for event in events if event["type"] == "MESSAGES_SNAPSHOT")
 
-    assert status == 400, status
+    assert status == 200 and snapshot["messages"] == [], (status, events)
 
     print("AG-UI functional check passed.")
 finally:

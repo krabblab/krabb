@@ -9,7 +9,7 @@ fn retains_final_answers_after_a_different_streamed_prefix() {
 
     let mut stream = RunStream::new(&run, 0);
 
-    stream.push(&run, json!({"kind":"text","text":"I'll check that."})).unwrap();
+    stream.push(json!({"kind":"text","text":"I'll check that."})).unwrap();
 
     let reply = ModelReply {
         timing: None,
@@ -21,13 +21,13 @@ fn retains_final_answers_after_a_different_streamed_prefix() {
         events: vec![],
     };
 
-    let events = stream.fallback(&run, &reply).unwrap();
+    let events = stream.fallback(&reply).unwrap();
 
     assert_eq!(events[0]["type"], "TEXT_MESSAGE_END");
     assert_eq!(events[1]["type"], "TEXT_MESSAGE_START");
     assert_ne!(events[0]["messageId"], events[1]["messageId"]);
     assert_eq!(events[2]["delta"], "Complete final answer");
-    assert!(stream.fallback(&run, &reply).unwrap().is_empty());
+    assert!(stream.fallback(&reply).unwrap().is_empty());
 }
 
 #[test]
@@ -39,7 +39,7 @@ fn a_clipped_final_answer_adds_only_its_limit_notice_after_the_stream() {
 
     let mut stream = RunStream::new(&run, 0);
 
-    stream.push(&run, json!({"kind":"text","text":"A long streamed answer"})).unwrap();
+    stream.push(json!({"kind":"text","text":"A long streamed answer"})).unwrap();
 
     let reply = ModelReply {
         timing: None,
@@ -51,7 +51,7 @@ fn a_clipped_final_answer_adds_only_its_limit_notice_after_the_stream() {
         events: vec![],
     };
 
-    let events = stream.fallback(&run, &reply).unwrap();
+    let events = stream.fallback(&reply).unwrap();
 
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["delta"], krabb_core::types::CLIP_NOTICE);

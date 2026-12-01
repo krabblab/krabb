@@ -40,11 +40,13 @@ assistant message, preserving both the earlier progress and the complete final t
 The plugin keeps each thread's messages and state between runs, in
 `data/plugins/ag-ui/threads` under Krabb's home. A frontend may send the whole
 history, as AG-UI usually does, or only its new messages: the plugin adds the
-earlier ones and sends the full thread back as `MESSAGES_SNAPSHOT`. A run with no
-new message replays the thread and its `STATE_SNAPSHOT` without asking the model,
-which lets a frontend reconnect. A run that omits `state` continues with the
-thread's last state. `DELETE /threads/<threadId>`, with the same token, forgets a
-thread. Each thread is limited to 1 MiB, dropping its oldest messages first, and
+earlier ones and sends the full thread back as `MESSAGES_SNAPSHOT`. Messages
+without IDs cannot be matched, so they replace the kept thread. A run with no new
+message replays the thread and its `STATE_SNAPSHOT` without asking the model,
+which lets a frontend reconnect; an unknown thread replays empty. A run that
+omits `state`, or sends an empty one, continues with the thread's last state.
+`DELETE /threads/<threadId>`, with the same token, forgets a thread. Anyone with
+the token can replay or forget any thread whose ID they know. Each thread is limited to 1 MiB, dropping its oldest exchanges first, and
 the 256 most recently used threads are kept; thread IDs are limited to 128 bytes.
 Two runs on one thread at the same time each keep their own result, the later
 one last.
@@ -53,8 +55,10 @@ The model can change the shared state with an `update_state` tool the plugin
 answers itself: JSON Patch `add`, `replace`, and `remove` operations, at most 64
 per call, all applied or none, within the 128 KiB state limit. Each change
 reaches the frontend as a `STATE_DELTA` event with those operations, and the
-model then continues with the result, up to four times in one run. The call
-never reaches the frontend as a tool call.
+model then continues with the result, up to four times in one run, unless the
+same answer also calls a frontend tool, which the frontend answers first. The
+call never reaches the frontend as a tool call, and a frontend tool may not use
+its name.
 
 ## Development And Verification
 

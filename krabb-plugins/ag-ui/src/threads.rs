@@ -85,7 +85,16 @@ impl Threads {
                 break bytes;
             }
 
+            // The thread starts again at a user's message, so no tool result is kept without
+            // the call it answers, which models refuse.
             messages = &messages[1..];
+
+            let start = messages
+                .iter()
+                .position(|message| message["role"] == "user")
+                .unwrap_or(messages.len());
+
+            messages = &messages[start..];
         };
 
         if bytes.len() > THREAD_LIMIT {
@@ -111,6 +120,10 @@ impl Threads {
 
     /// The file of thread ID, named by its bytes in hex so no ID can reach outside the folder.
     fn path(&self, id: &str) -> io::Result<Option<PathBuf>> {
+        let Some(folder) = &self.folder else {
+            return Ok(None);
+        };
+
         if id.is_empty() || id.len() > ID_LIMIT {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -120,7 +133,7 @@ impl Threads {
 
         let name = id.bytes().map(|byte| format!("{byte:02x}")).collect::<String>();
 
-        Ok(self.folder.as_ref().map(|folder| folder.join(format!("{name}.json"))))
+        Ok(Some(folder.join(format!("{name}.json"))))
     }
 
     fn trim(&self) -> io::Result<()> {
@@ -150,9 +163,15 @@ impl Threads {
 
 /// The whole thread a run speaks for: INCOMING alone when it repeats the stored history from
 /// any of its messages on, and otherwise the STORED history followed by INCOMING.
+///
+/// Messages without IDs cannot be matched to stored ones, so they are taken as the whole thread.
 pub(crate) fn merge(stored: &[Value], incoming: &[Value]) -> Vec<Value> {
+    if incoming.is_empty() {
+        return stored.to_vec();
+    }
+
     let Some(first) = incoming.first().and_then(|message| message["id"].as_str()) else {
-        return stored.iter().chain(incoming).cloned().collect();
+        return incoming.to_vec();
     };
 
     let repeated = stored.iter().position(|message| message["id"].as_str() == Some(first));
@@ -160,6 +179,35 @@ pub(crate) fn merge(stored: &[Value], incoming: &[Value]) -> Vec<Value> {
     let kept = repeated.unwrap_or(stored.len());
 
     stored[..kept].iter().chain(incoming).cloned().collect()
+}
+
+/// The thread ID in a request path, without its query and with percent-escapes decoded.
+pub(crate) fn id_from_path(value: &str) -> String {
+    let value = value.split('?').next().unwrap_or_default();
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+
+    while index < bytes.len() {
+        let escaped = (bytes[index] == b'%')
+            .then(|| bytes.get(index + 1..index + 3))
+            .flatten()
+            .and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok());
+
+        match escaped {
+            Some(byte) => {
+                decoded.push(byte);
+                index += 3;
+            }
+
+            None => {
+                decoded.push(bytes[index]);
+                index += 1;
+            }
+        }
+    }
+
+    String::from_utf8_lossy(&decoded).into_owned()
 }
 
 #[cfg(test)]
@@ -193,6 +241,26 @@ mod tests {
         assert_eq!(merge(&stored, &edited), [message("a"), message("b"), message("d")]);
 
         assert_eq!(merge(&stored, &[]), stored);
+
+        let unnamed = [json!({"role": "user", "content": "whole history"})];
+
+        assert_eq!(merge(&stored, &unnamed), unnamed);
+    }
+
+    #[test]
+    fn delete_paths_name_their_thread() {
+        assert_eq!(id_from_path("chat%2F1?confirm=1"), "chat/1");
+        assert_eq!(id_from_path("plain"), "plain");
+        assert_eq!(id_from_path("bad%zz"), "bad%zz");
+    }
+
+    #[test]
+    fn without_a_home_any_thread_id_runs_unkept() {
+        let threads = Threads::off();
+        let long = "x".repeat(ID_LIMIT + 1);
+
+        assert_eq!(threads.load(&long).unwrap(), Thread::default());
+        threads.save(&long, &Thread::default()).unwrap();
     }
 
     #[test]
@@ -217,15 +285,22 @@ mod tests {
     fn a_long_thread_drops_its_oldest_messages() {
         let threads = Threads::at(folder("long"));
 
-        let messages = (0..40)
-            .map(|index| json!({"id": index.to_string(), "content": "x".repeat(64 * 1024)}))
+        // A user's question, the assistant's tool call, and the tool's result, again and again.
+        let roles = ["user", "assistant", "tool"];
+
+        let messages = (0..42)
+            .map(|index| {
+                json!({"id": index.to_string(), "role": roles[index % 3],
+                       "content": "x".repeat(64 * 1024)})
+            })
             .collect::<Vec<_>>();
 
         threads.save("long", &Thread { messages, state: None }).unwrap();
 
         let kept = threads.load("long").unwrap().messages;
 
-        assert!(kept.len() < 40 && !kept.is_empty());
-        assert_eq!(kept.last().unwrap()["id"], "39");
+        assert!(kept.len() < 42 && !kept.is_empty());
+        assert_eq!(kept.first().unwrap()["role"], "user");
+        assert_eq!(kept.last().unwrap()["id"], "41");
     }
 }
