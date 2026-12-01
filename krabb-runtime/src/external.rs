@@ -942,6 +942,28 @@ pub(crate) fn external_command_output(
     Ok(serde_json::to_string_pretty(value)?)
 }
 
+/// Reads past the rest of a line, and says whether input continues after it.
+fn skip_line(input: &mut impl std::io::BufRead) -> bool {
+    loop {
+        let Ok(buffer) = input.fill_buf() else {
+            return false;
+        };
+
+        if buffer.is_empty() {
+            return false;
+        }
+
+        if let Some(end) = buffer.iter().position(|byte| *byte == b'\n') {
+            input.consume(end + 1);
+            return true;
+        }
+
+        let length = buffer.len();
+
+        input.consume(length);
+    }
+}
+
 /// The longest input line relayed, kept well inside one plugin frame.
 const RELAY_LINE_LIMIT: usize = 512 * 1024;
 
@@ -963,22 +985,28 @@ fn stdio_relay(relay: tokio::sync::mpsc::UnboundedSender<Request>) {
         loop {
             bytes.clear();
 
-            match input.read_until(b'\n', &mut bytes) {
+            // Reading stops at the limit, so a line without an end cannot fill memory.
+            match (&mut input).take(RELAY_LINE_LIMIT as u64 + 1).read_until(b'\n', &mut bytes) {
                 Ok(0) | Err(_) => break,
 
                 Ok(_) => {}
             }
 
-            // A line too large for one plugin frame is left out, as one the plugin could not
-            // read, rather than ending the session.
-            if bytes.len() > RELAY_LINE_LIMIT {
-                continue;
-            }
+            // The plugin answers what it could not be given, so the client never waits on it.
+            let params = if bytes.len() > RELAY_LINE_LIMIT && !bytes.ends_with(b"\n") {
+                if !skip_line(&mut input) {
+                    break;
+                }
 
-            let line = String::from_utf8_lossy(&bytes);
-            let line = line.trim_end_matches(['\r', '\n']);
+                serde_json::json!({"oversize": true})
+            } else {
+                match std::str::from_utf8(&bytes) {
+                    Ok(line) => serde_json::json!({"line": line.trim_end_matches(['\r', '\n'])}),
+                    Err(_) => serde_json::json!({"invalid": true}),
+                }
+            };
 
-            if relay.send(note(serde_json::json!({"line": line}))).is_err() {
+            if relay.send(note(params)).is_err() {
                 return;
             }
         }

@@ -87,11 +87,17 @@ async fn stdio(token: Option<&str>, emitter: &mut Emitter) -> krabb_core::Result
     })?;
 
     // A wrong token stops here, before the client's first message gets an answer.
-    if let Err(refusal) = host(emitter, "host/remote.agents", json!({"token": token})).await {
-        return Err(denied(format!(
-            "{}\nSet KRABB_MCP_TOKEN to the token from `krabb client token <id>`",
-            refusal.message().trim_end_matches('.')
-        )));
+    match host(emitter, "host/remote.agents", json!({"token": token})).await {
+        Ok(_) => {}
+
+        Err(Refusal::Unauthorized) => {
+            return Err(denied(
+                "The Krabb client token is not valid.\nSet KRABB_MCP_TOKEN to the token from \
+                 `krabb client token <id>`",
+            ));
+        }
+
+        Err(refusal) => return Err(denied(refusal.message())),
     }
 
     let (sender, mut lines) = mpsc::unbounded_channel();
@@ -126,6 +132,20 @@ async fn serve_lines(
     } {
         if note["closed"] == true {
             break;
+        }
+
+        // The CLI marks a line it could not pass on, which still gets its answer.
+        if note["oversize"] == true || note["invalid"] == true {
+            let (code, text) = if note["oversize"] == true {
+                (-32600, "The message is larger than Krabb reads.")
+            } else {
+                (-32700, "The message is not valid UTF-8.")
+            };
+
+            let reply = error(&Value::Null, code, text);
+
+            emitter.stream_event(json!({"kind": "text", "text": format!("{reply}\n")})).await?;
+            continue;
         }
 
         let Some(line) = note["line"].as_str().filter(|line| !line.trim().is_empty()) else {
@@ -256,11 +276,17 @@ async fn connection(mut stream: TcpStream, mut emitter: Emitter) -> krabb_core::
         return write(&mut stream, 401, None).await;
     };
 
-    // Every request proves its token, so a wrong one is refused whatever it asks.
-    if let Err(Refusal::Unauthorized) =
-        host(&emitter, "host/remote.agents", json!({"token": token})).await
-    {
-        return write(&mut stream, 401, None).await;
+    // Every request proves its token, so a wrong one is refused whatever it asks, and one Krabb
+    // cannot check is refused too.
+    match host(&emitter, "host/remote.agents", json!({"token": token})).await {
+        Ok(_) => {}
+        Err(Refusal::Unauthorized) => return write(&mut stream, 401, None).await,
+
+        Err(refusal) => {
+            let reply = error(&Value::Null, refusal.code(), &refusal.message());
+
+            return write(&mut stream, 503, Some(&reply)).await;
+        }
     }
 
     let Ok(message) = serde_json::from_slice::<Value>(&request.body) else {
@@ -715,6 +741,15 @@ mod tests {
         let tool = call_tool("agents_list", json!({})).to_string();
 
         assert_eq!(exchange(request("POST", "/mcp", guessed, &tool)).await, 401);
+        assert_eq!(exchange(request("POST", "/mcp", guessed, &list)).await, 401);
+
+        let old = format!("{bearer}MCP-Protocol-Version: 2024-11-05\r\n");
+
+        assert_eq!(exchange(request("POST", "/mcp", &old, &list)).await, 400);
+
+        let chunked = format!("{bearer}Transfer-Encoding: chunked\r\n");
+
+        assert_eq!(exchange(request("POST", "/mcp", &chunked, "")).await, 411);
     }
 
     #[tokio::test]
@@ -729,6 +764,8 @@ mod tests {
         stdin(&json!({"line": "  "}));
         stdin(&json!({"line": "[{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"ping\"}]"}));
         stdin(&json!({"line": "{\"jsonrpc\": \"2.0\", \"id\": 3, \"result\": {}}"}));
+        stdin(&json!({"oversize": true}));
+        stdin(&json!({"invalid": true}));
         stdin(&json!({"closed": true}));
 
         let params = json!({"args": ["serve", "--stdio"], "token": TOKEN});
@@ -750,6 +787,14 @@ mod tests {
         assert_eq!(parsed[0]["result"]["tools"][0]["name"], "agents_list");
         assert_eq!(parsed[1]["error"]["code"], -32700);
         assert_eq!(parsed[2]["error"]["code"], -32600);
+
+        for code in [-32600, -32700] {
+            let marked = events.recv().await.unwrap();
+            let marked = serde_json::from_str::<Value>(marked["text"].as_str().unwrap()).unwrap();
+
+            assert_eq!(marked["error"]["code"], code);
+        }
+
         assert!(events.try_recv().is_err(), "a client's response gets no reply");
 
         let wrong =

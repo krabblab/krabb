@@ -484,7 +484,12 @@ where
                     // Notes carry no reply and may depend on their order, such as relayed input
                     // lines, so they go in order to one task and are never dropped.
                     if matches!(request, Request::Note { .. }) {
-                        let _ = notes.send(request);
+                        // The note task ends only when a handler panicked, which ends the plugin
+                        // as a failed request would.
+                        if notes.send(request).is_err() {
+                            return Err(Error::Protocol("plugin note task failed".into()));
+                        }
+
                         continue;
                     }
 
