@@ -30,7 +30,8 @@ context alongside the prompt. The adapter sends ordinary protocol text; it does
 not require the external agent to support a Krabb-specific message type.
 
 The legacy JSON-RPC operation interface exposes `operation.list`,
-`operation.start`, `operation.inspect`, `operation.cancel`, and `operation.result`.
+`operation.start`, `operation.inspect`, `operation.cancel`, `operation.result`, and
+`operation.input`.
 Starting `delegate` requests an immediate response and returns an opaque handle
 for later inspection. The handle preserves the discovery card, RPC endpoint,
 and remote task ID. Each inspection rechecks endpoint authorization and rejects
@@ -39,8 +40,9 @@ endpoint changes. A cancellation request reports the state returned by the backe
 Pause, wait, idempotent start, and recovery by admission ID are unavailable. Keep a successful start
 receipt and inspect its handle after a disconnect. A lost start receipt requires review before
 another start. The runtime saves admitted handles and monitors them without inference, then resumes
-the original task with the terminal receipt. Backend pause and additional-input submission are
-unavailable; a pause waits for existing remote work to settle and retains its result.
+the original task with the terminal receipt. `operation.input` sends the person's answer to a
+remote task that waits for input, continuing that task. Backend pause is unavailable, so a pause
+waits for existing remote work to settle and retains its result.
 
 New extended operations use the optional [runner plugin](../runner/README.md), which reuses this
 transport library with its own configuration and secret. The legacy A2A operation interface remains
