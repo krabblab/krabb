@@ -1734,7 +1734,6 @@ mod tests {
             .join(format!("krabb-plugin-{name}-{}-{nonce}.{suffix}", std::process::id()))
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_burst_of_notes_reaches_the_handler_in_order() {
         let (input, mut host) = tokio::io::duplex(1 << 20);
@@ -1789,6 +1788,7 @@ mod tests {
         assert_eq!(*seen.lock().unwrap(), (0..200).collect::<Vec<u64>>());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_plugin_still_open_for_writing_starts_once_it_is_closed() {
         use std::{io::Write, os::unix::fs::PermissionsExt};
