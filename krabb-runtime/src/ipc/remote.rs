@@ -10,8 +10,7 @@ use crate::{sharing::Principal, state::TaskStatus};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-/// One refusal for an unknown token, so a caller learns nothing about configured clients.
-const UNAUTHORIZED: &str = "The remote client token is not valid.";
+use crate::remote::{MISSING, UNAUTHORIZED, UNGRANTED};
 
 /// The longest context identifier a remote caller may choose.
 const CONTEXT_LIMIT: usize = 256;
@@ -70,10 +69,7 @@ pub(super) fn send(params: &Value, state: &State) -> io::Result<Value> {
     let granted = state.config.clients[&client].agents.contains(&request.agent);
 
     let Some(agent) = state.config.agents.get(&request.agent).filter(|_| granted) else {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "This client may not reach that agent.",
-        ));
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, UNGRANTED));
     };
 
     let context = match request.context {
@@ -149,14 +145,13 @@ pub(super) fn cancel(params: &Value, state: &State) -> io::Result<Value> {
     tasks::apply(state, &request.task, |store| store.control_task(&request.task, &command))
 }
 
-/// The task, only when CLIENT started it. Another client's task reads as missing, so a caller
-/// cannot learn which task IDs exist.
+/// The task, only when CLIENT started it.
 fn owned<'a>(store: &'a Store, client: &str, id: &str) -> io::Result<&'a crate::state::Task> {
     store
         .tasks
         .get(id)
         .filter(|task| task.origin.source() == Principal::Client(client.to_owned()))
-        .ok_or_else(|| not_found("Task not found."))
+        .ok_or_else(|| not_found(MISSING))
 }
 
 #[cfg(test)]

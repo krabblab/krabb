@@ -18,6 +18,24 @@ const AGENT_LIMIT: usize = 64;
 
 const HASH_PREFIX: &str = "sha256:";
 
+/// One refusal for an unknown token, so a caller learns nothing about configured clients.
+pub(crate) const UNAUTHORIZED: &str = "The remote client token is not valid.";
+
+pub(crate) const UNGRANTED: &str = "This client may not reach that agent.";
+
+/// Another client's task reads as missing, so a caller cannot learn which task IDs exist.
+pub(crate) const MISSING: &str = "Task not found.";
+
+/// The JSON-RPC code a bridge answers for each refusal, so a server can map it to its protocol.
+pub(crate) fn code(message: &str) -> i64 {
+    match message {
+        UNAUTHORIZED => -32001,
+        UNGRANTED => -32003,
+        MISSING => -32004,
+        _ => -32000,
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Agent {

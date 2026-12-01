@@ -220,11 +220,37 @@ pub(crate) async fn agent_request(
             .await
         }
 
+        "host/remote.agents" | "host/remote.send" | "host/remote.task" | "host/remote.cancel" => {
+            Ok(remote_request(id, &method, params).await)
+        }
+
         "host/approve" => Ok(agent_approval(id, &params, bridge.approval, |question| {
             confirm_action(false, json, question).unwrap_or(false)
         })),
 
         _ => Ok(Response::fail(id, -32601, "Agent host method not found.")),
+    }
+}
+
+/// Forwards a remote-client bridge's request to the daemon, which authenticates the remote
+/// caller's own token. The plugin never receives the daemon's IPC token.
+async fn remote_request(id: u64, method: &str, params: serde_json::Value) -> Response {
+    let method = method.trim_start_matches("host/");
+
+    match crate::ipc::call(crate::home::home(), method, params).await {
+        Ok(result) => Response::ok(id, result),
+
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            let message = error.to_string();
+
+            Response::fail(id, crate::remote::code(&message), message)
+        }
+
+        Err(_) => Response::fail(
+            id,
+            -32000,
+            "Krabb is not running.\nStart it with `krabb service start`, then try again.",
+        ),
     }
 }
 
