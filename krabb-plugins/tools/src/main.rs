@@ -784,7 +784,14 @@ fn sudo_note(command: &str) -> String {
 
 #[cfg(any(windows, test))]
 fn windows_shell(mut process: Command, command: &str) -> Command {
-    process.args(["/C", command]);
+    // Rust quotes arguments for the C runtime and escapes inner quotes as `\"`, which cmd does
+    // not read, so the line goes raw. With /S, cmd strips exactly the outer pair of quotes.
+    #[cfg(windows)]
+    process.raw_arg(format!("/S /C \"{command}\""));
+
+    #[cfg(not(windows))]
+    process.args(["/S", "/C", command]);
+
     process.env("NoDefaultCurrentDirectoryInExePath", "1");
     process
 }
@@ -801,6 +808,18 @@ mod windows_shell_environment {
 
         assert!(found);
         assert_eq!(process.as_std().get_program(), "cmd");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn cmd_receives_quoted_words_unchanged() {
+        let line = r#"echo "a & b" "c\d""#;
+
+        let output =
+            super::windows_shell(tokio::process::Command::new("cmd"), line).output().await.unwrap();
+
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), r#""a & b" "c\d""#);
     }
 }
 

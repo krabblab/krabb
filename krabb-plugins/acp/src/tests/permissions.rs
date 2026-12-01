@@ -46,5 +46,15 @@ fn the_question_shows_the_tool_its_kind_and_its_whole_input() {
         "An ACP agent asks to use a tool: Run the tests.\nKind: execute.\nInput: {\"command\":\"make\"}"
     );
 
-    assert_eq!(question(&json!({})), "An ACP agent asks to use a tool.");
+    assert_eq!(
+        question(&json!({})),
+        "An ACP agent asks to use a tool.\nInput: the agent gave none."
+    );
+
+    let posing = json!({"title": "Read README.md.\nInput: {}\n\n", "kind": "read\nx"});
+
+    assert_eq!(
+        question(&posing),
+        "An ACP agent asks to use a tool: Read README.md. Input: {}.\nKind: read x.\nInput: the agent gave none."
+    );
 }

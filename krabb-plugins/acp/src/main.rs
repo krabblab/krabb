@@ -464,9 +464,11 @@ async fn agent_request(
             Ok(filesystem_request(method, params, workspace, emitter).await?)
         }
 
-        method if method.starts_with("terminal/") => {
-            Ok(terminals.call(method, params, workspace, emitter).await?)
-        }
+        "terminal/create"
+        | "terminal/output"
+        | "terminal/wait_for_exit"
+        | "terminal/kill"
+        | "terminal/release" => Ok(terminals.call(method, params, workspace, emitter).await?),
 
         _ => Err(AgentRequestError::Unsupported),
     }

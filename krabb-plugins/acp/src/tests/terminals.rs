@@ -29,7 +29,7 @@ fn arguments_reach_the_program_as_single_words() {
 
 #[test]
 fn unsafe_windows_arguments_and_control_characters_are_refused() {
-    for arg in ["say \"hi\"", "%PATH%"] {
+    for arg in ["say \"hi\"", "%PATH%", "!PATH!"] {
         assert!(line(json!({"command": "echo", "args": [arg]}), true).is_err());
     }
 
@@ -55,8 +55,8 @@ fn a_working_directory_stays_inside_the_workspace() {
 
     let at = |cwd: &PathBuf| json!({"command": "ls", "cwd": cwd.to_str().unwrap()});
 
-    assert_eq!(line(at(&inside), false).unwrap(), "cd 'src' && ls");
-    assert_eq!(line(at(&inside), true).unwrap(), "cd /d \"src\" && ls");
+    assert_eq!(line(at(&inside), false).unwrap(), "cd 'src' || exit 1; ls");
+    assert_eq!(line(at(&inside), true).unwrap(), "cd /d \"src\" || exit /b 1 & ls");
     assert_eq!(line(at(&root), false).unwrap(), "ls");
     assert!(line(at(&outside), false).is_err());
 }

@@ -39,9 +39,11 @@ impl Terminals {
             return self.create(params, workspace, emitter).await;
         }
 
-        let id = params["terminalId"]
-            .as_str()
-            .ok_or_else(|| krabb_core::Error::Denied("An ACP terminal ID is required.".into()))?;
+        let id = params["terminalId"].as_str().ok_or_else(|| {
+            krabb_core::Error::Denied(
+                "An ACP terminal ID is required. Pass the terminalId from terminal/create.".into(),
+            )
+        })?;
 
         if method == "terminal/release" {
             return self.kept.remove(id).map(|_| json!({})).ok_or_else(unknown);
@@ -103,7 +105,9 @@ impl Terminals {
 }
 
 fn unknown() -> krabb_core::Error {
-    krabb_core::Error::Denied("The ACP terminal is unknown or already released.".into())
+    krabb_core::Error::Denied(
+        "The ACP terminal is unknown or already released. Create a new terminal.".into(),
+    )
 }
 
 /// The shell tool's result as a terminal: stdout then stderr, keeping the end when the agent
@@ -141,7 +145,11 @@ pub(crate) fn command_line(
     let command = params["command"]
         .as_str()
         .filter(|command| !command.trim().is_empty())
-        .ok_or_else(|| krabb_core::Error::Denied("An ACP terminal command is required.".into()))?;
+        .ok_or_else(|| {
+            krabb_core::Error::Denied(
+                "An ACP terminal command is required. Send the program in command.".into(),
+            )
+        })?;
 
     // The shell tool takes no environment, and dropping one silently would run a different
     // command than the agent asked for.
@@ -158,14 +166,17 @@ pub(crate) fn command_line(
             .iter()
             .map(|arg| {
                 arg.as_str().ok_or_else(|| {
-                    krabb_core::Error::Denied("ACP terminal arguments must be strings.".into())
+                    krabb_core::Error::Denied(
+                        "ACP terminal arguments must be strings. Send args as a string array."
+                            .into(),
+                    )
                 })
             })
             .collect::<krabb_core::Result<Vec<_>>>()?,
 
         _ => {
             return Err(krabb_core::Error::Denied(
-                "ACP terminal arguments must be an array.".into(),
+                "ACP terminal arguments must be an array. Send args as a string array.".into(),
             ));
         }
     };
@@ -183,10 +194,15 @@ pub(crate) fn command_line(
     if let Some(directory) = params["cwd"].as_str() {
         let relative = crate::workspace_relative(directory, workspace)?;
 
+        // Exiting when `cd` fails keeps every later command of shell text out of the root.
         if !relative.is_empty() {
-            let change = if windows { "cd /d" } else { "cd" };
+            let directory = quote(&relative, windows)?;
 
-            line = format!("{change} {} && {line}", quote(&relative, windows)?);
+            line = if windows {
+                format!("cd /d {directory} || exit /b 1 & {line}")
+            } else {
+                format!("cd {directory} || exit 1; {line}")
+            };
         }
     }
 
@@ -196,7 +212,7 @@ pub(crate) fn command_line(
 fn quote(part: &str, windows: bool) -> krabb_core::Result<String> {
     if part.chars().any(char::is_control) {
         return Err(krabb_core::Error::Denied(
-            "ACP terminal arguments must not contain control characters.".into(),
+            "ACP terminal arguments must not contain control characters. Remove them.".into(),
         ));
     }
 
@@ -204,10 +220,13 @@ fn quote(part: &str, windows: bool) -> krabb_core::Result<String> {
         return Ok(format!("'{}'", part.replace('\'', r"'\''")));
     }
 
-    // cmd expands `%` and ends a quoted word at `"` whatever escapes precede them.
-    if part.contains(['"', '%']) {
+    // cmd expands `%` and, with delayed expansion, `!`, and ends a quoted word at `"`,
+    // whatever escapes precede them.
+    if part.contains(['"', '%', '!']) {
         return Err(krabb_core::Error::Denied(
-            "On Windows, ACP terminal arguments must not contain \" or %.".into(),
+            "On Windows, ACP terminal arguments must not contain \", %, or !. Send the command \
+             as shell text instead."
+                .into(),
         ));
     }
 

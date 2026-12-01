@@ -117,7 +117,8 @@ jobs:
     name: ACP (${{ matrix.os }})
     if: >-
       inputs.packages == '' ||
-      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-acp')
+      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-acp') ||
+      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-tools')
     runs-on: ${{ matrix.os }}
 
     strategy:
@@ -147,22 +148,25 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
 
-      - name: Build ACP Plugin
-        run: cargo build --locked -p krabb-plugin-acp
+      - name: Build ACP and Tools Plugins
+        run: cargo build --locked -p krabb-plugin-acp -p krabb-plugin-tools
 
       - name: Run ACP Functional Check
         run: |
           # Windows tools and Git Bash both read forward-slash drive paths.
           workspace="$(cygpath -m "$GITHUB_WORKSPACE" 2>/dev/null || echo "$GITHUB_WORKSPACE")"
           plugin="$workspace/target/debug/krabb-plugin-acp"
+          tools="$workspace/target/debug/krabb-plugin-tools"
           python=python3
 
           if [ "$RUNNER_OS" = Windows ]; then
             plugin="$plugin.exe"
+            tools="$tools.exe"
             python=python
           fi
 
-          KRABB_ACP_PLUGIN="$plugin" "$python" krabb-plugins/acp/tests/functional.py
+          KRABB_ACP_PLUGIN="$plugin" KRABB_TOOLS_PLUGIN="$tools" \
+            "$python" krabb-plugins/acp/tests/functional.py
 
   ag-ui:
     name: AG-UI (${{ matrix.os }})

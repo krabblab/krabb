@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Drive the ACP plugin as Krabb does: this script plays the host, answering approvals and
-the confined file and shell tools, while the plugin runs the scripted agent in agent.py."""
+passing tool calls to the real tools plugin, while the ACP plugin runs the scripted agent in
+agent.py."""
 
 import json
 import os
@@ -10,15 +11,19 @@ import sys
 import tempfile
 
 
-plugin = os.environ.get("KRABB_ACP_PLUGIN")
+def executable(variable):
+    path = os.environ.get(variable)
 
-if not plugin:
-    raise SystemExit("Set KRABB_ACP_PLUGIN to the built plugin executable.")
+    if not path or not os.path.isfile(path):
+        raise SystemExit(f"No plugin executable at {path}. Build it, then set {variable}.")
 
-if not os.path.isfile(plugin):
-    raise SystemExit(f"No plugin executable at {plugin}. Build it, then set KRABB_ACP_PLUGIN.")
+    return path
 
-home = tempfile.mkdtemp(prefix="krabb-acp-")
+
+plugin = executable("KRABB_ACP_PLUGIN")
+tools_plugin = executable("KRABB_TOOLS_PLUGIN")
+
+home = os.path.realpath(tempfile.mkdtemp(prefix="krabb-acp-"))
 workspace = os.path.join(home, "workspace")
 
 os.makedirs(workspace)
@@ -44,6 +49,16 @@ process = subprocess.Popen(
     bufsize=1,
 )
 
+# The terminal needs the shell, which Krabb keeps off unless the owner turns it on.
+tools_process = subprocess.Popen(
+    [tools_plugin],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    env={**os.environ, "KRABB_HOME": home, "KRABB_ROOT": workspace, "KRABB_SHELL": "on"},
+    encoding="utf-8",
+    bufsize=1,
+)
+
 # The person's answers to the agent's permission requests, in order.
 answers = [True, False]
 questions = []
@@ -56,48 +71,58 @@ def send(message):
     process.stdin.flush()
 
 
-def tool(name, args):
-    """Plays Krabb's tools plugin inside the workspace the plugin selected."""
+tool_calls = 0
 
-    root = args["workspace"]
 
-    tools.append(name)
+def call_tools(method, params):
+    """One request to the tools plugin and its JSON-RPC reply."""
 
-    if name == "file_read":
-        with open(os.path.join(root, args["path"]), encoding="utf-8", newline="") as file:
-            return {"text": file.read()}
+    global tool_calls
+    tool_calls += 1
 
-    if name == "file_write":
-        with open(os.path.join(root, args["path"]), "w", encoding="utf-8", newline="") as file:
-            file.write(args["text"])
+    request = {"jsonrpc": "2.0", "id": tool_calls, "method": method, "params": params}
 
-        return {"ok": True}
+    tools_process.stdin.write(json.dumps(request) + "\n")
+    tools_process.stdin.flush()
 
-    if name == "shell_run":
-        ran = subprocess.run(args["command"], shell=True, cwd=root, capture_output=True,
-                             text=True, timeout=60)
+    while True:
+        response = json.loads(tools_process.stdout.readline())
 
-        return {"status": ran.returncode, "stdout": ran.stdout, "stderr": ran.stderr,
-                "truncated": False}
-
-    raise AssertionError(f"unexpected tool {name}")
+        if response.get("id") == tool_calls and "method" not in response:
+            return response
 
 
 def answer(message):
+    """The host's reply to one plugin request. The tools plugin's error stays an error."""
+
     method = message["method"]
     params = message["params"]
 
     if method == "host/approve":
         questions.append(params["question"])
-        return {"approved": answers.pop(0)}
+        return {"id": message["id"], "result": {"approved": answers.pop(0)}}
 
     if method == "host/tool":
-        return tool(params["name"], {**params["args"], "workspace": params["workspace"]})
+        tools.append(params["name"])
+
+        # The host has approved the call, as it does after a person or auto mode approves.
+        arguments = {**params["args"], "workspace": params["workspace"], "approve": True}
+        response = call_tools(params["name"], arguments)
+
+        answered = {"id": message["id"]}
+
+        for key in ("result", "error"):
+            if key in response:
+                answered[key] = response[key]
+
+        return answered
 
     raise AssertionError(f"unexpected host method {method}")
 
 
 try:
+    assert "result" in call_tools("hello", {}), "the tools plugin did not start"
+
     send({"id": 1, "method": "hello", "params": {}})
 
     send({"id": 2, "method": "command", "params": {
@@ -115,7 +140,7 @@ try:
             continue
 
         if "method" in message:
-            send({"id": message["id"], "result": answer(message)})
+            send(answer(message))
             continue
 
         if message.get("id") == 2:
@@ -136,11 +161,12 @@ try:
 
     print("ACP functional check passed.")
 finally:
-    process.terminate()
+    for child in (process, tools_process):
+        child.terminate()
 
-    try:
-        process.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        process.kill()
+        try:
+            child.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            child.kill()
 
     shutil.rmtree(home, ignore_errors=True)

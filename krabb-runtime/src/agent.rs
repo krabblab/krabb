@@ -242,8 +242,14 @@ pub(crate) fn agent_approval(
         return Response::fail(id, -32602, "An approval question is required.");
     };
 
-    // The question comes from an external agent, so it must not drive the person's terminal.
-    let question = format!("{}\nApprove?", crate::terminal::printable(question));
+    // The question comes from an external agent, so it must neither drive the person's
+    // terminal nor reorder what they read.
+    let shown = crate::terminal::printable(question)
+        .chars()
+        .filter(|character| !bidirectional(*character))
+        .collect::<String>();
+
+    let question = format!("{shown}\nApprove?");
 
     if question.len() > APPROVAL_TEXT_LIMIT {
         return Response::fail(id, -32000, "The request exceeds the approval display limit.");
@@ -256,6 +262,13 @@ pub(crate) fn agent_approval(
     };
 
     Response::ok(id, serde_json::json!({"approved": approved}))
+}
+
+fn bidirectional(character: char) -> bool {
+    matches!(
+        character,
+        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 pub(crate) struct ModelStreamCancellation(Option<tokio::sync::oneshot::Sender<()>>);

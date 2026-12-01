@@ -29,7 +29,7 @@ and under Krabb's approval mode.
 
 - **Permissions.** `session/request_permission` follows the approval mode: off
   rejects, auto allows, and prompt asks you with the tool's title, kind, and full
-  input. JSON and non-interactive runs reject. An approval picks the agent's
+  input, or says the agent gave none. JSON and non-interactive runs reject. An approval picks the agent's
   `allow_once` option and never an `allow_always` one. A rejection picks
   `reject_once`, or else `reject_always`, and the request is cancelled when the
   agent offers neither. A question beyond Krabb's approval display limit is
@@ -41,12 +41,19 @@ and under Krabb's approval mode.
   Krabb's `shell_run` tool. The shell stays disabled unless you enable it, and
   each command asks for approval like any other shell command. A command without
   arguments runs as shell text. With arguments, every part is quoted as one word,
-  and on Windows an argument may not contain `"` or `%`. `cwd` must stay inside
-  the workspace. A terminal with environment variables is refused, since the
-  shell tool cannot set them. `terminal/output`, `terminal/wait_for_exit`,
+  and on Windows an argument may not contain `"`, `%`, or `!`. `cwd` must be a
+  path inside the workspace, and the command stops if changing to it fails. A
+  terminal with environment variables is refused, since the shell tool cannot set
+  them. `terminal/output`, `terminal/wait_for_exit`,
   `terminal/kill`, and `terminal/release` answer from the finished result. Output
-  is stdout followed by stderr, keeping its end within `outputByteLimit`. An agent
-  may keep 16 terminals until it releases one.
+  is stdout followed by stderr, keeping its end within `outputByteLimit`. The exit
+  status carries the exit code only, so a command stopped by a signal reports
+  neither a code nor a signal. An agent may keep 16 terminals until it releases
+  one.
+
+In prompt mode, an agent that asks permission before a write or a terminal
+command gets two questions: its own permission request, then Krabb's approval of
+the file or shell tool.
 
 ## Development And Verification
 
@@ -57,10 +64,11 @@ cargo test --locked -p krabb-plugin-acp
 Unit tests cover argument parsing, path confinement, permission choices,
 terminal command lines and output limits, streaming, and the ACP lifecycle. CI
 also runs a scripted ACP agent through the plugin on Linux, macOS, and Windows,
-with a script that plays the host:
+with a script that plays the host and passes tool calls to the real tools plugin:
 
 ```sh
-cargo build --locked -p krabb-plugin-acp
+cargo build --locked -p krabb-plugin-acp -p krabb-plugin-tools
 KRABB_ACP_PLUGIN="$PWD/target/debug/krabb-plugin-acp" \
+KRABB_TOOLS_PLUGIN="$PWD/target/debug/krabb-plugin-tools" \
   python3 krabb-plugins/acp/tests/functional.py
 ```

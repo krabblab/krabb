@@ -1049,7 +1049,7 @@ fn agent_approvals_follow_the_approval_mode() {
 fn agent_approvals_show_a_printable_bounded_question() {
     let mut asked = String::new();
 
-    let params = serde_json::json!({"question": "  Delete \u{1b}[2Jold files?  "});
+    let params = serde_json::json!({"question": "  Delete \u{1b}[2Jold \u{202e}files?  "});
 
     crate::agent::agent_approval(7, &params, ApprovalMode::Prompt, |question| {
         asked = question.to_owned();
