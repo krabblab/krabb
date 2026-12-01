@@ -138,8 +138,11 @@ fn picture() -> Vec<u8> {
     (0..u8::try_from(WIDTH * HEIGHT * 4).unwrap()).collect()
 }
 
-/// A bell, then one update holding RECTANGLES of (x, y, width, height, encoding, pixels).
-fn update(rectangles: &[(u16, u16, u16, u16, i32, Vec<u8>)]) -> Vec<u8> {
+/// One rectangle of an update: x, y, width, height, encoding, and its pixels.
+type Rectangle = (u16, u16, u16, u16, i32, Vec<u8>);
+
+/// A bell, then one update holding RECTANGLES.
+fn update(rectangles: &[Rectangle]) -> Vec<u8> {
     let mut message = vec![2, 0, 0];
 
     message.extend(u16::try_from(rectangles.len()).unwrap().to_be_bytes());
@@ -320,7 +323,7 @@ fn a_drag_to_a_refused_point_never_presses_the_button() {
     drop(viewer);
 
     let after = server.join().unwrap().after;
-    let pointer = after.chunks_exact(6).collect::<Vec<_>>();
+    let pointer = after.as_chunks::<6>().0;
 
     assert_eq!(pointer[0], [5, 0, 0, 0, 0, 0]);
     assert_eq!(pointer[1], [5, 1, 0, 0, 0, 0]);
