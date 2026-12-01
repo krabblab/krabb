@@ -94,6 +94,7 @@ mod process;
 mod progress;
 mod recovery;
 mod releases;
+mod remote;
 mod requirement;
 mod revoke;
 mod routing;
@@ -1202,6 +1203,8 @@ pub(crate) struct Config {
     #[serde(default)]
     clients: BTreeMap<String, ClientConfig>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    agents: BTreeMap<String, remote::Agent>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     plugins: composition::Table,
 }
 
@@ -1225,6 +1228,7 @@ impl Default for Config {
             channels: BTreeMap::new(),
             visibility: Vec::new(),
             clients: BTreeMap::new(),
+            agents: BTreeMap::new(),
             plugins: BTreeMap::new(),
         }
     }
@@ -1271,6 +1275,12 @@ struct ClientConfig {
     preset: Option<access::Preset>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     roles: BTreeMap<access::Role, access::RoleSetting>,
+    /// The named agents a remote client may reach.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    agents: Vec<String>,
+    /// The hash of a remote client's bearer token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    token: Option<String>,
 }
 
 impl Default for ClientConfig {
@@ -1287,6 +1297,8 @@ impl Default for ClientConfig {
             updates: None,
             preset: None,
             roles: BTreeMap::new(),
+            agents: Vec::new(),
+            token: None,
         }
     }
 }
@@ -1351,6 +1363,8 @@ impl Config {
         if self.clients.keys().any(|id| !valid(id)) {
             return Err("Client IDs must contain lowercase letters, digits, or hyphens.".into());
         }
+
+        remote::validate(&self.agents, &self.clients)?;
 
         if self.name.trim().is_empty()
             || self.name.len() > 64
@@ -2019,6 +2033,7 @@ fn command_label(command: &Command) -> &'static str {
         Command::Access { .. } => "access",
         Command::Approval { .. } => "approval",
         Command::Worktree { .. } => "worktree",
+        Command::Client { .. } => "client",
         Command::Workspace { .. } => "workspace",
         Command::Status(_) => "status",
         Command::Version(_) => "version",
@@ -2082,6 +2097,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Command::Access { command } => access::command::run(command, &home(), json)?,
         Command::Approval { command } => access::rules::run(command, &home(), json).await?,
         Command::Worktree { command } => worktree::run(command, &home(), json).await?,
+        Command::Client { command } => remote::command::run(command, &home(), json).await?,
 
         Command::Workspace { path, owner } => {
             storage::assign(&home(), &workspace_root(), &path, &owner, json)?

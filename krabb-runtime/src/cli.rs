@@ -61,6 +61,11 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: crate::access::rules::Command,
     },
+    #[command(about = "Give a remote client, such as an A2A caller, a new bearer token.")]
+    Client {
+        #[command(subcommand)]
+        command: crate::remote::command::Command,
+    },
     #[command(about = "Set up optional Git worktrees for channel conversations.")]
     Worktree {
         #[command(subcommand)]
