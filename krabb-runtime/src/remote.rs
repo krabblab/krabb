@@ -81,6 +81,20 @@ pub(crate) fn validate(
             ));
         }
 
+        if client.token.is_some() && client::known(id) {
+            return Err(format!(
+                "`{id}` is a built-in client, so it cannot be a remote client.\nRemove its token, \
+                 and give the remote caller a client of its own."
+            ));
+        }
+
+        if client.token.is_some() && client.worktree {
+            return Err(format!(
+                "Client `{id}` is a remote client, whose conversations have no isolated \
+                 workspace.\nRemove `worktree` from it."
+            ));
+        }
+
         if client.token.is_some() && client.approval.as_deref() == Some("prompt") {
             return Err(format!(
                 "Client `{id}` is a remote client, which cannot answer approval prompts.\nSet its \
@@ -155,6 +169,21 @@ pub(crate) fn client<'a>(
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_remote_client_gets_tools_or_the_shell_only_when_set_even_under_a_preset() {
+        let mut config: Config = toml::from_str("preset = 'loose'\n").unwrap();
+
+        config.clients.insert("partner".into(), remote(&[], Some(hash("x"))));
+        config.clients.insert("desktop".into(), ClientConfig::default());
+
+        assert!(!config.client_tools("partner") && !config.client_shell("partner"));
+        assert!(config.client_tools("desktop") && config.client_shell("desktop"));
+
+        config.clients.get_mut("partner").unwrap().tools = Some(true);
+
+        assert!(config.client_tools("partner") && !config.client_shell("partner"));
+    }
+
     fn agents() -> BTreeMap<String, Agent> {
         BTreeMap::from([(
             "research".into(),
@@ -212,6 +241,18 @@ mod tests {
         );
 
         assert!(raw.unwrap_err().contains("krabb client token alpha"));
+
+        let builtin = BTreeMap::from([("tui".into(), remote(&[], Some(hash("x"))))]);
+
+        assert!(validate(&agents(), &builtin).unwrap_err().contains("built-in client"));
+
+        let mut isolated = remote(&[], Some(hash("x")));
+
+        isolated.worktree = true;
+
+        let isolated = BTreeMap::from([("alpha".into(), isolated)]);
+
+        assert!(validate(&agents(), &isolated).unwrap_err().contains("Remove `worktree`"));
 
         let mut named = agents();
 

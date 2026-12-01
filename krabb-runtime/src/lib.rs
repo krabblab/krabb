@@ -1313,15 +1313,28 @@ impl Config {
     }
 
     fn client_tools(&self, id: &str) -> bool {
-        access::client(
-            self,
-            self.clients.get(id).and_then(|client| client.tools),
-            id == client::TUI,
-        )
+        let setting = self.clients.get(id).and_then(|client| client.tools);
+
+        if self.remote_client(id) {
+            return setting.unwrap_or(false);
+        }
+
+        access::client(self, setting, id == client::TUI)
     }
 
     fn client_shell(&self, id: &str) -> bool {
-        access::client(self, self.clients.get(id).and_then(|client| client.shell), self.shell)
+        let setting = self.clients.get(id).and_then(|client| client.shell);
+
+        // A remote caller gets tools or the shell only when the owner turns them on for it.
+        if self.remote_client(id) {
+            return setting.unwrap_or(false);
+        }
+
+        access::client(self, setting, self.shell)
+    }
+
+    fn remote_client(&self, id: &str) -> bool {
+        self.clients.get(id).is_some_and(|client| client.token.is_some())
     }
 
     fn validate(&self) -> Result<(), String> {

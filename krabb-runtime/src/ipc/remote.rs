@@ -86,6 +86,10 @@ pub(super) fn send(params: &Value, state: &State) -> io::Result<Value> {
 
     store.ensure(&session, &model)?;
 
+    // The agent's current model applies to its existing conversations too.
+    store.set_model(&session, &model)?;
+    store.set_context(&session, &context)?;
+
     let submission = tasks::Submission {
         session,
         client,
@@ -122,7 +126,10 @@ pub(super) fn task(params: &Value, state: &State) -> io::Result<Value> {
         .then_some(task.result.as_deref())
         .flatten();
 
-    Ok(json!({"task": task.id, "state": task.status, "text": text}))
+    let context =
+        store.sessions.get(&task.origin.session).and_then(|session| session.context.clone());
+
+    Ok(json!({"task": task.id, "state": task.status, "text": text, "context": context}))
 }
 
 /// Cancels a task for the caller that started it.
@@ -151,7 +158,11 @@ fn owned<'a>(store: &'a Store, client: &str, id: &str) -> io::Result<&'a crate::
     store
         .tasks
         .get(id)
-        .filter(|task| task.origin.source() == Principal::Client(client.to_owned()))
+        .filter(|task| {
+            // Only remote conversations: a client ID used locally too keeps its other tasks.
+            task.origin.session.starts_with("remote-")
+                && task.origin.source() == Principal::Client(client.to_owned())
+        })
         .ok_or_else(|| not_found(MISSING))
 }
 
@@ -261,7 +272,12 @@ mod tests {
 
         let query = |token: &str| json!({"token": token, "task": id});
 
-        assert_eq!(task(&query(ALPHA), &state).unwrap()["state"], "queued");
+        let current = task(&query(ALPHA), &state).unwrap();
+
+        assert_eq!(
+            (current["state"].as_str(), current["context"].as_str()),
+            (Some("queued"), Some("trip"))
+        );
 
         for denied in [task(&query(BETA), &state), cancel(&query(BETA), &state)] {
             assert_eq!(denied.unwrap_err().kind(), io::ErrorKind::NotFound);

@@ -246,10 +246,23 @@ async fn remote_request(id: u64, method: &str, params: serde_json::Value) -> Res
             Response::fail(id, crate::remote::code(&message), message)
         }
 
-        Err(_) => Response::fail(
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            Response::fail(
+                id,
+                -32000,
+                "Krabb is not running.\nStart it with `krabb service start`, then try again.",
+            )
+        }
+
+        Err(error) => Response::fail(
             id,
             -32000,
-            "Krabb is not running.\nStart it with `krabb service start`, then try again.",
+            format!("Krabb could not answer: {error}.\nCheck `krabb status`, then try again."),
         ),
     }
 }
