@@ -1,5 +1,5 @@
 id = "scheduler"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 capabilities = ["scheduler"]
 permissions = ["scheduler"]
 
