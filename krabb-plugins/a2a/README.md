@@ -92,12 +92,15 @@ krabb a2a serve --listen 127.0.0.1:8788
 - Every request needs `Authorization: Bearer <token>`. The daemon, not the
   plugin, matches the token to a client, so a caller reaches only the agents its
   client lists and only the tasks it started. A missing or wrong token gets 401,
-  and an agent the client may not reach gets 403. Requests need a
+  and an agent the client may not reach, or a message or cancel from a client
+  without the `create` grant, gets 403. Requests need a
   `Content-Length`; chunked bodies get 411.
 - `SendMessage` starts a durable task in the conversation its `contextId` names,
   or in a new one. With `returnImmediately`, it answers at once; otherwise it waits
   up to a minute for the result. A repeated `messageId` returns the same task
-  instead of running it again. `GetTask` and `CancelTask` act on the caller's own
+  instead of running it again, also without a `contextId`, whose conversation then
+  follows from the `messageId`. Invalid input, such as a `contextId` over 256
+  bytes, gets `-32602`. `GetTask` and `CancelTask` act on the caller's own
   tasks, and another caller's task reads as not found (`-32001`). A task that has
   ended cannot be cancelled (`-32002`). Each task names its `contextId`, also after
   the server restarts.

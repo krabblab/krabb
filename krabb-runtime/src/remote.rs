@@ -28,6 +28,13 @@ pub(crate) const MISSING: &str = "Task not found.";
 
 pub(crate) const ENDED: &str = "The task has already ended.";
 
+pub(crate) const UNPERMITTED: &str = "This client is not granted that operation.";
+
+pub(crate) const UNKNOWN: &str = "This operation does not exist.";
+
+/// The start of every refusal for arguments an operation cannot take.
+pub(crate) const INVALID: &str = "The arguments are invalid";
+
 /// The JSON-RPC code a bridge answers for each refusal, so a server can map it to its protocol.
 pub(crate) fn code(message: &str) -> i64 {
     match message {
@@ -35,8 +42,40 @@ pub(crate) fn code(message: &str) -> i64 {
         UNGRANTED => -32003,
         MISSING => -32004,
         ENDED => -32002,
+        UNPERMITTED => -32005,
+        UNKNOWN => -32602,
+        _ if message.starts_with(INVALID) => -32602,
         _ => -32000,
     }
+}
+
+/// What a remote client may do with the agents it may reach.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Grant {
+    /// List the agents, and read the tasks the client started.
+    Read,
+
+    /// Start tasks and cancel them; it includes `read`, so a client can follow its own tasks.
+    Create,
+}
+
+impl Grant {
+    /// Whether holding this grant also allows OTHER. Each inclusion is named, so a grant added
+    /// later is never implied by an existing one.
+    fn includes(self, other: Grant) -> bool {
+        self == other || matches!((self, other), (Grant::Create, Grant::Read))
+    }
+}
+
+/// Whether CLIENT holds GRANT. A client that names no grants keeps both, as before grants
+/// existed.
+pub(crate) fn holds(client: &ClientConfig, grant: Grant) -> bool {
+    let Some(grants) = &client.grants else {
+        return true;
+    };
+
+    grants.iter().any(|held| held.includes(grant))
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -102,6 +141,20 @@ pub(crate) fn validate(
             return Err(format!(
                 "Client `{id}` is a remote client, which cannot answer approval prompts.\nSet its \
                  approval to off or auto."
+            ));
+        }
+
+        if client.grants.is_some() && client.token.is_none() {
+            return Err(format!(
+                "Client `{id}` has grants but no token, and only remote clients take grants.\nRun \
+                 `krabb client token {id}`, or remove its grants."
+            ));
+        }
+
+        if client.grants.as_ref().is_some_and(Vec::is_empty) {
+            return Err(format!(
+                "Client `{id}` has no grants, so it could do nothing.\nGrant it read or create, \
+                 or remove its token."
             ));
         }
 
@@ -268,5 +321,38 @@ mod tests {
         long.get_mut("research").unwrap().instructions = Some("x".repeat(INSTRUCTIONS_LIMIT + 1));
 
         assert!(validate(&long, &BTreeMap::new()).is_err());
+    }
+
+    #[test]
+    fn grants_belong_to_remote_clients_and_create_includes_read() {
+        let mut client = remote(&["research"], Some(hash("x")));
+
+        assert!(holds(&client, Grant::Read) && holds(&client, Grant::Create));
+
+        client.grants = Some(vec![Grant::Read]);
+
+        assert!(holds(&client, Grant::Read) && !holds(&client, Grant::Create));
+
+        client.grants = Some(vec![Grant::Create]);
+
+        assert!(holds(&client, Grant::Read) && holds(&client, Grant::Create));
+
+        let config: ClientConfig = toml::from_str("grants = ['read', 'create']\n").unwrap();
+
+        assert_eq!(config.grants, Some(vec![Grant::Read, Grant::Create]));
+        assert!(toml::from_str::<ClientConfig>("grants = ['admin']\n").is_err());
+
+        client.grants = Some(Vec::new());
+
+        let empty = validate(&agents(), &BTreeMap::from([("alpha".into(), client.clone())]));
+
+        assert!(empty.unwrap_err().contains("could do nothing"));
+
+        client.grants = Some(vec![Grant::Read]);
+        client.token = None;
+
+        let local = validate(&agents(), &BTreeMap::from([("alpha".into(), client)]));
+
+        assert!(local.unwrap_err().contains("only remote clients take grants"));
     }
 }

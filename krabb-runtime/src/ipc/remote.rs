@@ -3,70 +3,221 @@
 //! The bridge holds the daemon's IPC token, but each request also carries the remote caller's
 //! own bearer token. The daemon resolves that token to a configured client and acts only as that
 //! client, so a caller reaches only its granted agents and only the tasks it started.
+//!
+//! What a caller may do is one catalog of operations, each behind a grant. A bridge lists the
+//! catalog for the caller and runs operations by name, so it never decides what is allowed.
 
 use super::*;
-use crate::{sharing::Principal, state::TaskStatus};
 
-use serde::Deserialize;
+use crate::{
+    remote::{ENDED, Grant, INVALID, MISSING, UNAUTHORIZED, UNGRANTED, UNKNOWN, UNPERMITTED},
+    sharing::Principal,
+    state::TaskStatus,
+};
+
+use serde::{Deserialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
-
-use crate::remote::{ENDED, MISSING, UNAUTHORIZED, UNGRANTED};
 
 /// The longest context identifier a remote caller may choose.
 const CONTEXT_LIMIT: usize = 256;
 
+/// One operation a remote caller may run, and the grant it needs.
+struct Operation {
+    name: &'static str,
+    description: &'static str,
+    grant: Grant,
+    mutates: bool,
+    input: fn() -> Value,
+    run: fn(&State, Caller) -> io::Result<Value>,
+}
+
+/// The caller an operation runs for: its client, its arguments, and its request ID.
+struct Caller {
+    client: String,
+    arguments: Value,
+    id: Option<String>,
+}
+
+const OPERATIONS: [Operation; 4] = [
+    Operation {
+        name: "agents_list",
+        description: "List the Krabb agents this client may reach.",
+        grant: Grant::Read,
+        mutates: false,
+        input: || schema(json!({}), &[]),
+        run: agents,
+    },
+    Operation {
+        name: "agent_send",
+        description: "Send a message to a Krabb agent. It starts a task; read its result with \
+                      task_read.",
+        grant: Grant::Create,
+        mutates: true,
+        input: || {
+            schema(
+                json!({
+                    "agent": {"type": "string"},
+                    "text": {"type": "string"},
+                    "context": {"type": "string",
+                        "description": "Keep messages with the same context in one conversation."}
+                }),
+                &["agent", "text"],
+            )
+        },
+        run: send,
+    },
+    Operation {
+        name: "task_read",
+        description: "Read a task's state and, once done, its result.",
+        grant: Grant::Read,
+        mutates: false,
+        input: task_input,
+        run: task,
+    },
+    Operation {
+        name: "task_cancel",
+        description: "Cancel a task this client started, and read its state.",
+        grant: Grant::Create,
+        mutates: true,
+        input: task_input,
+        run: cancel,
+    },
+];
+
+fn schema(properties: Value, required: &[&str]) -> Value {
+    json!({"type": "object", "properties": properties, "required": required,
+        "additionalProperties": false})
+}
+
+fn task_input() -> Value {
+    schema(json!({"task": {"type": "string"}}), &["task"])
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Caller {
+struct Credential {
     token: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Send {
+struct Call {
     token: String,
+    operation: String,
+    #[serde(default)]
+    arguments: Option<Value>,
+    #[serde(default)]
+    id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Empty {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Message {
     agent: String,
     #[serde(default)]
     context: Option<String>,
-    id: String,
     text: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TaskQuery {
-    token: String,
     task: String,
 }
 
 /// The configured client that TOKEN identifies.
-fn caller(state: &State, token: &str) -> io::Result<String> {
+fn client(state: &State, token: &str) -> io::Result<String> {
     crate::remote::client(&state.config.clients, token)
         .map(str::to_owned)
         .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, UNAUTHORIZED))
 }
 
-/// The agents the caller may reach, with their names only.
-pub(super) fn agents(params: &Value, state: &State) -> io::Result<Value> {
-    let request: Caller = serde_json::from_value(params.clone()).map_err(io::Error::other)?;
+/// The caller's client and the operations its grants allow.
+pub(super) fn catalog(params: &Value, state: &State) -> io::Result<Value> {
+    let request: Credential = serde_json::from_value(params.clone()).map_err(io::Error::other)?;
 
-    let client = caller(state, &request.token)?;
+    let client = client(state, &request.token)?;
+    let config = &state.config.clients[&client];
 
-    let names = state.config.clients[&client]
+    let operations = OPERATIONS
+        .iter()
+        .filter(|operation| crate::remote::holds(config, operation.grant))
+        .map(|operation| {
+            json!({
+                "name": operation.name,
+                "description": operation.description,
+                "input": (operation.input)(),
+                "mutates": operation.mutates,
+            })
+        })
+        .collect::<Vec<_>>();
+
+    Ok(json!({"client": client, "operations": operations}))
+}
+
+/// Runs one operation for the caller, once its token and grants allow it.
+pub(super) fn call(params: &Value, state: &State) -> io::Result<Value> {
+    let request: Call = serde_json::from_value(params.clone()).map_err(io::Error::other)?;
+    let client = client(state, &request.token)?;
+
+    let Some(operation) = OPERATIONS.iter().find(|operation| operation.name == request.operation)
+    else {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, UNKNOWN));
+    };
+
+    if !crate::remote::holds(&state.config.clients[&client], operation.grant) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, UNPERMITTED));
+    }
+
+    let caller = Caller {
+        client,
+        arguments: request.arguments.unwrap_or_else(|| json!({})),
+        id: request.id,
+    };
+
+    (operation.run)(state, caller)
+}
+
+fn arguments<T: DeserializeOwned>(caller: &Caller) -> io::Result<T> {
+    serde_json::from_value(caller.arguments.clone()).map_err(|error| invalid(&error.to_string()))
+}
+
+/// The agents the caller may reach, by name only.
+fn agents(state: &State, caller: Caller) -> io::Result<Value> {
+    let Empty {} = arguments(&caller)?;
+
+    let names = state.config.clients[&caller.client]
         .agents
         .iter()
         .filter(|name| state.config.agents.contains_key(*name))
         .collect::<Vec<_>>();
 
-    Ok(json!({"client": client, "agents": names}))
+    Ok(json!({"client": caller.client, "agents": names}))
 }
 
 /// Starts a durable task with one of the caller's agents, in the conversation its context
 /// names. A repeated request ID replays the task instead of running it twice.
-pub(super) fn send(params: &Value, state: &State) -> io::Result<Value> {
-    let request: Send = serde_json::from_value(params.clone()).map_err(io::Error::other)?;
-    let client = caller(state, &request.token)?;
+fn send(state: &State, caller: Caller) -> io::Result<Value> {
+    let request: Message = arguments(&caller)?;
 
+    let Some(id) = caller.id.filter(|id| !id.is_empty()) else {
+        return Err(invalid("a request ID is required"));
+    };
+
+    // Checked before the conversation is saved, so a malformed message leaves nothing behind.
+    if id.len() > crate::META_LIMIT {
+        return Err(invalid("the request ID is too long"));
+    }
+
+    if request.text.trim().is_empty() || request.text.len() > crate::TEXT_LIMIT {
+        return Err(invalid("the text must be visible and within the text limit"));
+    }
+
+    let client = caller.client;
     let granted = state.config.clients[&client].agents.contains(&request.agent);
 
     let Some(agent) = state.config.agents.get(&request.agent).filter(|_| granted) else {
@@ -75,8 +226,11 @@ pub(super) fn send(params: &Value, state: &State) -> io::Result<Value> {
 
     let context = match request.context {
         Some(context) if !context.is_empty() && context.len() <= CONTEXT_LIMIT => context,
-        Some(_) => return Err(io::Error::other("The context identifier is invalid.")),
-        None => crate::remote::generate().map_err(io::Error::other)?,
+        Some(_) => return Err(invalid("the context must be 1 to 256 bytes")),
+
+        // Derived from the request ID, so a retry of a lost reply lands in the same
+        // conversation and replays its task instead of starting another.
+        None => digest(&format!("context\0{client}\0{id}"), 16),
     };
 
     let session = session(&client, &request.agent, &context);
@@ -100,12 +254,18 @@ pub(super) fn send(params: &Value, state: &State) -> io::Result<Value> {
         session,
         client,
         plugin: agent.provider.clone(),
-        id: request.id,
+        id,
         text: request.text,
         instructions: agent.instructions.clone(),
     };
 
-    let mut started = tasks::enqueue_in(submission, state, &mut store)?;
+    let mut started = tasks::enqueue_in(submission, state, &mut store).map_err(|error| {
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            invalid("this request ID was already used for another message")
+        } else {
+            error
+        }
+    })?;
 
     started["context"] = json!(context);
 
@@ -115,18 +275,25 @@ pub(super) fn send(params: &Value, state: &State) -> io::Result<Value> {
 /// The conversation for one caller, agent, and context. Hashing keeps any context the caller
 /// chooses to a valid session ID, and the caller and agent keep conversations apart.
 fn session(client: &str, agent: &str, context: &str) -> String {
-    let digest = Sha256::digest(format!("{client}\0{agent}\0{context}").as_bytes());
-    let hex = digest.iter().take(12).map(|byte| format!("{byte:02x}")).collect::<String>();
+    format!("remote-{}", digest(&format!("{client}\0{agent}\0{context}"), 12))
+}
 
-    format!("remote-{hex}")
+/// The first BYTES bytes of TEXT's SHA-256, in hex.
+fn digest(text: &str, bytes: usize) -> String {
+    let digest = Sha256::digest(text.as_bytes());
+
+    digest.iter().take(bytes).map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn invalid(reason: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, format!("{INVALID}: {reason}."))
 }
 
 /// A task's state and result, for the caller that started it.
-pub(super) fn task(params: &Value, state: &State) -> io::Result<Value> {
-    let request: TaskQuery = serde_json::from_value(params.clone()).map_err(io::Error::other)?;
-    let client = caller(state, &request.token)?;
+fn task(state: &State, caller: Caller) -> io::Result<Value> {
+    let request: TaskQuery = arguments(&caller)?;
     let store = state.sessions.lock().map_err(lock)?;
-    let task = owned(&store, &client, &request.task)?;
+    let task = owned(&store, &caller.client, &request.task)?;
 
     let text = matches!(task.status, TaskStatus::Reporting | TaskStatus::Completed)
         .then_some(task.result.as_deref())
@@ -138,15 +305,14 @@ pub(super) fn task(params: &Value, state: &State) -> io::Result<Value> {
     Ok(json!({"task": task.id, "state": task.status, "text": text, "context": context}))
 }
 
-/// Cancels a task for the caller that started it.
-pub(super) fn cancel(params: &Value, state: &State) -> io::Result<Value> {
-    let request: TaskQuery = serde_json::from_value(params.clone()).map_err(io::Error::other)?;
-    let client = caller(state, &request.token)?;
+/// Cancels a task for the caller that started it, and answers with its state.
+fn cancel(state: &State, caller: Caller) -> io::Result<Value> {
+    let request: TaskQuery = arguments(&caller)?;
 
     // The revision is read under the same lock that applies the cancel, so a busy task cannot
     // make it stale.
     tasks::apply(state, &request.task, |store| {
-        let task = owned(store, &client, &request.task)?;
+        let task = owned(store, &caller.client, &request.task)?;
 
         // A reporting task has its result already, and A2A shows it as completed.
         if task.status.terminal() || task.status == TaskStatus::Reporting {
@@ -161,7 +327,9 @@ pub(super) fn cancel(params: &Value, state: &State) -> io::Result<Value> {
         };
 
         store.control_task(&request.task, &command)
-    })
+    })?;
+
+    task(state, caller)
 }
 
 /// The task, only when CLIENT started it.
@@ -219,12 +387,28 @@ mod tests {
         state
     }
 
+    fn run(state: &State, token: &str, operation: &str, arguments: Value) -> io::Result<Value> {
+        call(&json!({"token": token, "operation": operation, "arguments": arguments}), state)
+    }
+
     fn start(state: &State, token: &str, id: &str) -> io::Result<Value> {
-        send(
-            &json!({"token": token, "agent": "research", "context": "trip", "id": id,
-                "text": "Plan the trip."}),
+        call(
+            &json!({"token": token, "operation": "agent_send", "id": id, "arguments":
+                {"agent": "research", "context": "trip", "text": "Plan the trip."}}),
             state,
         )
+    }
+
+    fn start_with(state: &State, id: &str, text: &str) -> io::Result<Value> {
+        call(
+            &json!({"token": ALPHA, "operation": "agent_send", "id": id, "arguments":
+                {"agent": "research", "context": "trip", "text": text}}),
+            state,
+        )
+    }
+
+    fn agents(state: &State, token: &str) -> Value {
+        run(state, token, "agents_list", json!({})).unwrap()["agents"].clone()
     }
 
     #[test]
@@ -232,10 +416,11 @@ mod tests {
         let state = fixture("unknown");
 
         let refusals = [
-            agents(&json!({"token": "guess"}), &state),
+            catalog(&json!({"token": "guess"}), &state),
+            run(&state, "guess", "agents_list", json!({})),
             start(&state, "guess", "request-1"),
-            task(&json!({"token": "guess", "task": "any"}), &state),
-            cancel(&json!({"token": "guess", "task": "any"}), &state),
+            run(&state, "guess", "task_read", json!({"task": "any"})),
+            run(&state, "guess", "task_cancel", json!({"task": "any"})),
         ];
 
         for refusal in refusals {
@@ -249,12 +434,8 @@ mod tests {
     fn a_client_reaches_only_its_granted_agents_with_their_instructions() {
         let state = fixture("granted");
 
-        assert_eq!(
-            agents(&json!({"token": ALPHA}), &state).unwrap()["agents"],
-            json!(["research"])
-        );
-
-        assert_eq!(agents(&json!({"token": BETA}), &state).unwrap()["agents"], json!([]));
+        assert_eq!(agents(&state, ALPHA), json!(["research"]));
+        assert_eq!(agents(&state, BETA), json!([]));
         assert!(start(&state, BETA, "request-1").unwrap_err().to_string().contains("may not"));
 
         let started = start(&state, ALPHA, "request-1").unwrap();
@@ -281,20 +462,23 @@ mod tests {
         let state = fixture("owned");
         let id = start(&state, ALPHA, "request-1").unwrap()["task"].as_str().unwrap().to_owned();
 
-        let query = |token: &str| json!({"token": token, "task": id});
+        let task = |token: &str| run(&state, token, "task_read", json!({"task": id}));
+        let cancel = |token: &str| run(&state, token, "task_cancel", json!({"task": id}));
 
-        let current = task(&query(ALPHA), &state).unwrap();
+        let current = task(ALPHA).unwrap();
 
         assert_eq!(
             (current["state"].as_str(), current["context"].as_str()),
             (Some("queued"), Some("trip"))
         );
 
-        for denied in [task(&query(BETA), &state), cancel(&query(BETA), &state)] {
+        for denied in [task(BETA), cancel(BETA)] {
             assert_eq!(denied.unwrap_err().kind(), io::ErrorKind::NotFound);
         }
 
-        cancel(&query(ALPHA), &state).unwrap();
+        let cancelled = cancel(ALPHA).unwrap();
+
+        assert!(["cancelled", "cancelling"].contains(&cancelled["state"].as_str().unwrap()));
 
         let status = state.sessions.lock().unwrap().tasks[&id].status;
 
@@ -303,8 +487,96 @@ mod tests {
         for ended in [TaskStatus::Reporting, TaskStatus::Completed] {
             state.sessions.lock().unwrap().tasks.get_mut(&id).unwrap().status = ended;
 
-            assert_eq!(cancel(&query(ALPHA), &state).unwrap_err().to_string(), ENDED);
+            assert_eq!(cancel(ALPHA).unwrap_err().to_string(), ENDED);
         }
+    }
+
+    #[test]
+    fn grants_decide_which_operations_a_client_sees_and_runs() {
+        let mut state = fixture("grants");
+
+        let names = |state: &State| {
+            catalog(&json!({"token": ALPHA}), state).unwrap()["operations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|operation| operation["name"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(names(&state), ["agents_list", "agent_send", "task_read", "task_cancel"]);
+
+        let id = start(&state, ALPHA, "request-1").unwrap()["task"].as_str().unwrap().to_owned();
+
+        state.config.clients.get_mut("alpha").unwrap().grants = Some(vec![Grant::Read]);
+
+        assert_eq!(names(&state), ["agents_list", "task_read"]);
+        assert_eq!(start(&state, ALPHA, "request-2").unwrap_err().to_string(), UNPERMITTED);
+
+        let refused = run(&state, ALPHA, "task_cancel", json!({"task": id}));
+
+        assert_eq!(refused.unwrap_err().to_string(), UNPERMITTED);
+        assert_eq!(run(&state, ALPHA, "task_read", json!({"task": id})).unwrap()["task"], id);
+        assert_eq!(state.sessions.lock().unwrap().tasks.len(), 1);
+    }
+
+    #[test]
+    fn a_call_needs_a_known_operation_its_own_arguments_and_a_request_id_to_send() {
+        let state = fixture("arguments");
+
+        let unknown = run(&state, ALPHA, "shell_run", json!({"command": "ls"}));
+
+        assert_eq!(unknown.unwrap_err().to_string(), UNKNOWN);
+
+        let extra = run(&state, ALPHA, "agents_list", json!({"all": true}));
+
+        assert!(extra.unwrap_err().to_string().contains("arguments are invalid"));
+
+        let anonymous = run(&state, ALPHA, "agent_send", json!({"agent": "research", "text": "x"}));
+
+        assert!(anonymous.unwrap_err().to_string().contains("request ID"));
+
+        let blank = start_with(&state, "request-1", "  ");
+
+        assert!(blank.unwrap_err().to_string().starts_with(INVALID));
+        assert!(
+            state.sessions.lock().unwrap().sessions.keys().all(|id| !id.starts_with("remote-"))
+        );
+
+        start_with(&state, "request-1", "Plan the trip.").unwrap();
+
+        let reused = start_with(&state, "request-1", "Plan another trip.");
+
+        assert!(reused.unwrap_err().to_string().starts_with(INVALID));
+
+        let described = catalog(&json!({"token": ALPHA}), &state).unwrap();
+
+        assert_eq!(described["client"], "alpha");
+        assert_eq!(described["operations"][1]["input"]["required"], json!(["agent", "text"]));
+        assert_eq!(described["operations"][1]["mutates"], true);
+        assert_eq!(state.sessions.lock().unwrap().tasks.len(), 1);
+    }
+
+    #[test]
+    fn a_retried_request_without_a_context_replays_its_task() {
+        let state = fixture("retry");
+
+        let message = |id: &str| {
+            call(
+                &json!({"token": ALPHA, "operation": "agent_send", "id": id,
+                    "arguments": {"agent": "research", "text": "Plan the trip."}}),
+                &state,
+            )
+            .unwrap()
+        };
+
+        let first = message("request-1");
+        let retried = message("request-1");
+
+        assert_eq!((&retried["task"], &retried["context"]), (&first["task"], &first["context"]));
+        assert_eq!(retried["replayed"], true);
+        assert_ne!(message("request-2")["context"], first["context"]);
+        assert_eq!(state.sessions.lock().unwrap().tasks.len(), 2);
     }
 
     #[test]

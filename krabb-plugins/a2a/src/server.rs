@@ -292,14 +292,10 @@ impl Server {
 
         let started = self
             .host(
-                "host/remote.send",
-                json!({
-                    "token": token,
-                    "agent": agent,
-                    "context": context,
-                    "id": identifier(&message["messageId"])?,
-                    "text": text,
-                }),
+                token,
+                "agent_send",
+                json!({"agent": agent, "context": context, "text": text}),
+                Some(identifier(&message["messageId"])?),
             )
             .await?;
 
@@ -319,27 +315,42 @@ impl Server {
     }
 
     async fn task(&self, token: &str, task: &str) -> Result<Value, Refusal> {
-        let current = self.host("host/remote.task", json!({"token": token, "task": task})).await?;
+        let current = self.host(token, "task_read", json!({"task": task}), None).await?;
 
         Ok(a2a_task(&current))
     }
 
     async fn cancel(&self, token: &str, task: &str) -> Result<Value, Refusal> {
-        self.host("host/remote.cancel", json!({"token": token, "task": task})).await?;
-        self.task(token, task).await
+        let current = self.host(token, "task_cancel", json!({"task": task}), None).await?;
+
+        Ok(a2a_task(&current))
     }
 
-    async fn host(&self, method: &str, params: Value) -> Result<Value, Refusal> {
-        let response = tokio::time::timeout(HOST_TIMEOUT, self.emitter.call(method, params))
-            .await
-            .map_err(|_| Refusal::rpc(-32603, "Krabb took too long to answer."))?
-            .map_err(|error| Refusal::rpc(-32603, &format!("Krabb could not answer: {error}.")))?;
+    /// Runs one of Krabb's remote operations, which checks the caller's token and grants.
+    async fn host(
+        &self,
+        token: &str,
+        operation: &str,
+        arguments: Value,
+        id: Option<&str>,
+    ) -> Result<Value, Refusal> {
+        let params =
+            json!({"token": token, "operation": operation, "arguments": arguments, "id": id});
+
+        let response =
+            tokio::time::timeout(HOST_TIMEOUT, self.emitter.call("host/remote.call", params))
+                .await
+                .map_err(|_| Refusal::rpc(-32603, "Krabb took too long to answer."))?
+                .map_err(|error| {
+                    Refusal::rpc(-32603, &format!("Krabb could not answer: {error}."))
+                })?;
 
         if let Some(error) = response.error {
             return Err(match error.code {
                 -32001 => Refusal { status: 401, code: REFUSED, message: UNAUTHORIZED.into() },
-                -32003 => Refusal { status: 403, code: REFUSED, message: error.message },
+                -32003 | -32005 => Refusal { status: 403, code: REFUSED, message: error.message },
                 -32004 => Refusal::rpc(TASK_NOT_FOUND, "Task not found."),
+                -32602 => Refusal::rpc(-32602, &error.message),
                 -32002 => Refusal::rpc(TASK_NOT_CANCELABLE, "The task has already ended."),
                 _ => Refusal::rpc(-32603, &error.message),
             });

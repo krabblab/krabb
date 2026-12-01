@@ -1,12 +1,13 @@
 #![forbid(unsafe_code)]
 
+mod serve;
 mod servers;
 
 use std::{process::Stdio, time::Duration};
 
 use krabb_core::{
     jsonl,
-    plugin::serve_with,
+    plugin::{Emitter, serve_events_concurrent},
     types::{Capability, CommandSpec, Hello, Protocol, Request, Response},
 };
 
@@ -60,9 +61,9 @@ async fn plugin_main() -> krabb_core::Result<()> {
         .build()
         .map_err(|error| krabb_core::Error::Denied(format!("MCP client failed: {error}.")))?;
 
-    serve_with(hello(), move |request| {
+    serve_events_concurrent(hello(), move |request, emitter| {
         let client = client.clone();
-        async move { call(&client, request).await }
+        async move { call(&client, request, emitter).await }
     })
     .await
 }
@@ -82,10 +83,21 @@ fn hello() -> Hello {
     }
 }
 
-async fn call(client: &Client, request: Request) -> krabb_core::Result<Option<Response>> {
+async fn call(
+    client: &Client,
+    request: Request,
+    mut emitter: Emitter,
+) -> krabb_core::Result<Option<Response>> {
     let (id, method, params) = match request {
         Request::Call { id, method, params, .. } => (id, method, params),
-        Request::Note { .. } => return Ok(None),
+        // A stdio server's client lines arrive as notes the CLI relays.
+        Request::Note { method, params, .. } => {
+            if method == "stdin" {
+                serve::stdin(&params);
+            }
+
+            return Ok(None);
+        }
     };
 
     let result = match method.as_str() {
@@ -105,6 +117,10 @@ async fn call(client: &Client, request: Request) -> krabb_core::Result<Option<Re
                 json!({"tools": []})
             }
         },
+
+        "command" if params["name"] == "mcp" && params["args"][0] == "serve" => {
+            serve::run(&params, &mut emitter).await?
+        }
 
         "command" if params["name"] == "mcp" => {
             let args = params["args"].as_array().cloned().unwrap_or_default();
@@ -482,6 +498,11 @@ fn denied(message: impl Into<String>) -> krabb_core::Error {
 #[cfg(test)]
 // Some fixtures here serve only Unix tests.
 mod tests {
+    /// An emitter for calls that emit nothing.
+    fn emitter() -> krabb_core::plugin::Emitter {
+        krabb_core::plugin::Emitter::new(tokio::sync::mpsc::channel(8).0)
+    }
+
     #[cfg(target_os = "linux")]
     mod lifecycle;
 
@@ -523,30 +544,43 @@ mod tests {
     async fn validates_calls_and_stdio() {
         let client = Client::new();
 
-        assert!(call(&client, Request::call(1, "stdio", json!({}))).await.is_err());
+        assert!(call(&client, Request::call(1, "stdio", json!({})), emitter()).await.is_err());
         assert!(
-            call(&client, Request::call(2, "stdio", json!({"command":"sh","args":[1]})))
+            call(&client, Request::call(2, "stdio", json!({"command":"sh","args":[1]})), emitter())
                 .await
                 .is_err()
         );
 
-        assert!(call(&client, Request::call(3, "stdio", json!({"command":"sh"}))).await.is_err());
+        assert!(
+            call(&client, Request::call(3, "stdio", json!({"command":"sh"})), emitter())
+                .await
+                .is_err()
+        );
+
         assert!(
             call(
                 &client,
-                Request::call(4, "stdio", json!({"command":"definitely-missing","request":{}}))
+                Request::call(4, "stdio", json!({"command":"definitely-missing","request":{}})),
+                emitter(),
             )
             .await
             .is_err()
         );
 
-        assert!(call(&client, Request::call(5, "unknown", json!({}))).await.unwrap().is_none());
+        assert!(
+            call(&client, Request::call(5, "unknown", json!({})), emitter())
+                .await
+                .unwrap()
+                .is_none()
+        );
         let note =
             Request::Note { jsonrpc: "2.0".into(), method: "describe".into(), params: json!({}) };
 
-        assert!(call(&client, note).await.unwrap().is_none());
-        let description =
-            call(&client, Request::call(6, "describe", json!({}))).await.unwrap().unwrap();
+        assert!(call(&client, note, emitter()).await.unwrap().is_none());
+        let description = call(&client, Request::call(6, "describe", json!({})), emitter())
+            .await
+            .unwrap()
+            .unwrap();
 
         assert_eq!(description.result.unwrap()["transport"][0], "stdio");
     }
@@ -674,6 +708,7 @@ case "$line" in *'"method":"notifications/initialized"'*) ;; *) exit 1;; esac
                     "url":url, "request":{"jsonrpc":"2.0", "id":7, "method":"tools/list"}
                 }),
             ),
+            emitter(),
         )
         .await
         .unwrap()

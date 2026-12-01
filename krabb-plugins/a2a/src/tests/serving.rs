@@ -10,32 +10,45 @@ use tokio::{
 
 const TOKEN: &str = "partner-token";
 
+/// A client granted only `read`.
+const READER: &str = "reader-token";
+
 /// A host that knows one client token and one agent, and remembers every task it started.
 fn host(tasks: Arc<Mutex<Vec<String>>>) -> impl FnMut(&str, &Value) -> krabb_test::host::Answer {
     move |method, params| {
-        if params["token"] != TOKEN {
+        if params["token"] != TOKEN && params["token"] != READER {
             return Err((-32001, "The remote client token is not valid.".into()));
         }
 
-        match method {
-            "host/remote.send" if params["agent"] == "travel" => {
+        if method != "host/remote.call" {
+            return Err((-32601, "Unexpected.".into()));
+        }
+
+        let arguments = &params["arguments"];
+
+        match params["operation"].as_str().unwrap_or_default() {
+            "agent_send" | "task_cancel" if params["token"] == READER => {
+                Err((-32005, "This client is not granted that operation.".into()))
+            }
+
+            "agent_send" if arguments["agent"] == "travel" => {
                 let mut tasks = tasks.lock().unwrap();
 
-                tasks.push(params["text"].as_str().unwrap().to_owned());
+                tasks.push(arguments["text"].as_str().unwrap().to_owned());
 
                 Ok(json!({"task": format!("task-{}", tasks.len()), "status": "queued"}))
             }
 
-            "host/remote.send" => Err((-32003, "This client may not reach that agent.".into())),
+            "agent_send" => Err((-32003, "This client may not reach that agent.".into())),
 
-            "host/remote.task" if params["task"] == "task-1" => Ok(json!({
+            "task_read" if arguments["task"] == "task-1" => Ok(json!({
                 "task": "task-1", "state": "completed", "text": "Take the train.",
                 "context": "holiday"
             })),
 
-            "host/remote.task" => Err((-32004, "Task not found.".into())),
-            "host/remote.cancel" => Err((-32002, "The task has already ended.".into())),
-            _ => Err((-32601, "Unexpected.".into())),
+            "task_read" => Err((-32004, "Task not found.".into())),
+            "task_cancel" => Err((-32002, "The task has already ended.".into())),
+            _ => Err((-32602, "This operation does not exist.".into())),
         }
     }
 }
@@ -106,6 +119,7 @@ async fn the_server_answers_cards_calls_and_refusals_like_an_a2a_agent() {
     assert_eq!(post(&address, "travel", None, &send(true)).await.0, 401);
     assert_eq!(post(&address, "travel", Some("guess"), &send(true)).await.0, 401);
     assert_eq!(post(&address, "private", Some(TOKEN), &send(true)).await.0, 403);
+    assert_eq!(post(&address, "travel", Some(READER), &send(true)).await.0, 403);
 
     // A blocking message waits for the completed task, which names its context.
     let (status, reply) = post(&address, "travel", Some(TOKEN), &send(false)).await;

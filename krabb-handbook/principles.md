@@ -74,7 +74,8 @@ conditional on that plugin being installed.
   Source builds may use recognized Cargo builds; arbitrary install scripts are
   prohibited.
 - The MCP plugin connects stdio and Streamable HTTP servers and offers their
-  tools to the model under Krabb's approvals. It does not offer their resources
+  tools to the model under Krabb's approvals, and serves named agents to MCP
+  clients with per-client tokens the host checks. It does not offer their resources
   or prompts, and it authenticates with a bearer token only.
 
 ## Engineering, Governance, And Delivery

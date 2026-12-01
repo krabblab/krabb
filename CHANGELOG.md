@@ -81,7 +81,7 @@ Semantic Versioning.
 - Run desktop control on a private desktop the person never sees, on Linux, Windows, and macOS.
 - Keep each role's data in its own chat and its shell within its files level, using Landlock, the macOS sandbox, or a Windows AppContainer.
 - Connect agents and tools through ACP, A2A, AG-UI, and MCP.
-- Let other agents reach named Krabb agents over A2A, each client with its own token.
+- Let other agents reach named Krabb agents over A2A and MCP, each client with its own token and grants.
 - Save memories and organize data across conversations.
 - Run scheduled tasks once and deliver results independently to multiple chats.
 - Send images to supported models and transcribe voice locally.

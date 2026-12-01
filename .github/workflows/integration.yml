@@ -242,6 +242,7 @@ jobs:
           fi
 
           KRABB_MCP_PLUGIN="$plugin" "$python" krabb-plugins/mcp/tests/functional.py
+          KRABB_MCP_PLUGIN="$plugin" "$python" krabb-plugins/mcp/tests/serving.py
 
   ag-ui:
     name: AG-UI (${{ matrix.os }})

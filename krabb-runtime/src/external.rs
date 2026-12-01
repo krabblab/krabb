@@ -139,7 +139,11 @@ pub(crate) async fn external_command_at(
         return tui_command(path, &command_args, &root, &config).await;
     }
 
-    let serving = name == "a2a" && command_args.first().is_some_and(|argument| argument == "serve");
+    let serving = matches!(name.as_str(), "a2a" | "mcp")
+        && command_args.first().is_some_and(|argument| argument == "serve");
+
+    // A stdio MCP server's output is the protocol stream, so nothing else may reach it.
+    let stdio = name == "mcp" && command_args == ["serve", "--stdio"];
 
     let acp_workspace = if name == "acp" {
         let workspace = workspace_root().canonicalize()?;
@@ -261,12 +265,26 @@ pub(crate) async fn external_command_at(
         let workspace = workspace_root().canonicalize().unwrap_or_else(|_| workspace_root());
         let bridge = Bridge::new(&config);
 
-        let listener = process.listen_stream_async(
-            Request::call(
-                1,
-                "command",
-                serde_json::json!({"name": name, "args": &command_args, "json": json}),
-            ),
+        let mut params = serde_json::json!({"name": name, "args": &command_args, "json": json});
+        let (relay, inbound) = tokio::sync::mpsc::unbounded_channel();
+
+        // An MCP client that starts `krabb mcp serve --stdio` talks over this process's own input
+        // and output, so each line goes on to the plugin, and the client's token with it.
+        if stdio {
+            if json {
+                return Err("`--json` does not apply to `krabb mcp serve --stdio`.\nRun it \
+                    without `--json`, since its output is the MCP stream."
+                    .into());
+            }
+
+            params["token"] = serde_json::json!(std::env::var("KRABB_MCP_TOKEN").ok());
+            stdio_relay(relay);
+        } else {
+            drop(relay);
+        }
+
+        let listener = process.listen_inbound_async(
+            Request::call(1, "command", params),
             |request| {
                 // Event text is printed as the plugin wrote it, line endings included.
                 if let Some(text) = command_event_text(&request) {
@@ -294,6 +312,7 @@ pub(crate) async fn external_command_at(
                     events,
                 )
             },
+            inbound,
         );
         tokio::pin!(listener);
 
@@ -337,6 +356,11 @@ pub(crate) async fn external_command_at(
     }
 
     let value = response.result.ok_or("Plugin command returned no result.")?;
+
+    if stdio {
+        return Ok(());
+    }
+
     let output = if name == "data" && !json {
         format_data_command_output(&command_args, &value)
     } else {
@@ -916,6 +940,81 @@ pub(crate) fn external_command_output(
     }
 
     Ok(serde_json::to_string_pretty(value)?)
+}
+
+/// Reads past the rest of a line, and says whether input continues after it.
+fn skip_line(input: &mut impl std::io::BufRead) -> bool {
+    loop {
+        let Ok(buffer) = input.fill_buf() else {
+            return false;
+        };
+
+        if buffer.is_empty() {
+            return false;
+        }
+
+        if let Some(end) = buffer.iter().position(|byte| *byte == b'\n') {
+            input.consume(end + 1);
+            return true;
+        }
+
+        let length = buffer.len();
+
+        input.consume(length);
+    }
+}
+
+/// The longest input line relayed, kept well inside one plugin frame.
+const RELAY_LINE_LIMIT: usize = 512 * 1024;
+
+/// Sends each line of this process's input to the plugin as a `stdin` note, then one note saying
+/// the input closed. Reading blocks, so it runs on its own thread.
+fn stdio_relay(relay: tokio::sync::mpsc::UnboundedSender<Request>) {
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+
+        let note = |params: serde_json::Value| Request::Note {
+            jsonrpc: "2.0".into(),
+            method: "stdin".into(),
+            params,
+        };
+
+        let mut input = std::io::stdin().lock();
+        let mut bytes = Vec::new();
+
+        loop {
+            bytes.clear();
+
+            // Reading stops at the limit, so a line without an end cannot fill memory.
+            match (&mut input).take(RELAY_LINE_LIMIT as u64 + 1).read_until(b'\n', &mut bytes) {
+                Ok(0) | Err(_) => break,
+
+                Ok(_) => {}
+            }
+
+            // The plugin answers what it could not be given, so the client never waits on it.
+            let params = if bytes.len() > RELAY_LINE_LIMIT && !bytes.ends_with(b"\n") {
+                // A last line without an end still gets its answer before the input closes.
+                if !skip_line(&mut input) {
+                    let _ = relay.send(note(serde_json::json!({"oversize": true})));
+                    break;
+                }
+
+                serde_json::json!({"oversize": true})
+            } else {
+                match std::str::from_utf8(&bytes) {
+                    Ok(line) => serde_json::json!({"line": line.trim_end_matches(['\r', '\n'])}),
+                    Err(_) => serde_json::json!({"invalid": true}),
+                }
+            };
+
+            if relay.send(note(params)).is_err() {
+                return;
+            }
+        }
+
+        let _ = relay.send(note(serde_json::json!({"closed": true})));
+    });
 }
 
 #[cfg(test)]

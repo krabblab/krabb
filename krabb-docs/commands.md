@@ -874,6 +874,11 @@ each asking for approval. `krabb mcp list`, `refresh [<name>...]`, and `remove <
 manage connected servers. Restart Krabb after a change so the model sees it. See the
 [MCP plugin](../krabb-plugins/mcp/README.md#connecting-servers).
 
+`krabb mcp serve [--listen 127.0.0.1:8789 | --stdio]` serves a client's granted
+[remote agents](configuration.md#remote-agents) as an MCP server until interrupted.
+Over HTTP, each request carries the client's token. With `--stdio`, an MCP client starts
+the command and sets `KRABB_MCP_TOKEN`.
+
 `krabb client token <id>` creates or replaces a remote client's bearer token,
 prints it once, and keeps only its hash (`--json` prints `{"client", "token"}`).
 `krabb a2a serve [--listen 127.0.0.1:8788]` serves the client's granted

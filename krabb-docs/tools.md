@@ -89,6 +89,15 @@ Krabb itself owns these tools, and plugins cannot register their names.
 | `browser_scroll` | Scroll an owned tab. |
 | `browser_wait` | Wait for a locator. |
 
+## MCP Plugin
+
+The MCP plugin offers each connected server's tools as `mcp_<server>_<tool>`. Krabb
+cannot verify what a server's tool does, so every MCP tool asks for approval unless the
+approval mode is `auto`.
+
+As a server, `krabb mcp serve` offers MCP clients `agents_list`, `agent_send`, `task_read`, and
+`task_cancel`, which reach only the named agents and tasks of the client's token.
+
 ## Runner Plugin
 
 | Tool | Purpose |
@@ -113,13 +122,3 @@ Runner offers each declared operation as `runner_<operation>`.
 | `computer_scroll` | Scroll by display steps. |
 | `computer_keypress` | Press a key or key combination. |
 | `computer_type` | Type text. |
-
-## Experimental
-
-These plugins are outside the supported v0.1 scope.
-
-### MCP
-
-The MCP plugin offers each connected server's tools as `mcp_<server>_<tool>`. Krabb
-cannot verify what a server's tool does, so every MCP tool asks for approval unless the
-approval mode is `auto`.
