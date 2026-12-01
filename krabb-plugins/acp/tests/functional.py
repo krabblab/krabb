@@ -28,6 +28,9 @@ workspace = os.path.join(home, "workspace")
 
 os.makedirs(os.path.join(workspace, "sub"))
 
+with open(os.path.join(workspace, "sub", "marker"), "w") as marker:
+    marker.write("")
+
 with open(os.path.join(workspace, "notes.txt"), "w", newline="\n") as notes:
     notes.write("first\nsecond\nthird\n")
 

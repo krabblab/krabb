@@ -134,7 +134,8 @@ def prompt(session, cwd):
     expect("error" in gone, f"a released terminal still answered: {gone}")
 
     # The terminal runs where the agent asked, and nothing runs when that directory is missing.
-    here = "import os; print('ran in', os.path.basename(os.getcwd()))"
+    # A marker only `sub` holds shows the directory, since the macOS sandbox refuses getcwd.
+    here = "import os; print('ran in', 'sub' if os.path.exists('marker') else 'another place')"
 
     inside = run(session, os.path.join(cwd, "sub"), here)
 
