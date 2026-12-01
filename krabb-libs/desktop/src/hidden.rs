@@ -560,12 +560,19 @@ impl Held {
             return Err(io::Error::last_os_error());
         }
 
-        let mut held = Self { own, thread, saved: [0; 256] };
+        let mut saved = [0_u8; 256];
 
         // SAFETY: SAVED holds the 256 keys the call fills.
-        if unsafe { GetKeyboardState(held.saved.as_mut_ptr()) } == 0 {
-            return Err(io::Error::last_os_error());
+        if unsafe { GetKeyboardState(saved.as_mut_ptr()) } == 0 {
+            let error = io::Error::last_os_error();
+
+            // SAFETY: the threads were attached above and nothing was changed yet.
+            unsafe { AttachThreadInput(own, thread, 0) };
+
+            return Err(error);
         }
+
+        let held = Self { own, thread, saved };
 
         let mut state = held.saved;
 

@@ -2,7 +2,7 @@
 
 use std::ffi::c_void;
 
-use objc2_core_foundation::{CFDictionary, CFNumber, CFNumberType, CFString, CGRect};
+use objc2_core_foundation::{CFDictionary, CFNumber, CFNumberType, CFString, CFType, CGRect};
 
 use objc2_core_graphics::{
     CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption,
@@ -46,10 +46,10 @@ fn window(entry: &CFDictionary) -> Option<Window> {
 
     let mut rect = CGRect::default();
 
-    let bounds = value(entry, bounds)?.cast::<CFDictionary>();
+    let bounds = value(entry, bounds)?.downcast_ref::<CFDictionary>()?;
 
-    // SAFETY: the bounds entry is a dictionary, and RECT is valid to write.
-    if !unsafe { CGRectMakeWithDictionaryRepresentation(bounds.as_ref(), &mut rect) } {
+    // SAFETY: RECT is valid to write.
+    if !unsafe { CGRectMakeWithDictionaryRepresentation(Some(bounds), &mut rect) } {
         return None;
     }
 
@@ -66,28 +66,26 @@ fn window(entry: &CFDictionary) -> Option<Window> {
     })
 }
 
-fn value(entry: &CFDictionary, key: &CFString) -> Option<*const c_void> {
+/// The value under KEY, checked for its type by the caller before use.
+fn value<'a>(entry: &'a CFDictionary, key: &CFString) -> Option<&'a CFType> {
     // SAFETY: KEY is a live string, and the dictionary keeps what it returns alive.
-    let found = unsafe { entry.value((key as *const CFString).cast()) };
+    let found = unsafe { entry.value((key as *const CFString).cast()) }.cast::<CFType>();
 
-    (!found.is_null()).then_some(found)
+    // SAFETY: every dictionary value is a Core Foundation object, alive while ENTRY is.
+    unsafe { found.as_ref() }
 }
 
 fn number(entry: &CFDictionary, key: &CFString) -> Option<i32> {
-    let found = value(entry, key)?.cast::<CFNumber>();
+    let found = value(entry, key)?.downcast_ref::<CFNumber>()?;
     let mut number = 0_i32;
 
-    // SAFETY: the entry is a number, and NUMBER holds the type asked for.
-    let read = unsafe {
-        (*found).value(CFNumberType::IntType, (&mut number as *mut i32).cast::<c_void>())
-    };
+    // SAFETY: NUMBER holds the type asked for.
+    let read =
+        unsafe { found.value(CFNumberType::IntType, (&mut number as *mut i32).cast::<c_void>()) };
 
     read.then_some(number)
 }
 
 fn text(entry: &CFDictionary, key: &CFString) -> Option<String> {
-    let found = value(entry, key)?.cast::<CFString>();
-
-    // SAFETY: the entry is a string the dictionary keeps alive.
-    Some(unsafe { (*found).to_string() })
+    Some(value(entry, key)?.downcast_ref::<CFString>()?.to_string())
 }

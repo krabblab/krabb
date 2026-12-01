@@ -8,7 +8,10 @@ use std::{
     ffi::OsString,
     fs,
     io::Write,
-    os::unix::fs::{PermissionsExt, chown},
+    os::unix::{
+        fs::{PermissionsExt, chown},
+        process::CommandExt,
+    },
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
 };
@@ -147,27 +150,18 @@ fn setup(arguments: &[OsString]) -> Result<(), String> {
         return Err("The desktop account must be its own account, not root or yours.".into());
     }
 
-    skip_setup_screens(&home)?;
+    // The account owns its home and may plant links there, so everything written inside it
+    // is written as the account: a link can then reach only what the account could anyway.
+    skip_setup_screens(&home, user)?;
 
     let helper = install_helper()?;
     let socket = session::socket(&account);
 
     socket_folder(&socket, user)?;
 
-    let agent = launch_agent(&home, &helper, &socket, owner)?;
+    let agent = launch_agent(&home, user, &helper, &socket, owner)?;
 
-    chown_tree(&home.join("Library"), user)?;
-
-    // launchd loads an agent only when its file is owned by the account or root and nobody
-    // else may write it; root keeps the account from changing whom its helper answers.
-    chown(&agent, Some(0), Some(0)).map_err(|error| error.to_string())?;
-
-    // A session already open picks the helper up now; a new one loads it at sign-in.
-    let _ = Command::new("/bin/launchctl")
-        .args(["bootstrap", &format!("gui/{user}")])
-        .arg(&agent)
-        .stderr(Stdio::null())
-        .status();
+    reload(user, &agent);
 
     println!(
         "The account {account} is ready. Two steps remain for a person:\n\
@@ -222,14 +216,15 @@ fn create(account: &str) -> Result<(), String> {
     run(Command::new("/usr/sbin/createhomedir").args(["-c", "-u", account]))
 }
 
-fn skip_setup_screens(home: &Path) -> Result<(), String> {
+fn skip_setup_screens(home: &Path, user: u32) -> Result<(), String> {
     let preferences = home.join("Library/Preferences/com.apple.SetupAssistant");
 
+    let write = |values: &[&str]| {
+        run(as_account(user, home, "/usr/bin/defaults").arg("write").arg(&preferences).args(values))
+    };
+
     for key in SETUP_SCREENS {
-        run(Command::new("/usr/bin/defaults")
-            .arg("write")
-            .arg(&preferences)
-            .args([key, "-bool", "true"]))?;
+        write(&[key, "-bool", "true"])?;
     }
 
     let versions = [
@@ -245,16 +240,10 @@ fn skip_setup_screens(home: &Path) -> Result<(), String> {
 
         let version = String::from_utf8_lossy(&version.stdout).trim().to_owned();
 
-        run(Command::new("/usr/bin/defaults")
-            .arg("write")
-            .arg(&preferences)
-            .args([key, &version]))?;
+        write(&[key, &version])?;
     }
 
-    run(Command::new("/usr/bin/defaults")
-        .arg("write")
-        .arg(&preferences)
-        .args(["LastPrivacyBundleVersion", "2"]))
+    write(&["LastPrivacyBundleVersion", "2"])
 }
 
 /// Copies this binary where the desktop account can run it and only root can change it.
@@ -300,16 +289,23 @@ fn real_folder(folder: &Path, user: u32, mode: u32) -> Result<(), String> {
     fs::set_permissions(folder, fs::Permissions::from_mode(mode)).map_err(|error| error.to_string())
 }
 
-fn launch_agent(home: &Path, helper: &Path, socket: &Path, owner: u32) -> Result<PathBuf, String> {
+fn launch_agent(
+    home: &Path,
+    user: u32,
+    helper: &Path,
+    socket: &Path,
+    owner: u32,
+) -> Result<PathBuf, String> {
     let folder = home.join("Library/LaunchAgents");
 
-    fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    run(as_account(user, home, "/bin/mkdir").arg("-p").arg(&folder))?;
 
     let agent = folder.join(format!("{LABEL}.plist"));
 
     let plist = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+    "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
     <key>Label</key>
@@ -338,23 +334,78 @@ fn launch_agent(home: &Path, helper: &Path, socket: &Path, owner: u32) -> Result
         socket = socket.display(),
     );
 
-    let _ = fs::remove_file(&agent);
-
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&agent)
+    // tee writes as the account and is replaced whole, so a link at the path only ever reaches
+    // the account's own files.
+    let mut writer = as_account(user, home, "/usr/bin/tee")
+        .arg(&agent)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
         .map_err(|error| error.to_string())?;
 
-    file.write_all(plist.as_bytes()).map_err(|error| error.to_string())?;
-    fs::set_permissions(&agent, fs::Permissions::from_mode(0o644))
+    writer
+        .stdin
+        .take()
+        .ok_or("Could not write the launch agent.")?
+        .write_all(plist.as_bytes())
         .map_err(|error| error.to_string())?;
+
+    let status = writer.wait().map_err(|error| error.to_string())?;
+
+    if !status.success() {
+        return Err(format!("Could not write the launch agent: {status}."));
+    }
+
+    run(as_account(user, home, "/bin/chmod").arg("644").arg(&agent))?;
 
     Ok(agent)
 }
 
-fn chown_tree(folder: &Path, user: u32) -> Result<(), String> {
-    run(Command::new("/usr/sbin/chown").arg("-R").arg(format!("{user}:{STAFF}")).arg(folder))
+/// Loads AGENT into the account's open session, if there is one; a new session loads it at
+/// sign-in.
+fn reload(user: u32, agent: &Path) {
+    let domain = format!("gui/{user}");
+
+    let open = Command::new("/bin/launchctl")
+        .args(["print", &domain])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+
+    if !open {
+        return;
+    }
+
+    let _ = Command::new("/bin/launchctl")
+        .args(["bootout", &format!("{domain}/{LABEL}")])
+        .stderr(Stdio::null())
+        .status();
+
+    let loaded = Command::new("/bin/launchctl")
+        .args(["bootstrap", &domain])
+        .arg(agent)
+        .status()
+        .is_ok_and(|status| status.success());
+
+    if !loaded {
+        eprintln!("The helper starts at the account's next sign-in; sign it out to load it now.");
+    }
+}
+
+/// PROGRAM run as the account USER, so it can reach only what that account may.
+fn as_account(user: u32, home: &Path, program: &str) -> Command {
+    let mut command = Command::new(program);
+
+    command
+        .uid(user)
+        .gid(STAFF)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        .current_dir(home);
+
+    command
 }
 
 fn run(command: &mut Command) -> Result<(), String> {

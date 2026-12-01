@@ -30,6 +30,9 @@ pub const PROTOCOL: u32 = 1;
 /// Where setup installs the helper, with one folder per desktop account for its socket.
 pub const FOLDER: &str = "/Library/Application Support/Krabb Computer";
 
+const FOREIGN: &str =
+    "The desktop helper is from another Krabb version; run the desktop setup again.";
+
 /// The longest message either side reads.
 const LIMIT: u64 = 256 * 1024;
 
@@ -120,9 +123,7 @@ fn answer(stream: &UnixStream, session: &impl Session) -> io::Result<()> {
     let line = read_line(stream)?;
 
     let result = match serde_json::from_str::<Asked>(&line) {
-        Ok(asked) if asked.protocol != PROTOCOL => Err(io::Error::other(
-            "The desktop helper is from another Krabb version; run the desktop setup again.",
-        )),
+        Ok(asked) if asked.protocol != PROTOCOL => Err(io::Error::other(FOREIGN)),
 
         Ok(Asked { request: Request::Windows, .. }) => session.windows().map(|mut windows| {
             windows.truncate(WINDOWS);
@@ -217,9 +218,7 @@ impl Helper {
         }
 
         if answer.protocol != PROTOCOL {
-            return Err(io::Error::other(
-                "The desktop helper is from another Krabb version; run the desktop setup again.",
-            ));
+            return Err(io::Error::other(FOREIGN));
         }
 
         Ok(answer)

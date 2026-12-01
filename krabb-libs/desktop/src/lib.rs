@@ -2,8 +2,8 @@
 //!
 //! On Windows, a hidden desktop keeps the programs Krabb starts out of the person's sight and
 //! reach. Screenshots draw each window with `PrintWindow` into one picture, and input goes to
-//! the window under the point as window messages, with modifiers held in the keyboard state. Most ordinary programs work; ones that read
-//! raw input or draw only through the GPU may not.
+//! the window under the point as window messages, with modifiers held in the keyboard state.
+//! Most ordinary programs work; ones that read raw input or draw only through the GPU may not.
 //!
 //! On macOS, a dedicated account's own login session plays that part. The plugin reaches it
 //! through Screen Sharing on this machine with the Remote Framebuffer protocol, so the person's
