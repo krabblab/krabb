@@ -28,7 +28,7 @@ pub(super) fn defer(params: &Value, state: &State) -> io::Result<Value> {
 }
 
 /// Applies a saved control, then stops an active step and wakes the worker as needed.
-fn apply<R: serde::Serialize>(
+pub(super) fn apply<R: serde::Serialize>(
     state: &State,
     id: &str,
     control: impl FnOnce(&mut Store) -> io::Result<R>,
@@ -102,12 +102,15 @@ struct MessageControl {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Submission {
-    session: String,
-    client: String,
-    plugin: String,
-    id: String,
-    text: String,
+pub(super) struct Submission {
+    pub(super) session: String,
+    pub(super) client: String,
+    pub(super) plugin: String,
+    pub(super) id: String,
+    pub(super) text: String,
+    /// A named agent's instructions, set only by the host for remote clients.
+    #[serde(skip)]
+    pub(super) instructions: Option<String>,
 }
 
 pub(super) fn enqueue(params: &Value, state: &State) -> io::Result<Value> {
@@ -117,7 +120,11 @@ pub(super) fn enqueue(params: &Value, state: &State) -> io::Result<Value> {
     enqueue_in(request, state, &mut store)
 }
 
-fn enqueue_in(request: Submission, state: &State, store: &mut Store) -> io::Result<Value> {
+pub(super) fn enqueue_in(
+    request: Submission,
+    state: &State,
+    store: &mut Store,
+) -> io::Result<Value> {
     use super::super::*;
     use std::sync::atomic::Ordering;
 
@@ -197,10 +204,18 @@ fn enqueue_in(request: Submission, state: &State, store: &mut Store) -> io::Resu
 
     history.push(input.clone());
 
+    // An agent's instructions frame the goal the model reads, apart from the person's text.
+    let goal = tasks::goal(request.text);
+
+    let instruction = match &request.instructions {
+        Some(instructions) => format!("Agent instructions:\n{instructions}\n\nRequest:\n{goal}"),
+        None => goal,
+    };
+
     let route = routing::Route {
         kind: routing::Kind::Fast,
         message: String::new(),
-        instruction: tasks::goal(request.text),
+        instruction,
         language: None,
     };
 

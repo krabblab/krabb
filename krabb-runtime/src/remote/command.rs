@@ -23,6 +23,7 @@ pub(crate) async fn run(command: Command, root: &Path, json: bool) -> Result<(),
                 println!("{token}");
                 println!("Store it now, since Krabb keeps only its hash.");
                 println!("Any earlier token for this client no longer works.");
+                println!("Restart Krabb with `krabb service restart` so it takes the new token.");
             }
         }
     }

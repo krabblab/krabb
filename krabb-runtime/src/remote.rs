@@ -63,6 +63,13 @@ pub(crate) fn validate(
             ));
         }
 
+        if client.token.is_some() && client.approval.as_deref() == Some("prompt") {
+            return Err(format!(
+                "Client `{id}` is a remote client, which cannot answer approval prompts.\nSet its \
+                 approval to off or auto."
+            ));
+        }
+
         if client.token.as_deref().is_some_and(|hash| !stored(hash)) {
             return Err(format!(
                 "Client `{id}` has an invalid token.\nRun `krabb client token {id}` to set a new \
