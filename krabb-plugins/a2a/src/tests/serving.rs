@@ -93,10 +93,7 @@ fn send(immediately: bool) -> Value {
 async fn the_server_answers_cards_calls_and_refusals_like_an_a2a_agent() {
     let (address, tasks) = server().await;
 
-    let card = "GET /agents/travel/.well-known/agent-card.json HTTP/1.1
-Host: x
-
-";
+    let card = "GET /agents/travel/.well-known/agent-card.json HTTP/1.1\r\nHost: x\r\n\r\n";
 
     let (status, card) = exchange(&address, card).await;
 
