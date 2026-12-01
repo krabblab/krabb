@@ -64,6 +64,12 @@ Krabb itself owns these tools, and plugins cannot register their names.
 | --- | --- |
 | `data_query` | Create, explore, and change structured databases, tables, and records. |
 
+## AG-UI Plugin
+
+| Tool | Purpose |
+| --- | --- |
+| `state_update` | Change the shared state of an AG-UI frontend with JSON Patch operations. |
+
 ## Experimental
 
 These plugins are outside the supported v0.1 scope.

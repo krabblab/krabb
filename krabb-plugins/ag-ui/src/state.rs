@@ -6,7 +6,7 @@ use krabb_core::types::ToolSpec;
 use serde_json::{Value, json};
 
 /// The tool the model calls to change the state.
-pub(crate) const TOOL: &str = "update_state";
+pub(crate) const TOOL: &str = "state_update";
 
 /// The most operations one call may make.
 const OPERATIONS: usize = 64;

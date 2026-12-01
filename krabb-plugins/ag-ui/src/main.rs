@@ -40,7 +40,9 @@ impl Security {
     fn parse(token: String, origins: &str) -> krabb_core::Result<Self> {
         if token.len() < 32 || !token.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(krabb_core::Error::Denied(
-                "Set KRABB_AG_UI_TOKEN to a random token of at least 32 ASCII characters.".into(),
+                "AG-UI needs a token to protect its endpoint.\n\
+                 Set KRABB_AG_UI_TOKEN to a random token of at least 32 ASCII characters."
+                    .into(),
             ));
         }
 
@@ -53,7 +55,9 @@ impl Security {
 
         if origins.iter().any(|origin| !loopback_origin(origin) || origin.contains(['\r', '\n'])) {
             return Err(krabb_core::Error::Denied(
-                "AG-UI origins must be loopback HTTP origins.".into(),
+                "AG-UI origins must be loopback HTTP origins.\n\
+                 Set KRABB_AG_UI_ORIGINS to origins such as http://localhost:3000."
+                    .into(),
             ));
         }
 
@@ -66,6 +70,11 @@ const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 #[cfg(test)]
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(100);
 const HEADER_LIMIT: usize = 8 * 1024;
+
+/// What a browser frontend may send, for every answer and its preflight.
+const CORS: &str = "Access-Control-Allow-Methods: POST, DELETE, OPTIONS\r\n\
+                    Access-Control-Allow-Headers: Authorization, Content-Type, Accept\r\n";
+
 const BODY_LIMIT: usize = 128 * 1024;
 
 /// Windows gives the main thread 1 MiB of stack, which the plugin's futures outgrow, so they
@@ -139,7 +148,12 @@ async fn start_command(
     let bound_address = start_listener(address, emitter.clone(), Security::configured()?).await?;
     let mut emitter = emitter;
 
-    emitter.event(json!({"text":format!("AG-UI listening on {bound_address}")})).await?;
+    let started = format!(
+        "✓ Serving AG-UI on http://{bound_address}.\n\
+         Point your AG-UI frontend there with KRABB_AG_UI_TOKEN as its bearer token.\n"
+    );
+
+    emitter.event(json!({"text": started})).await?;
 
     tokio::signal::ctrl_c().await.map_err(|error| {
         krabb_core::Error::Protocol(format!("AG-UI shutdown signal failed: {error}."))
@@ -150,7 +164,10 @@ async fn start_command(
 
 fn listen_address(value: Option<&str>) -> krabb_core::Result<SocketAddr> {
     value.unwrap_or("127.0.0.1:8787").parse::<SocketAddr>().map_err(|error| {
-        krabb_core::Error::Denied(format!("Invalid AG-UI listen address: {error}."))
+        krabb_core::Error::Denied(format!(
+            "The AG-UI listen address is invalid because {error}.\n\
+             Set KRABB_AG_UI_LISTEN to an address such as 127.0.0.1:8787."
+        ))
     })
 }
 
@@ -666,7 +683,7 @@ async fn write_response(
         .unwrap_or_default();
 
     let response = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {content_length}\r\n{access_control_origin}Access-Control-Allow-Methods: POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Accept\r\nConnection: close\r\n\r\n{body}"
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {content_length}\r\n{access_control_origin}{CORS}Connection: close\r\n\r\n{body}"
     );
 
     stream
@@ -680,7 +697,7 @@ async fn write_sse_headers(stream: &mut TcpStream, origin: Option<&str>) -> krab
         .map(|value| format!("Access-Control-Allow-Origin: {value}\r\nVary: Origin\r\n"))
         .unwrap_or_default();
     let headers = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nTransfer-Encoding: chunked\r\n{access_control_origin}Access-Control-Allow-Methods: POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Accept\r\nConnection: close\r\n\r\n"
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nTransfer-Encoding: chunked\r\n{access_control_origin}{CORS}Connection: close\r\n\r\n"
     );
 
     stream.write_all(headers.as_bytes()).await?;
@@ -854,9 +871,10 @@ impl RunInput {
                 }
 
                 if name == state::TOOL {
-                    return Err(krabb_core::Error::Protocol(
-                        "AG-UI tool name update_state is the plugin's own.".into(),
-                    ));
+                    return Err(krabb_core::Error::Protocol(format!(
+                        "AG-UI tool name {} is the plugin's own.",
+                        state::TOOL
+                    )));
                 }
 
                 Ok(ToolSpec {

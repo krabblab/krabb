@@ -56,10 +56,10 @@ def host():
     for line in process.stdout:
         message = json.loads(line)
 
-        found = re.search(r"AG-UI listening on (\S+)", line)
+        found = re.search(r"Serving AG-UI on http://([0-9.:\[\]]+)\.", line)
 
         if found:
-            address.put(found.group(1).rstrip('"}'))
+            address.put(found.group(1))
 
         if message.get("method") != "host/model_stream":
             continue
@@ -109,7 +109,7 @@ try:
     endpoint = address.get(timeout=30)
 
     # The model changes the shared state, then answers with the change applied.
-    replies.put({"events": [{"kind": "tool", "name": "update_state", "id": "change",
+    replies.put({"events": [{"kind": "tool", "name": "state_update", "id": "change",
                              "args": {"operations": [
                                  {"op": "add", "path": "/items/-", "value": "milk"}]}}]})
 
