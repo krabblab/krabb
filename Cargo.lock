@@ -2227,11 +2227,14 @@ version = "0.1.0-rc.5"
 dependencies = [
  "futures-util",
  "krabb-core",
+ "krabb-file",
  "krabb-log",
  "krabb-process",
  "reqwest",
+ "serde",
  "serde_json",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

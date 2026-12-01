@@ -121,4 +121,6 @@ These plugins are outside the supported v0.1 scope.
 
 ### MCP
 
-The MCP plugin bridges requests to MCP servers and offers no model tools of its own.
+The MCP plugin offers each connected server's tools as `mcp_<server>_<tool>`. Krabb
+cannot verify what a server's tool does, so every MCP tool asks for approval unless the
+approval mode is `auto`.

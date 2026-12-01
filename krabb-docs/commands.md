@@ -868,6 +868,12 @@ agent; an authentication-required session error is reported by the adapter.
 `krabb ag-ui` serves until
 interrupted, with bounded model work for each HTTP run.
 
+`krabb mcp add <name> (--command <program> [args...] | --url <url> [--token <token>])`
+connects an MCP server and offers its tools to the model as `mcp_<server>_<tool>`,
+each asking for approval. `krabb mcp list`, `refresh [<name>...]`, and `remove <name>`
+manage connected servers. Restart Krabb after a change so the model sees it. See the
+[MCP plugin](../krabb-plugins/mcp/README.md#connecting-servers).
+
 `krabb client token <id>` creates or replaces a remote client's bearer token,
 prints it once, and keeps only its hash (`--json` prints `{"client", "token"}`).
 `krabb a2a serve [--listen 127.0.0.1:8788]` serves the client's granted

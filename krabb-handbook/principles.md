@@ -73,8 +73,9 @@ conditional on that plugin being installed.
 - Support public/private Git revisions, verified archives, and local links.
   Source builds may use recognized Cargo builds; arbitrary install scripts are
   prohibited.
-- The MCP plugin supports stdio and Streamable HTTP, tools, resources,
-  prompts, OAuth where applicable, cancellation, and negotiation.
+- The MCP plugin connects stdio and Streamable HTTP servers and offers their
+  tools to the model under Krabb's approvals. It does not offer their resources
+  or prompts, and it authenticates with a bearer token only.
 
 ## Engineering, Governance, And Delivery
 
