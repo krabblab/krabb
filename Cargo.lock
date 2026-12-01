@@ -2476,6 +2476,7 @@ dependencies = [
  "krabb-file",
  "krabb-log",
  "krabb-migrations",
+ "krabb-plugin-a2a",
  "krabb-plugin-runner",
  "krabb-process",
  "krabb-text",
