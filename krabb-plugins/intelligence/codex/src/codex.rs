@@ -1339,10 +1339,13 @@ mod tests {
         );
     }
 
-    /// Writes SCRIPT as a program and returns the path to run it by: the script itself on Unix,
-    /// and on Windows a batch file beside it that runs it with Git's `sh`.
-    fn write_binary(path: &std::path::Path, script: &str) -> std::io::Result<std::path::PathBuf> {
-        use std::{fs::OpenOptions, io::Write};
+    #[cfg(unix)]
+    fn write_binary(path: &std::path::Path, script: &str) -> std::io::Result<()> {
+        use std::{
+            fs::{OpenOptions, Permissions},
+            io::Write,
+            os::unix::fs::PermissionsExt,
+        };
 
         let staging = path.with_extension("staging");
         let mut file = OpenOptions::new().create_new(true).write(true).open(&staging)?;
@@ -1350,36 +1353,8 @@ mod tests {
         file.write_all(script.as_bytes())?;
         file.sync_all()?;
         drop(file);
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-
-            std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o700))?;
-            std::fs::rename(staging, path)?;
-
-            Ok(path.to_path_buf())
-        }
-
-        #[cfg(windows)]
-        {
-            let script = path.with_extension("sh");
-            let batch = path.with_extension("cmd");
-            let name = script.file_name().unwrap_or_default().to_string_lossy().into_owned();
-
-            std::fs::rename(staging, &script)?;
-            std::fs::write(&batch, format!("@sh \"%~dp0{name}\" %*\r\n"))?;
-
-            Ok(batch)
-        }
-    }
-
-    /// Whether a shell runs the fake programs here; Windows has one where Git is installed.
-    fn shell() -> bool {
-        std::process::Command::new("sh")
-            .args(["-c", "exit 0"])
-            .output()
-            .is_ok_and(|output| output.status.success())
+        std::fs::set_permissions(&staging, Permissions::from_mode(0o700))?;
+        std::fs::rename(staging, path)
     }
 
     #[test]
@@ -1566,6 +1541,7 @@ mod tests {
         assert!(error.contains("KRABB_CODEX_BINARY"));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn shows_codex_command_help_without_starting_the_cli() {
         let path = std::env::temp_dir().join(format!("krabb-codex-no-cli-{}", std::process::id()));
@@ -1609,12 +1585,9 @@ mod tests {
         assert!(help.contains("Usage: krabb codex models"));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn lists_models_and_explains_app_server_rejections() {
-        if !shell() {
-            return;
-        }
-
         use std::time::{SystemTime, UNIX_EPOCH};
 
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
@@ -1641,7 +1614,7 @@ while IFS= read -r line; do
 done
 "#;
 
-        let path = write_binary(&path, script).unwrap();
+        write_binary(&path, script).unwrap();
 
         let mut server = Server::start_with(path.as_os_str().to_owned(), None).await.unwrap();
 
@@ -1716,12 +1689,9 @@ done
         assert_eq!(parsed.workspace, None);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn coalesces_a_long_app_server_stream_within_the_event_budget() {
-        if !shell() {
-            return;
-        }
-
         use std::time::{SystemTime, UNIX_EPOCH};
 
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
@@ -1780,7 +1750,7 @@ while IFS= read -r line; do
 done
 "#;
 
-        let path = write_binary(&path, script).unwrap();
+        write_binary(&path, script).unwrap();
 
         let mut server = Server::start_with(path.as_os_str().to_owned(), None).await.unwrap();
 
@@ -1829,12 +1799,9 @@ done
         let _ = std::fs::remove_file(path);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn streams_more_text_deltas_than_the_turn_event_limit() {
-        if !shell() {
-            return;
-        }
-
         use std::time::{SystemTime, UNIX_EPOCH};
 
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
@@ -1868,7 +1835,7 @@ while IFS= read -r line; do
 done
 "#;
 
-        let path = write_binary(&path, script).unwrap();
+        write_binary(&path, script).unwrap();
 
         let mut server = Server::start_with(path.as_os_str().to_owned(), None).await.unwrap();
 
@@ -1902,12 +1869,9 @@ done
         let _ = std::fs::remove_file(path);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn waiting_for_a_host_tool_does_not_count_against_the_turn_limit() {
-        if !shell() {
-            return;
-        }
-
         use krabb_core::{
             jsonl,
             types::{Hello, Protocol, Request, Response},
@@ -1944,7 +1908,7 @@ while IFS= read -r line; do
 done
 "#;
 
-        let path = write_binary(&path, script).unwrap();
+        write_binary(&path, script).unwrap();
 
         let binary = path.as_os_str().to_owned();
         let (server_read, mut client_write) = duplex(64 * 1024);
@@ -2029,12 +1993,9 @@ done
         let _ = std::fs::remove_file(path);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn rejects_unknown_mcp_configuration_before_starting_a_thread() {
-        if !shell() {
-            return;
-        }
-
         use std::time::{SystemTime, UNIX_EPOCH};
 
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
@@ -2063,7 +2024,7 @@ while IFS= read -r line; do
 done
 "#;
 
-        let binary = write_binary(&binary, script).unwrap();
+        write_binary(&binary, script).unwrap();
 
         for config in [json!({}), json!({"config": {"mcp_servers": []}})] {
             std::fs::write(root.join("codex.config"), config.to_string()).unwrap();
@@ -2096,12 +2057,9 @@ done
         let _ = std::fs::remove_dir_all(root);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn the_connection_test_needs_a_signed_in_account() {
-        if !shell() {
-            return;
-        }
-
         use std::time::{SystemTime, UNIX_EPOCH};
 
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
@@ -2132,8 +2090,8 @@ done
         let signed_out = std::env::temp_dir()
             .join(format!("krabb-codex-check-out-{}-{nonce}", std::process::id()));
 
-        let signed = write_binary(&signed, &fake(r#"{"type":"chatgpt"}"#)).unwrap();
-        let signed_out = write_binary(&signed_out, &fake("null")).unwrap();
+        write_binary(&signed, &fake(r#"{"type":"chatgpt"}"#)).unwrap();
+        write_binary(&signed_out, &fake("null")).unwrap();
 
         assert!(super::check_with(signed.as_os_str().to_owned(), None).await.is_ok());
 
@@ -2148,12 +2106,9 @@ done
         let _ = std::fs::remove_file(signed_out);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn generates_in_the_active_workspace_with_host_tools() {
-        if !shell() {
-            return;
-        }
-
         use std::time::{SystemTime, UNIX_EPOCH};
 
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
@@ -2191,8 +2146,7 @@ done
 "#;
 
         std::fs::create_dir(&root).unwrap();
-
-        let binary = write_binary(&binary, script).unwrap();
+        write_binary(&binary, script).unwrap();
 
         let (output, mut events) = mpsc::channel(8);
         let mut session = super::Session::new(binary.as_os_str().to_owned(), None);
@@ -2332,12 +2286,9 @@ done
         let _ = std::fs::remove_dir_all(root);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn completes_device_code_login_through_the_app_server() {
-        if !shell() {
-            return;
-        }
-
         use std::time::{SystemTime, UNIX_EPOCH};
 
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
@@ -2364,7 +2315,7 @@ while IFS= read -r line; do
 done
 "#;
 
-        let path = write_binary(&path, script).unwrap();
+        write_binary(&path, script).unwrap();
 
         let (output, mut events) = mpsc::channel(8);
         let mut emitter = crate::Emitter::new(output);
