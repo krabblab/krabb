@@ -581,6 +581,7 @@ async fn write_message(writer: &mut ChildStdin, message: Value) -> krabb_core::R
 #[cfg(test)]
 mod tests {
     mod replies;
+    #[cfg(unix)]
     use super::run_command;
 
     use super::{
@@ -591,19 +592,8 @@ mod tests {
     use krabb_core::plugin::Emitter;
     use serde_json::json;
 
+    #[cfg(unix)]
     use std::{fs, time::SystemTime};
-
-    /// The shell that runs the fake agents: Windows has one where Git is installed.
-    fn shell() -> Option<String> {
-        let program = if cfg!(windows) { "sh" } else { "/bin/sh" };
-
-        let works = std::process::Command::new(program)
-            .args(["-c", "exit 0"])
-            .output()
-            .is_ok_and(|output| output.status.success());
-
-        works.then(|| program.to_owned())
-    }
 
     #[test]
     fn describes_the_acp_agent_command() {
@@ -805,12 +795,9 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn rejects_unterminated_oversized_agent_output_without_waiting_for_eof() {
-        let Some(shell) = shell() else {
-            return;
-        };
-
         let directory = std::env::temp_dir();
         let request = RunRequest { prompt: "test".into(), session: None, workspace: directory };
         let (sender, _events) = tokio::sync::mpsc::channel(1);
@@ -822,7 +809,7 @@ mod tests {
 
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            run_command(request, &mut emitter, shell.clone().into(), vec!["-c".into(), script]),
+            run_command(request, &mut emitter, "/bin/sh".into(), vec!["-c".into(), script]),
         )
         .await
         .expect("oversized frames must be rejected before EOF");
@@ -830,12 +817,9 @@ mod tests {
         assert!(result.unwrap_err().to_string().contains("Frame exceeds"));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn runs_an_external_agent_through_the_acp_v1_lifecycle() {
-        let Some(shell) = shell() else {
-            return;
-        };
-
         let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
         let directory = std::env::temp_dir().join(format!("krabb-acp-test-{nonce}"));
 
@@ -876,9 +860,8 @@ mod tests {
         let (sender, mut events) = tokio::sync::mpsc::channel(4);
         let mut emitter = Emitter::new(sender);
 
-        let result = run_command(request, &mut emitter, shell.clone().into(), arguments.clone())
-            .await
-            .unwrap();
+        let result =
+            run_command(request, &mut emitter, "/bin/sh".into(), arguments.clone()).await.unwrap();
 
         assert_eq!(result["text"], "hello");
         assert_eq!(result["sessionId"], "session-1");
@@ -897,9 +880,8 @@ mod tests {
         let (sender, mut events) = tokio::sync::mpsc::channel(4);
         let mut emitter = Emitter::new(sender);
 
-        let result = run_command(request, &mut emitter, shell.clone().into(), arguments.clone())
-            .await
-            .unwrap();
+        let result =
+            run_command(request, &mut emitter, "/bin/sh".into(), arguments.clone()).await.unwrap();
 
         assert_eq!(result["text"], "hello");
         assert_eq!(result["sessionId"], "resume-2");
@@ -924,7 +906,7 @@ mod tests {
             let (sender, _) = tokio::sync::mpsc::channel(4);
             let mut emitter = Emitter::new(sender);
 
-            let error = run_command(request, &mut emitter, shell.clone().into(), arguments.clone())
+            let error = run_command(request, &mut emitter, "/bin/sh".into(), arguments.clone())
                 .await
                 .unwrap_err();
 
