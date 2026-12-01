@@ -5,9 +5,11 @@
 > components included in v0.1.
 
 The computer plugin provides bounded pointer, keyboard, window-list, and
-screenshot tools. Linux runs an isolated X11 session owned by the plugin.
-macOS and Windows can use an interactive backend that controls the signed-in
-desktop after explicit operator opt-in and OS permission grants.
+screenshot tools. By default every operating system runs the session on an
+isolated desktop the person never sees: an X11 session owned by the plugin on
+Linux, a hidden desktop on Windows, and a dedicated account's own session on
+macOS. Each can instead control the signed-in desktop after explicit operator
+opt-in and, on macOS and Windows, OS permission grants.
 
 ## Table Of Contents
 
@@ -35,6 +37,63 @@ and a private Xauthority cookie. It never connects to the user's ambient
 application in the session, configure its absolute executable path and optional
 JSON argument array with `KRABB_COMPUTER_STARTUP` and
 `KRABB_COMPUTER_STARTUP_ARGS`. The model cannot choose or change that command.
+
+### Linux Real Desktop
+
+To let Krabb drive the person's own X11 desktop instead, opt in explicitly and
+name its display; Krabb uses `XAUTHORITY`, or `~/.Xauthority`, to reach it:
+
+```bash
+export KRABB_COMPUTER_MODE=interactive
+export KRABB_COMPUTER_ALLOW_HOST_CONTROL=1
+export KRABB_COMPUTER_DISPLAY=:0
+```
+
+The session then moves the real pointer and types into the real windows, so it
+sees whatever the signed-in person sees.
+
+### Windows Isolated Desktop
+
+Windows runs the session on a hidden desktop of its own, which the signed-in
+person never sees and whose input never reaches theirs:
+
+```powershell
+$env:KRABB_COMPUTER_MODE = 'isolated'
+```
+
+`KRABB_COMPUTER_STARTUP` and `KRABB_COMPUTER_STARTUP_ARGS` start one program on
+it, as on Linux. Screenshots draw each window into one picture, and clicks,
+scrolls, keys, and text reach the window under the point as window messages.
+Most ordinary programs work; ones that read raw input or draw only through the
+GPU may not, and key combinations with modifiers such as Ctrl are refused,
+since a window message cannot hold a modifier down for the program.
+
+### macOS Isolated Desktop
+
+macOS runs the session in the login session of a dedicated account, reached
+through Screen Sharing on this Mac. Logging in that way starts the account's own
+session off screen, so the signed-in person's desktop never shows it and never
+receives its input. Set it up once as an administrator:
+
+1. Add a standard account for Krabb in System Settings, Users & Groups, or with
+   `sudo sysadminctl -addUser krabb-desktop -fullName "Krabb Desktop" -password -`.
+2. Sign in to that account once to finish its setup screens, then sign out.
+3. Turn on Screen Sharing in System Settings, General, Sharing, and allow
+   access only for that account and anyone else who needs it.
+4. Run `krabb computer` to save the account name and its password, which Krabb
+   keeps with its other secrets, and select isolated mode:
+
+```sh
+export KRABB_COMPUTER_MODE=isolated
+```
+
+The plugin connects only to Screen Sharing on `127.0.0.1`, and Apple's login
+encrypts the password. Screen Sharing itself also listens on the network, so
+keep the macOS firewall on or restrict access to trusted hosts. Screenshots,
+clicks, drags, scrolling, keys, and key combinations such as `cmd+space` work.
+Screen Sharing sends only pixels, so `computer_windows` is refused; find windows
+in a screenshot instead. `KRABB_COMPUTER_STARTUP` is not available here: add the
+program to the account's Login Items to start it with the session.
 
 ### macOS And Windows Interactive Desktop
 
@@ -120,8 +179,12 @@ KRABB_COMPUTER_PLUGIN="$PWD/target/debug/krabb-plugin-computer" \
   python3 krabb-plugins/computer/tests/integration.py
 ```
 
-The macOS and Windows native input and capture backends compile in the native
-workspace matrix. Their interactive desktop behavior still needs manual checks
-on deployments that opt into host control. See
+The `krabb-desktop` library's tests cover the Screen Sharing client against a
+local fake server on every Unix system, and the Windows hidden desktop on
+Windows. The macOS CI job also logs in to a dedicated account's own session on
+the runner, captures it, and checks that a key combination changes it. The
+interactive backends that control the signed-in desktop compile in the native
+workspace matrix and still need manual checks on deployments that opt into host
+control. See
 [`COMPATIBILITY.md`](../../COMPATIBILITY.md) for the operating-system
 functional checks.
