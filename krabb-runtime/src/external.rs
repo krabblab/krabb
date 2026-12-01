@@ -139,6 +139,8 @@ pub(crate) async fn external_command_at(
         return tui_command(path, &command_args, &root, &config).await;
     }
 
+    let serving = name == "a2a" && command_args.first().is_some_and(|argument| argument == "serve");
+
     let acp_workspace = if name == "acp" {
         let workspace = workspace_root().canonicalize()?;
         let selected = command_args
@@ -227,22 +229,33 @@ pub(crate) async fn external_command_at(
                 },
             )
             .await
-    } else if name == "ag-ui" {
-        let (model_id, _) = selection::current(&config, (None, None), (None, None));
-        let model_path = binary_at(&model_id, &root).ok_or_else(|| {
-            format!("The configured intelligence plugin {model_id} is not installed.")
-        })?;
-        let model = Arc::new(AsyncMutex::new(Some(
-            launch(&root, model_path, &model_id, Some(Capability::Model), false, &config).await?,
-        )));
-        let tools = binary_at("tools", &root).map(|path| async {
-            launch(&root, path, "tools", Some(Capability::Tool), false, &config).await
-        });
+    } else if name == "ag-ui" || serving {
+        // The A2A server reaches agents through the daemon, so only AG-UI needs its own model
+        // and tools.
+        let (model, tools) = if name == "ag-ui" {
+            let (model_id, _) = selection::current(&config, (None, None), (None, None));
+            let model_path = binary_at(&model_id, &root).ok_or_else(|| {
+                format!("The configured intelligence plugin {model_id} is not installed.")
+            })?;
+            let model =
+                launch(&root, model_path, &model_id, Some(Capability::Model), false, &config)
+                    .await?;
+            let tools = binary_at("tools", &root).map(|path| async {
+                launch(&root, path, "tools", Some(Capability::Tool), false, &config).await
+            });
 
-        let tools = Arc::new(AsyncMutex::new(match tools {
-            Some(future) => Some(future.await?),
-            None => None,
-        }));
+            let tools = match tools {
+                Some(future) => Some(future.await?),
+                None => None,
+            };
+
+            (Some(model), tools)
+        } else {
+            (None, None)
+        };
+
+        let model = Arc::new(AsyncMutex::new(model));
+        let tools = Arc::new(AsyncMutex::new(tools));
         let model_process = Arc::clone(&model);
         let tool_process = Arc::clone(&tools);
         let workspace = workspace_root().canonicalize().unwrap_or_else(|_| workspace_root());
