@@ -99,15 +99,17 @@ fn path() -> krabb_core::Result<PathBuf> {
 
 impl Registry {
     pub(crate) fn load() -> krabb_core::Result<Self> {
-        match krabb_file::load(path()?, REGISTRY_LIMIT)? {
+        Self::load_at(&path()?)
+    }
+
+    fn load_at(path: &std::path::Path) -> krabb_core::Result<Self> {
+        match krabb_file::load(path, REGISTRY_LIMIT)? {
             Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
             None => Ok(Self::default()),
         }
     }
 
-    fn save(&self) -> krabb_core::Result<()> {
-        let path = path()?;
-
+    fn save(&self, path: &std::path::Path) -> krabb_core::Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
 
@@ -120,8 +122,8 @@ impl Registry {
             }
         }
 
-        krabb_file::save(&path, serde_json::to_vec_pretty(self)?)?;
-        krabb_file::private(&path)?;
+        krabb_file::save(path, serde_json::to_vec_pretty(self)?)?;
+        krabb_file::private(path)?;
 
         Ok(())
     }
@@ -335,7 +337,16 @@ fn valid_name(name: &str) -> bool {
 
 /// Runs one of Krabb's MCP tools on its server.
 pub(crate) async fn call(client: &Client, tool: &str, params: &Value) -> krabb_core::Result<Value> {
-    let registry = Registry::load()?;
+    call_at(client, &path()?, tool, params).await
+}
+
+async fn call_at(
+    client: &Client,
+    at: &std::path::Path,
+    tool: &str,
+    params: &Value,
+) -> krabb_core::Result<Value> {
+    let registry = Registry::load_at(at)?;
 
     let (server, found) = registry
         .find(tool)
@@ -423,13 +434,21 @@ fn clip(text: &str, limit: usize) -> String {
 
 /// Runs `krabb mcp <subcommand>` and returns the text to show.
 pub(crate) async fn command(client: &Client, args: &[Value]) -> krabb_core::Result<String> {
+    command_at(client, &path()?, args).await
+}
+
+async fn command_at(
+    client: &Client,
+    at: &std::path::Path,
+    args: &[Value],
+) -> krabb_core::Result<String> {
     let args = args.iter().filter_map(Value::as_str).collect::<Vec<_>>();
 
     match args.as_slice() {
-        ["add", name, rest @ ..] => add(client, name, rest).await,
-        ["remove", name] => remove(name),
-        ["refresh", rest @ ..] => refresh(client, rest).await,
-        ["list"] | [] => list(),
+        ["add", name, rest @ ..] => add(client, at, name, rest).await,
+        ["remove", name] => remove(at, name),
+        ["refresh", rest @ ..] => refresh(client, at, rest).await,
+        ["list"] | [] => list(at),
 
         _ => Err(denied(
             "That is not an mcp command.\nRun `krabb mcp add`, `krabb mcp list`, `krabb mcp \
@@ -438,7 +457,12 @@ pub(crate) async fn command(client: &Client, args: &[Value]) -> krabb_core::Resu
     }
 }
 
-async fn add(client: &Client, name: &str, rest: &[&str]) -> krabb_core::Result<String> {
+async fn add(
+    client: &Client,
+    at: &std::path::Path,
+    name: &str,
+    rest: &[&str],
+) -> krabb_core::Result<String> {
     if !valid_name(name) {
         return Err(denied(
             "An MCP server name uses up to 32 lowercase letters, digits, or hyphens.\nRun `krabb \
@@ -447,7 +471,7 @@ async fn add(client: &Client, name: &str, rest: &[&str]) -> krabb_core::Result<S
     }
 
     let transport = transport(rest)?;
-    let mut registry = Registry::load()?;
+    let mut registry = Registry::load_at(at)?;
 
     if registry.servers.iter().any(|server| server.name == name) {
         return Err(denied(format!(
@@ -474,7 +498,7 @@ async fn add(client: &Client, name: &str, rest: &[&str]) -> krabb_core::Result<S
     let count = tools.len();
 
     registry.servers.push(Server { name: name.to_owned(), transport, tools });
-    registry.save()?;
+    registry.save(at)?;
 
     Ok(format!(
         "✓ Connected MCP server {name} with {count} tools.\nRestart Krabb with `krabb service \
@@ -519,8 +543,8 @@ fn transport(rest: &[&str]) -> krabb_core::Result<Transport> {
     }
 }
 
-fn remove(name: &str) -> krabb_core::Result<String> {
-    let mut registry = Registry::load()?;
+fn remove(at: &std::path::Path, name: &str) -> krabb_core::Result<String> {
+    let mut registry = Registry::load_at(at)?;
     let before = registry.servers.len();
 
     registry.servers.retain(|server| server.name != name);
@@ -529,7 +553,7 @@ fn remove(name: &str) -> krabb_core::Result<String> {
         return Err(denied(format!("No MCP server is named {name}.\nRun `krabb mcp list`")));
     }
 
-    registry.save()?;
+    registry.save(at)?;
 
     Ok(format!(
         "✓ Removed MCP server {name}.\nRestart Krabb with `krabb service restart` so its tools \
@@ -539,8 +563,12 @@ fn remove(name: &str) -> krabb_core::Result<String> {
 
 /// Rediscovers each named server, or all of them. One server's failure is reported and leaves
 /// its saved tools as they were.
-async fn refresh(client: &Client, names: &[&str]) -> krabb_core::Result<String> {
-    let mut registry = Registry::load()?;
+async fn refresh(
+    client: &Client,
+    at: &std::path::Path,
+    names: &[&str],
+) -> krabb_core::Result<String> {
+    let mut registry = Registry::load_at(at)?;
     let mut lines = Vec::new();
 
     let chosen = registry
@@ -572,7 +600,7 @@ async fn refresh(client: &Client, names: &[&str]) -> krabb_core::Result<String> 
         }
     }
 
-    registry.save()?;
+    registry.save(at)?;
 
     if lines.is_empty() {
         return Ok("No MCP server matched.\nRun `krabb mcp list` to see them.".into());
@@ -581,8 +609,8 @@ async fn refresh(client: &Client, names: &[&str]) -> krabb_core::Result<String> 
     Ok(lines.join("\n"))
 }
 
-fn list() -> krabb_core::Result<String> {
-    let registry = Registry::load()?;
+fn list(at: &std::path::Path) -> krabb_core::Result<String> {
+    let registry = Registry::load_at(at)?;
 
     if registry.servers.is_empty() {
         return Ok("No MCP servers are connected.\nAdd one with `krabb mcp add`.".into());
@@ -607,6 +635,82 @@ fn list() -> krabb_core::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A registry in a fresh folder of its own, so tests never share one.
+    #[cfg(unix)]
+    fn registry(label: &str) -> PathBuf {
+        let folder = std::env::temp_dir()
+            .join(format!("krabb-mcp-{label}-{}", std::process::id()))
+            .join("data/plugins/mcp");
+
+        let _ = std::fs::remove_dir_all(&folder);
+
+        folder.join("servers.json")
+    }
+
+    #[cfg(unix)]
+    fn fixture() -> Vec<String> {
+        vec![
+            "add".into(),
+            "local".into(),
+            "--command".into(),
+            "python3".into(),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.py").into(),
+        ]
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn commands_connect_list_refresh_and_remove_a_server() {
+        let client = Client::new();
+        let at = registry("commands");
+        let run = |args: Vec<String>| {
+            let client = client.clone();
+            let at = at.clone();
+
+            async move {
+                let args = args.into_iter().map(Value::from).collect::<Vec<_>>();
+
+                command_at(&client, &at, &args).await
+            }
+        };
+
+        let added = run(fixture()).await.unwrap();
+
+        assert!(added.starts_with("✓ Connected MCP server local with 3 tools."), "{added}");
+        assert!(run(fixture()).await.unwrap_err().to_string().contains("already connected"));
+        assert!(run(vec!["list".into()]).await.unwrap().contains("offers 3 tools"));
+
+        let refreshed = run(vec!["refresh".into()]).await.unwrap();
+
+        assert!(refreshed.contains("Refreshed MCP server local with 3 tools"), "{refreshed}");
+        assert!(
+            run(vec!["refresh".into(), "other".into()]).await.unwrap().contains("No MCP server")
+        );
+
+        let echoed = call_at(&client, &at, "mcp_local_echo", &json!({"arguments": {"text": "hi"}}))
+            .await
+            .unwrap();
+
+        assert_eq!(echoed["content"][0]["text"], "echo: hi");
+        assert!(call_at(&client, &at, "mcp_local_missing", &json!({})).await.is_err());
+        assert!(run(vec!["remove".into(), "local".into()]).await.unwrap().contains("Removed"));
+        assert!(run(vec!["remove".into(), "local".into()]).await.is_err());
+        assert!(run(vec!["list".into()]).await.unwrap().contains("No MCP servers"));
+        assert!(run(vec!["unknown".into()]).await.is_err());
+
+        for bad in [
+            vec!["add".into(), "Bad".into(), "--command".into(), "x".into()],
+            vec!["add".into(), "web".into(), "--url".into(), "http://example.com".into()],
+        ] {
+            assert!(run(bad).await.is_err());
+        }
+
+        let mode =
+            std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&at).unwrap().permissions());
+
+        assert_eq!(mode & 0o777, 0o600);
+    }
 
     #[test]
     fn a_saved_registry_reads_back_with_both_transports() {
