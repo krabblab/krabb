@@ -16,6 +16,7 @@ use aes::{
     Aes128,
     cipher::{BlockEncrypt, KeyInit, generic_array::GenericArray},
 };
+
 use md5::{Digest, Md5};
 use num_bigint::BigUint;
 
@@ -113,7 +114,9 @@ impl Viewer {
 
                     COLOUR_MAP => {
                         self.skip(3)?;
+
                         let count = usize::from(self.short()?);
+
                         self.skip(count * 6)?;
                     }
 
@@ -121,6 +124,7 @@ impl Viewer {
 
                     CUT_TEXT => {
                         self.skip(3)?;
+
                         let length = self.long()? as usize;
 
                         if length > TEXT_LIMIT {
@@ -291,6 +295,7 @@ impl Viewer {
         // so each pixel arrives as BGRA bytes like a Windows picture.
         let format =
             [SET_PIXEL_FORMAT, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0];
+
         let encodings = [
             &[SET_ENCODINGS, 0][..],
             &2u16.to_be_bytes(),

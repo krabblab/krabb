@@ -316,6 +316,7 @@ fn open_hidden(
 
         hidden::open(&user, &password)?
     };
+
     let display = format!("{}x{}", size["width"], size["height"]);
 
     state.owner = Some(owner.into());

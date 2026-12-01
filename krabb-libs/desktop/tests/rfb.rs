@@ -10,6 +10,7 @@ use aes::{
     Aes128,
     cipher::{BlockDecrypt, KeyInit, generic_array::GenericArray},
 };
+
 use krabb_desktop::{Button, Viewer, keysym};
 use md5::{Digest, Md5};
 use num_bigint::BigUint;
@@ -41,6 +42,7 @@ fn serve(accept: bool, replies: Vec<Vec<u8>>) -> (u16, thread::JoinHandle<Seen>)
         stream.write_all(b"RFB 003.889\n").unwrap();
         read(&mut stream, 12);
         stream.write_all(&[2, 2, 30]).unwrap();
+
         assert_eq!(read(&mut stream, 1), [30]);
 
         let (user, password) = login(&mut stream);
@@ -203,6 +205,7 @@ fn logs_in_with_encrypted_credentials_and_captures_the_session() {
     assert_eq!(seen.password, "pass word");
 
     // 32-bit little-endian true colour with red, green, and blue at shifts 16, 8, and 0.
+
     assert_eq!(&seen.setup[4..20], &[32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0]);
 }
 

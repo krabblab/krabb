@@ -82,6 +82,7 @@ def call(method, arguments=None, host=True, allow_error=False, patience=30):
 
 def screenshot():
     """Returns the session's screen as rows of RGB pixels, decoded from the plugin's PNG."""
+
     # The first picture waits for the account's new session to come up.
     result = call("computer_screenshot", {"session_id": session_id}, patience=90)
     image = base64.b64decode(result["content"][1]["uri"].split(",", 1)[1], validate=True)
@@ -110,11 +111,13 @@ def screenshot():
 
 def unfilter(data, width, height, size):
     """Undoes PNG's per-row filters and drops alpha, so bytes are real pixel values."""
+
     stride = width * size
     rows, previous, offset = [], bytearray(stride), 0
 
     for _ in range(height):
         kind, row = data[offset], bytearray(data[offset + 1 : offset + 1 + stride])
+
         offset += 1 + stride
 
         for index in range(stride):
@@ -132,6 +135,7 @@ def unfilter(data, width, height, size):
                 row[index] = (row[index] + paeth(left, up, corner)) & 255
 
         rows.append(bytes(byte for index, byte in enumerate(row) if index % size != 3))
+
         previous = row
 
     return rows
@@ -149,6 +153,7 @@ def paeth(left, up, corner):
 
 def lit(rows):
     """The share of sampled pixels that are not black."""
+
     samples = [row[index : index + 3] for row in rows[::16] for index in range(0, len(row), 48)]
 
     return sum(1 for pixel in samples if max(pixel) > 16) / len(samples)
@@ -156,6 +161,7 @@ def lit(rows):
 
 def middle(rows):
     """The band across the upper middle of the screen, where Spotlight opens."""
+
     height = len(rows)
 
     return [row[len(row) // 4 : len(row) * 3 // 4] for row in rows[height // 8 : height // 2]]
@@ -163,10 +169,12 @@ def middle(rows):
 
 def steady():
     """Waits until the screen stops changing on its own, so a later change comes from input."""
+
     previous = middle(screenshot())
 
     for _ in range(20):
         time.sleep(2)
+
         current = middle(screenshot())
 
         if current == previous:
@@ -216,6 +224,7 @@ try:
     time.sleep(3)
 
     assert middle(screenshot()) != after, "A click did not close Spotlight on the isolated desktop."
+
     call("computer_close", {"session_id": session_id})
 
     session_id = None
