@@ -13,12 +13,12 @@ run-name: >-
 # exactly those archives, Update starting from the previous release people have, and Publish
 # pushes the plugins and then the Krabb release only when both pass. A dry run, with the
 # publish option cleared, runs the same stages from any branch and publishes nothing. Every
-# Monday a dry run from main builds Krabb and tests installing and updating it, even when
+# Sunday a dry run from main builds Krabb and tests installing and updating it, even when
 # nothing is new.
 
 on:
   schedule:
-    - cron: "23 6 * * 1"
+    - cron: "23 6 * * 0"
 
   workflow_run:
     workflows: [Main]

@@ -9,7 +9,7 @@ run-name: >-
 # `KRABB_RELEASE_BASE` expects. A copy of the candidate whose daemon exits at once must fail
 # activation and restore the previous release; the real candidate must update; and the
 # recovery point's binary must roll back while the new daemon cannot start. Release runs it
-# on the archives it is about to publish, and every Monday in a dry run, so a release that
+# on the archives it is about to publish, and every Sunday in a dry run, so a release that
 # cannot update or roll back is never published. The steps live in krabb-scripts/drills.
 
 on:

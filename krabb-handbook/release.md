@@ -85,7 +85,7 @@ Plan ── Package ─┬─ Install ─┬─ Publish (Plugins, then Krabb)
 Run the Release workflow from the Actions tab with its publish option cleared to test a
 branch before merging it. A dry run runs from any branch, plans the same decisions,
 builds, and drills, but skips Publish and its permissions, and never joins the release
-queue. Every Monday a dry run from `main` builds Krabb and runs both drills even when
+queue. Every Sunday a dry run from `main` builds Krabb and runs both drills even when
 nothing is new. When every version is already published, name plugins under rebuild
 to build and drill them anyway:
 
@@ -164,7 +164,7 @@ explicitly, and shows the reason.
    official plugin without setting it up, including the plugin versions the run is about
    to publish, installs and removes the service, and uninstalls with the release's own
    uninstaller. If any target fails, nothing is published. A Release dry run from the
-   Actions tab tests a branch the same way, and one runs every Monday against `main`.
+   Actions tab tests a branch the same way, and one runs every Sunday against `main`.
 6. Release also runs the Update workflow on the same archives before publishing. On
    every target it installs the newest published Krabb older than the candidate with
    that release's own installer, sets up the published plugins it can load and the

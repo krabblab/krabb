@@ -6,7 +6,7 @@ run-name: >-
 # for them, and walks the first-run flow on every target. Plugins are installed but not set
 # up, because setup needs third-party accounts; they come from the published index, or from a
 # local index when the release directory also holds plugin archives. Release runs it on the
-# archives it is about to publish, and every Monday in a dry run, so a release whose
+# archives it is about to publish, and every Sunday in a dry run, so a release whose
 # installation does not work is never published. The steps live in krabb-scripts/drills.
 
 on:
