@@ -46,6 +46,7 @@ mod answer;
 pub(crate) mod approval;
 mod archive;
 mod bridge;
+mod channel;
 mod channels;
 mod choice;
 mod cli;
@@ -64,6 +65,7 @@ mod deprecation;
 mod digest;
 mod dispatch;
 mod doctor;
+mod edge;
 mod external;
 mod failure;
 mod frame;
@@ -173,6 +175,16 @@ use process::Process;
 
 const NAME: &str = "krabb";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The commit this build came from, which release and head builds pass in when they compile.
+/// It stays out of `VERSION`, which updates and plugins compare as plain SemVer.
+const COMMIT: Option<&str> = option_env!("KRABB_COMMIT");
+
+/// This build's commit, when it was given one that names a commit.
+fn commit() -> Option<&'static str> {
+    COMMIT.and_then(krabb_text::commit::valid)
+}
+
 const RUNTIME_COMMAND_OWNER: &str = "__runtime.";
 
 const BANNER: &str = concat!(
@@ -1484,6 +1496,9 @@ struct Manifest {
     /// The oldest Krabb version this plugin version works with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     krabb: Option<String>,
+    /// The commit this plugin was built from, which release and head builds record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    commit: Option<String>,
 }
 
 impl Manifest {
@@ -1506,6 +1521,11 @@ impl Manifest {
 
         if !Protocol::CURRENT.compatible(self.protocol) {
             return Err("Plugin protocol is not compatible with this daemon.".into());
+        }
+
+        if self.commit.as_deref().is_some_and(|commit| krabb_text::commit::valid(commit).is_none())
+        {
+            return Err("The commit key must name a Git commit by its hexadecimal digits.".into());
         }
 
         if self.krabb.as_deref().is_some_and(|krabb| !releases::valid_version(krabb)) {
@@ -3244,14 +3264,32 @@ fn workspace_failure(
 }
 
 fn version(json: bool) {
+    // A broken channel record still shows the version; `krabb update` explains the record.
+    let record = channel::current().ok();
+    let name = record.as_ref().map(|record| record.channel.as_str());
+    let branch = record.as_ref().and_then(|record| record.branch.as_deref());
+
     if json {
         println!(
             "{}",
-            serde_json::to_string_pretty(&serde_json::json!({"name": NAME, "version": VERSION}))
-                .expect("serializing version JSON cannot fail")
+            serde_json::to_string_pretty(&serde_json::json!({
+                "name": NAME,
+                "version": VERSION,
+                "commit": commit(),
+                "channel": name,
+                "branch": branch,
+            }))
+            .expect("serializing version JSON cannot fail")
         );
-    } else {
-        println!("{NAME} {VERSION}");
+
+        return;
+    }
+
+    let label = krabb_text::commit::labeled(VERSION, commit());
+
+    match name {
+        Some(name) => println!("{NAME} {label} {}", channel::described(name, branch)),
+        None => println!("{NAME} {label}"),
     }
 }
 

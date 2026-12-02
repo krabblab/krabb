@@ -26,6 +26,7 @@ fn fixture(id: &str, variables: &[&str], commands: Vec<krabb_core::types::Comman
         state: None,
         requires: Vec::new(),
         krabb: None,
+        commit: None,
     };
 
     fs::write(plugin.join("krabb-plugin.toml"), toml::to_string(&manifest).unwrap()).unwrap();

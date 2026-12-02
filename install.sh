@@ -5,7 +5,8 @@ usage() {
     printf '%s\n' 'Usage: install.sh [PLUGIN[@VERSION]]'
     printf '%s\n' 'Install Krabb core from a release, or one official plugin from the plugin index.'
     printf '%s\n' \
-        'Environment: KRABB_VERSION and KRABB_RELEASE_BASE (core), KRABB_PREFIX, KRABB_BIN.'
+        'Environment: KRABB_CHANNEL (stable, unstable, or edge), KRABB_VERSION, KRABB_REF (edge),' \
+        'KRABB_RELEASE_BASE (core), KRABB_PREFIX, KRABB_BIN.'
 }
 
 die() {
@@ -68,6 +69,38 @@ if [ "$plugin" != core ]; then
     exit 0
 fi
 
+repository=https://github.com/krabblab/krabb
+uninstaller=https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.sh
+
+# A pinned release candidate implies the unstable channel unless one is named; the release
+# path settles that once it knows the version.
+channel=${KRABB_CHANNEL:-stable}
+
+case "$channel" in
+    stable | unstable | edge) ;;
+    *) die "KRABB_CHANNEL '$channel' is not a channel; use stable, unstable, or edge." ;;
+esac
+
+[ "$channel" = edge ] || [ -z "${KRABB_REF:-}" ] || \
+    die 'KRABB_REF chooses what edge builds; set KRABB_CHANNEL=edge with it.'
+[ "$channel" != edge ] || [ -z "${KRABB_VERSION:-}" ] || \
+    die 'Edge builds from KRABB_REF, so leave KRABB_VERSION unset.'
+
+reinstall="Uninstall it first, which keeps your home:
+  curl -fsSL $uninstaller | sh"
+
+# Channels never mix: edge installs only where Krabb is not, and an edge install stays edge.
+if [ -e "$prefix/bin/krabb" ]; then
+    [ "$channel" != edge ] || \
+        die "Krabb is already installed in $prefix/bin, and edge installs only where it is not.
+$reinstall"
+
+    if grep -q '"channel": *"edge"' "$prefix/bin/.krabb-channel.json" 2>/dev/null; then
+        die "Krabb in $prefix/bin follows the edge channel, which never moves to $channel.
+$reinstall"
+    fi
+fi
+
 for command in awk curl find install mkdir mktemp mv tar tr; do
     command -v "$command" >/dev/null 2>&1 || die "The $command command is required."
 done
@@ -85,11 +118,122 @@ case "$os" in
     *) die 'Use install.ps1 on Windows.' ;;
 esac
 
+# Puts the krabb and krabb-daemon binaries at BINARY and DAEMON into place.
+place() {
+    mkdir -p "$prefix/bin"
+    install -m 0755 "$binary" "$prefix/bin/.krabb.tmp.$$"
+    mv -f "$prefix/bin/.krabb.tmp.$$" "$prefix/bin/krabb"
+    install -m 0755 "$daemon" "$prefix/bin/.krabb-daemon.tmp.$$"
+    mv -f "$prefix/bin/.krabb-daemon.tmp.$$" "$prefix/bin/krabb-daemon"
+    info "Installed krabb and krabb-daemon in $prefix/bin."
+}
+
+# Records the channel, then says how to reach and set up Krabb.
+finish() {
+    case ":$PATH:" in
+        *":$prefix/bin:"*) ;;
+
+        *)
+            line="export PATH=\"$prefix/bin:\$PATH\""
+
+            # Terminal.app opens bash as a login shell, which reads ~/.bash_profile, not ~/.bashrc.
+            case "${SHELL:-}" in
+                */zsh) profile='~/.zshrc' ;;
+                */bash) [ "$target_os" = apple-darwin ] && profile='~/.bash_profile' || profile='~/.bashrc' ;;
+                */fish) profile='~/.config/fish/config.fish' line="fish_add_path $prefix/bin" ;;
+                *) profile='~/.profile' ;;
+            esac
+
+            printf '\n'
+            info "Add $prefix/bin to your PATH by adding this line to $profile, then open a new terminal:"
+            printf '%s\n' "$line"
+            ;;
+    esac
+
+    printf '\n'
+    info 'Set up Krabb with `krabb init`.'
+}
+
 tmp=''
 cleanup() {
     [ -z "$tmp" ] || rm -rf "$tmp"
 }
 trap cleanup EXIT
+
+if [ "$channel" = edge ]; then
+    for command in git cargo; do
+        command -v "$command" >/dev/null 2>&1 || \
+            die "Edge builds Krabb on this machine, which needs $command; install Git and Rust \
+(https://rustup.rs), then try again."
+    done
+
+    ref=${KRABB_REF:-main}
+
+    # A lone value of 7 to 40 hexadecimal digits is a commit of main; anything else is a branch.
+    case "$ref" in
+        *@*) branch=${ref%@*} commit=${ref##*@} ;;
+        *[!0-9a-f]* | '') branch=$ref commit='' ;;
+        *)
+            if [ "${#ref}" -ge 7 ] && [ "${#ref}" -le 40 ]; then
+                branch=main commit=$ref
+            else
+                branch=$ref commit=''
+            fi
+            ;;
+    esac
+
+    case "$branch" in
+        '' | -* | /* | .* | *..* | *//* | */ | *.lock | *[!A-Za-z0-9._/-]*)
+            die "'$branch' is not a branch edge can follow." ;;
+    esac
+
+    if [ -n "$commit" ]; then
+        case "$commit" in
+            *[!0-9a-f]*) die "'$commit' is not a commit; use its hexadecimal digits." ;;
+        esac
+
+        [ "${#commit}" -ge 7 ] && [ "${#commit}" -le 40 ] || \
+            die "'$commit' is not a commit; use 7 to 40 of its hexadecimal digits."
+    fi
+
+    tmp=$(mktemp -d)
+    source="$tmp/source"
+
+    info "Cloning $branch from $repository."
+    git clone --quiet --filter=blob:none --no-checkout --branch "$branch" "$repository" "$source" ||
+        die "Cannot clone $branch from $repository; check the branch and the connection."
+
+    revision=${commit:-HEAD}
+
+    git -C "$source" merge-base --is-ancestor "$revision" HEAD 2>/dev/null ||
+        die "Commit $commit is not on $branch."
+    git -C "$source" checkout --quiet --detach "$revision" ||
+        die "Cannot check out $revision of $branch."
+
+    full=$(git -C "$source" rev-parse HEAD)
+    short=$(git -C "$source" rev-parse --short=7 HEAD)
+
+    info "Building Krabb from $branch at $short; the first build takes a while."
+    (
+        cd "$source" &&
+            KRABB_COMMIT=$full CARGO_TARGET_DIR="$source/target" \
+                cargo build --release --locked -p krabb -p krabb-daemon
+    ) || die "Cargo could not build Krabb from $branch at $short."
+
+    binary="$source/target/release/krabb"
+    daemon="$source/target/release/krabb-daemon"
+    place
+
+    # Without its record the build would follow a published channel, so it does not stay.
+    if ! "$prefix/bin/krabb" update --adopt edge --branch "$branch" --source "$source"; then
+        rm -f "$prefix/bin/krabb" "$prefix/bin/krabb-daemon"
+        die 'Krabb could not keep the clone it was built from, so it was removed again; try again.'
+    fi
+
+    finish
+    exit 0
+fi
+
 
 valid_version() {
     printf '%s\n' "$1" | awk \
@@ -117,9 +261,19 @@ prerelease() {
 
     # The variable must reach sh, not curl, so it goes after the pipe or is exported first.
     die "No stable Krabb release is published yet.
-The newest pre-release is $newest; install it with this command:
-  curl -fsSL $script | KRABB_VERSION=$newest sh
-KRABB_VERSION goes after the pipe so sh receives it, or export it first."
+The newest release candidate is $newest; follow release candidates with this command:
+  curl -fsSL $script | KRABB_CHANNEL=unstable sh
+KRABB_CHANNEL goes after the pipe so sh receives it, or export it first."
+}
+
+# The newest release of any kind, which the unstable channel follows.
+newest() {
+    list=$(curl --fail --silent --location --max-time 30 \
+        "${KRABB_RELEASE_LIST:-https://api.github.com/repos/krabblab/krabb/releases?per_page=1}") ||
+        die 'Cannot reach the Krabb release list; check the connection or set KRABB_VERSION.'
+
+    printf '%s\n' "$list" |
+        sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -n 1
 }
 
 target="$target_arch-$target_os"
@@ -130,6 +284,12 @@ script=https://raw.githubusercontent.com/krabblab/krabb/main/install.sh
 # A copy attached to a release names that release here, so it installs the release it came from.
 stamp=''
 requested=${KRABB_VERSION:-$stamp}
+
+if [ -z "$requested" ] && [ "$channel" = unstable ] &&
+    { [ -z "${KRABB_RELEASE_BASE:-}" ] || [ -n "${KRABB_RELEASE_LIST:-}" ]; }; then
+    requested=$(newest)
+    [ -n "$requested" ] || die 'The Krabb release list names no release.'
+fi
 
 if [ -n "$stamp" ] && [ -n "${KRABB_VERSION:-}" ] && [ "${KRABB_VERSION#v}" != "$stamp" ]; then
     info "KRABB_VERSION=$KRABB_VERSION overrides this installer's release $stamp."
@@ -202,32 +362,29 @@ binary=$(find "$tmp" -type f -name "$name" -print -quit)
 [ -n "$binary" ] || die "Archive does not contain '$name'."
 daemon=$(find "$tmp" -type f -name "krabb-daemon" -print -quit)
 [ -n "$daemon" ] || die "Archive does not contain 'krabb-daemon'."
-mkdir -p "$prefix/bin"
-install -m 0755 "$binary" "$prefix/bin/.$name.tmp.$$"
-mv -f "$prefix/bin/.$name.tmp.$$" "$prefix/bin/$name"
-install -m 0755 "$daemon" "$prefix/bin/.krabb-daemon.tmp.$$"
-mv -f "$prefix/bin/.krabb-daemon.tmp.$$" "$prefix/bin/krabb-daemon"
-info "Installed $name and krabb-daemon in $prefix/bin."
-
-case ":$PATH:" in
-    *":$prefix/bin:"*) ;;
-
-    *)
-        line="export PATH=\"$prefix/bin:\$PATH\""
-
-        # Terminal.app opens bash as a login shell, which reads ~/.bash_profile, not ~/.bashrc.
-        case "${SHELL:-}" in
-            */zsh) profile='~/.zshrc' ;;
-            */bash) [ "$target_os" = apple-darwin ] && profile='~/.bash_profile' || profile='~/.bashrc' ;;
-            */fish) profile='~/.config/fish/config.fish' line="fish_add_path $prefix/bin" ;;
-            *) profile='~/.profile' ;;
-        esac
-
-        printf '\n'
-        info "Add $prefix/bin to your PATH by adding this line to $profile, then open a new terminal:"
-        printf '%s\n' "$line"
+case "$version" in
+    *-*)
+        [ -n "${KRABB_CHANNEL:-}" ] || channel=unstable
+        [ "$channel" = unstable ] ||
+            die "Krabb $version is a release candidate; set KRABB_CHANNEL=unstable for it."
         ;;
 esac
 
-printf '\n'
-info 'Set up Krabb with `krabb init`.'
+place
+
+# A record left by a newer release would outlast one that cannot write its own.
+rm -f "$prefix/bin/.krabb-channel.json"
+
+# Releases from before channels were recorded do not know --adopt and follow the channel their
+# version implies; any other failure says what went wrong.
+if ! adopted=$("$prefix/bin/krabb" update --adopt "$channel" 2>&1); then
+    case "$adopted" in
+        *--adopt*) info "Krabb $version follows the channel its version implies." ;;
+        *)
+            info "Krabb could not record the $channel channel: $adopted"
+            info 'It follows the channel its version implies until you reinstall it.'
+            ;;
+    esac
+fi
+
+finish

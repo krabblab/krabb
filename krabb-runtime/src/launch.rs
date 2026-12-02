@@ -918,6 +918,11 @@ pub(crate) fn changed(
     id: &str,
     entry: &Entry,
 ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+    // On edge, its plugins change with `krabb update`, which builds them with Krabb.
+    if crate::edge::plugin(&entry.source).is_some() && crate::edge::current() {
+        return Ok(false);
+    }
+
     if let Some((official, version)) = index::official(entry) {
         let index = index::load(root)?;
 

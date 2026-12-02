@@ -68,11 +68,14 @@ TITLE = 'org.opencontainers.image.title'
 VERSION_KEY = 'org.opencontainers.image.version'
 CREATED = 'org.opencontainers.image.created'
 SOURCE_KEY = 'org.opencontainers.image.source'
+REVISION = 'org.opencontainers.image.revision'
 PROTOCOL = 'io.github.krabblab.plugin.protocol'
 PERMISSIONS = 'io.github.krabblab.plugin.permissions'
 SECRETS = 'io.github.krabblab.plugin.secrets'
 WITHDRAWN = 'io.github.krabblab.plugin.withdrawn'
 KRABB = 'io.github.krabblab.plugin.krabb'
+
+COMMIT = re.compile(r'[0-9a-f]{7,40}')
 
 TARGETS = {item['target']: item['archive']
            for item in json.loads((ROOT / 'krabb-scripts/targets.json').read_text())}
@@ -313,6 +316,17 @@ def oras(command, cwd, failure):
         raise Failure(f'{failure}: {result.stderr.strip()}')
 
 
+def commit():
+    """The commit the checkout is at, which releases record, or None outside a Git checkout."""
+
+    result = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                            cwd=Path(__file__).resolve().parent, check=False)
+
+    value = result.stdout.strip()
+
+    return value if result.returncode == 0 and COMMIT.fullmatch(value) else None
+
+
 def push(registry, source, manifest, files, dist, created):
     plugin = manifest['id']
     version = manifest['version']
@@ -331,6 +345,9 @@ def push(registry, source, manifest, files, dist, created):
 
     if 'krabb' in manifest:
         annotations[KRABB] = manifest['krabb']
+
+    if revision := commit():
+        annotations[REVISION] = revision
 
     command = ['push', f'{registry}:{plugin}-{version}', '--artifact-type', ARTIFACT_TYPE]
 
@@ -397,6 +414,10 @@ def release(tag, manifest):
             return None
 
         entry['krabb'] = annotations[KRABB]
+
+    # Versions pushed before releases recorded their commit simply have none.
+    if isinstance(annotations.get(REVISION), str) and COMMIT.fullmatch(annotations[REVISION]):
+        entry['commit'] = annotations[REVISION]
 
     return plugin, entry
 
@@ -514,6 +535,9 @@ def built(dist, manifest, target, blobs, released):
 
     if 'krabb' in manifest:
         entry['krabb'] = str(manifest['krabb'])
+
+    if revision := commit():
+        entry['commit'] = revision
 
     return entry
 

@@ -266,6 +266,7 @@ fi
 
 remove "$prefix/bin/krabb"
 remove "$daemon"
+remove "$prefix/bin/.krabb-channel.json"
 
 if [ "$krabb_home" = true ]; then
     remove "$home/cache"
