@@ -125,10 +125,13 @@ This keeps action-flow debugging separate from normal implementation checks.
 On GitHub, `main.yml` runs Changes, then Check (formatting, spacing, loops,
 Clippy on the minimum Rust version, documentation, and the Windows GNU target)
 beside Agentskill and Security. Test then runs on six targets, and Build
-(release binaries for six targets) and Integration (browser, computer, and
-sandbox) run after it. Pull requests test only the packages
+(release binaries for six targets) and Integration run after it. Integration runs
+every plugin's functional check in one Plugins job per operating system, plus a
+Linux Sandbox job. Pull requests test only the packages
 `krabb-scripts/changes.py` selects and skip everything but Agentskill and
-Security when no code changed; main and manual runs test every package.
+Security when no code changed; main and manual runs test every package. Pull
+requests run Integration on Linux only, unless they bump Krabb's or a plugin's
+version: those, `main`, and manual runs add macOS and Windows.
 
 When changing CLI commands, update the completion command tests and verify at
 least one generated script contains the new command. The completion command

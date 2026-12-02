@@ -28,6 +28,7 @@ jobs:
       code: ${{ steps.changes.outputs.code }}
       packages: ${{ steps.changes.outputs.packages }}
       cargo: ${{ steps.changes.outputs.cargo }}
+      release: ${{ steps.changes.outputs.release }}
 
     steps:
       - name: Checkout
@@ -72,6 +73,8 @@ jobs:
     needs: test
     uses: ./.github/workflows/build.yml
 
+  # A pull request checks plugins on Linux; one that bumps a version, main, and manual runs
+  # check them on every operating system.
   integration:
     name: Integration
     needs: [changes, test]
@@ -79,3 +82,4 @@ jobs:
 
     with:
       packages: ${{ needs.changes.outputs.packages }}
+      full: ${{ github.event_name != 'pull_request' || needs.changes.outputs.release == 'true' }}

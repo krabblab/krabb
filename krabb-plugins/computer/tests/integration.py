@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Exercise the computer plugin against a disposable Xvfb desktop."""
+"""Exercise the computer plugin's isolated desktop: a disposable Xvfb display on Linux, and a
+hidden desktop Krabb owns on Windows."""
 
 import base64
 import json
 import os
-import select
+import queue
 import subprocess
 import sys
+import threading
 import time
 
 
@@ -20,6 +22,9 @@ import tkinter as tk
 
 root = tk.Tk()
 root.title("ready")
+
+# No title bar, so a point means the same spot on every desktop, with or without a window manager.
+root.overrideredirect(True)
 root.geometry("640x400+0+0")
 tk.Button(root, text="Click", command=lambda: root.title("clicked")).place(
     x=20, y=20, width=120, height=40
@@ -46,6 +51,16 @@ process = subprocess.Popen(
 
 next_id = 1
 session_id = None
+replies = queue.Queue()
+
+
+# Pipes cannot be polled on Windows, so a thread hands each reply line to the caller.
+def read():
+    for line in process.stdout:
+        replies.put(line)
+
+
+threading.Thread(target=read, daemon=True).start()
 
 
 def call(method, arguments=None, host=True):
@@ -70,12 +85,12 @@ def call(method, arguments=None, host=True):
     deadline = time.monotonic() + 10
 
     while time.monotonic() < deadline:
-        ready, _, _ = select.select([process.stdout], [], [], max(0, deadline - time.monotonic()))
-
-        if not ready:
+        try:
+            line = replies.get(timeout=max(0, deadline - time.monotonic()))
+        except queue.Empty:
             break
 
-        response = json.loads(process.stdout.readline())
+        response = json.loads(line)
 
         if response.get("id") != request_id:
             continue
@@ -111,7 +126,11 @@ try:
     session_id = opened["session_id"]
     dimensions = call("computer_displays", {"session_id": session_id})
 
-    assert (dimensions["width"], dimensions["height"]) == (1280, 720)
+    # Xvfb has the size the plugin chose; a hidden desktop has the screen's.
+    if sys.platform.startswith("linux"):
+        assert (dimensions["width"], dimensions["height"]) == (1280, 720)
+    else:
+        assert dimensions["width"] > 0 and dimensions["height"] > 0, dimensions
 
     wait_for_title("ready")
 
@@ -123,7 +142,7 @@ try:
     image = base64.b64decode(image_uri.split(",", 1)[1], validate=True)
 
     assert image.startswith(b"\x89PNG\r\n\x1a\n")
-    assert screenshot["metadata"]["width"] == 1280
+    assert screenshot["metadata"]["width"] == dimensions["width"]
 
     call("computer_click", {"session_id": session_id, "x": 60, "y": 40})
     wait_for_title("clicked")
@@ -135,7 +154,7 @@ try:
 
     session_id = None
 
-    print("Disposable Xvfb computer integration passed.")
+    print("Isolated desktop computer integration passed.")
 finally:
     if session_id:
         try:

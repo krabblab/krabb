@@ -9,6 +9,12 @@ on:
         type: string
         default: ""
 
+      full:
+        description: "Run on Linux, macOS, and Windows instead of Linux only"
+        required: false
+        type: boolean
+        default: true
+
   workflow_call:
     inputs:
       ref:
@@ -27,6 +33,12 @@ on:
         type: string
         default: ""
 
+      full:
+        description: "Run on Linux, macOS, and Windows instead of Linux only"
+        required: false
+        type: boolean
+        default: true
+
 permissions:
   contents: read
 
@@ -35,423 +47,35 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
-  browser:
-    name: Browser (${{ matrix.os }})
-    timeout-minutes: 30
+
+  # One job per operating system runs every plugin's functional check as its own step. Pull
+  # requests run Linux only; releases, main, and manual runs add macOS and Windows.
+  plugins:
+    name: Plugins (${{ matrix.name }})
+    timeout-minutes: 90
     if: >-
       inputs.packages == '' ||
-      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-browser')
-    runs-on: ${{ matrix.os }}
-
-    strategy:
-      fail-fast: false
-
-      matrix:
-        os: [ubuntu-latest, macos-15, windows-latest]
-
-    defaults:
-      run:
-        shell: bash
-
-    steps:
-      - name: Checkout
-        if: inputs.local != 'true'
-        uses: actions/checkout@v7
-
-        with:
-          ref: ${{ inputs.ref || github.ref }}
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.100
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-
-        with:
-          save-if: ${{ github.event_name != 'pull_request' }}
-
-      - name: Install Playwright and Chromium
-        run: |
-          # Windows tools and Git Bash both read forward-slash drive paths.
-          home="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/krabb-playwright"
-
-          npm install --prefix "$home" playwright@1.64.1
-          node "$home/node_modules/playwright/cli.js" install --with-deps chromium
-
-      - name: Build Browser Plugin
-        run: cargo build --locked -p krabb-plugin-browser
-
-      - name: Test Browser Routes and Tabs
-        run: node --test krabb-plugins/browser/tests/routes.mjs krabb-plugins/browser/tests/tabs.mjs
-
-      - name: Run Browser Integration
-        run: |
-          workspace="$(cygpath -m "$GITHUB_WORKSPACE" 2>/dev/null || echo "$GITHUB_WORKSPACE")"
-          home="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/krabb-playwright"
-          plugin="$workspace/target/debug/krabb-plugin-browser"
-
-          if [ "$RUNNER_OS" = Windows ]; then
-            plugin="$plugin.exe"
-          fi
-
-          KRABB_BROWSER_PLUGIN="$plugin" \
-          KRABB_PLAYWRIGHT_MODULE="$home/node_modules/playwright/index.js" \
-            node krabb-plugins/browser/tests/integration.mjs
-
-  computer:
-    name: Computer
-    if: >-
-      inputs.packages == '' ||
-      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-computer')
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        if: inputs.local != 'true'
-        uses: actions/checkout@v7
-
-        with:
-          ref: ${{ inputs.ref || github.ref }}
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.100
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-
-        with:
-          save-if: ${{ github.event_name != 'pull_request' }}
-
-      - name: Install Isolated Desktop Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y xvfb xauth xdotool imagemagick python3-tk
-
-      - name: Build Computer Plugin
-        run: cargo build --locked -p krabb-plugin-computer
-
-      - name: Run Computer Integration
-        run: python3 krabb-plugins/computer/tests/integration.py
-        env:
-          KRABB_COMPUTER_PLUGIN: ${{ github.workspace }}/target/debug/krabb-plugin-computer
-
-  acp:
-    name: ACP (${{ matrix.os }})
-    timeout-minutes: 20
-    if: >-
-      inputs.packages == '' ||
+      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-browser') ||
+      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-computer') ||
       contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-acp') ||
-      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-tools')
-    runs-on: ${{ matrix.os }}
-
-    strategy:
-      fail-fast: false
-
-      matrix:
-        os: [ubuntu-latest, macos-15, windows-latest]
-
-    defaults:
-      run:
-        shell: bash
-
-    steps:
-      - name: Checkout
-        if: inputs.local != 'true'
-        uses: actions/checkout@v7
-
-        with:
-          ref: ${{ inputs.ref || github.ref }}
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.100
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-
-        with:
-          save-if: ${{ github.event_name != 'pull_request' }}
-
-      - name: Build ACP and Tools Plugins
-        run: cargo build --locked -p krabb-plugin-acp -p krabb-plugin-tools
-
-      - name: Run ACP Functional Check
-        run: |
-          # Windows tools and Git Bash both read forward-slash drive paths.
-          workspace="$(cygpath -m "$GITHUB_WORKSPACE" 2>/dev/null || echo "$GITHUB_WORKSPACE")"
-          plugin="$workspace/target/debug/krabb-plugin-acp"
-          tools="$workspace/target/debug/krabb-plugin-tools"
-          python=python3
-
-          if [ "$RUNNER_OS" = Windows ]; then
-            plugin="$plugin.exe"
-            tools="$tools.exe"
-            python=python
-          fi
-
-          KRABB_ACP_PLUGIN="$plugin" KRABB_TOOLS_PLUGIN="$tools" \
-            "$python" krabb-plugins/acp/tests/functional.py
-
-  mcp:
-    name: MCP (${{ matrix.os }})
-    timeout-minutes: 20
-    if: >-
-      inputs.packages == '' ||
-      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-mcp')
-    runs-on: ${{ matrix.os }}
-
-    strategy:
-      fail-fast: false
-
-      matrix:
-        os: [ubuntu-latest, macos-15, windows-latest]
-
-    defaults:
-      run:
-        shell: bash
-
-    steps:
-      - name: Checkout
-        if: inputs.local != 'true'
-        uses: actions/checkout@v7
-
-        with:
-          ref: ${{ inputs.ref || github.ref }}
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.100
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-
-        with:
-          save-if: ${{ github.event_name != 'pull_request' }}
-
-      - name: Build MCP Plugin
-        run: cargo build --locked -p krabb-plugin-mcp
-
-      - name: Run MCP Functional Check
-        run: |
-          # Windows tools and Git Bash both read forward-slash drive paths.
-          workspace="$(cygpath -m "$GITHUB_WORKSPACE" 2>/dev/null || echo "$GITHUB_WORKSPACE")"
-          plugin="$workspace/target/debug/krabb-plugin-mcp"
-          python=python3
-
-          if [ "$RUNNER_OS" = Windows ]; then
-            plugin="$plugin.exe"
-            python=python
-          fi
-
-          KRABB_MCP_PLUGIN="$plugin" "$python" krabb-plugins/mcp/tests/functional.py
-          KRABB_MCP_PLUGIN="$plugin" "$python" krabb-plugins/mcp/tests/serving.py
-
-  ag-ui:
-    name: AG-UI (${{ matrix.os }})
-    if: >-
-      inputs.packages == '' ||
-      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-ag-ui')
-    runs-on: ${{ matrix.os }}
-
-    strategy:
-      fail-fast: false
-
-      matrix:
-        os: [ubuntu-latest, macos-15, windows-latest]
-
-    defaults:
-      run:
-        shell: bash
-
-    steps:
-      - name: Checkout
-        if: inputs.local != 'true'
-        uses: actions/checkout@v7
-
-        with:
-          ref: ${{ inputs.ref || github.ref }}
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.100
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-
-        with:
-          save-if: ${{ github.event_name != 'pull_request' }}
-
-      - name: Build AG-UI Plugin
-        run: cargo build --locked -p krabb-plugin-ag-ui
-
-      - name: Run AG-UI Functional Check
-        run: |
-          # Windows tools and Git Bash both read forward-slash drive paths.
-          workspace="$(cygpath -m "$GITHUB_WORKSPACE" 2>/dev/null || echo "$GITHUB_WORKSPACE")"
-          plugin="$workspace/target/debug/krabb-plugin-ag-ui"
-          python=python3
-
-          if [ "$RUNNER_OS" = Windows ]; then
-            plugin="$plugin.exe"
-            python=python
-          fi
-
-          KRABB_AG_UI_PLUGIN="$plugin" "$python" krabb-plugins/ag-ui/tests/functional.py
-
-  runner:
-    name: Runner (${{ matrix.os }})
-    timeout-minutes: 20
-    if: >-
-      inputs.packages == '' ||
+      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-tools') ||
+      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-mcp') ||
+      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-ag-ui') ||
       contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-runner') ||
-      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-a2a')
-    runs-on: ${{ matrix.os }}
-
-    strategy:
-      fail-fast: false
-
-      matrix:
-        os: [ubuntu-latest, macos-15, windows-latest]
-
-    defaults:
-      run:
-        shell: bash
-
-    steps:
-      - name: Checkout
-        if: inputs.local != 'true'
-        uses: actions/checkout@v7
-
-        with:
-          ref: ${{ inputs.ref || github.ref }}
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.100
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-
-        with:
-          save-if: ${{ github.event_name != 'pull_request' }}
-
-      - name: Build Runner Plugin
-        run: cargo build --locked -p krabb-plugin-runner
-
-      - name: Run Runner Functional Check
-        run: |
-          # Windows tools and Git Bash both read forward-slash drive paths.
-          workspace="$(cygpath -m "$GITHUB_WORKSPACE" 2>/dev/null || echo "$GITHUB_WORKSPACE")"
-          plugin="$workspace/target/debug/krabb-plugin-runner"
-          python=python3
-
-          if [ "$RUNNER_OS" = Windows ]; then
-            plugin="$plugin.exe"
-            python=python
-          fi
-
-          KRABB_RUNNER_PLUGIN="$plugin" "$python" krabb-plugins/runner/tests/functional.py
-
-  desktop:
-    name: Isolated macOS Desktop
-    if: >-
-      inputs.packages == '' ||
-      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-computer')
-    runs-on: macos-15
-
-    steps:
-      - name: Checkout
-        if: inputs.local != 'true'
-        uses: actions/checkout@v7
-
-        with:
-          ref: ${{ inputs.ref || github.ref }}
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.100
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-
-        with:
-          save-if: ${{ github.event_name != 'pull_request' }}
-
-      # Release, as people run it: a debug build takes seconds to encode one full-screen PNG.
-      - name: Build Computer Plugin
-        run: cargo build --locked --release -p krabb-plugin-computer
-
-      # A throwaway account on a throwaway runner; the password only has to be unguessable.
-      - name: Add the Desktop Account
-        run: |
-          password=$(openssl rand -hex 16)
-          echo "::add-mask::$password"
-          echo "KRABB_COMPUTER_DESKTOP_USER=krabb-desktop" >> "$GITHUB_ENV"
-          echo "KRABB_COMPUTER_DESKTOP_PASSWORD=$password" >> "$GITHUB_ENV"
-
-          sudo sysadminctl -addUser krabb-desktop -fullName "Krabb Desktop" -password "$password"
-          sudo createhomedir -c -u krabb-desktop
-
-      # The setup a person runs: the account exists already, so it skips its first sign-in
-      # screens and installs the helper that lists windows and starts programs in its session.
-      - name: Set Up the Desktop Account
-        run: >-
-          sudo target/release/krabb-plugin-computer desktop-setup
-          --account krabb-desktop --owner "$USER"
-
-      # System Settings grants Screen Sharing its privacy permissions when a person turns it on;
-      # the runner's protection is off, so CI writes the same grants directly.
-      - name: Turn On Screen Sharing
-        run: |
-          db="/Library/Application Support/com.apple.TCC/TCC.db"
-          now=$(date +%s)
-          base=/System/Library/CoreServices/RemoteManagement
-
-          for client in com.apple.screensharing.agent com.apple.screensharing \
-              "$base/screensharingd.bundle/Contents/MacOS/screensharingd" \
-              "$base/ScreensharingAgent.bundle/Contents/MacOS/ScreensharingAgent"; do
-            case "$client" in /*) kind=1 ;; *) kind=0 ;; esac
-
-            for service in kTCCServiceScreenCapture kTCCServicePostEvent kTCCServiceAccessibility; do
-              sudo sqlite3 "$db" "insert or replace into access values('$service','$client',$kind,\
-          2,4,1,NULL,NULL,0,'UNUSED',NULL,0,$now,NULL,NULL,'UNUSED',$now);"
-            done
-          done
-
-          sudo "$base/ARDAgent.app/Contents/Resources/kickstart" -activate -configure -access -on \
-            -users krabb-desktop -privs -all -restart -agent
-          sudo launchctl enable system/com.apple.screensharing
-          sudo launchctl kickstart -k system/com.apple.screensharing
-          sleep 5
-
-      - name: Run Isolated Desktop Integration
-        run: python3 krabb-plugins/computer/tests/macos.py
-        env:
-          KRABB_COMPUTER_PLUGIN: ${{ github.workspace }}/target/release/krabb-plugin-computer
-          KRABB_COMPUTER_STARTUP: /System/Applications/Calculator.app/Contents/MacOS/Calculator
-
-      - name: Show the Account's Session
-        if: failure()
-        run: |
-          who
-          uid=$(id -u krabb-desktop)
-          ps -axo uid,comm | awk -v uid="$uid" '$1 == uid' | sed 's|.*/||' | sort | uniq -c | head -40
-          sudo launchctl print "gui/$uid/dev.krabb.computer.session" | head -30 || true
-          log show --last 5m --style compact --predicate 'process == "screensharingd"' | tail -40
-
-      - name: Check the Account Had Its Own Session
-        run: |
-          who
-          uid=$(id -u krabb-desktop)
-          ps -axo uid,comm | awk -v uid="$uid" '$1 == uid' | grep -q '/Dock$'
-
-  whisper:
-    name: Whisper (${{ matrix.os }})
-    if: >-
-      inputs.packages == '' ||
+      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-a2a') ||
       contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-whisper')
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
 
     strategy:
       fail-fast: false
 
       matrix:
-        os: [ubuntu-latest, macos-15, windows-latest]
+        include: >-
+          ${{ fromJSON(inputs.full
+          && '[{"name": "Linux", "runner": "ubuntu-latest"},
+          {"name": "macOS", "runner": "macos-15"},
+          {"name": "Windows", "runner": "windows-latest"}]'
+          || '[{"name": "Linux", "runner": "ubuntu-latest"}]') }}
 
     defaults:
       run:
@@ -482,8 +106,111 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
 
+      # Each check runs only when its plugin, or what it drives, changed. Windows tools and Git
+      # Bash both read forward-slash drive paths, so the paths are written that way.
+      - name: Choose the Checks
+
+        env:
+          PACKAGES: ${{ inputs.packages }}
+
+        run: |
+          wants() {
+            [ -z "$PACKAGES" ] && return 0
+
+            for package in "$@"; do
+              case "$PACKAGES" in *"\"krabb-plugin-$package\""*) return 0 ;; esac
+            done
+
+            return 1
+          }
+
+          choose() {
+            local check=$1
+
+            shift
+
+            if wants "$@"; then
+              echo "$check=true" >> "$GITHUB_ENV"
+            else
+              echo "$check=false" >> "$GITHUB_ENV"
+            fi
+          }
+
+          choose BROWSER browser
+          choose ACP acp tools
+          choose MCP mcp
+          choose AG_UI ag-ui
+          choose RUNNER runner a2a
+          choose WHISPER whisper
+          choose COMPUTER computer
+
+          workspace="$(cygpath -m "$GITHUB_WORKSPACE" 2>/dev/null || echo "$GITHUB_WORKSPACE")"
+          temp="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")"
+
+          echo "BIN=$workspace/target/debug" >> "$GITHUB_ENV"
+          echo "SCRATCH=$temp" >> "$GITHUB_ENV"
+
+          if [ "$RUNNER_OS" = Windows ]; then
+            echo "EXE=.exe" >> "$GITHUB_ENV"
+            echo "PYTHON=python" >> "$GITHUB_ENV"
+          else
+            echo "EXE=" >> "$GITHUB_ENV"
+            echo "PYTHON=python3" >> "$GITHUB_ENV"
+          fi
+
+      - name: Browser
+        if: ${{ !cancelled() && env.BROWSER == 'true' }}
+        run: |
+          home="$SCRATCH/krabb-playwright"
+
+          npm install --prefix "$home" playwright@1.64.1
+          node "$home/node_modules/playwright/cli.js" install --with-deps chromium
+
+          cargo build --locked -p krabb-plugin-browser
+          node --test krabb-plugins/browser/tests/routes.mjs krabb-plugins/browser/tests/tabs.mjs
+
+          KRABB_BROWSER_PLUGIN="$BIN/krabb-plugin-browser$EXE" \
+          KRABB_PLAYWRIGHT_MODULE="$home/node_modules/playwright/index.js" \
+            node krabb-plugins/browser/tests/integration.mjs
+
+      - name: ACP
+        if: ${{ !cancelled() && env.ACP == 'true' }}
+        run: |
+          cargo build --locked -p krabb-plugin-acp -p krabb-plugin-tools
+
+          KRABB_ACP_PLUGIN="$BIN/krabb-plugin-acp$EXE" \
+          KRABB_TOOLS_PLUGIN="$BIN/krabb-plugin-tools$EXE" \
+            "$PYTHON" krabb-plugins/acp/tests/functional.py
+
+      - name: MCP
+        if: ${{ !cancelled() && env.MCP == 'true' }}
+        run: |
+          cargo build --locked -p krabb-plugin-mcp
+
+          export KRABB_MCP_PLUGIN="$BIN/krabb-plugin-mcp$EXE"
+
+          "$PYTHON" krabb-plugins/mcp/tests/functional.py
+          "$PYTHON" krabb-plugins/mcp/tests/serving.py
+
+      - name: AG-UI
+        if: ${{ !cancelled() && env.AG_UI == 'true' }}
+        run: |
+          cargo build --locked -p krabb-plugin-ag-ui
+
+          KRABB_AG_UI_PLUGIN="$BIN/krabb-plugin-ag-ui$EXE" \
+            "$PYTHON" krabb-plugins/ag-ui/tests/functional.py
+
+      - name: Runner
+        if: ${{ !cancelled() && env.RUNNER == 'true' }}
+        run: |
+          cargo build --locked -p krabb-plugin-runner
+
+          KRABB_RUNNER_PLUGIN="$BIN/krabb-plugin-runner$EXE" \
+            "$PYTHON" krabb-plugins/runner/tests/functional.py
+
       # A pinned commit and model, rebuilt only when the recipe number changes.
       - name: Restore Whisper
+        if: ${{ !cancelled() && env.WHISPER == 'true' }}
         id: whisper
         uses: actions/cache/restore@v4
 
@@ -494,7 +221,7 @@ jobs:
             env.WHISPER_RECIPE }}
 
       - name: Build whisper.cpp
-        if: steps.whisper.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && env.WHISPER == 'true' && (steps.whisper.outputs.cache-hit != 'true') }}
         run: |
           root="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/whisper"
 
@@ -515,8 +242,8 @@ jobs:
       # Pull requests only read the cache, so none of them can seed what main runs.
       - name: Save Whisper
         if: >-
-          steps.whisper.outputs.cache-hit != 'true' &&
-          github.event_name != 'pull_request'
+          env.WHISPER == 'true' && !cancelled() &&
+          steps.whisper.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
         uses: actions/cache/save@v4
 
         with:
@@ -524,6 +251,7 @@ jobs:
           key: ${{ steps.whisper.outputs.cache-primary-key }}
 
       - name: Check the Model
+        if: ${{ !cancelled() && env.WHISPER == 'true' }}
         run: |
           root="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/whisper"
 
@@ -536,9 +264,11 @@ jobs:
           echo "$WHISPER_MODEL_SHA256  $root/$WHISPER_MODEL" | $check -c -
 
       - name: Build Whisper Plugin
+        if: ${{ !cancelled() && env.WHISPER == 'true' }}
         run: cargo build --locked -p krabb-plugin-whisper
 
-      - name: Run Whisper Functional Check
+      - name: Whisper
+        if: ${{ !cancelled() && env.WHISPER == 'true' }}
         run: |
           # Windows tools and Git Bash both read forward-slash drive paths.
           root="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/whisper"
@@ -559,8 +289,98 @@ jobs:
 
           "$python" krabb-plugins/whisper/tests/functional.py
 
+      # Linux runs a disposable Xvfb desktop, and Windows a hidden desktop Krabb owns.
+      - name: Computer Dependencies
+        if: ${{ !cancelled() && runner.os == 'Linux' && env.COMPUTER == 'true' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y xvfb xauth xdotool imagemagick python3-tk
+
+      - name: Computer
+        if: ${{ !cancelled() && runner.os != 'macOS' && env.COMPUTER == 'true' }}
+        run: |
+          cargo build --locked -p krabb-plugin-computer
+
+          KRABB_COMPUTER_PLUGIN="$BIN/krabb-plugin-computer$EXE" \
+            "$PYTHON" krabb-plugins/computer/tests/integration.py
+
+      # macOS logs in to a dedicated account's own session through Screen Sharing.
+      # Release, as people run it: a debug build takes seconds to encode one full-screen PNG.
+      - name: Build Computer Plugin
+        if: ${{ !cancelled() && runner.os == 'macOS' && env.COMPUTER == 'true' }}
+        run: cargo build --locked --release -p krabb-plugin-computer
+
+      # A throwaway account on a throwaway runner; the password only has to be unguessable.
+      - name: Add the Desktop Account
+        if: ${{ !cancelled() && runner.os == 'macOS' && env.COMPUTER == 'true' }}
+        run: |
+          password=$(openssl rand -hex 16)
+          echo "::add-mask::$password"
+          echo "KRABB_COMPUTER_DESKTOP_USER=krabb-desktop" >> "$GITHUB_ENV"
+          echo "KRABB_COMPUTER_DESKTOP_PASSWORD=$password" >> "$GITHUB_ENV"
+
+          sudo sysadminctl -addUser krabb-desktop -fullName "Krabb Desktop" -password "$password"
+          sudo createhomedir -c -u krabb-desktop
+
+      # The setup a person runs: the account exists already, so it skips its first sign-in
+      # screens and installs the helper that lists windows and starts programs in its session.
+      - name: Set Up the Desktop Account
+        if: ${{ !cancelled() && runner.os == 'macOS' && env.COMPUTER == 'true' }}
+        run: >-
+          sudo target/release/krabb-plugin-computer desktop-setup
+          --account krabb-desktop --owner "$USER"
+
+      # System Settings grants Screen Sharing its privacy permissions when a person turns it on;
+      # the runner's protection is off, so CI writes the same grants directly.
+      - name: Turn On Screen Sharing
+        if: ${{ !cancelled() && runner.os == 'macOS' && env.COMPUTER == 'true' }}
+        run: |
+          db="/Library/Application Support/com.apple.TCC/TCC.db"
+          now=$(date +%s)
+          base=/System/Library/CoreServices/RemoteManagement
+
+          for client in com.apple.screensharing.agent com.apple.screensharing \
+              "$base/screensharingd.bundle/Contents/MacOS/screensharingd" \
+              "$base/ScreensharingAgent.bundle/Contents/MacOS/ScreensharingAgent"; do
+            case "$client" in /*) kind=1 ;; *) kind=0 ;; esac
+
+            for service in kTCCServiceScreenCapture kTCCServicePostEvent kTCCServiceAccessibility; do
+              sudo sqlite3 "$db" "insert or replace into access values('$service','$client',$kind,\
+          2,4,1,NULL,NULL,0,'UNUSED',NULL,0,$now,NULL,NULL,'UNUSED',$now);"
+            done
+          done
+
+          sudo "$base/ARDAgent.app/Contents/Resources/kickstart" -activate -configure -access -on \
+            -users krabb-desktop -privs -all -restart -agent
+          sudo launchctl enable system/com.apple.screensharing
+          sudo launchctl kickstart -k system/com.apple.screensharing
+          sleep 5
+
+      - name: Computer
+        if: ${{ !cancelled() && runner.os == 'macOS' && env.COMPUTER == 'true' }}
+        run: python3 krabb-plugins/computer/tests/macos.py
+        env:
+          KRABB_COMPUTER_PLUGIN: ${{ github.workspace }}/target/release/krabb-plugin-computer
+          KRABB_COMPUTER_STARTUP: /System/Applications/Calculator.app/Contents/MacOS/Calculator
+
+      - name: Show the Account's Session
+        if: ${{ failure() && runner.os == 'macOS' && env.COMPUTER == 'true' }}
+        run: |
+          who
+          uid=$(id -u krabb-desktop)
+          ps -axo uid,comm | awk -v uid="$uid" '$1 == uid' | sed 's|.*/||' | sort | uniq -c | head -40
+          sudo launchctl print "gui/$uid/dev.krabb.computer.session" | head -30 || true
+          log show --last 5m --style compact --predicate 'process == "screensharingd"' | tail -40
+
+      - name: Check the Account Had Its Own Session
+        if: ${{ !cancelled() && runner.os == 'macOS' && env.COMPUTER == 'true' }}
+        run: |
+          who
+          uid=$(id -u krabb-desktop)
+          ps -axo uid,comm | awk -v uid="$uid" '$1 == uid' | grep -q '/Dock$'
+
   sandbox:
-    name: Sandbox
+    name: Sandbox (Linux)
     if: >-
       inputs.packages == '' ||
       contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-tools')

@@ -2,12 +2,13 @@
 """Select the workspace packages that a change can affect, so CI tests only those.
 
 changes.py [--local] [BASE]
-    Compare BASE with HEAD and print `code`, `packages`, and `cargo` as GitHub outputs (to
-    $GITHUB_OUTPUT when it is set). `code=false` means only documentation or assets
-    changed. `packages` is a JSON array of the changed packages and every package that
-    depends on them, or empty when every package must run. `cargo` holds the matching
-    Cargo selection: `-p` flags, `--workspace`, or nothing when no code changed. Without
-    BASE, every package runs.
+    Compare BASE with HEAD and print `code`, `packages`, `cargo`, and `release` as GitHub
+    outputs (to $GITHUB_OUTPUT when it is set). `code=false` means only documentation or
+    assets changed. `packages` is a JSON array of the changed packages and every package
+    that depends on them, or empty when every package must run. `cargo` holds the matching
+    Cargo selection: `-p` flags, `--workspace`, or nothing when no code changed. `release`
+    is true when the change bumps Krabb's or a plugin's version, which merging publishes.
+    Without BASE, every package runs and nothing counts as a release.
 
     With --local, compare the working tree, including staged, unstaged, and new files,
     with the merge base of BASE and HEAD, for checks before a commit or push.
@@ -15,6 +16,7 @@ changes.py [--local] [BASE]
 
 import json
 import os
+import tomllib
 from pathlib import Path
 import subprocess
 import sys
@@ -30,6 +32,9 @@ INERT_NAMES = {'README.md', 'AGENTS.md', 'AGENTS.reference.md', 'CHANGELOG.md'}
 # The runtime's tests read every official plugin manifest.
 MANIFEST = 'krabb-plugin.toml'
 MANIFEST_READER = 'krabb-runtime'
+
+# Krabb's version, which its packages inherit; each plugin's is in its manifest.
+WORKSPACE = 'Cargo.toml'
 
 
 def inert(path):
@@ -84,6 +89,48 @@ def select(changed, members, dependencies):
                 pending.append(dependent)
 
     return sorted(selected)
+
+
+def version(path, text):
+    """The release version PATH declares in TEXT, or None for a file that declares none."""
+
+    try:
+        data = tomllib.loads(text or '')
+    except tomllib.TOMLDecodeError:
+        return None
+
+    if path == WORKSPACE:
+        return data.get('workspace', {}).get('package', {}).get('version')
+
+    return data.get('version') if path.endswith('/' + MANIFEST) else None
+
+
+def release(changed, before, after):
+    """Whether CHANGED bumps a version; BEFORE and AFTER read a path's text on each side."""
+
+    versioned = [path for path in changed if path == WORKSPACE or path.endswith('/' + MANIFEST)]
+
+    return any(
+        version(path, before(path)) != version(path, after(path))
+        and version(path, after(path)) is not None
+        for path in versioned
+    )
+
+
+def show(reference, path):
+    """PATH's text at REFERENCE, or None when it does not exist there."""
+
+    output = subprocess.run(
+        ['git', 'show', f'{reference}:{path}'], cwd=ROOT, capture_output=True, text=True,
+    )
+
+    return output.stdout if output.returncode == 0 else None
+
+
+def current(path):
+    file = ROOT / path
+
+    return file.read_text(encoding='utf-8') if file.is_file() else None
 
 
 def workspace():
@@ -154,9 +201,19 @@ def main(arguments):
         return 2
 
     packages = None
+    bumped = False
 
     if arguments:
-        packages = select(changes(arguments[0], local), *workspace())
+        base = arguments[0]
+        changed = changes(base, local)
+        packages = select(changed, *workspace())
+
+        if local:
+            fork = git('merge-base', base, 'HEAD')[0]
+            bumped = release(changed, lambda path: show(fork, path), current)
+        else:
+            bumped = release(
+                changed, lambda path: show(base, path), lambda path: show('HEAD', path))
 
     code = packages != []
 
@@ -164,6 +221,7 @@ def main(arguments):
         f'code={str(code).lower()}',
         f'packages={json.dumps(packages) if packages else ""}',
         f'cargo={cargo(packages)}',
+        f'release={str(bumped).lower()}',
     ]
 
     target = os.environ.get('GITHUB_OUTPUT')
