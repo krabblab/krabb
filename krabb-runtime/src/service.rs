@@ -725,20 +725,7 @@ pub(crate) fn windows_service_install(
     let snapshot = if force { windows_service_snapshot()? } else { None };
 
     if snapshot.is_some() {
-        let output = command_output(std::process::Command::new("powershell.exe").args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "Stop-Service -Name 'Krabb' -Force -ErrorAction Stop",
-        ]))?;
-
-        if !output.status.success() {
-            return Err(format!(
-                "Could not stop the service before replacing its account. {}",
-                windows_command_detail(&output)
-            )
-            .into());
-        }
+        windows_service_stop()?;
     }
 
     krabb_file::service(executable)?;
@@ -1008,6 +995,25 @@ pub(crate) fn windows_service_command(
     ]);
 
     command
+}
+
+/// Stops the Windows Service and waits until it has stopped, unlike `sc stop`.
+#[cfg(target_os = "windows")]
+pub(crate) fn windows_service_stop() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let output = command_output(std::process::Command::new("powershell.exe").args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Stop-Service -Name 'Krabb' -Force -ErrorAction Stop",
+    ]))?;
+
+    if !output.status.success() {
+        return Err(
+            format!("Could not stop the service. {}", windows_command_detail(&output)).into()
+        );
+    }
+
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]

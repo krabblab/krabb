@@ -79,7 +79,7 @@ pub(super) async fn run(
     };
 
     #[cfg(target_os = "windows")]
-    let transferred = crate::logon::during_update(&service, json);
+    let transferred = crate::logon::during_update(&service);
 
     let started = complete(home, dir, &plan, start, &service, report, json).await;
 
@@ -103,7 +103,15 @@ pub(super) async fn run(
             .into()),
         },
 
-        (started, _) => started,
+        (Ok(()), Some(_)) => {
+            if !json {
+                eprintln!("{}", crate::logon::MOVED);
+            }
+
+            Ok(())
+        }
+
+        (started, None) => started,
     };
 
     // Released before any revert, since Windows cannot delete a folder with a file open in it.
