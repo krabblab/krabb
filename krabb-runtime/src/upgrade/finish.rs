@@ -78,12 +78,31 @@ pub(super) async fn run(
         None => None,
     };
 
+    #[cfg(target_os = "windows")]
+    let transferred = crate::logon::during_update(&service, json);
+
     let started = complete(home, dir, &plan, start, &service, report, json).await;
 
     // The moved home's copy of the recovery point counts as accepted only once activation is
     // proven, so an update interrupted before that is still rolled back.
     let started = match (started, &moved) {
         (Ok(()), Some(moved)) => crate::upgrade::accept_recovery(moved.data()),
+        (started, _) => started,
+    };
+
+    // The release the update restores knows only the Windows Service, so it comes back first.
+    #[cfg(target_os = "windows")]
+    let started = match (started, transferred) {
+        (Err(error), Some(transferred)) => match transferred.revert() {
+            Ok(()) => Err(error),
+
+            Err(revert) => Err(format!(
+                "{error}\nThe Windows Service could not be put back: {}",
+                sentence(revert.to_string())
+            )
+            .into()),
+        },
+
         (started, _) => started,
     };
 

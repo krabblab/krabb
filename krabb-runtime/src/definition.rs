@@ -167,10 +167,13 @@ pub(crate) fn reload(path: &Path) -> Result<(), PluginError> {
         }
     }
 
+    // A rollback past the move to the logon task puts the service's record back, and the task
+    // goes so the restored service alone runs the daemon.
     #[cfg(target_os = "windows")]
     if crate::logon::installed(path) {
         crate::logon::reinstall(path, None)?;
     } else {
+        crate::logon::retire(path)?;
         install(path, &std::fs::read_to_string(path)?)?;
     }
 

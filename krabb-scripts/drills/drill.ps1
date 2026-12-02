@@ -525,6 +525,21 @@ function Update-Candidate {
   $status = Invoke-Krabb --json status
   if ($status.daemon -ne "running") { throw "The service is not running." }
 
+  # A release before 0.1.0-rc.9 ran the daemon as LocalService; the update moves it to the person.
+  if (Get-Service -Name Krabb -ErrorAction SilentlyContinue) {
+    throw "The update kept the Windows Service."
+  }
+
+  $owners = @(
+    Get-CimInstance Win32_Process -Filter "Name = 'krabb-daemon.exe'" |
+      Invoke-CimMethod -MethodName GetOwner |
+      ForEach-Object { $_.User }
+  )
+
+  if ($owners.Count -eq 0 -or @($owners | Where-Object { $_ -ne $env:USERNAME }).Count -gt 0) {
+    throw "The daemon does not run as $env:USERNAME, but as: $($owners -join ', ')."
+  }
+
   if ($status.recovery.accepted -ne $true -or $status.recovery.from -ne $env:KRABB_PREVIOUS) {
     throw "The recovery point was not kept."
   }

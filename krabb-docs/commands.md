@@ -808,9 +808,13 @@ browser and computer settings, including Playwright paths and native desktop
 opt-in. On Windows, a person's install registers a Task Scheduler task that starts
 `krabb-daemon --task` in a headless console when they sign in, restarts it after a failure,
 and passes the service's variables from `service-environment.json` beside the definition;
-a system install, or one an earlier release made, registers `krabb-daemon --service` with
-SCM, which receives lifecycle status and sends stop/shutdown controls through normal daemon
-cleanup. Running `krabb-daemon` without these flags stays in the foreground.
+a system install registers `krabb-daemon --service` with SCM, which receives lifecycle status
+and sends stop/shutdown controls through normal daemon cleanup. A person's install that a
+release before 0.1.0-rc.9 registered with SCM moves to the logon task when an update from an
+administrator's terminal finishes, keeping its variables and starting again if it ran; a
+failed activation puts the service back. Without an administrator, the service keeps
+running until `krabb service install --force` in an administrator's terminal moves it.
+Running `krabb-daemon` without these flags stays in the foreground.
 Secrets set in the installing environment go to a copy next to the service definition,
 and `krabb plugin setup` saves its answers in that copy too, so the service sees rotated
 secrets after a restart. Service installation persists `KRABB_CODEX_HOME`, defaulting to the installing user's

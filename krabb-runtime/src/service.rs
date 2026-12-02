@@ -585,6 +585,8 @@ pub(crate) fn install_at(
     #[cfg(target_os = "windows")]
     if crate::logon::chosen() {
         crate::logon::install(&executable, &environment, path)?;
+    } else if crate::logon::pending(path) {
+        crate::logon::transfer(&executable, &environment, path)?;
     } else {
         windows_service_install(&executable, &environment, force, path, &definition)?;
     }
