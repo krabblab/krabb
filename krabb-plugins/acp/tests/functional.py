@@ -114,6 +114,13 @@ def answer(message):
 
         # The host has approved the call, as it does after a person or auto mode approves.
         arguments = {**params["args"], "workspace": params["workspace"], "approve": True}
+
+        # A confined Windows command reads only the workspace and system folders, and CI's
+        # Python lives in the runner's tool cache, so there the call runs as a host whose
+        # policy lets commands reach the whole machine. Other systems keep the confinement.
+        if sys.platform == "win32":
+            arguments["reach"] = "host"
+
         response = call_tools(params["name"], arguments)
 
         answered = {"id": message["id"]}
