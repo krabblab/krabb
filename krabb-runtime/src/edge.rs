@@ -94,10 +94,21 @@ pub(crate) fn adopt(
         return Err(format!("{branch} is not a branch edge can follow.").into());
     }
 
-    let kept = folders(root).clone;
+    let Folders { clone: kept, target } = folders(root);
 
     if kept != clone {
         keep(clone, &kept)?;
+    }
+
+    // The installer built inside its clone; edge builds beside it, so later builds reuse that.
+    let built = kept.join("target");
+
+    if built.is_dir() {
+        krabb_migrations::recovery::remove(&target)?;
+
+        if std::fs::rename(&built, &target).is_err() {
+            krabb_migrations::recovery::remove(&built)?;
+        }
     }
 
     crate::channel::save(&Record { channel: Channel::Edge, branch: Some(branch) })

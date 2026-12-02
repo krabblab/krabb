@@ -3,9 +3,9 @@ $ErrorActionPreference = "Stop"
 function Show-Usage {
     Write-Output "Usage: install.ps1 [PLUGIN[@VERSION]]"
     Write-Output "Install Krabb core from a release, or one official plugin from the plugin index."
-    Write-Output "Environment: KRABB_VERSION and KRABB_RELEASE_BASE (core), KRABB_PREFIX (such as"
-    Write-Output "C:\Program Files\Krabb for a system service), KRABB_BIN, and KRABB_KEEP_PATH=1 to"
-    Write-Output "leave the user PATH unchanged."
+    Write-Output "Environment: KRABB_CHANNEL (stable, unstable, or edge), KRABB_VERSION, KRABB_REF"
+    Write-Output "(edge), KRABB_RELEASE_BASE (core), KRABB_PREFIX (such as C:\Program Files\Krabb for"
+    Write-Output "a system service), KRABB_BIN, and KRABB_KEEP_PATH=1 to leave the user PATH unchanged."
 }
 
 function Stop-Install([string] $Message) {
@@ -68,6 +68,159 @@ if ($plugin -ne "core") {
     exit 0
 }
 
+$repository = "https://github.com/krabblab/krabb"
+$uninstaller = "https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.ps1"
+
+# A pinned release candidate implies the unstable channel unless one is named; the release path
+# settles that once it knows the version.
+$channel = if ($env:KRABB_CHANNEL) { $env:KRABB_CHANNEL } else { "stable" }
+
+if ($channel -cnotin @("stable", "unstable", "edge")) {
+    Stop-Install "KRABB_CHANNEL '$channel' is not a channel; use stable, unstable, or edge."
+}
+if ($channel -ne "edge" -and $env:KRABB_REF) {
+    Stop-Install "KRABB_REF chooses what edge builds; set KRABB_CHANNEL=edge with it."
+}
+if ($channel -eq "edge" -and $env:KRABB_VERSION) {
+    Stop-Install "Edge builds from KRABB_REF, so leave KRABB_VERSION unset."
+}
+
+$reinstall = "Uninstall it first, which keeps your home:`n  irm $uninstaller | iex"
+
+# Channels never mix: edge installs only where Krabb is not, and an edge install stays edge.
+if (Test-Path -LiteralPath (Join-Path $bin "krabb.exe") -PathType Leaf) {
+    if ($channel -eq "edge") {
+        Stop-Install "Krabb is already installed in $bin, and edge installs only where it is not.`n$reinstall"
+    }
+
+    $record = Join-Path $bin ".krabb-channel.json"
+    $installed = if (Test-Path -LiteralPath $record) { Get-Content -Raw $record } else { "" }
+
+    if ($installed -match '"channel":\s*"edge"') {
+        Stop-Install "Krabb in $bin follows the edge channel, which never moves to $channel.`n$reinstall"
+    }
+}
+
+# Puts krabb.exe and krabb-daemon.exe into place from the files at KRABB and DAEMON.
+function Install-Binaries([string] $Krabb, [string] $Daemon) {
+    New-Item -ItemType Directory -Force -Path $bin | Out-Null
+
+    $temporary = Join-Path $bin ".krabb.exe.tmp"
+    Copy-Item $Krabb $temporary
+    Move-Item -Force $temporary (Join-Path $bin "krabb.exe")
+
+    $daemonTemporary = Join-Path $bin ".krabb-daemon.exe.tmp"
+    Copy-Item $Daemon $daemonTemporary
+    Move-Item -Force $daemonTemporary (Join-Path $bin "krabb-daemon.exe")
+
+    Write-Install "Installed krabb and krabb-daemon in $bin."
+}
+
+# Puts the bin folder on the user PATH and says how to set Krabb up.
+function Complete-Install {
+    # Read and write the raw value, so entries such as %USERPROFILE%\bin stay unexpanded.
+    $environment = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Environment")
+    try {
+        $path = [string]$environment.GetValue("Path", "", "DoNotExpandEnvironmentNames")
+        if (-not $env:KRABB_KEEP_PATH -and ($path -split ";") -notcontains $bin) {
+            $entries = @($path, $bin) | Where-Object { $_ }
+            $environment.SetValue("Path", ($entries -join ";"), "ExpandString")
+
+            # A registry write alone does not tell Windows to refresh new terminals' environment;
+            # changing a variable through .NET broadcasts that notice.
+            [Environment]::SetEnvironmentVariable("KRABB_PATH_REFRESH", "1", "User")
+            [Environment]::SetEnvironmentVariable("KRABB_PATH_REFRESH", $null, "User")
+            Write-Output ""
+            Write-Install "Added $bin to your user PATH for new terminals."
+        }
+    } finally {
+        $environment.Close()
+    }
+
+    if (($env:Path -split ";") -notcontains $bin) { $env:Path = "$env:Path;$bin" }
+    Write-Output ""
+    Write-Install "Set up Krabb with ``krabb init``."
+}
+
+# Builds Krabb from KRABB_REF in a clone under TMP, which Krabb keeps for its edge updates.
+function Install-Edge([string] $Tmp) {
+    foreach ($program in @("git", "cargo")) {
+        if (-not (Get-Command $program -ErrorAction SilentlyContinue)) {
+            Stop-Install ("Edge builds Krabb on this machine, which needs $program; install Git and " +
+                "Rust (https://rustup.rs), then try again.")
+        }
+    }
+
+    $ref = if ($env:KRABB_REF) { $env:KRABB_REF } else { "main" }
+
+    if ($ref.Contains("@")) {
+        $branch = $ref.Substring(0, $ref.LastIndexOf("@"))
+        $commit = $ref.Substring($ref.LastIndexOf("@") + 1)
+    } elseif ($ref -cmatch '^[0-9a-f]+\z') {
+        $branch = "main"
+        $commit = $ref
+    } else {
+        $branch = $ref
+        $commit = ""
+    }
+
+    if ($branch -cnotmatch '^[A-Za-z0-9_][A-Za-z0-9._/-]*\z' -or $branch.Contains("..") -or
+        $branch.Contains("//") -or $branch.EndsWith("/") -or $branch.EndsWith(".") -or
+        $branch.EndsWith(".lock")) {
+        Stop-Install "'$branch' is not a branch edge can follow."
+    }
+    if ($commit -and $commit -cnotmatch '^[0-9a-f]{7,40}\z') {
+        Stop-Install "'$commit' is not a commit; use 7 to 40 of its hexadecimal digits."
+    }
+
+    $source = Join-Path $Tmp "source"
+
+    Write-Install "Cloning $branch from $repository."
+    & git clone --quiet --filter=blob:none --no-checkout --branch $branch $repository $source
+    if ($LASTEXITCODE -ne 0) {
+        Stop-Install "Cannot clone $branch from $repository; check the branch and the connection."
+    }
+
+    $revision = if ($commit) { $commit } else { "HEAD" }
+
+    & git -C $source merge-base --is-ancestor $revision HEAD 2>$null
+    if ($LASTEXITCODE -ne 0) { Stop-Install "Commit $commit is not on $branch." }
+
+    & git -C $source checkout --quiet --detach $revision
+    if ($LASTEXITCODE -ne 0) { Stop-Install "Cannot check out $revision of $branch." }
+
+    $short = (& git -C $source rev-parse --short=7 HEAD).Trim()
+    $built = Join-Path $source "target"
+
+    Write-Install "Building Krabb from $branch at $short; the first build takes a while."
+    $env:KRABB_COMMIT = $short
+    $env:CARGO_TARGET_DIR = $built
+    try {
+        Push-Location $source
+        & cargo build --release --locked -p krabb -p krabb-daemon
+        $status = $LASTEXITCODE
+    } finally {
+        Pop-Location
+        Remove-Item Env:KRABB_COMMIT, Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+    }
+    if ($status -ne 0) { Stop-Install "Cargo could not build Krabb from $branch at $short." }
+
+    $release = Join-Path $built "release"
+    Install-Binaries (Join-Path $release "krabb.exe") (Join-Path $release "krabb-daemon.exe")
+
+    try {
+        & (Join-Path $bin "krabb.exe") update --adopt edge --branch $branch --source $source
+        $adopted = $LASTEXITCODE -eq 0
+    } catch {
+        $adopted = $false
+    }
+    if (-not $adopted) {
+        Stop-Install "Krabb could not keep the clone it was built from; uninstall it and try again."
+    }
+
+    Complete-Install
+}
+
 $arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
     "X64" { "x86_64" }
     "Arm64" { "aarch64" }
@@ -83,6 +236,27 @@ $invalid = "is not valid. Use a version such as 0.1.0 or 0.1.0-rc.1."
 # A copy attached to a release names that release here, so it installs the release it came from.
 $stamp = ""
 $requested = if ($env:KRABB_VERSION) { $env:KRABB_VERSION } else { $stamp }
+
+# The unstable channel follows the newest release of any kind, which releases/latest skips.
+if (-not $requested -and $channel -eq "unstable" -and
+    (-not $env:KRABB_RELEASE_BASE -or $env:KRABB_RELEASE_LIST)) {
+    $list = if ($env:KRABB_RELEASE_LIST) { $env:KRABB_RELEASE_LIST } else {
+        "https://api.github.com/repos/krabblab/krabb/releases?per_page=1"
+    }
+
+    try {
+        $newest = if ($list.StartsWith("file://")) {
+            Get-Content -Raw ([Uri]$list).LocalPath | ConvertFrom-Json
+        } else {
+            Invoke-RestMethod -UseBasicParsing -TimeoutSec 30 $list
+        }
+    } catch {
+        Stop-Install "Cannot reach the Krabb release list; check the connection or set KRABB_VERSION."
+    }
+
+    $requested = "$(@($newest)[0].tag_name)"
+    if (-not $requested) { Stop-Install "The Krabb release list names no release." }
+}
 
 if ($stamp -and $env:KRABB_VERSION -and ($env:KRABB_VERSION -replace '^v', '') -ne $stamp) {
     Write-Install "KRABB_VERSION=$env:KRABB_VERSION overrides this installer's release $stamp."
@@ -134,15 +308,20 @@ function Stop-Prerelease([string]$Directory) {
     if ($newest -notmatch $pattern) { return }
 
     Stop-Install ("No stable Krabb release is published yet.`n" +
-        "The newest pre-release is $newest; install it with this command:`n" +
-        "  `$env:KRABB_VERSION = '$newest'; irm $script | iex`n" +
-        "Set KRABB_VERSION first in the same window so the installer receives it.")
+        "The newest release candidate is $newest; follow release candidates with this command:`n" +
+        "  `$env:KRABB_CHANNEL = 'unstable'; irm $script | iex`n" +
+        "Set KRABB_CHANNEL first in the same window so the installer receives it.")
 }
 
 $name = "krabb"
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
+    if ($channel -eq "edge") {
+        Install-Edge $tmp
+        return
+    }
+
     $checksumsPath = Join-Path $tmp "SHA256SUMS"
     try { Get-Release "$base/SHA256SUMS" $checksumsPath } catch {
         if (-not $version -and (-not $env:KRABB_RELEASE_BASE -or $env:KRABB_RELEASE_LIST)) {
@@ -188,38 +367,26 @@ try {
     if (-not $file) { Stop-Install "The archive does not contain '$name.exe'." }
     $daemon = Get-ChildItem $tmp -Recurse -File -Filter "krabb-daemon.exe" | Select-Object -First 1
     if (-not $daemon) { Stop-Install "The archive does not contain 'krabb-daemon.exe'." }
-    $dest = $bin
-    New-Item -ItemType Directory -Force -Path $dest | Out-Null
-    $temporary = Join-Path $dest ".$name.exe.tmp"
-    Copy-Item $file.FullName $temporary
-    Move-Item -Force $temporary (Join-Path $dest "$name.exe")
-    $daemonTemporary = Join-Path $dest ".krabb-daemon.exe.tmp"
-    Copy-Item $daemon.FullName $daemonTemporary
-    Move-Item -Force $daemonTemporary (Join-Path $dest "krabb-daemon.exe")
-    Write-Install "Installed $name and krabb-daemon in $dest."
 
-    # Read and write the raw value, so entries such as %USERPROFILE%\bin stay unexpanded.
-    $environment = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Environment")
-    try {
-        $path = [string]$environment.GetValue("Path", "", "DoNotExpandEnvironmentNames")
-        if (-not $env:KRABB_KEEP_PATH -and ($path -split ";") -notcontains $dest) {
-            $entries = @($path, $dest) | Where-Object { $_ }
-            $environment.SetValue("Path", ($entries -join ";"), "ExpandString")
-
-            # A registry write alone does not tell Windows to refresh new terminals' environment;
-            # changing a variable through .NET broadcasts that notice.
-            [Environment]::SetEnvironmentVariable("KRABB_PATH_REFRESH", "1", "User")
-            [Environment]::SetEnvironmentVariable("KRABB_PATH_REFRESH", $null, "User")
-            Write-Output ""
-            Write-Install "Added $dest to your user PATH for new terminals."
+    if ($version.Contains("-")) {
+        if (-not $env:KRABB_CHANNEL) { $channel = "unstable" }
+        if ($channel -ne "unstable") {
+            Stop-Install "Krabb $version is a release candidate; set KRABB_CHANNEL=unstable for it."
         }
-    } finally {
-        $environment.Close()
     }
 
-    if (($env:Path -split ";") -notcontains $dest) { $env:Path = "$env:Path;$dest" }
-    Write-Output ""
-    Write-Install "Set up Krabb with ``krabb init``."
+    Install-Binaries $file.FullName $daemon.FullName
+
+    # Releases from before channels were recorded follow the channel their version implies.
+    try {
+        & (Join-Path $bin "krabb.exe") update --adopt $channel 2>$null
+        $adopted = $LASTEXITCODE -eq 0
+    } catch {
+        $adopted = $false
+    }
+    if (-not $adopted) { Write-Install "Krabb $version follows the channel its version implies." }
+
+    Complete-Install
 } finally {
     if (Test-Path -LiteralPath $tmp) { Remove-Item -Recurse -Force $tmp }
 }

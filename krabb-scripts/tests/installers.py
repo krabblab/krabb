@@ -95,6 +95,10 @@ class Installers(unittest.TestCase):
         (self.release / 'SHA256SUMS').write_text(f'{expected}  {name}\n')
         return archive, digest, payload
 
+    def assert_unchanged(self):
+        for name, content in self.installed.items():
+            self.assertEqual((self.bin / name).read_bytes(), content, name)
+
     def run_installer(self, plugin, script=INSTALLER, **env):
         executable = shutil.which('pwsh' if WINDOWS else 'sh')
 
@@ -259,6 +263,35 @@ class Installers(unittest.TestCase):
 
             self.assertNotIn('export PATH=', result.stdout)
 
+    def test_channels_are_checked_before_anything_changes(self):
+        cases = [
+            ({'KRABB_CHANNEL': 'nightly'}, "KRABB_CHANNEL 'nightly' is not a channel"),
+            ({'KRABB_REF': 'main'}, 'set KRABB_CHANNEL=edge with it'),
+            ({'KRABB_CHANNEL': 'edge'}, 'leave KRABB_VERSION unset'),
+            ({'KRABB_CHANNEL': 'edge', 'KRABB_VERSION': ''}, 'edge installs only where it is not'),
+        ]
+
+        for env, message in cases:
+            with self.subTest(env=env):
+                result = self.run_installer('core', **env)
+
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assert_unchanged()
+
+    def test_an_edge_installation_never_moves_to_a_published_channel(self):
+        (self.bin / '.krabb-channel.json').write_text('{\n  "channel": "edge",\n  "branch": "main"\n}\n')
+        self.artifact('core', 'valid')
+
+        for channel in ['stable', 'unstable']:
+            with self.subTest(channel=channel):
+                result = self.run_installer('core', KRABB_CHANNEL=channel)
+
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('follows the edge channel', result.stderr)
+                self.assertIn('uninstall', result.stderr)
+                self.assert_unchanged()
+
     def test_unpinned_installs_name_the_newest_prerelease_before_a_stable_one(self):
         releases = self.root / 'releases.json'
 
@@ -269,8 +302,8 @@ class Installers(unittest.TestCase):
 
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('No stable Krabb release is published yet', result.stderr)
-        self.assertIn('The newest pre-release is 0.1.0-rc.1;', result.stderr)
-        self.assertIn('KRABB_VERSION', result.stderr)
+        self.assertIn('The newest release candidate is 0.1.0-rc.1;', result.stderr)
+        self.assertIn('KRABB_CHANNEL', result.stderr)
 
         for release in ['"v0.1.0", "prerelease": false', '"v0.1.0;rm -rf ~", "prerelease": true']:
             with self.subTest(release=release):
@@ -280,7 +313,7 @@ class Installers(unittest.TestCase):
                                             KRABB_RELEASE_LIST=releases.as_uri())
 
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertNotIn('pre-release', result.stderr)
+                self.assertNotIn('release candidate', result.stderr)
                 self.assertIn('Cannot download SHA256SUMS', result.stderr)
 
     def test_plugins_are_delegated_to_the_plugin_index(self):

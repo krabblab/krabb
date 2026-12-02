@@ -206,6 +206,7 @@ Get-Process -Name krabb-daemon -ErrorAction SilentlyContinue |
 
 Remove-Krabb $krabb
 Remove-Krabb $daemon
+Remove-Krabb (Join-Path $bin ".krabb-channel.json")
 
 foreach ($folder in $bin, (Split-Path $bin)) {
     if ((Test-Path -LiteralPath $folder) -and -not (Get-ChildItem -LiteralPath $folder -Force)) {

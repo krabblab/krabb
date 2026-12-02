@@ -92,8 +92,15 @@ for name in "${names[@]}"; do
     valid_version "$version" || die "Version '$version' of '$name' is not a valid release version."
 done
 
+# Releases carry the commit they came from: Krabb shows it after its version, and each plugin
+# archive's manifest records it.
+commit=$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || true)
+
 info "Building ${names[*]} for $target."
-(cd "$repo_root" && cargo build --release --locked --target "$target" "${packages[@]}")
+(
+    cd "$repo_root" &&
+        KRABB_COMMIT=${commit:0:7} cargo build --release --locked --target "$target" "${packages[@]}"
+)
 
 for name in "${names[@]}"; do
     artifact=krabb
@@ -114,6 +121,9 @@ for name in "${names[@]}"; do
         [[ -f "$daemon" ]] || daemon="$release/krabb-daemon.exe"
         [[ -f "$daemon" ]] || die "Built binary 'krabb-daemon' was not found for '$target'."
         cp "$daemon" "$package_dir/bin/"
+    elif [[ -n "$commit" ]]; then
+        { printf 'commit = "%s"\n' "$commit"; cat "$(manifest_for "$name")"; } \
+            > "$package_dir/krabb-plugin.toml"
     else
         cp "$(manifest_for "$name")" "$package_dir/"
     fi
