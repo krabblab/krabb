@@ -12572,12 +12572,19 @@ async fn prompts_for_signed_approval_before_mutating_tools() {
     let marker_for_signal = marker.clone();
     let sessions_for_signal = Arc::clone(&sessions);
 
+    // Deadlines rather than a count of polls: the fake plugins start a process for every line,
+    // which slow runners take seconds over, and a passing run still ends as soon as it is done.
+    // The bridge's limit outlasts this one, so a slow run stops cleanly before it.
     let notifier = tokio::spawn(async move {
-        for _ in 0..500 {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut finished = false;
+
+        while tokio::time::Instant::now() < deadline {
             if marker_for_signal.is_file() && approval_finished(&sessions_for_signal) {
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
                 if approval_finished(&sessions_for_signal) {
+                    finished = true;
                     break;
                 }
             }
@@ -12586,10 +12593,11 @@ async fn prompts_for_signed_approval_before_mutating_tools() {
         }
 
         signal.signal();
+        finished
     });
 
     tokio::time::timeout(
-        std::time::Duration::from_secs(6),
+        std::time::Duration::from_secs(45),
         super::bridge(
             &plugins,
             "telegram",
@@ -12614,8 +12622,7 @@ async fn prompts_for_signed_approval_before_mutating_tools() {
     .unwrap()
     .unwrap();
 
-    notifier.await.unwrap();
-
+    assert!(notifier.await.unwrap(), "The approval did not finish within 30 seconds.");
     assert!(marker.is_file());
 
     {
