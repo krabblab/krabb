@@ -87,6 +87,13 @@ pub(crate) fn link_recorded(
             default_plugin_source(Path::new("krabb-plugins"), &source.id)?.display().to_string()
         }
 
+        // Edge builds official plugins from its clone, at the commit Krabb came from.
+        None if crate::channel::current()
+            .is_ok_and(|record| record.channel == crate::channel::Channel::Edge) =>
+        {
+            crate::edge::source(&source.id)
+        }
+
         None => index::source(&source.id, source.version.as_deref()),
     };
 
@@ -338,6 +345,10 @@ pub(crate) fn resolve_at(
     source: &str,
     wanted: Option<&str>,
 ) -> Result<SourceRoot, Box<dyn std::error::Error + Send + Sync>> {
+    if let Some(id) = crate::edge::plugin(source) {
+        return crate::edge::resolve_plugin(home_root, id);
+    }
+
     match index::parse(source) {
         Some((id, version)) => index::resolve(home_root, id, version),
         None => resolve(source, wanted),

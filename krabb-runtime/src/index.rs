@@ -421,23 +421,17 @@ fn registry(value: &str, local: bool) -> bool {
         })
 }
 
-/// Picks `version`, or the newest stable, non-withdrawn version that fits `host`.
+/// Picks `version`, or the newest non-withdrawn version that fits `host` on the installation's
+/// channel, which takes pre-releases unless it is stable.
 pub(crate) fn select<'a>(
     index: &'a Index,
     id: &str,
     version: Option<&str>,
     host: Host<'_>,
 ) -> Result<Choice<'a>, Error> {
-    let unstable = follows_prereleases(host.version);
+    let unstable = crate::channel::prereleases();
 
     select_for(index, id, version, unstable, host, std::env::consts::OS, std::env::consts::ARCH)
-}
-
-/// Whether a Krabb at VERSION installs each plugin's newest version, pre-releases included,
-/// without `--unstable`. Plugin versions are independent of Krabb's; the protocol decides
-/// which ones a host can load.
-pub(crate) fn follows_prereleases(version: &str) -> bool {
-    !releases::stable(version)
 }
 
 /// The newest version that fits `host`, including pre-releases when `unstable`.
@@ -688,7 +682,7 @@ fn token(host: &str, repository: &str) -> Result<String, Error> {
 
 /// Explains a pinned install and names the newest supported version when it differs.
 pub(crate) fn notice(home: &Path, id: &str, version: &str) -> Option<String> {
-    pin(&*load(home).ok()?, id, version, follows_prereleases(crate::VERSION))
+    pin(&*load(home).ok()?, id, version, crate::channel::prereleases())
 }
 
 /// The notice for a pin to VERSION; `follows` is whether this host follows pre-releases.
@@ -743,8 +737,7 @@ pub(crate) fn versions(home: &Path, id: &str, json: bool) -> Result<(), Error> {
     }
 
     let index = load(home)?;
-    let rows =
-        history(&index, id, installed(home, id).as_deref(), follows_prereleases(crate::VERSION))?;
+    let rows = history(&index, id, installed(home, id).as_deref(), crate::channel::prereleases())?;
 
     if json {
         println!(

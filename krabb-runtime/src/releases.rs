@@ -27,14 +27,14 @@ pub(super) fn parts(source: &str) -> Option<(&str, &str)> {
     source.split_once("#sha256=")
 }
 
-/// The newest release that publishes the host for this target. A stable host takes the newest
-/// stable release, and a pre-release host also takes pre-releases, which `releases/latest`
-/// skips. A configured release base names the one release to use.
-pub(super) fn latest() -> Result<String, Error> {
+/// The newest release that publishes the host for this target: the newest stable release, or
+/// with PRERELEASES the newest of any kind, which `releases/latest` skips. A configured release
+/// base names the one release to use.
+pub(super) fn latest(prereleases: bool) -> Result<String, Error> {
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
     let base = base();
 
-    if base.is_none() && !stable(super::VERSION) {
+    if base.is_none() && prereleases {
         let list = std::env::var("KRABB_RELEASE_LIST").ok().filter(|list| !list.is_empty());
 
         return newest_from(list.as_deref().unwrap_or(LIST), os, arch);

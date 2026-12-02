@@ -184,19 +184,28 @@ pub(super) fn missing(attached: &[String], active: &[String]) -> Vec<String> {
 }
 
 fn install(root: &Path, dir: &Path, artifact: &stage::Artifact) -> Result<(), PluginError> {
-    let archive = dir.join(&artifact.file);
+    let staged = dir.join(&artifact.file);
+
+    let (source, recorded) = if artifact.edge {
+        (staged.display().to_string(), crate::edge::source(&artifact.id))
+    } else {
+        (
+            format!("{}#sha256={}", staged.display(), artifact.sha256),
+            index::source(&artifact.id, artifact.pin.as_deref()),
+        )
+    };
 
     link_recorded(
         Source {
             id: artifact.id.clone(),
-            source: Some(format!("{}#sha256={}", archive.display(), artifact.sha256)),
+            source: Some(source),
             revision: None,
             version: None,
             yes: true,
         },
         false,
         root,
-        Some(&index::source(&artifact.id, artifact.pin.as_deref())),
+        Some(&recorded),
     )
     .map_err(|error| format!("Plugin {} failed: {}", artifact.id, sentence(error.to_string())))?;
 
