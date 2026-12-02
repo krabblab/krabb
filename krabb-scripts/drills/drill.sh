@@ -190,7 +190,8 @@ install_shell() {
     request='{"jsonrpc":"2.0","id":1,"method":"shell_run",'
     request+='"params":{"command":"pwd -P > marker","approve":true}}'
 
-    result=$(printf '%s\n' "$request" |
+    # Ending with shutdown, as Krabb does, lets the command finish; closed input ends the plugin.
+    result=$(printf '%s\n' "$request" '{"jsonrpc":"2.0","id":2,"method":"shutdown"}' |
         env -u KRABB_SANDBOX_RUNTIME -u KRABB_SANDBOX_IMAGE KRABB_ROOT="$workspace" \
             KRABB_SHELL=ask "$tools") || fail "The tools plugin failed."
 

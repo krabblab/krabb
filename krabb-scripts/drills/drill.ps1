@@ -273,8 +273,11 @@ function Test-Shell {
   $workspace = Join-Path $env:RUNNER_TEMP "shell"
   New-Item -ItemType Directory -Force -Path $workspace | Out-Null
 
-  $request = '{"jsonrpc":"2.0","id":1,"method":"shell_run",' +
-    '"params":{"command":"cd > marker","approve":true}}'
+  # Ending with shutdown, as Krabb does, lets the command finish; closed input ends the plugin.
+  $request = @(
+    '{"jsonrpc":"2.0","id":1,"method":"shell_run","params":{"command":"cd > marker","approve":true}}',
+    '{"jsonrpc":"2.0","id":2,"method":"shutdown"}'
+  )
 
   $values = @{
     KRABB_ROOT = $workspace
