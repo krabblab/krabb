@@ -4979,6 +4979,9 @@ fn stream_text(request: Request) -> Option<String> {
     params["event"]["text"].as_str().map(str::to_owned)
 }
 
+/// The daemon's routing tool, whose step sends the acknowledgement.
+const ROUTING: &str = "task_classify";
+
 /// The progress lines shown since the last streamed text, and streamed text held back while it
 /// may only repeat one. A provider can stream the plan it also sent as a progress update, which
 /// would otherwise show the same line twice until the turn ends.
@@ -5057,9 +5060,14 @@ impl Echo {
         if repeated { String::new() } else { held }
     }
 
-    /// Forgets the step's progress lines and held text, since a tool step ends that text.
-    fn step(&mut self) {
-        self.progress.clear();
+    /// Forgets the held text, since a tool step ends that text, and the step's progress lines
+    /// unless KEPT: the acknowledgement's own step can follow its line, which the reply may
+    /// still repeat.
+    fn step(&mut self, kept: bool) {
+        if !kept {
+            self.progress.clear();
+        }
+
         self.held.clear();
         self.repeated = false;
     }
@@ -5244,7 +5252,7 @@ async fn control_as(
                     }
 
                     streamed.clear();
-                    echo.step();
+                    echo.step(value["name"] == ROUTING);
                     continue;
                 }
 
@@ -9161,6 +9169,28 @@ mod tests {
             [
                 super::EngineEvent::Progress("I'll check the news.".into()),
                 super::EngineEvent::AssistantText("I'll check the weather instead.".into()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_plan_streamed_after_an_acknowledgement_that_ended_a_draft_shows_once() {
+        let events = streamed_events(vec![
+            json!({"event":"text", "text":"Let me look."}),
+            json!({"event":"system", "progress":true, "text":"I'll check the news."}),
+            json!({"event":"tool", "name":"task_classify"}),
+            json!({"event":"text", "text":"I'll check the news. Here are the headlines."}),
+            json!({"done":true, "text":"Here are the headlines."}),
+        ])
+        .await;
+
+        assert_eq!(
+            events,
+            [
+                super::EngineEvent::AssistantText("Let me look.".into()),
+                super::EngineEvent::Progress("I'll check the news.".into()),
+                super::EngineEvent::DraftDiscarded,
+                super::EngineEvent::AssistantText("Here are the headlines.".into()),
             ]
         );
     }

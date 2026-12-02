@@ -8275,6 +8275,14 @@ fn drops_the_text_streamed_before_the_acknowledgement() {
 
     assert_eq!(text, "The disk is full.");
     assert_eq!(delivered, "The disk is full.");
+
+    let mut merged = String::from(streamed);
+    let mut delivered = String::from(streamed);
+
+    super::drop_preamble(&mut merged, &mut delivered, preamble);
+
+    assert_eq!(merged, "The disk is full.");
+    assert_eq!(delivered, "The disk is full.");
 }
 
 #[test]
@@ -8296,6 +8304,13 @@ fn keeps_a_reply_that_the_acknowledgement_does_not_split() {
 
     assert_eq!(reworded, "The disk is full.");
     assert!(delivered.starts_with(preamble));
+
+    let mut alike = String::from("OK.The disk is full.");
+    let mut delivered = String::from("OK.Checking.OK.The disk is full.");
+
+    super::drop_preamble(&mut alike, &mut delivered, "OK.".len());
+
+    assert_eq!(alike, "OK.The disk is full.");
 
     let mut unmarked = String::from("The disk is full.");
     let mut delivered = String::from("The disk is full.");

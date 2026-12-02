@@ -868,6 +868,10 @@ pub(crate) async fn answer_with_registry(
         let mut delivered = String::new();
         let mut preamble = 0;
 
+        // An acknowledgement sent between steps has no stream to mark, so it must not mark
+        // this one.
+        registry.route.acknowledged.store(false, std::sync::atomic::Ordering::Relaxed);
+
         progress::Pace::stream(&registry.route.pace, false);
 
         let (sender, mut receiver) = tokio::sync::mpsc::channel(32);
@@ -1679,16 +1683,25 @@ async fn receive(
 
 /// Removes from TEXT what the provider streamed before the routing acknowledgement, the first
 /// PREAMBLE bytes of DELIVERED. The acknowledgement already states the plan, so a provider that
-/// runs its own tool loop would otherwise say it twice. A reply that is only that text stays.
+/// runs its own tool loop would otherwise say it twice. A reply that is only that text stays,
+/// and so does one that merely starts with the same words.
 pub(crate) fn drop_preamble(text: &mut String, delivered: &mut String, preamble: usize) {
     let Some(lead) = delivered.get(..preamble).map(str::trim).filter(|lead| !lead.is_empty())
     else {
         return;
     };
 
-    let Some(rest) = text.trim_start().strip_prefix(lead).map(str::trim_start) else {
-        return;
+    // A reply taken from the stream splits where the stream did. Any other reply repeats the
+    // opening as a part of its own, which white space ends.
+    let rest = if text == delivered {
+        &delivered[preamble..]
+    } else {
+        let after = text.trim_start().strip_prefix(lead).unwrap_or_default();
+
+        if after.starts_with(char::is_whitespace) { after } else { "" }
     };
+
+    let rest = rest.trim_start();
 
     if rest.is_empty() {
         return;

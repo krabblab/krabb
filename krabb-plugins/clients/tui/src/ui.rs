@@ -844,6 +844,8 @@ where
                         app.compaction_active = false;
                         app.reply_pending = false;
                         app.reply_system = false;
+                        app.draft = None;
+                        app.clear_status();
                         app.pending_model = None;
                         app.pending_workspace = None;
                         app.pending_clear = false;
@@ -892,6 +894,8 @@ where
                         app.generation_active = false;
                         app.compaction_active = false;
                         app.reply_pending = false;
+                        app.draft = None;
+                        app.clear_status();
 
                         persist_pending(&home, &mut app, host).await;
 
@@ -4590,6 +4594,9 @@ impl App {
         self.dismiss_approvals();
         self.clear_status();
 
+        // A draft belongs to its turn, so a later turn's lines never land beside this one's.
+        self.draft = None;
+
         if interrupted {
             self.pending_interactions.clear();
             self.push_system("Generation interrupted.");
@@ -5358,6 +5365,8 @@ impl App {
             self.push_user(text);
         }
 
+        self.reply_pending = true;
+        self.reply_system = false;
         self.begin_interaction(text);
     }
 
@@ -6563,6 +6572,11 @@ mod tests {
 
         assert_eq!(app.transcript.matches("And Milan?").count(), 1);
         assert_eq!(app.pending_interactions.len(), 1);
+
+        app.apply_engine_event(crate::EngineEvent::GenerationStarted);
+        app.apply_engine_event(crate::EngineEvent::AssistantText("Foggy.".into()));
+
+        assert!(untimed(&app.transcript).ends_with("You\nAnd Milan?\n\nKrabb\nFoggy."));
 
         // A message no snapshot drew is still shown when its turn starts.
         finish(&mut app);
