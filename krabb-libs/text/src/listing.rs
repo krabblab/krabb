@@ -21,6 +21,7 @@ pub fn format_plugin_list(items: &[Value], page: usize, size: usize) -> Result<S
     for (index, item) in items[start..end].iter().enumerate() {
         let id = item["id"].as_str().unwrap_or("unknown");
         let version = item["version"].as_str().unwrap_or("unknown");
+        let version = crate::commit::labeled(version, item["commit"].as_str());
         let health = item["health"].as_str().unwrap_or("unknown");
         let capabilities = string_list(&item["capabilities"]);
         let permissions = string_list(&item["permissions"]);

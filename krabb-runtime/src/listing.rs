@@ -13,6 +13,7 @@ pub(crate) fn plugin_summary(manifest: &Manifest, health: &str) -> Value {
     serde_json::json!({
         "id": manifest.id,
         "version": manifest.version,
+        "commit": manifest.commit,
         "protocol": manifest.protocol,
         "capabilities": manifest.capabilities,
         "permissions": manifest.permissions,

@@ -25,7 +25,7 @@ krabb worktree setup <channel-or-client> [--client] [-y|--yes] [--force] [--json
 krabb worktree disable <channel-or-client> [--client] [--force] [--json]
 krabb status [--json]
 krabb version [--json]
-krabb update [<version>] [-y|--yes] [--json]
+krabb update [<version>|--stable|--unstable] [-y|--yes] [--json]
 krabb update --rollback [-y|--yes] [--json]
 krabb migrate [--finish [-y|--yes]] [--json]
 krabb completion <bash|fish|powershell|zsh>
@@ -407,13 +407,20 @@ Native commands and bot-addressed commands count as a mention for `channels.<id>
 ## Updates
 
 ```sh
-krabb update [<version>] [-y|--yes]
+krabb update [<version>|--stable|--unstable] [-y|--yes]
 krabb update --rollback [-y|--yes]
 ```
 
-`krabb update` moves the CLI and daemon to one release, the latest stable one
-unless a version is given. A pre-release of Krabb takes the newest release or
-pre-release from the GitHub release list instead. Releases contain only the host; plugins keep their
+`krabb update` moves the CLI and daemon forward to one release on the channel Krabb
+follows, the newest one unless a version is given: stable takes stable releases, and
+unstable the newest release or release candidate from the GitHub release list. Krabb
+records the channel at installation; one installed before that follows the channel its
+version implies. `--stable` and `--unstable` switch the channel at once and move only
+when it has something newer. An older version, or a release candidate on stable, is
+refused with the commands to reinstall. On edge, `krabb update` fetches the recorded
+branch, builds its newest commit when it builds on the installed one, and refuses
+versions and channel switches; see [Release Channels](workflows.md#release-channels).
+Releases contain only the host; plugins keep their
 own versions. Krabb downloads and verifies the release and runs the new host
 once before changing anything. Every official plugin moves to the newest version
 the new host supports, in the same transaction, unless it still loads and is
@@ -808,9 +815,13 @@ browser and computer settings, including Playwright paths and native desktop
 opt-in. On Windows, a person's install registers a Task Scheduler task that starts
 `krabb-daemon --task` in a headless console when they sign in, restarts it after a failure,
 and passes the service's variables from `service-environment.json` beside the definition;
-a system install, or one an earlier release made, registers `krabb-daemon --service` with
-SCM, which receives lifecycle status and sends stop/shutdown controls through normal daemon
-cleanup. Running `krabb-daemon` without these flags stays in the foreground.
+a system install registers `krabb-daemon --service` with SCM, which receives lifecycle status
+and sends stop/shutdown controls through normal daemon cleanup. A person's install that a
+release before 0.1.0-rc.9 registered with SCM moves to the logon task when an update from an
+administrator's terminal finishes, keeping its variables and starting again if it ran; a
+failed activation puts the service back. Without an administrator, the service keeps
+running until `krabb service install --force` in an administrator's terminal moves it.
+Running `krabb-daemon` without these flags stays in the foreground.
 Secrets set in the installing environment go to a copy next to the service definition,
 and `krabb plugin setup` saves its answers in that copy too, so the service sees rotated
 secrets after a restart. Service installation persists `KRABB_CODEX_HOME`, defaulting to the installing user's

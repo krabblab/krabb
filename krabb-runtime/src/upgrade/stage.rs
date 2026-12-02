@@ -33,6 +33,10 @@ pub(super) struct Artifact {
     /// Pre-release version that stays pinned; stable versions follow updates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
+    /// Whether edge built the plugin, so `file` is its unpacked folder and the plugin records
+    /// that edge builds it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edge: bool,
 }
 
 /// What the downloaded host reports about itself and this home.
@@ -128,6 +132,82 @@ pub(super) fn prepare(
     Ok(staged)
 }
 
+/// Stages what edge built: Krabb laid out as a release archive unpacks, and each plugin's folder.
+pub(super) fn built(root: &Path, build: &crate::edge::Build) -> Result<Staged, PluginError> {
+    let dir = state(root).join(format!("v{}", build.version));
+
+    krabb_migrations::recovery::remove(&dir)?;
+
+    let bin = dir.join("core").join("krabb").join("bin");
+
+    std::fs::create_dir_all(&bin)?;
+
+    for binary in [&build.krabb, &build.daemon] {
+        let name = binary.file_name().ok_or("A built binary has no name.")?;
+
+        std::fs::copy(binary, bin.join(name))?;
+    }
+
+    let mut staged = Staged {
+        dir: dir.clone(),
+        krabb: binary(&dir.join("core"), "krabb")?,
+        daemon: binary(&dir.join("core"), "krabb-daemon")?,
+        plan: Plan {
+            version: build.version.clone(),
+            plugins: Vec::new(),
+            attached: Vec::new(),
+            detached: Vec::new(),
+        },
+        manifests: BTreeMap::new(),
+        migrations: BTreeMap::new(),
+        unlisted: Vec::new(),
+        unchecked: Vec::new(),
+        keep: false,
+    };
+
+    for (id, folder) in &build.plugins {
+        let file = format!("plugins/{id}");
+
+        copy_folder(folder, &dir.join(&file))?;
+
+        let bytes = read_bounded(&dir.join(&file).join("krabb-plugin.toml"), MANIFEST_LIMIT)?;
+
+        let manifest: Manifest = toml::from_slice(&bytes)
+            .map_err(|error| format!("The {id} plugin manifest is invalid: {error}"))?;
+
+        staged.manifests.insert(id.clone(), manifest);
+        staged.plan.plugins.push(Artifact {
+            id: id.clone(),
+            file,
+            sha256: String::new(),
+            pin: None,
+            edge: true,
+        });
+    }
+
+    save(&staged)?;
+
+    Ok(staged)
+}
+
+/// Copies the files of FROM, a plugin folder one level deep at most, into TO.
+fn copy_folder(from: &Path, to: &Path) -> Result<(), PluginError> {
+    std::fs::create_dir_all(to)?;
+
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let path = entry.path();
+
+        if path.is_dir() {
+            copy_folder(&path, &to.join(entry.file_name()))?;
+        } else {
+            std::fs::copy(&path, to.join(entry.file_name()))?;
+        }
+    }
+
+    Ok(())
+}
+
 /// Stages the newest version of each unpinned official plugin, and of each pinned one the
 /// downloaded host cannot load, rejects other plugins it cannot load, then saves the plan for the
 /// new host.
@@ -135,6 +215,7 @@ pub(super) fn plugins(
     staged: &mut Staged,
     lock: &Lock,
     inspection: &Inspection,
+    prereleases: bool,
     load: &dyn Fn() -> Result<std::sync::Arc<index::Index>, PluginError>,
 ) -> Result<(), PluginError> {
     let protocol = inspection.protocol.unwrap_or(Protocol::CURRENT);
@@ -158,8 +239,11 @@ pub(super) fn plugins(
             .into());
         };
 
+        // A plugin edge built is replaced by the published one, whatever its version.
+        let rebuilt = crate::edge::plugin(&entry.source).is_some();
+
         // Pinned plugins stay unless the new host cannot load them.
-        if compatible && (entry.pinned || pin.is_some()) {
+        if compatible && !rebuilt && (entry.pinned || pin.is_some()) {
             continue;
         }
 
@@ -188,7 +272,7 @@ pub(super) fn plugins(
         }
 
         let pinned_prerelease = pin.is_some_and(|version| !releases::stable(version));
-        let unstable = pinned_prerelease || index::follows_prereleases(&inspection.version);
+        let unstable = pinned_prerelease || prereleases;
 
         let host = index::Host { protocol, version: &inspection.version };
 
@@ -208,7 +292,7 @@ pub(super) fn plugins(
             }
         };
 
-        if compatible && !index::newer(&choice.release.version, entry) {
+        if compatible && !rebuilt && !index::newer(&choice.release.version, entry) {
             continue;
         }
 
@@ -225,6 +309,7 @@ pub(super) fn plugins(
             file: file.unwrap_or_default(),
             sha256: digest,
             pin,
+            edge: false,
         });
     }
 
@@ -264,6 +349,33 @@ pub(super) fn readable(root: &Path, staged: &mut Staged, lock: &Lock) -> Result<
     }
 
     Ok(())
+}
+
+/// Rejects installed plugins that edge did not build and the new host cannot load, before
+/// anything is replaced.
+pub(super) fn loadable(
+    staged: &Staged,
+    lock: &Lock,
+    inspection: &Inspection,
+) -> Result<(), PluginError> {
+    let protocol = inspection.protocol.unwrap_or(Protocol::CURRENT);
+
+    let stale = lock
+        .plugins
+        .iter()
+        .filter(|(id, _)| !staged.manifests.contains_key(*id))
+        .find(|(_, entry)| !protocol.compatible(entry.protocol));
+
+    match stale {
+        Some((id, entry)) => Err(format!(
+            "Plugin {id} uses protocol {}.{}, which Krabb {} does not support.\nThe installation \
+             was not changed.\nUninstall it with `krabb plugin uninstall {id}` before updating.",
+            entry.protocol.major, entry.protocol.minor, inspection.version
+        )
+        .into()),
+
+        None => Ok(()),
+    }
 }
 
 /// Rejects staged plugins the downloaded host cannot talk to, before anything is replaced.

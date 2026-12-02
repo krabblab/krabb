@@ -37,6 +37,32 @@ pub(super) struct Options {
     version: Option<String>,
     #[arg(long, conflicts_with = "version", help = "Restore the retained recovery point.")]
     pub(crate) rollback: bool,
+    #[arg(
+        long,
+        conflicts_with_all = ["version", "rollback", "unstable"],
+        help = "Follow stable releases from now on, moving when one is newer."
+    )]
+    stable: bool,
+    #[arg(
+        long,
+        conflicts_with_all = ["version", "rollback"],
+        help = "Follow the newest release, release candidate or stable, from now on."
+    )]
+    unstable: bool,
+    /// Records the channel an installer installed; a contract between installers and releases.
+    #[arg(
+        long,
+        hide = true,
+        value_name = "CHANNEL",
+        conflicts_with_all = ["version", "rollback", "stable", "unstable", "finish", "inspect"]
+    )]
+    adopt: Option<crate::channel::Channel>,
+    /// The branch an edge installation follows.
+    #[arg(long, hide = true, requires = "adopt")]
+    branch: Option<String>,
+    /// The clone an edge installer built from, which Krabb keeps.
+    #[arg(long, hide = true, value_name = "DIRECTORY", requires = "adopt")]
+    source: Option<PathBuf>,
     #[arg(short, long, help = "Apply without a confirmation prompt.")]
     yes: bool,
     #[arg(long, hide = true, value_name = "DIRECTORY", conflicts_with_all = ["version", "rollback"])]
@@ -67,6 +93,10 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
 
     if let Some(dir) = options.finish {
         return finish::run(root, &dir, options.start, json).await;
+    }
+
+    if let Some(channel) = options.adopt {
+        return crate::edge::adopt(root, channel, options.branch, options.source.as_deref());
     }
 
     ensure_real_directory(root)?;
@@ -110,7 +140,15 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
         return Ok(());
     }
 
-    update(root, options.version, options.yes, json).await
+    let switch = if options.stable {
+        Some(crate::channel::Channel::Stable)
+    } else if options.unstable {
+        Some(crate::channel::Channel::Unstable)
+    } else {
+        None
+    };
+
+    update(root, options.version, switch, options.yes, json).await
 }
 
 /// When the retained recovery point was taken, if there is one.
@@ -174,16 +212,40 @@ fn inspect(root: &Path) -> Result<(), PluginError> {
 async fn update(
     root: &Path,
     requested: Option<String>,
+    switch: Option<crate::channel::Channel>,
     yes: bool,
     json: bool,
 ) -> Result<(), PluginError> {
+    use crate::channel::{Channel, Record};
+
     // An interrupted update is settled first, so this one starts from a working installation.
     interrupted::before_update(root, &service_path(), json).await?;
 
-    let version = match requested {
-        Some(version) if releases::valid_version(&version) => version,
+    let record = crate::channel::current()?;
 
-        Some(version) => {
+    if record.channel == Channel::Edge {
+        if switch.is_some() || requested.is_some() {
+            return Err(crate::edge::leaving(&record).into());
+        }
+
+        return update_edge(root, &record, yes, json).await;
+    }
+
+    // The switch holds even when nothing newer is out yet, so the next update follows it.
+    if let Some(channel) = switch.filter(|channel| *channel != record.channel) {
+        crate::channel::save(&Record { channel, branch: None })?;
+
+        if !json {
+            eprintln!("Krabb now follows the {} channel.", channel.as_str());
+        }
+    }
+
+    let channel = switch.unwrap_or(record.channel);
+
+    let asked = requested.is_some();
+
+    let version = match requested {
+        Some(version) if !releases::valid_version(&version) => {
             return Err(format!(
                 "Version {version} is not a valid release.\nUpdate to the latest release with \
                  `krabb update`."
@@ -191,14 +253,49 @@ async fn update(
             .into());
         }
 
-        None => releases::latest().map_err(|error| unchanged(error, None))?,
+        Some(version) if channel == Channel::Stable && !releases::stable(&version) => {
+            return Err(format!(
+                "Krabb follows the stable channel, and {version} is a release candidate.\nFollow \
+                 release candidates with `krabb update --unstable`."
+            )
+            .into());
+        }
+
+        Some(version) => version,
+
+        None => {
+            let latest = releases::latest(channel.prereleases());
+
+            match latest.map_err(|error| unchanged(error, None))? {
+                Some(version) => version,
+                None => return wait_for_stable(json),
+            }
+        }
     };
 
     match releases::compare(&version, VERSION) {
+        // The newest release on a channel just switched to can be older; Krabb waits for it.
+        std::cmp::Ordering::Less if !asked => {
+            if !json {
+                eprintln!(
+                    "The newest {} release is {version}, older than Krabb {VERSION}, which stays \
+                     until a newer one.",
+                    channel.as_str()
+                );
+            }
+
+            report_current(json)?;
+            return Ok(());
+        }
+
         std::cmp::Ordering::Less => {
+            let pinned = [("KRABB_VERSION", version.as_str())];
+
             return Err(format!(
-                "Krabb {VERSION} is newer than {version}.\nUse `krabb update --rollback` to \
-                return to the retained recovery point."
+                "Krabb {VERSION} is newer than {version}, and updates only move forward.\nReturn \
+                 to the retained recovery point with `krabb update --rollback`, or run {version} by \
+                 reinstalling it.\n{}",
+                crate::channel::reinstall(&pinned)
             )
             .into());
         }
@@ -211,13 +308,96 @@ async fn update(
         std::cmp::Ordering::Greater => {}
     }
 
+    install(root, version, None, yes, json).await
+}
+
+/// Moves an edge installation to the newest commit of its branch that builds on the installed
+/// one, building Krabb and its edge plugins from it.
+async fn update_edge(
+    root: &Path,
+    record: &crate::channel::Record,
+    yes: bool,
+    json: bool,
+) -> Result<(), PluginError> {
+    let branch = record.branch.as_deref().ok_or("The edge record names no branch.")?;
+
+    let Some(installed) = crate::commit() else {
+        return Err(crate::edge::diverged(branch).into());
+    };
+
+    crate::edge::tools()?;
+
+    let spinner = terminal::progress(format!("Fetching {branch}..."), json);
+    let target = crate::edge::fetch(root, branch).map_err(|error| unchanged(error, None))?;
+
+    drop(spinner);
+
+    if target.starts_with(installed) {
+        report_current(json)?;
+        return Ok(());
+    }
+
+    if !crate::edge::forward(root, installed, &target).map_err(|error| unchanged(error, None))? {
+        return Err(crate::edge::diverged(branch).into());
+    }
+
+    let ids = load_lock_at(root)?
+        .plugins
+        .iter()
+        .filter(|(_, entry)| {
+            crate::edge::plugin(&entry.source).is_some() || index::official(entry).is_some()
+        })
+        .map(|(id, _)| id.clone())
+        .collect::<Vec<_>>();
+
+    if !json {
+        eprintln!("Building Krabb from {branch} at {}...", &target[..7]);
+    }
+
+    let build = crate::edge::build(root, &target, &ids).map_err(|error| unchanged(error, None))?;
+
+    if !build.missing.is_empty() && !json {
+        eprintln!(
+            "{branch} at {} has no {}, so they stay as installed.",
+            &target[..7],
+            build.missing.join(", ")
+        );
+    }
+
+    let version = build.version.clone();
+
+    install(root, version, Some(build), yes, json).await
+}
+
+/// Stages VERSION, downloaded or built on edge, previews it, and applies it in one transaction
+/// with a recovery point.
+async fn install(
+    root: &Path,
+    version: String,
+    build: Option<crate::edge::Build>,
+    yes: bool,
+    json: bool,
+) -> Result<(), PluginError> {
+    // An edge update repeats as plain `krabb update`, which follows the branch.
+    let retried = build.is_none().then_some(version.as_str());
+
+    // Edge builds can share a version, so people read them by their commits.
+    let (from, to) = match &build {
+        Some(build) => (
+            krabb_text::commit::labeled(VERSION, crate::commit()),
+            krabb_text::commit::labeled(&version, Some(&build.commit)),
+        ),
+
+        None => (VERSION.to_owned(), version.clone()),
+    };
+
     let service = service_path();
     let running = service.is_file() && running()?;
 
     if !running && control_at("plugin.active", serde_json::json!({}), root).await?.is_some() {
         return Err(format!(
             "A Krabb daemon is running outside the service.\nStop it, then try again with `{}`.",
-            retry(Some(&version))
+            retry(retried)
         )
         .into());
     }
@@ -234,36 +414,49 @@ async fn update(
     // Only an update that really installs moves a system install's update state into root's own
     // folder, after any update an older release started has settled where it left its state, so
     // the last recovery point stays where rollback finds it until a new one replaces it.
-    let mut folder =
-        crate::system::secure_updates().map_err(|error| unchanged(error, Some(&version)))?;
+    let mut folder = crate::system::secure_updates().map_err(|error| unchanged(error, retried))?;
 
-    let spinner = terminal::progress(format!("Downloading Krabb {version}..."), json);
-    let mut staged = stage::prepare(root, &version, releases::base().as_deref())
-        .map_err(|error| unchanged(error, Some(&version)))?;
+    let spinner = build
+        .is_none()
+        .then(|| terminal::progress(format!("Downloading Krabb {version}..."), json))
+        .flatten();
+
+    let mut staged = match &build {
+        Some(build) => stage::built(root, build),
+        None => stage::prepare(root, &version, releases::base().as_deref()),
+    }
+    .map_err(|error| unchanged(error, retried))?;
 
     let inspection =
-        stage::inspect(&staged.krabb, root).map_err(|error| unchanged(error, Some(&version)))?;
+        stage::inspect(&staged.krabb, root).map_err(|error| unchanged(error, retried))?;
 
     if inspection.version != version {
         return Err(format!(
-            "The downloaded release reports version {}, not {version}.\nThe installation was \
-             not changed.\nReport it at {ISSUES}.",
+            "The new Krabb reports version {}, not {version}.\nThe installation was not \
+             changed.\nReport it at {ISSUES}.",
             inspection.version
         )
         .into());
     }
 
-    stage::plugins(&mut staged, &lock, &inspection, &|| index::load(root))
-        .map_err(|error| unchanged(error, Some(&version)))?;
+    // Edge staged its plugins from the same build; releases take theirs from the index.
+    if build.is_none() {
+        stage::plugins(&mut staged, &lock, &inspection, crate::channel::prereleases(), &|| {
+            index::load(root)
+        })
+        .map_err(|error| unchanged(error, retried))?;
+    } else {
+        stage::loadable(&staged, &lock, &inspection)?;
+    }
 
     drop(spinner);
 
     stage::compatible(&staged, &inspection)?;
     stage::readable(root, &mut staged, &lock)?;
-    space::check(root, &binaries, &staged).map_err(|error| unchanged(error, Some(&version)))?;
+    space::check(root, &binaries, &staged).map_err(|error| unchanged(error, retried))?;
 
     let preview = preview(
-        &version,
+        (&from, &to),
         &lock,
         &staged,
         &inspection.schema,
@@ -335,8 +528,7 @@ async fn update(
             |error| -> PluginError {
                 let failure = format!("Could not create the recovery point: {error}");
 
-                ending(&failure, &format!("Krabb {VERSION} is still installed."), Some(&version))
-                    .into()
+                ending(&failure, &format!("Krabb {from} is still installed."), retried).into()
             },
         ),
 
@@ -376,7 +568,7 @@ async fn update(
     staged.keep();
 
     if !json {
-        eprintln!("Activating Krabb {version}...");
+        eprintln!("Activating Krabb {to}...");
     }
 
     let result = activate(root, &staged, &binaries, running, json).await;
@@ -388,18 +580,16 @@ async fn update(
 
         return Err(match snapshot::restore(root, &point, &service, json).await {
             Ok(()) => ending(
-                &format!(
-                    "The update to {version} failed, so Krabb {VERSION} was restored.\n{failure}"
-                ),
+                &format!("The update to {to} failed, so Krabb {from} was restored.\n{failure}"),
                 &format!(
                     "The log at {} has more detail.",
                     logging::application_log_path().display()
                 ),
-                Some(&version),
+                retried,
             ),
 
             Err(restore) => format!(
-                "The update to {version} failed: {failure}\nRecovery also failed: {}\nRetry the \
+                "The update to {to} failed: {failure}\nRecovery also failed: {}\nRetry the \
                  rollback with `{}`.",
                 sentence(restore.to_string()),
                 rollback_command(root)
@@ -415,8 +605,8 @@ async fn update(
 
     if !json {
         println!(
-            "Updated Krabb {VERSION} to {version}.\nRun `krabb update --rollback` to return to \
-            {VERSION}.\nThe recovery point is kept until the next update."
+            "Updated Krabb {from} to {to}.\nRun `krabb update --rollback` to return to \
+            {from}.\nThe recovery point is kept until the next update."
         );
     }
 
@@ -635,6 +825,18 @@ fn retry(version: Option<&str>) -> String {
     version.map_or_else(|| "krabb update".into(), |version| format!("krabb update {version}"))
 }
 
+/// Reports that the stable channel has no release yet, so Krabb stays where it is.
+fn wait_for_stable(json: bool) -> Result<(), PluginError> {
+    if !json {
+        eprintln!(
+            "No stable Krabb release is published yet, so Krabb {VERSION} stays until the first \
+             one."
+        );
+    }
+
+    report_current(json)
+}
+
 fn report_current(json: bool) -> Result<(), PluginError> {
     if json {
         println!(
@@ -697,7 +899,7 @@ struct Preview {
 }
 
 fn preview(
-    version: &str,
+    (from, to): (&str, &str),
     lock: &Lock,
     staged: &stage::Staged,
     schema: &stage::Schema,
@@ -705,7 +907,7 @@ fn preview(
     running: bool,
     definition: bool,
 ) -> Preview {
-    let mut rows = vec![format!("krabb and krabb-daemon: {VERSION} → {version}")];
+    let mut rows = vec![format!("krabb and krabb-daemon: {from} → {to}")];
     let mut plugins = Vec::new();
 
     for (id, manifest) in &staged.manifests {
@@ -728,7 +930,7 @@ fn preview(
             }
 
             (Some(pinned), None) => {
-                format!(" (pin to {pinned} removed because it cannot run on {version})")
+                format!(" (pin to {pinned} removed because it cannot run on {to})")
             }
 
             (None, None) => String::new(),
@@ -825,8 +1027,8 @@ fn preview(
     }
 
     let text = format!(
-        "Update Krabb {VERSION} to {version}\n{}\n\nA recovery point is kept.\n`krabb update \
-        --rollback` restores {VERSION}.",
+        "Update Krabb {from} to {to}\n{}\n\nA recovery point is kept.\n`krabb update \
+        --rollback` restores {from}.",
         format_tree_list(&rows)
     );
 
@@ -834,7 +1036,7 @@ fn preview(
         "action": "update",
         "status": "preview",
         "from": VERSION,
-        "to": version,
+        "to": staged.plan.version,
         "plugins": plugins,
         "kept": kept,
         "supported": supported,
@@ -854,7 +1056,7 @@ fn unofficial(entry: &Entry) -> Option<&'static str> {
         None
     } else if entry.linked {
         Some("linked development build")
-    } else if index::official(entry).is_none() {
+    } else if index::official(entry).is_none() && crate::edge::plugin(&entry.source).is_none() {
         Some("custom source")
     } else {
         None

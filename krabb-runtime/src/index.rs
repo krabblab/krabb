@@ -56,6 +56,9 @@ pub(crate) struct Release {
     /// The oldest Krabb version this plugin version works with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) krabb: Option<String>,
+    /// The commit the release was built from, absent from indexes before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) commit: Option<String>,
     pub(crate) artifacts: BTreeMap<String, Artifact>,
 }
 
@@ -121,7 +124,14 @@ pub(crate) fn parse(source: &str) -> Option<(&str, Option<&str>)> {
 
 /// The plugin ID and pinned version of an official lock entry; linked builds are not.
 pub(crate) fn official(entry: &Entry) -> Option<(&str, Option<&str>)> {
-    parse(&entry.source).filter(|_| !entry.linked)
+    if entry.linked {
+        return None;
+    }
+
+    // Off edge, a plugin edge built is an official plugin again, which updates replace.
+    let rebuilt = || crate::edge::plugin(&entry.source).filter(|_| !crate::edge::current());
+
+    parse(&entry.source).or_else(|| rebuilt().map(|id| (id, None)))
 }
 
 /// Downloads and unpacks the official plugin version a source selects.
@@ -157,6 +167,11 @@ pub(crate) fn selected(home: &Path, entry: &Entry) -> Result<Option<String>, Err
 /// update check needs no download and never downgrades. Index failures return false and
 /// surface during the full check.
 pub(crate) fn current(home: &Path, entry: &Entry) -> bool {
+    // On edge, its plugins change only with `krabb update`, which builds them with Krabb.
+    if crate::edge::plugin(&entry.source).is_some() && crate::edge::current() {
+        return true;
+    }
+
     selected(home, entry).ok().flatten().is_some_and(|version| !newer(&version, entry))
 }
 
@@ -418,23 +433,17 @@ fn registry(value: &str, local: bool) -> bool {
         })
 }
 
-/// Picks `version`, or the newest stable, non-withdrawn version that fits `host`.
+/// Picks `version`, or the newest non-withdrawn version that fits `host` on the installation's
+/// channel, which takes pre-releases unless it is stable.
 pub(crate) fn select<'a>(
     index: &'a Index,
     id: &str,
     version: Option<&str>,
     host: Host<'_>,
 ) -> Result<Choice<'a>, Error> {
-    let unstable = follows_prereleases(host.version);
+    let unstable = crate::channel::prereleases();
 
     select_for(index, id, version, unstable, host, std::env::consts::OS, std::env::consts::ARCH)
-}
-
-/// Whether a Krabb at VERSION installs each plugin's newest version, pre-releases included,
-/// without `--unstable`. Plugin versions are independent of Krabb's; the protocol decides
-/// which ones a host can load.
-pub(crate) fn follows_prereleases(version: &str) -> bool {
-    !releases::stable(version)
 }
 
 /// The newest version that fits `host`, including pre-releases when `unstable`.
@@ -685,7 +694,7 @@ fn token(host: &str, repository: &str) -> Result<String, Error> {
 
 /// Explains a pinned install and names the newest supported version when it differs.
 pub(crate) fn notice(home: &Path, id: &str, version: &str) -> Option<String> {
-    pin(&*load(home).ok()?, id, version, follows_prereleases(crate::VERSION))
+    pin(&*load(home).ok()?, id, version, crate::channel::prereleases())
 }
 
 /// The notice for a pin to VERSION; `follows` is whether this host follows pre-releases.
@@ -740,8 +749,7 @@ pub(crate) fn versions(home: &Path, id: &str, json: bool) -> Result<(), Error> {
     }
 
     let index = load(home)?;
-    let rows =
-        history(&index, id, installed(home, id).as_deref(), follows_prereleases(crate::VERSION))?;
+    let rows = history(&index, id, installed(home, id).as_deref(), crate::channel::prereleases())?;
 
     if json {
         println!(
@@ -755,8 +763,8 @@ pub(crate) fn versions(home: &Path, id: &str, json: bool) -> Result<(), Error> {
     let lines = rows
         .iter()
         .map(|row| match notes(row) {
-            notes if notes.is_empty() => format!("{} ({})", row.version, row.released),
-            notes => format!("{} ({}) {}", row.version, row.released, notes.join(", ")),
+            notes if notes.is_empty() => labeled(row),
+            notes => format!("{} {}", labeled(row), notes.join(", ")),
         })
         .collect::<Vec<_>>();
 
@@ -790,10 +798,17 @@ struct Row<'a> {
     yanked: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     krabb: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    commit: Option<&'a str>,
     compatible: bool,
     available: bool,
     latest: bool,
     installed: bool,
+}
+
+/// A row's version with its commit, and its release date in parentheses.
+fn labeled(row: &Row) -> String {
+    format!("{} ({})", krabb_text::commit::labeled(row.version, row.commit), row.released)
 }
 
 /// The labels `plugin versions` prints after a version.
@@ -850,6 +865,7 @@ fn history<'a>(
                 secrets: &release.secrets,
                 yanked: release.yanked.as_deref(),
                 krabb: release.krabb.as_deref(),
+                commit: release.commit.as_deref().and_then(krabb_text::commit::valid),
                 compatible,
                 available,
                 latest,

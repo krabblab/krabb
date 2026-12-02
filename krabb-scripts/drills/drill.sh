@@ -420,7 +420,7 @@ update_home() {
 
 update_previous() {
     KRABB_RELEASE_BASE="$KRABB_PREVIOUS_BASE" sh "$RUNNER_TEMP/installers/install.sh"
-    test "$(krabb version)" = "krabb $KRABB_PREVIOUS"
+    test "$(krabb --json version | jq -r .version)" = "$KRABB_PREVIOUS"
 }
 
 update_setup() {
@@ -451,7 +451,7 @@ update_restore() {
 
     cat "$err"
     grep -q "so Krabb $KRABB_PREVIOUS was restored" "$err" || fail "The update did not restore."
-    test "$(krabb version)" = "krabb $KRABB_PREVIOUS" || fail "The CLI was not restored."
+    test "$(krabb --json version | jq -r .version)" = "$KRABB_PREVIOUS" || fail "The CLI was not restored."
 
     [ "$(digest "$KRABB_PREFIX/bin/krabb-daemon")" = "$KRABB_PREVIOUS_DAEMON" ] ||
         fail "The daemon binary was not restored."
@@ -494,7 +494,7 @@ update_candidate() {
         '.status == "updated" and .version == $version and ((.unloaded // []) | length == 0)' \
         <<<"$result" > /dev/null || fail "The update result is not a clean update."
 
-    test "$(krabb version)" = "krabb $KRABB_CANDIDATE" || fail "The CLI was not replaced."
+    test "$(krabb --json version | jq -r .version)" = "$KRABB_CANDIDATE" || fail "The CLI was not replaced."
 
     [ "$(digest "$KRABB_PREFIX/bin/krabb-daemon")" = "$KRABB_CANDIDATE_DAEMON" ] ||
         fail "The daemon binary was not replaced."
@@ -547,7 +547,7 @@ update_rollback() {
     jq -e --arg version "$KRABB_PREVIOUS" '.status == "restored" and .version == $version' \
         <<<"$result" > /dev/null || fail "The rollback result is not a restore."
 
-    test "$(krabb version)" = "krabb $KRABB_PREVIOUS" || fail "The CLI was not restored."
+    test "$(krabb --json version | jq -r .version)" = "$KRABB_PREVIOUS" || fail "The CLI was not restored."
     [ "$(digest "$daemon")" = "$KRABB_PREVIOUS_DAEMON" ] || fail "The daemon was not restored."
     wait_daemon running
     has_session update-drill || fail "The session did not survive the rollback."
@@ -586,7 +586,7 @@ main() {
         install-serve) install_serve ;;
         install-home) install_home ;;
         install) sh "$RUNNER_TEMP/installers/install.sh" ;;
-        version) test "$(krabb version)" = "krabb $KRABB_EXPECTED" ;;
+        version) test "$(krabb --json version | jq -r .version)" = "$KRABB_EXPECTED" ;;
         init) krabb --json init < /dev/null ;;
         doctor) krabb --json doctor < /dev/null ;;
         status) krabb --json status < /dev/null ;;

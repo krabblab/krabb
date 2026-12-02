@@ -6,6 +6,12 @@
 //! the service's variables inside a job that ends with it, starting it again whenever it ends
 //! unless a stop asked it to.
 
+#[cfg(target_os = "windows")]
+mod transfer;
+
+#[cfg(target_os = "windows")]
+pub(crate) use transfer::{MOVED, Moved, during_update, pending, transfer};
+
 #[cfg(any(target_os = "windows", test))]
 use std::path::Path;
 
@@ -156,10 +162,11 @@ pub(crate) fn task_state(state: &str) -> ServiceState {
 }
 
 /// Whether this Windows install runs as a logon task: not a system install, and not one an
-/// earlier release installed as a Windows Service, which keeps working as it was.
+/// earlier release installed as a Windows Service, which keeps working until it moves. A moved
+/// service can linger, marked for deletion, while a program still holds it open.
 #[cfg(target_os = "windows")]
 pub(crate) fn chosen() -> bool {
-    !krabb_file::system() && !windows_service_present()
+    !krabb_file::system() && (installed(&crate::service_path()) || !windows_service_present())
 }
 
 #[cfg(target_os = "windows")]
@@ -170,10 +177,33 @@ fn windows_service_present() -> bool {
         .is_ok_and(|output| output.status.success())
 }
 
-/// Whether the definition at PATH is a logon task Krabb registered.
+/// Whether the definition at PATH is a logon task Krabb registered. Settings beside a Windows
+/// Service record are left from a task that an older release's rollback replaced.
 #[cfg(target_os = "windows")]
 pub(crate) fn installed(path: &Path) -> bool {
-    saved_path(path).is_file()
+    use std::io::Read;
+
+    let mut start = [0; 2];
+
+    let read = std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut start));
+
+    saved_path(path).is_file() && read.is_ok() && task_text(&start)
+}
+
+/// Whether a definition starting with START is a task definition, which Krabb writes as UTF-16.
+#[cfg(any(target_os = "windows", test))]
+fn task_text(start: &[u8]) -> bool {
+    start.starts_with(&[0xFF, 0xFE])
+}
+
+/// Removes a task left beside the Windows Service record at PATH, so only the service runs.
+#[cfg(target_os = "windows")]
+pub(crate) fn retire(path: &Path) -> Result<(), PluginError> {
+    if saved_path(path).is_file() && !installed(path) {
+        remove(path)?;
+    }
+
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
@@ -515,6 +545,8 @@ mod tests {
         let bytes = utf16("<T/>");
 
         assert_eq!(&bytes[..4], &[0xFF, 0xFE, b'<', 0]);
+        assert!(task_text(&bytes));
+        assert!(!task_text(b"<service>"));
         assert_eq!(task_state("Running\r\n"), ServiceState::Active);
         assert_eq!(task_state("Ready"), ServiceState::Inactive);
         assert_eq!(

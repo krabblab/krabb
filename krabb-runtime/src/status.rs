@@ -83,8 +83,13 @@ pub(crate) fn status_with(
         warn!(health, daemon, details = %health_details.join("; "), "Status check found unhealthy state.");
     }
 
+    let record = crate::channel::current().ok();
+
     Ok(serde_json::json!({
         "version": VERSION,
+        "commit": crate::commit(),
+        "channel": record.as_ref().map(|record| record.channel.as_str()),
+        "branch": record.as_ref().and_then(|record| record.branch.clone()),
         "folders": crate::home::folders(root),
         "health": health,
         "health_details": health_details,
@@ -463,6 +468,13 @@ pub(crate) fn status_text(value: &serde_json::Value, installed: usize) -> String
 
     if !details.is_empty() {
         parts.push(("Needs attention".into(), details));
+    }
+
+    let mut version = krabb_text::commit::labeled(version, value["commit"].as_str());
+
+    if let Some(channel) = value["channel"].as_str() {
+        version =
+            format!("{version} {}", crate::channel::described(channel, value["branch"].as_str()));
     }
 
     let mut output = format!("Krabb {version} {headline}\n{}", format_tree(&parts));

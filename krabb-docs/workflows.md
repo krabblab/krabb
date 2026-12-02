@@ -33,6 +33,42 @@ krabb init
 krabb status
 ```
 
+### Release Channels
+
+Krabb follows one of three channels, which `krabb version` shows after the version and
+the commit it was built from, such as `krabb 0.1.0-rc.9 (1a2b3c4) on unstable`.
+
+| Channel | Follows | Install with |
+| --- | --- | --- |
+| stable | Stable releases only | the default |
+| unstable | The newest release, release candidate or stable | `KRABB_CHANNEL=unstable` |
+| edge | Builds of a branch on this machine, never published | `KRABB_CHANNEL=edge` |
+
+Updates only move forward on the channel Krabb follows, and official plugins follow it too.
+`krabb update --unstable` and `krabb update --stable` switch between the two published
+channels; the switch holds at once, and Krabb moves when that channel has something newer.
+A pinned release candidate, such as `KRABB_VERSION=0.1.0-rc.9`, installs on unstable. To
+run an older version, uninstall Krabb, which keeps your home, and install that version
+with `KRABB_VERSION`.
+
+Edge is for trying the next release or a pull request before it is published. On a
+machine without Krabb, set `KRABB_CHANNEL=edge` and `KRABB_REF` to a branch, a commit of
+`main`, or `branch@commit`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh |
+  KRABB_CHANNEL=edge KRABB_REF=main sh
+```
+
+The installer needs Git and the [Rust toolchain](https://rustup.rs). It clones the
+repository, builds `krabb` and `krabb-daemon` with the commit recorded, and Krabb keeps
+the clone in its cache folder. Official plugins build from the same clone and commit, so
+they always match Krabb. `krabb update` fetches the branch and installs its newest commit
+when it builds on the installed one; after a rebase or a force push the branch counts as
+diverged. Edge never moves to another branch or channel, and the published channels never
+move to edge: uninstall Krabb and install it again from the channel you want, keeping
+your home. CI does not test edge installations, which are a testing tool.
+
 `krabb init` installs and sets up a provider and a channel, then the background service.
 To do the same by hand, run `krabb plugin install <intelligence> <channel>`, `krabb
 plugin setup <id>`, and `krabb-daemon`. `krabb plugin install` downloads the newest compatible version of each official
@@ -189,11 +225,11 @@ and delete only idle sessions after reviewing their worktree state.
 
 ## Updates
 
-Run `krabb update` to move the CLI, daemon, and service to the latest release,
-together with any official plugin the new host can no longer load; `krabb update
---rollback` returns to the retained recovery point. Run `krabb plugin update` for
-new plugin versions. See [Updates](commands.md#updates) for the preview, recovery
-point, and limits.
+Run `krabb update` to move the CLI, daemon, and service to the newest release on its
+[channel](#release-channels), together with any official plugin the new host can no longer
+load; `krabb update --rollback` returns to the retained recovery point. Run
+`krabb plugin update` for new plugin versions. See [Updates](commands.md#updates) for the
+preview, recovery point, and limits.
 
 Use `update = "check"` to observe source changes, `"prompt"` to require an
 explicit update command, or `"auto"` for staged startup updates. Keep explicit

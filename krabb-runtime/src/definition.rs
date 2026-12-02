@@ -167,11 +167,14 @@ pub(crate) fn reload(path: &Path) -> Result<(), PluginError> {
         }
     }
 
+    // A rollback past the move to the logon task restores the service's record, so the leftover
+    // task goes once the service is back, and stays when it cannot come back.
     #[cfg(target_os = "windows")]
     if crate::logon::installed(path) {
         crate::logon::reinstall(path, None)?;
     } else {
         install(path, &std::fs::read_to_string(path)?)?;
+        crate::logon::retire(path)?;
     }
 
     // launchd keeps a loaded job's old copy, relaunching it with the old environment, so the

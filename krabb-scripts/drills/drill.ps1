@@ -441,8 +441,8 @@ function Install-Previous {
   $env:KRABB_RELEASE_BASE = ([Uri]$release).AbsoluteUri.TrimEnd('/')
   Install-Krabb
 
-  $reported = krabb version
-  if ($reported -ne "krabb $env:KRABB_PREVIOUS") { throw "Installed CLI reports '$reported'." }
+  $reported = (krabb --json version | ConvertFrom-Json).version
+  if ($reported -ne $env:KRABB_PREVIOUS) { throw "Installed CLI reports '$reported'." }
 }
 
 function Set-Up {
@@ -480,8 +480,8 @@ function Test-Restore {
     throw "The update did not restore."
   }
 
-  $reported = krabb version
-  if ($reported -ne "krabb $env:KRABB_PREVIOUS") { throw "The CLI was not restored: '$reported'." }
+  $reported = (krabb --json version | ConvertFrom-Json).version
+  if ($reported -ne $env:KRABB_PREVIOUS) { throw "The CLI was not restored: '$reported'." }
 
   $daemon = Join-Path $env:LOCALAPPDATA "Krabb\bin\krabb-daemon.exe"
   if ((Get-Digest $daemon) -ne $env:KRABB_PREVIOUS_DAEMON) {
@@ -529,8 +529,8 @@ function Update-Candidate {
     throw "Plugins were not loaded: $($result.unloaded)."
   }
 
-  $reported = krabb version
-  if ($reported -ne "krabb $env:KRABB_CANDIDATE") { throw "The CLI was not replaced: '$reported'." }
+  $reported = (krabb --json version | ConvertFrom-Json).version
+  if ($reported -ne $env:KRABB_CANDIDATE) { throw "The CLI was not replaced: '$reported'." }
 
   $daemon = Join-Path $env:LOCALAPPDATA "Krabb\bin\krabb-daemon.exe"
   if ((Get-Digest $daemon) -ne $env:KRABB_CANDIDATE_DAEMON) {
@@ -539,6 +539,21 @@ function Update-Candidate {
 
   $status = Invoke-Krabb --json status
   if ($status.daemon -ne "running") { throw "The service is not running." }
+
+  # A release before 0.1.0-rc.9 ran the daemon as LocalService; the update moves it to the person.
+  if (Get-Service -Name Krabb -ErrorAction SilentlyContinue) {
+    throw "The update kept the Windows Service."
+  }
+
+  $owners = @(
+    Get-CimInstance Win32_Process -Filter "Name = 'krabb-daemon.exe'" |
+      Invoke-CimMethod -MethodName GetOwner |
+      ForEach-Object { $_.User }
+  )
+
+  if ($owners.Count -eq 0 -or @($owners | Where-Object { $_ -ne $env:USERNAME }).Count -gt 0) {
+    throw "The daemon does not run as $env:USERNAME, but as: $($owners -join ', ')."
+  }
 
   if ($status.recovery.accepted -ne $true -or $status.recovery.from -ne $env:KRABB_PREVIOUS) {
     throw "The recovery point was not kept."
@@ -597,8 +612,8 @@ function Test-Rollback {
     throw "The rollback result is not a restore of $env:KRABB_PREVIOUS."
   }
 
-  $reported = krabb version
-  if ($reported -ne "krabb $env:KRABB_PREVIOUS") { throw "The CLI was not restored: '$reported'." }
+  $reported = (krabb --json version | ConvertFrom-Json).version
+  if ($reported -ne $env:KRABB_PREVIOUS) { throw "The CLI was not restored: '$reported'." }
   if ((Get-Digest $daemon) -ne $env:KRABB_PREVIOUS_DAEMON) {
     throw "The daemon binary was not restored."
   }
@@ -620,8 +635,8 @@ switch ($Step) {
   "install" { Install-Krabb }
 
   "version" {
-    $reported = krabb version
-    if ($reported -ne "krabb $env:KRABB_EXPECTED") { throw "Installed CLI reports '$reported'." }
+    $reported = (krabb --json version | ConvertFrom-Json).version
+    if ($reported -ne $env:KRABB_EXPECTED) { throw "Installed CLI reports '$reported'." }
   }
 
   "init" { Invoke-Native "krabb init failed." { krabb --json init } }
