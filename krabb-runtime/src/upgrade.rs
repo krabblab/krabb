@@ -355,6 +355,15 @@ async fn update_edge(
     }
 
     let build = crate::edge::build(root, &target, &ids).map_err(|error| unchanged(error, None))?;
+
+    if !build.missing.is_empty() && !json {
+        eprintln!(
+            "{branch} at {} has no {}, so they stay as installed.",
+            &target[..7],
+            build.missing.join(", ")
+        );
+    }
+
     let version = build.version.clone();
 
     install(root, version, Some(build), yes, json).await

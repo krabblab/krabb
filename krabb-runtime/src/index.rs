@@ -167,6 +167,11 @@ pub(crate) fn selected(home: &Path, entry: &Entry) -> Result<Option<String>, Err
 /// update check needs no download and never downgrades. Index failures return false and
 /// surface during the full check.
 pub(crate) fn current(home: &Path, entry: &Entry) -> bool {
+    // On edge, its plugins change only with `krabb update`, which builds them with Krabb.
+    if crate::edge::plugin(&entry.source).is_some() && crate::edge::current() {
+        return true;
+    }
+
     selected(home, entry).ok().flatten().is_some_and(|version| !newer(&version, entry))
 }
 

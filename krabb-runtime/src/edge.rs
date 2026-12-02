@@ -24,6 +24,8 @@ pub(crate) struct Build {
     pub daemon: PathBuf,
     /// Each official plugin's folder, laid out as a release archive unpacks.
     pub plugins: Vec<(String, PathBuf)>,
+    /// Installed plugins this commit does not have, which stay as they are.
+    pub missing: Vec<String>,
 }
 
 /// Where edge keeps its clone and its build output.
@@ -294,14 +296,21 @@ pub(crate) fn build(root: &Path, commit: &str, ids: &[String]) -> Result<Build, 
     git(Some(&clone), &["checkout", "--quiet", "--force", "--detach", commit])?;
 
     let version = workspace_version(&clone)?;
-    let manifests = ids
-        .iter()
-        .map(|id| Ok((id.clone(), manifest(&clone, id)?)))
-        .collect::<Result<Vec<_>, PluginError>>()?;
+    // A plugin this commit lacks, such as one added to main after the branch began, stays as
+    // it is installed rather than stopping the update.
+    let mut manifests = Vec::new();
+    let mut missing = Vec::new();
+
+    for id in ids {
+        match manifest(&clone, id) {
+            Ok(manifest) => manifests.push((id.clone(), manifest)),
+            Err(_) => missing.push(id.clone()),
+        }
+    }
 
     let mut packages = vec!["krabb".to_owned(), "krabb-daemon".to_owned()];
 
-    packages.extend(ids.iter().map(|id| format!("krabb-plugin-{id}")));
+    packages.extend(manifests.iter().map(|(id, _)| format!("krabb-plugin-{id}")));
 
     compile(&clone, &target, commit, &packages)?;
 
@@ -324,6 +333,7 @@ pub(crate) fn build(root: &Path, commit: &str, ids: &[String]) -> Result<Build, 
         krabb: binary("krabb"),
         daemon: binary("krabb-daemon"),
         plugins,
+        missing,
     })
 }
 
@@ -363,7 +373,8 @@ pub(crate) fn resolve_plugin(root: &Path, id: &str) -> Result<SourceRoot, Plugin
 
     let commit = resolve(&clone, commit)?;
     let mut built = build(root, &commit, &[id.to_owned()])?;
-    let (_, path) = built.plugins.pop().ok_or("Edge built no plugin.")?;
+    let (_, path) =
+        built.plugins.pop().ok_or_else(|| format!("This commit has no official plugin {id}."))?;
 
     Ok(SourceRoot { path, temp: None })
 }
