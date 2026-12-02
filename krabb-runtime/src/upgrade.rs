@@ -242,6 +242,8 @@ async fn update(
 
     let channel = switch.unwrap_or(record.channel);
 
+    let asked = requested.is_some();
+
     let version = match requested {
         Some(version) if !releases::valid_version(&version) => {
             return Err(format!(
@@ -262,25 +264,30 @@ async fn update(
         Some(version) => version,
 
         None => {
-            match releases::latest(channel.prereleases()).map_err(|error| unchanged(error, None))? {
+            let latest = releases::latest(channel.prereleases());
+
+            match latest.map_err(|error| unchanged(error, None))? {
                 Some(version) => version,
-
-                None => {
-                    if !json {
-                        eprintln!(
-                            "No stable Krabb release is published yet, so Krabb {VERSION} stays until \
-                         the first one."
-                        );
-                    }
-
-                    report_current(json)?;
-                    return Ok(());
-                }
+                None => return wait_for_stable(json),
             }
         }
     };
 
     match releases::compare(&version, VERSION) {
+        // The newest release on a channel just switched to can be older; Krabb waits for it.
+        std::cmp::Ordering::Less if !asked => {
+            if !json {
+                eprintln!(
+                    "The newest {} release is {version}, older than Krabb {VERSION}, which stays \
+                     until a newer one.",
+                    channel.as_str()
+                );
+            }
+
+            report_current(json)?;
+            return Ok(());
+        }
+
         std::cmp::Ordering::Less => {
             let pinned = [("KRABB_VERSION", version.as_str())];
 
@@ -330,7 +337,7 @@ async fn update_edge(
         return Ok(());
     }
 
-    if !crate::edge::forward(root, installed, &target).unwrap_or(false) {
+    if !crate::edge::forward(root, installed, &target).map_err(|error| unchanged(error, None))? {
         return Err(crate::edge::diverged(branch).into());
     }
 
@@ -362,6 +369,16 @@ async fn install(
 ) -> Result<(), PluginError> {
     // An edge update repeats as plain `krabb update`, which follows the branch.
     let retried = build.is_none().then_some(version.as_str());
+
+    // Edge builds can share a version, so people read them by their commits.
+    let (from, to) = match &build {
+        Some(build) => (
+            krabb_text::commit::labeled(VERSION, crate::commit()),
+            krabb_text::commit::labeled(&version, Some(&build.commit)),
+        ),
+
+        None => (VERSION.to_owned(), version.clone()),
+    };
 
     let service = service_path();
     let running = service.is_file() && running()?;
@@ -426,7 +443,7 @@ async fn install(
     space::check(root, &binaries, &staged).map_err(|error| unchanged(error, retried))?;
 
     let preview = preview(
-        &version,
+        (&from, &to),
         &lock,
         &staged,
         &inspection.schema,
@@ -498,7 +515,7 @@ async fn install(
             |error| -> PluginError {
                 let failure = format!("Could not create the recovery point: {error}");
 
-                ending(&failure, &format!("Krabb {VERSION} is still installed."), retried).into()
+                ending(&failure, &format!("Krabb {from} is still installed."), retried).into()
             },
         ),
 
@@ -538,7 +555,7 @@ async fn install(
     staged.keep();
 
     if !json {
-        eprintln!("Activating Krabb {version}...");
+        eprintln!("Activating Krabb {to}...");
     }
 
     let result = activate(root, &staged, &binaries, running, json).await;
@@ -550,9 +567,7 @@ async fn install(
 
         return Err(match snapshot::restore(root, &point, &service, json).await {
             Ok(()) => ending(
-                &format!(
-                    "The update to {version} failed, so Krabb {VERSION} was restored.\n{failure}"
-                ),
+                &format!("The update to {to} failed, so Krabb {from} was restored.\n{failure}"),
                 &format!(
                     "The log at {} has more detail.",
                     logging::application_log_path().display()
@@ -561,7 +576,7 @@ async fn install(
             ),
 
             Err(restore) => format!(
-                "The update to {version} failed: {failure}\nRecovery also failed: {}\nRetry the \
+                "The update to {to} failed: {failure}\nRecovery also failed: {}\nRetry the \
                  rollback with `{}`.",
                 sentence(restore.to_string()),
                 rollback_command(root)
@@ -577,8 +592,8 @@ async fn install(
 
     if !json {
         println!(
-            "Updated Krabb {VERSION} to {version}.\nRun `krabb update --rollback` to return to \
-            {VERSION}.\nThe recovery point is kept until the next update."
+            "Updated Krabb {from} to {to}.\nRun `krabb update --rollback` to return to \
+            {from}.\nThe recovery point is kept until the next update."
         );
     }
 
@@ -797,6 +812,18 @@ fn retry(version: Option<&str>) -> String {
     version.map_or_else(|| "krabb update".into(), |version| format!("krabb update {version}"))
 }
 
+/// Reports that the stable channel has no release yet, so Krabb stays where it is.
+fn wait_for_stable(json: bool) -> Result<(), PluginError> {
+    if !json {
+        eprintln!(
+            "No stable Krabb release is published yet, so Krabb {VERSION} stays until the first \
+             one."
+        );
+    }
+
+    report_current(json)
+}
+
 fn report_current(json: bool) -> Result<(), PluginError> {
     if json {
         println!(
@@ -859,7 +886,7 @@ struct Preview {
 }
 
 fn preview(
-    version: &str,
+    (from, to): (&str, &str),
     lock: &Lock,
     staged: &stage::Staged,
     schema: &stage::Schema,
@@ -867,7 +894,7 @@ fn preview(
     running: bool,
     definition: bool,
 ) -> Preview {
-    let mut rows = vec![format!("krabb and krabb-daemon: {VERSION} → {version}")];
+    let mut rows = vec![format!("krabb and krabb-daemon: {from} → {to}")];
     let mut plugins = Vec::new();
 
     for (id, manifest) in &staged.manifests {
@@ -890,7 +917,7 @@ fn preview(
             }
 
             (Some(pinned), None) => {
-                format!(" (pin to {pinned} removed because it cannot run on {version})")
+                format!(" (pin to {pinned} removed because it cannot run on {to})")
             }
 
             (None, None) => String::new(),
@@ -987,8 +1014,8 @@ fn preview(
     }
 
     let text = format!(
-        "Update Krabb {VERSION} to {version}\n{}\n\nA recovery point is kept.\n`krabb update \
-        --rollback` restores {VERSION}.",
+        "Update Krabb {from} to {to}\n{}\n\nA recovery point is kept.\n`krabb update \
+        --rollback` restores {from}.",
         format_tree_list(&rows)
     );
 
@@ -996,7 +1023,7 @@ fn preview(
         "action": "update",
         "status": "preview",
         "from": VERSION,
-        "to": version,
+        "to": staged.plan.version,
         "plugins": plugins,
         "kept": kept,
         "supported": supported,

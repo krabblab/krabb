@@ -156,7 +156,7 @@ function Install-Edge([string] $Tmp) {
     if ($ref.Contains("@")) {
         $branch = $ref.Substring(0, $ref.LastIndexOf("@"))
         $commit = $ref.Substring($ref.LastIndexOf("@") + 1)
-    } elseif ($ref -cmatch '^[0-9a-f]+\z') {
+    } elseif ($ref -cmatch '^[0-9a-f]{7,40}\z') {
         $branch = "main"
         $commit = $ref
     } else {
@@ -189,11 +189,12 @@ function Install-Edge([string] $Tmp) {
     & git -C $source checkout --quiet --detach $revision
     if ($LASTEXITCODE -ne 0) { Stop-Install "Cannot check out $revision of $branch." }
 
+    $full = (& git -C $source rev-parse HEAD).Trim()
     $short = (& git -C $source rev-parse --short=7 HEAD).Trim()
     $built = Join-Path $source "target"
 
     Write-Install "Building Krabb from $branch at $short; the first build takes a while."
-    $env:KRABB_COMMIT = $short
+    $env:KRABB_COMMIT = $full
     $env:CARGO_TARGET_DIR = $built
     try {
         Push-Location $source
@@ -214,8 +215,10 @@ function Install-Edge([string] $Tmp) {
     } catch {
         $adopted = $false
     }
+    # Without its record the build would follow a published channel, so it does not stay.
     if (-not $adopted) {
-        Stop-Install "Krabb could not keep the clone it was built from; uninstall it and try again."
+        Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $bin "krabb.exe"), (Join-Path $bin "krabb-daemon.exe")
+        Stop-Install "Krabb could not keep the clone it was built from, so it was removed again; try again."
     }
 
     Complete-Install
@@ -375,16 +378,25 @@ try {
         }
     }
 
+    # A record left by a newer release would outlast one that cannot write its own.
+    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $bin ".krabb-channel.json")
     Install-Binaries $file.FullName $daemon.FullName
 
-    # Releases from before channels were recorded follow the channel their version implies.
+    # Releases from before channels were recorded do not know --adopt and follow the channel
+    # their version implies; any other failure says what went wrong.
     try {
-        & (Join-Path $bin "krabb.exe") update --adopt $channel 2>$null
+        $answer = & (Join-Path $bin "krabb.exe") update --adopt $channel 2>&1 | Out-String
         $adopted = $LASTEXITCODE -eq 0
     } catch {
+        $answer = "$_"
         $adopted = $false
     }
-    if (-not $adopted) { Write-Install "Krabb $version follows the channel its version implies." }
+    if (-not $adopted -and $answer -match '--adopt') {
+        Write-Install "Krabb $version follows the channel its version implies."
+    } elseif (-not $adopted) {
+        Write-Install ("Krabb could not record the $channel channel, so it follows the one its " +
+            "version implies: $($answer.Trim())")
+    }
 
     Complete-Install
 } finally {

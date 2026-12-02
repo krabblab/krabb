@@ -3,6 +3,7 @@
 /// VALUE when it names a commit: 7 to 40 lowercase hexadecimal digits.
 pub fn valid(value: &str) -> Option<&str> {
     let length = value.len();
+
     let hexadecimal =
         value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
 
@@ -24,6 +25,7 @@ mod tests {
     #[test]
     fn a_version_shows_the_short_commit_it_was_built_from() {
         assert_eq!(labeled("0.1.0-rc.9", Some("1a2b3c4")), "0.1.0-rc.9 (1a2b3c4)");
+
         assert_eq!(
             labeled("0.1.0", Some("1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d")),
             "0.1.0 (1a2b3c4)"

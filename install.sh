@@ -169,10 +169,17 @@ if [ "$channel" = edge ]; then
 
     ref=${KRABB_REF:-main}
 
+    # A lone value of 7 to 40 hexadecimal digits is a commit of main; anything else is a branch.
     case "$ref" in
         *@*) branch=${ref%@*} commit=${ref##*@} ;;
         *[!0-9a-f]* | '') branch=$ref commit='' ;;
-        *) branch=main commit=$ref ;;
+        *)
+            if [ "${#ref}" -ge 7 ] && [ "${#ref}" -le 40 ]; then
+                branch=main commit=$ref
+            else
+                branch=$ref commit=''
+            fi
+            ;;
     esac
 
     case "$branch" in
@@ -203,12 +210,13 @@ if [ "$channel" = edge ]; then
     git -C "$source" checkout --quiet --detach "$revision" ||
         die "Cannot check out $revision of $branch."
 
+    full=$(git -C "$source" rev-parse HEAD)
     short=$(git -C "$source" rev-parse --short=7 HEAD)
 
     info "Building Krabb from $branch at $short; the first build takes a while."
     (
         cd "$source" &&
-            KRABB_COMMIT=$short CARGO_TARGET_DIR="$source/target" \
+            KRABB_COMMIT=$full CARGO_TARGET_DIR="$source/target" \
                 cargo build --release --locked -p krabb -p krabb-daemon
     ) || die "Cargo could not build Krabb from $branch at $short."
 
@@ -216,8 +224,11 @@ if [ "$channel" = edge ]; then
     daemon="$source/target/release/krabb-daemon"
     place
 
-    "$prefix/bin/krabb" update --adopt edge --branch "$branch" --source "$source" ||
-        die 'Krabb could not keep the clone it was built from; uninstall it and try again.'
+    # Without its record the build would follow a published channel, so it does not stay.
+    if ! "$prefix/bin/krabb" update --adopt edge --branch "$branch" --source "$source"; then
+        rm -f "$prefix/bin/krabb" "$prefix/bin/krabb-daemon"
+        die 'Krabb could not keep the clone it was built from, so it was removed again; try again.'
+    fi
 
     finish
     exit 0
@@ -359,10 +370,20 @@ case "$version" in
         ;;
 esac
 
+# A record left by a newer release would outlast one that cannot write its own.
+rm -f "$prefix/bin/.krabb-channel.json"
 place
 
-# Releases from before channels were recorded follow the channel their version implies.
-"$prefix/bin/krabb" update --adopt "$channel" 2>/dev/null ||
-    info "Krabb $version follows the channel its version implies."
+# Releases from before channels were recorded do not know --adopt and follow the channel their
+# version implies; any other failure says what went wrong.
+if ! adopted=$("$prefix/bin/krabb" update --adopt "$channel" 2>&1); then
+    case "$adopted" in
+        *--adopt*) info "Krabb $version follows the channel its version implies." ;;
+        *)
+            info "Krabb could not record the $channel channel: $adopted"
+            info 'It follows the channel its version implies until you reinstall it.'
+            ;;
+    esac
+fi
 
 finish

@@ -169,6 +169,7 @@ fn pre_release_hosts_take_the_newest_release_from_the_list() {
     assert_eq!(newest(true).unwrap().as_deref(), Some("0.1.0-rc.5"));
 
     // The stable channel waits for the first stable release instead of failing.
+
     assert_eq!(newest(false).unwrap(), None);
 
     let missing = super::newest_from(&location, "macos", "aarch64", true).unwrap_err().to_string();

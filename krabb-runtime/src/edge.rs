@@ -17,6 +17,8 @@ const SCHEME: &str = "edge:";
 
 /// A commit built into Krabb and the plugins edge needs, ready to stage.
 pub(crate) struct Build {
+    /// The full commit the build came from.
+    pub commit: String,
     pub version: String,
     pub krabb: PathBuf,
     pub daemon: PathBuf,
@@ -68,6 +70,18 @@ pub(crate) fn diverged(branch: &str) -> String {
     )
 }
 
+/// Refuses edge on a system install, whose cache folder belongs to the service account: root
+/// would run Git and Cargo inside a tree that account controls.
+fn allowed() -> Result<(), PluginError> {
+    if krabb_file::system() {
+        return Err("Edge builds as the person who runs it, so it is not available for a system \
+                    install; install Krabb for yourself to use edge."
+            .into());
+    }
+
+    Ok(())
+}
+
 /// Records the channel an installer installed. An edge installer also hands over the clone it
 /// built from, which Krabb keeps for its updates and plugins.
 pub(crate) fn adopt(
@@ -78,13 +92,28 @@ pub(crate) fn adopt(
 ) -> Result<(), PluginError> {
     use crate::channel::{Channel, Record};
 
+    // An installer records the channel of a fresh installation, so the hidden command never
+    // moves an existing one across the edge boundary.
+    let recorded = crate::channel::path()?.is_file().then(crate::channel::current).transpose()?;
+    let was_edge = recorded.as_ref().map(|record| record.channel == Channel::Edge);
+
     if channel != Channel::Edge {
         if branch.is_some() || clone.is_some() {
             return Err("Only edge records a branch and a clone.".into());
         }
 
+        if let Some(record) = recorded.filter(|record| record.channel == Channel::Edge) {
+            return Err(leaving(&record).into());
+        }
+
         return crate::channel::save(&Record { channel, branch: None });
     }
+
+    if was_edge == Some(false) {
+        return Err("Edge installs only where Krabb is not, so uninstall Krabb first.".into());
+    }
+
+    allowed()?;
 
     let (Some(branch), Some(clone)) = (branch, clone) else {
         return Err("Edge needs the branch it follows and the clone it was built from.".into());
@@ -96,8 +125,14 @@ pub(crate) fn adopt(
 
     let Folders { clone: kept, target } = folders(root);
 
-    if kept != clone {
-        keep(clone, &kept)?;
+    // The same folder under another spelling must not be removed as the old clone.
+    let clone = std::fs::canonicalize(clone)
+        .map_err(|_| format!("{} is not a clone of the repository.", clone.display()))?;
+
+    let same = std::fs::canonicalize(&kept).is_ok_and(|kept| kept == clone);
+
+    if !same {
+        keep(&clone, &kept)?;
     }
 
     // The installer built inside its clone; edge builds beside it, so later builds reuse that.
@@ -131,8 +166,20 @@ fn keep(clone: &Path, kept: &Path) -> Result<(), PluginError> {
         return Ok(());
     }
 
-    git(None, &["clone", "--quiet", "--no-hardlinks", &path_text(clone)?, &path_text(kept)?])?;
-    git(Some(kept), &["remote", "set-url", "origin", REPOSITORY])?;
+    // Across drives a copy of a partial clone would lose where its missing objects come from,
+    // so a fresh partial clone of the repository takes its place.
+    git(
+        None,
+        &[
+            "clone",
+            "--quiet",
+            "--filter=blob:none",
+            "--no-checkout",
+            "--",
+            REPOSITORY,
+            &path_text(kept)?,
+        ],
+    )?;
 
     Ok(())
 }
@@ -168,6 +215,8 @@ pub(crate) fn tools() -> Result<(), PluginError> {
 /// Fetches BRANCH into the clone, making the clone first if the cache lost it, and returns the
 /// branch's newest commit.
 pub(crate) fn fetch(root: &Path, branch: &str) -> Result<String, PluginError> {
+    allowed()?;
+
     let clone = folders(root).clone;
 
     if !clone.join(".git").is_dir() {
@@ -184,6 +233,7 @@ pub(crate) fn fetch(root: &Path, branch: &str) -> Result<String, PluginError> {
                 "--quiet",
                 "--filter=blob:none",
                 "--no-checkout",
+                "--",
                 REPOSITORY,
                 &path_text(&clone)?,
             ],
@@ -192,7 +242,8 @@ pub(crate) fn fetch(root: &Path, branch: &str) -> Result<String, PluginError> {
 
     let refspec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
 
-    git(Some(&clone), &["fetch", "--quiet", "origin", &refspec])
+    // The official repository by address, whatever remote the installer's clone recorded.
+    git(Some(&clone), &["fetch", "--quiet", "--filter=blob:none", "--", REPOSITORY, &refspec])
         .map_err(|error| format!("Could not fetch {branch}: {}", sentence(error.to_string())))?;
 
     resolve(&clone, &format!("refs/remotes/origin/{branch}"))
@@ -201,7 +252,11 @@ pub(crate) fn fetch(root: &Path, branch: &str) -> Result<String, PluginError> {
 /// Whether TARGET builds on INSTALLED, both commits of the clone.
 pub(crate) fn forward(root: &Path, installed: &str, target: &str) -> Result<bool, PluginError> {
     let clone = folders(root).clone;
-    let installed = resolve(&clone, installed)?;
+
+    // A commit the branch no longer holds, as after a force push, is one it moved away from.
+    let Ok(installed) = resolve(&clone, installed) else {
+        return Ok(false);
+    };
 
     let status = Command::new("git")
         .arg("-C")
@@ -241,7 +296,7 @@ pub(crate) fn build(root: &Path, commit: &str, ids: &[String]) -> Result<Build, 
 
     let mut packages = vec!["krabb".to_owned(), "krabb-daemon".to_owned()];
 
-    packages.extend(ids.iter().map(|id| plugin_name(id)));
+    packages.extend(ids.iter().map(|id| format!("krabb-plugin-{id}")));
 
     compile(&clone, &target, commit, &packages)?;
 
@@ -251,40 +306,38 @@ pub(crate) fn build(root: &Path, commit: &str, ids: &[String]) -> Result<Build, 
     let mut plugins = Vec::new();
 
     for (id, manifest) in manifests {
-        plugins.push((id.clone(), lay_out(&clone, &binary(&plugin_name(&id)), &manifest, commit)?));
+        let folder = target.join("plugins").join(&id);
+        let binary = release.join(plugin_name(&id));
+
+        lay_out(&clone, &binary, &manifest, commit, &folder)?;
+        plugins.push((id, folder));
     }
 
-    Ok(Build { version, krabb: binary("krabb"), daemon: binary("krabb-daemon"), plugins })
+    Ok(Build {
+        commit: commit.to_owned(),
+        version,
+        krabb: binary("krabb"),
+        daemon: binary("krabb-daemon"),
+        plugins,
+    })
 }
 
 /// Builds the official plugin ID at the commit this Krabb came from, for `krabb plugin install`.
+/// Krabb itself builds again too, which Cargo finishes at once for the commit it already built.
 pub(crate) fn resolve_plugin(root: &Path, id: &str) -> Result<SourceRoot, PluginError> {
+    allowed()?;
+
     let Some(commit) = crate::commit() else {
         return Err("This edge build records no commit, so reinstall Krabb from edge.".into());
     };
 
     tools()?;
 
-    let clone = folders(root).clone;
-    let commit = resolve(&clone, commit)?;
-    let built = build_plugin(root, &commit, id)?;
+    let commit = resolve(&folders(root).clone, commit)?;
+    let mut built = build(root, &commit, &[id.to_owned()])?;
+    let (_, path) = built.plugins.pop().ok_or("Edge built no plugin.")?;
 
-    Ok(SourceRoot { path: built.clone(), temp: built.parent().map(Path::to_path_buf) })
-}
-
-fn build_plugin(root: &Path, commit: &str, id: &str) -> Result<PathBuf, PluginError> {
-    let Folders { clone, target } = folders(root);
-
-    git(Some(&clone), &["checkout", "--quiet", "--force", "--detach", commit])?;
-
-    let manifest = manifest(&clone, id)?;
-
-    compile(&clone, &target, commit, &[plugin_name(id)])?;
-
-    let binary =
-        target.join("release").join(format!("{}{}", plugin_name(id), std::env::consts::EXE_SUFFIX));
-
-    lay_out(&clone, &binary, &manifest, commit)
+    Ok(SourceRoot { path, temp: None })
 }
 
 /// Runs Cargo in CLONE for PACKAGES with the commit recorded, its output on stderr so that
@@ -301,7 +354,7 @@ fn compile(
         .current_dir(clone)
         .args(["build", "--release", "--locked"])
         .env("CARGO_TARGET_DIR", target)
-        .env("KRABB_COMMIT", &commit[..7.min(commit.len())])
+        .env("KRABB_COMMIT", commit)
         .stdout(Stdio::from(std::io::stderr()))
         .stderr(Stdio::inherit());
 
@@ -325,8 +378,10 @@ fn lay_out(
     binary: &Path,
     manifest: &Path,
     commit: &str,
-) -> Result<PathBuf, PluginError> {
-    let folder = crate::archive::temp("krabb-edge")?.join("plugin");
+    folder: &Path,
+) -> Result<(), PluginError> {
+    krabb_migrations::recovery::remove(folder)?;
+
     let bin = folder.join("bin");
 
     std::fs::create_dir_all(&bin)?;
@@ -345,7 +400,7 @@ fn lay_out(
         }
     }
 
-    Ok(folder)
+    Ok(())
 }
 
 /// MANIFEST with the commit it was built from.

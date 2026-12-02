@@ -99,7 +99,7 @@ commit=$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || true)
 info "Building ${names[*]} for $target."
 (
     cd "$repo_root" &&
-        KRABB_COMMIT=${commit:0:7} cargo build --release --locked --target "$target" "${packages[@]}"
+        KRABB_COMMIT=$commit cargo build --release --locked --target "$target" "${packages[@]}"
 )
 
 for name in "${names[@]}"; do

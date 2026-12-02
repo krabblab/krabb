@@ -90,6 +90,7 @@ pub(crate) fn path() -> std::io::Result<PathBuf> {
 pub(crate) fn read_at(path: &Path, version: &str) -> Result<Record, PluginError> {
     let bytes = match read_bounded(path, LIMIT) {
         Ok(bytes) => bytes,
+
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(Record::implied(version));
         }
@@ -209,6 +210,7 @@ mod tests {
         let path = path_in(&folder);
 
         std::fs::write(&path, r#"{"channel":"stable"}"#).unwrap();
+
         assert_eq!(read_at(&path, "0.1.1-rc.2").unwrap().channel, Channel::Stable);
 
         std::fs::write(&path, r#"{"channel":"edge","branch":"feature/approvals"}"#).unwrap();

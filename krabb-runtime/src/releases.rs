@@ -38,8 +38,20 @@ pub(super) fn latest(prereleases: bool) -> Result<Option<String>, Error> {
     }
 
     let list = std::env::var("KRABB_RELEASE_LIST").ok().filter(|list| !list.is_empty());
+    let list = list.as_deref().unwrap_or(LIST);
 
-    newest_from(list.as_deref().unwrap_or(LIST), os, arch, prereleases)
+    if prereleases {
+        return newest_from(list, os, arch, true);
+    }
+
+    // `releases/latest` finds a stable release however many release candidates followed it;
+    // the list only tells whether there is none yet.
+    latest_from(None, os, arch).map(Some).or_else(|error| {
+        match newest_from(list, os, arch, false) {
+            Ok(None) => Ok(None),
+            _ => Err(error),
+        }
+    })
 }
 
 /// The newest release in the GitHub release list at LIST that publishes the host for this

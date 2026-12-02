@@ -242,8 +242,15 @@ fn staging_verifies_the_host_and_moves_plugins_it_cannot_load() {
 
     let schema = stage::Schema { from: 1, to: 2, steps: vec!["move".into()] };
 
-    let preview =
-        preview("0.2.0", &lock, &staged, &schema, &root.join("none.service"), false, true);
+    let preview = preview(
+        (crate::VERSION, "0.2.0"),
+        &lock,
+        &staged,
+        &schema,
+        &root.join("none.service"),
+        false,
+        true,
+    );
 
     let update = format!("Update Krabb {VERSION} to 0.2.0");
     let rollback = format!("`krabb update --rollback` restores {VERSION}");
@@ -276,7 +283,7 @@ fn staging_verifies_the_host_and_moves_plugins_it_cannot_load() {
     stage::readable(&home, &mut staged, &migrating).unwrap();
 
     let migration = super::preview(
-        "0.2.0",
+        (crate::VERSION, "0.2.0"),
         &migrating,
         &staged,
         &schema,
@@ -368,7 +375,16 @@ fn staging_updates_every_official_plugin_except_pinned_ones() {
     assert_eq!(plan.plugins[0].pin, None);
 
     let schema = stage::Schema { from: 1, to: 1, steps: Vec::new() };
-    let shown = preview("0.2.0", &lock, &staged, &schema, &root.join("none.service"), false, false);
+
+    let shown = preview(
+        (crate::VERSION, "0.2.0"),
+        &lock,
+        &staged,
+        &schema,
+        &root.join("none.service"),
+        false,
+        false,
+    );
 
     assert!(shown.text.contains("echo: 0.1.0 → 0.2.0\n"), "{}", shown.text);
 
@@ -383,8 +399,15 @@ fn staging_updates_every_official_plugin_except_pinned_ones() {
 
         stage::plugins(&mut staged, &lock, &inspection(Some(NEXT)), false, &load).unwrap();
 
-        let shown =
-            preview("0.2.0", &lock, &staged, &schema, &root.join("none.service"), false, false);
+        let shown = preview(
+            (crate::VERSION, "0.2.0"),
+            &lock,
+            &staged,
+            &schema,
+            &root.join("none.service"),
+            false,
+            false,
+        );
         let row = format!("echo: stays at {version} ({reason})");
 
         assert!(stage::plan(&staged.dir).unwrap().plugins.is_empty());
@@ -399,7 +422,15 @@ fn staging_updates_every_official_plugin_except_pinned_ones() {
 
     stage::plugins(&mut staged, &lock, &inspection(Some(NEXT)), false, &load).unwrap();
 
-    let shown = preview("0.2.0", &lock, &staged, &schema, &root.join("none.service"), false, false);
+    let shown = preview(
+        (crate::VERSION, "0.2.0"),
+        &lock,
+        &staged,
+        &schema,
+        &root.join("none.service"),
+        false,
+        false,
+    );
 
     assert!(stage::plan(&staged.dir).unwrap().plugins.is_empty());
     assert!(shown.text.contains("echo: stays at 0.1.0 (pinned to 0.3.0-rc.1)"), "{}", shown.text);
@@ -420,7 +451,15 @@ fn staging_updates_every_official_plugin_except_pinned_ones() {
 
     stage::plugins(&mut staged, &lock, &inspection(Some(NEXT)), false, &offline).unwrap();
 
-    let shown = preview("0.2.0", &lock, &staged, &schema, &root.join("none.service"), false, false);
+    let shown = preview(
+        (crate::VERSION, "0.2.0"),
+        &lock,
+        &staged,
+        &schema,
+        &root.join("none.service"),
+        false,
+        false,
+    );
 
     assert!(
         shown.text.contains("echo: stays at 0.1.0 (plugin index unavailable)"),
@@ -451,7 +490,15 @@ fn staging_updates_every_official_plugin_except_pinned_ones() {
 
     stage::plugins(&mut staged, &lock, &inspection(Some(NEXT)), false, &load).unwrap();
 
-    let shown = preview("0.2.0", &lock, &staged, &schema, &root.join("none.service"), false, false);
+    let shown = preview(
+        (crate::VERSION, "0.2.0"),
+        &lock,
+        &staged,
+        &schema,
+        &root.join("none.service"),
+        false,
+        false,
+    );
 
     assert!(stage::plan(&staged.dir).unwrap().plugins.is_empty());
     assert!(shown.text.contains("echo: stays at 0.1.0 (pinned to a revision)"));
@@ -854,6 +901,7 @@ fn interrupted_downloads_and_incompatible_plugins_never_reach_the_installation()
     fs::write(&blob, &complete[..complete.len() / 2]).unwrap();
 
     let mut staged = stage::prepare(&home, "0.2.0", Some(&base)).unwrap();
+
     let error =
         stage::plugins(&mut staged, &lock, &inspection(Some(NEXT)), false, &load).unwrap_err();
 
@@ -951,6 +999,7 @@ fn staging_keeps_pre_release_pins_on_pre_releases() {
     lock.plugins.insert("echo".into(), entry("0.1.0", "index:echo", false));
 
     let mut staged = stage::prepare(&home, "0.2.0", Some(&base)).unwrap();
+
     let error =
         stage::plugins(&mut staged, &lock, &inspection(Some(NEXT)), false, &load).unwrap_err();
 
@@ -979,7 +1028,9 @@ fn staging_keeps_pre_release_pins_on_pre_releases() {
 
     let schema = stage::Schema { from: 1, to: 1, steps: Vec::new() };
     let service = root.join("none.service");
-    let text = preview("0.2.0", &lock, &staged, &schema, &service, false, false).text;
+
+    let text =
+        preview((crate::VERSION, "0.2.0"), &lock, &staged, &schema, &service, false, false).text;
 
     assert!(text.contains("echo: 0.1.0-rc.1 → 0.2.0 (pinned to pre-release 0.2.0-rc.1)"), "{text}");
 
@@ -994,7 +1045,8 @@ fn staging_keeps_pre_release_pins_on_pre_releases() {
 
     assert_eq!(stage::plan(&staged.dir).unwrap().plugins[0].pin, None);
 
-    let text = preview("0.2.0", &lock, &staged, &schema, &service, false, false).text;
+    let text =
+        preview((crate::VERSION, "0.2.0"), &lock, &staged, &schema, &service, false, false).text;
 
     assert!(
         text.contains("(pre-release pin to 0.1.0-rc.1 replaced by the stable release)"),

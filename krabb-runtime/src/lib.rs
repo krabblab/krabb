@@ -184,6 +184,7 @@ const COMMIT: Option<&str> = option_env!("KRABB_COMMIT");
 fn commit() -> Option<&'static str> {
     COMMIT.and_then(krabb_text::commit::valid)
 }
+
 const RUNTIME_COMMAND_OWNER: &str = "__runtime.";
 
 const BANNER: &str = concat!(
