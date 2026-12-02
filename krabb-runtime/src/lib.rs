@@ -3263,6 +3263,11 @@ fn workspace_failure(
 }
 
 fn version(json: bool) {
+    // A broken channel record still shows the version; `krabb update` explains the record.
+    let record = channel::current().ok();
+    let name = record.as_ref().map(|record| record.channel.as_str());
+    let branch = record.as_ref().and_then(|record| record.branch.as_deref());
+
     if json {
         println!(
             "{}",
@@ -3270,11 +3275,20 @@ fn version(json: bool) {
                 "name": NAME,
                 "version": VERSION,
                 "commit": commit(),
+                "channel": name,
+                "branch": branch,
             }))
             .expect("serializing version JSON cannot fail")
         );
-    } else {
-        println!("{NAME} {}", krabb_text::commit::labeled(VERSION, commit()));
+
+        return;
+    }
+
+    let label = krabb_text::commit::labeled(VERSION, commit());
+
+    match name {
+        Some(name) => println!("{NAME} {label} {}", channel::described(name, branch)),
+        None => println!("{NAME} {label}"),
     }
 }
 

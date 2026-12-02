@@ -65,6 +65,14 @@ impl Record {
     }
 }
 
+/// How Krabb names the channel after its version, with the branch an edge installation follows.
+pub(crate) fn described(channel: &str, branch: Option<&str>) -> String {
+    match branch {
+        Some(branch) => format!("on {channel} ({branch})"),
+        None => format!("on {channel}"),
+    }
+}
+
 /// Where the installation whose binaries are in FOLDER records its channel.
 pub(crate) fn path_in(folder: &Path) -> PathBuf {
     folder.join(FILE)
@@ -238,6 +246,12 @@ mod tests {
         {
             assert!(!valid_branch(name), "{name}");
         }
+    }
+
+    #[test]
+    fn the_channel_follows_the_version_with_an_edge_branch() {
+        assert_eq!(described("unstable", None), "on unstable");
+        assert_eq!(described("edge", Some("main")), "on edge (main)");
     }
 
     #[test]
