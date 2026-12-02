@@ -204,6 +204,34 @@ fn swaps_replace_binaries_and_sweeps_remove_leftovers() {
 }
 
 #[test]
+fn an_edge_update_refuses_a_plugin_it_did_not_build_that_the_new_host_cannot_load() {
+    let root = temp_root("stage-unbuilt");
+    let home = root.join("home");
+    let base = format!("file://{}", release(&root, "0.2.0").display());
+    let mut lock = Lock::default();
+
+    fs::create_dir_all(&home).unwrap();
+
+    let mut custom = entry("0.1.0", "/src/custom", false);
+
+    custom.protocol = Protocol { major: 9, minor: 0 };
+    lock.plugins.insert("custom".into(), custom);
+
+    let staged = stage::prepare(&home, "0.2.0", Some(&base)).unwrap();
+    let error = stage::loadable(&staged, &lock, &inspection(Some(NEXT))).unwrap_err();
+
+    assert!(error.to_string().contains("Plugin custom uses protocol 9.0"), "{error}");
+
+    lock.plugins.get_mut("custom").unwrap().protocol = NEXT;
+
+    stage::loadable(&staged, &lock, &inspection(Some(NEXT))).unwrap();
+
+    drop(staged);
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn a_release_update_replaces_a_plugin_edge_built() {
     let root = temp_root("stage-edge");
     let home = root.join("home");

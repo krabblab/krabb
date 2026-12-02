@@ -445,6 +445,8 @@ async fn install(
             index::load(root)
         })
         .map_err(|error| unchanged(error, retried))?;
+    } else {
+        stage::loadable(&staged, &lock, &inspection)?;
     }
 
     drop(spinner);

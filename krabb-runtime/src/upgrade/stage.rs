@@ -351,6 +351,33 @@ pub(super) fn readable(root: &Path, staged: &mut Staged, lock: &Lock) -> Result<
     Ok(())
 }
 
+/// Rejects installed plugins that edge did not build and the new host cannot load, before
+/// anything is replaced.
+pub(super) fn loadable(
+    staged: &Staged,
+    lock: &Lock,
+    inspection: &Inspection,
+) -> Result<(), PluginError> {
+    let protocol = inspection.protocol.unwrap_or(Protocol::CURRENT);
+
+    let stale = lock
+        .plugins
+        .iter()
+        .filter(|(id, _)| !staged.manifests.contains_key(*id))
+        .find(|(_, entry)| !protocol.compatible(entry.protocol));
+
+    match stale {
+        Some((id, entry)) => Err(format!(
+            "Plugin {id} uses protocol {}.{}, which Krabb {} does not support.\nThe installation \
+             was not changed.\nUninstall it with `krabb plugin uninstall {id}` before updating.",
+            entry.protocol.major, entry.protocol.minor, inspection.version
+        )
+        .into()),
+
+        None => Ok(()),
+    }
+}
+
 /// Rejects staged plugins the downloaded host cannot talk to, before anything is replaced.
 pub(super) fn compatible(staged: &Staged, inspection: &Inspection) -> Result<(), PluginError> {
     let Some(protocol) = inspection.protocol else {
