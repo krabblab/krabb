@@ -28,6 +28,7 @@ decide() {
         echo "release=${release:-false}"
         echo "plugins=${plugins:-}"
         echo "index=${index:-false}"
+        echo "candidate=${candidate:-}"
     } >> "$GITHUB_OUTPUT"
 }
 
@@ -90,6 +91,26 @@ fi
 notes=$(bash krabb-scripts/notes.sh release-notes.md)
 read -r version prerelease <<< "$notes"
 release=false
+candidate=""
+
+# The pre-release after VERSION: the next -rc.N, or the first one of the next patch.
+following() {
+    if [[ "$1" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)-rc\.([0-9]+)$ ]]; then
+        echo "${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}-rc.$((BASH_REMATCH[4] + 1))"
+    elif [[ "$1" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+        echo "${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))-rc.1"
+    else
+        refuse "Krabb version $1 is not a release version."
+    fi
+}
+
+# A dry run of an already published version builds it as the next pre-release, so Update
+# can start from the published one and test the commit after it.
+if [[ "$dry" == true ]] && released; then
+    candidate=$(following "$version")
+    echo "::notice title=Dry run version::Krabb $version is published, so this dry run builds" \
+        "this commit as $candidate and updates to it from $version."
+fi
 
 if [[ "$KRABB_KRABB" == true ]]; then
     if released; then
@@ -123,8 +144,8 @@ fi
 
 if [[ "$release" == true || -n "$plugins" ]]; then
     decide true
-elif [[ "$KRABB_EVENT" == schedule ]]; then
-    echo "::notice title=Weekly test::Nothing is new, so this run builds Krabb only to test" \
+elif [[ "$dry" == true ]]; then
+    echo "::notice title=Dry run::Nothing is new, so this dry run builds Krabb only to test" \
         "installing and updating it."
     decide true
 elif [[ "$index" == true ]]; then

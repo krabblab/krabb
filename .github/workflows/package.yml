@@ -19,14 +19,28 @@ on:
         required: true
         type: string
 
+      version:
+        description: "Build Krabb at this version instead of its own; dry runs only."
+        required: false
+        type: string
+        default: ""
+
     # Passed on, so the stages after Package need nothing but Package.
     outputs:
       targets:
         description: "The release targets as a JSON array"
         value: ${{ jobs.installers.outputs.targets }}
 
+      version:
+        description: "The Krabb version the archives hold"
+        value: ${{ jobs.installers.outputs.version }}
+
 permissions:
   contents: read
+
+# krabb-scripts/version.sh answers with this version when it is set.
+env:
+  KRABB_BUILD_VERSION: ${{ inputs.version }}
 
 jobs:
 
@@ -38,6 +52,7 @@ jobs:
 
     outputs:
       targets: ${{ steps.targets.outputs.targets }}
+      version: ${{ steps.targets.outputs.version }}
 
     steps:
       - name: Checkout
@@ -59,7 +74,9 @@ jobs:
         env:
           KRABB_TARGETS: ${{ inputs.targets }}
 
-        run: echo "targets=$(jq -c . <<<"$KRABB_TARGETS")" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "targets=$(jq -c . <<<"$KRABB_TARGETS")" >> "$GITHUB_OUTPUT"
+          echo "version=$(bash krabb-scripts/version.sh)" >> "$GITHUB_OUTPUT"
 
       - name: Upload Installers
         uses: actions/upload-artifact@v7
@@ -92,6 +109,31 @@ jobs:
 
         with:
           targets: ${{ matrix.target }}
+
+      # Cargo refreshes the workspace entries in Cargo.lock, so the locked build accepts it.
+      - if: inputs.version != ''
+        name: Build At The Dry Run's Version
+        shell: bash
+
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$KRABB_BUILD_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "::error::Version '$KRABB_BUILD_VERSION' is not a valid release version."
+            exit 1
+          fi
+
+          awk -v version="$KRABB_BUILD_VERSION" '
+            /^\[/ { section = $0 }
+            section ~ /^\[workspace\.package\]/ && /^version = "/ { $0 = "version = \"" version "\"" }
+            { print }
+          ' Cargo.toml > Cargo.toml.new
+
+          mv Cargo.toml.new Cargo.toml
+          cargo metadata --format-version 1 > /dev/null
+          test "$(KRABB_BUILD_VERSION= bash krabb-scripts/version.sh)" = "$KRABB_BUILD_VERSION"
+          tr -d '\r' < Cargo.lock | grep -A1 -x 'name = "krabb"' |
+            grep -qx "version = \"$KRABB_BUILD_VERSION\""
 
       - if: matrix.archive == 'tar.gz'
         name: Build Unix Archives

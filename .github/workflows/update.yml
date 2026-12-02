@@ -25,8 +25,18 @@ on:
         required: true
         type: string
 
+      version:
+        description: "The Krabb version the archives hold, when a dry run built another"
+        required: false
+        type: string
+        default: ""
+
 permissions:
   contents: read
+
+# krabb-scripts/version.sh answers with this version when it is set.
+env:
+  KRABB_BUILD_VERSION: ${{ inputs.version }}
 
 jobs:
   krabb:

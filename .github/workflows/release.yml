@@ -86,6 +86,7 @@ jobs:
       release: ${{ steps.plan.outputs.release }}
       plugins: ${{ steps.plan.outputs.plugins }}
       index: ${{ steps.plan.outputs.index }}
+      candidate: ${{ steps.plan.outputs.candidate }}
       targets: ${{ steps.targets.outputs.targets }}
 
     steps:
@@ -141,6 +142,7 @@ jobs:
       names: core ${{ needs.plan.outputs.plugins }}
       artifact: krabb-release
       targets: ${{ needs.plan.outputs.targets }}
+      version: ${{ needs.plan.outputs.candidate }}
 
   # A release whose archives do not install and run on every target is never published.
   install:
@@ -151,6 +153,7 @@ jobs:
     with:
       artifact: krabb-release
       targets: ${{ needs.package.outputs.targets }}
+      version: ${{ needs.package.outputs.version }}
 
   # A release the previous one cannot update to, or roll back from, is never published.
   update:
@@ -161,6 +164,7 @@ jobs:
     with:
       artifact: krabb-release
       targets: ${{ needs.package.outputs.targets }}
+      version: ${{ needs.package.outputs.version }}
 
   # Publishes only what Plan found new, after both tests pass; a stale plugin index alone
   # builds nothing, so it is rebuilt without them.
