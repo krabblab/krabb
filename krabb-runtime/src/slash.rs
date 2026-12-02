@@ -6,6 +6,7 @@
 
 use super::*;
 use krabb_core::slash::{Access, Invocation, Need, SPECS, Spec};
+use std::sync::atomic::{AtomicBool, Ordering as Memory};
 use std::time::Instant;
 
 const CONFIRM: Duration = Duration::from_secs(120);
@@ -718,11 +719,16 @@ async fn hatch(
         return Ok(HATCH_HELP.into());
     }
 
-    Ok(apply(host, caller, &directory, wishes).await)
+    Ok(apply(host, caller, &directory, wishes, None).await)
 }
 
 /// Changes the personality files from the model's personality tool.
-pub(crate) async fn personality(host: &Host<'_>, caller: &Caller<'_>, wishes: &str) -> String {
+pub(crate) async fn personality(
+    host: &Host<'_>,
+    caller: &Caller<'_>,
+    wishes: &str,
+    changed: &AtomicBool,
+) -> String {
     let Some(home) = host.home else {
         return "Krabb's home is unavailable, so nothing changed.".into();
     };
@@ -733,20 +739,45 @@ pub(crate) async fn personality(host: &Host<'_>, caller: &Caller<'_>, wishes: &s
         return "Describe the change, or send undo to restore the previous version.".into();
     }
 
-    apply(host, caller, &home.join("data/system"), wishes).await
+    apply(host, caller, &home.join("data/system"), wishes, Some(changed)).await
 }
 
 /// Applies WISHES to the files in DIRECTORY, or restores the previous version for `undo`,
-/// with every change serialized so each one edits the result of the one before.
-async fn apply(host: &Host<'_>, caller: &Caller<'_>, directory: &Path, wishes: &str) -> String {
+/// with every change serialized so each one edits the result of the one before. CHANGED, for
+/// a model's turn, allows one saved change per turn and is set only once something is saved.
+async fn apply(
+    host: &Host<'_>,
+    caller: &Caller<'_>,
+    directory: &Path,
+    wishes: &str,
+    changed: Option<&AtomicBool>,
+) -> String {
     if wishes.chars().count() > hatch::WISH_LIMIT {
         return format!("Describe the change in at most {} characters.", hatch::WISH_LIMIT);
     }
 
     let _hatching = HATCHING.lock().await;
 
+    if changed.is_some_and(|changed| changed.load(Memory::Acquire)) {
+        return "The personality already changed in this reply. Make the next change in a later \
+                reply, so going back still restores the version before this one."
+            .into();
+    }
+
+    let mark = || {
+        if let Some(changed) = changed {
+            changed.store(true, Memory::Release);
+        }
+    };
+
     if !wishes.eq_ignore_ascii_case("undo") {
-        return change(host, caller, directory, wishes).await;
+        let (reply, saved) = change(host, caller, directory, wishes).await;
+
+        if saved {
+            mark();
+        }
+
+        return reply;
     }
 
     let restored = match hatch::undo(directory) {
@@ -758,6 +789,7 @@ async fn apply(host: &Host<'_>, caller: &Caller<'_>, directory: &Path, wishes: &
         return "There is no previous personality to go back to.".into();
     }
 
+    mark();
     info!(session = caller.session, "Personality restored.");
 
     format!("I'm back to my previous personality.\n{}", back(caller, "again to switch back"))
@@ -775,23 +807,30 @@ fn back(caller: &Caller<'_>, purpose: &str) -> String {
 /// Rewrites KRAB.md and KLAW.md in DIRECTORY from WISHES; the caller holds HATCHING. A draft
 /// that fails the check gets one retry with the reason, because a model usually fixes its
 /// format once told what was wrong.
-async fn change(host: &Host<'_>, caller: &Caller<'_>, directory: &Path, wishes: &str) -> String {
+async fn change(
+    host: &Host<'_>,
+    caller: &Caller<'_>,
+    directory: &Path,
+    wishes: &str,
+) -> (String, bool) {
     let Some(provider) =
         host.plugins.get(host.provider).await.filter(|plugin| plugin.supports(Capability::Model))
     else {
         // Channel users never see the host's paths.
-        return if caller.channel() {
+        let reply = if caller.channel() {
             "Hatching needs an intelligence provider, and none is running.\nSet one up on the \
             Krabb host, or edit KRAB.md and KLAW.md there by hand."
                 .into()
         } else {
             hatch::no_provider(directory)
         };
+
+        return (reply, false);
     };
 
     let current = match hatch::read(directory) {
         Ok(current) => current,
-        Err(error) => return unsaved(caller, &error),
+        Err(error) => return (unsaved(caller, &error), false),
     };
 
     let mut request = hatch::request(caller.session, &current, wishes);
@@ -808,7 +847,9 @@ async fn change(host: &Host<'_>, caller: &Caller<'_>, directory: &Path, wishes: 
                     "Hatching failed."
                 );
 
-                return "I couldn't reach the model, so nothing changed.\nTry again later.".into();
+                let reply = "I couldn't reach the model, so nothing changed.\nTry again later.";
+
+                return (reply.into(), false);
             }
         };
 
@@ -825,22 +866,22 @@ async fn change(host: &Host<'_>, caller: &Caller<'_>, directory: &Path, wishes: 
             Err(problem) => {
                 warn!(session = caller.session, %problem, "Hatching draft was rejected.");
 
-                return format!("{problem}\nNothing changed, so try again.");
+                return (format!("{problem}\nNothing changed, so try again."), false);
             }
         }
     };
 
     if draft.files == current {
-        return format!("{} Nothing needed to change.", draft.summary);
+        return (format!("{} Nothing needed to change.", draft.summary), false);
     }
 
     if let Err(error) = hatch::save(directory, &current, &draft.files) {
-        return unsaved(caller, &error);
+        return (unsaved(caller, &error), false);
     }
 
     info!(session = caller.session, "Personality changed.");
 
-    format!("{}\n{}", draft.summary, back(caller, "to go back"))
+    (format!("{}\n{}", draft.summary, back(caller, "to go back")), true)
 }
 
 /// Answers a failed read or save of the personality files. Channel users never see the

@@ -984,15 +984,17 @@ async fn the_personality_tool_changes_the_files_after_one_retry() {
     let fixture = Fixture::new("slash-personality");
     let directory = fixture.root.join("data/system");
     let caller = hatch_caller("tui-main", Origin::Tool);
+    let changed = std::sync::atomic::AtomicBool::new(false);
 
     std::fs::create_dir_all(&directory).unwrap();
     with_mode(&fixture, "retry").await;
 
-    let empty = super::personality(&fixture.host(), &caller, "  ").await;
+    let empty = super::personality(&fixture.host(), &caller, "  ", &changed).await;
 
     assert!(empty.starts_with("Describe the change"), "{empty}");
 
-    let reply = super::personality(&fixture.host(), &caller, "Rename yourself Pinch.").await;
+    let reply =
+        super::personality(&fixture.host(), &caller, "Rename yourself Pinch.", &changed).await;
 
     assert_eq!(reply, "You are now Pinch.\nAsk me to undo it to go back.");
 
@@ -1000,7 +1002,12 @@ async fn the_personality_tool_changes_the_files_after_one_retry() {
 
     assert_eq!(saved.krab, "# Personality Instructions\n\nYou are Pinch.\n");
 
-    let undone = super::personality(&fixture.host(), &caller, "undo").await;
+    let again = super::personality(&fixture.host(), &caller, "undo", &changed).await;
+
+    assert!(again.starts_with("The personality already changed in this reply."), "{again}");
+
+    let next = std::sync::atomic::AtomicBool::new(false);
+    let undone = super::personality(&fixture.host(), &caller, "undo", &next).await;
 
     assert_eq!(
         undone,

@@ -1386,13 +1386,6 @@ pub(crate) async fn execute_tool_with_registry(
             if !personality::offered(&grant, approval_mode, conversation, isolated) {
                 return Err("Krabb's personality cannot be changed from this conversation.".into());
             }
-
-            if !personality::claim(session, turn_id) {
-                return Ok(ToolResult::text(
-                    "The personality already changed in this reply. Make the next change in a \
-                     later reply, so /hatch undo can still restore the version before this one.",
-                ));
-            }
         }
 
         let cancels = Arc::new(Mutex::new(BTreeMap::new()));
@@ -1425,7 +1418,9 @@ pub(crate) async fn execute_tool_with_registry(
         };
 
         let text = if personal {
-            slash::personality(&host, &caller, args["change"].as_str().unwrap_or_default()).await
+            let change = args["change"].as_str().unwrap_or_default();
+
+            slash::personality(&host, &caller, change, &registry.personality).await
         } else {
             slash::call(&host, &caller, &args).await?
         };

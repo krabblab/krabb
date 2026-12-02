@@ -365,6 +365,9 @@ struct ToolRegistry {
     execution: state::SessionKind,
     run: Option<krabb_core::task::Run>,
     restart: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether this turn changed the personality. The files keep one backup, so a second
+    /// change in the same turn would overwrite the version `/hatch undo` restores.
+    personality: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl ToolRegistry {

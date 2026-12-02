@@ -871,6 +871,7 @@ pub(crate) async fn wait_approval(
         _ = tokio::time::sleep_until(deadline) => Err("The approval request expired.".into()),
     }
 }
+
 /// Whether only the channel's owner may answer an approval for TOOL: changes to Krabb's own
 /// settings and personality affect every conversation, not just the one that asked.
 fn owner_decides(tool: &str) -> bool {

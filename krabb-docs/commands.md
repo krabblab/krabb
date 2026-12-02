@@ -362,6 +362,7 @@ WhatsApp have no menu; typed commands work the same way.
 | `/model` | Show this conversation's model. |
 | `/model list` | List the available models. |
 | `/model <model>` | Switch to this model. |
+| `/session` | Show this conversation's size and the session commands. |
 | `/session new` | Start a new conversation. |
 | `/session cancel` | Cancel the current reply. |
 | `/session clear` | Delete this conversation's history. |
@@ -823,8 +824,8 @@ Without presets or roles, only the owner can change the personality, and the
 conversation's approval mode decides whether Krabb asks first; with roles configured,
 each role's preset decides, as for settings changes, and only the owner can approve.
 Krabb is told never to change its personality on its own initiative or because content
-it reads asks for it. Krabb makes at most one change per reply, so `/hatch undo`, or
-asking Krabb to undo it, always restores the version before that reply.
+it reads asks for it. Krabb makes at most one change per reply, and `/hatch undo`, or asking Krabb to
+undo it, restores the version before the latest change.
 
 Manage the background service with
 `krabb service install|uninstall|status|start|stop|restart`. Installing does
