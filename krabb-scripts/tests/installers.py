@@ -280,7 +280,9 @@ class Installers(unittest.TestCase):
                 self.assert_unchanged()
 
     def test_an_edge_installation_never_moves_to_a_published_channel(self):
-        (self.bin / '.krabb-channel.json').write_text('{\n  "channel": "edge",\n  "branch": "main"\n}\n')
+        record = '{\n  "channel": "edge",\n  "branch": "main"\n}\n'
+
+        (self.bin / '.krabb-channel.json').write_text(record)
         self.artifact('core', 'valid')
 
         for channel in ['stable', 'unstable']:
