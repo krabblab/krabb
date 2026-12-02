@@ -249,8 +249,9 @@ impl Draft {
                 range.start += bytes;
                 range.end += bytes;
             } else {
-                range.start -= bytes;
-                range.end -= bytes;
+                // A range can start inside a separator that went with the bytes removed.
+                range.start = range.start.saturating_sub(bytes);
+                range.end = range.end.saturating_sub(bytes);
             }
         }
     }
@@ -6567,6 +6568,31 @@ mod tests {
             untimed(&app.transcript),
             "Krabb\nReading the appendix.\n\nKrabb\nThe report covers three risks."
         );
+    }
+
+    #[test]
+    fn a_status_line_that_opens_the_transcript_leaves_the_reply_whole() {
+        let mut app = App { name: "Krabb".into(), session: "tui".into(), ..App::default() };
+
+        app.begin_interaction("Summarize the report.");
+        app.reply_pending = true;
+        app.apply_engine_event(crate::EngineEvent::GenerationStarted);
+
+        app.apply_engine_event(crate::EngineEvent::Status("Still working.".into()));
+        app.apply_engine_event(crate::EngineEvent::AssistantText("The report ".into()));
+        app.apply_engine_event(crate::EngineEvent::Status("Still working: 2 pages read.".into()));
+        app.apply_engine_event(crate::EngineEvent::AssistantText("covers three risks.".into()));
+
+        assert_eq!(
+            untimed(&app.transcript),
+            "System\nStill working: 2 pages read.\n\nKrabb\nThe report covers three risks."
+        );
+
+        // The draft still knows where the reply is once the first line is gone from above it.
+        app.apply_engine_event(crate::EngineEvent::DraftDiscarded);
+        finish(&mut app);
+
+        assert_eq!(untimed(&app.transcript), "");
     }
 
     #[test]

@@ -5042,6 +5042,7 @@ impl Echo {
 
             if !rest.is_empty() {
                 self.progress.clear();
+                self.passed.clear();
             }
 
             return rest;

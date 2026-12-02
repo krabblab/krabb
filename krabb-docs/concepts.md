@@ -126,11 +126,11 @@ every minute, longer as work runs past its estimate, or twice as often with
 `frequent`. Host lines appear as System in the TUI, one at a time, until the reply
 is complete. Background task steps update after a few minutes, then about a tenth of
 the expected duration, never more often than every 2 minutes, and the gap grows as
-work runs past its estimate. Task updates
-reuse the task's notice delivery. Updates pause while an approval waits and while
-the answer streams, never follow the final answer, are not saved as the answer, and
-stop after 5 per turn or step. The `updates` setting chooses `quiet`, `frequent`, or
-`off`; see [Configuration](configuration.md#channel-policy).
+work runs past its estimate. Task updates reuse the task's notice delivery. Updates
+pause while an approval waits and while the answer streams, never follow the final
+answer, are not saved as the answer, and stop after 5 per turn or step. The
+`updates` setting chooses `quiet`, `frequent`, or `off`; see
+[Configuration](configuration.md#channel-policy).
 
 See [Inference And Background Work](../krabb-handbook/runtime.md#inference-and-background-work)
 for deadlines, admission, and background execution.
