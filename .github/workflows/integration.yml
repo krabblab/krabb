@@ -9,12 +9,6 @@ on:
         type: string
         default: ""
 
-      full:
-        description: "Run on Linux, macOS, and Windows instead of Linux only"
-        required: false
-        type: boolean
-        default: true
-
   workflow_call:
     inputs:
       ref:
@@ -33,12 +27,6 @@ on:
         type: string
         default: ""
 
-      full:
-        description: "Run on Linux, macOS, and Windows instead of Linux only"
-        required: false
-        type: boolean
-        default: true
-
 permissions:
   contents: read
 
@@ -48,8 +36,8 @@ env:
 
 jobs:
 
-  # One job per operating system runs every plugin's functional check as its own step. Pull
-  # requests run Linux only; releases, main, and manual runs add macOS and Windows.
+  # One job per operating system runs the functional check of each plugin a change touches,
+  # as its own step; a change that touches none skips the job.
   plugins:
     name: Plugins (${{ matrix.name }})
     timeout-minutes: 90
@@ -70,12 +58,15 @@ jobs:
       fail-fast: false
 
       matrix:
-        include: >-
-          ${{ fromJSON(inputs.full
-          && '[{"name": "Linux", "runner": "ubuntu-latest"},
-          {"name": "macOS", "runner": "macos-15"},
-          {"name": "Windows", "runner": "windows-latest"}]'
-          || '[{"name": "Linux", "runner": "ubuntu-latest"}]') }}
+        include:
+          - name: Linux
+            runner: ubuntu-latest
+
+          - name: macOS
+            runner: macos-15
+
+          - name: Windows
+            runner: windows-latest
 
     defaults:
       run:
@@ -380,7 +371,7 @@ jobs:
           ps -axo uid,comm | awk -v uid="$uid" '$1 == uid' | grep -q '/Dock$'
 
   sandbox:
-    name: Sandbox (Linux)
+    name: Container
     if: >-
       inputs.packages == '' ||
       contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-tools')

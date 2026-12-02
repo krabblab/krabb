@@ -87,7 +87,7 @@ class MainTests(unittest.TestCase):
                 mock.patch('builtins.print') as printed:
             self.assertEqual(changes.main([]), 0)
 
-        printed.assert_called_once_with('code=true\npackages=\ncargo=--workspace\nrelease=false')
+        printed.assert_called_once_with('code=true\npackages=\ncargo=--workspace')
 
     def test_cargo_flags_follow_the_selection(self):
         self.assertEqual(changes.cargo(None), '--workspace')
@@ -110,50 +110,6 @@ class MainTests(unittest.TestCase):
     def test_local_mode_needs_a_base(self):
         with mock.patch('builtins.print'):
             self.assertEqual(changes.main(['--local']), 2)
-
-    def test_a_version_bump_is_a_release(self):
-        before = {
-            'Cargo.toml': '[workspace.package]\nversion = "0.1.0-rc.8"\n',
-            'krabb-plugins/mcp/krabb-plugin.toml': 'id = "mcp"\nversion = "0.1.0-rc.5"\n',
-        }
-
-        after = {
-            'Cargo.toml': '[workspace.package]\nversion = "0.1.0-rc.9"\n',
-            'krabb-plugins/mcp/krabb-plugin.toml': 'id = "mcp"\nversion = "0.1.0-rc.6"\n',
-        }
-
-        def release(changed, after=after):
-            return changes.release(changed, before.get, after.get)
-
-        self.assertTrue(release(['Cargo.toml']))
-        self.assertTrue(release(['krabb-plugins/mcp/krabb-plugin.toml']))
-
-    def test_other_edits_to_versioned_files_are_not_releases(self):
-        before = {
-            'Cargo.toml': '[workspace.package]\nversion = "1"\n[workspace]\nmembers = []\n',
-            'krabb-plugins/mcp/krabb-plugin.toml': 'version = "1"\nname = "MCP"\n',
-        }
-
-        after = {
-            'Cargo.toml': '[workspace.package]\nversion = "1"\n[workspace]\nmembers = ["x"]\n',
-            'krabb-plugins/mcp/krabb-plugin.toml': 'version = "1"\nname = "MCP Plugin"\n',
-        }
-
-        changed = ['Cargo.toml', 'krabb-plugins/mcp/krabb-plugin.toml', 'krabb-core/src/lib.rs']
-
-        self.assertFalse(changes.release(changed, before.get, after.get))
-
-        # A crate's own Cargo.toml is not where a release version lives.
-        crate = {'krabb-core/Cargo.toml': '[package]\nversion = "2"\n'}
-
-        self.assertFalse(changes.release(['krabb-core/Cargo.toml'], {}.get, crate.get))
-
-    def test_a_removed_plugin_is_not_a_release(self):
-        before = {'krabb-plugins/old/krabb-plugin.toml': 'version = "1"\n'}
-
-        removed = changes.release(['krabb-plugins/old/krabb-plugin.toml'], before.get, {}.get)
-
-        self.assertFalse(removed)
 
     def test_the_workspace_matches_its_members(self):
         members, dependencies = changes.workspace()
