@@ -204,6 +204,36 @@ fn swaps_replace_binaries_and_sweeps_remove_leftovers() {
 }
 
 #[test]
+fn a_release_update_replaces_a_plugin_edge_built() {
+    let root = temp_root("stage-edge");
+    let home = root.join("home");
+    let base = format!("file://{}", release(&root, "0.2.0").display());
+    let location = publish(&root, ECHO, "0.2.0");
+    let load = || index::load_from(&home, &location);
+    let mut lock = Lock::default();
+
+    fs::create_dir_all(&home).unwrap();
+
+    // The edge build has the published version, which would otherwise count as current.
+    lock.plugins.insert("echo".into(), entry("0.2.0", "edge:echo", false));
+
+    assert_eq!(index::official(&lock.plugins["echo"]), Some(("echo", None)));
+
+    let mut staged = stage::prepare(&home, "0.2.0", Some(&base)).unwrap();
+
+    stage::plugins(&mut staged, &lock, &inspection(Some(NEXT)), false, &load).unwrap();
+
+    let plan = stage::plan(&staged.dir).unwrap();
+
+    assert_eq!(plan.plugins.len(), 1);
+    assert!(!plan.plugins[0].edge);
+
+    drop(staged);
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn staging_verifies_the_host_and_moves_plugins_it_cannot_load() {
     let root = temp_root("stage");
     let home = root.join("home");

@@ -370,9 +370,10 @@ case "$version" in
         ;;
 esac
 
+place
+
 # A record left by a newer release would outlast one that cannot write its own.
 rm -f "$prefix/bin/.krabb-channel.json"
-place
 
 # Releases from before channels were recorded do not know --adopt and follow the channel their
 # version implies; any other failure says what went wrong.

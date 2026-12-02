@@ -344,7 +344,9 @@ async fn update_edge(
     let ids = load_lock_at(root)?
         .plugins
         .iter()
-        .filter(|(_, entry)| crate::edge::plugin(&entry.source).is_some())
+        .filter(|(_, entry)| {
+            crate::edge::plugin(&entry.source).is_some() || index::official(entry).is_some()
+        })
         .map(|(id, _)| id.clone())
         .collect::<Vec<_>>();
 
@@ -1043,7 +1045,7 @@ fn unofficial(entry: &Entry) -> Option<&'static str> {
         None
     } else if entry.linked {
         Some("linked development build")
-    } else if index::official(entry).is_none() {
+    } else if index::official(entry).is_none() && crate::edge::plugin(&entry.source).is_none() {
         Some("custom source")
     } else {
         None

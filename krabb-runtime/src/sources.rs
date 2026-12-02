@@ -97,6 +97,11 @@ pub(crate) fn link_recorded(
         None => index::source(&source.id, source.version.as_deref()),
     };
 
+    // Edge lays a plugin out where its next build replaces it, so a link would break.
+    if linked && crate::edge::plugin(&origin).is_some() {
+        return Err("Edge builds official plugins itself, so install them without --link.".into());
+    }
+
     let root = resolve_at(home_root, &origin, source.revision.as_deref())?;
 
     if linked && root.temp.is_some() {
@@ -345,8 +350,12 @@ pub(crate) fn resolve_at(
     source: &str,
     wanted: Option<&str>,
 ) -> Result<SourceRoot, Box<dyn std::error::Error + Send + Sync>> {
+    // Off edge, a plugin edge built comes from the index, like any official plugin.
     if let Some(id) = crate::edge::plugin(source) {
-        return crate::edge::resolve_plugin(home_root, id);
+        return match crate::edge::current() {
+            true => crate::edge::resolve_plugin(home_root, id),
+            false => index::resolve(home_root, id, None),
+        };
     }
 
     match index::parse(source) {

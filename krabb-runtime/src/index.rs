@@ -124,7 +124,14 @@ pub(crate) fn parse(source: &str) -> Option<(&str, Option<&str>)> {
 
 /// The plugin ID and pinned version of an official lock entry; linked builds are not.
 pub(crate) fn official(entry: &Entry) -> Option<(&str, Option<&str>)> {
-    parse(&entry.source).filter(|_| !entry.linked)
+    if entry.linked {
+        return None;
+    }
+
+    // Off edge, a plugin edge built is an official plugin again, which updates replace.
+    let rebuilt = || crate::edge::plugin(&entry.source).filter(|_| !crate::edge::current());
+
+    parse(&entry.source).or_else(|| rebuilt().map(|id| (id, None)))
 }
 
 /// Downloads and unpacks the official plugin version a source selects.

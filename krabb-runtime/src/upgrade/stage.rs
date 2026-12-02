@@ -239,8 +239,11 @@ pub(super) fn plugins(
             .into());
         };
 
+        // A plugin edge built is replaced by the published one, whatever its version.
+        let rebuilt = crate::edge::plugin(&entry.source).is_some();
+
         // Pinned plugins stay unless the new host cannot load them.
-        if compatible && (entry.pinned || pin.is_some()) {
+        if compatible && !rebuilt && (entry.pinned || pin.is_some()) {
             continue;
         }
 
@@ -289,7 +292,7 @@ pub(super) fn plugins(
             }
         };
 
-        if compatible && !index::newer(&choice.release.version, entry) {
+        if compatible && !rebuilt && !index::newer(&choice.release.version, entry) {
             continue;
         }
 

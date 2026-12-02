@@ -38,6 +38,11 @@ fn folders(root: &Path) -> Folders {
     Folders { clone: edge.join("source"), target: edge.join("target") }
 }
 
+/// Whether this installation follows edge.
+pub(crate) fn current() -> bool {
+    crate::channel::current().is_ok_and(|record| record.channel == crate::channel::Channel::Edge)
+}
+
 /// The source an edge installation records for the official plugin ID.
 pub(crate) fn source(id: &str) -> String {
     format!("{SCHEME}{id}")
@@ -327,13 +332,36 @@ pub(crate) fn build(root: &Path, commit: &str, ids: &[String]) -> Result<Build, 
 pub(crate) fn resolve_plugin(root: &Path, id: &str) -> Result<SourceRoot, PluginError> {
     allowed()?;
 
+    let record = crate::channel::current()?;
+
+    let Some(branch) = record.branch.filter(|_| record.channel == crate::channel::Channel::Edge)
+    else {
+        return Err("Only an edge installation builds plugins from its clone.".into());
+    };
+
     let Some(commit) = crate::commit() else {
         return Err("This edge build records no commit, so reinstall Krabb from edge.".into());
     };
 
     tools()?;
 
-    let commit = resolve(&folders(root).clone, commit)?;
+    // An edge update checks out and builds in the same clone, so the two never overlap.
+    let _update = lock_at(root, ".update.lock").map_err(|error| -> PluginError {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            "A Krabb update is running, so try again when it finishes.".into()
+        } else {
+            error.into()
+        }
+    })?;
+
+    let clone = folders(root).clone;
+
+    // A cache cleared since the installation lost the clone, which fetching makes again.
+    if !clone.join(".git").is_dir() {
+        fetch(root, &branch)?;
+    }
+
+    let commit = resolve(&clone, commit)?;
     let mut built = build(root, &commit, &[id.to_owned()])?;
     let (_, path) = built.plugins.pop().ok_or("Edge built no plugin.")?;
 

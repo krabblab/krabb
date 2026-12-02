@@ -217,8 +217,10 @@ function Install-Edge([string] $Tmp) {
     }
     # Without its record the build would follow a published channel, so it does not stay.
     if (-not $adopted) {
-        Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $bin "krabb.exe"), (Join-Path $bin "krabb-daemon.exe")
-        Stop-Install "Krabb could not keep the clone it was built from, so it was removed again; try again."
+        $built = (Join-Path $bin "krabb.exe"), (Join-Path $bin "krabb-daemon.exe")
+        Remove-Item -Force -ErrorAction SilentlyContinue $built
+        Stop-Install ("Krabb could not keep the clone it was built from, so it was removed " +
+            "again; try again.")
     }
 
     Complete-Install
@@ -378,9 +380,10 @@ try {
         }
     }
 
+    Install-Binaries $file.FullName $daemon.FullName
+
     # A record left by a newer release would outlast one that cannot write its own.
     Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $bin ".krabb-channel.json")
-    Install-Binaries $file.FullName $daemon.FullName
 
     # Releases from before channels were recorded do not know --adopt and follow the channel
     # their version implies; any other failure says what went wrong.
