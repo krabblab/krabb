@@ -104,9 +104,9 @@ with Rust 1.96 and the native Docker architecture (`linux/arm64` or
 runs do not download the runner again.
 The command runs Check, Agentskill, Security, the native Linux tests, the
 sandbox integration, and the native Linux release build. Release, package, checksum, install,
-update, and publish workflows are intentionally excluded; the Install and Update
-workflows check installation, update, and rollback on every target before a
-release (see the [release guide](krabb-handbook/release.md)). Native macOS, Windows, and
+update, and publish workflows are intentionally excluded; Release checks installation,
+update, and rollback on every target before publishing, and in a weekly dry run (see
+the [release guide](krabb-handbook/release.md)). Native macOS, Windows, and
 cross-architecture jobs still run only on their GitHub-hosted runners.
 
 Use `make ci` when adding or changing GitHub Actions workflows, or when the

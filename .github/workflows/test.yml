@@ -38,7 +38,7 @@ env:
 
 jobs:
   krabb:
-    name: Krabb (${{ matrix.name }})
+    name: Krabb (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
 
     env:

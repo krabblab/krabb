@@ -1,0 +1,183 @@
+name: Publish
+
+# Called by Release once Install and Update pass, or on its own when Plan found the plugin
+# index stale: publishes the new plugin versions and rebuilds the index, then the Krabb
+# release. Each input is what Plan decided.
+
+on:
+  workflow_call:
+    inputs:
+      plugins:
+        description: "Space-separated plugin IDs to publish"
+        required: false
+        type: string
+        default: ""
+
+      index:
+        description: "Rebuild the plugin index although no plugin is new"
+        required: false
+        type: boolean
+        default: false
+
+      release:
+        description: "Publish the Krabb release"
+        required: false
+        type: boolean
+        default: false
+
+      version:
+        description: "The Krabb version to publish"
+        required: true
+        type: string
+
+      prerelease:
+        description: "Mark the Krabb release as a pre-release"
+        required: false
+        type: boolean
+        default: false
+
+      targets:
+        description: "The release targets as a JSON array"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+
+  # The index is rebuilt after each publication, and on its own when Plan found it stale.
+  plugins:
+    name: Plugins
+    if: inputs.plugins != '' || inputs.index
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+        with:
+          persist-credentials: false
+
+      - if: inputs.plugins != ''
+        name: Download Archives
+        uses: actions/download-artifact@v8
+
+        with:
+          pattern: krabb-release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Install ORAS
+        uses: oras-project/setup-oras@v2
+
+      - name: Sign In To The Registry
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+        run: printf '%s' "$GITHUB_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Publish Plugins And The Index
+        env:
+          KRABB_REGISTRY_TOKEN: ${{ github.token }}
+          KRABB_REGISTRY_USER: ${{ github.actor }}
+
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          python3 krabb-scripts/plugins.py publish dist \
+            "ghcr.io/${GITHUB_REPOSITORY,,}/plugins" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+
+  krabb:
+    name: Krabb
+    needs: plugins
+    if: ${{ !cancelled() && inputs.release && needs.plugins.result != 'failure' }}
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download Release Notes
+        uses: actions/download-artifact@v8
+
+        with:
+          name: krabb-notes
+          path: notes
+
+      - name: Download Archives
+        uses: actions/download-artifact@v8
+
+        with:
+          pattern: krabb-release-*
+          path: dist
+
+      # Each target's build wrote its line of SHA256SUMS, which the drills installed against,
+      # and the installers the drills ran wrote theirs.
+      - name: Collect The Release
+        env:
+          KRABB_VERSION: ${{ inputs.version }}
+          KRABB_TARGETS: ${{ inputs.targets }}
+
+        run: |
+          set -euo pipefail
+          targets=$(jq length <<<"$KRABB_TARGETS")
+          mkdir release
+          cp dist/*/krabb-core-v"$KRABB_VERSION"-* release/
+          cp dist/krabb-release-installers/{install,uninstall}.{sh,ps1} release/
+          cat dist/*/SHA256SUMS | sort -k 2 > release/SHA256SUMS
+          test "$(find release -name 'krabb-core-*' | wc -l)" -eq "$targets"
+          test "$(wc -l < release/SHA256SUMS)" -eq "$((targets + 4))"
+          grep -qxF "stamp='$KRABB_VERSION'" release/install.sh
+          grep -qxF "\$stamp = \"$KRABB_VERSION\"" release/install.ps1
+          (cd release && sha256sum --check --strict SHA256SUMS)
+
+      # The release stays a draft until every file is attached, so installers that read the
+      # latest release never see it half uploaded.
+      - name: Publish GitHub Release
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          KRABB_PRERELEASE: ${{ inputs.prerelease }}
+          KRABB_VERSION: ${{ inputs.version }}
+
+        run: |
+          set -euo pipefail
+          tag="v$KRABB_VERSION"
+          options=(--title "$tag" --notes-file notes/release-notes.md)
+          [[ "$KRABB_PRERELEASE" == true ]] && options+=(--prerelease)
+
+          if answer=$(gh api "repos/$GH_REPO/releases/tags/$tag" --silent 2>&1); then
+            echo "::notice title=Krabb release skipped::Krabb $KRABB_VERSION is already" \
+              "released, so this run publishes nothing."
+            exit 0
+          elif [[ "$answer" != *"HTTP 404"* ]]; then
+            echo "$answer" >&2
+            exit 1
+          fi
+
+          # A draft left by a failed run may point at an older commit, so it is replaced.
+          if [[ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" == true ]]; then
+            gh release delete "$tag" --yes
+          fi
+
+          # Installers download the latest release, so it stays on the newest stable version
+          # even when an older one is published afterwards.
+          latest=false
+
+          if [[ "$KRABB_PRERELEASE" != true ]]; then
+            published=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 \
+              --json tagName --jq '.[].tagName')
+
+            newest=$(printf '%s\n' "$published" "$tag" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' |
+              sort -V | tail -n 1)
+
+            [[ "$newest" != "$tag" ]] || latest=true
+          fi
+
+          gh release create "$tag" release/* --draft --target "$GITHUB_SHA" "${options[@]}"
+          gh release edit "$tag" --draft=false --latest="$latest"

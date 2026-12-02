@@ -123,6 +123,10 @@ fi
 
 if [[ "$release" == true || -n "$plugins" ]]; then
     decide true
+elif [[ "$KRABB_EVENT" == schedule ]]; then
+    echo "::notice title=Weekly test::Nothing is new, so this run builds Krabb only to test" \
+        "installing and updating it."
+    decide true
 elif [[ "$index" == true ]]; then
     echo "::notice title=Plugin index stale::The plugin index misses published versions," \
         "so this run rebuilds it and builds nothing."

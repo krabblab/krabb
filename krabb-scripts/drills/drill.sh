@@ -350,7 +350,10 @@ update_serve() {
     check_release "$RUNNER_TEMP/previous" "$KRABB_PREVIOUS"
     check_release "$RUNNER_TEMP/candidate" "$candidate"
     check_installers "$RUNNER_TEMP/installers"
-    serve_plugins "$RUNNER_TEMP/candidate"
+
+    # The previous release starts with the plugins people have with it: the published ones it
+    # can load, never the candidate's, which may need a newer plugin protocol.
+    echo "KRABB_PLUGINS=$(python krabb-scripts/plugins.py ids "$REGISTRY")" >> "$GITHUB_ENV"
 
     # `krabb update` reads a file:// base as a native path, so Windows uses D:/a/... form.
     root=${RUNNER_TEMP//\\//}
