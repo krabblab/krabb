@@ -17,6 +17,8 @@ plugin = os.environ.get("KRABB_COMPUTER_PLUGIN")
 if not plugin:
     raise SystemExit("Set KRABB_COMPUTER_PLUGIN to the built plugin executable.")
 
+# Tk invokes a button only once the real cursor is over it, which a hidden desktop never
+# moves, so the window reacts to the press itself; posted characters bring no key release.
 application = """
 import tkinter as tk
 
@@ -26,12 +28,12 @@ root.title("ready")
 # No title bar, so a point means the same spot on every desktop, with or without a window manager.
 root.overrideredirect(True)
 root.geometry("640x400+0+0")
-tk.Button(root, text="Click", command=lambda: root.title("clicked")).place(
-    x=20, y=20, width=120, height=40
-)
+button = tk.Button(root, text="Click")
+button.place(x=20, y=20, width=120, height=40)
+button.bind("<ButtonPress-1>", lambda _event: root.title("clicked"))
 entry = tk.Entry(root)
 entry.place(x=20, y=100, width=400, height=40)
-entry.bind("<KeyRelease>", lambda _event: root.title("typed"))
+entry.bind("<KeyPress>", lambda _event: root.title("typed"))
 root.mainloop()
 """
 

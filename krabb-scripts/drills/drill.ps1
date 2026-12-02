@@ -283,8 +283,9 @@ function Test-Shell {
     KRABB_SANDBOX_IMAGE = $null
   }
 
-  $result = Use-Environment $values { $request | & $tools }
-  $replies = $result | ForEach-Object { $_ | ConvertFrom-Json }
+  # Its error output stays in the failure message, since a plugin that crashes writes nothing else.
+  $result = Use-Environment $values { $request | & $tools 2>&1 | ForEach-Object { "$_" } }
+  $replies = $result | Where-Object { $_ -like '{*' } | ForEach-Object { $_ | ConvertFrom-Json }
 
   if (!($replies | Where-Object { $_.id -eq 1 -and $_.result.status -eq 0 })) {
     throw "The host shell did not run: $result"

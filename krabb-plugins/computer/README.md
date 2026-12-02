@@ -63,7 +63,9 @@ scrolls, keys, and text reach the window under the point as window messages.
 Key combinations such as `ctrl+s` or `alt+f4` hold their modifiers in the
 program's keyboard state while it handles the key. Most ordinary programs work;
 ones that read raw input or draw only through the GPU may not, since full
-parity would need a second Windows session or a virtual machine. Windows key
+parity would need a second Windows session or a virtual machine. Toolkits that
+follow the real cursor, such as Tk, see the press but may not activate a button,
+because nothing moves the cursor on the hidden desktop. Windows key
 shortcuts belong to the shell, which the hidden desktop does not run, so `win`
 combinations are refused.
 

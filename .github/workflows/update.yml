@@ -133,6 +133,13 @@ jobs:
       - name: Roll Back While The New Daemon Cannot Start
         run: ${{ env.KRABB_DRILL }} rollback
 
+      - if: failure()
+        name: Show The Home
+        shell: bash
+        run: |
+          find "$KRABB_HOME" -maxdepth 4 \( -path '*/plugins/*' -o -name '*.json' \) 2>/dev/null | head -80
+          krabb --json doctor < /dev/null || true
+
       - if: always()
         name: Remove The Service
         run: ${{ env.KRABB_DRILL }} remove
