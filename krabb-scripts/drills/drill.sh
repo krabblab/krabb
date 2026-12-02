@@ -190,7 +190,8 @@ install_shell() {
     request='{"jsonrpc":"2.0","id":1,"method":"shell_run",'
     request+='"params":{"command":"pwd -P > marker","approve":true}}'
 
-    result=$(printf '%s\n' "$request" |
+    # Ending with shutdown, as Krabb does, lets the command finish; closed input ends the plugin.
+    result=$(printf '%s\n' "$request" '{"jsonrpc":"2.0","id":2,"method":"shutdown"}' |
         env -u KRABB_SANDBOX_RUNTIME -u KRABB_SANDBOX_IMAGE KRABB_ROOT="$workspace" \
             KRABB_SHELL=ask "$tools") || fail "The tools plugin failed."
 
@@ -350,7 +351,10 @@ update_serve() {
     check_release "$RUNNER_TEMP/previous" "$KRABB_PREVIOUS"
     check_release "$RUNNER_TEMP/candidate" "$candidate"
     check_installers "$RUNNER_TEMP/installers"
-    serve_plugins "$RUNNER_TEMP/candidate"
+
+    # The previous release starts with the plugins people have with it: the published ones it
+    # can load, never the candidate's, which may need a newer plugin protocol.
+    echo "KRABB_PLUGINS=$(python krabb-scripts/plugins.py ids "$REGISTRY")" >> "$GITHUB_ENV"
 
     # `krabb update` reads a file:// base as a native path, so Windows uses D:/a/... form.
     root=${RUNNER_TEMP//\\//}

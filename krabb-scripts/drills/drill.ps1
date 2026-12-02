@@ -273,21 +273,36 @@ function Test-Shell {
   $workspace = Join-Path $env:RUNNER_TEMP "shell"
   New-Item -ItemType Directory -Force -Path $workspace | Out-Null
 
-  $request = '{"jsonrpc":"2.0","id":1,"method":"shell_run",' +
-    '"params":{"command":"cd > marker","approve":true}}'
+  # Ending with shutdown, as Krabb does, lets the command finish; closed input ends the plugin.
+  $request = @(
+    '{"jsonrpc":"2.0","id":1,"method":"shell_run","params":{"command":"cd > marker","approve":true}}',
+    '{"jsonrpc":"2.0","id":2,"method":"shutdown"}'
+  )
 
-  $values = @{
-    KRABB_ROOT = $workspace
-    KRABB_SHELL = "ask"
-    KRABB_SANDBOX_RUNTIME = $null
-    KRABB_SANDBOX_IMAGE = $null
-  }
+  # The process API writes plain UTF-8 lines and keeps the exit code, output, and error output
+  # apart, which a PowerShell pipe to a native program does not promise.
+  $start = [System.Diagnostics.ProcessStartInfo]::new($tools)
+  $start.UseShellExecute = $false
+  $start.RedirectStandardInput = $true
+  $start.RedirectStandardOutput = $true
+  $start.RedirectStandardError = $true
+  $start.StandardInputEncoding = [System.Text.UTF8Encoding]::new($false)
+  $start.Environment["KRABB_ROOT"] = $workspace
+  $start.Environment["KRABB_SHELL"] = "ask"
+  [void]$start.Environment.Remove("KRABB_SANDBOX_RUNTIME")
+  [void]$start.Environment.Remove("KRABB_SANDBOX_IMAGE")
 
-  $result = Use-Environment $values { $request | & $tools }
-  $replies = $result | ForEach-Object { $_ | ConvertFrom-Json }
+  $process = [System.Diagnostics.Process]::Start($start)
+  $errors = $process.StandardError.ReadToEndAsync()
+  $process.StandardInput.Write(($request -join "`n") + "`n")
+  $process.StandardInput.Close()
+  $output = $process.StandardOutput.ReadToEnd()
+  $process.WaitForExit()
+
+  $replies = $output -split "`n" | Where-Object { $_ -like '{*' } | ForEach-Object { $_ | ConvertFrom-Json }
 
   if (!($replies | Where-Object { $_.id -eq 1 -and $_.result.status -eq 0 })) {
-    throw "The host shell did not run: $result"
+    throw "The host shell did not run (exit $($process.ExitCode)): $output $($errors.Result)"
   }
 
   $marker = (Get-Content (Join-Path $workspace "marker") -Raw).Trim()

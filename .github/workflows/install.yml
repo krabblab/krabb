@@ -2,20 +2,14 @@ name: Install
 run-name: >-
   ${{ format('test(install): drill installers on {0}', github.ref_name) }}
 
-# Builds Krabb from the commit this run is on, installs it the way the README does, with the
-# installers this run packaged for the release, and walks the first-run flow on every target.
-# Choose the branch or tag under "Use workflow from" to test another commit. Plugins are
-# installed but not set up, because setup needs third-party accounts; they come from the
-# published index, or from a local index when the release directory also holds plugin
-# archives. Release runs it on the archives it is about to publish, so a release whose
+# Installs the archives Release packaged the way the README does, with the installers packaged
+# for them, and walks the first-run flow on every target. Plugins are installed but not set
+# up, because setup needs third-party accounts; they come from the published index, or from a
+# local index when the release directory also holds plugin archives. Release runs it on the
+# archives it is about to publish, and every Sunday in a dry run, so a release whose
 # installation does not work is never published. The steps live in krabb-scripts/drills.
 
 on:
-  workflow_dispatch:
-
-  schedule:
-    - cron: "41 5 * * 1"
-
   workflow_call:
     inputs:
       artifact:
@@ -28,23 +22,22 @@ on:
         required: true
         type: string
 
+      version:
+        description: "The Krabb version the archives hold, when a dry run built another"
+        required: false
+        type: string
+        default: ""
+
 permissions:
   contents: read
 
+# krabb-scripts/version.sh answers with this version when it is set.
+env:
+  KRABB_BUILD_VERSION: ${{ inputs.version }}
+
 jobs:
-  package:
-    name: Package
-    if: inputs.artifact == ''
-    uses: ./.github/workflows/package.yml
-
-    with:
-      names: core
-      artifact: krabb-install
-
-  flow:
-    name: Flow (${{ matrix.name }})
-    needs: package
-    if: ${{ !cancelled() && needs.package.result != 'failure' }}
+  krabb:
+    name: Krabb (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
 
@@ -52,7 +45,7 @@ jobs:
       fail-fast: false
 
       matrix:
-        include: ${{ fromJSON(inputs.targets || needs.package.outputs.targets) }}
+        include: ${{ fromJSON(inputs.targets) }}
 
     defaults:
       run:
@@ -77,14 +70,14 @@ jobs:
         uses: actions/download-artifact@v8
 
         with:
-          name: ${{ inputs.artifact || 'krabb-install' }}-${{ matrix.target }}
+          name: ${{ inputs.artifact }}-${{ matrix.target }}
           path: ${{ runner.temp }}/release
 
       - name: Download Installers
         uses: actions/download-artifact@v8
 
         with:
-          name: ${{ inputs.artifact || 'krabb-install' }}-installers
+          name: ${{ inputs.artifact }}-installers
           path: ${{ runner.temp }}/installers
 
       - name: Serve The Release And Its Plugins

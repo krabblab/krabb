@@ -1,5 +1,6 @@
 name: Package
 
+# Called by Release: the release installers, and one archive per target for each name.
 on:
   workflow_call:
     inputs:
@@ -13,80 +14,45 @@ on:
         required: true
         type: string
 
+      targets:
+        description: "The release targets as a JSON array, from krabb-scripts/targets.json."
+        required: true
+        type: string
+
       version:
-        description: "Workspace version to build Krabb at instead of its own, for update tests."
+        description: "Build Krabb at this version instead of its own; dry runs only."
         required: false
         type: string
         default: ""
 
-      installers:
-        description: "Upload the release installers when core is built."
-        required: false
-        type: boolean
-        default: true
-
+    # Passed on, so the stages after Package need nothing but Package.
     outputs:
       targets:
-        description: "The release targets as a JSON array, for drill matrices."
-        value: ${{ jobs.targets.outputs.targets }}
-
-  workflow_dispatch:
-    inputs:
-      names:
-        description: "Space-separated core or plugin IDs; each archive uses its own version."
-        required: true
-        type: string
-        default: core
-
-      artifact:
-        description: "Upload name prefix; the target triple is appended."
-        required: true
-        type: string
-        default: krabb-package
+        description: "The release targets as a JSON array"
+        value: ${{ jobs.installers.outputs.targets }}
 
       version:
-        description: "Workspace version to build Krabb at instead of its own, for update tests."
-        required: false
-        type: string
-        default: ""
-
-      installers:
-        description: "Upload the release installers when core is built."
-        required: false
-        type: boolean
-        default: true
+        description: "The Krabb version the archives hold"
+        value: ${{ jobs.installers.outputs.version }}
 
 permissions:
   contents: read
 
+# krabb-scripts/version.sh answers with this version when it is set.
+env:
+  KRABB_BUILD_VERSION: ${{ inputs.version }}
+
 jobs:
-
-  # The six release targets are listed once, in krabb-scripts/targets.json.
-  targets:
-    name: Targets
-    runs-on: ubuntu-latest
-
-    outputs:
-      targets: ${{ steps.targets.outputs.targets }}
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-        with:
-          persist-credentials: false
-          sparse-checkout: krabb-scripts/targets.json
-          sparse-checkout-cone-mode: false
-
-      - id: targets
-        name: Read The Targets
-        run: echo "targets=$(jq -c . krabb-scripts/targets.json)" >> "$GITHUB_OUTPUT"
 
   # The installers a release attaches, stamped with its version, and their SHA256SUMS lines.
   installers:
     name: Installers
-    if: inputs.installers && contains(format(' {0} ', inputs.names), ' core ')
+    if: contains(format(' {0} ', inputs.names), ' core ')
     runs-on: ubuntu-latest
+
+    outputs:
+      targets: ${{ steps.targets.outputs.targets }}
+      version: ${{ steps.targets.outputs.version }}
 
     steps:
       - name: Checkout
@@ -96,14 +62,21 @@ jobs:
           persist-credentials: false
 
       - name: Write The Installers
-        env:
-          KRABB_VERSION: ${{ inputs.version }}
-
         run: |
           set -euo pipefail
-          version=${KRABB_VERSION:-$(bash krabb-scripts/version.sh)}
+          version=$(bash krabb-scripts/version.sh)
           python3 krabb-scripts/installers.py "$version" "$RUNNER_TEMP/installers"
           (cd "$RUNNER_TEMP/installers" && sha256sum --check --strict SHA256SUMS)
+
+      - id: targets
+        name: Pass On The Targets
+
+        env:
+          KRABB_TARGETS: ${{ inputs.targets }}
+
+        run: |
+          echo "targets=$(jq -c . <<<"$KRABB_TARGETS")" >> "$GITHUB_OUTPUT"
+          echo "version=$(bash krabb-scripts/version.sh)" >> "$GITHUB_OUTPUT"
 
       - name: Upload Installers
         uses: actions/upload-artifact@v7
@@ -114,8 +87,7 @@ jobs:
           if-no-files-found: error
 
   archive:
-    name: Archive (${{ matrix.name }})
-    needs: targets
+    name: Krabb (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
 
@@ -123,7 +95,7 @@ jobs:
       fail-fast: false
 
       matrix:
-        include: ${{ fromJSON(needs.targets.outputs.targets) }}
+        include: ${{ fromJSON(inputs.targets) }}
 
     steps:
       - name: Checkout
@@ -140,21 +112,18 @@ jobs:
 
       # Cargo refreshes the workspace entries in Cargo.lock, so the locked build accepts it.
       - if: inputs.version != ''
-        name: Override Workspace Version
+        name: Build At The Dry Run's Version
         shell: bash
-
-        env:
-          KRABB_VERSION: ${{ inputs.version }}
 
         run: |
           set -euo pipefail
 
-          if [[ ! "$KRABB_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Version '$KRABB_VERSION' is not a valid release version."
+          if [[ ! "$KRABB_BUILD_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "::error::Version '$KRABB_BUILD_VERSION' is not a valid release version."
             exit 1
           fi
 
-          awk -v version="$KRABB_VERSION" '
+          awk -v version="$KRABB_BUILD_VERSION" '
             /^\[/ { section = $0 }
             section ~ /^\[workspace\.package\]/ && /^version = "/ { $0 = "version = \"" version "\"" }
             { print }
@@ -162,9 +131,9 @@ jobs:
 
           mv Cargo.toml.new Cargo.toml
           cargo metadata --format-version 1 > /dev/null
-          test "$(bash krabb-scripts/version.sh)" = "$KRABB_VERSION"
+          test "$(KRABB_BUILD_VERSION= bash krabb-scripts/version.sh)" = "$KRABB_BUILD_VERSION"
           tr -d '\r' < Cargo.lock | grep -A1 -x 'name = "krabb"' |
-            grep -qx "version = \"$KRABB_VERSION\""
+            grep -qx "version = \"$KRABB_BUILD_VERSION\""
 
       - if: matrix.archive == 'tar.gz'
         name: Build Unix Archives
@@ -319,7 +288,7 @@ jobs:
           KRABB_RELEASE_BASE="file://$PWD" \
             KRABB_PREFIX="$prefix" \
             sh install.sh
-          test "$("$prefix/bin/krabb" version)" = "krabb $version"
+          test "$("$prefix/bin/krabb" --json version | jq -r .version)" = "$version"
 
       - if: matrix.archive == 'zip'
         name: Validate Windows Archives
@@ -374,9 +343,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA | Out-Null
           & "$env:GITHUB_WORKSPACE/install.ps1"
           if ($LASTEXITCODE -ne 0) { throw "Packaged installer failed." }
-          $reported = & "$env:LOCALAPPDATA/Krabb/bin/krabb.exe" version
+          $reported = (& "$env:LOCALAPPDATA/Krabb/bin/krabb.exe" --json version | ConvertFrom-Json).version
           if ($LASTEXITCODE -ne 0) { throw "Installed CLI failed to start." }
-          if ($reported -ne "krabb $version") { throw "Installed CLI reports '$reported'." }
+          if ($reported -ne $version) { throw "Installed CLI reports '$reported'." }
 
       - if: matrix.archive == 'zip' && contains(format(' {0} ', inputs.names), ' core ')
         name: Validate Windows Service

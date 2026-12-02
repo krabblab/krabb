@@ -27,6 +27,12 @@ on:
         type: string
         default: ""
 
+    # Integration reads the packages from here, so in the run graph it follows Test alone.
+    outputs:
+      packages:
+        description: "The packages the run tests, passed on unchanged"
+        value: ${{ jobs.krabb.outputs.packages }}
+
 permissions:
   contents: read
 
@@ -38,8 +44,11 @@ env:
 
 jobs:
   krabb:
-    name: Krabb (${{ matrix.name }})
+    name: Krabb (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
+
+    outputs:
+      packages: ${{ inputs.packages }}
 
     env:
       KRABB_COVERAGE_PACKAGES: ${{ join(fromJSON(inputs.packages || '[]'), ' ') }}

@@ -51,8 +51,8 @@ stable plugin bump for a plugin with its own `CHANGELOG.md`.
 ## Release Workflow
 
 ```text
-Plan ─┬─ Build ────┬─ Install ─┬─ Plugins ─ Publish
-      └─ Previous ─┴─ Update ──┘
+Plan ── Package ─┬─ Install ─┬─ Publish (Plugins, then Krabb)
+                 └─ Update ──┘
 ```
 
 - **Plan** confirms that the run covers the head of `main` and that CI passed for it,
@@ -60,29 +60,35 @@ Plan ─┬─ Build ────┬─ Install ─┬─ Plugins ─ Publish
   GitHub Release yet, and every plugin whose manifest version is unpublished. When
   neither is new, the run ends here with a notice. When only plugins are new, Krabb is
   built for the drills but not published.
-- **Build** packages Krabb and the plugins to release in one job per target, and writes
-  that target's `SHA256SUMS` line. **Previous** packages the same source as
-  version `0.0.0-previous` for the Update drill. The six targets are listed once, in
-  `krabb-scripts/targets.json`. Build also writes the installers the release attaches
+- **Package** packages Krabb and the plugins to release in one job per target, and
+  writes that target's `SHA256SUMS` line. The six targets are listed once, in
+  `krabb-scripts/targets.json`, which Plan reads. Package also writes the installers the
+  release attaches
   with `krabb-scripts/installers.py`: `install.sh` and `install.ps1` stamped with the
   release version, `uninstall.sh` and `uninstall.ps1`, and their `SHA256SUMS` lines.
 - **Install** and **Update** run the drills in `krabb-scripts/drills` on exactly these
-  archives, with the installers Build wrote for them. When the run built plugins, the
-  drills install them from a local plugin index that `krabb-scripts/plugins.py local`
-  writes from the archives, with published versions filling in the other plugins,
-  through `KRABB_PLUGIN_INDEX`. Otherwise they use the published index.
-- **Plugins** pushes the new plugin versions and rebuilds the index, and
-  **Publish** then publishes the Krabb GitHub Release. Both run only when both drills
-  passed, so nothing is published from a run whose archives fail on any target. Plan
-  also finds an index that misses published versions after a failed run, and Plugins
+  archives. Install uses the installers Package wrote; when the run built plugins, it
+  installs them from a local plugin index that `krabb-scripts/plugins.py local` writes
+  from the archives, with published versions filling in the other plugins, through
+  `KRABB_PLUGIN_INDEX`, and otherwise from the published index. Update starts from the
+  newest published Krabb older than this one, downloaded from GitHub Releases with its
+  own installer and the published plugins it can load, which `krabb-scripts/previous.py`
+  picks.
+- **Publish** runs only when both drills passed, so nothing is published from a run
+  whose archives fail on any target: its Plugins job pushes the new plugin versions and
+  rebuilds the index, and its Krabb job then publishes the Krabb GitHub Release. Plan
+  also finds an index that misses published versions after a failed run, and Publish
   then rebuilds it without building anything.
 
 ## Dry Runs
 
 Run the Release workflow from the Actions tab with its publish option cleared to test a
 branch before merging it. A dry run runs from any branch, plans the same decisions,
-builds, and drills, but skips both publish jobs and their permissions, and never joins
-the release queue. When every version is already published, name plugins under rebuild
+builds, and drills, but skips Publish and its permissions, and never joins the release
+queue. A dry run with nothing new still builds Krabb and runs both drills, and one whose
+Krabb version is already published builds the commit as the next pre-release, such as
+`0.1.0-rc.10` after `0.1.0-rc.9`, so Update goes from the published release to that
+commit. Every Sunday a dry run tests the latest `main` this way. When every version is already published, name plugins under rebuild
 to build and drill them anyway:
 
 ```sh
@@ -159,18 +165,17 @@ explicitly, and shows the reason.
    every target, runs `krabb init`, `krabb doctor`, and `krabb status`, installs every
    official plugin without setting it up, including the plugin versions the run is about
    to publish, installs and removes the service, and uninstalls with the release's own
-   uninstaller. If any target fails, nothing is published. Run the same workflow from
-   the Actions tab: it builds the branch or tag chosen under "Use workflow from", latest
-   `main` by default, and also runs every Monday against `main`. To test another commit,
-   push a branch or tag at it first.
+   uninstaller. If any target fails, nothing is published. A Release dry run from the
+   Actions tab tests a branch the same way, and one runs every Sunday against `main`.
 6. Release also runs the Update workflow on the same archives before publishing. On
-   every target it installs the same source built as version `0.0.0-previous` with that
-   build's installer, sets up official plugins and the service, and serves releases from
-   local `file://` directories. An update whose daemon cannot start must restore the
+   every target it installs the newest published Krabb older than the candidate with
+   that release's own installer, sets up the published plugins it can load and the
+   service, and serves the candidate from local `file://` directories, so the update
+   runs the way people's own update does. An update whose daemon cannot start must restore the
    previous binaries, state, and service; the real update must keep the service ready
    and a detached plugin detached; and the recovery point's `krabb update --rollback`
-   must restore the previous build while the new daemon cannot start. It also runs from
-   the Actions tab and every Monday against `main`.
+   must restore the previous release while the new daemon cannot start. It runs in
+   every Release dry run too.
 7. Before a stable release, remove every bridge the [ledger](../DEPRECATIONS.md) lists for
    it; the deprecation test fails until they are gone. Add the release's row to the home
    schema floor table, and announce any bridge or floor change planned for the next one.

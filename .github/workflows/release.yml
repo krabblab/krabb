@@ -1,6 +1,7 @@
 name: Release
 run-name: >-
-  ${{ github.event_name == 'workflow_dispatch' && !inputs.publish
+  ${{ (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' && !inputs.publish)
   && format('chore(release): dry run from {0}', github.ref_name)
   || format('chore(release): publish from {0}', github.event.workflow_run.head_branch || github.ref_name) }}
 
@@ -8,12 +9,17 @@ run-name: >-
 # version, and each plugin at the version in its manifest. Versions that are already
 # published are skipped with a notice, and a run with nothing new ends after Plan.
 #
-# Plan decides what to build, Build packages it once per target, the Install and Update
-# drills test exactly those archives, and Publish pushes the plugins and then the Krabb
-# release only when both drills pass. A dry run, with the publish option cleared, runs the
-# same stages from any branch and publishes nothing.
+# Plan decides what to build, Package builds it once per target, Install and Update test
+# exactly those archives, Update starting from the previous release people have, and Publish
+# pushes the plugins and then the Krabb release only when both pass. A dry run, with the
+# publish option cleared, runs the same stages from any branch and publishes nothing. Every
+# Sunday a dry run from main builds Krabb and tests installing and updating it, even when
+# nothing is new.
 
 on:
+  schedule:
+    - cron: "23 6 * * 0"
+
   workflow_run:
     workflows: [Main]
     types: [completed]
@@ -62,7 +68,7 @@ jobs:
   plan:
     name: Plan
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event != 'pull_request')
     runs-on: ubuntu-latest
@@ -80,6 +86,8 @@ jobs:
       release: ${{ steps.plan.outputs.release }}
       plugins: ${{ steps.plan.outputs.plugins }}
       index: ${{ steps.plan.outputs.index }}
+      candidate: ${{ steps.plan.outputs.candidate }}
+      targets: ${{ steps.targets.outputs.targets }}
 
     steps:
       - name: Checkout
@@ -97,15 +105,22 @@ jobs:
           KRABB_CI_COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
           KRABB_COMMIT: ${{ github.sha }}
           KRABB_EVENT: ${{ github.event_name }}
-          KRABB_KRABB: ${{ github.event_name == 'workflow_run' || inputs.krabb }}
-          KRABB_PLUGINS: ${{ github.event_name == 'workflow_run' || inputs.plugins }}
-          KRABB_PUBLISH: ${{ github.event_name == 'workflow_run' || inputs.publish }}
+          KRABB_KRABB: ${{ github.event_name != 'workflow_dispatch' || inputs.krabb }}
+          KRABB_PLUGINS: ${{ github.event_name != 'workflow_dispatch' || inputs.plugins }}
+          KRABB_PUBLISH: >-
+            ${{ github.event_name == 'workflow_run' ||
+                github.event_name == 'workflow_dispatch' && inputs.publish }}
           KRABB_REBUILD: ${{ inputs.rebuild }}
           KRABB_REF: ${{ github.ref }}
           KRABB_REGISTRY_TOKEN: ${{ github.token }}
           KRABB_REGISTRY_USER: ${{ github.actor }}
 
         run: bash krabb-scripts/plan.sh
+
+      # The six release targets are listed once, in krabb-scripts/targets.json.
+      - id: targets
+        name: Read The Targets
+        run: echo "targets=$(jq -c . krabb-scripts/targets.json)" >> "$GITHUB_OUTPUT"
 
       - if: steps.plan.outputs.release == 'true'
         name: Upload Release Notes
@@ -116,9 +131,9 @@ jobs:
           path: release-notes.md
           if-no-files-found: error
 
-  # Krabb is built even when only plugins are new, because the drills install it.
-  build:
-    name: Build
+  # Krabb is built even when only plugins are new, because Install and Update test it.
+  package:
+    name: Package
     needs: plan
     if: needs.plan.outputs.build == 'true'
     uses: ./.github/workflows/package.yml
@@ -126,181 +141,52 @@ jobs:
     with:
       names: core ${{ needs.plan.outputs.plugins }}
       artifact: krabb-release
-
-  previous:
-    name: Previous
-    needs: plan
-    if: needs.plan.outputs.build == 'true'
-    uses: ./.github/workflows/package.yml
-
-    with:
-      names: core
-      artifact: krabb-previous
-      version: 0.0.0-previous
+      targets: ${{ needs.plan.outputs.targets }}
+      version: ${{ needs.plan.outputs.candidate }}
 
   # A release whose archives do not install and run on every target is never published.
   install:
     name: Install
-    needs: build
+    needs: package
     uses: ./.github/workflows/install.yml
 
     with:
       artifact: krabb-release
-      targets: ${{ needs.build.outputs.targets }}
+      targets: ${{ needs.package.outputs.targets }}
+      version: ${{ needs.package.outputs.version }}
 
-  # A release that cannot update an earlier build or roll back to it is never published.
+  # A release the previous one cannot update to, or roll back from, is never published.
   update:
     name: Update
-    needs: [build, previous]
+    needs: package
     uses: ./.github/workflows/update.yml
 
     with:
       artifact: krabb-release
-      previous: krabb-previous
-      targets: ${{ needs.build.outputs.targets }}
+      targets: ${{ needs.package.outputs.targets }}
+      version: ${{ needs.package.outputs.version }}
 
-  # The index is rebuilt after each publication, and on its own when Plan found it stale.
-  plugins:
-    name: Plugins
+  # Publishes only what Plan found new, after both tests pass; a stale plugin index alone
+  # builds nothing, so it is rebuilt without them.
+  publish:
+    name: Publish
     needs: [plan, install, update]
     if: >-
       ${{ !cancelled() && needs.plan.result == 'success' &&
           needs.plan.outputs.publish == 'true' &&
-          (needs.plan.outputs.plugins != '' || needs.plan.outputs.index == 'true') &&
           (needs.plan.outputs.build != 'true' ||
            (needs.install.result == 'success' && needs.update.result == 'success')) }}
-    runs-on: ubuntu-latest
-
-    permissions:
-      contents: read
-      packages: write
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-        with:
-          persist-credentials: false
-
-      - if: needs.plan.outputs.plugins != ''
-        name: Download Archives
-        uses: actions/download-artifact@v8
-
-        with:
-          pattern: krabb-release-*
-          path: dist
-          merge-multiple: true
-
-      - name: Install ORAS
-        uses: oras-project/setup-oras@v2
-
-      - name: Sign In To The Registry
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-
-        run: printf '%s' "$GITHUB_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-
-      - name: Publish Plugins And The Index
-        env:
-          KRABB_REGISTRY_TOKEN: ${{ github.token }}
-          KRABB_REGISTRY_USER: ${{ github.actor }}
-
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          python3 krabb-scripts/plugins.py publish dist \
-            "ghcr.io/${GITHUB_REPOSITORY,,}/plugins" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-
-  krabb:
-    name: Publish
-    needs: [plan, build, install, update, plugins]
-    if: >-
-      ${{ !cancelled() && needs.plan.outputs.publish == 'true' &&
-          needs.plan.outputs.release == 'true' && needs.install.result == 'success' &&
-          needs.update.result == 'success' &&
-          (needs.plugins.result == 'success' || needs.plugins.result == 'skipped') }}
-    runs-on: ubuntu-latest
 
     permissions:
       contents: write
+      packages: write
 
-    steps:
-      - name: Download Release Notes
-        uses: actions/download-artifact@v8
+    uses: ./.github/workflows/publish.yml
 
-        with:
-          name: krabb-notes
-          path: notes
-
-      - name: Download Archives
-        uses: actions/download-artifact@v8
-
-        with:
-          pattern: krabb-release-*
-          path: dist
-
-      # Each target's build wrote its line of SHA256SUMS, which the drills installed against,
-      # and the installers the drills ran wrote theirs.
-      - name: Collect The Release
-        env:
-          KRABB_VERSION: ${{ needs.plan.outputs.version }}
-          KRABB_TARGETS: ${{ needs.build.outputs.targets }}
-
-        run: |
-          set -euo pipefail
-          targets=$(jq length <<<"$KRABB_TARGETS")
-          mkdir release
-          cp dist/*/krabb-core-v"$KRABB_VERSION"-* release/
-          cp dist/krabb-release-installers/{install,uninstall}.{sh,ps1} release/
-          cat dist/*/SHA256SUMS | sort -k 2 > release/SHA256SUMS
-          test "$(find release -name 'krabb-core-*' | wc -l)" -eq "$targets"
-          test "$(wc -l < release/SHA256SUMS)" -eq "$((targets + 4))"
-          grep -qxF "stamp='$KRABB_VERSION'" release/install.sh
-          grep -qxF "\$stamp = \"$KRABB_VERSION\"" release/install.ps1
-          (cd release && sha256sum --check --strict SHA256SUMS)
-
-      # The release stays a draft until every file is attached, so installers that read the
-      # latest release never see it half uploaded.
-      - name: Publish GitHub Release
-        env:
-          GH_REPO: ${{ github.repository }}
-          GH_TOKEN: ${{ github.token }}
-          KRABB_PRERELEASE: ${{ needs.plan.outputs.prerelease }}
-          KRABB_VERSION: ${{ needs.plan.outputs.version }}
-
-        run: |
-          set -euo pipefail
-          tag="v$KRABB_VERSION"
-          options=(--title "$tag" --notes-file notes/release-notes.md)
-          [[ "$KRABB_PRERELEASE" == true ]] && options+=(--prerelease)
-
-          if answer=$(gh api "repos/$GH_REPO/releases/tags/$tag" --silent 2>&1); then
-            echo "::notice title=Krabb release skipped::Krabb $KRABB_VERSION is already" \
-              "released, so this run publishes nothing."
-            exit 0
-          elif [[ "$answer" != *"HTTP 404"* ]]; then
-            echo "$answer" >&2
-            exit 1
-          fi
-
-          # A draft left by a failed run may point at an older commit, so it is replaced.
-          if [[ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" == true ]]; then
-            gh release delete "$tag" --yes
-          fi
-
-          # Installers download the latest release, so it stays on the newest stable version
-          # even when an older one is published afterwards.
-          latest=false
-
-          if [[ "$KRABB_PRERELEASE" != true ]]; then
-            published=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 \
-              --json tagName --jq '.[].tagName')
-
-            newest=$(printf '%s\n' "$published" "$tag" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' |
-              sort -V | tail -n 1)
-
-            [[ "$newest" != "$tag" ]] || latest=true
-          fi
-
-          gh release create "$tag" release/* --draft --target "$GITHUB_SHA" "${options[@]}"
-          gh release edit "$tag" --draft=false --latest="$latest"
+    with:
+      plugins: ${{ needs.plan.outputs.plugins }}
+      index: ${{ needs.plan.outputs.index == 'true' }}
+      release: ${{ needs.plan.outputs.release == 'true' }}
+      version: ${{ needs.plan.outputs.version }}
+      prerelease: ${{ needs.plan.outputs.prerelease == 'true' }}
+      targets: ${{ needs.plan.outputs.targets }}

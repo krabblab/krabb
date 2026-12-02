@@ -104,9 +104,9 @@ with Rust 1.96 and the native Docker architecture (`linux/arm64` or
 runs do not download the runner again.
 The command runs Check, Agentskill, Security, the native Linux tests, the
 sandbox integration, and the native Linux release build. Release, package, checksum, install,
-update, and publish workflows are intentionally excluded; the Install and Update
-workflows check installation, update, and rollback on every target before a
-release (see the [release guide](krabb-handbook/release.md)). Native macOS, Windows, and
+update, and publish workflows are intentionally excluded; Release checks installation,
+update, and rollback on every target before publishing, and in a weekly dry run (see
+the [release guide](krabb-handbook/release.md)). Native macOS, Windows, and
 cross-architecture jobs still run only on their GitHub-hosted runners.
 
 Use `make ci` when adding or changing GitHub Actions workflows, or when the
@@ -125,10 +125,13 @@ This keeps action-flow debugging separate from normal implementation checks.
 On GitHub, `main.yml` runs Changes, then Check (formatting, spacing, loops,
 Clippy on the minimum Rust version, documentation, and the Windows GNU target)
 beside Agentskill and Security. Test then runs on six targets, and Build
-(release binaries for six targets) and Integration (browser, computer, and
-sandbox) run after it. Pull requests test only the packages
+(release binaries for six targets) and Integration run after it. Integration runs
+every plugin's functional check in one Plugins job per operating system, plus a
+Linux Sandbox job. Pull requests test only the packages
 `krabb-scripts/changes.py` selects and skip everything but Agentskill and
 Security when no code changed; main and manual runs test every package.
+Integration runs the checks of the plugins a change touches on Linux, macOS, and
+Windows, and skips when it touches none.
 
 When changing CLI commands, update the completion command tests and verify at
 least one generated script contains the new command. The completion command

@@ -36,7 +36,8 @@ changed files to their workspace packages and every package that depends on them
 the crate tests, coverage, and plugin integrations run for those alone. Changes to only
 documentation or assets skip the Rust jobs. Shared files such as `Cargo.lock`,
 workflows, and scripts select every package, and pushes to `main` and manual runs
-always test everything before a release.
+always test everything before a release. Plugin integrations run on Linux, macOS, and
+Windows for the plugins a change touches.
 
 Repository scripts keep their responsibilities separate and expose `--help`.
 Use `krabb-scripts/metrics.sh` for Rust, script, and test counts; use

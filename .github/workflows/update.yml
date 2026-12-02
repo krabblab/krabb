@@ -2,32 +2,21 @@ name: Update
 run-name: >-
   ${{ format('test(update): drill updates on {0}', github.ref_name) }}
 
-# Proves `krabb update` and `krabb update --rollback` on real archives on every target. It
-# installs a previous build, which is the candidate's own source packaged at version
-# 0.0.0-previous, sets up official plugins and the service, then updates from local release
-# directories laid out as `KRABB_RELEASE_BASE` expects. The previous build is installed with
-# the installer packaged for it. A copy of the candidate whose daemon exits at once must fail
-# activation and restore the previous build; the real candidate must update; and the recovery
-# point's binary must roll back while the new daemon cannot start. Release runs it on the
-# archives it is about to publish, so a release that cannot update or roll back is never
-# published. Plugin archives in the candidate's release directory are installed from a local
-# index. The steps live in krabb-scripts/drills.
+# Proves `krabb update` and `krabb update --rollback` on real archives on every target, from
+# the release people have today: the previous release is downloaded from GitHub Releases and
+# installed with its own installer, with the plugins the published index offers it, then the
+# service is set up and that Krabb updates itself from local release directories laid out as
+# `KRABB_RELEASE_BASE` expects. A copy of the candidate whose daemon exits at once must fail
+# activation and restore the previous release; the real candidate must update; and the
+# recovery point's binary must roll back while the new daemon cannot start. Release runs it
+# on the archives it is about to publish, and every Sunday in a dry run, so a release that
+# cannot update or roll back is never published. The steps live in krabb-scripts/drills.
 
 on:
-  workflow_dispatch:
-
-  schedule:
-    - cron: "23 6 * * 1"
-
   workflow_call:
     inputs:
       artifact:
         description: "Prefix of release directories already packaged in this run"
-        required: true
-        type: string
-
-      previous:
-        description: "Prefix of the previous build's release directories in this run"
         required: true
         type: string
 
@@ -36,39 +25,22 @@ on:
         required: true
         type: string
 
+      version:
+        description: "The Krabb version the archives hold, when a dry run built another"
+        required: false
+        type: string
+        default: ""
+
 permissions:
   contents: read
 
+# krabb-scripts/version.sh answers with this version when it is set.
 env:
-  KRABB_PREVIOUS: 0.0.0-previous
+  KRABB_BUILD_VERSION: ${{ inputs.version }}
 
 jobs:
-  candidate:
-    name: Candidate
-    if: inputs.artifact == ''
-    uses: ./.github/workflows/package.yml
-
-    with:
-      names: core
-      artifact: krabb-update-candidate
-      installers: false
-
-  previous:
-    name: Previous
-    if: inputs.previous == ''
-    uses: ./.github/workflows/package.yml
-
-    with:
-      names: core
-      artifact: krabb-update-previous
-      version: 0.0.0-previous
-
-  drill:
-    name: Drill (${{ matrix.name }})
-    needs: [candidate, previous]
-    if: >-
-      ${{ !cancelled() && needs.previous.result != 'failure' &&
-          needs.candidate.result != 'failure' }}
+  krabb:
+    name: Krabb (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
 
@@ -76,7 +48,7 @@ jobs:
       fail-fast: false
 
       matrix:
-        include: ${{ fromJSON(inputs.targets || needs.previous.outputs.targets) }}
+        include: ${{ fromJSON(inputs.targets) }}
 
     defaults:
       run:
@@ -97,25 +69,43 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download Previous Release
-        uses: actions/download-artifact@v8
+      # The newest published Krabb older than the candidate, and its installers, exactly as
+      # people download them.
+      - name: Download The Previous Release
+        shell: bash
 
-        with:
-          name: ${{ inputs.previous || 'krabb-update-previous' }}-${{ matrix.target }}
-          path: ${{ runner.temp }}/previous
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
 
-      - name: Download Previous Installers
-        uses: actions/download-artifact@v8
+        run: |
+          set -euo pipefail
+          candidate=$(bash krabb-scripts/version.sh)
+          python=$(command -v python3 || command -v python)
 
-        with:
-          name: ${{ inputs.previous || 'krabb-update-previous' }}-installers
-          path: ${{ runner.temp }}/installers
+          previous=$(gh release list --exclude-drafts --limit 1000 --json tagName \
+            --jq '.[].tagName' | "$python" krabb-scripts/previous.py "$candidate")
+
+          if [[ -z "$previous" ]]; then
+            echo "::error::No published release is older than $candidate to update from."
+            exit 1
+          fi
+
+          echo "Update starts from Krabb $previous."
+          echo "KRABB_PREVIOUS=$previous" >> "$GITHUB_ENV"
+          tag="v$previous"
+
+          gh release download "$tag" --dir "$RUNNER_TEMP/previous" \
+            --pattern "krabb-core-$tag-$KRABB_TARGET.$KRABB_ARCHIVE" --pattern SHA256SUMS
+
+          gh release download "$tag" --dir "$RUNNER_TEMP/installers" \
+            --pattern "install.*" --pattern "uninstall.*" --pattern SHA256SUMS
 
       - name: Download Candidate Release
         uses: actions/download-artifact@v8
 
         with:
-          name: ${{ inputs.artifact || 'krabb-update-candidate' }}-${{ matrix.target }}
+          name: ${{ inputs.artifact }}-${{ matrix.target }}
           path: ${{ runner.temp }}/candidate
 
       - name: Serve The Releases And Their Plugins
@@ -128,13 +118,13 @@ jobs:
       - name: Isolate Home
         run: ${{ env.KRABB_DRILL }} update-home
 
-      - name: Install The Previous Build
+      - name: Install The Previous Release
         run: ${{ env.KRABB_DRILL }} previous
 
       - name: Set Up Plugins And The Service
         run: ${{ env.KRABB_DRILL }} setup
 
-      - name: Restore The Previous Build After A Failed Activation
+      - name: Restore The Previous Release After A Failed Activation
         run: ${{ env.KRABB_DRILL }} restore
 
       - name: Update To The Candidate
@@ -142,6 +132,13 @@ jobs:
 
       - name: Roll Back While The New Daemon Cannot Start
         run: ${{ env.KRABB_DRILL }} rollback
+
+      - if: failure()
+        name: Show The Home
+        shell: bash
+        run: |
+          find "$KRABB_HOME" -maxdepth 4 \( -path '*/plugins/*' -o -name '*.json' \) 2>/dev/null | head -80
+          krabb --json doctor < /dev/null || true
 
       - if: always()
         name: Remove The Service
