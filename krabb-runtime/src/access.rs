@@ -323,7 +323,7 @@ pub(crate) fn action(name: &str, args: &serde_json::Value) -> Action {
         "file_write" | "file_patch" | "memory_remember" => Action::Write,
         "shell_run" => shell(args["command"].as_str().unwrap_or_default()),
         "message_send" => Action::Message,
-        settings::TOOL => Action::Settings,
+        settings::TOOL | personality::TOOL => Action::Settings,
         name if name.starts_with("schedule_") || tasks::action(name).is_some() => Action::Schedule,
         routing::NAME => Action::Schedule,
         name if !answer::mutating(name, args) => Action::Read,

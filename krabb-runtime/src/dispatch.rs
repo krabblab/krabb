@@ -1368,6 +1368,48 @@ pub(crate) async fn execute_tool_with_registry(
         return Ok(ToolResult::text(text));
     }
 
+    if name == personality::TOOL {
+        let conversation = registry.execution == state::SessionKind::Conversation;
+        let isolated = workspace.is_some_and(worktree::isolated);
+
+        if !personality::offered(&grant, approval_mode, conversation, isolated) {
+            return Err("Krabb's personality cannot be changed from this conversation.".into());
+        }
+
+        let cancels = Arc::new(Mutex::new(BTreeMap::new()));
+        let stop = Stop::new();
+        let root = home();
+
+        let host = slash::Host {
+            plugins,
+            sessions,
+            cancels: &cancels,
+            approvals: &approvals,
+            stop: &stop,
+            provider,
+            model,
+            call: id.saturating_add(1),
+            answering: false,
+            home: Some(&root),
+        };
+
+        let caller = slash::Caller {
+            integration: channel,
+            chat,
+            thread,
+            session,
+            sender: None,
+            tools: tools_enabled,
+            owner: grant.role == access::Role::Owner,
+            origin: slash::Origin::Tool,
+            grant,
+        };
+
+        let wishes = args["change"].as_str().unwrap_or_default();
+
+        return Ok(ToolResult::text(slash::personality(&host, &caller, wishes).await));
+    }
+
     if name == slash::TOOL {
         let cancels = Arc::new(Mutex::new(BTreeMap::new()));
         let stop = Stop::new();

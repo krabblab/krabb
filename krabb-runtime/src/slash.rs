@@ -692,8 +692,9 @@ async fn hatch(
     arguments: &str,
 ) -> Result<String, PluginError> {
     if caller.origin == Origin::Tool {
-        return Ok("Changing my personality needs the user's own message. Tell them to send \
-                   /hatch followed by what to change."
+        return Ok("Use the personality_change tool to change KRAB.md or KLAW.md. If it is not \
+                   available, only the owner can change them, by asking you directly or with \
+                   /hatch."
             .into());
     }
 
@@ -731,61 +732,94 @@ async fn hatch(
         );
     }
 
+    Ok(change(host, caller, &directory, wishes).await)
+}
+
+/// Changes the personality files from the model's personality tool, one change at a time.
+pub(crate) async fn personality(host: &Host<'_>, caller: &Caller<'_>, wishes: &str) -> String {
+    let Some(home) = host.home else {
+        return "Krabb's home is unavailable, so nothing changed.".into();
+    };
+
+    let wishes = wishes.trim();
+
+    if wishes.is_empty() || wishes.chars().count() > hatch::WISH_LIMIT {
+        return format!("Describe the change in 1 to {} characters.", hatch::WISH_LIMIT);
+    }
+
+    let _hatching = HATCHING.lock().await;
+
+    change(host, caller, &home.join("data/system"), wishes).await
+}
+
+/// Rewrites KRAB.md and KLAW.md in DIRECTORY from WISHES; the caller holds HATCHING. A draft that fails the check gets one retry
+/// with the reason, because a model usually fixes its format once told what was wrong.
+async fn change(host: &Host<'_>, caller: &Caller<'_>, directory: &Path, wishes: &str) -> String {
     let Some(provider) =
         host.plugins.get(host.provider).await.filter(|plugin| plugin.supports(Capability::Model))
     else {
         // Channel users never see the host's paths.
-        return Ok(if caller.channel() {
+        return if caller.channel() {
             "Hatching needs an intelligence provider, and none is running.\nSet one up on the \
             Krabb host, or edit KRAB.md and KLAW.md there by hand."
                 .into()
         } else {
-            hatch::no_provider(&directory)
-        });
+            hatch::no_provider(directory)
+        };
     };
 
-    let current = match hatch::read(&directory) {
+    let current = match hatch::read(directory) {
         Ok(current) => current,
-        Err(error) => return Ok(unsaved(caller, &error)),
+        Err(error) => return unsaved(caller, &error),
     };
 
-    let request = hatch::request(caller.session, &current, wishes);
+    let mut request = hatch::request(caller.session, &current, wishes);
+    let mut retried = false;
 
-    let text = match complete(host, &provider, host.model, None, &request).await {
-        Ok(text) => text,
+    let draft = loop {
+        let text = match complete(host, &provider, host.model, None, &request).await {
+            Ok(text) => text,
 
-        Err(error) => {
-            warn!(
-                session = caller.session,
-                error = %diagnostic(sentence(error)),
-                "Hatching failed."
-            );
+            Err(error) => {
+                warn!(
+                    session = caller.session,
+                    error = %diagnostic(sentence(error)),
+                    "Hatching failed."
+                );
 
-            return Ok("I couldn't reach the model, so nothing changed.\nTry again later.".into());
-        }
-    };
+                return "I couldn't reach the model, so nothing changed.\nTry again later.".into();
+            }
+        };
 
-    let draft = match hatch::parse(&text) {
-        Ok(draft) => draft,
+        match hatch::parse(&text) {
+            Ok(draft) => break draft,
 
-        Err(problem) => {
-            warn!(session = caller.session, %problem, "Hatching draft was rejected.");
+            Err(problem) if !retried => {
+                warn!(session = caller.session, %problem, "Hatching draft was rejected; retrying.");
 
-            return Ok(format!("{problem}\nNothing changed, so send /hatch again to retry."));
+                hatch::retry(&mut request, caller.session, &text, &problem);
+                retried = true;
+            }
+
+            Err(problem) => {
+                warn!(session = caller.session, %problem, "Hatching draft was rejected.");
+
+                return format!("{problem}\nNothing changed, so try again.");
+            }
         }
     };
 
     if draft.files == current {
-        return Ok(format!("{} Nothing needed to change.", draft.summary));
+        return format!("{} Nothing needed to change.", draft.summary);
     }
 
-    if let Err(error) = hatch::save(&directory, &current, &draft.files) {
-        return Ok(unsaved(caller, &error));
+    if let Err(error) = hatch::save(directory, &current, &draft.files) {
+        return unsaved(caller, &error);
     }
 
-    info!(session = caller.session, "Personality changed by command.");
+    info!(session = caller.session, "Personality changed.");
 
-    Ok(format!("{}\nSend /hatch undo to go back.", draft.summary))
+    format!("{}\nSend /hatch undo to go back.", draft.summary)
 }
 
 /// Answers a failed read or save of the personality files. Channel users never see the

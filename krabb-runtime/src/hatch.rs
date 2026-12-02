@@ -198,6 +198,25 @@ pub(crate) fn request(session: &str, current: &Files, wishes: &str) -> Vec<Messa
     ]
 }
 
+/// Adds the rejected REPLY and the PROBLEM with it to REQUEST, so the model can answer again.
+pub(crate) fn retry(request: &mut Vec<Message>, session: &str, reply: &str, problem: &str) {
+    let message = |id: &str, role, text: String| Message {
+        id: id.into(),
+        session: session.into(),
+        role,
+        sender: None,
+        content: vec![Content::Text { text }],
+    };
+
+    request.push(message("hatch-draft", Role::Assistant, reply.into()));
+
+    request.push(message(
+        "hatch-retry",
+        Role::User,
+        format!("{problem} Reply again with exactly the requested format and nothing else."),
+    ));
+}
+
 /// Checks the model's reply and splits it into files and a summary.
 pub(crate) fn parse(reply: &str) -> Result<Draft, String> {
     let mut parts = Vec::with_capacity(MARKERS.len());
@@ -216,12 +235,12 @@ pub(crate) fn parse(reply: &str) -> Result<Draft, String> {
     let klaw = parts.pop().unwrap_or_default();
     let krab = parts.pop().unwrap_or_default();
 
-    for (text, heading, name) in [
-        (&krab, "# Personality Instructions", "KRAB.md"),
-        (&klaw, "# Behavioral Instructions", "KLAW.md"),
-    ] {
-        if text != heading && !text.starts_with(&format!("{heading}\n")) {
-            return Err(format!("The draft's {name} must start with {heading}."));
+    let krab = headed(&krab, "# Personality Instructions");
+    let klaw = headed(&klaw, "# Behavioral Instructions");
+
+    for (text, name) in [(&krab, "KRAB.md"), (&klaw, "KLAW.md")] {
+        if !text.contains('\n') {
+            return Err(format!("The draft's {name} is empty."));
         }
 
         if text.len() > FILE_LIMIT {
@@ -236,6 +255,30 @@ pub(crate) fn parse(reply: &str) -> Result<Draft, String> {
     }
 
     Ok(Draft { files: Files { krab: krab + "\n", klaw: klaw + "\n" }, summary })
+}
+
+/// TEXT under exactly HEADING. Models drift on the title line, with a lead-in sentence, another
+/// heading level, bold, or different case, so the first line naming the title becomes HEADING
+/// and anything before it goes; a part that never names it gets HEADING on top.
+fn headed(text: &str, heading: &str) -> String {
+    let title = heading.trim_start_matches('#').trim();
+    let mut offset = 0;
+
+    for line in text.split_inclusive('\n') {
+        let named = line.trim().trim_matches(|c: char| matches!(c, '#' | '*' | '_' | ':' | ' '));
+
+        if named.eq_ignore_ascii_case(title) {
+            let body = text[offset + line.len()..].trim_end();
+
+            return if body.is_empty() { heading.to_owned() } else { format!("{heading}\n{body}") };
+        }
+
+        offset += line.len();
+    }
+
+    let body = text.trim();
+
+    if body.is_empty() { heading.to_owned() } else { format!("{heading}\n\n{body}") }
 }
 
 /// Trims a part and drops a code fence the model may have wrapped around all of it.
@@ -671,17 +714,35 @@ mod tests {
         let klaw = "# Behavioral Instructions\n\nAsk first.";
 
         assert!(parse("I could not do that.").unwrap_err().contains("missing === KRAB.md ==="));
-        assert!(parse(&draft("You are Pinch.", klaw, "Done.")).unwrap_err().contains("KRAB.md"));
-        assert!(parse(&draft(krab, "Ask first.", "Done.")).unwrap_err().contains("KLAW.md"));
+        assert!(parse(&draft(" ", klaw, "Done.")).unwrap_err().contains("KRAB.md is empty"));
+        assert!(parse(&draft(krab, "", "Done.")).unwrap_err().contains("KLAW.md is empty"));
         assert!(parse(&draft(krab, klaw, " ")).unwrap_err().contains("summary"));
-
-        let glued = draft("# Personality Instructionsfoo", klaw, "Done.");
-
-        assert!(parse(&glued).unwrap_err().contains("must start with"));
 
         let long = format!("{krab}\n{}", "x".repeat(FILE_LIMIT));
 
         assert!(parse(&draft(&long, klaw, "Done.")).unwrap_err().contains("longer"));
+    }
+
+    #[test]
+    fn a_drifting_title_line_still_yields_the_exact_heading() {
+        let klaw = "# Behavioral Instructions\n\nAsk first.";
+        let exact = "# Personality Instructions\n\nYou are Clack.\n";
+
+        for krab in [
+            "Here is the file:\n# Personality Instructions\n\nYou are Clack.",
+            "## personality instructions\n\nYou are Clack.",
+            "**Personality Instructions**\n\nYou are Clack.",
+            "You are Clack.",
+        ] {
+            assert_eq!(parse(&draft(krab, klaw, "Done.")).unwrap().files.krab, exact, "{krab}");
+        }
+
+        let glued = draft("# Personality Instructionsfoo", klaw, "Done.");
+
+        assert_eq!(
+            parse(&glued).unwrap().files.krab,
+            "# Personality Instructions\n\n# Personality Instructionsfoo\n"
+        );
     }
 
     #[test]

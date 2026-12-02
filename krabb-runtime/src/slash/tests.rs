@@ -851,7 +851,7 @@ async fn hatch_needs_the_owner_a_provider_and_the_owners_own_words() {
 
     let tool = send(&fixture, &hatch_caller(session, Origin::Tool), "/hatch be brief").await;
 
-    assert!(tool.contains("needs the user's own message"));
+    assert!(tool.contains("personality_change tool"), "{tool}");
 
     let long = format!("/hatch {}", "x".repeat(crate::hatch::WISH_LIMIT + 1));
 
@@ -909,7 +909,7 @@ async fn hatch_keeps_the_files_when_the_draft_is_unusable() {
     let reply = send(&fixture, &text, "/hatch be brief").await;
 
     assert!(reply.starts_with("The draft is missing === KRAB.md ==="), "{reply}");
-    assert!(reply.ends_with("Nothing changed, so send /hatch again to retry."));
+    assert!(reply.ends_with("Nothing changed, so try again."), "{reply}");
     assert!(send(&fixture, &text, "/hatch undo").await.contains("no previous personality"));
     assert_eq!(crate::hatch::read(&directory).unwrap(), crate::hatch::Files::default());
 }
