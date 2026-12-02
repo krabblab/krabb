@@ -25,7 +25,7 @@ krabb worktree setup <channel-or-client> [--client] [-y|--yes] [--force] [--json
 krabb worktree disable <channel-or-client> [--client] [--force] [--json]
 krabb status [--json]
 krabb version [--json]
-krabb update [<version>] [-y|--yes] [--json]
+krabb update [<version>|--stable|--unstable] [-y|--yes] [--json]
 krabb update --rollback [-y|--yes] [--json]
 krabb migrate [--finish [-y|--yes]] [--json]
 krabb completion <bash|fish|powershell|zsh>
@@ -407,13 +407,20 @@ Native commands and bot-addressed commands count as a mention for `channels.<id>
 ## Updates
 
 ```sh
-krabb update [<version>] [-y|--yes]
+krabb update [<version>|--stable|--unstable] [-y|--yes]
 krabb update --rollback [-y|--yes]
 ```
 
-`krabb update` moves the CLI and daemon to one release, the latest stable one
-unless a version is given. A pre-release of Krabb takes the newest release or
-pre-release from the GitHub release list instead. Releases contain only the host; plugins keep their
+`krabb update` moves the CLI and daemon forward to one release on the channel Krabb
+follows, the newest one unless a version is given: stable takes stable releases, and
+unstable the newest release or release candidate from the GitHub release list. Krabb
+records the channel at installation; one installed before that follows the channel its
+version implies. `--stable` and `--unstable` switch the channel at once and move only
+when it has something newer. An older version, or a release candidate on stable, is
+refused with the commands to reinstall. On edge, `krabb update` fetches the recorded
+branch, builds its newest commit when it builds on the installed one, and refuses
+versions and channel switches; see [Release Channels](workflows.md#release-channels).
+Releases contain only the host; plugins keep their
 own versions. Krabb downloads and verifies the release and runs the new host
 once before changing anything. Every official plugin moves to the newest version
 the new host supports, in the same transaction, unless it still loads and is

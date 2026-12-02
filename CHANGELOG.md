@@ -90,3 +90,4 @@ Semantic Versioning.
 - Poll pending contribution CI every five minutes by default, configurable with `--ci-interval`.
 - Infer concise, single-word contribution branch names from the changes.
 - Set up plugins from environment variables with `setup --from-env`, without a terminal.
+- Follow the stable, unstable, or edge channel, and see the commit Krabb was built from.

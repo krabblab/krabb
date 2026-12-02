@@ -426,8 +426,8 @@ function Install-Previous {
   $env:KRABB_RELEASE_BASE = ([Uri]$release).AbsoluteUri.TrimEnd('/')
   Install-Krabb
 
-  $reported = krabb version
-  if ($reported -ne "krabb $env:KRABB_PREVIOUS") { throw "Installed CLI reports '$reported'." }
+  $reported = (krabb --json version | ConvertFrom-Json).version
+  if ($reported -ne $env:KRABB_PREVIOUS) { throw "Installed CLI reports '$reported'." }
 }
 
 function Set-Up {
@@ -465,8 +465,8 @@ function Test-Restore {
     throw "The update did not restore."
   }
 
-  $reported = krabb version
-  if ($reported -ne "krabb $env:KRABB_PREVIOUS") { throw "The CLI was not restored: '$reported'." }
+  $reported = (krabb --json version | ConvertFrom-Json).version
+  if ($reported -ne $env:KRABB_PREVIOUS) { throw "The CLI was not restored: '$reported'." }
 
   $daemon = Join-Path $env:LOCALAPPDATA "Krabb\bin\krabb-daemon.exe"
   if ((Get-Digest $daemon) -ne $env:KRABB_PREVIOUS_DAEMON) {
@@ -514,8 +514,8 @@ function Update-Candidate {
     throw "Plugins were not loaded: $($result.unloaded)."
   }
 
-  $reported = krabb version
-  if ($reported -ne "krabb $env:KRABB_CANDIDATE") { throw "The CLI was not replaced: '$reported'." }
+  $reported = (krabb --json version | ConvertFrom-Json).version
+  if ($reported -ne $env:KRABB_CANDIDATE) { throw "The CLI was not replaced: '$reported'." }
 
   $daemon = Join-Path $env:LOCALAPPDATA "Krabb\bin\krabb-daemon.exe"
   if ((Get-Digest $daemon) -ne $env:KRABB_CANDIDATE_DAEMON) {
@@ -582,8 +582,8 @@ function Test-Rollback {
     throw "The rollback result is not a restore of $env:KRABB_PREVIOUS."
   }
 
-  $reported = krabb version
-  if ($reported -ne "krabb $env:KRABB_PREVIOUS") { throw "The CLI was not restored: '$reported'." }
+  $reported = (krabb --json version | ConvertFrom-Json).version
+  if ($reported -ne $env:KRABB_PREVIOUS) { throw "The CLI was not restored: '$reported'." }
   if ((Get-Digest $daemon) -ne $env:KRABB_PREVIOUS_DAEMON) {
     throw "The daemon binary was not restored."
   }
@@ -605,8 +605,8 @@ switch ($Step) {
   "install" { Install-Krabb }
 
   "version" {
-    $reported = krabb version
-    if ($reported -ne "krabb $env:KRABB_EXPECTED") { throw "Installed CLI reports '$reported'." }
+    $reported = (krabb --json version | ConvertFrom-Json).version
+    if ($reported -ne $env:KRABB_EXPECTED) { throw "Installed CLI reports '$reported'." }
   }
 
   "init" { Invoke-Native "krabb init failed." { krabb --json init } }
