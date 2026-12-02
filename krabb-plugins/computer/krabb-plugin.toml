@@ -1,5 +1,5 @@
 id = "computer"
-version = "0.1.0-rc.6"
+version = "0.1.0-rc.7"
 capabilities = ["tool"]
 permissions = ["process"]
 secrets = ["KRABB_COMPUTER_DESKTOP_PASSWORD"]
