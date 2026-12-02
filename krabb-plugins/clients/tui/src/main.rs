@@ -4988,6 +4988,9 @@ const ROUTING: &str = "task_classify";
 #[derive(Default)]
 struct Echo {
     progress: Vec<String>,
+    /// The progress lines that text has moved past. The acknowledgement can overtake the text
+    /// streamed before it, so its line is one of these when its own step arrives.
+    passed: Vec<String>,
     held: String,
     repeated: bool,
 }
@@ -5048,7 +5051,7 @@ impl Echo {
             return String::new();
         }
 
-        self.progress.clear();
+        self.passed.append(&mut self.progress);
         std::mem::take(&mut self.held)
     }
 
@@ -5062,10 +5065,13 @@ impl Echo {
 
     /// Forgets the held text, since a tool step ends that text, and the step's progress lines
     /// unless KEPT: the acknowledgement's own step can follow its line, which the reply may
-    /// still repeat.
+    /// still repeat, also after the text that step ends has moved past it.
     fn step(&mut self, kept: bool) {
-        if !kept {
+        if kept {
+            self.progress.append(&mut self.passed);
+        } else {
             self.progress.clear();
+            self.passed.clear();
         }
 
         self.held.clear();
@@ -9191,6 +9197,28 @@ mod tests {
             [
                 super::EngineEvent::AssistantText("Let me look.".into()),
                 super::EngineEvent::Progress("I'll check the news.".into()),
+                super::EngineEvent::DraftDiscarded,
+                super::EngineEvent::AssistantText("Here are the headlines.".into()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_plan_shows_once_when_the_acknowledgement_overtakes_the_opening() {
+        let events = streamed_events(vec![
+            json!({"event":"system", "progress":true, "text":"I'll check the news."}),
+            json!({"event":"text", "text":"Let me look."}),
+            json!({"event":"tool", "name":"task_classify"}),
+            json!({"event":"text", "text":"I'll check the news. Here are the headlines."}),
+            json!({"done":true, "text":"Here are the headlines."}),
+        ])
+        .await;
+
+        assert_eq!(
+            events,
+            [
+                super::EngineEvent::Progress("I'll check the news.".into()),
+                super::EngineEvent::AssistantText("Let me look.".into()),
                 super::EngineEvent::DraftDiscarded,
                 super::EngineEvent::AssistantText("Here are the headlines.".into()),
             ]

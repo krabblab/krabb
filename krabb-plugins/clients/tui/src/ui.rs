@@ -846,8 +846,7 @@ where
                         app.compaction_active = false;
                         app.reply_pending = false;
                         app.reply_system = false;
-                        app.draft = None;
-                        app.clear_status();
+                        app.settle();
                         app.pending_model = None;
                         app.pending_workspace = None;
                         app.pending_clear = false;
@@ -896,8 +895,7 @@ where
                         app.generation_active = false;
                         app.compaction_active = false;
                         app.reply_pending = false;
-                        app.draft = None;
-                        app.clear_status();
+                        app.settle();
 
                         persist_pending(&home, &mut app, host).await;
 
@@ -4594,10 +4592,7 @@ impl App {
         self.status = if interrupted { "Generation interrupted" } else { "Ready" }.into();
         self.interrupted_at = interrupted.then(Instant::now);
         self.dismiss_approvals();
-        self.clear_status();
-
-        // A draft belongs to its turn, so a later turn's lines never land beside this one's.
-        self.draft = None;
+        self.settle();
 
         if interrupted {
             self.pending_interactions.clear();
@@ -5431,6 +5426,13 @@ impl App {
         self.host_line = Some(HostLine { range, block });
     }
 
+    /// Lets go of what belongs to the turn alone. A later turn's lines never land beside this
+    /// one's draft, and the saved session never holds the status line.
+    fn settle(&mut self) {
+        self.clear_status();
+        self.draft = None;
+    }
+
     /// Takes the status line out of the transcript, unless its bytes are no longer where it
     /// was drawn, which leaves the transcript as it is for the next snapshot to settle.
     fn clear_status(&mut self) {
@@ -5443,7 +5445,13 @@ impl App {
         }
 
         let start = line.range.start - self.transcript_trimmed;
-        let end = line.range.end - self.transcript_trimmed;
+        let mut end = line.range.end - self.transcript_trimmed;
+
+        // At the top of the transcript the separator that follows the line goes with it.
+        while start == 0 && self.transcript[end..].starts_with('\n') {
+            end += 1;
+        }
+
         let removed = end - start;
 
         self.clear_transcript_selection();
@@ -5495,20 +5503,15 @@ impl App {
 
             self.invalidate_transcript_layout();
 
+            // The separator belongs to neither entry, so a later one can go between them.
             let start = at + self.transcript_trimmed;
+            let end = start + block.trim_end_matches('\n').len();
 
-            return start..start + block.len();
+            return start..end;
         }
 
-        self.reveal_all();
+        let start = self.push_label(label);
 
-        while self.transcript.ends_with('\n') {
-            self.transcript.pop();
-        }
-
-        let start = self.transcript_end();
-
-        self.push_label(label);
         self.append_visible(text);
 
         // The line break that ends the entry is not its own, since the next label replaces it.
@@ -5577,7 +5580,8 @@ impl App {
         self.push_label(&label);
     }
 
-    fn push_label(&mut self, label: &str) {
+    /// Starts an entry under LABEL and returns where it starts, before its separator.
+    fn push_label(&mut self, label: &str) -> usize {
         self.reveal_all();
 
         while self.transcript.ends_with('\n') {
@@ -5600,6 +5604,8 @@ impl App {
 
         self.transcript.push_str(label);
         self.transcript.push('\n');
+
+        end
     }
 
     fn remember_input(&mut self, value: &str) {
@@ -6532,6 +6538,35 @@ mod tests {
         assert!(untimed(&app.transcript).ends_with(
             "You\nHurry.\ncovers \n\nKrabb\nReading the appendix.\n\nKrabb\nthree risks."
         ));
+    }
+
+    #[test]
+    fn a_status_line_at_the_top_leaves_when_an_update_followed_it() {
+        let mut app = App { name: "Krabb".into(), session: "tui".into(), ..App::default() };
+
+        app.begin_interaction("Summarize the report.");
+        app.reply_pending = true;
+        app.apply_engine_event(crate::EngineEvent::GenerationStarted);
+
+        // With the reply first in view, the status line brings the separator below it, which
+        // the update that follows must not take for part of that line.
+        app.apply_engine_event(crate::EngineEvent::AssistantText("The report ".into()));
+        app.apply_engine_event(crate::EngineEvent::Status("Still working.".into()));
+        app.apply_engine_event(crate::EngineEvent::Progress("Reading the appendix.".into()));
+        app.apply_engine_event(crate::EngineEvent::AssistantText("covers three risks.".into()));
+
+        assert_eq!(
+            untimed(&app.transcript),
+            "System\nStill working.\n\nKrabb\nReading the appendix.\n\n\
+             Krabb\nThe report covers three risks."
+        );
+
+        finish(&mut app);
+
+        assert_eq!(
+            untimed(&app.transcript),
+            "Krabb\nReading the appendix.\n\nKrabb\nThe report covers three risks."
+        );
     }
 
     #[test]

@@ -967,15 +967,16 @@ pub(crate) async fn answer_with_registry(
                         scheduled_destination,
                         schedule_run_id,
                     )
-                    .await?;
+                    .await;
 
                     // The mark travels with the stream's notes, so it lands exactly after the
-                    // text the provider streamed before this call.
+                    // text the provider streamed before this call. A call that failed after
+                    // its acknowledgement went out is marked too, or a later call would be.
                     if route.acknowledged.swap(false, std::sync::atomic::Ordering::Relaxed) {
                         let _ = marks.send(acknowledged()).await;
                     }
 
-                    Ok(track_scheduled_tool_response(response, tool_failures.as_ref()))
+                    Ok(track_scheduled_tool_response(response?, tool_failures.as_ref()))
                 }
             },
             inbound,
