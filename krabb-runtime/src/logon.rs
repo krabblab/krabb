@@ -10,7 +10,7 @@
 mod transfer;
 
 #[cfg(target_os = "windows")]
-pub(crate) use transfer::{MOVED, during_update, pending, transfer};
+pub(crate) use transfer::{MOVED, Moved, during_update, pending, transfer};
 
 #[cfg(any(target_os = "windows", test))]
 use std::path::Path;

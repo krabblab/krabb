@@ -18,8 +18,8 @@ const LATER: &str = "To run it as you, run `krabb service install --force` in a 
                      as administrator.";
 
 /// What a person reads once the move holds.
-pub(crate) const MOVED: &str = "Krabb now runs as you, from a task that starts when you sign in, instead of the Windows \
-     Service.";
+pub(crate) const MOVED: &str = "Krabb now runs as you, from a task that starts when you sign \
+                                in, instead of the Windows Service.";
 
 /// A Windows Service moved to the logon task, with what puts it back.
 pub(crate) struct Moved {
@@ -35,13 +35,20 @@ impl Moved {
     pub(crate) fn revert(self) -> Result<(), PluginError> {
         super::remove(&self.path)?;
 
-        windows_service_install(
+        let installed = windows_service_install(
             &self.daemon,
             &self.environment,
             false,
             &self.path,
             &self.definition,
-        )
+        );
+
+        // The record names the service either way, so the restored release finds what it left.
+        if installed.is_err() {
+            let _ = secure(&self.path, &self.definition);
+        }
+
+        installed
     }
 }
 

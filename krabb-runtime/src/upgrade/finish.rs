@@ -66,6 +66,31 @@ pub(super) async fn run(
 
     drop(offline_lock(root)?);
 
+    // Before the home moves, so a moved home rewrites the task and every later failure puts the
+    // Windows Service back for the release the update restores, which knows only the service.
+    #[cfg(target_os = "windows")]
+    let transferred = crate::logon::during_update(&service);
+
+    let started = activate(root, dir, &plan, start, &service, report, json).await;
+
+    #[cfg(target_os = "windows")]
+    return settle(started, transferred, json);
+
+    #[cfg(not(target_os = "windows"))]
+    started
+}
+
+/// Moves a home from before 0.1.0-rc.7, then completes activation on it, putting the home back
+/// when activation fails.
+async fn activate(
+    root: &Path,
+    dir: &Path,
+    plan: &stage::Plan,
+    start: bool,
+    service: &Path,
+    report: Report,
+    json: bool,
+) -> Result<(), PluginError> {
     // A home from before 0.1.0-rc.7 moves as part of this update, so a failed move fails it.
     let moved = crate::migrate::during_update(root)?;
     let home = moved.as_ref().map_or(root, |moved| moved.data());
@@ -78,10 +103,7 @@ pub(super) async fn run(
         None => None,
     };
 
-    #[cfg(target_os = "windows")]
-    let transferred = crate::logon::during_update(&service);
-
-    let started = complete(home, dir, &plan, start, &service, report, json).await;
+    let started = complete(home, dir, plan, start, service, report, json).await;
 
     // The moved home's copy of the recovery point counts as accepted only once activation is
     // proven, so an update interrupted before that is still rolled back.
@@ -90,37 +112,13 @@ pub(super) async fn run(
         (started, _) => started,
     };
 
-    // The release the update restores knows only the Windows Service, so it comes back first.
-    #[cfg(target_os = "windows")]
-    let started = match (started, transferred) {
-        (Err(error), Some(transferred)) => match transferred.revert() {
-            Ok(()) => Err(error),
-
-            Err(revert) => Err(format!(
-                "{error}\nThe Windows Service could not be put back: {}",
-                sentence(revert.to_string())
-            )
-            .into()),
-        },
-
-        (Ok(()), Some(_)) => {
-            if !json {
-                eprintln!("{}", crate::logon::MOVED);
-            }
-
-            Ok(())
-        }
-
-        (started, None) => started,
-    };
-
     // Released before any revert, since Windows cannot delete a folder with a file open in it.
     drop(moved_finishing);
 
     // The update that called this restores the previous release and its old folder when
     // activation fails, so the moved copy goes too, or a `KRABB_HOME` would follow its marker.
     if let (Err(error), Some(moved)) = (&started, moved) {
-        let _ = service_action_with(&service, ServiceAction::Stop, ServiceReport::Silent);
+        let _ = service_action_with(service, ServiceAction::Stop, ServiceReport::Silent);
 
         if let Err(revert) = moved.revert() {
             return Err(format!("{error}\n{revert}").into());
@@ -128,6 +126,36 @@ pub(super) async fn run(
     }
 
     started
+}
+
+/// STARTED, with the Windows Service put back when activation failed after TRANSFERRED moved it.
+#[cfg(target_os = "windows")]
+fn settle(
+    started: Result<(), PluginError>,
+    transferred: Option<crate::logon::Moved>,
+    json: bool,
+) -> Result<(), PluginError> {
+    let Some(transferred) = transferred else {
+        return started;
+    };
+
+    let Err(error) = started else {
+        if !json {
+            eprintln!("{}", crate::logon::MOVED);
+        }
+
+        return Ok(());
+    };
+
+    transferred.revert().map_err(|revert| -> PluginError {
+        format!(
+            "{error}\nThe Windows Service could not be put back: {}",
+            sentence(revert.to_string())
+        )
+        .into()
+    })?;
+
+    Err(error)
 }
 
 /// Starts the service on HOME when START asks, and writes the report that proves activation.
