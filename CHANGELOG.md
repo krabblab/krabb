@@ -10,7 +10,7 @@ Semantic Versioning.
 - Open several sessions as tabs in the TUI, switched with keys, `/tab`, or a click.
 - Keep files in the folders each OS expects; updating moves older homes there.
 - Run Krabb as a system service under its own account with `krabb service install --system`.
-- Give your Krabb a name, personality, and writing style with `krabb hatch` or `/hatch`.
+- Shape your Krabb's name, personality, and style by asking it, or with `krabb hatch`.
 - Get short progress updates while long replies and tasks run, set with `updates`.
 - Keep Krabb honest and careful with a built-in charter that personalization cannot remove.
 - Ask Krabb why a capability is off and get the exact command that turns it on.

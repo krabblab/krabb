@@ -1,9 +1,16 @@
 use super::*;
 use sha2::Digest;
 
-const USAGE: &str = "Use /task to list tasks, /task pause|resume|cancel|approve|deny <id>, \
-    /task steer <id> <instruction>, /task defer <id> <time> <timezone>, or \
-    /task extend <id> <minutes>.";
+const USAGE: &str = "Task commands:\n\
+    /task\n\
+    /task pause <id>\n\
+    /task resume <id>\n\
+    /task cancel <id>\n\
+    /task approve <id>\n\
+    /task deny <id>\n\
+    /task steer <id> <instruction>\n\
+    /task defer <id> <time> <timezone>\n\
+    /task extend <id> <minutes>";
 
 const NO_TASKS: &str = "There are no unfinished tasks in this conversation.";
 

@@ -38,7 +38,8 @@ pub enum Access {
 pub struct Spec {
     pub name: &'static str,
     pub summary: &'static str,
-    pub usage: &'static str,
+    /// Every form a person can type, one per row, each with what it does.
+    pub forms: &'static [(&'static str, &'static str)],
     pub need: Need,
     pub access: Access,
 }
@@ -47,6 +48,35 @@ impl Spec {
     /// Whether channel menus may offer this command.
     pub fn channel(&self) -> bool {
         self.access != Access::Local
+    }
+
+    /// The arguments its forms take, for a menu's argument hint, within LIMIT bytes.
+    pub fn arguments(&self, limit: usize) -> String {
+        let prefix = format!("/{} ", self.name);
+
+        let arguments = self
+            .forms
+            .iter()
+            .filter_map(|(form, _)| form.strip_prefix(&prefix))
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        if arguments.len() <= limit {
+            return arguments;
+        }
+
+        let mut kept = String::new();
+
+        // Menus count bytes, so the ellipsis is ASCII and the cut never splits a character.
+        for character in arguments.chars() {
+            if kept.len() + character.len_utf8() + 3 > limit {
+                break;
+            }
+
+            kept.push(character);
+        }
+
+        format!("{}...", kept.trim_end_matches([',', ' ']))
     }
 
     /// Whether the command waits on the model, so it must not hold up a reply being delivered.
@@ -59,105 +89,137 @@ pub const SPECS: &[Spec] = &[
     Spec {
         name: "help",
         summary: "Show the commands available here",
-        usage: "/help [command]",
+        forms: &[
+            ("/help", "List the commands available here."),
+            ("/help <command>", "Show how to use one command."),
+        ],
         need: Need::Nothing,
         access: Access::Anyone,
     },
     Spec {
         name: "status",
         summary: "Show this conversation's model and activity",
-        usage: "/status",
+        forms: &[("/status", "Show this conversation's model and activity.")],
         need: Need::Nothing,
         access: Access::Anyone,
     },
     Spec {
         name: "model",
         summary: "Show, list, or choose this conversation's model",
-        usage: "/model [list | <model>]",
+        forms: &[
+            ("/model", "Show this conversation's model."),
+            ("/model list", "List the available models."),
+            ("/model <model>", "Switch to this model."),
+        ],
         need: Need::Capability(Capability::Model),
         access: Access::Anyone,
     },
     Spec {
         name: "session",
         summary: "Start a new conversation, cancel a reply, or clear history",
-        usage: "/session [new | cancel | clear]",
+        forms: &[
+            ("/session", "Show this conversation's size and session commands."),
+            ("/session new", "Start a new conversation."),
+            ("/session cancel", "Cancel the current reply."),
+            ("/session clear", "Delete this conversation's history."),
+        ],
         need: Need::Nothing,
         access: Access::Anyone,
     },
     Spec {
         name: "again",
         summary: "Answer the latest question again when its reply used no tools",
-        usage: "/again",
+        forms: &[("/again", "Answer the latest question again when its reply used no tools.")],
         need: Need::Capability(Capability::Model),
         access: Access::Channel,
     },
     Spec {
         name: "compact",
         summary: "Summarize older messages to free the model's context",
-        usage: "/compact",
+        forms: &[("/compact", "Summarize older messages to free the model's context.")],
         need: Need::Capability(Capability::Model),
         access: Access::Anyone,
     },
     Spec {
         name: "hatch",
         summary: "Change my name, personality, and writing style",
-        usage: "/hatch [<what to change> | undo]",
+        forms: &[
+            ("/hatch <what to change>", "Change my name, personality, or writing style."),
+            ("/hatch undo", "Go back to my previous personality."),
+        ],
         need: Need::Nothing,
         access: Access::Owner,
     },
     Spec {
         name: "task",
         summary: "List or control background tasks",
-        usage: "/task [pause | resume | cancel | approve | deny <id>]",
+        forms: &[
+            ("/task", "List background tasks."),
+            ("/task pause <id>", "Pause a task."),
+            ("/task resume <id>", "Resume a paused task."),
+            ("/task cancel <id>", "Cancel a task."),
+            ("/task approve <id>", "Approve a task's pending action."),
+            ("/task deny <id>", "Deny a task's pending action."),
+            ("/task steer <id> <instruction>", "Redirect a task."),
+            ("/task defer <id> <time> <timezone>", "Delay a task."),
+            ("/task extend <id> <minutes>", "Give a task more time."),
+        ],
         need: Need::Nothing,
         access: Access::Anyone,
     },
     Spec {
         name: "workspace",
         summary: "Show where this conversation's files live",
-        usage: "/workspace",
+        forms: &[("/workspace", "Show where this conversation's files live.")],
         need: Need::Nothing,
         access: Access::Anyone,
     },
     Spec {
         name: "approvals",
         summary: "List actions waiting for approval here",
-        usage: "/approvals",
+        forms: &[("/approvals", "List actions waiting for approval here.")],
         need: Need::Nothing,
         access: Access::Anyone,
     },
     Spec {
         name: "access",
         summary: "Show or change what each role may do in this channel",
-        usage: "/access [<role> <preset> [<admin level>] [confirm]]",
+        forms: &[
+            ("/access", "Show what each role may do here."),
+            ("/access <role> <preset>", "Change what a role may do here."),
+            ("/access <role> <preset> <admin level>", "Also set the role's administrator level."),
+        ],
         need: Need::Nothing,
         access: Access::Owner,
     },
     Spec {
         name: "schedule",
         summary: "List scheduled work",
-        usage: "/schedule",
+        forms: &[("/schedule", "List scheduled work.")],
         need: Need::Capability(Capability::Scheduler),
         access: Access::Local,
     },
     Spec {
         name: "memory",
         summary: "Search memories available here",
-        usage: "/memory <query>",
+        forms: &[("/memory <query>", "Search memories available here.")],
         need: Need::Capability(Capability::Memory),
         access: Access::Tools,
     },
     Spec {
         name: "data",
         summary: "List saved databases and tables",
-        usage: "/data [<database>]",
+        forms: &[
+            ("/data", "List saved databases."),
+            ("/data <database>", "List a database's tables."),
+        ],
         need: Need::Capability(Capability::Store),
         access: Access::Tools,
     },
     Spec {
         name: "plugin",
         summary: "List the active plugins",
-        usage: "/plugin",
+        forms: &[("/plugin", "List the active plugins.")],
         need: Need::Nothing,
         access: Access::Anyone,
     },
@@ -248,10 +310,23 @@ mod tests {
 
         assert_eq!(names.len(), SPECS.len());
 
+        let task = find("task").unwrap().arguments(40);
+
+        assert_eq!(task, "pause <id>, resume <id>, cancel <id>...");
+        assert_eq!(find("model").unwrap().arguments(100), "list, <model>");
+
         for spec in SPECS {
             assert!(spec.name.len() <= NAME_LIMIT && spec.name != ROOT);
             assert!(spec.name.bytes().all(|byte| byte.is_ascii_lowercase()));
-            assert!(spec.usage.starts_with(&format!("/{}", spec.name)));
+            assert!(!spec.forms.is_empty() && spec.arguments(100).len() <= 100);
+
+            for (form, description) in spec.forms {
+                let bare = format!("/{}", spec.name);
+
+                assert!(*form == bare || form.starts_with(&format!("{bare} ")), "{form}");
+                assert!(!form.contains('|') && !description.is_empty(), "{form}");
+            }
+
             assert!(!spec.summary.is_empty() && spec.summary.len() <= 100);
         }
     }

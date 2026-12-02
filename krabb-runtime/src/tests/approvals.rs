@@ -714,7 +714,7 @@ for line in sys.stdin:
         question,
         format!(
             "Write the file note.txt (1 line, 2 bytes). It replaces any file already there.\n\
-                Krabb says: Save the note\nArguments: {reviewed}\nApprove?"
+                Reason: Save the note\nArguments: {reviewed}\nApprove?"
         )
     );
 

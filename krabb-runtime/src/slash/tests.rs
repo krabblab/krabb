@@ -105,7 +105,8 @@ async fn help_lists_only_commands_this_caller_can_use() {
 
     let usage = send(&fixture, &caller("telegram-7", Origin::Text), "/help session").await;
 
-    assert!(usage.starts_with("Usage: /session [new | cancel | clear]"));
+    assert!(usage.starts_with("Usage:\n/session — "), "{usage}");
+    assert!(usage.contains("\n/session new — Start a new conversation."), "{usage}");
 
     let unknown = send(&fixture, &caller("telegram-7", Origin::Text), "/krabb nope").await;
 
@@ -264,7 +265,7 @@ async fn read_only_commands_describe_this_conversation() {
     assert!(send(&fixture, &text, "/approvals").await.starts_with("Nothing is waiting"));
     assert_eq!(send(&fixture, &text, "/plugin").await, "Active plugins:\n");
     assert!(send(&fixture, &text, "/task").await.contains("no unfinished tasks"));
-    assert!(send(&fixture, &text, "/session bogus").await.starts_with("Usage: /session"));
+    assert!(send(&fixture, &text, "/session bogus").await.starts_with("Usage:\n/session"));
 
     let tool = caller("telegram-5", Origin::Tool);
 
@@ -345,8 +346,10 @@ for line in sys.stdin:
             continue
         if sys.argv[1] == 'garbage':
             result = {'text':'I would rather not.','stop':'stop'}
-        elif sys.argv[1] == 'hatch':
-            wishes = request['params']['messages'][-1]['content'][0]['text']
+        elif sys.argv[1] == 'retry' and 'Reply again' not in json.dumps(request['params']):
+            result = {'text':'I would rather not.','stop':'stop'}
+        elif sys.argv[1] in ('hatch', 'retry'):
+            wishes = request['params']['messages'][1]['content'][0]['text']
             name = 'Pinch' if 'Pinch' in wishes else 'Krabb'
             text = ('=== KRAB.md ===\n# Personality Instructions\n\nYou are ' + name +
                     '.\n=== KLAW.md ===\n# Behavioral Instructions\n\nAsk first.\n'
@@ -974,4 +977,26 @@ async fn only_the_owner_changes_access_from_the_chat_and_confirms_any_risk() {
     let grants = crate::access::command::here(&config, "telegram");
 
     assert_eq!(grants[1].preset, crate::access::Preset::Loose);
+}
+
+#[tokio::test]
+async fn the_personality_tool_changes_the_files_after_one_retry() {
+    let fixture = Fixture::new("slash-personality");
+    let directory = fixture.root.join("data/system");
+    let caller = hatch_caller("tui-main", Origin::Tool);
+
+    std::fs::create_dir_all(&directory).unwrap();
+    with_mode(&fixture, "retry").await;
+
+    let empty = super::personality(&fixture.host(), &caller, "  ").await;
+
+    assert!(empty.starts_with("Describe the change"), "{empty}");
+
+    let reply = super::personality(&fixture.host(), &caller, "Rename yourself Pinch.").await;
+
+    assert_eq!(reply, "You are now Pinch.\nSend /hatch undo to go back.");
+
+    let saved = crate::hatch::read(&directory).unwrap();
+
+    assert_eq!(saved.krab, "# Personality Instructions\n\nYou are Pinch.\n");
 }

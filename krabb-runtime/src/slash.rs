@@ -516,7 +516,16 @@ fn available(loaded: &[Capability], caller: &Caller<'_>, spec: &Spec) -> bool {
 }
 
 fn usage(spec: &Spec) -> String {
-    format!("Usage: {}\n{}.", spec.usage, spec.summary)
+    format!("Usage:\n{}", rows(spec))
+}
+
+/// One row per form of SPEC, each with what it does.
+fn rows(spec: &Spec) -> String {
+    spec.forms
+        .iter()
+        .map(|(form, description)| format!("{form} — {description}"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn help(
@@ -537,7 +546,7 @@ fn help(
 
     for spec in SPECS {
         if available(loaded, caller, spec) {
-            rows.push(format!("{} — {}", spec.usage, spec.summary));
+            rows.push(self::rows(spec));
         }
     }
 

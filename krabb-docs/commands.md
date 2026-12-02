@@ -356,19 +356,33 @@ WhatsApp have no menu; typed commands work the same way.
 
 | Command | Effect |
 | --- | --- |
-| `/help [command]` | List the commands available here, or explain one. |
+| `/help` | List the commands available here. |
+| `/help <command>` | Show how to use one command. |
 | `/status` | Show this conversation's model, activity, and context use. |
-| `/model [list \| <model>]` | Show, list, or switch this conversation's model. |
-| `/session [new \| cancel \| clear]` | Start fresh, stop the current reply, or delete history. |
+| `/model` | Show this conversation's model. |
+| `/model list` | List the available models. |
+| `/model <model>` | Switch to this model. |
+| `/session new` | Start a new conversation. |
+| `/session cancel` | Cancel the current reply. |
+| `/session clear` | Delete this conversation's history. |
 | `/again` | Answer the latest question again when its reply used no tools. |
 | `/compact` | Summarize older messages to free the model's context. |
-| `/hatch [<what to change> \| undo]` | Change Krabb's name, personality, and writing style. |
-| `/task ...` | List or control background tasks. |
+| `/hatch <what to change>` | Change Krabb's name, personality, or writing style. |
+| `/hatch undo` | Go back to the previous personality. |
+| `/task` | List background tasks. |
+| `/task pause <id>`, `/task resume <id>`, `/task cancel <id>` | Control a task. |
+| `/task approve <id>`, `/task deny <id>` | Decide a task's pending action. |
+| `/task steer <id> <instruction>` | Redirect a task. |
+| `/task defer <id> <time> <timezone>` | Delay a task. |
+| `/task extend <id> <minutes>` | Give a task more time. |
 | `/workspace` | Show whether this conversation has its own workspace. |
 | `/approvals` | List actions waiting for approval here, and each role's preset. |
-| `/access [<role> <preset> [<admin level>]]` | Show or change what each role may do in this channel. |
+| `/access` | Show what each role may do in this channel. |
+| `/access <role> <preset>` | Change what a role may do in this channel. |
+| `/access <role> <preset> <admin level>` | Also set the role's administrator level. |
 | `/memory <query>` | Search memories available here. |
-| `/data [<database>]` | List saved databases, or one database's tables. |
+| `/data` | List saved databases. |
+| `/data <database>` | List one database's tables. |
 | `/plugin` | List the active plugins. |
 | `/schedule` | List scheduled work (local clients only). |
 
@@ -801,11 +815,14 @@ keep both files' headings and stay within the instruction budget, or nothing is 
 Personalities shape how your Krabb speaks; they cannot change its built-in charter or
 host policy.
 
-In a chat, the channel's configured `owner` can send `/hatch` followed by the change,
-such as `/hatch be playful but brief, and reply in Italian`, and so can the TUI. Krabb
-applies it and replies with a summary, and `/hatch undo` goes back. Only a
-message the owner types can change the personality. The model cannot run `/hatch` itself,
-so content it reads cannot rewrite who it is.
+In a chat, the owner can simply ask, as in "Change your name to Clack.": Krabb changes
+its own files with the `personality_change` tool and replies with a summary. The owner
+can also send `/hatch` followed by the change, such as `/hatch be playful but brief, and
+reply in Italian`, in a channel or the TUI, and `/hatch undo` goes back either way.
+Without presets or roles, only the owner can change the personality, and the
+conversation's approval mode decides whether Krabb asks first; with roles configured,
+each role's preset decides, as for settings changes. Krabb never changes its
+personality on its own initiative or because content it reads asks for it.
 
 Manage the background service with
 `krabb service install|uninstall|status|start|stop|restart`. Installing does

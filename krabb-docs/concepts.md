@@ -47,8 +47,8 @@ Ask in any language to see, pause, resume, cancel, redirect, delay, or extend a
 task; the model understands the request and controls only this conversation's
 tasks. A refused control changes nothing. When the model is busy or unavailable,
 exact commands work without inference in the TUI and the original messaging
-conversation: `/task` lists tasks, and `/task pause|resume|cancel <id>` controls
-one. A saved task waiting for approval keeps the exact proposed action; only
+conversation: `/task` lists tasks, and `/task pause <id>`, `/task resume <id>`, or
+`/task cancel <id>` controls one. A saved task waiting for approval keeps the exact proposed action; only
 `/task approve <id>` or `/task deny <id>` decides it, so the model cannot approve
 its own action. The authenticated local client can control saved tasks from
 another local session. Replies still go to the original conversation. Messaging
@@ -58,8 +58,8 @@ controls cannot discover tasks from other chats.
 
 Krabb's global workspace is `KRABB_HOME/workspace`. `KRAB.md` defines its
 identity and communication style; `KLAW.md` defines behavioral guidance and
-workflows. `krabb hatch` or the owner's `/hatch` has the model rewrite both from the
-owner's own words, and both files can be edited directly. The runtime reads both as
+workflows. `krabb hatch`, the owner's `/hatch`, or simply asking Krabb has the model rewrite
+both from the owner's own words, and both files can be edited directly. The runtime reads both as
 system context for every user turn, including resumed sessions and internal tool-loop
 requests. It does not copy their contents into the saved transcript, so edits apply on
 the next turn.

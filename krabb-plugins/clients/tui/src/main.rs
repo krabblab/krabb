@@ -1039,9 +1039,18 @@ where
             if let Some((action, value)) = session_action {
                 let allow_confirmation = action == "delete";
                 let usage = match action {
-                    "archive" => "Usage: /session archive <id>...|--all.\n> ",
-                    "unarchive" => "Usage: /session unarchive <id>...|--all.\n> ",
-                    _ => "Usage: /session delete <id>...|--all [-y|--yes] [--deep].\n> ",
+                    "archive" => {
+                        "Usage: /session archive <id>... or /session archive --all.\n> "
+                    }
+
+                    "unarchive" => {
+                        "Usage: /session unarchive <id>... or /session unarchive --all.\n> "
+                    }
+
+                    _ => {
+                        "Usage: /session delete <id>... or /session delete --all, with -y and \
+                         --deep as options.\n> "
+                    }
                 };
 
                 match parse_session_targets(value, allow_confirmation) {
@@ -1898,7 +1907,10 @@ where
 
         Err(error) => {
             if interrupted {
-                output.write_all(b"Generation interrupted.\n").await?;
+                // The full-screen view reports the interruption itself as a System line.
+                if engine_events.is_none() {
+                    output.write_all(b"Generation interrupted.\n").await?;
+                }
             } else if let Some(events) = &engine_events {
                 let message = format!("Request failed: {}.", sentence(error.to_string()));
 
@@ -2404,20 +2416,40 @@ fn has_capability(home: &str, capability: &str) -> bool {
 fn command_help(home: &str, has_model: bool, daemon: bool) -> String {
     let commands = [
         ("/help", "Show commands available in this session."),
-        ("/reply <last|message-id> <message>", "Include the selected message as reply context."),
-        ("/task [pause|resume|cancel|approve|deny <id>]", "List or control saved tasks."),
-        ("/task steer|defer|extend <id> <value>", "Redirect, delay, or extend a task."),
-        ("/history list|clear|help", "Show or clear saved TUI input history."),
+        ("/reply last <message>", "Answer the last message, quoting it as context."),
+        ("/reply <message-id> <message>", "Answer the message with this ID, quoting it."),
+        ("/task", "List saved tasks."),
+        ("/task pause <id>", "Pause a task."),
+        ("/task resume <id>", "Resume a paused task."),
+        ("/task cancel <id>", "Cancel a task."),
+        ("/task approve <id>", "Approve a task's pending action."),
+        ("/task deny <id>", "Deny a task's pending action."),
+        ("/task steer <id> <instruction>", "Redirect a task."),
+        ("/task defer <id> <time> <timezone>", "Delay a task."),
+        ("/task extend <id> <minutes>", "Give a task more time."),
+        ("/history list", "List saved TUI input history."),
+        ("/history clear", "Clear saved TUI input history."),
         ("/status", "Show the runtime, intelligence, channels, and plugins."),
-        ("/plugin [page]", "Browse installed plugins."),
+        ("/plugin <page>", "Browse installed plugins."),
         ("/session help", "Show session commands."),
         ("/new <id>", "Create and switch to a session."),
-        ("/tab new|close|next|prev|<n>|<name>", "Open, close, or switch session tabs."),
-        ("/workspace [path|reset]", "Show or change this session's filesystem root."),
+        ("/tab new", "Open a new session, or the one named, in a tab."),
+        ("/tab close", "Close this tab, or the tab numbered."),
+        ("/tab next", "Show the next tab."),
+        ("/tab prev", "Show the previous tab."),
+        ("/tab <n>", "Show the tab with this number."),
+        ("/tab <name>", "Show the tab with this session."),
+        ("/workspace", "Show this session's filesystem root."),
+        ("/workspace <path>", "Set this session's filesystem root."),
+        ("/workspace reset", "Reset this session's filesystem root."),
         ("/clear", "Clear this session's conversation."),
-        ("/statusline [reset]", "Choose which details appear in the bottom statusline."),
-        ("/animation [on|off]", "Show or configure typewriter animation."),
-        ("/quit, /exit", "Leave the TUI."),
+        ("/statusline", "Choose which details appear in the bottom statusline."),
+        ("/statusline reset", "Show the default statusline details."),
+        ("/animation", "Show the typewriter animation setting."),
+        ("/animation on", "Turn the typewriter animation on."),
+        ("/animation off", "Turn the typewriter animation off."),
+        ("/quit", "Leave the TUI."),
+        ("/exit", "Leave the TUI."),
     ];
 
     let mut command_rows = commands.to_vec();
@@ -2430,12 +2462,12 @@ fn command_help(home: &str, has_model: bool, daemon: bool) -> String {
     let mut conditional = Vec::new();
 
     if has_model {
-        conditional.push(("/model <help|list|show|set>", "Manage the selected model."));
+        conditional.extend(MODEL_COMMANDS);
         conditional.push(("/compact", "Summarize older turns and keep recent conversation."));
     }
 
     if daemon && has_model {
-        conditional.push(HATCH_COMMAND);
+        conditional.extend(HATCH_COMMANDS);
     }
 
     if daemon && has_capability(home, "tool") {
@@ -2502,12 +2534,15 @@ fn session_help() -> String {
         ("/session create <id>", "Create and switch to a session."),
         ("/session switch <id>", "Switch to a saved session."),
         ("/session rename <new-id>", "Rename the active session."),
-        ("/session archive <id>...|--all", "Archive saved sessions."),
-        ("/session unarchive <id>...|--all", "Restore archived sessions."),
+        ("/session archive <id>...", "Archive saved sessions."),
+        ("/session archive --all", "Archive every saved session."),
+        ("/session unarchive <id>...", "Restore archived sessions."),
+        ("/session unarchive --all", "Restore every archived session."),
         (
-            "/session delete <id>...|--all [-y] [--deep]",
+            "/session delete <id>... [-y] [--deep]",
             "Permanently delete sessions, and --deep also removes local and shared session data.",
         ),
+        ("/session delete --all [-y] [--deep]", "Permanently delete every session."),
         ("/new <id>", "Create and switch to a session (shortcut)."),
     ];
 
@@ -5987,8 +6022,17 @@ fn unknown_command(line: &str) -> String {
 }
 
 /// Changes the Krabb's personality through the runtime's shared `/hatch` command.
-pub(crate) const HATCH_COMMAND: (&str, &str) =
-    ("/hatch [<what to change> | undo]", "Change my name, personality, and writing style.");
+pub(crate) const HATCH_COMMANDS: [(&str, &str); 2] = [
+    ("/hatch <what to change>", "Change my name, personality, and writing style."),
+    ("/hatch undo", "Go back to my previous personality."),
+];
+
+pub(crate) const MODEL_COMMANDS: [(&str, &str); 4] = [
+    ("/model help", "Show model commands."),
+    ("/model list", "List the available models."),
+    ("/model show", "Show the selected model."),
+    ("/model set <id>", "Select a model."),
+];
 
 /// Reads `/reply <target> <message>`: `None` for other input, and `Some(None)` when the command
 /// lacks its target or message.
@@ -6633,10 +6677,10 @@ mod tests {
         let description_columns = basic
             .lines()
             .filter_map(|line| {
-                if line.contains("Show or change this session's filesystem root.")
+                if line.contains("Set this session's filesystem root.")
                     || line.contains("Choose which details appear in the bottom statusline.")
                 {
-                    line.find("Show").or_else(|| line.find("Choose"))
+                    line.find("Set this").or_else(|| line.find("Choose"))
                 } else {
                     None
                 }
@@ -6648,9 +6692,10 @@ mod tests {
 
         let model_commands = super::command_help("missing-home", true, false);
 
-        assert!(model_commands.contains("/model <help|list|show|set>"));
+        assert!(model_commands.contains("/model set <id>"));
         assert!(model_commands.contains("/compact"));
-        assert!(model_commands.contains("/plugin [page]"));
+        assert!(model_commands.contains("/plugin <page>"));
+        assert!(model_commands.lines().all(|line| !line.contains('|')), "{model_commands}");
         assert!(model_commands.contains("Conditional commands (shown only when usable):"));
         assert!(model_commands.contains("\n\nPlugin commands run in the CLI:"));
         assert!(!model_commands.contains("`krabb"));
@@ -6658,10 +6703,12 @@ mod tests {
 
         let sessions = super::session_help();
 
-        assert!(sessions.contains("/session archive <id>...|--all"));
-        assert!(sessions.contains("/session unarchive <id>...|--all"));
+        assert!(sessions.contains("/session archive <id>..."));
+        assert!(sessions.contains("/session archive --all"));
+        assert!(sessions.contains("/session unarchive --all"));
         assert!(sessions.contains("/session rename <new-id>"));
-        assert!(sessions.contains("/session delete <id>...|--all [-y] [--deep]"));
+        assert!(sessions.contains("/session delete <id>... [-y] [--deep]"));
+        assert!(sessions.contains("/session delete --all [-y] [--deep]"));
         assert!(sessions.contains("--deep also removes local and shared session data."));
         assert!(sessions.contains("/new <id>"));
         assert!(!sessions.contains("/sessions"));
@@ -6678,7 +6725,7 @@ mod tests {
     #[test]
     fn conditional_command_descriptions_share_one_indented_column() {
         let rows = super::format_help_rows(&[
-            ("/model <help|list|show|set>", "Manage the selected model."),
+            ("/schedule add <timing> <text>", "Manage the selected model."),
             ("/approval", "Show approval policy."),
             ("/approvals", "List pending tool approvals."),
         ]);
@@ -6829,7 +6876,7 @@ mod tests {
     #[test]
     fn formats_live_approvals_with_the_fact_purpose_and_exact_request_once() {
         let install = "Install packages with apt: htop, tmux. It uses the network and needs \
-            admin rights.\nKrabb says: Install htop and tmux as you asked\nCommand: apt install \
+            admin rights.\nReason: Install htop and tmux as you asked\nCommand: apt install \
             htop tmux";
 
         assert_eq!(
@@ -6875,7 +6922,7 @@ mod tests {
         let value = json!({
             "items": [{
                 "id": "0123456789abcdef01234567",
-                "summary": "Delete files and folders: build.\nKrabb says: Clean up",
+                "summary": "Delete files and folders: build.\nReason: Clean up",
                 "target": {
                     "session": "tui-default",
                     "tool": "shell_run",
@@ -6887,7 +6934,7 @@ mod tests {
         assert_eq!(
             super::format_approvals(&value),
             "Pending approvals:\n0123456789abcdef01234567: shell_run for tui-default\nDelete \
-                files and folders: build.\nKrabb says: Clean up\nArguments: \
+                files and folders: build.\nReason: Clean up\nArguments: \
                 {\"command\":\"rm -rf build\"}\nUse /approve <id> or /deny <id>.\n> "
         );
     }
@@ -9997,24 +10044,29 @@ while IFS= read -r line; do case "$line" in *generate*) printf '%s\n' '{"jsonrpc
 
         interrupt_tx.send(()).unwrap();
 
-        while !String::from_utf8_lossy(&output).contains("Generation interrupted.") {
-            let count = tokio::time::timeout(
-                std::time::Duration::from_secs(3),
-                output_rx.read(&mut buffer),
-            )
-            .await
-            .unwrap()
-            .unwrap();
+        assert_eq!(
+            tokio::time::timeout(std::time::Duration::from_secs(3), engine_event_rx.recv())
+                .await
+                .unwrap(),
+            Some(super::EngineEvent::GenerationFinished { interrupted: true })
+        );
+
+        while let Ok(Ok(count)) =
+            tokio::time::timeout(std::time::Duration::from_millis(200), output_rx.read(&mut buffer))
+                .await
+        {
+            if count == 0 {
+                break;
+            }
 
             output.extend_from_slice(&buffer[..count]);
         }
 
-        assert!(!String::from_utf8_lossy(&output).contains("late reply"));
+        let shown = String::from_utf8_lossy(&output);
 
-        assert_eq!(
-            engine_event_rx.recv().await,
-            Some(super::EngineEvent::GenerationFinished { interrupted: true })
-        );
+        // The view shows the interruption once, as its own System line.
+        assert!(!shown.contains("Generation interrupted."), "{shown}");
+        assert!(!shown.contains("late reply"), "{shown}");
 
         input_tx.write_all(b"/quit\n").await.unwrap();
         drop(input_tx);

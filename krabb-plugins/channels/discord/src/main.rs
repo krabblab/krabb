@@ -236,7 +236,7 @@ fn menu() -> Value {
                 "options": [{
                     "type": 3,
                     "name": "arguments",
-                    "description": spec.usage,
+                    "description": spec.arguments(100),
                     "required": false,
                     "max_length": 512
                 }]
@@ -2475,9 +2475,9 @@ mod tests {
 
     #[test]
     fn approvals_show_text_literally_without_mentions_and_fit_one_message() {
-        let body = approval_request("Krabb says: @everyone *now*\nrm -rf ||x||", "a", "d").unwrap();
+        let body = approval_request("Reason: @everyone *now*\nrm -rf ||x||", "a", "d").unwrap();
 
-        assert_eq!(body["content"], "Krabb says: \\@everyone \\*now\\*\nrm \\-rf \\|\\|x\\|\\|");
+        assert_eq!(body["content"], "Reason: \\@everyone \\*now\\*\nrm \\-rf \\|\\|x\\|\\|");
         assert_eq!(body["allowed_mentions"], json!({"parse": []}));
 
         let dashes = "-".repeat(1_500);

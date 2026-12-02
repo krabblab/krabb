@@ -23,6 +23,7 @@ Krabb itself owns these tools, and plugins cannot register their names.
 | `task_read` | Read part of a task's saved original request when it was too long to include. |
 | `conversation_command` | Run a conversation command the person asked for in their own words. |
 | `settings_change` | Change tools, shell, or approval in this conversation's settings section. |
+| `personality_change` | Rewrite KRAB.md or KLAW.md when the owner asks Krabb to change itself. |
 | `message_send` | Send a message to the schedule's authorized destination during a schedule run. |
 
 ## Tools Plugin
