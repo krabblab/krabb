@@ -4290,14 +4290,18 @@ fn help_command_segments(line: &str) -> Option<(&str, &str)> {
         return None;
     }
 
-    if indent + 1 >= line.len() {
+    // Lines such as a plugin tree start with a wide character like `├`, so the search starts
+    // after the first character's bytes, not after one byte.
+    let start = indent + trimmed.chars().next()?.len_utf8();
+
+    if start >= line.len() {
         return None;
     }
 
-    let gap = line[indent + 1..]
+    let gap = line[start..]
         .match_indices("  ")
-        .map(|(index, _)| indent + 1 + index)
-        .find(|index| *index > indent + 1)?;
+        .map(|(index, _)| start + index)
+        .find(|index| *index > start)?;
 
     Some((&line[..gap], &line[gap..]))
 }
@@ -8031,6 +8035,21 @@ mod tests {
                 && cell.bg == Color::Reset
                 && cell.underline_color == Color::Reset
         }));
+    }
+
+    #[test]
+    fn tree_lines_with_wide_characters_never_split_a_character() {
+        for line in ["   ├─ tools@v0.1.0-rc.7  installed", "   └─ x", "  é", "   ├"] {
+            if let Some((command, description)) = super::help_command_segments(line) {
+                assert_eq!(format!("{command}{description}"), line);
+            }
+        }
+
+        let (command, description) =
+            super::help_command_segments("   ├─ tools  Runs shell commands.").unwrap();
+
+        assert_eq!(command, "   ├─ tools");
+        assert_eq!(description, "  Runs shell commands.");
     }
 
     #[test]
