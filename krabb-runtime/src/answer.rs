@@ -866,10 +866,16 @@ pub(crate) async fn answer_with_registry(
 
         let mut notes = Vec::new();
         let mut delivered = String::new();
+        let mut preamble = 0;
+
+        // An acknowledgement sent between steps has no stream to mark, so it must not mark
+        // this one.
+        registry.route.acknowledged.store(false, std::sync::atomic::Ordering::Relaxed);
 
         progress::Pace::stream(&registry.route.pace, false);
 
         let (sender, mut receiver) = tokio::sync::mpsc::channel(32);
+        let host_marks = sender.clone();
         let host_plugins = plugins.clone();
         let host_sessions = Arc::clone(sessions);
         let host_session = session.to_owned();
@@ -900,6 +906,12 @@ pub(crate) async fn answer_with_registry(
             move |note| {
                 let sender = sender.clone();
                 async move {
+                    // Only the host marks an acknowledgement, so a plugin's own note of that
+                    // name is dropped.
+                    if marks_acknowledgement(&note) {
+                        return Ok(());
+                    }
+
                     sender.send(note).await.map_err(|_| {
                         krabb_core::Error::Protocol("Model event receiver is unavailable.".into())
                     })
@@ -923,12 +935,14 @@ pub(crate) async fn answer_with_registry(
                 let turn_id = host_turn_id.clone();
                 let scheduled_destination = host_scheduled_destination.clone();
                 let clock = host_clock.clone();
+                let marks = host_marks.clone();
                 async move {
                     // A provider that runs its own tool loop streams only text, so a tool
                     // call is the sign that a preamble is over and host lines may speak.
                     progress::Pace::stream(&registry.route.pace, false);
 
                     let _waiting = clock.as_ref().map(accounting::Clock::wait);
+                    let route = Arc::clone(&registry.route);
                     let response = host_tool_with_registry(
                         request,
                         &plugins,
@@ -953,9 +967,16 @@ pub(crate) async fn answer_with_registry(
                         scheduled_destination,
                         schedule_run_id,
                     )
-                    .await?;
+                    .await;
 
-                    Ok(track_scheduled_tool_response(response, tool_failures.as_ref()))
+                    // The mark travels with the stream's notes, so it lands exactly after the
+                    // text the provider streamed before this call. A call that failed after
+                    // its acknowledgement went out is marked too, or a later call would be.
+                    if route.acknowledged.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                        let _ = marks.send(acknowledged()).await;
+                    }
+
+                    Ok(track_scheduled_tool_response(response?, tool_failures.as_ref()))
                 }
             },
             inbound,
@@ -1013,9 +1034,10 @@ pub(crate) async fn answer_with_registry(
                 note = receiver.recv(), if !receiver_closed => {
                     match note {
                         Some(note) => {
-                            hold(&registry.route.pace, &note);
-                            forward_stream(&note, &mut delivered, &notices).await?;
-                            notes.push(note);
+                            let pace = &registry.route.pace;
+
+                            receive(note, pace, &mut delivered, &mut preamble, &notices, &mut notes)
+                                .await?;
                         }
 
                         None => receiver_closed = true,
@@ -1055,9 +1077,9 @@ pub(crate) async fn answer_with_registry(
         };
 
         while let Some(note) = receiver.recv().await {
-            hold(&registry.route.pace, &note);
-            forward_stream(&note, &mut delivered, &notices).await?;
-            notes.push(note);
+            let pace = &registry.route.pace;
+
+            receive(note, pace, &mut delivered, &mut preamble, &notices, &mut notes).await?;
         }
 
         *call += 1;
@@ -1139,6 +1161,8 @@ pub(crate) async fn answer_with_registry(
         trace.complete(&parsed);
 
         merge_stream(&mut parsed, notes);
+
+        drop_preamble(&mut parsed.text, &mut delivered, preamble);
 
         keep_one_mutation(&mut parsed.events);
 
@@ -1618,6 +1642,78 @@ fn hold(pace: &tokio::sync::watch::Sender<progress::Pace>, note: &Request) {
 
         _ => {}
     }
+}
+
+/// The note that marks, in stream order, where the routing acknowledgement went out.
+const ACKNOWLEDGED: &str = "krabb/acknowledged";
+
+fn acknowledged() -> Request {
+    Request::Note { jsonrpc: "2.0".into(), method: ACKNOWLEDGED.into(), params: Value::Null }
+}
+
+fn marks_acknowledgement(note: &Request) -> bool {
+    matches!(note, Request::Note { method, .. } if method == ACKNOWLEDGED)
+}
+
+/// Forwards one stream NOTE and keeps it. At the acknowledgement's mark it instead records
+/// how much text came before as PREAMBLE and tells the client that text was a draft, as a
+/// tool step does.
+async fn receive(
+    note: Request,
+    pace: &tokio::sync::watch::Sender<progress::Pace>,
+    delivered: &mut String,
+    preamble: &mut usize,
+    notices: &tokio::sync::mpsc::Sender<StreamNotice>,
+    notes: &mut Vec<Request>,
+) -> Result<(), &'static str> {
+    if marks_acknowledgement(&note) {
+        *preamble = delivered.len();
+
+        return notices
+            .send(StreamNotice::Tool(routing::NAME.into()))
+            .await
+            .map_err(|_| "The channel stream receiver is unavailable.");
+    }
+
+    hold(pace, &note);
+    forward_stream(&note, delivered, notices).await?;
+    notes.push(note);
+
+    Ok(())
+}
+
+/// Removes from TEXT what the provider streamed before the routing acknowledgement, the first
+/// PREAMBLE bytes of DELIVERED. The acknowledgement already states the plan, so a provider that
+/// runs its own tool loop would otherwise say it twice. A reply that is only that text stays,
+/// and so does one that merely starts with the same words.
+pub(crate) fn drop_preamble(text: &mut String, delivered: &mut String, preamble: usize) {
+    let Some(lead) = delivered.get(..preamble).map(str::trim).filter(|lead| !lead.is_empty())
+    else {
+        return;
+    };
+
+    // A reply taken from the stream splits where the stream did. Any other reply repeats the
+    // opening as a part of its own, which white space ends.
+    let rest = if text == delivered {
+        &delivered[preamble..]
+    } else {
+        let after = text.trim_start().strip_prefix(lead).unwrap_or_default();
+
+        if after.starts_with(char::is_whitespace) { after } else { "" }
+    };
+
+    let rest = rest.trim_start();
+
+    if rest.is_empty() {
+        return;
+    }
+
+    *text = rest.to_owned();
+
+    // The stream's own separator after the opening would keep the reply from continuing it.
+    let kept = delivered[preamble..].trim_start().len();
+
+    delivered.drain(..delivered.len() - kept);
 }
 
 pub(crate) async fn forward_stream(

@@ -110,7 +110,9 @@ workspace. A model cannot grant itself approval.
 Fast requests receive a direct answer without a waiting message. For thoughtful
 work such as research, fact checking, calculations, or generation, the model can
 send one short progress message tailored to the request and the user's language.
-The conversation keeps that message from the agent ahead of its final answer.
+The conversation keeps that message from the agent ahead of its final answer. When
+the answer repeats an opening the provider streamed before that message, the opening
+is dropped, so the plan reads once.
 Provider latency alone does not trigger a message.
 
 While long work runs, Krabb sends short updates. The model can report a real
@@ -121,13 +123,14 @@ read, 2 commands run", in the conversation's language when the model named it,
 otherwise in English. The routing progress message counts as the first update; a
 thoughtful turn's next one follows after about 30 seconds of silence, then about
 every minute, longer as work runs past its estimate, or twice as often with
-`frequent`. Host lines appear as System in the TUI. Background task steps update
-after a few minutes, then about a tenth of the expected duration, never more often
-than every 2 minutes, and the gap grows as work runs past its estimate. Task updates
-reuse the task's notice delivery. Updates pause while an approval waits and while
-the answer streams, never follow the final answer, are not saved as the answer, and
-stop after 5 per turn or step. The `updates` setting chooses `quiet`, `frequent`, or
-`off`; see [Configuration](configuration.md#channel-policy).
+`frequent`. Host lines appear as System in the TUI, one at a time, until the reply
+is complete. Background task steps update after a few minutes, then about a tenth of
+the expected duration, never more often than every 2 minutes, and the gap grows as
+work runs past its estimate. Task updates reuse the task's notice delivery. Updates
+pause while an approval waits and while the answer streams, never follow the final
+answer, are not saved as the answer, and stop after 5 per turn or step. The
+`updates` setting chooses `quiet`, `frequent`, or `off`; see
+[Configuration](configuration.md#channel-policy).
 
 See [Inference And Background Work](../krabb-handbook/runtime.md#inference-and-background-work)
 for deadlines, admission, and background execution.

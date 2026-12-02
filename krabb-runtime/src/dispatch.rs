@@ -871,6 +871,8 @@ pub(crate) async fn execute_tool_with_registry(
                         .send(StreamNotice::Progress(route.message.clone()))
                         .await
                         .map_err(|_| "The progress receiver is unavailable.")?;
+
+                    registry.route.acknowledged.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
 
                 return Ok(ToolResult::text("Continue the work and return the complete answer."));

@@ -1801,7 +1801,8 @@ where
     let event = match notice {
         Notice::Text(text) => json!({"event": "text", "text": text}),
         Notice::Tool(name) => json!({"event": "tool", "name": name}),
-        Notice::System(text) | Notice::Status(text) => json!({"event": "system", "text": text}),
+        Notice::System(text) => json!({"event": "system", "text": text}),
+        Notice::Status(text) => json!({"event": "system", "text": text, "status": true}),
 
         Notice::Progress(text) => {
             json!({"event": "system", "text": text, "progress": true})
@@ -4756,6 +4757,27 @@ done"##;
         assert_eq!(result["event"], "system");
         assert_eq!(result["text"], "I'll verify the release notes.");
         assert_eq!(result["progress"], true);
+    }
+
+    #[tokio::test]
+    async fn a_status_line_is_a_system_event_marked_as_status() {
+        let (client_input, mut server_output) = duplex(1024);
+
+        write_stream_notice(
+            &mut server_output,
+            7,
+            super::super::StreamNotice::Status("Still working.".into()),
+        )
+        .await
+        .unwrap();
+
+        let response: IpcResponse =
+            jsonl::read(&mut BufReader::new(client_input), FRAME).await.unwrap().unwrap();
+
+        assert_eq!(
+            response.result.unwrap(),
+            json!({"event": "system", "text": "Still working.", "status": true})
+        );
     }
 
     #[tokio::test]

@@ -193,6 +193,8 @@ enum EngineEvent {
         text: String,
     },
     Progress(String),
+    /// The host's line about work still running, which belongs to no reply.
+    Status(String),
     DraftDiscarded,
     /// The final reply, which takes the draft's place at once because it does not continue it.
     DraftReplaced(String),
@@ -4977,12 +4979,18 @@ fn stream_text(request: Request) -> Option<String> {
     params["event"]["text"].as_str().map(str::to_owned)
 }
 
+/// The daemon's routing tool, whose step sends the acknowledgement.
+const ROUTING: &str = "task_classify";
+
 /// The progress lines shown since the last streamed text, and streamed text held back while it
 /// may only repeat one. A provider can stream the plan it also sent as a progress update, which
 /// would otherwise show the same line twice until the turn ends.
 #[derive(Default)]
 struct Echo {
     progress: Vec<String>,
+    /// The progress lines that text has moved past. The acknowledgement can overtake the text
+    /// streamed before it, so its line is one of these when its own step arrives.
+    passed: Vec<String>,
     held: String,
     repeated: bool,
 }
@@ -5034,6 +5042,7 @@ impl Echo {
 
             if !rest.is_empty() {
                 self.progress.clear();
+                self.passed.clear();
             }
 
             return rest;
@@ -5043,7 +5052,7 @@ impl Echo {
             return String::new();
         }
 
-        self.progress.clear();
+        self.passed.append(&mut self.progress);
         std::mem::take(&mut self.held)
     }
 
@@ -5055,9 +5064,17 @@ impl Echo {
         if repeated { String::new() } else { held }
     }
 
-    /// Forgets the step's progress lines and held text, since a tool step ends that text.
-    fn step(&mut self) {
-        self.progress.clear();
+    /// Forgets the held text, since a tool step ends that text, and the step's progress lines
+    /// unless KEPT: the acknowledgement's own step can follow its line, which the reply may
+    /// still repeat, also after the text that step ends has moved past it.
+    fn step(&mut self, kept: bool) {
+        if kept {
+            self.progress.append(&mut self.passed);
+        } else {
+            self.progress.clear();
+            self.passed.clear();
+        }
+
         self.held.clear();
         self.repeated = false;
     }
@@ -5242,7 +5259,7 @@ async fn control_as(
                     }
 
                     streamed.clear();
-                    echo.step();
+                    echo.step(value["name"] == ROUTING);
                     continue;
                 }
 
@@ -5251,8 +5268,13 @@ async fn control_as(
                         let notice = if value["progress"] == true {
                             echo.progress.push(text.to_owned());
                             EngineEvent::Progress(text.to_owned())
-                        } else {
+                        } else if value["status"] == true {
+                            EngineEvent::Status(text.to_owned())
+                        } else if system_output {
                             EngineEvent::SystemText(text.to_owned())
+                        } else {
+                            // A notice during a reply is the host's own line, never reply text.
+                            EngineEvent::ControlNotice(text.to_owned())
                         };
 
                         let _ = events.send(notice);
@@ -5397,6 +5419,7 @@ fn format_approval_notice(
     }
 
     message.push_str(&format!("\nApprove: /approve {id}\nDeny: /deny {id}"));
+
     message
 }
 
@@ -5409,6 +5432,7 @@ fn format_legacy_approval_notice(
     details: &str,
 ) -> String {
     let mut message = String::from("Approval needed.");
+
     message.push_str(&format!("\nTool: {}", single_line(tool)));
 
     if matches!(tool, "shell_run" | "shell") {
@@ -9154,6 +9178,72 @@ mod tests {
             [
                 super::EngineEvent::Progress("I'll check the news.".into()),
                 super::EngineEvent::AssistantText("I'll check the weather instead.".into()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_plan_streamed_after_an_acknowledgement_that_ended_a_draft_shows_once() {
+        let events = streamed_events(vec![
+            json!({"event":"text", "text":"Let me look."}),
+            json!({"event":"system", "progress":true, "text":"I'll check the news."}),
+            json!({"event":"tool", "name":"task_classify"}),
+            json!({"event":"text", "text":"I'll check the news. Here are the headlines."}),
+            json!({"done":true, "text":"Here are the headlines."}),
+        ])
+        .await;
+
+        assert_eq!(
+            events,
+            [
+                super::EngineEvent::AssistantText("Let me look.".into()),
+                super::EngineEvent::Progress("I'll check the news.".into()),
+                super::EngineEvent::DraftDiscarded,
+                super::EngineEvent::AssistantText("Here are the headlines.".into()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_plan_shows_once_when_the_acknowledgement_overtakes_the_opening() {
+        let events = streamed_events(vec![
+            json!({"event":"system", "progress":true, "text":"I'll check the news."}),
+            json!({"event":"text", "text":"Let me look."}),
+            json!({"event":"tool", "name":"task_classify"}),
+            json!({"event":"text", "text":"I'll check the news. Here are the headlines."}),
+            json!({"done":true, "text":"Here are the headlines."}),
+        ])
+        .await;
+
+        assert_eq!(
+            events,
+            [
+                super::EngineEvent::Progress("I'll check the news.".into()),
+                super::EngineEvent::AssistantText("Let me look.".into()),
+                super::EngineEvent::DraftDiscarded,
+                super::EngineEvent::AssistantText("Here are the headlines.".into()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn host_lines_during_a_reply_are_never_reply_text() {
+        let events = streamed_events(vec![
+            json!({"event":"system", "status":true, "text":"Still working."}),
+            json!({"event":"text", "text":"Here it is."}),
+            json!({"event":"system", "text":"Earlier conversation compacted for continuity."}),
+            json!({"done":true, "text":"Here it is."}),
+        ])
+        .await;
+
+        assert_eq!(
+            events,
+            [
+                super::EngineEvent::Status("Still working.".into()),
+                super::EngineEvent::AssistantText("Here it is.".into()),
+                super::EngineEvent::ControlNotice(
+                    "Earlier conversation compacted for continuity.".into()
+                ),
             ]
         );
     }

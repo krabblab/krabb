@@ -2739,6 +2739,145 @@ done
     let _ = fs::remove_dir_all(root);
 }
 
+/// Runs one conversation turn against a provider whose `generate` prints GENERATE, and
+/// returns the reply with the notices the turn sent.
+#[cfg(unix)]
+async fn provider_turn(label: &str, generate: &str) -> (String, Vec<String>) {
+    let provider_script = format!(
+        r#"
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\),"method".*/\1/p')
+    case "$line" in
+        *'"method":"hello"'*) printf '%s\n' '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"protocol":{{"major":0,"minor":1}},"id":"codex","version":"0.1.0","capabilities":["model"]}}}}' ;;
+        *'"method":"generate"'*)
+{generate}
+            ;;
+        *'"method":"shutdown"'*) printf '%s\n' '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"ok":true}}}}'; exit 0 ;;
+    esac
+done
+"#
+    );
+
+    let provider = Process::start_with("sh", ["-c", provider_script.as_str()]).await.unwrap();
+    let plugins = registry([provider]).await;
+    let provider = plugins.get("codex").await.unwrap();
+    let root = test_root(label);
+
+    fs::create_dir_all(&root).unwrap();
+
+    let sessions =
+        Arc::new(Mutex::new(super::state::Store::load(root.join("sessions.json")).unwrap()));
+
+    sessions.lock().unwrap().ensure("plan", "test").unwrap();
+
+    let stop = Stop::new();
+    let mut call = 1;
+    let mut failed_tool = None;
+    let (notices, mut events) = tokio::sync::mpsc::channel(32);
+
+    let seen = tokio::spawn(async move {
+        let mut seen = Vec::new();
+
+        while let Some(notice) = events.recv().await {
+            seen.push(match notice {
+                super::StreamNotice::Text(text) => format!("text: {text}"),
+                super::StreamNotice::Tool(name) => format!("tool: {name}"),
+                super::StreamNotice::Progress(text) => format!("progress: {text}"),
+                _ => "other".into(),
+            });
+        }
+
+        seen
+    });
+
+    let reply = answer(
+        &provider,
+        &plugins,
+        "test",
+        vec![Message {
+            id: "user".into(),
+            session: "plan".into(),
+            role: Role::User,
+            sender: Some("tui".into()),
+            content: vec![Content::Text { text: "Why did the build fail?".into() }],
+        }],
+        "plan",
+        "tui",
+        "plan",
+        None,
+        &sessions,
+        Some(&root),
+        &root,
+        true,
+        false,
+        false,
+        super::ApprovalMode::Auto,
+        Arc::new(super::AsyncMutex::new(super::approval::Gate::new().unwrap())),
+        &Cancellation::new(),
+        &stop,
+        tokio::time::Instant::now() + super::TURN_LIMIT,
+        &mut call,
+        &mut failed_tool,
+        None,
+        notices,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    let seen = seen.await.unwrap();
+
+    stop_registry(&plugins).await;
+
+    let _ = fs::remove_dir_all(root);
+
+    (reply.text.clone(), seen)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_acknowledgement_replaces_the_text_a_provider_streamed_before_it() {
+    let generate = r#"
+            printf '%s\n' '{"jsonrpc":"2.0","method":"event","params":{"event":{"kind":"text","text":"Let me look at the logs."}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":77,"method":"host/tool","params":{"name":"task_classify","args":{"kind":"thoughtful","message":"I will check the logs."}}}'
+            IFS= read -r tool_reply
+            printf '%s\n' '{"jsonrpc":"2.0","method":"event","params":{"event":{"kind":"text","text":"The disk is full."}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"text":"Let me look at the logs.\n\nThe disk is full.","stop":"stop"}}'
+"#;
+
+    let (reply, seen) = provider_turn("acknowledged-preamble", generate).await;
+
+    assert_eq!(reply, "The disk is full.");
+    assert!(seen.contains(&"progress: I will check the logs.".to_owned()));
+
+    // The acknowledgement goes out while earlier text may still be on its way, so only the
+    // draft's end is ordered against the text.
+    let stream = seen.iter().filter(|notice| !notice.starts_with("progress")).collect::<Vec<_>>();
+
+    assert_eq!(
+        stream,
+        ["text: Let me look at the logs.", "tool: task_classify", "text: The disk is full."]
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_provider_cannot_mark_an_acknowledgement_itself() {
+    let generate = r#"
+            printf '%s\n' '{"jsonrpc":"2.0","method":"event","params":{"event":{"kind":"text","text":"Let me look at the logs."}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","method":"krabb/acknowledged","params":null}'
+            printf '%s\n' '{"jsonrpc":"2.0","method":"event","params":{"event":{"kind":"text","text":"The disk is full."}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"text":"Let me look at the logs.\n\nThe disk is full.","stop":"stop"}}'
+"#;
+
+    let (reply, seen) = provider_turn("forged-acknowledgement", generate).await;
+
+    assert_eq!(reply, "Let me look at the logs.\n\nThe disk is full.");
+    assert_eq!(seen, ["text: Let me look at the logs.", "text: The disk is full."]);
+}
+
 #[test]
 fn schedule_add_parses_bounded_retries_and_missed_policy() {
     let root = test_root("schedule-add-options");
@@ -8122,6 +8261,72 @@ fn merges_streamed_text_without_duplication() {
     super::merge_stream(&mut reply, vec![note("Hello "), note("world")]);
 
     assert_eq!(reply.text, "Hello world");
+}
+
+#[test]
+fn drops_the_text_streamed_before_the_acknowledgement() {
+    let streamed = "I'll look at the logs first.The disk is full.";
+    let preamble = "I'll look at the logs first.".len();
+
+    let mut text = String::from("I'll look at the logs first.\n\nThe disk is full.");
+    let mut delivered = String::from(streamed);
+
+    super::drop_preamble(&mut text, &mut delivered, preamble);
+
+    assert_eq!(text, "The disk is full.");
+    assert_eq!(delivered, "The disk is full.");
+
+    let mut separated = String::from("I'll look at the logs first.\n\nThe disk is full.");
+    let mut delivered = separated.clone();
+
+    super::drop_preamble(&mut separated, &mut delivered, preamble);
+
+    assert_eq!(separated, "The disk is full.");
+    assert_eq!(delivered, "The disk is full.");
+
+    let mut merged = String::from(streamed);
+    let mut delivered = String::from(streamed);
+
+    super::drop_preamble(&mut merged, &mut delivered, preamble);
+
+    assert_eq!(merged, "The disk is full.");
+    assert_eq!(delivered, "The disk is full.");
+}
+
+#[test]
+fn keeps_a_reply_that_the_acknowledgement_does_not_split() {
+    let preamble = "I'll look at the logs first.";
+
+    let mut whole = String::from(preamble);
+    let mut delivered = String::from(preamble);
+
+    super::drop_preamble(&mut whole, &mut delivered, preamble.len());
+
+    assert_eq!(whole, preamble);
+    assert_eq!(delivered, preamble);
+
+    let mut reworded = String::from("The disk is full.");
+    let mut delivered = String::from("I'll look at the logs first.The disk is full.");
+
+    super::drop_preamble(&mut reworded, &mut delivered, preamble.len());
+
+    assert_eq!(reworded, "The disk is full.");
+    assert!(delivered.starts_with(preamble));
+
+    let mut alike = String::from("OK.The disk is full.");
+    let mut delivered = String::from("OK.Checking.OK.The disk is full.");
+
+    super::drop_preamble(&mut alike, &mut delivered, "OK.".len());
+
+    assert_eq!(alike, "OK.The disk is full.");
+
+    let mut unmarked = String::from("The disk is full.");
+    let mut delivered = String::from("The disk is full.");
+
+    super::drop_preamble(&mut unmarked, &mut delivered, 0);
+
+    assert_eq!(unmarked, "The disk is full.");
+    assert_eq!(delivered, "The disk is full.");
 }
 
 #[test]

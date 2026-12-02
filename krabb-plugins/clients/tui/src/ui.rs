@@ -237,6 +237,31 @@ struct Draft {
     output: Option<(u64, usize)>,
     reply_pending: bool,
     reply_system: bool,
+    /// Whether the last range starts with a label of its own, so an entry can go above it.
+    labelled: bool,
+}
+
+impl Draft {
+    /// Moves the ranges from FROM onward after BYTES were added there, or removed.
+    fn shift(&mut self, from: usize, bytes: usize, added: bool) {
+        for range in self.ranges.iter_mut().filter(|range| range.start >= from) {
+            if added {
+                range.start += bytes;
+                range.end += bytes;
+            } else {
+                // A range can start inside a separator that went with the bytes removed.
+                range.start = range.start.saturating_sub(bytes);
+                range.end = range.end.saturating_sub(bytes);
+            }
+        }
+    }
+}
+
+/// The host's line about work still running, as the transcript bytes it occupies. Only one
+/// shows at a time, and none outlives its turn, since the saved session never holds it.
+struct HostLine {
+    range: std::ops::Range<usize>,
+    block: String,
 }
 
 #[derive(Default)]
@@ -244,6 +269,10 @@ struct App {
     transcript: String,
     transcript_trimmed: usize,
     draft: Option<Draft>,
+    host_line: Option<HostLine>,
+    /// The messages of the last snapshot drawn, by ID, so an event about one of them does not
+    /// draw it again.
+    drawn: HashSet<String>,
     transcript_generation: u64,
     transcript_layout: Option<TranscriptLayout>,
     /// The last layout after the transcript changed, kept apart from the live one so nothing
@@ -818,6 +847,7 @@ where
                         app.compaction_active = false;
                         app.reply_pending = false;
                         app.reply_system = false;
+                        app.settle();
                         app.pending_model = None;
                         app.pending_workspace = None;
                         app.pending_clear = false;
@@ -866,6 +896,7 @@ where
                         app.generation_active = false;
                         app.compaction_active = false;
                         app.reply_pending = false;
+                        app.settle();
 
                         persist_pending(&home, &mut app, host).await;
 
@@ -932,6 +963,8 @@ where
                 }
 
                 crate::EngineEvent::Progress(text) => app.push_progress(&text),
+
+                crate::EngineEvent::Status(text) => app.push_status(&text),
 
                 crate::EngineEvent::DraftDiscarded => app.discard_draft(),
 
@@ -4564,6 +4597,7 @@ impl App {
         self.status = if interrupted { "Generation interrupted" } else { "Ready" }.into();
         self.interrupted_at = interrupted.then(Instant::now);
         self.dismiss_approvals();
+        self.settle();
 
         if interrupted {
             self.pending_interactions.clear();
@@ -4835,6 +4869,8 @@ impl App {
 
             crate::EngineEvent::Progress(text) => self.push_progress(&text),
 
+            crate::EngineEvent::Status(text) => self.push_status(&text),
+
             crate::EngineEvent::DraftDiscarded => self.discard_draft(),
 
             crate::EngineEvent::DraftReplaced(text) => return self.replace_draft(text),
@@ -4855,7 +4891,9 @@ impl App {
         self.session_working = session.working;
         self.queue = session.queue;
         self.transcript = render_messages(&session.messages, &self.name);
+        self.drawn = session.messages.iter().map(|message| message.id.clone()).collect();
         self.draft = None;
+        self.host_line = None;
         self.clear_transcript_selection();
         self.dismiss_approvals();
         self.invalidate_transcript_layout();
@@ -4957,7 +4995,9 @@ impl App {
 
         if self.pending_clear && self.context_output.contains("Conversation cleared.") {
             self.transcript.clear();
+            self.drawn.clear();
             self.draft = None;
+            self.host_line = None;
             self.invalidate_transcript_layout();
             self.transcript_scroll.follow_latest();
             self.pending_clear = false;
@@ -5144,6 +5184,12 @@ impl App {
         }
 
         self.push_output(value);
+
+        // A reply still streaming continues under its own label, not under this answer.
+        if self.generation_active {
+            self.reply_pending = true;
+            self.reply_system = false;
+        }
     }
 
     fn push_assistant_output(&mut self, value: String) -> Vec<SavedInteraction> {
@@ -5187,16 +5233,22 @@ impl App {
                     .map(|item| (self.interaction_sequence, item.output.len())),
                 reply_pending: self.reply_pending,
                 reply_system: self.reply_system,
+                labelled: false,
             });
         }
 
+        let labelled = self.reply_pending;
         let interactions = self.push_assistant_output(value);
         let end = self.transcript_end();
 
         if let Some(draft) = &mut self.draft {
             match draft.ranges.last_mut() {
                 Some(last) if last.end == start => last.end = end,
-                _ => draft.ranges.push(start..end),
+
+                _ => {
+                    draft.ranges.push(start..end);
+                    draft.labelled = labelled;
+                }
             }
         }
 
@@ -5237,6 +5289,8 @@ impl App {
             let (start, end) = (local(range.start), local(range.end));
             self.transcript.replace_range(start..end, "");
 
+            let mut removed = end - start;
+
             // A later message keeps its own separator, so drop the one the draft left behind.
             let mut start = start;
 
@@ -5246,6 +5300,14 @@ impl App {
             {
                 start -= 1;
                 self.transcript.remove(start);
+                removed += 1;
+            }
+
+            if let Some(line) = &mut self.host_line
+                && line.range.start >= range.end
+            {
+                line.range.start -= removed;
+                line.range.end -= removed;
             }
         }
 
@@ -5286,9 +5348,10 @@ impl App {
     }
 
     fn push_system(&mut self, value: &str) {
-        self.push_system_label();
         let text = normalize_output(format!("{value}\n"));
-        self.append_visible(&text);
+        let label = format_role_label("System", Some(&current_timestamp()));
+
+        self.push_entry(&label, &text);
 
         // The daemon refuses appends during a turn, and saving later would misplace the notice.
         if !text.trim().is_empty() && !self.generation_active {
@@ -5301,18 +5364,24 @@ impl App {
         }
 
         if self.generation_active {
-            self.reply_pending = true;
-            self.reply_system = false;
             self.approval_reply_pending = value == "Approval accepted.";
         }
     }
 
     /// Shows a queued message as sent when its turn starts here, and takes it off the queue.
+    /// The daemon moves the message into the session before the turn starts, so a snapshot
+    /// drawn in between already shows it.
     fn start_queued(&mut self, id: &str, text: &str) {
         self.queue.retain(|item| item.id != id);
 
         self.transcript_scroll.follow_latest();
-        self.push_user(text);
+
+        if !self.drawn.contains(id) {
+            self.push_user(text);
+        }
+
+        self.reply_pending = true;
+        self.reply_system = false;
         self.begin_interaction(text);
     }
 
@@ -5340,23 +5409,147 @@ impl App {
     }
 
     fn push_progress(&mut self, value: &str) {
-        self.push_assistant_label();
-        self.append_visible(&normalize_output(format!("{value}\n")));
+        let label = format_role_label(&self.name, Some(&current_timestamp()));
 
-        if self.generation_active {
-            self.reply_pending = true;
-            self.reply_system = false;
-        }
+        self.push_notice(&label, value);
     }
 
     fn push_control_notice(&mut self, value: &str) {
-        self.push_system_label();
-        self.append_visible(&normalize_output(format!("{value}\n")));
+        let label = format_role_label("System", Some(&current_timestamp()));
+
+        self.push_notice(&label, value);
+    }
+
+    /// Shows the host's line about work still running in place of the one before it.
+    fn push_status(&mut self, value: &str) {
+        self.clear_status();
+
+        let label = format_role_label("System", Some(&current_timestamp()));
+        let range = self.push_notice(&label, value);
+        let block = self.visible(&range).unwrap_or_default().to_owned();
+
+        self.host_line = Some(HostLine { range, block });
+    }
+
+    /// Lets go of what belongs to the turn alone. A later turn's lines never land beside this
+    /// one's draft, and the saved session never holds the status line.
+    fn settle(&mut self) {
+        self.clear_status();
+        self.draft = None;
+    }
+
+    /// Takes the status line out of the transcript, unless its bytes are no longer where it
+    /// was drawn, which leaves the transcript as it is for the next snapshot to settle.
+    fn clear_status(&mut self) {
+        let Some(line) = self.host_line.take() else {
+            return;
+        };
+
+        if self.visible(&line.range) != Some(line.block.as_str()) {
+            return;
+        }
+
+        let start = line.range.start - self.transcript_trimmed;
+        let mut end = line.range.end - self.transcript_trimmed;
+
+        // At the top of the transcript the separator that follows the line goes with it.
+        while start == 0 && self.transcript[end..].starts_with('\n') {
+            end += 1;
+        }
+
+        let removed = end - start;
+
+        self.clear_transcript_selection();
+        self.transcript.replace_range(start..end, "");
+
+        if let Some(draft) = &mut self.draft {
+            draft.shift(line.range.end, removed, false);
+        }
+
+        self.invalidate_transcript_layout();
+    }
+
+    /// The visible transcript bytes at RANGE, which counts bytes trimmed from the front.
+    fn visible(&self, range: &std::ops::Range<usize>) -> Option<&str> {
+        let start = range.start.checked_sub(self.transcript_trimmed)?;
+        let end = range.end.checked_sub(self.transcript_trimmed)?;
+
+        self.transcript.get(start..end)
+    }
+
+    /// Shows a line that is not part of the reply, and returns the bytes it occupies.
+    fn push_notice(&mut self, label: &str, value: &str) -> std::ops::Range<usize> {
+        let text = normalize_output(format!("{value}\n"));
+
+        self.push_entry(label, &text)
+    }
+
+    /// Adds an entry of its own under LABEL: above the reply being streamed, so that reply
+    /// stays one entry under its own label whatever arrives meanwhile, or else at the end,
+    /// where the reply that follows needs a label again. Returns the bytes the entry occupies.
+    fn push_entry(&mut self, label: &str, text: &str) -> std::ops::Range<usize> {
+        let body = text.trim_end_matches('\n');
+
+        if let Some((reply, at)) = self.open_reply() {
+            // At the top of the transcript no separator precedes the reply's label, so the
+            // entry brings the one that follows it.
+            let block = if at == 0 {
+                format!("{label}\n{body}\n\n")
+            } else {
+                format!("\n\n{label}\n{body}")
+            };
+
+            self.clear_transcript_selection();
+            self.transcript.insert_str(at, &block);
+
+            if let Some(draft) = &mut self.draft {
+                draft.shift(reply, block.len(), true);
+            }
+
+            self.invalidate_transcript_layout();
+
+            // The separator belongs to neither entry, so a later one can go between them.
+            let start = at + self.transcript_trimmed;
+            let end = start + block.trim_end_matches('\n').len();
+
+            return start..end;
+        }
+
+        let start = self.push_label(label);
+
+        self.append_visible(text);
+
+        // The line break that ends the entry is not its own, since the next label replaces it.
+        let end = self.transcript_end() - (text.len() - body.len()).min(1);
 
         if self.generation_active {
             self.reply_pending = true;
             self.reply_system = false;
         }
+
+        start..end
+    }
+
+    /// Where the reply being streamed starts, and where in the visible transcript an entry
+    /// above it goes, when that reply ends the transcript under a label of its own that is
+    /// still in view.
+    fn open_reply(&self) -> Option<(usize, usize)> {
+        let draft = self.draft.as_ref().filter(|draft| draft.labelled)?;
+        let reply = draft.ranges.last()?;
+
+        let open =
+            self.generation_active && reply.end == self.transcript_end() && reply.start < reply.end;
+
+        let mut at = reply.start.checked_sub(self.transcript_trimmed).filter(|_| open)?;
+
+        // The reply's range can start inside the blank line that separates it.
+        while self.transcript.get(..at)?.ends_with('\n') {
+            at -= 1;
+        }
+
+        let separated = at == 0 || self.transcript[at..].starts_with("\n\n");
+
+        separated.then_some((reply.start, at))
     }
 
     fn push_system_output(&mut self, value: &str) {
@@ -5392,7 +5585,8 @@ impl App {
         self.push_label(&label);
     }
 
-    fn push_label(&mut self, label: &str) {
+    /// Starts an entry under LABEL and returns where it starts, before its separator.
+    fn push_label(&mut self, label: &str) -> usize {
         self.reveal_all();
 
         while self.transcript.ends_with('\n') {
@@ -5415,6 +5609,8 @@ impl App {
 
         self.transcript.push_str(label);
         self.transcript.push('\n');
+
+        end
     }
 
     fn remember_input(&mut self, value: &str) {
@@ -6159,6 +6355,339 @@ mod tests {
             "Krabb | {}\n",
             super::message_timestamp(&messages[1].id).unwrap()
         )));
+    }
+
+    /// A turn in a transcript that already shows the person's message.
+    fn asked(question: &str) -> App {
+        let mut app = App { name: "Krabb".into(), session: "tui".into(), ..App::default() };
+
+        app.push_user(question);
+        app.begin_interaction(question);
+        app.reply_pending = true;
+        app.apply_engine_event(crate::EngineEvent::GenerationStarted);
+
+        app
+    }
+
+    fn finish(app: &mut App) {
+        app.apply_engine_event(crate::EngineEvent::AssistantFinished);
+        app.apply_engine_event(crate::EngineEvent::GenerationFinished { interrupted: false });
+    }
+
+    /// The transcript the saved session draws, from each message's ID, role, sender and text.
+    fn saved(messages: &[(&str, krabb_core::types::Role, Option<&str>, &str)]) -> String {
+        let messages = messages
+            .iter()
+            .map(|(id, role, sender, text)| krabb_core::types::Message {
+                id: (*id).into(),
+                session: "tui".into(),
+                role: role.clone(),
+                sender: sender.map(str::to_owned),
+                content: vec![krabb_core::types::Content::Text { text: (*text).into() }],
+            })
+            .collect::<Vec<_>>();
+
+        super::render_messages(&messages, "Krabb")
+    }
+
+    /// TRANSCRIPT without the times in its labels, which a live line and a saved one take
+    /// from different clocks.
+    fn untimed(transcript: &str) -> String {
+        transcript
+            .trim_end()
+            .lines()
+            .map(|line| match line.split_once(" | ") {
+                Some((label @ ("You" | "Krabb" | "System"), _)) => label,
+                _ => line,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn an_acknowledgement_and_a_reworded_opening_show_the_plan_once() {
+        use krabb_core::types::Role;
+
+        let mut app = asked("Why did the build fail?");
+
+        app.apply_engine_event(crate::EngineEvent::AssistantText("Let me look at the ".into()));
+        app.apply_engine_event(crate::EngineEvent::Progress("I will check the logs.".into()));
+        app.apply_engine_event(crate::EngineEvent::AssistantText("logs first.".into()));
+
+        // The acknowledgement goes above the opening it interrupts, so that opening stays one
+        // entry instead of becoming a third one under a new label.
+
+        assert_eq!(
+            untimed(&app.transcript),
+            "You\nWhy did the build fail?\n\nKrabb\nI will check the logs.\n\n\
+             Krabb\nLet me look at the logs first."
+        );
+
+        app.apply_engine_event(crate::EngineEvent::DraftDiscarded);
+        app.apply_engine_event(crate::EngineEvent::AssistantText("The disk is full.".into()));
+        finish(&mut app);
+
+        let saved = saved(&[
+            ("tui-user-1763243400000000000-1", Role::User, None, "Why did the build fail?"),
+            ("progress-at-1763243401000000000", Role::Assistant, None, "I will check the logs."),
+            ("tui-assistant-1763243460000000000-1", Role::Assistant, None, "The disk is full."),
+        ]);
+
+        assert_eq!(untimed(&app.transcript), untimed(&saved));
+        assert_eq!(app.transcript.matches("logs").count(), 1);
+    }
+
+    #[test]
+    fn a_status_line_stays_under_system_and_the_reply_under_its_own_label() {
+        use krabb_core::types::Role;
+
+        let mut app = asked("Summarize the report.");
+
+        app.apply_engine_event(crate::EngineEvent::Status("Still working.".into()));
+        app.apply_engine_event(crate::EngineEvent::AssistantText("The report ".into()));
+
+        assert_eq!(
+            untimed(&app.transcript),
+            "You\nSummarize the report.\n\nSystem\nStill working.\n\nKrabb\nThe report"
+        );
+
+        app.apply_engine_event(crate::EngineEvent::Status("Still working: 2 pages read.".into()));
+        app.apply_engine_event(crate::EngineEvent::AssistantText("covers three risks.".into()));
+
+        // A later line takes the earlier one's place, above the reply it would otherwise split.
+
+        assert_eq!(
+            untimed(&app.transcript),
+            "You\nSummarize the report.\n\nSystem\nStill working: 2 pages read.\n\n\
+             Krabb\nThe report covers three risks."
+        );
+
+        finish(&mut app);
+
+        let saved = saved(&[
+            ("tui-user-1763243400000000000-1", Role::User, None, "Summarize the report."),
+            (
+                "tui-assistant-1763243460000000000-1",
+                Role::Assistant,
+                None,
+                "The report covers three risks.",
+            ),
+        ]);
+
+        assert_eq!(untimed(&app.transcript), untimed(&saved));
+    }
+
+    #[test]
+    fn a_status_line_outlives_a_discarded_draft_and_leaves_with_the_reply() {
+        let mut app = asked("Summarize the report.");
+
+        app.apply_engine_event(crate::EngineEvent::AssistantText("I'll read it.".into()));
+        app.apply_engine_event(crate::EngineEvent::ControlNotice("Message queued.".into()));
+        app.apply_engine_event(crate::EngineEvent::DraftDiscarded);
+        app.apply_engine_event(crate::EngineEvent::Status("Still working.".into()));
+        app.apply_engine_event(crate::EngineEvent::AssistantText("Three risks.".into()));
+        app.apply_engine_event(crate::EngineEvent::DraftDiscarded);
+
+        assert_eq!(
+            untimed(&app.transcript),
+            "You\nSummarize the report.\n\nSystem\nMessage queued.\n\nSystem\nStill working."
+        );
+
+        app.apply_engine_event(crate::EngineEvent::AssistantText("It covers three risks.".into()));
+        finish(&mut app);
+
+        assert_eq!(
+            untimed(&app.transcript),
+            "You\nSummarize the report.\n\nSystem\nMessage queued.\n\n\
+             Krabb\nIt covers three risks."
+        );
+    }
+
+    #[test]
+    fn a_status_line_after_a_discarded_draft_is_still_found_and_removed() {
+        let mut app = asked("Summarize the report.");
+
+        // A notice after the draft closes it, so the status line lands below the draft and
+        // moves when the draft goes.
+        app.apply_engine_event(crate::EngineEvent::AssistantText("I'll read it.".into()));
+        app.push_user("Also the appendix.");
+        app.apply_engine_event(crate::EngineEvent::Status("Still working.".into()));
+        app.apply_engine_event(crate::EngineEvent::DraftDiscarded);
+
+        assert_eq!(
+            untimed(&app.transcript),
+            "You\nSummarize the report.\n\nYou\nAlso the appendix.\n\nSystem\nStill working."
+        );
+
+        finish(&mut app);
+
+        assert_eq!(
+            untimed(&app.transcript),
+            "You\nSummarize the report.\n\nYou\nAlso the appendix."
+        );
+    }
+
+    #[test]
+    fn a_line_never_lands_inside_reply_text_that_has_no_label_of_its_own() {
+        let mut app = asked("Summarize the report.");
+
+        // Text that continues under an earlier label has no place above it for an entry, so
+        // the line goes to the end and the reply takes a label again.
+        app.apply_engine_event(crate::EngineEvent::AssistantText("The report ".into()));
+        app.push_user("Hurry.");
+        app.reply_pending = false;
+        app.apply_engine_event(crate::EngineEvent::AssistantText("covers ".into()));
+        app.apply_engine_event(crate::EngineEvent::Progress("Reading the appendix.".into()));
+        app.apply_engine_event(crate::EngineEvent::AssistantText("three risks.".into()));
+
+        assert!(untimed(&app.transcript).ends_with(
+            "You\nHurry.\ncovers \n\nKrabb\nReading the appendix.\n\nKrabb\nthree risks."
+        ));
+    }
+
+    #[test]
+    fn a_status_line_at_the_top_leaves_when_an_update_followed_it() {
+        let mut app = App { name: "Krabb".into(), session: "tui".into(), ..App::default() };
+
+        app.begin_interaction("Summarize the report.");
+        app.reply_pending = true;
+        app.apply_engine_event(crate::EngineEvent::GenerationStarted);
+
+        // With the reply first in view, the status line brings the separator below it, which
+        // the update that follows must not take for part of that line.
+        app.apply_engine_event(crate::EngineEvent::AssistantText("The report ".into()));
+        app.apply_engine_event(crate::EngineEvent::Status("Still working.".into()));
+        app.apply_engine_event(crate::EngineEvent::Progress("Reading the appendix.".into()));
+        app.apply_engine_event(crate::EngineEvent::AssistantText("covers three risks.".into()));
+
+        assert_eq!(
+            untimed(&app.transcript),
+            "System\nStill working.\n\nKrabb\nReading the appendix.\n\n\
+             Krabb\nThe report covers three risks."
+        );
+
+        finish(&mut app);
+
+        assert_eq!(
+            untimed(&app.transcript),
+            "Krabb\nReading the appendix.\n\nKrabb\nThe report covers three risks."
+        );
+    }
+
+    #[test]
+    fn a_status_line_that_opens_the_transcript_leaves_the_reply_whole() {
+        let mut app = App { name: "Krabb".into(), session: "tui".into(), ..App::default() };
+
+        app.begin_interaction("Summarize the report.");
+        app.reply_pending = true;
+        app.apply_engine_event(crate::EngineEvent::GenerationStarted);
+
+        app.apply_engine_event(crate::EngineEvent::Status("Still working.".into()));
+        app.apply_engine_event(crate::EngineEvent::AssistantText("The report ".into()));
+        app.apply_engine_event(crate::EngineEvent::Status("Still working: 2 pages read.".into()));
+        app.apply_engine_event(crate::EngineEvent::AssistantText("covers three risks.".into()));
+
+        assert_eq!(
+            untimed(&app.transcript),
+            "System\nStill working: 2 pages read.\n\nKrabb\nThe report covers three risks."
+        );
+
+        // The draft still knows where the reply is once the first line is gone from above it.
+        app.apply_engine_event(crate::EngineEvent::DraftDiscarded);
+        finish(&mut app);
+
+        assert_eq!(untimed(&app.transcript), "");
+    }
+
+    #[test]
+    fn a_status_line_that_moved_out_of_place_leaves_the_transcript_alone() {
+        let mut app = asked("Summarize the report.");
+
+        app.apply_engine_event(crate::EngineEvent::Status("Still working.".into()));
+        app.transcript.insert_str(0, "Earlier.\n\n");
+
+        let before = app.transcript.clone();
+
+        finish(&mut app);
+
+        assert_eq!(app.transcript, before);
+        assert!(app.host_line.is_none());
+    }
+
+    #[test]
+    fn a_typed_out_reply_keeps_its_label_when_a_line_arrives_above_it() {
+        let mut app = asked("Summarize the report.");
+
+        app.typewriter = true;
+        app.apply_engine_event(crate::EngineEvent::AssistantText("The report ".into()));
+        app.apply_engine_event(crate::EngineEvent::Status("Still working.".into()));
+        app.apply_engine_event(crate::EngineEvent::AssistantText("covers three risks.".into()));
+
+        assert!(!app.reveal_queue.is_empty());
+
+        finish(&mut app);
+        app.reveal_all();
+
+        assert_eq!(
+            untimed(&app.transcript),
+            "You\nSummarize the report.\n\nKrabb\nThe report covers three risks."
+        );
+    }
+
+    #[test]
+    fn a_queued_message_a_snapshot_already_drew_is_not_drawn_again() {
+        use krabb_core::types::{Content, Message, Role};
+
+        let message = |id: &str, role: Role, text: &str| Message {
+            id: id.into(),
+            session: "tui".into(),
+            role,
+            sender: None,
+            content: vec![Content::Text { text: text.into() }],
+        };
+
+        let mut app = App { name: "Krabb".into(), session: "tui".into(), ..App::default() };
+
+        // The daemon moves a queued message into the session before its turn starts here, so
+        // a snapshot taken in between already holds it.
+        let applied = app.refresh_session(super::SessionView {
+            id: "tui".into(),
+            model: "test".into(),
+            workspace: None,
+            context_usage: None,
+            messages: vec![
+                message("tui-user-1763243400000000000-1", Role::User, "Check Rome."),
+                message("tui-assistant-1763243460000000000-1", Role::Assistant, "Sunny."),
+                message("tui-user-1763243470000000000-2", Role::User, "And Milan?"),
+            ],
+            working: true,
+            queue: Vec::new(),
+        });
+
+        assert!(applied);
+
+        app.apply_engine_event(crate::EngineEvent::QueueStarted {
+            id: "tui-user-1763243470000000000-2".into(),
+            text: "And Milan?".into(),
+        });
+
+        assert_eq!(app.transcript.matches("And Milan?").count(), 1);
+        assert_eq!(app.pending_interactions.len(), 1);
+
+        app.apply_engine_event(crate::EngineEvent::GenerationStarted);
+        app.apply_engine_event(crate::EngineEvent::AssistantText("Foggy.".into()));
+
+        assert!(untimed(&app.transcript).ends_with("You\nAnd Milan?\n\nKrabb\nFoggy."));
+
+        // A message no snapshot drew is still shown when its turn starts.
+        finish(&mut app);
+
+        app.apply_engine_event(crate::EngineEvent::QueueStarted {
+            id: "tui-user-1763243480000000000-3".into(),
+            text: "And Turin?".into(),
+        });
+
+        assert_eq!(app.transcript.matches("And Turin?").count(), 1);
     }
 
     #[test]
