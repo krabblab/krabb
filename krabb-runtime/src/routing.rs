@@ -66,6 +66,9 @@ pub(super) struct State {
     pub kind: watch::Sender<Kind>,
     pub gate: AsyncMutex<()>,
     pub announced: std::sync::atomic::AtomicBool,
+    /// Set when the acknowledgement goes out, until the stream marks where it replaced the
+    /// text before it.
+    pub acknowledged: std::sync::atomic::AtomicBool,
     pub background: std::sync::atomic::AtomicBool,
     pub pace: watch::Sender<progress::Pace>,
 }
@@ -77,6 +80,7 @@ impl Default for State {
             kind: watch::channel(Kind::Fast).0,
             gate: AsyncMutex::new(()),
             announced: std::sync::atomic::AtomicBool::new(false),
+            acknowledged: std::sync::atomic::AtomicBool::new(false),
             background: std::sync::atomic::AtomicBool::new(false),
             pace: watch::channel(progress::Pace::default()).0,
         }

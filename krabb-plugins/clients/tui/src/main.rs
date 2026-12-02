@@ -193,6 +193,8 @@ enum EngineEvent {
         text: String,
     },
     Progress(String),
+    /// The host's line about work still running, which belongs to no reply.
+    Status(String),
     DraftDiscarded,
     /// The final reply, which takes the draft's place at once because it does not continue it.
     DraftReplaced(String),
@@ -5251,8 +5253,13 @@ async fn control_as(
                         let notice = if value["progress"] == true {
                             echo.progress.push(text.to_owned());
                             EngineEvent::Progress(text.to_owned())
-                        } else {
+                        } else if value["status"] == true {
+                            EngineEvent::Status(text.to_owned())
+                        } else if system_output {
                             EngineEvent::SystemText(text.to_owned())
+                        } else {
+                            // A notice during a reply is the host's own line, never reply text.
+                            EngineEvent::ControlNotice(text.to_owned())
                         };
 
                         let _ = events.send(notice);
@@ -9154,6 +9161,28 @@ mod tests {
             [
                 super::EngineEvent::Progress("I'll check the news.".into()),
                 super::EngineEvent::AssistantText("I'll check the weather instead.".into()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn host_lines_during_a_reply_are_never_reply_text() {
+        let events = streamed_events(vec![
+            json!({"event":"system", "status":true, "text":"Still working."}),
+            json!({"event":"text", "text":"Here it is."}),
+            json!({"event":"system", "text":"Earlier conversation compacted for continuity."}),
+            json!({"done":true, "text":"Here it is."}),
+        ])
+        .await;
+
+        assert_eq!(
+            events,
+            [
+                super::EngineEvent::Status("Still working.".into()),
+                super::EngineEvent::AssistantText("Here it is.".into()),
+                super::EngineEvent::ControlNotice(
+                    "Earlier conversation compacted for continuity.".into()
+                ),
             ]
         );
     }

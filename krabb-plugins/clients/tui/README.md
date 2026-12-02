@@ -90,9 +90,12 @@ Approval prompts close when you answer them or after five minutes, when the daem
 expires them.
 Notices Krabb writes itself, such as retries, failures, and approval results, appear
 as System rather than as your Krabb.
-While a long reply or task runs, short updates such as "Still working: 4 pages
-read" appear as progress lines before the answer. Set `updates = "frequent"` or
-`"off"` under `[clients.tui]` to change how often they appear.
+While a long reply or task runs, short updates appear above the answer. Krabb's own
+updates stay in the conversation. A host line such as "Still working: 4 pages read"
+shows as System, gives way to the next one, and leaves when the reply is complete.
+The reply stays one message under Krabb's name whatever arrives while it streams.
+Set `updates = "frequent"` or `"off"` under `[clients.tui]` to change how often
+updates appear.
 
 Attach images, PDFs, text or code files, and audio with `/attach <path>` or by
 pasting or dragging their absolute paths into the prompt, or attach a clipboard
@@ -117,7 +120,8 @@ on light and dark themes. With `NO_COLOR` set, bold, italic, and underline still
 keywords, comments, and links.
 Formatting stays readable while replies stream and when revisiting saved sessions: a
 link or table appears whole once it is complete instead of as half-typed markup, and a
-plan the model also sent as a progress update shows once.
+plan the model also sent as a progress update shows once. The conversation on screen
+matches the saved session when a reply ends, so reopening it changes nothing.
 Krabb wraps each message once and re-wraps only the one that changes, so long
 conversations and fast streaming stay smooth. Input and system command output remain
 literal.
