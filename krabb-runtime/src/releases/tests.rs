@@ -164,17 +164,32 @@ fn pre_release_hosts_take_the_newest_release_from_the_list() {
 
     let location = format!("file://{}", root.join("releases.json").display());
 
-    assert_eq!(super::newest_from(&location, "linux", "x86_64").unwrap(), "0.1.0-rc.5");
+    let newest = |prereleases| super::newest_from(&location, "linux", "x86_64", prereleases);
 
-    let missing = super::newest_from(&location, "macos", "aarch64").unwrap_err().to_string();
+    assert_eq!(newest(true).unwrap().as_deref(), Some("0.1.0-rc.5"));
+
+    // The stable channel waits for the first stable release instead of failing.
+    assert_eq!(newest(false).unwrap(), None);
+
+    let missing = super::newest_from(&location, "macos", "aarch64", true).unwrap_err().to_string();
 
     assert!(missing.ends_with("with `krabb update <version>`."), "{missing}");
 
     let unavailable = format!("file://{}", root.join("missing.json").display());
-    let error = super::newest_from(&unavailable, "linux", "x86_64").unwrap_err().to_string();
+    let error = super::newest_from(&unavailable, "linux", "x86_64", false).unwrap_err().to_string();
 
     assert!(error.starts_with("The release list is unavailable:"), "{error}");
     assert!(error.ends_with("with `krabb update <version>`."), "{error}");
+
+    let stable = serde_json::json!([
+        {"tag_name": "v0.1.1-rc.1", "prerelease": true, "assets": [{"name": asset("0.1.1-rc.1")}]},
+        {"tag_name": "v0.1.0", "assets": [{"name": asset("0.1.0")}]}
+    ]);
+
+    fs::write(root.join("releases.json"), stable.to_string()).unwrap();
+
+    assert_eq!(newest(false).unwrap().as_deref(), Some("0.1.0"));
+    assert_eq!(newest(true).unwrap().as_deref(), Some("0.1.1-rc.1"));
 
     let _ = fs::remove_dir_all(root);
 }

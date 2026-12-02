@@ -162,28 +162,30 @@ pub(crate) fn valid_branch(name: &str) -> bool {
         && name.bytes().all(allowed)
 }
 
-/// The commands that uninstall Krabb and install it again from CHANNEL, with ENVIRONMENT the
+/// The commands that uninstall Krabb and install it again with ENVIRONMENT, the variables the
 /// installer reads, keeping the home.
 pub(crate) fn reinstall(environment: &[(&str, &str)]) -> String {
-    if cfg!(windows) {
+    let (uninstall, install) = if cfg!(windows) {
         let variables = environment
             .iter()
             .map(|(name, value)| format!("$env:{name}='{value}'; "))
             .collect::<String>();
 
-        format!(
-            "Reinstall Krabb, which keeps your home, with these commands in PowerShell:\n  irm \
-             {UNINSTALL_PS1} | iex\n  {variables}irm {INSTALL_PS1} | iex"
-        )
+        (format!("irm {UNINSTALL_PS1} | iex"), format!("{variables}irm {INSTALL_PS1} | iex"))
     } else {
         let variables =
             environment.iter().map(|(name, value)| format!("{name}={value} ")).collect::<String>();
 
-        format!(
-            "Reinstall Krabb, which keeps your home, with these commands:\n  curl -fsSL \
-             {UNINSTALL_SH} | sh\n  curl -fsSL {INSTALL_SH} | {variables}sh"
+        (
+            format!("curl -fsSL {UNINSTALL_SH} | sh"),
+            format!("curl -fsSL {INSTALL_SH} | {variables}sh"),
         )
-    }
+    };
+
+    format!(
+        "Reinstall Krabb, which keeps your home: uninstall it with `{uninstall}`, then install \
+         it with `{install}`."
+    )
 }
 
 #[cfg(test)]

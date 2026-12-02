@@ -28,24 +28,28 @@ pub(super) fn parts(source: &str) -> Option<(&str, &str)> {
 }
 
 /// The newest release that publishes the host for this target: the newest stable release, or
-/// with PRERELEASES the newest of any kind, which `releases/latest` skips. A configured release
-/// base names the one release to use.
-pub(super) fn latest(prereleases: bool) -> Result<String, Error> {
+/// with PRERELEASES the newest of any kind, which `releases/latest` skips. None means the
+/// stable channel has no release yet. A configured release base names the one release to use.
+pub(super) fn latest(prereleases: bool) -> Result<Option<String>, Error> {
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
-    let base = base();
 
-    if base.is_none() && prereleases {
-        let list = std::env::var("KRABB_RELEASE_LIST").ok().filter(|list| !list.is_empty());
-
-        return newest_from(list.as_deref().unwrap_or(LIST), os, arch);
+    if let Some(base) = base() {
+        return latest_from(Some(&base), os, arch).map(Some);
     }
 
-    latest_from(base.as_deref(), os, arch)
+    let list = std::env::var("KRABB_RELEASE_LIST").ok().filter(|list| !list.is_empty());
+
+    newest_from(list.as_deref().unwrap_or(LIST), os, arch, prereleases)
 }
 
-/// The newest release or pre-release in the GitHub release list at LIST that publishes the host
-/// for this target.
-fn newest_from(list: &str, os: &str, arch: &str) -> Result<String, Error> {
+/// The newest release in the GitHub release list at LIST that publishes the host for this
+/// target, pre-releases included with PRERELEASES; None when the list has no stable release.
+fn newest_from(
+    list: &str,
+    os: &str,
+    arch: &str,
+    prereleases: bool,
+) -> Result<Option<String>, Error> {
     let (target, extension) = target(os, arch).ok_or_else(|| unsupported(os, arch))?;
 
     let text = match local(list) {
@@ -69,22 +73,29 @@ fn newest_from(list: &str, os: &str, arch: &str) -> Result<String, Error> {
             .is_some_and(|assets| assets.iter().any(|asset| asset["name"] == archive.as_str()))
     };
 
-    text.iter()
+    let versions = text
+        .iter()
         .filter(|release| release["draft"] != true)
         .filter_map(|release| {
             let version = release["tag_name"].as_str()?.strip_prefix('v')?;
 
             (valid_version(version) && published(release, version)).then_some(version)
         })
+        .collect::<Vec<_>>();
+
+    if versions.is_empty() {
+        return Err(format!(
+            "No recent release has a Krabb build for {target}.\nName a version from {PAGE} \
+             with `krabb update <version>`."
+        )
+        .into());
+    }
+
+    Ok(versions
+        .into_iter()
+        .filter(|version| prereleases || stable(version))
         .max_by(|left, right| compare(left, right))
-        .map(str::to_owned)
-        .ok_or_else(|| {
-            format!(
-                "No recent release has a Krabb build for {target}.\nName a version from {PAGE} \
-                 with `krabb update <version>`."
-            )
-            .into()
-        })
+        .map(str::to_owned))
 }
 
 /// Orders release versions; a pre-release sorts before its release.

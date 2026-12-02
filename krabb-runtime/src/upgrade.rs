@@ -260,7 +260,24 @@ async fn update(
         }
 
         Some(version) => version,
-        None => releases::latest(channel.prereleases()).map_err(|error| unchanged(error, None))?,
+
+        None => {
+            match releases::latest(channel.prereleases()).map_err(|error| unchanged(error, None))? {
+                Some(version) => version,
+
+                None => {
+                    if !json {
+                        eprintln!(
+                            "No stable Krabb release is published yet, so Krabb {VERSION} stays until \
+                         the first one."
+                        );
+                    }
+
+                    report_current(json)?;
+                    return Ok(());
+                }
+            }
+        }
     };
 
     match releases::compare(&version, VERSION) {
