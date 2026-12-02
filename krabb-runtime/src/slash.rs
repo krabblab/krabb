@@ -718,33 +718,10 @@ async fn hatch(
         return Ok(HATCH_HELP.into());
     }
 
-    if wishes.chars().count() > hatch::WISH_LIMIT {
-        return Ok(format!("Describe the change in at most {} characters.", hatch::WISH_LIMIT));
-    }
-
-    let _hatching = HATCHING.lock().await;
-
-    if wishes.eq_ignore_ascii_case("undo") {
-        let restored = match hatch::undo(&directory) {
-            Ok(restored) => restored,
-            Err(error) => return Ok(unsaved(caller, &error)),
-        };
-
-        if restored.is_empty() {
-            return Ok("There is no previous personality to go back to.".into());
-        }
-
-        info!(session = caller.session, "Personality restored by command.");
-
-        return Ok(
-            "I'm back to my previous personality.\nSend /hatch undo again to switch back.".into()
-        );
-    }
-
-    Ok(change(host, caller, &directory, wishes).await)
+    Ok(apply(host, caller, &directory, wishes).await)
 }
 
-/// Changes the personality files from the model's personality tool, one change at a time.
+/// Changes the personality files from the model's personality tool.
 pub(crate) async fn personality(host: &Host<'_>, caller: &Caller<'_>, wishes: &str) -> String {
     let Some(home) = host.home else {
         return "Krabb's home is unavailable, so nothing changed.".into();
@@ -752,17 +729,52 @@ pub(crate) async fn personality(host: &Host<'_>, caller: &Caller<'_>, wishes: &s
 
     let wishes = wishes.trim();
 
-    if wishes.is_empty() || wishes.chars().count() > hatch::WISH_LIMIT {
-        return format!("Describe the change in 1 to {} characters.", hatch::WISH_LIMIT);
+    if wishes.is_empty() {
+        return "Describe the change, or send undo to restore the previous version.".into();
+    }
+
+    apply(host, caller, &home.join("data/system"), wishes).await
+}
+
+/// Applies WISHES to the files in DIRECTORY, or restores the previous version for `undo`,
+/// with every change serialized so each one edits the result of the one before.
+async fn apply(host: &Host<'_>, caller: &Caller<'_>, directory: &Path, wishes: &str) -> String {
+    if wishes.chars().count() > hatch::WISH_LIMIT {
+        return format!("Describe the change in at most {} characters.", hatch::WISH_LIMIT);
     }
 
     let _hatching = HATCHING.lock().await;
 
-    change(host, caller, &home.join("data/system"), wishes).await
+    if !wishes.eq_ignore_ascii_case("undo") {
+        return change(host, caller, directory, wishes).await;
+    }
+
+    let restored = match hatch::undo(directory) {
+        Ok(restored) => restored,
+        Err(error) => return unsaved(caller, &error),
+    };
+
+    if restored.is_empty() {
+        return "There is no previous personality to go back to.".into();
+    }
+
+    info!(session = caller.session, "Personality restored.");
+
+    format!("I'm back to my previous personality.\n{}", back(caller, "again to switch back"))
 }
 
-/// Rewrites KRAB.md and KLAW.md in DIRECTORY from WISHES; the caller holds HATCHING. A draft that fails the check gets one retry
-/// with the reason, because a model usually fixes its format once told what was wrong.
+/// How CALLER goes back: the owner's command when they typed one, otherwise asking Krabb,
+/// since a member under presets may change the personality but cannot send /hatch.
+fn back(caller: &Caller<'_>, purpose: &str) -> String {
+    match caller.origin {
+        Origin::Tool => format!("Ask me to undo it {purpose}."),
+        _ => format!("Send /hatch undo {purpose}."),
+    }
+}
+
+/// Rewrites KRAB.md and KLAW.md in DIRECTORY from WISHES; the caller holds HATCHING. A draft
+/// that fails the check gets one retry with the reason, because a model usually fixes its
+/// format once told what was wrong.
 async fn change(host: &Host<'_>, caller: &Caller<'_>, directory: &Path, wishes: &str) -> String {
     let Some(provider) =
         host.plugins.get(host.provider).await.filter(|plugin| plugin.supports(Capability::Model))
@@ -828,7 +840,7 @@ async fn change(host: &Host<'_>, caller: &Caller<'_>, directory: &Path, wishes: 
 
     info!(session = caller.session, "Personality changed.");
 
-    format!("{}\nSend /hatch undo to go back.", draft.summary)
+    format!("{}\n{}", draft.summary, back(caller, "to go back"))
 }
 
 /// Answers a failed read or save of the personality files. Channel users never see the

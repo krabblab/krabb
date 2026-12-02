@@ -994,9 +994,16 @@ async fn the_personality_tool_changes_the_files_after_one_retry() {
 
     let reply = super::personality(&fixture.host(), &caller, "Rename yourself Pinch.").await;
 
-    assert_eq!(reply, "You are now Pinch.\nSend /hatch undo to go back.");
+    assert_eq!(reply, "You are now Pinch.\nAsk me to undo it to go back.");
 
     let saved = crate::hatch::read(&directory).unwrap();
 
     assert_eq!(saved.krab, "# Personality Instructions\n\nYou are Pinch.\n");
+
+    let undone = super::personality(&fixture.host(), &caller, "undo").await;
+
+    assert_eq!(
+        undone,
+        "I'm back to my previous personality.\nAsk me to undo it again to switch back."
+    );
 }

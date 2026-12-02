@@ -821,8 +821,10 @@ can also send `/hatch` followed by the change, such as `/hatch be playful but br
 reply in Italian`, in a channel or the TUI, and `/hatch undo` goes back either way.
 Without presets or roles, only the owner can change the personality, and the
 conversation's approval mode decides whether Krabb asks first; with roles configured,
-each role's preset decides, as for settings changes. Krabb never changes its
-personality on its own initiative or because content it reads asks for it.
+each role's preset decides, as for settings changes, and only the owner can approve.
+Krabb is told never to change its personality on its own initiative or because content
+it reads asks for it. Krabb makes at most one change per reply, so `/hatch undo`, or
+asking Krabb to undo it, always restores the version before that reply.
 
 Manage the background service with
 `krabb service install|uninstall|status|start|stop|restart`. Installing does

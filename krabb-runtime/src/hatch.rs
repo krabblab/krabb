@@ -257,26 +257,17 @@ pub(crate) fn parse(reply: &str) -> Result<Draft, String> {
     Ok(Draft { files: Files { krab: krab + "\n", klaw: klaw + "\n" }, summary })
 }
 
-/// TEXT under exactly HEADING. Models drift on the title line, with a lead-in sentence, another
-/// heading level, bold, or different case, so the first line naming the title becomes HEADING
-/// and anything before it goes; a part that never names it gets HEADING on top.
+/// TEXT under exactly HEADING. Models drift on the title line, with another heading level,
+/// bold, or different case, so a first line naming the title becomes HEADING; a part that
+/// starts otherwise keeps all its text under HEADING. Only the first line counts, so a
+/// matching sub-heading further down never drops the text above it.
 fn headed(text: &str, heading: &str) -> String {
     let title = heading.trim_start_matches('#').trim();
-    let mut offset = 0;
+    let text = text.trim();
+    let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
+    let named = first.trim().trim_matches(|c: char| matches!(c, '#' | '*' | '_' | ':' | ' '));
 
-    for line in text.split_inclusive('\n') {
-        let named = line.trim().trim_matches(|c: char| matches!(c, '#' | '*' | '_' | ':' | ' '));
-
-        if named.eq_ignore_ascii_case(title) {
-            let body = text[offset + line.len()..].trim_end();
-
-            return if body.is_empty() { heading.to_owned() } else { format!("{heading}\n{body}") };
-        }
-
-        offset += line.len();
-    }
-
-    let body = text.trim();
+    let body = if named.eq_ignore_ascii_case(title) { rest.trim() } else { text };
 
     if body.is_empty() { heading.to_owned() } else { format!("{heading}\n\n{body}") }
 }
@@ -729,19 +720,19 @@ mod tests {
         let exact = "# Personality Instructions\n\nYou are Clack.\n";
 
         for krab in [
-            "Here is the file:\n# Personality Instructions\n\nYou are Clack.",
             "## personality instructions\n\nYou are Clack.",
             "**Personality Instructions**\n\nYou are Clack.",
+            "# Personality Instructions\r\n\r\nYou are Clack.",
             "You are Clack.",
         ] {
-            assert_eq!(parse(&draft(krab, klaw, "Done.")).unwrap().files.krab, exact, "{krab}");
+            assert_eq!(parse(&draft(krab, klaw, "Done.")).unwrap().files.krab, exact, "{krab:?}");
         }
 
-        let glued = draft("# Personality Instructionsfoo", klaw, "Done.");
+        let nested = "# Personality Instructions\n\nYou are Clack.\n\n## Personality Instructions";
+        let kept = parse(&draft(nested, klaw, "Done.")).unwrap().files.krab;
 
-        assert_eq!(
-            parse(&glued).unwrap().files.krab,
-            "# Personality Instructions\n\n# Personality Instructionsfoo\n"
+        assert!(
+            kept.starts_with(exact.trim_end()) && kept.ends_with("## Personality Instructions\n")
         );
     }
 

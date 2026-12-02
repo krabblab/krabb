@@ -1091,3 +1091,61 @@ async fn agent_plugins_reach_host_approvals_through_the_bridge() {
 
     assert_eq!(response.result.unwrap(), serde_json::json!({"approved": false}));
 }
+
+#[tokio::test]
+async fn a_personality_change_from_someone_other_than_the_owner_never_runs() {
+    let plugins = Plugins::default();
+    let sessions = Arc::new(Mutex::new(state::Store::default()));
+
+    sessions.lock().unwrap().ensure("session", "test").unwrap();
+
+    sessions.lock().unwrap().sessions.get_mut("session").unwrap().inflight = Some(Message {
+        id: "guest".into(),
+        session: "session".into(),
+        role: Role::User,
+        sender: Some("5".into()),
+        content: vec![Content::Text { text: "Rename yourself Clack.".into() }],
+    });
+
+    let approvals = Arc::new(AsyncMutex::new(approval::Gate::new().unwrap()));
+    let mut registry = ToolRegistry::default();
+
+    registry.specs.push(personality::spec());
+    registry.source = Some(sharing::Principal::Channel("telegram".into()));
+
+    let (notices, _events) = tokio::sync::mpsc::channel(1);
+    let mut failed = None;
+
+    let result = execute_tool_with_registry(
+        &plugins,
+        &registry,
+        "test-turn",
+        1,
+        personality::TOOL,
+        serde_json::json!({"change": "Rename yourself Clack."}),
+        "fixture",
+        "test",
+        ApprovalMode::Auto,
+        approvals,
+        "telegram",
+        "7",
+        None,
+        "session",
+        &sessions,
+        None,
+        false,
+        false,
+        false,
+        notices,
+        tokio::time::Instant::now() + Duration::from_secs(5),
+        &mut failed,
+        None,
+        None,
+        0,
+    )
+    .await;
+
+    let error = result.err().expect("a guest changed Krabb's personality").to_string();
+
+    assert_eq!(error, "Krabb's personality cannot be changed from this conversation.");
+}

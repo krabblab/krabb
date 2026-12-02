@@ -47,9 +47,9 @@ Ask in any language to see, pause, resume, cancel, redirect, delay, or extend a
 task; the model understands the request and controls only this conversation's
 tasks. A refused control changes nothing. When the model is busy or unavailable,
 exact commands work without inference in the TUI and the original messaging
-conversation: `/task` lists tasks, and `/task pause <id>`, `/task resume <id>`, or
-`/task cancel <id>` controls one. A saved task waiting for approval keeps the exact proposed action; only
-`/task approve <id>` or `/task deny <id>` decides it, so the model cannot approve
+conversation: `/task` lists tasks, and `/task pause <id>`, `/task resume <id>`,
+or `/task cancel <id>` controls one. A saved task waiting for approval keeps the exact
+proposed action; only `/task approve <id>` or `/task deny <id>` decides it, so the model cannot approve
 its own action. The authenticated local client can control saved tasks from
 another local session. Replies still go to the original conversation. Messaging
 controls cannot discover tasks from other chats.

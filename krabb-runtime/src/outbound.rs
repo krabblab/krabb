@@ -419,7 +419,7 @@ pub(crate) async fn handle_callback(
 
     let decision =
         approvals.lock().await.resolve_for(token, channel_id, &chat, thread.as_deref(), |target| {
-            if target.tool == settings::TOOL {
+            if owner_decides(&target.tool) {
                 owner
             } else {
                 authorized && access::approves(approver, target.requester)
@@ -869,5 +869,24 @@ pub(crate) async fn wait_approval(
         _ = cancel.cancelled() => Err("The turn was cancelled.".into()),
         _ = completion.changed() => Ok(()),
         _ = tokio::time::sleep_until(deadline) => Err("The approval request expired.".into()),
+    }
+}
+/// Whether only the channel's owner may answer an approval for TOOL: changes to Krabb's own
+/// settings and personality affect every conversation, not just the one that asked.
+fn owner_decides(tool: &str) -> bool {
+    tool == settings::TOOL || tool == personality::TOOL
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_owner_answers_settings_and_personality_approvals() {
+        assert!(owner_decides(settings::TOOL));
+        assert!(owner_decides(personality::TOOL));
+
+        assert!(!owner_decides("file_write"));
+        assert!(!owner_decides("shell_run"));
     }
 }

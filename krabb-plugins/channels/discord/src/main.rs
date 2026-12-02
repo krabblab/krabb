@@ -229,17 +229,27 @@ fn menu() -> Value {
         .iter()
         .filter(|spec| spec.channel())
         .map(|spec| {
+            let arguments = spec.arguments(100);
+
+            // Discord rejects the whole menu when an option's description is empty, so a
+            // command without arguments offers no option.
+            let options = if arguments.is_empty() {
+                json!([])
+            } else {
+                json!([{
+                    "type": 3,
+                    "name": "arguments",
+                    "description": arguments,
+                    "required": false,
+                    "max_length": 512
+                }])
+            };
+
             json!({
                 "name": spec.name,
                 "description": spec.summary,
                 "type": 1,
-                "options": [{
-                    "type": 3,
-                    "name": "arguments",
-                    "description": spec.arguments(100),
-                    "required": false,
-                    "max_length": 512
-                }]
+                "options": options
             })
         })
         .collect::<Vec<_>>();
@@ -2575,9 +2585,19 @@ mod tests {
         assert!(menu.as_array().unwrap().iter().all(|command| command["name"] != "schedule"));
 
         assert!(menu.as_array().unwrap().iter().all(|command| {
+            let options = command["options"].as_array().unwrap();
+
             command["description"].as_str().unwrap().len() <= 100
-                && command["options"][0]["description"].as_str().unwrap().len() <= 100
+                && options.iter().all(|option| {
+                    let description = option["description"].as_str().unwrap();
+
+                    (1..=100).contains(&description.len())
+                })
         }));
+
+        let status = menu.as_array().unwrap().iter().find(|command| command["name"] == "status");
+
+        assert_eq!(status.unwrap()["options"], json!([]));
 
         assert!(
             normalize_interaction(&json!({
