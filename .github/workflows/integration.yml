@@ -298,7 +298,7 @@ jobs:
   # macOS logs in to a dedicated account's own session through Screen Sharing. It keeps a
   # runner of its own: inside the shared Plugins job that session never drew its desktop.
   computer:
-    name: Computer (macOS)
+    name: Computer
     if: >-
       inputs.packages == '' ||
       contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-computer')
