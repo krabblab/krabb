@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod citation;
+pub mod commit;
 pub mod listing;
 pub mod tree;
 

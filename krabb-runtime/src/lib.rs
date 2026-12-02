@@ -173,6 +173,15 @@ use process::Process;
 
 const NAME: &str = "krabb";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The commit this build came from, which release and head builds pass in when they compile.
+/// It stays out of `VERSION`, which updates and plugins compare as plain SemVer.
+const COMMIT: Option<&str> = option_env!("KRABB_COMMIT");
+
+/// This build's commit, when it was given one that names a commit.
+fn commit() -> Option<&'static str> {
+    COMMIT.and_then(krabb_text::commit::valid)
+}
 const RUNTIME_COMMAND_OWNER: &str = "__runtime.";
 
 const BANNER: &str = concat!(
@@ -1484,6 +1493,9 @@ struct Manifest {
     /// The oldest Krabb version this plugin version works with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     krabb: Option<String>,
+    /// The commit this plugin was built from, which release and head builds record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    commit: Option<String>,
 }
 
 impl Manifest {
@@ -1506,6 +1518,11 @@ impl Manifest {
 
         if !Protocol::CURRENT.compatible(self.protocol) {
             return Err("Plugin protocol is not compatible with this daemon.".into());
+        }
+
+        if self.commit.as_deref().is_some_and(|commit| krabb_text::commit::valid(commit).is_none())
+        {
+            return Err("The commit key must name a Git commit by its hexadecimal digits.".into());
         }
 
         if self.krabb.as_deref().is_some_and(|krabb| !releases::valid_version(krabb)) {
@@ -3247,11 +3264,15 @@ fn version(json: bool) {
     if json {
         println!(
             "{}",
-            serde_json::to_string_pretty(&serde_json::json!({"name": NAME, "version": VERSION}))
-                .expect("serializing version JSON cannot fail")
+            serde_json::to_string_pretty(&serde_json::json!({
+                "name": NAME,
+                "version": VERSION,
+                "commit": commit(),
+            }))
+            .expect("serializing version JSON cannot fail")
         );
     } else {
-        println!("{NAME} {VERSION}");
+        println!("{NAME} {}", krabb_text::commit::labeled(VERSION, commit()));
     }
 }
 

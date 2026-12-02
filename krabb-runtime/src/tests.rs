@@ -4392,6 +4392,7 @@ fn keeps_every_folder_of_this_home_from_the_tools_shell() {
         state: None,
         requires: Vec::new(),
         krabb: None,
+        commit: None,
     };
 
     let layout = krabb_file::Layout::current();
@@ -4426,6 +4427,7 @@ fn validates_manifests_and_environment() {
         state: None,
         requires: Vec::new(),
         krabb: None,
+        commit: None,
     };
 
     assert!(manifest.validate().is_ok());
@@ -4502,6 +4504,7 @@ fn validates_manifests_and_environment() {
             state: None,
             requires: Vec::new(),
             krabb: None,
+            commit: None,
         },
         &Config::default(),
         test_home,
@@ -4556,6 +4559,7 @@ fn validates_manifests_and_environment() {
             state: None,
             requires: Vec::new(),
             krabb: None,
+            commit: None,
         },
         &config,
         test_home,
@@ -4581,6 +4585,7 @@ fn validates_manifests_and_environment() {
             state: None,
             requires: Vec::new(),
             krabb: None,
+            commit: None,
         },
         &Config::default(),
         test_home,
@@ -4616,6 +4621,7 @@ fn plugins_keep_the_windows_system_directories_needed_for_networking() {
             state: None,
             requires: Vec::new(),
             krabb: None,
+            commit: None,
         },
         &Config::default(),
         Path::new("/tmp/krabb-home"),
@@ -6140,6 +6146,7 @@ fn manifest_round_trips() {
         state: None,
         requires: Vec::new(),
         krabb: None,
+        commit: None,
     };
 
     let text = toml::to_string(&value).unwrap();

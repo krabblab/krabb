@@ -56,6 +56,9 @@ pub(crate) struct Release {
     /// The oldest Krabb version this plugin version works with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) krabb: Option<String>,
+    /// The commit the release was built from, absent from indexes before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) commit: Option<String>,
     pub(crate) artifacts: BTreeMap<String, Artifact>,
 }
 
@@ -755,8 +758,8 @@ pub(crate) fn versions(home: &Path, id: &str, json: bool) -> Result<(), Error> {
     let lines = rows
         .iter()
         .map(|row| match notes(row) {
-            notes if notes.is_empty() => format!("{} ({})", row.version, row.released),
-            notes => format!("{} ({}) {}", row.version, row.released, notes.join(", ")),
+            notes if notes.is_empty() => labeled(row),
+            notes => format!("{} {}", labeled(row), notes.join(", ")),
         })
         .collect::<Vec<_>>();
 
@@ -790,10 +793,17 @@ struct Row<'a> {
     yanked: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     krabb: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    commit: Option<&'a str>,
     compatible: bool,
     available: bool,
     latest: bool,
     installed: bool,
+}
+
+/// A row's version with its commit, and its release date in parentheses.
+fn labeled(row: &Row) -> String {
+    format!("{} ({})", krabb_text::commit::labeled(row.version, row.commit), row.released)
 }
 
 /// The labels `plugin versions` prints after a version.
@@ -850,6 +860,7 @@ fn history<'a>(
                 secrets: &release.secrets,
                 yanked: release.yanked.as_deref(),
                 krabb: release.krabb.as_deref(),
+                commit: release.commit.as_deref().and_then(krabb_text::commit::valid),
                 compatible,
                 available,
                 latest,
