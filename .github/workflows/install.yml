@@ -42,7 +42,7 @@ jobs:
       artifact: krabb-install
 
   flow:
-    name: Flow (${{ matrix.name }})
+    name: Krabb (${{ matrix.name }})
     needs: package
     if: ${{ !cancelled() && needs.package.result != 'failure' }}
     runs-on: ${{ matrix.runner }}

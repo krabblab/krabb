@@ -64,7 +64,7 @@ jobs:
       version: 0.0.0-previous
 
   drill:
-    name: Drill (${{ matrix.name }})
+    name: Krabb (${{ matrix.name }})
     needs: [candidate, previous]
     if: >-
       ${{ !cancelled() && needs.previous.result != 'failure' &&
