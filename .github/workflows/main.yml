@@ -74,8 +74,8 @@ jobs:
 
   integration:
     name: Integration
-    needs: [changes, test]
+    needs: test
     uses: ./.github/workflows/integration.yml
 
     with:
-      packages: ${{ needs.changes.outputs.packages }}
+      packages: ${{ needs.test.outputs.packages }}

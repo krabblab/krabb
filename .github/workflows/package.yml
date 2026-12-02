@@ -288,7 +288,7 @@ jobs:
           KRABB_RELEASE_BASE="file://$PWD" \
             KRABB_PREFIX="$prefix" \
             sh install.sh
-          test "$("$prefix/bin/krabb" version)" = "krabb $version"
+          test "$("$prefix/bin/krabb" --json version | jq -r .version)" = "$version"
 
       - if: matrix.archive == 'zip'
         name: Validate Windows Archives
@@ -343,9 +343,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA | Out-Null
           & "$env:GITHUB_WORKSPACE/install.ps1"
           if ($LASTEXITCODE -ne 0) { throw "Packaged installer failed." }
-          $reported = & "$env:LOCALAPPDATA/Krabb/bin/krabb.exe" version
+          $reported = (& "$env:LOCALAPPDATA/Krabb/bin/krabb.exe" --json version | ConvertFrom-Json).version
           if ($LASTEXITCODE -ne 0) { throw "Installed CLI failed to start." }
-          if ($reported -ne "krabb $version") { throw "Installed CLI reports '$reported'." }
+          if ($reported -ne $version) { throw "Installed CLI reports '$reported'." }
 
       - if: matrix.archive == 'zip' && contains(format(' {0} ', inputs.names), ' core ')
         name: Validate Windows Service
