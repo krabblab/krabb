@@ -288,7 +288,7 @@ function Test-Shell {
   $replies = $result | Where-Object { $_ -like '{*' } | ForEach-Object { $_ | ConvertFrom-Json }
 
   if (!($replies | Where-Object { $_.id -eq 1 -and $_.result.status -eq 0 })) {
-    throw "The host shell did not run: $result"
+    throw "The host shell did not run (exit $LASTEXITCODE): $result"
   }
 
   $marker = (Get-Content (Join-Path $workspace "marker") -Raw).Trim()

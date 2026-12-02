@@ -556,8 +556,13 @@ fn protect_folder(path: &Path) -> io::Result<()> {
     }
 
     // The account running Krabb, not the folder's owner: an elevated terminal makes folders
-    // Administrators own, which the same person's normal terminal cannot use.
-    let user = user()?;
+    // Administrators own, which the same person's normal terminal cannot use. A service
+    // account, such as the LocalService a Windows service installed before 0.1.0-rc.9 runs
+    // the daemon as, keeps the person who owns the home instead, as files do.
+    let user = match user()? {
+        user if SERVICE_ACCOUNTS.contains(&user.as_str()) => principal(path, owner)?,
+        user => user,
+    };
 
     let sddl = format!("D:PAI(A;OICI;FA;;;{user})(A;OICI;FA;;;{SERVICE_SID})(A;OICI;FA;;;SY)\0")
         .encode_utf16()

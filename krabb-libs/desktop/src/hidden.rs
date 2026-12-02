@@ -42,6 +42,10 @@ use crate::{Button, Frame, Window};
 const MK_LBUTTON: u32 = 0x1;
 const MK_RBUTTON: u32 = 0x2;
 
+/// The mouse buttons, as the virtual keys the keyboard state also holds.
+const LEFT_BUTTON: u16 = 0x01;
+const RIGHT_BUTTON: u16 = 0x02;
+
 /// The modifier keys a combination can hold, as virtual keys.
 pub const SHIFT: u16 = 0x10;
 pub const CONTROL: u16 = 0x11;
@@ -203,26 +207,29 @@ impl Desktop {
     }
 
     /// Clicks BUTTON at X, Y, twice when DOUBLE.
+    ///
+    /// Some toolkits, such as Tk, read whether a button is down from the keyboard state rather
+    /// than from the message, so the button reads as held while the program takes the press.
     pub fn click(&self, x: i32, y: i32, button: Button, double: bool) -> io::Result<()> {
         self.on_desktop(move || {
             let Some((window, client)) = target(x, y) else {
-                return;
+                return Ok(());
             };
 
-            let (down, up, held) = match button {
-                Button::Left => (WM_LBUTTONDOWN, WM_LBUTTONUP, MK_LBUTTON),
-                Button::Right => (WM_RBUTTONDOWN, WM_RBUTTONUP, MK_RBUTTON),
+            let (down, up, flag, key) = match button {
+                Button::Left => (WM_LBUTTONDOWN, WM_LBUTTONUP, MK_LBUTTON, LEFT_BUTTON),
+                Button::Right => (WM_RBUTTONDOWN, WM_RBUTTONUP, MK_RBUTTON, RIGHT_BUTTON),
             };
 
             post(window, WM_MOUSEMOVE, 0, client);
-            post(window, down, held as WPARAM, client);
-            post(window, up, 0, client);
+            press_and_release(window, client, (down, up), flag, key)?;
 
             if double && button == Button::Left {
-                post(window, WM_LBUTTONDBLCLK, held as WPARAM, client);
-                post(window, up, 0, client);
+                press_and_release(window, client, (WM_LBUTTONDBLCLK, up), flag, key)?;
             }
-        })
+
+            Ok(())
+        })?
     }
 
     /// Drags with the left button from X, Y to TO_X, TO_Y, within the window under the start.
@@ -605,6 +612,28 @@ impl Drop for Held {
     }
 }
 
+/// Posts a button's DOWN message while KEY reads as held, and its UP message once released.
+fn press_and_release(
+    window: HWND,
+    client: LPARAM,
+    (down, up): (u32, u32),
+    flag: u32,
+    key: u16,
+) -> io::Result<()> {
+    let held = Held::press(window, &[key])?;
+
+    post(window, down, flag as WPARAM, client);
+
+    // One message, and a first round that only reaches the thread before it takes it.
+    let settled = settle(window, 3);
+
+    drop(held);
+    settled?;
+
+    post(window, up, 0, client);
+    settle(window, 3)
+}
+
 /// Waits until WINDOW's thread has asked for its next message ROUNDS times, so the messages
 /// posted before have been handled while the modifiers still read as held. A program that
 /// waits in a loop taking only sent messages can still see the key after they are let go.
@@ -636,7 +665,7 @@ fn settle(window: HWND, rounds: usize) -> io::Result<()> {
         if Instant::now() >= deadline {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
-                "The program did not take the key combination in time; it may not have applied.",
+                "The program did not take the input in time; it may not have applied.",
             ));
         }
 
