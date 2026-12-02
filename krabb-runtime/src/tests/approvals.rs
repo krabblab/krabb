@@ -1145,7 +1145,7 @@ async fn a_personality_change_from_someone_other_than_the_owner_never_runs() {
     )
     .await;
 
-    let error = result.err().expect("a guest changed Krabb's personality").to_string();
+    let error = result.expect_err("a guest changed Krabb's personality").to_string();
 
     assert_eq!(error, "Krabb's personality cannot be changed from this conversation.");
 }

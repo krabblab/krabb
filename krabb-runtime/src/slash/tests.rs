@@ -1007,6 +1007,11 @@ async fn the_personality_tool_changes_the_files_after_one_retry() {
     assert!(again.starts_with("The personality already changed in this reply."), "{again}");
 
     let next = std::sync::atomic::AtomicBool::new(false);
+    let same = super::personality(&fixture.host(), &caller, "Rename yourself Pinch.", &next).await;
+
+    assert!(same.ends_with("Nothing needed to change."), "{same}");
+    assert!(!next.load(std::sync::atomic::Ordering::Acquire));
+
     let undone = super::personality(&fixture.host(), &caller, "undo", &next).await;
 
     assert_eq!(

@@ -10064,7 +10064,6 @@ while IFS= read -r line; do case "$line" in *generate*) printf '%s\n' '{"jsonrpc
 
         let shown = String::from_utf8_lossy(&output);
 
-        // The view shows the interruption once, as its own System line.
         assert!(!shown.contains("Generation interrupted."), "{shown}");
         assert!(!shown.contains("late reply"), "{shown}");
 
