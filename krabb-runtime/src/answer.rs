@@ -1708,7 +1708,11 @@ pub(crate) fn drop_preamble(text: &mut String, delivered: &mut String, preamble:
     }
 
     *text = rest.to_owned();
-    delivered.drain(..preamble);
+
+    // The stream's own separator after the opening would keep the reply from continuing it.
+    let kept = delivered[preamble..].trim_start().len();
+
+    delivered.drain(..delivered.len() - kept);
 }
 
 pub(crate) async fn forward_stream(

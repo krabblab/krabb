@@ -237,6 +237,8 @@ struct Draft {
     output: Option<(u64, usize)>,
     reply_pending: bool,
     reply_system: bool,
+    /// Whether the last range starts with a label of its own, so an entry can go above it.
+    labelled: bool,
 }
 
 impl Draft {
@@ -4993,6 +4995,7 @@ impl App {
 
         if self.pending_clear && self.context_output.contains("Conversation cleared.") {
             self.transcript.clear();
+            self.drawn.clear();
             self.draft = None;
             self.host_line = None;
             self.invalidate_transcript_layout();
@@ -5181,6 +5184,12 @@ impl App {
         }
 
         self.push_output(value);
+
+        // A reply still streaming continues under its own label, not under this answer.
+        if self.generation_active {
+            self.reply_pending = true;
+            self.reply_system = false;
+        }
     }
 
     fn push_assistant_output(&mut self, value: String) -> Vec<SavedInteraction> {
@@ -5224,16 +5233,22 @@ impl App {
                     .map(|item| (self.interaction_sequence, item.output.len())),
                 reply_pending: self.reply_pending,
                 reply_system: self.reply_system,
+                labelled: false,
             });
         }
 
+        let labelled = self.reply_pending;
         let interactions = self.push_assistant_output(value);
         let end = self.transcript_end();
 
         if let Some(draft) = &mut self.draft {
             match draft.ranges.last_mut() {
                 Some(last) if last.end == start => last.end = end,
-                _ => draft.ranges.push(start..end),
+
+                _ => {
+                    draft.ranges.push(start..end);
+                    draft.labelled = labelled;
+                }
             }
         }
 
@@ -5462,20 +5477,13 @@ impl App {
     fn push_entry(&mut self, label: &str, text: &str) -> std::ops::Range<usize> {
         let body = text.trim_end_matches('\n');
 
-        if let Some(reply) = self.open_reply() {
-            let mut at = reply - self.transcript_trimmed;
-
-            // The reply's range can start inside the blank line that separates it.
-            while self.transcript[..at].ends_with('\n') {
-                at -= 1;
-            }
-
+        if let Some((reply, at)) = self.open_reply() {
             // At the top of the transcript no separator precedes the reply's label, so the
             // entry brings the one that follows it.
-            let block = if self.transcript[at..].starts_with("\n\n") {
-                format!("\n\n{label}\n{body}")
-            } else {
+            let block = if at == 0 {
                 format!("{label}\n{body}\n\n")
+            } else {
+                format!("\n\n{label}\n{body}")
             };
 
             self.clear_transcript_selection();
@@ -5514,18 +5522,26 @@ impl App {
         start..end
     }
 
-    /// Where the reply being streamed starts, when it has its own label, ends the transcript,
-    /// and still has that label in view.
-    fn open_reply(&self) -> Option<usize> {
-        let draft = self.draft.as_ref().filter(|draft| draft.reply_pending)?;
+    /// Where the reply being streamed starts, and where in the visible transcript an entry
+    /// above it goes, when that reply ends the transcript under a label of its own that is
+    /// still in view.
+    fn open_reply(&self) -> Option<(usize, usize)> {
+        let draft = self.draft.as_ref().filter(|draft| draft.labelled)?;
         let reply = draft.ranges.last()?;
 
-        let open = self.generation_active
-            && reply.end == self.transcript_end()
-            && reply.start >= self.transcript_trimmed
-            && reply.start < reply.end;
+        let open =
+            self.generation_active && reply.end == self.transcript_end() && reply.start < reply.end;
 
-        open.then_some(reply.start)
+        let mut at = reply.start.checked_sub(self.transcript_trimmed).filter(|_| open)?;
+
+        // The reply's range can start inside the blank line that separates it.
+        while self.transcript.get(..at)?.ends_with('\n') {
+            at -= 1;
+        }
+
+        let separated = at == 0 || self.transcript[at..].starts_with("\n\n");
+
+        separated.then_some((reply.start, at))
     }
 
     fn push_system_output(&mut self, value: &str) {
@@ -6389,6 +6405,7 @@ mod tests {
 
         // The acknowledgement goes above the opening it interrupts, so that opening stays one
         // entry instead of becoming a third one under a new label.
+
         assert_eq!(
             untimed(&app.transcript),
             "You\nWhy did the build fail?\n\nKrabb\nI will check the logs.\n\n\
@@ -6427,6 +6444,7 @@ mod tests {
         app.apply_engine_event(crate::EngineEvent::AssistantText("covers three risks.".into()));
 
         // A later line takes the earlier one's place, above the reply it would otherwise split.
+
         assert_eq!(
             untimed(&app.transcript),
             "You\nSummarize the report.\n\nSystem\nStill working: 2 pages read.\n\n\
@@ -6496,6 +6514,24 @@ mod tests {
             untimed(&app.transcript),
             "You\nSummarize the report.\n\nYou\nAlso the appendix."
         );
+    }
+
+    #[test]
+    fn a_line_never_lands_inside_reply_text_that_has_no_label_of_its_own() {
+        let mut app = asked("Summarize the report.");
+
+        // Text that continues under an earlier label has no place above it for an entry, so
+        // the line goes to the end and the reply takes a label again.
+        app.apply_engine_event(crate::EngineEvent::AssistantText("The report ".into()));
+        app.push_user("Hurry.");
+        app.reply_pending = false;
+        app.apply_engine_event(crate::EngineEvent::AssistantText("covers ".into()));
+        app.apply_engine_event(crate::EngineEvent::Progress("Reading the appendix.".into()));
+        app.apply_engine_event(crate::EngineEvent::AssistantText("three risks.".into()));
+
+        assert!(untimed(&app.transcript).ends_with(
+            "You\nHurry.\ncovers \n\nKrabb\nReading the appendix.\n\nKrabb\nthree risks."
+        ));
     }
 
     #[test]

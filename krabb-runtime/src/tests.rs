@@ -8276,6 +8276,14 @@ fn drops_the_text_streamed_before_the_acknowledgement() {
     assert_eq!(text, "The disk is full.");
     assert_eq!(delivered, "The disk is full.");
 
+    let mut separated = String::from("I'll look at the logs first.\n\nThe disk is full.");
+    let mut delivered = separated.clone();
+
+    super::drop_preamble(&mut separated, &mut delivered, preamble);
+
+    assert_eq!(separated, "The disk is full.");
+    assert_eq!(delivered, "The disk is full.");
+
     let mut merged = String::from(streamed);
     let mut delivered = String::from(streamed);
 

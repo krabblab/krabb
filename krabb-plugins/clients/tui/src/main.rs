@@ -5412,6 +5412,7 @@ fn format_approval_notice(
     }
 
     message.push_str(&format!("\nApprove: /approve {id}\nDeny: /deny {id}"));
+
     message
 }
 
@@ -5424,6 +5425,7 @@ fn format_legacy_approval_notice(
     details: &str,
 ) -> String {
     let mut message = String::from("Approval needed.");
+
     message.push_str(&format!("\nTool: {}", single_line(tool)));
 
     if matches!(tool, "shell_run" | "shell") {
