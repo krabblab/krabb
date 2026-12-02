@@ -239,9 +239,24 @@ struct Draft {
     reply_system: bool,
 }
 
+impl Draft {
+    /// Moves the ranges from FROM onward after BYTES were added there, or removed.
+    fn shift(&mut self, from: usize, bytes: usize, added: bool) {
+        for range in self.ranges.iter_mut().filter(|range| range.start >= from) {
+            if added {
+                range.start += bytes;
+                range.end += bytes;
+            } else {
+                range.start -= bytes;
+                range.end -= bytes;
+            }
+        }
+    }
+}
+
 /// The host's line about work still running, as the transcript bytes it occupies. Only one
 /// shows at a time, and none outlives its turn, since the saved session never holds it.
-struct StatusLine {
+struct HostLine {
     range: std::ops::Range<usize>,
     block: String,
 }
@@ -251,7 +266,7 @@ struct App {
     transcript: String,
     transcript_trimmed: usize,
     draft: Option<Draft>,
-    status_line: Option<StatusLine>,
+    host_line: Option<HostLine>,
     /// The messages of the last snapshot drawn, by ID, so an event about one of them does not
     /// draw it again.
     drawn: HashSet<String>,
@@ -4869,7 +4884,7 @@ impl App {
         self.transcript = render_messages(&session.messages, &self.name);
         self.drawn = session.messages.iter().map(|message| message.id.clone()).collect();
         self.draft = None;
-        self.status_line = None;
+        self.host_line = None;
         self.clear_transcript_selection();
         self.dismiss_approvals();
         self.invalidate_transcript_layout();
@@ -4972,7 +4987,7 @@ impl App {
         if self.pending_clear && self.context_output.contains("Conversation cleared.") {
             self.transcript.clear();
             self.draft = None;
-            self.status_line = None;
+            self.host_line = None;
             self.invalidate_transcript_layout();
             self.transcript_scroll.follow_latest();
             self.pending_clear = false;
@@ -5266,7 +5281,7 @@ impl App {
                 removed += 1;
             }
 
-            if let Some(line) = &mut self.status_line
+            if let Some(line) = &mut self.host_line
                 && line.range.start >= range.end
             {
                 line.range.start -= removed;
@@ -5313,7 +5328,8 @@ impl App {
     fn push_system(&mut self, value: &str) {
         let text = normalize_output(format!("{value}\n"));
         let label = format_role_label("System", Some(&current_timestamp()));
-        let above = self.push_entry(&label, &text).1;
+
+        self.push_entry(&label, &text);
 
         // The daemon refuses appends during a turn, and saving later would misplace the notice.
         if !text.trim().is_empty() && !self.generation_active {
@@ -5327,11 +5343,6 @@ impl App {
 
         if self.generation_active {
             self.approval_reply_pending = value == "Approval accepted.";
-        }
-
-        if self.generation_active && !above {
-            self.reply_pending = true;
-            self.reply_system = false;
         }
     }
 
@@ -5393,13 +5404,13 @@ impl App {
         let range = self.push_notice(&label, value);
         let block = self.visible(&range).unwrap_or_default().to_owned();
 
-        self.status_line = Some(StatusLine { range, block });
+        self.host_line = Some(HostLine { range, block });
     }
 
     /// Takes the status line out of the transcript, unless its bytes are no longer where it
     /// was drawn, which leaves the transcript as it is for the next snapshot to settle.
     fn clear_status(&mut self) {
-        let Some(line) = self.status_line.take() else {
+        let Some(line) = self.host_line.take() else {
             return;
         };
 
@@ -5415,12 +5426,7 @@ impl App {
         self.transcript.replace_range(start..end, "");
 
         if let Some(draft) = &mut self.draft {
-            for range in &mut draft.ranges {
-                if range.start >= line.range.end {
-                    range.start -= removed;
-                    range.end -= removed;
-                }
-            }
+            draft.shift(line.range.end, removed, false);
         }
 
         self.invalidate_transcript_layout();
@@ -5437,20 +5443,14 @@ impl App {
     /// Shows a line that is not part of the reply, and returns the bytes it occupies.
     fn push_notice(&mut self, label: &str, value: &str) -> std::ops::Range<usize> {
         let text = normalize_output(format!("{value}\n"));
-        let (range, above) = self.push_entry(label, &text);
 
-        if self.generation_active && !above {
-            self.reply_pending = true;
-            self.reply_system = false;
-        }
-
-        range
+        self.push_entry(label, &text)
     }
 
     /// Adds an entry of its own under LABEL: above the reply being streamed, so that reply
-    /// stays one entry under its own label whatever arrives meanwhile, or else at the end.
-    /// Returns the bytes the entry occupies and whether it went above the reply.
-    fn push_entry(&mut self, label: &str, text: &str) -> (std::ops::Range<usize>, bool) {
+    /// stays one entry under its own label whatever arrives meanwhile, or else at the end,
+    /// where the reply that follows needs a label again. Returns the bytes the entry occupies.
+    fn push_entry(&mut self, label: &str, text: &str) -> std::ops::Range<usize> {
         let body = text.trim_end_matches('\n');
 
         if let Some(reply) = self.open_reply() {
@@ -5473,19 +5473,14 @@ impl App {
             self.transcript.insert_str(at, &block);
 
             if let Some(draft) = &mut self.draft {
-                for range in &mut draft.ranges {
-                    if range.start >= reply {
-                        range.start += block.len();
-                        range.end += block.len();
-                    }
-                }
+                draft.shift(reply, block.len(), true);
             }
 
             self.invalidate_transcript_layout();
 
             let start = at + self.transcript_trimmed;
 
-            return (start..start + block.len(), true);
+            return start..start + block.len();
         }
 
         self.reveal_all();
@@ -5502,7 +5497,12 @@ impl App {
         // The line break that ends the entry is not its own, since the next label replaces it.
         let end = self.transcript_end() - (text.len() - body.len()).min(1);
 
-        (start..end, false)
+        if self.generation_active {
+            self.reply_pending = true;
+            self.reply_system = false;
+        }
+
+        start..end
     }
 
     /// Where the reply being streamed starts, when it has its own label, ends the transcript,
@@ -6440,7 +6440,7 @@ mod tests {
     }
 
     #[test]
-    fn a_status_line_leaves_with_a_draft_that_a_tool_step_discards() {
+    fn a_status_line_outlives_a_discarded_draft_and_leaves_with_the_reply() {
         let mut app = asked("Summarize the report.");
 
         app.apply_engine_event(crate::EngineEvent::AssistantText("I'll read it.".into()));
@@ -6463,6 +6463,45 @@ mod tests {
             "You\nSummarize the report.\n\nSystem\nMessage queued.\n\n\
              Krabb\nIt covers three risks."
         );
+    }
+
+    #[test]
+    fn a_status_line_after_a_discarded_draft_is_still_found_and_removed() {
+        let mut app = asked("Summarize the report.");
+
+        // A notice after the draft closes it, so the status line lands below the draft and
+        // moves when the draft goes.
+        app.apply_engine_event(crate::EngineEvent::AssistantText("I'll read it.".into()));
+        app.push_user("Also the appendix.");
+        app.apply_engine_event(crate::EngineEvent::Status("Still working.".into()));
+        app.apply_engine_event(crate::EngineEvent::DraftDiscarded);
+
+        assert_eq!(
+            untimed(&app.transcript),
+            "You\nSummarize the report.\n\nYou\nAlso the appendix.\n\nSystem\nStill working."
+        );
+
+        finish(&mut app);
+
+        assert_eq!(
+            untimed(&app.transcript),
+            "You\nSummarize the report.\n\nYou\nAlso the appendix."
+        );
+    }
+
+    #[test]
+    fn a_status_line_that_moved_out_of_place_leaves_the_transcript_alone() {
+        let mut app = asked("Summarize the report.");
+
+        app.apply_engine_event(crate::EngineEvent::Status("Still working.".into()));
+        app.transcript.insert_str(0, "Earlier.\n\n");
+
+        let before = app.transcript.clone();
+
+        finish(&mut app);
+
+        assert_eq!(app.transcript, before);
+        assert!(app.host_line.is_none());
     }
 
     #[test]

@@ -120,8 +120,9 @@ on light and dark themes. With `NO_COLOR` set, bold, italic, and underline still
 keywords, comments, and links.
 Formatting stays readable while replies stream and when revisiting saved sessions: a
 link or table appears whole once it is complete instead of as half-typed markup, and a
-plan the model also sent as a progress update shows once. The conversation on screen
-matches the saved session when a reply ends, so reopening it changes nothing.
+plan the model also sent as a progress update shows once. When a reply ends, its
+updates and text read as the saved session holds them, so reopening it does not
+rearrange them.
 Krabb wraps each message once and re-wraps only the one that changes, so long
 conversations and fast streaming stay smooth. Input and system command output remain
 literal.

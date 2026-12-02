@@ -110,8 +110,9 @@ workspace. A model cannot grant itself approval.
 Fast requests receive a direct answer without a waiting message. For thoughtful
 work such as research, fact checking, calculations, or generation, the model can
 send one short progress message tailored to the request and the user's language.
-The conversation keeps that message from the agent ahead of its final answer, and
-it replaces any opening text a provider streamed before it, so the plan reads once.
+The conversation keeps that message from the agent ahead of its final answer. When
+the answer repeats an opening the provider streamed before that message, the opening
+is dropped, so the plan reads once.
 Provider latency alone does not trigger a message.
 
 While long work runs, Krabb sends short updates. The model can report a real

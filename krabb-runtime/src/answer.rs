@@ -902,6 +902,12 @@ pub(crate) async fn answer_with_registry(
             move |note| {
                 let sender = sender.clone();
                 async move {
+                    // Only the host marks an acknowledgement, so a plugin's own note of that
+                    // name is dropped.
+                    if marks_acknowledgement(&note) {
+                        return Ok(());
+                    }
+
                     sender.send(note).await.map_err(|_| {
                         krabb_core::Error::Protocol("Model event receiver is unavailable.".into())
                     })
@@ -1022,15 +1028,11 @@ pub(crate) async fn answer_with_registry(
 
                 note = receiver.recv(), if !receiver_closed => {
                     match note {
-                        Some(note) if marks_acknowledgement(&note) => {
-                            preamble = delivered.len();
-                            forward_acknowledgement(&notices).await?;
-                        }
-
                         Some(note) => {
-                            hold(&registry.route.pace, &note);
-                            forward_stream(&note, &mut delivered, &notices).await?;
-                            notes.push(note);
+                            let pace = &registry.route.pace;
+
+                            receive(note, pace, &mut delivered, &mut preamble, &notices, &mut notes)
+                                .await?;
                         }
 
                         None => receiver_closed = true,
@@ -1070,15 +1072,9 @@ pub(crate) async fn answer_with_registry(
         };
 
         while let Some(note) = receiver.recv().await {
-            if marks_acknowledgement(&note) {
-                preamble = delivered.len();
-                forward_acknowledgement(&notices).await?;
-                continue;
-            }
+            let pace = &registry.route.pace;
 
-            hold(&registry.route.pace, &note);
-            forward_stream(&note, &mut delivered, &notices).await?;
-            notes.push(note);
+            receive(note, pace, &mut delivered, &mut preamble, &notices, &mut notes).await?;
         }
 
         *call += 1;
@@ -1654,14 +1650,31 @@ fn marks_acknowledgement(note: &Request) -> bool {
     matches!(note, Request::Note { method, .. } if method == ACKNOWLEDGED)
 }
 
-/// Tells the client that the text streamed so far was a draft, as a tool step does.
-async fn forward_acknowledgement(
+/// Forwards one stream NOTE and keeps it. At the acknowledgement's mark it instead records
+/// how much text came before as PREAMBLE and tells the client that text was a draft, as a
+/// tool step does.
+async fn receive(
+    note: Request,
+    pace: &tokio::sync::watch::Sender<progress::Pace>,
+    delivered: &mut String,
+    preamble: &mut usize,
     notices: &tokio::sync::mpsc::Sender<StreamNotice>,
+    notes: &mut Vec<Request>,
 ) -> Result<(), &'static str> {
-    notices
-        .send(StreamNotice::Tool(routing::NAME.into()))
-        .await
-        .map_err(|_| "The channel stream receiver is unavailable.")
+    if marks_acknowledgement(&note) {
+        *preamble = delivered.len();
+
+        return notices
+            .send(StreamNotice::Tool(routing::NAME.into()))
+            .await
+            .map_err(|_| "The channel stream receiver is unavailable.");
+    }
+
+    hold(pace, &note);
+    forward_stream(&note, delivered, notices).await?;
+    notes.push(note);
+
+    Ok(())
 }
 
 /// Removes from TEXT what the provider streamed before the routing acknowledgement, the first

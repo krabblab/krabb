@@ -2739,30 +2739,29 @@ done
     let _ = fs::remove_dir_all(root);
 }
 
+/// Runs one conversation turn against a provider whose `generate` prints GENERATE, and
+/// returns the reply with the notices the turn sent.
 #[cfg(unix)]
-#[tokio::test]
-async fn an_acknowledgement_replaces_the_text_a_provider_streamed_before_it() {
-    let provider_script = r#"
+async fn provider_turn(label: &str, generate: &str) -> (String, Vec<String>) {
+    let provider_script = format!(
+        r#"
 while IFS= read -r line; do
     id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\),"method".*/\1/p')
     case "$line" in
-        *'"method":"hello"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocol":{"major":0,"minor":1},"id":"codex","version":"0.1.0","capabilities":["model"]}}' ;;
+        *'"method":"hello"'*) printf '%s\n' '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"protocol":{{"major":0,"minor":1}},"id":"codex","version":"0.1.0","capabilities":["model"]}}}}' ;;
         *'"method":"generate"'*)
-            printf '%s\n' '{"jsonrpc":"2.0","method":"event","params":{"event":{"kind":"text","text":"Let me look at the logs."}}}'
-            printf '%s\n' '{"jsonrpc":"2.0","id":77,"method":"host/tool","params":{"name":"task_classify","args":{"kind":"thoughtful","message":"I will check the logs."}}}'
-            IFS= read -r tool_reply
-            printf '%s\n' '{"jsonrpc":"2.0","method":"event","params":{"event":{"kind":"text","text":"The disk is full."}}}'
-            printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"text":"Let me look at the logs.\n\nThe disk is full.","stop":"stop"}}'
+{generate}
             ;;
-        *'"method":"shutdown"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"ok":true}}'; exit 0 ;;
+        *'"method":"shutdown"'*) printf '%s\n' '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"ok":true}}}}'; exit 0 ;;
     esac
 done
-"#;
+"#
+    );
 
-    let provider = Process::start_with("sh", ["-c", provider_script]).await.unwrap();
+    let provider = Process::start_with("sh", ["-c", provider_script.as_str()]).await.unwrap();
     let plugins = registry([provider]).await;
     let provider = plugins.get("codex").await.unwrap();
-    let root = test_root("acknowledged-preamble");
+    let root = test_root(label);
 
     fs::create_dir_all(&root).unwrap();
 
@@ -2828,10 +2827,29 @@ done
     .await
     .unwrap();
 
-    assert_eq!(reply.text, "The disk is full.");
-
     let seen = seen.await.unwrap();
 
+    stop_registry(&plugins).await;
+
+    let _ = fs::remove_dir_all(root);
+
+    (reply.text.clone(), seen)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_acknowledgement_replaces_the_text_a_provider_streamed_before_it() {
+    let generate = r#"
+            printf '%s\n' '{"jsonrpc":"2.0","method":"event","params":{"event":{"kind":"text","text":"Let me look at the logs."}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":77,"method":"host/tool","params":{"name":"task_classify","args":{"kind":"thoughtful","message":"I will check the logs."}}}'
+            IFS= read -r tool_reply
+            printf '%s\n' '{"jsonrpc":"2.0","method":"event","params":{"event":{"kind":"text","text":"The disk is full."}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"text":"Let me look at the logs.\n\nThe disk is full.","stop":"stop"}}'
+"#;
+
+    let (reply, seen) = provider_turn("acknowledged-preamble", generate).await;
+
+    assert_eq!(reply, "The disk is full.");
     assert!(seen.contains(&"progress: I will check the logs.".to_owned()));
 
     // The acknowledgement goes out while earlier text may still be on its way, so only the
@@ -2842,10 +2860,22 @@ done
         stream,
         ["text: Let me look at the logs.", "tool: task_classify", "text: The disk is full."]
     );
+}
 
-    stop_registry(&plugins).await;
+#[cfg(unix)]
+#[tokio::test]
+async fn a_provider_cannot_mark_an_acknowledgement_itself() {
+    let generate = r#"
+            printf '%s\n' '{"jsonrpc":"2.0","method":"event","params":{"event":{"kind":"text","text":"Let me look at the logs."}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","method":"krabb/acknowledged","params":null}'
+            printf '%s\n' '{"jsonrpc":"2.0","method":"event","params":{"event":{"kind":"text","text":"The disk is full."}}}'
+            printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"text":"Let me look at the logs.\n\nThe disk is full.","stop":"stop"}}'
+"#;
 
-    let _ = fs::remove_dir_all(root);
+    let (reply, seen) = provider_turn("forged-acknowledgement", generate).await;
+
+    assert_eq!(reply, "Let me look at the logs.\n\nThe disk is full.");
+    assert_eq!(seen, ["text: Let me look at the logs.", "text: The disk is full."]);
 }
 
 #[test]
