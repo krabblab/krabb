@@ -611,7 +611,7 @@ impl Server {
 
         command.env_clear();
 
-        for name in ["PATH", "TEMP", "TMP", "TMPDIR"] {
+        for name in PASSED {
             if let Some(value) = std::env::var_os(name) {
                 command.env(name, value);
             }
@@ -1044,6 +1044,10 @@ async fn emit(
     Ok(())
 }
 
+/// What Codex keeps from Krabb's environment. Windows loads its network stack from
+/// SystemRoot, so without it Codex cannot open a socket and its sign-in fails with error 10106.
+const PASSED: [&str; 6] = ["PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR"];
+
 async fn check_version(
     binary: &std::ffi::OsStr,
     home: Option<&std::path::Path>,
@@ -1173,10 +1177,17 @@ fn workspace(value: Option<&str>) -> krabb_core::Result<PathBuf> {
 #[cfg_attr(not(unix), allow(unused_imports, dead_code))]
 mod tests {
     use super::{
-        Server, check_version, command_with, context_usage, dynamic_tools, final_text,
+        PASSED, Server, check_version, command_with, context_usage, dynamic_tools, final_text,
         instructions, prompt, tool_call_failed, tool_call_key, tool_denial, tool_guidance,
         valid_rpc, version_reported, workspace,
     };
+
+    #[test]
+    fn codex_keeps_what_windows_needs_to_open_sockets() {
+        for name in ["SystemRoot", "WINDIR", "PATH"] {
+            assert!(PASSED.contains(&name), "{name}");
+        }
+    }
 
     use std::time::Duration;
 

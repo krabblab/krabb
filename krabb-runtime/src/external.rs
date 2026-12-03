@@ -402,6 +402,10 @@ fn command_failure(
 /// Display variables a terminal client needs to read the clipboard; they carry no secrets.
 const DISPLAY: [&str; 4] = ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY"];
 
+/// What every program needs from the system, whatever plugins are set up: Windows loads its
+/// network stack from SystemRoot, so without it the TUI could not reach the daemon.
+const SYSTEM: [&str; 6] = ["PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR"];
+
 pub(crate) async fn tui_command(
     path: PathBuf,
     args: &[String],
@@ -445,6 +449,7 @@ pub(crate) async fn tui_command(
         .env("KRABB_NAME", &config.name)
         .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|value| ("LLVM_PROFILE_FILE", value)))
         .envs(DISPLAY.iter().filter_map(|name| std::env::var_os(name).map(|value| (name, value))))
+        .envs(SYSTEM.iter().filter_map(|name| std::env::var_os(name).map(|value| (name, value))))
         .env("KRABB_TUI_LAUNCH_DIR", launch_directory)
         .env(
             "KRABB_TUI_THEME",

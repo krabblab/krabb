@@ -929,7 +929,8 @@ fn conclude(message: String) -> String {
         return message;
     }
 
-    format!("{message}\nRun the command again with `--debug` for details.")
+    // Right after `krabb`, the flag works for plugin commands too, which take their own options.
+    format!("{message}\nRun the command again as `krabb --debug <command>` for details.")
 }
 
 fn format_cli_error(message: &str) -> String {
