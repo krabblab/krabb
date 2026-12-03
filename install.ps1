@@ -103,6 +103,8 @@ if (Test-Path -LiteralPath (Join-Path $bin "krabb.exe") -PathType Leaf) {
 
 # Puts krabb.exe and krabb-daemon.exe into place from the files at KRABB and DAEMON.
 function Install-Binaries([string] $Krabb, [string] $Daemon) {
+    $script:upgraded = Test-Path -LiteralPath (Join-Path $bin "krabb.exe")
+
     New-Item -ItemType Directory -Force -Path $bin | Out-Null
 
     $temporary = Join-Path $bin ".krabb.exe.tmp"
@@ -114,6 +116,26 @@ function Install-Binaries([string] $Krabb, [string] $Daemon) {
     Move-Item -Force $daemonTemporary (Join-Path $bin "krabb-daemon.exe")
 
     Write-Install "Installed krabb and krabb-daemon in $bin."
+}
+
+# Updates the plugins an earlier install left, as `krabb update` does, so they do not stay behind
+# the new Krabb without their fixes. A failure here leaves Krabb installed and says how to retry.
+function Update-Plugins {
+    if (-not $script:upgraded) { return }
+
+    Write-Output ""
+    Write-Install "Updating the installed plugins."
+
+    try {
+        & (Join-Path $bin "krabb.exe") plugin update --yes
+        $updated = $LASTEXITCODE -eq 0
+    } catch {
+        $updated = $false
+    }
+
+    if (-not $updated) {
+        Write-Install "Some plugins did not update. Run ``krabb plugin update`` to try again."
+    }
 }
 
 # Puts the bin folder on the user PATH and says how to set Krabb up.
@@ -463,6 +485,7 @@ try {
             "version implies: $($answer.Trim())")
     }
 
+    Update-Plugins
     Complete-Install
 } finally {
     if (Test-Path -LiteralPath $tmp) { Remove-Item -Recurse -Force $tmp }
