@@ -16,7 +16,7 @@ aes = "0.8"
 getrandom.workspace = true
 libc = "0.2"
 md-5 = "0.10"
-num-bigint = "0.4"
+num-bigint = "0.5"
 serde_json.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
