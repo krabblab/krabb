@@ -1,0 +1,232 @@
+use super::*;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const TOKEN: &str = "partner-token";
+
+/// A host with one client that may reach one agent, whose tasks finish at once.
+fn answers(method: &str, params: &Value) -> krabb_test::host::Answer {
+    if params["token"] != TOKEN {
+        return Err((-32001, "The remote client token is not valid.".into()));
+    }
+
+    if method == "host/remote.catalog" {
+        return Ok(json!({"client": "partner", "operations": []}));
+    }
+
+    let arguments = &params["arguments"];
+
+    match params["operation"].as_str().unwrap_or_default() {
+        "agents_list" => Ok(json!({"client": "partner", "agents": ["research"]})),
+
+        "agent_send" if arguments["agent"] != "research" => {
+            Err((-32003, "This client may not reach that agent.".into()))
+        }
+
+        "agent_send" => Ok(json!({"task": "task-1", "status": "queued",
+            "context": arguments["context"], "conversation": "remote-1",
+            "echo": arguments["text"]})),
+
+        "task_read" if arguments["task"] == "task-2" => Ok(json!({"task": "task-2",
+            "state": "blocked", "text": null,
+            "approval": {"tool": "web_fetch", "text": "Fetch the forecast."}})),
+
+        "task_read" => Ok(json!({"task": arguments["task"], "state": "completed",
+            "text": "Sunny.", "approval": null})),
+
+        "task_approve" => Ok(json!({"task": arguments["task"], "state": "running",
+            "approval": null})),
+
+        _ => Err((-32602, "This operation does not exist.".into())),
+    }
+}
+
+async fn server(rate: u32) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+
+    let context = Context {
+        emitter: krabb_test::host::emitter(crate::hello(), answers).await,
+        wait: Duration::from_secs(5),
+        limiter: Limiter::new(rate),
+    };
+
+    tokio::spawn(listen(listener, Arc::new(context)));
+
+    address
+}
+
+/// Sends one request and returns the status and the raw body.
+async fn exchange(
+    address: &str,
+    method: &str,
+    path: &str,
+    headers: &str,
+    body: &str,
+) -> (u16, String) {
+    let mut stream = TcpStream::connect(address).await.unwrap();
+
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: x\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+
+    stream.write_all(request.as_bytes()).await.unwrap();
+
+    let mut response = String::new();
+
+    stream.read_to_string(&mut response).await.unwrap();
+
+    let status = response.split_whitespace().nth(1).unwrap().parse().unwrap();
+    let body = response.split_once("\r\n\r\n").map(|(_, body)| body.to_owned()).unwrap_or_default();
+
+    (status, body)
+}
+
+fn bearer() -> String {
+    format!("Authorization: Bearer {TOKEN}\r\n")
+}
+
+#[test]
+fn the_server_listens_beyond_this_machine_only_when_asked() {
+    let parsed = |args: &[&str]| options(args).map_err(|error| error.to_string());
+
+    assert_eq!(
+        parsed(&["serve"]).unwrap(),
+        Options { listen: DEFAULT_LISTEN.into(), public: false }
+    );
+
+    let public = parsed(&["serve", "--public", "--listen", "0.0.0.0:8790"]).unwrap();
+
+    assert_eq!(public, Options { listen: "0.0.0.0:8790".into(), public: true });
+    assert!(address(&public).is_ok());
+
+    let private = Options { listen: "0.0.0.0:8790".into(), public: false };
+
+    assert!(address(&private).unwrap_err().to_string().contains("--public"));
+    assert!(parsed(&["serve", "--listen"]).is_err());
+    assert!(parsed(&["start"]).is_err());
+}
+
+#[test]
+fn only_pages_on_this_machine_count_as_loopback_origins() {
+    assert!(loopback("http://localhost:3000"));
+    assert!(loopback("http://127.0.0.1:8080"));
+    assert!(loopback("http://[::1]:8080"));
+
+    assert!(!loopback("https://evil.example"));
+    assert!(!loopback("http://192.168.1.4:3000"));
+}
+
+#[tokio::test]
+async fn every_request_needs_a_valid_key_and_a_known_route() {
+    let address = server(100).await;
+
+    assert_eq!(exchange(&address, "GET", "/v1/models", "", "").await.0, 401);
+
+    let guessed = "Authorization: Bearer guess\r\n";
+
+    assert_eq!(exchange(&address, "GET", "/v1/models", guessed, "").await.0, 401);
+    assert_eq!(exchange(&address, "GET", "/v1/nothing", &bearer(), "").await.0, 404);
+    assert_eq!(exchange(&address, "POST", "/v1/models", &bearer(), "").await.0, 405);
+
+    let foreign = format!("{}Origin: https://evil.example\r\n", bearer());
+
+    assert_eq!(exchange(&address, "GET", "/v1/models", &foreign, "").await.0, 403);
+
+    let (status, body) = exchange(&address, "GET", "/v1/models", &bearer(), "").await;
+    let models: Value = serde_json::from_str(&body).unwrap();
+
+    assert_eq!(status, 200);
+    assert_eq!(models["data"][0]["id"], "research");
+}
+
+#[tokio::test]
+async fn an_openai_client_gets_the_reply_with_any_model_name_when_it_has_one_agent() {
+    let address = server(100).await;
+
+    let request = json!({"model": "gpt-4o", "messages": [
+        {"role": "user", "content": "Hello."},
+        {"role": "assistant", "content": "Hi."},
+        {"role": "user", "content": "Weather?"}
+    ]});
+
+    let (status, body) =
+        exchange(&address, "POST", "/v1/chat/completions", &bearer(), &request.to_string()).await;
+
+    let reply: Value = serde_json::from_str(&body).unwrap();
+
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(reply["model"], "research");
+    assert_eq!(reply["choices"][0]["message"]["content"], "Sunny.");
+
+    let streamed = json!({"model": "research", "stream": true,
+        "messages": [{"role": "user", "content": "Weather?"}]});
+
+    let (status, body) =
+        exchange(&address, "POST", "/v1/chat/completions", &bearer(), &streamed.to_string()).await;
+
+    assert_eq!(status, 200);
+    assert!(body.contains("\"role\":\"assistant\""), "{body}");
+    assert!(body.contains("\"content\":\"Sunny.\""), "{body}");
+    assert!(body.trim_end().ends_with("data: [DONE]"), "{body}");
+
+    let empty = json!({"model": "research", "messages": [{"role": "system", "content": "x"}]});
+
+    let (status, _) =
+        exchange(&address, "POST", "/v1/chat/completions", &bearer(), &empty.to_string()).await;
+
+    assert_eq!(status, 400);
+}
+
+#[tokio::test]
+async fn a_native_client_sends_messages_and_answers_approvals() {
+    let address = server(100).await;
+    let message = json!({"agent": "research", "text": "Plan the trip.", "context": "trip"});
+
+    let (status, body) =
+        exchange(&address, "POST", "/v1/messages", &bearer(), &message.to_string()).await;
+
+    let read: Value = serde_json::from_str(&body).unwrap();
+
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(read["text"], "Sunny.");
+
+    let quick = json!({"agent": "research", "text": "Plan.", "wait": false});
+
+    let (status, body) =
+        exchange(&address, "POST", "/v1/messages", &bearer(), &quick.to_string()).await;
+
+    assert_eq!(status, 202);
+    assert!(body.contains("\"conversation\":\"remote-1\""), "{body}");
+
+    let streamed = json!({"agent": "research", "text": "Plan.", "stream": true});
+
+    let (_, body) =
+        exchange(&address, "POST", "/v1/messages", &bearer(), &streamed.to_string()).await;
+
+    assert!(body.starts_with("event: task\n"), "{body}");
+    assert!(body.contains("event: message\ndata: {\"text\":\"Sunny.\"}"), "{body}");
+
+    let stranger = json!({"agent": "writer", "text": "Plan."});
+
+    let (status, _) =
+        exchange(&address, "POST", "/v1/messages", &bearer(), &stranger.to_string()).await;
+
+    assert_eq!(status, 403);
+
+    let (status, body) =
+        exchange(&address, "POST", "/v1/tasks/task-2/approve", &bearer(), "").await;
+
+    assert_eq!(status, 200);
+    assert!(body.contains("\"state\":\"running\""), "{body}");
+}
+
+#[tokio::test]
+async fn an_address_that_sends_too_much_waits_a_minute() {
+    let address = server(2).await;
+
+    assert_eq!(exchange(&address, "GET", "/v1/models", &bearer(), "").await.0, 200);
+    assert_eq!(exchange(&address, "GET", "/v1/models", &bearer(), "").await.0, 200);
+    assert_eq!(exchange(&address, "GET", "/v1/models", &bearer(), "").await.0, 429);
+}

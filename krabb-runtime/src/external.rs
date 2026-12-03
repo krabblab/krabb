@@ -139,7 +139,7 @@ pub(crate) async fn external_command_at(
         return tui_command(path, &command_args, &root, &config).await;
     }
 
-    let serving = matches!(name.as_str(), "a2a" | "mcp")
+    let serving = matches!(name.as_str(), "a2a" | "api" | "mcp")
         && command_args.first().is_some_and(|argument| argument == "serve");
 
     // A stdio MCP server's output is the protocol stream, so nothing else may reach it.

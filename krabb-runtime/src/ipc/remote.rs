@@ -439,7 +439,7 @@ fn conversations(state: &State, caller: Caller) -> io::Result<Value> {
     let mut owned =
         store.sessions.values().filter(|session| own(session, &principal)).collect::<Vec<_>>();
 
-    owned.sort_by(|left, right| right.updated.cmp(&left.updated));
+    owned.sort_by_key(|session| std::cmp::Reverse(session.updated));
 
     let listed = owned
         .into_iter()
@@ -712,6 +712,7 @@ mod tests {
                 "conversation_read"
             ]
         );
+
         assert_eq!(start(&state, ALPHA, "request-2").unwrap_err().to_string(), UNPERMITTED);
 
         let refused = run(&state, ALPHA, "task_cancel", json!({"task": id}));

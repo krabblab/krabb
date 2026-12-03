@@ -2150,6 +2150,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "krabb-plugin-api"
+version = "0.1.0-rc.1"
+dependencies = [
+ "krabb-core",
+ "krabb-log",
+ "krabb-test",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "krabb-plugin-browser"
 version = "0.1.0-rc.7"
 dependencies = [
