@@ -35,12 +35,13 @@ Anyone may use, change, and redistribute Krabb, in source or as binaries. Apache
 Apache-2.0 is permissive, not copyleft. You do not have to publish your source or your
 changes, and your own changes and the product you build may use any license you choose,
 open or closed. Krabb's own code in it stays under Apache-2.0, and the license grants no
-right to the Krabb names or logos.
+right to the Krabb names or brand assets.
 
-## Names And Logos
+## Names And Brand Assets
 
 The license covers the code, not the Krabb and Krabblab names, the names of what Krabblab
-creates, or the logos: Apache-2.0 grants no trademark rights. The
+creates, or the brand assets that identify them, such as every file in `krabb-assets`:
+Apache-2.0 grants no trademark rights. The
 [trademark policy](../TRADEMARK.md) says how they may be used. Anyone may fork Krabb, but a
 fork or modified version needs a name of its own and keeps Krabb's license text and notices,
 so its origin stays visible. Official Krabb comes only from the krabblab/krabb repository,

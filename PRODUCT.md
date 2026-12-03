@@ -91,6 +91,6 @@ default is hard-coded beyond the fixed rules below.
 
 ## Brand
 
-Krabb is open source; its names and logos are protected. Use them as the
+Krabb is open source; its names and brand assets are protected. Use them as the
 [trademark policy](TRADEMARK.md) describes, and follow [DESIGN.md](DESIGN.md) for how they
 look.

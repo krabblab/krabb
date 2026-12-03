@@ -1,6 +1,6 @@
 # Trademark Policy
 
-Krabb's code is open source under the [Apache License 2.0](LICENSE). Its names and logos
+Krabb's code is open source under the [Apache License 2.0](LICENSE). Its names and brand assets
 are not: the license covers the code, and this policy covers the brand. It keeps the
 project open while making sure that anything called Krabb really is Krabb.
 
@@ -16,17 +16,19 @@ project open while making sure that anything called Krabb really is Krabb.
 
 ## The Marks
 
-This policy covers these names and logos, together called the marks:
+This policy covers these, together called the marks:
 
-- **Krabb**, the product.
-- **Krabblab**, the organization behind it, and the names of the products and services
-  Krabblab creates now or later.
-- The logos in [`krabb-assets/brand`](krabb-assets/brand): the hooked-K mark and the `krabb`
-  and `krabblab` wordmarks described in [DESIGN.md](DESIGN.md).
+- **The names** Krabb and Krabblab, and the names of the products and services Krabblab
+  creates now or later.
+- **The brand assets:** everything that identifies Krabb or Krabblab, now or later. This
+  includes, but is not limited to, every file in [`krabb-assets`](krabb-assets), such as
+  the hooked-K mark, the `krabb` and `krabblab` wordmarks, logos, app icons, avatars, and
+  social images, their look as [DESIGN.md](DESIGN.md) describes it, and any copy of them in
+  another size, color, or format.
 
 The marks belong to Francesco Sardone, known as Airscript. Apache-2.0 grants no rights to
 them (section 6), so permission to copy and change the code is not permission to use the
-names or logos.
+names or brand assets.
 
 ## Why A Policy
 
@@ -48,7 +50,7 @@ with the code.
   including in an operating system's packages with only the changes needed to build,
   install, or fit that system, such as paths, dependencies, or security fixes, that do not
   change what Krabb does.
-- Using the logo, unchanged and following [DESIGN.md](DESIGN.md), to link to the official
+- Using the brand assets, unchanged and following [DESIGN.md](DESIGN.md), to link to the official
   project, to show that a product works with Krabb, or in screenshots, articles, and talks
   about Krabb.
 
@@ -60,7 +62,8 @@ with the code.
 - Offering a hosted Krabb service under any of the marks.
 - Selling merchandise with the marks. Making a few items for yourself or a community
   event, not for sale, needs no permission.
-- Changing the logo, combining it with another mark, or using it as part of another logo.
+- Changing a brand asset, combining it with another mark, or using it as part of another
+  logo, icon, or design.
 - Anything that suggests that Krabblab made, endorses, or supports something it did not.
 
 ## Forks And Modified Versions
@@ -69,7 +72,7 @@ Forking is welcome: that is what the license is for. A fork, a modified version,
 redistribution with changes must:
 
 - Use a name of its own that is not confusingly similar to Krabb, in its project,
-  binaries, packages, domains, and user-visible text, and remove the logos.
+  binaries, packages, domains, and user-visible text, and remove the brand assets.
 - Keep Krabb's license text and the notices in its `NOTICE` file, as Apache-2.0 requires
   and the [license guide](krabb-docs/license.md#what-apache-20-asks-of-a-copy) explains,
   so that its origin stays visible. It may say truthfully that it is based on Krabb.
