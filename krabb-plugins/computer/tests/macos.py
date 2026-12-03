@@ -194,14 +194,13 @@ try:
     opened = call("computer_open", patience=120)
     session_id = opened["session_id"]
 
-    print(f"The isolated desktop opened at {opened.get('width')}x{opened.get('height')}.",
-          flush=True)
-
     assert opened["mode"] == "isolated", opened
 
     dimensions = call("computer_displays", {"session_id": session_id})
 
     assert dimensions["width"] > 0 and dimensions["height"] > 0, dimensions
+
+    print(f"The isolated desktop is {dimensions['width']}x{dimensions['height']}.", flush=True)
 
     # A fresh account takes one to two minutes to draw its first desktop on CI runners.
     deadline = time.monotonic() + 240
