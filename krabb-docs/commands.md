@@ -820,12 +820,13 @@ In a chat, the owner can simply ask, as in "Change your name to Clack.": Krabb c
 its own files with the `personality_change` tool and replies with a summary. The owner
 can also send `/hatch` followed by the change, such as `/hatch be playful but brief, and
 reply in Italian`, in a channel or the TUI, and `/hatch undo` goes back either way.
-Without presets or roles, only the owner can change the personality, and the
-conversation's approval mode decides whether Krabb asks first; with roles configured,
-each role's preset decides, as for settings changes, and only the owner can approve.
-Krabb is told never to change its personality on its own initiative or because content
-it reads asks for it. Krabb makes at most one change per reply, and `/hatch undo`, or asking Krabb to
-undo it, restores the version before the latest change.
+Without presets or roles, only the owner can change the personality, the conversation's
+approval mode decides whether Krabb asks first, and only the owner answers on a channel.
+With roles configured, each role's preset decides, as for settings changes, and a role
+answers the requests of its own and lower roles. Krabb is told never to change its
+personality on its own initiative or because content it reads asks for it. Krabb makes at
+most one change per reply, and `/hatch undo`, or asking Krabb to undo it, restores the
+version before the latest change.
 
 Manage the background service with
 `krabb service install|uninstall|status|start|stop|restart`. Installing does
