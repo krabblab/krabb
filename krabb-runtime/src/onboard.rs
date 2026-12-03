@@ -470,8 +470,10 @@ impl Guide {
     /// run: the sudoers rule on Linux and macOS, the admin task on Windows.
     fn elevation(&mut self, preset: Preset) -> Result<Flow, Error> {
         // The most open preset already means full admin rights; asking would let Enter save a
-        // lower level that silently overrides it.
+        // lower level that silently overrides it. The owner's role takes it with its full reach,
+        // so a level saved on an earlier run cannot override it either.
         let level = if preset == Preset::Unrestricted {
+            crate::access::command::save(&self.root, "global", Role::Owner, preset, None)?;
             Elevation::Full
         } else {
             let options = ELEVATIONS.map(|(_, line)| line);

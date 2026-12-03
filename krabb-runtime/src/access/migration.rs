@@ -123,9 +123,14 @@ fn owner(table: &dyn TableLike) -> bool {
     }
 }
 
-/// Whether any scope sets a preset or roles, as Krabb's presets need.
+/// Whether any scope sets a preset or a role, as Krabb's presets need. An empty `roles` table
+/// sets nothing, as Krabb itself reads it.
 fn configured(table: &dyn TableLike) -> bool {
-    let own = |scope: &dyn TableLike| scope.contains_key("preset") || scope.contains_key("roles");
+    let own = |scope: &dyn TableLike| {
+        let roles = scope.get("roles").and_then(Item::as_table_like);
+
+        scope.contains_key("preset") || roles.is_some_and(|roles| !roles.is_empty())
+    };
 
     if own(table) {
         return true;
@@ -210,6 +215,9 @@ chat = "chat"
             "preset = \"loose\"\n\n[roles]\nadmin = \"standard\"\n",
             "[roles]\nowner = \"hardened\"\n",
             "[roles.owner]\npreset = \"loose\"\n",
+            "roles = { owner = \"loose\" }\n",
+            "[roles]\n",
+            "[channels.telegram]\nroles = {}\n",
         ] {
             assert_eq!(migrated(untouched), untouched);
         }

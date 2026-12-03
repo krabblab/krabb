@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::{Elevation, Grant, Preset, Role, RoleSetting, Scope, layered};
+use super::{Elevation, Files, Grant, Preset, Role, RoleSetting, Scope, layered};
 use crate::{Config, PluginError};
 
 #[derive(Debug, clap::Subcommand)]
@@ -110,10 +110,11 @@ pub(crate) fn save(
     let key = key(&config, place, role)?;
     let current = current(&config, place, role);
 
-    // The most open preset reaches the whole machine, so an earlier narrower files or admin
-    // level must not quietly override it; one given now still applies.
+    // The most open preset reaches the whole machine, so its reach is written out: an earlier
+    // narrower level here, or one inherited from the global roles, must not quietly override
+    // it. An admin level given now still applies.
     let current = if preset == Preset::Unrestricted {
-        RoleSetting { files: None, elevation: None, ..current }
+        RoleSetting { files: Some(Files::System), elevation: Some(Elevation::Full), ..current }
     } else {
         current
     };

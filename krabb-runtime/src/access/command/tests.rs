@@ -166,7 +166,7 @@ fn the_unrestricted_preset_states_its_reach_and_clears_narrower_settings() {
 
     assert_eq!(
         (owner.preset, owner.files, owner.elevation),
-        (Some(Preset::Unrestricted), None, None)
+        (Some(Preset::Unrestricted), Some(Files::System), Some(Elevation::Full))
     );
 
     assert!(
