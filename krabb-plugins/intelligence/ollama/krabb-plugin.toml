@@ -1,5 +1,5 @@
 id = "ollama"
-version = "0.1.0-rc.8"
+version = "0.1.0-rc.9"
 capabilities = ["model", "vision", "context"]
 permissions = ["network"]
 secrets = ["KRABB_OLLAMA_API_KEY"]

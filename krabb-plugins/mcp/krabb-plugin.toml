@@ -1,5 +1,5 @@
 id = "mcp"
-version = "0.1.0-rc.7"
+version = "0.1.0-rc.8"
 capabilities = ["mcp", "resource", "tool"]
 permissions = ["network", "process"]
 

@@ -272,7 +272,27 @@ function Get-Architecture {
         "It runs on x64 and ARM64 Windows.")
 }
 
+# Smart App Control runs only signed or well-known programs, so it blocks Krabb's unsigned
+# builds at their first run. Stopping here keeps a half-working install off the machine. Its
+# state is 1 when it enforces, 0 when it is off, and 2 while it only evaluates.
+function Test-SmartAppControl {
+    try {
+        $policy = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy" `
+            -Name VerifiedAndReputablePolicyState -ErrorAction Stop
+    } catch {
+        return
+    }
+
+    if ($policy.VerifiedAndReputablePolicyState -eq 1) {
+        Stop-Install ("Smart App Control is on, and it blocks Krabb's unsigned Windows build. " +
+            "Use Krabb in WSL with install.sh, or on a PC where Smart App Control is off " +
+            "(Windows Security, App & browser control).")
+    }
+}
+
 $arch = Get-Architecture
+
+Test-SmartAppControl
 
 $pattern = '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'
 $releases = "https://github.com/krabblab/krabb/releases"
