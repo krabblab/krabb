@@ -44,8 +44,8 @@ default is hard-coded beyond the fixed rules below.
   - Krabb's secrets, credentials, and the OS account's keys stay out of reach, except for
     a role given full machine access on purpose, which Krabb then reports.
   - An admin command above the role's admin level never runs. Installs, admin commands,
-    and settings changes ask under every preset, unless an exact Always allow rule covers
-    them.
+    and settings changes ask under every preset but `unrestricted`, unless an exact Always
+    allow rule covers them.
   - Changes to Krabb's own settings are approved only by the owner.
   - An approval is answered by the role that asked or a higher one, never a lower one.
 
