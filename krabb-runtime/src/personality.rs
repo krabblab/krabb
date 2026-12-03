@@ -71,7 +71,7 @@ mod tests {
     fn is_offered_only_to_the_owner_by_default() {
         let owner = grant(access::Role::Owner, access::Preset::Standard, true);
         let admin = grant(access::Role::Admin, access::Preset::Standard, true);
-        let guest = grant(access::Role::Guest, access::Preset::Chat, true);
+        let guest = grant(access::Role::Guest, access::Preset::Restricted, true);
 
         assert!(offered(&owner, ApprovalMode::Prompt, true, false));
         assert!(offered(&owner, ApprovalMode::Auto, true, false));
@@ -83,7 +83,7 @@ mod tests {
     #[test]
     fn follows_the_role_presets_once_they_are_configured() {
         let member = grant(access::Role::Member, access::Preset::Hardened, false);
-        let guest = grant(access::Role::Guest, access::Preset::Chat, false);
+        let guest = grant(access::Role::Guest, access::Preset::Restricted, false);
 
         assert!(offered(&member, ApprovalMode::Prompt, true, false));
         assert!(!offered(&guest, ApprovalMode::Prompt, true, false));
