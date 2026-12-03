@@ -139,6 +139,9 @@ supports Bash, Fish, PowerShell, and Zsh through `clap_complete`.
 
 ## Change Rules
 
+- Follow [PRODUCT.md](PRODUCT.md) for product rules, [COPYWRITING.md](COPYWRITING.md) for
+  any text people read, and [DESIGN.md](DESIGN.md) for how Krabb looks. Use the names and
+  logos only as [TRADEMARK.md](TRADEMARK.md) allows.
 - These changelog rules apply to human and agentic contributions.
 - For the current `0.1.0` release, add entries only under `Added`, and only for
   important, shipped, user-facing additions. Use one very short sentence per

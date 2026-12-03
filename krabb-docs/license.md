@@ -16,3 +16,12 @@ The repository includes the full [LICENSE](../LICENSE), a [NOTICE](../NOTICE)
 file, SPDX metadata in every Cargo manifest, and no CLA or DCO requirement.
 Contributions are accepted under the repository license unless a separate
 written agreement says otherwise.
+
+## Names And Logos
+
+The license covers the code, not the Krabb, Krabblab, and Krabbcloud names or the
+logos: Apache-2.0 grants no trademark rights. The [trademark policy](../TRADEMARK.md)
+says how they may be used. Anyone may fork Krabb, but a fork or modified version needs a
+name of its own and keeps the `LICENSE` and `NOTICE` files, so its origin stays visible.
+Official Krabb comes only from the krabblab/krabb repository, its releases, and its
+installers.

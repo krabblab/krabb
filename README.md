@@ -184,4 +184,7 @@ local fixtures and do not call paid provider APIs.
 
 Run `krabb doctor` for local diagnostics. Read [support](SUPPORT.md) before
 reporting an issue and [security](SECURITY.md) before reporting a vulnerability.
-Krabb is licensed under [Apache-2.0](LICENSE).
+Krabb's code is licensed under [Apache-2.0](LICENSE). The Krabb name and logos are
+trademarks: forks are welcome under a name of their own, as the
+[trademark policy](TRADEMARK.md) explains. Official Krabb comes only from this repository,
+its releases, and its installers.

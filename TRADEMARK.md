@@ -1,0 +1,91 @@
+# Trademark Policy
+
+Krabb's code is open source under the [Apache License 2.0](LICENSE). Its names and logos
+are not: the license covers the code, and this policy covers the brand. It keeps the
+project open while making sure that anything called Krabb really is Krabb.
+
+## Table Of Contents
+
+- [The Marks](#the-marks)
+- [Why A Policy](#why-a-policy)
+- [Uses That Need No Permission](#uses-that-need-no-permission)
+- [Uses That Need Permission](#uses-that-need-permission)
+- [Forks And Modified Versions](#forks-and-modified-versions)
+- [Official Sources](#official-sources)
+- [Asking For Permission](#asking-for-permission)
+
+## The Marks
+
+This policy covers these names and the logos in [`krabb-assets/brand`](krabb-assets/brand),
+together called the marks:
+
+- **Krabb**, the product.
+- **Krabblab**, the organization behind it.
+- **Krabbcloud**, a hosted product built on Krabb, reserved for Krabblab.
+- The hooked-K mark and the `krabb` and `krabblab` wordmarks described in
+  [DESIGN.md](DESIGN.md).
+
+The marks belong to Francesco Sardone, known as Airscript. Apache-2.0 grants no rights to
+them (section 6), so permission to copy and change the code is not permission to use the
+names or logos.
+
+## Why A Policy
+
+People who download something called Krabb should get Krabb: the code its maintainers
+released, with its security fixes, its safety rules, and its support. A different product
+under the same name, or one that looks like it comes from the project, would put their
+data and trust at risk. This policy prevents that without limiting what anyone may do
+with the code.
+
+## Uses That Need No Permission
+
+- Referring to Krabb truthfully, in articles, talks, videos, books, and courses.
+- Saying that a product works with, integrates with, or is built on Krabb, as long as it
+  is accurate and does not suggest that Krabblab made or endorses it.
+- Naming a plugin, script, or tool "<name> for Krabb", where its own name comes first.
+- Redistributing unmodified official releases under their own name, with the `NOTICE`
+  file kept.
+- Using the logo, unchanged and following [DESIGN.md](DESIGN.md), to link to the official
+  project or to show that a product works with Krabb.
+
+## Uses That Need Permission
+
+- Naming a product, service, company, domain, package, app, or account Krabb, Krabblab, or
+  Krabbcloud, or something confusingly similar, such as other spellings, translations, or
+  the name with a word added.
+- Offering a hosted Krabb service under any of the marks.
+- Selling merchandise with the marks.
+- Changing the logo, combining it with another mark, or using it as part of another logo.
+- Anything that suggests that Krabblab made, endorses, or supports something it did not.
+
+## Forks And Modified Versions
+
+Forking is welcome: that is what the license is for. A fork, a modified version, or a
+redistribution with changes must:
+
+- Use a name of its own that is not confusingly similar to Krabb, in its project,
+  binaries, packages, domains, and user-visible text, and remove the logos.
+- Keep the `LICENSE` and `NOTICE` files, as Apache-2.0 requires, so that its origin stays
+  visible. It may say truthfully that it is based on Krabb.
+- Not present itself as the official project, a new version of it, or its successor.
+
+Renaming every occurrence of Krabb is not needed for changes kept private, for
+contributions sent back to the project, or for builds you make only for yourself.
+
+## Official Sources
+
+Official Krabb comes only from:
+
+- The repository at [github.com/krabblab/krabb](https://github.com/krabblab/krabb) and its
+  GitHub Releases.
+- The installers `install.sh` and `install.ps1` from that repository, and the plugin index
+  they read.
+
+Anything else that calls itself Krabb is not official. Report confusing or misleading uses
+to the address below.
+
+## Asking For Permission
+
+Write to [francesco@airscript.it](mailto:francesco@airscript.it) with what you want to
+name or show, and where. Permission is given in writing, case by case, and can be
+withdrawn. This policy may change; the version in the repository applies.

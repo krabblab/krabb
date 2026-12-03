@@ -4,3 +4,8 @@ Copyright 2026 Francesco Sardone, known as Airscript
 This product includes software developed by contributors to the Krabb
 project. Third-party notices are recorded by the dependency policy and release
 process.
+
+Krabb, Krabblab, Krabbcloud, and the Krabb logos are trademarks of Francesco
+Sardone. The Apache License covers the code, not these names or the brand
+assets in krabb-assets/brand. See TRADEMARK.md for how they may be used; a fork
+or modified version needs a name of its own.
