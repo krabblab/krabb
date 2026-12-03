@@ -226,11 +226,53 @@ function Install-Edge([string] $Tmp) {
     Complete-Install
 }
 
-$arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
-    "X64" { "x86_64" }
-    "Arm64" { "aarch64" }
-    default { Stop-Install "Unsupported architecture." }
+# The machine's architecture as a release target names it, or $null for one Krabb has no
+# build for. A name may be .NET's (X64, Arm64) or Windows' (AMD64, ARM64).
+function Get-Target([string] $Name) {
+    switch ($Name) {
+        { $_ -in "X64", "AMD64" } { return "x86_64" }
+        "Arm64" { return "aarch64" }
+        default { return $null }
+    }
 }
+
+# Windows PowerShell's .NET Framework may lack RuntimeInformation or answer for the process
+# instead of the machine, so Windows' own variables decide when it gives no usable answer.
+# PROCESSOR_ARCHITEW6432 names the machine when a 32-bit PowerShell runs on 64-bit Windows.
+function Get-Architecture {
+    $reported = $null
+
+    try {
+        $reported = "$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)"
+    } catch {
+        $reported = $null
+    }
+
+    $windows = if ($env:PROCESSOR_ARCHITEW6432) {
+        $env:PROCESSOR_ARCHITEW6432
+    } else {
+        $env:PROCESSOR_ARCHITECTURE
+    }
+
+    # An x64 PowerShell emulated on ARM64 Windows hears X64 from .NET, while Windows still
+    # names ARM64, so a native ARM64 build is chosen whenever Windows says so.
+    if ((Get-Target $windows) -eq "aarch64") { return "aarch64" }
+
+    foreach ($name in @($reported, $windows)) {
+        $target = Get-Target $name
+
+        if ($target) { return $target }
+    }
+
+    $seen = @($reported, $windows) | Where-Object { $_ } | Select-Object -Unique
+
+    if (-not $seen) { $seen = @("unknown") }
+
+    Stop-Install ("Krabb has no build for this machine's architecture ($($seen -join ', ')). " +
+        "It runs on x64 and ARM64 Windows.")
+}
+
+$arch = Get-Architecture
 
 $pattern = '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'
 $releases = "https://github.com/krabblab/krabb/releases"

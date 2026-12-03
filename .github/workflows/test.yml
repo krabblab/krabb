@@ -201,3 +201,39 @@ jobs:
           pwsh -NoProfile -File .\install.ps1
           if ($LASTEXITCODE -eq 0) { throw 'Installer accepted an invalid version.' }
           exit 0
+
+      # Windows PowerShell 5.1 is what most people run the installer in, and its .NET may lack
+      # RuntimeInformation, so the architecture check runs there and its fallback is pinned.
+      - name: Check Windows Installer Architecture
+        if: runner.os == 'Windows'
+        shell: powershell
+        env:
+          KRABB_TARGET: ${{ matrix.target }}
+
+        run: |
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile(
+              "$PWD\install.ps1", [ref]$null, [ref]$null)
+          $wanted = 'Stop-Install', 'Get-Target', 'Get-Architecture'
+
+          $functions = $ast.FindAll(
+              { $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] },
+              $false)
+
+          # A foreach statement keeps the step's scope, so the functions stay defined after it.
+          foreach ($function in $functions) {
+              if ($wanted -contains $function.Name) { Invoke-Expression $function.Extent.Text }
+          }
+
+          # Pairs, not a hashtable: its keys ignore case, so Arm64 and ARM64 would collide.
+          $cases = @(@('X64', 'x86_64'), @('AMD64', 'x86_64'), @('Arm64', 'aarch64'),
+              @('ARM64', 'aarch64'))
+
+          foreach ($case in $cases) {
+              if ((Get-Target $case[0]) -ne $case[1]) { throw "Get-Target $($case[0]) is wrong." }
+          }
+
+          if (Get-Target 'x86') { throw 'Get-Target accepted x86.' }
+          if (Get-Target '') { throw 'Get-Target accepted an empty name.' }
+          $expected = $env:KRABB_TARGET.Split('-')[0]
+
+          if ((Get-Architecture) -ne $expected) { throw "Get-Architecture missed $expected." }
