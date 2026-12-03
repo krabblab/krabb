@@ -173,7 +173,8 @@ pub fn visible(params: &Value, scope: &str) -> bool {
 pub fn approval(config: &Config, owner: &Principal, fallback: ApprovalMode) -> ApprovalMode {
     let mode = match owner {
         Principal::Channel(id) => config.channels.get(id).and_then(|p| p.approval.as_deref()),
-        // A remote client cannot answer prompts, so without a choice it gets approval off.
+        // Without a choice a remote client gets approval off, so it changes nothing until the
+        // owner picks prompt, answered over the API, or auto.
         Principal::Client(id) => config
             .clients
             .get(id)

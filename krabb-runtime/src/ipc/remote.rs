@@ -10,7 +10,9 @@
 use super::*;
 
 use crate::{
-    remote::{ENDED, Grant, INVALID, MISSING, UNAUTHORIZED, UNGRANTED, UNKNOWN, UNPERMITTED},
+    remote::{
+        ENDED, Grant, IDLE, INVALID, MISSING, UNAUTHORIZED, UNGRANTED, UNKNOWN, UNPERMITTED, UNSEEN,
+    },
     sharing::Principal,
     state::TaskStatus,
 };
@@ -38,7 +40,7 @@ struct Caller {
     id: Option<String>,
 }
 
-const OPERATIONS: [Operation; 4] = [
+const OPERATIONS: [Operation; 9] = [
     Operation {
         name: "agents_list",
         description: "List the Krabb agents this client may reach.",
@@ -82,6 +84,48 @@ const OPERATIONS: [Operation; 4] = [
         input: task_input,
         run: cancel,
     },
+    Operation {
+        name: "task_approve",
+        description: "Approve the action a task this client started is waiting on, named by the \
+                      approval ID task_read or approvals_list shows.",
+        grant: Grant::Create,
+        mutates: true,
+        input: decision_input,
+        run: approve,
+    },
+    Operation {
+        name: "task_deny",
+        description: "Deny the action a task this client started is waiting on, named by the \
+                      approval ID task_read or approvals_list shows.",
+        grant: Grant::Create,
+        mutates: true,
+        input: decision_input,
+        run: deny,
+    },
+    Operation {
+        name: "approvals_list",
+        description: "List the actions this client's tasks are waiting on.",
+        grant: Grant::Read,
+        mutates: false,
+        input: || schema(json!({}), &[]),
+        run: approvals,
+    },
+    Operation {
+        name: "conversations_list",
+        description: "List this client's conversations, newest first.",
+        grant: Grant::Read,
+        mutates: false,
+        input: || schema(json!({}), &[]),
+        run: conversations,
+    },
+    Operation {
+        name: "conversation_read",
+        description: "Read the messages of one of this client's conversations.",
+        grant: Grant::Read,
+        mutates: false,
+        input: || schema(json!({"conversation": {"type": "string"}}), &["conversation"]),
+        run: conversation,
+    },
 ];
 
 fn schema(properties: Value, required: &[&str]) -> Value {
@@ -91,6 +135,13 @@ fn schema(properties: Value, required: &[&str]) -> Value {
 
 fn task_input() -> Value {
     schema(json!({"task": {"type": "string"}}), &["task"])
+}
+
+fn decision_input() -> Value {
+    schema(
+        json!({"task": {"type": "string"}, "approval": {"type": "string"}}),
+        &["task", "approval"],
+    )
 }
 
 #[derive(Deserialize)]
@@ -128,6 +179,28 @@ struct Message {
 struct TaskQuery {
     task: String,
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Decision {
+    task: String,
+    approval: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConversationQuery {
+    conversation: String,
+}
+
+/// The most conversations one listing returns.
+const CONVERSATION_LIMIT: usize = 100;
+
+/// The most recent messages one conversation read returns.
+const MESSAGE_LIMIT: usize = 200;
+
+/// The most text one conversation read returns, well within a protocol frame.
+const MESSAGE_BYTES: usize = 1024 * 1024;
 
 /// The configured client that TOKEN identifies.
 fn client(state: &State, token: &str) -> io::Result<String> {
@@ -233,7 +306,7 @@ fn send(state: &State, caller: Caller) -> io::Result<Value> {
         None => digest(&format!("context\0{client}\0{id}"), 16),
     };
 
-    let session = session(&client, &request.agent, &context);
+    let session = self::session(&client, &request.agent, &context);
     let model = agent.model.clone().unwrap_or_else(|| "unset".into());
 
     let mut store = state.sessions.lock().map_err(lock)?;
@@ -251,7 +324,7 @@ fn send(state: &State, caller: Caller) -> io::Result<Value> {
     store.set_context(&session, &context)?;
 
     let submission = tasks::Submission {
-        session,
+        session: session.clone(),
         client,
         plugin: agent.provider.clone(),
         id,
@@ -268,6 +341,7 @@ fn send(state: &State, caller: Caller) -> io::Result<Value> {
     })?;
 
     started["context"] = json!(context);
+    started["conversation"] = json!(session);
 
     Ok(started)
 }
@@ -302,7 +376,168 @@ fn task(state: &State, caller: Caller) -> io::Result<Value> {
     let context =
         store.sessions.get(&task.origin.session).and_then(|session| session.context.clone());
 
-    Ok(json!({"task": task.id, "state": task.status, "text": text, "context": context}))
+    Ok(json!({
+        "task": task.id,
+        "state": task.status,
+        "text": text,
+        "context": context,
+        "conversation": task.origin.session,
+        "approval": waiting(task),
+    }))
+}
+
+/// The action TASK is waiting on, as its approval prompt shows it, or null.
+fn waiting(task: &crate::state::Task) -> Value {
+    pending(task).map_or(
+        Value::Null,
+        |approval| json!({"id": approval.id, "tool": approval.tool, "text": approval.text}),
+    )
+}
+
+/// The undecided approval of a blocked task. Before the task blocks, its live prompt may still
+/// be answered elsewhere, and a decision here would be refused.
+fn pending(task: &crate::state::Task) -> Option<&crate::state::Approval> {
+    task.approval
+        .as_ref()
+        .filter(|approval| approval.decision.is_none() && task.status == TaskStatus::Blocked)
+}
+
+fn approve(state: &State, caller: Caller) -> io::Result<Value> {
+    decide(state, caller, krabb_core::task::Action::Approve)
+}
+
+fn deny(state: &State, caller: Caller) -> io::Result<Value> {
+    decide(state, caller, krabb_core::task::Action::Deny)
+}
+
+/// Answers the approval a task the caller started is waiting on. The caller names the approval
+/// it read, so a late or repeated decision never lands on a different action asked for since.
+fn decide(state: &State, caller: Caller, action: krabb_core::task::Action) -> io::Result<Value> {
+    use krabb_core::task::Action::Approve;
+
+    let request: Decision = arguments(&caller)?;
+
+    // A retry after a lost answer finds its decision already applied, and replays it.
+    let decided = {
+        let store = state.sessions.lock().map_err(lock)?;
+        let task = owned(&store, &caller.client, &request.task)?;
+
+        task.approval.as_ref().is_some_and(|approval| {
+            approval.id == request.approval && approval.decision == Some(action == Approve)
+        })
+    };
+
+    if decided {
+        return task(state, Caller { arguments: json!({"task": request.task}), ..caller });
+    }
+
+    tasks::apply(state, &request.task, |store| {
+        let task = owned(store, &caller.client, &request.task)?;
+
+        if pending(task).is_none_or(|approval| approval.id != request.approval) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, IDLE));
+        }
+
+        let command = krabb_core::task::Command {
+            id: format!("remote-decide-{}", request.approval),
+            action,
+            revision: task.revision,
+            instruction: String::new(),
+        };
+
+        store.control_task(&request.task, &command)
+    })?;
+
+    task(state, Caller { arguments: json!({"task": request.task}), ..caller })
+}
+
+/// The caller's tasks that wait on an approval.
+fn approvals(state: &State, caller: Caller) -> io::Result<Value> {
+    let Empty {} = arguments(&caller)?;
+    let store = state.sessions.lock().map_err(lock)?;
+    let principal = Principal::Client(caller.client.clone());
+
+    let waiting = store
+        .tasks
+        .values()
+        .filter(|task| remote(task, &principal) && pending(task).is_some())
+        .map(|task| {
+            json!({"task": task.id, "conversation": task.origin.session,
+                "approval": waiting(task)})
+        })
+        .collect::<Vec<_>>();
+
+    Ok(json!({"approvals": waiting}))
+}
+
+/// The caller's conversations, newest first, without their messages.
+fn conversations(state: &State, caller: Caller) -> io::Result<Value> {
+    let Empty {} = arguments(&caller)?;
+    let store = state.sessions.lock().map_err(lock)?;
+    let principal = Principal::Client(caller.client.clone());
+
+    let mut owned =
+        store.sessions.values().filter(|session| own(session, &principal)).collect::<Vec<_>>();
+
+    owned.sort_by_key(|session| std::cmp::Reverse(session.updated));
+
+    let listed = owned
+        .into_iter()
+        .take(CONVERSATION_LIMIT)
+        .map(|session| {
+            json!({"conversation": session.id, "context": session.context,
+                "messages": session.messages.len(), "updated": session.updated})
+        })
+        .collect::<Vec<_>>();
+
+    Ok(json!({"conversations": listed}))
+}
+
+/// One of the caller's conversations, as the person's and Krabb's text messages.
+fn conversation(state: &State, caller: Caller) -> io::Result<Value> {
+    let request: ConversationQuery = arguments(&caller)?;
+    let store = state.sessions.lock().map_err(lock)?;
+    let principal = Principal::Client(caller.client.clone());
+
+    let session = store
+        .sessions
+        .get(&request.conversation)
+        .filter(|session| own(session, &principal))
+        .ok_or_else(|| not_found(UNSEEN))?;
+
+    let mut messages = Vec::new();
+    let mut size = 0;
+
+    // Newest first, so the bounds keep the latest messages, then back in order.
+    for message in session.messages.iter().rev() {
+        if !matches!(message.role, Role::User | Role::Assistant) {
+            continue;
+        }
+
+        let text = message.content.iter().map(Content::render).collect::<Vec<_>>().join("\n");
+
+        size += text.len();
+
+        if messages.len() == MESSAGE_LIMIT || size > MESSAGE_BYTES {
+            break;
+        }
+
+        messages.push(json!({"role": message.role, "text": text}));
+    }
+
+    messages.reverse();
+
+    Ok(json!({"conversation": session.id, "context": session.context, "messages": messages}))
+}
+
+/// Whether TASK belongs to a remote conversation PRINCIPAL started.
+fn remote(task: &crate::state::Task, principal: &Principal) -> bool {
+    task.origin.session.starts_with("remote-") && task.origin.source() == *principal
+}
+
+/// Whether SESSION is a remote conversation PRINCIPAL started.
+fn own(session: &crate::state::Session, principal: &Principal) -> bool {
+    session.id.starts_with("remote-") && session.source.as_ref() == Some(principal)
 }
 
 /// Cancels a task for the caller that started it, and answers with its state.
@@ -339,8 +574,7 @@ fn owned<'a>(store: &'a Store, client: &str, id: &str) -> io::Result<&'a crate::
         .get(id)
         .filter(|task| {
             // Only remote conversations: a client ID used locally too keeps its other tasks.
-            task.origin.session.starts_with("remote-")
-                && task.origin.source() == Principal::Client(client.to_owned())
+            remote(task, &Principal::Client(client.to_owned()))
         })
         .ok_or_else(|| not_found(MISSING))
 }
@@ -504,13 +738,36 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        assert_eq!(names(&state), ["agents_list", "agent_send", "task_read", "task_cancel"]);
+        assert_eq!(
+            names(&state),
+            [
+                "agents_list",
+                "agent_send",
+                "task_read",
+                "task_cancel",
+                "task_approve",
+                "task_deny",
+                "approvals_list",
+                "conversations_list",
+                "conversation_read",
+            ]
+        );
 
         let id = start(&state, ALPHA, "request-1").unwrap()["task"].as_str().unwrap().to_owned();
 
         state.config.clients.get_mut("alpha").unwrap().grants = Some(vec![Grant::Read]);
 
-        assert_eq!(names(&state), ["agents_list", "task_read"]);
+        assert_eq!(
+            names(&state),
+            [
+                "agents_list",
+                "task_read",
+                "approvals_list",
+                "conversations_list",
+                "conversation_read"
+            ]
+        );
+
         assert_eq!(start(&state, ALPHA, "request-2").unwrap_err().to_string(), UNPERMITTED);
 
         let refused = run(&state, ALPHA, "task_cancel", json!({"task": id}));
@@ -577,6 +834,92 @@ mod tests {
         assert_eq!(retried["replayed"], true);
         assert_ne!(message("request-2")["context"], first["context"]);
         assert_eq!(state.sessions.lock().unwrap().tasks.len(), 2);
+    }
+
+    #[test]
+    fn only_the_client_that_started_a_task_answers_its_approval() {
+        let state = fixture("approve");
+        let started = start(&state, ALPHA, "request-1").unwrap();
+        let id = started["task"].as_str().unwrap().to_owned();
+
+        let decision = json!({"task": id, "approval": "approval-1"});
+        let idle = run(&state, ALPHA, "task_approve", decision.clone());
+
+        assert_eq!(idle.unwrap_err().to_string(), IDLE);
+
+        {
+            let mut store = state.sessions.lock().unwrap();
+            let task = store.tasks.get_mut(&id).unwrap();
+
+            task.status = TaskStatus::Blocked;
+            task.approval = Some(crate::state::Approval {
+                id: "approval-1".into(),
+                tool: "file_write".into(),
+                args: json!({"path": "trip.md"}),
+                text: "Write trip.md.".into(),
+                generation: task.step,
+                decision: None,
+                started: false,
+            });
+        }
+
+        let listed = run(&state, ALPHA, "approvals_list", json!({})).unwrap();
+
+        assert_eq!(listed["approvals"][0]["task"], id.as_str());
+        assert_eq!(listed["approvals"][0]["approval"]["text"], "Write trip.md.");
+        assert_eq!(run(&state, BETA, "approvals_list", json!({})).unwrap()["approvals"], json!([]));
+
+        let read = run(&state, ALPHA, "task_read", json!({"task": id})).unwrap();
+
+        assert_eq!(read["approval"]["id"], "approval-1");
+        assert_eq!(read["approval"]["tool"], "file_write");
+        assert_eq!(read["conversation"], started["conversation"]);
+
+        let stranger = run(&state, BETA, "task_approve", decision.clone());
+
+        assert_eq!(stranger.unwrap_err().kind(), io::ErrorKind::NotFound);
+
+        let stale = run(&state, ALPHA, "task_approve", json!({"task": id, "approval": "old"}));
+
+        assert_eq!(stale.unwrap_err().to_string(), IDLE);
+
+        run(&state, ALPHA, "task_deny", decision.clone()).unwrap();
+
+        let retried = run(&state, ALPHA, "task_deny", decision.clone());
+
+        assert_eq!(retried.unwrap()["task"], id.as_str());
+        assert_eq!(run(&state, ALPHA, "task_approve", decision).unwrap_err().to_string(), IDLE);
+
+        let decided = state.sessions.lock().unwrap().tasks[&id].approval.clone().unwrap();
+
+        assert_eq!(decided.decision, Some(false));
+    }
+
+    #[test]
+    fn a_client_lists_and_reads_only_its_own_conversations() {
+        let state = fixture("conversations");
+        let started = start(&state, ALPHA, "request-1").unwrap();
+        let conversation = started["conversation"].as_str().unwrap().to_owned();
+
+        let listed = run(&state, ALPHA, "conversations_list", json!({})).unwrap();
+
+        assert_eq!(listed["conversations"][0]["conversation"], conversation.as_str());
+        assert_eq!(listed["conversations"][0]["context"], "trip");
+
+        let empty = run(&state, BETA, "conversations_list", json!({})).unwrap();
+
+        assert_eq!(empty["conversations"], json!([]));
+
+        let read = |token: &str| {
+            run(&state, token, "conversation_read", json!({"conversation": conversation}))
+        };
+
+        assert_eq!(read(ALPHA).unwrap()["context"], "trip");
+        assert_eq!(read(BETA).unwrap_err().to_string(), UNSEEN);
+
+        let local = run(&state, ALPHA, "conversation_read", json!({"conversation": "main"}));
+
+        assert_eq!(local.unwrap_err().to_string(), UNSEEN);
     }
 
     #[test]

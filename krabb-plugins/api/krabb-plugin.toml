@@ -1,0 +1,29 @@
+id = "api"
+version = "0.1.0-rc.1"
+capabilities = ["client"]
+permissions = ["network"]
+
+[[commands]]
+name = "api"
+description = "Serve Krabb's named agents over HTTP, natively and in the OpenAI shape."
+interactive = false
+
+[[settings]]
+name = "KRABB_API_RATE"
+default = "60"
+
+[[settings]]
+name = "KRABB_API_WAIT"
+default = "300"
+
+[protocol]
+major = 0
+minor = 2
+
+[setup.KRABB_API_RATE]
+label = "Requests per minute"
+help = "The most requests one address may send each minute, from 1 to 10000."
+
+[setup.KRABB_API_WAIT]
+label = "Reply wait in seconds"
+help = "How long a request waits for Krabb's reply before answering with its task, up to 3600."

@@ -96,8 +96,10 @@ The MCP plugin offers each connected server's tools as `mcp_<server>_<tool>`. Kr
 cannot verify what a server's tool does, so every MCP tool asks for approval unless the
 approval mode is `auto`.
 
-As a server, `krabb mcp serve` offers MCP clients `agents_list`, `agent_send`, `task_read`, and
-`task_cancel`, which reach only the named agents and tasks of the client's token.
+As a server, `krabb mcp serve` offers MCP clients `agents_list`, `agent_send`, `task_read`,
+`task_cancel`, `task_approve`, `task_deny`, `approvals_list`, `conversations_list`, and
+`conversation_read`, which reach only the named agents, tasks, and conversations of the
+client's token.
 
 ## Runner Plugin
 

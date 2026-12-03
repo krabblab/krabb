@@ -28,6 +28,11 @@ pub(crate) const MISSING: &str = "Task not found.";
 
 pub(crate) const ENDED: &str = "The task has already ended.";
 
+pub(crate) const IDLE: &str = "The task is not waiting on an approval.";
+
+/// Another client's conversation reads as missing, like its tasks.
+pub(crate) const UNSEEN: &str = "Conversation not found.";
+
 pub(crate) const UNPERMITTED: &str = "This client is not granted that operation.";
 
 pub(crate) const UNKNOWN: &str = "This operation does not exist.";
@@ -41,7 +46,8 @@ pub(crate) fn code(message: &str) -> i64 {
         UNAUTHORIZED => -32001,
         UNGRANTED => -32003,
         MISSING => -32004,
-        ENDED => -32002,
+        ENDED | IDLE => -32002,
+        UNSEEN => -32004,
         UNPERMITTED => -32005,
         UNKNOWN => -32602,
         _ if message.starts_with(INVALID) => -32602,
@@ -134,13 +140,6 @@ pub(crate) fn validate(
             return Err(format!(
                 "Client `{id}` is a remote client, whose conversations have no isolated \
                  workspace.\nRemove `worktree` from it."
-            ));
-        }
-
-        if client.token.is_some() && client.approval.as_deref() == Some("prompt") {
-            return Err(format!(
-                "Client `{id}` is a remote client, which cannot answer approval prompts.\nSet its \
-                 approval to off or auto."
             ));
         }
 

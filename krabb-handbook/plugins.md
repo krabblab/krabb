@@ -832,6 +832,14 @@ acknowledgements. HTTP callers perform initialization and pass the returned
 `session_id` and negotiated `protocol_version` on subsequent calls to the same
 authenticated endpoint; see the [MCP transport contract](../krabb-plugins/mcp/README.md).
 
+The API plugin serves named agents over plain HTTP through the same remote-client
+methods as the A2A and MCP servers: it passes each caller's bearer token to the
+daemon unread, so the daemon decides the client, its agents, its tasks, and its
+conversations. It follows a task by reading it rather than by holding a turn open,
+listens on loopback unless `--public` is given, and bounds each address's request
+rate, the request size, and concurrent connections; see the
+[API plugin](../krabb-plugins/api/README.md).
+
 Channel plugins split outgoing text at Telegram, Discord, and WhatsApp message
 limits and retain normalized attachment metadata for providers. Telegram,
 Discord, and WhatsApp media operations resolve opaque provider references into

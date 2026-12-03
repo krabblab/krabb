@@ -531,12 +531,23 @@ async fn execute(
     let (sender, mut receiver) = tokio::sync::mpsc::channel(32);
     let updates = Arc::clone(&context.sessions);
     let update_id = task.id.clone();
+    let gate = Arc::clone(&context.approvals);
+    let remote = task.origin.session.starts_with("remote-");
 
     let drain = tokio::spawn(async move {
         while let Some(notice) = receiver.recv().await {
             let (text, model) = match notice {
                 StreamNotice::Progress(text) => (text, true),
                 StreamNotice::Status(text) => (text, false),
+
+                // A remote client never sees the live prompt, so it is cancelled at once and the
+                // task waits with its action saved for the client to answer, instead of after the
+                // prompt expires. Local tasks keep it, where `/approve` and `/always` answer it.
+                StreamNotice::Approval { approve, .. } if remote => {
+                    gate.lock().await.cancel(&approve);
+                    continue;
+                }
+
                 _ => continue,
             };
 

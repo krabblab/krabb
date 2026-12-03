@@ -37,12 +37,16 @@ impl Approval {
         Ok(())
     }
 
-    fn notice(&self, task: &str) -> String {
-        format!(
-            "Approval needed.\n{}\nNothing runs until you decide.\n\
-                Reply `/task approve {task}` or `/task deny {task}` in this conversation.",
-            self.text
-        )
+    /// What the conversation shows while the action waits. A remote client cannot send
+    /// `/task`, so its conversation names the API's approval routes instead.
+    fn notice(&self, task: &str, remote: bool) -> String {
+        let answer = if remote {
+            format!("Approve or deny task {task}'s approval with `task_approve` or `task_deny`.")
+        } else {
+            format!("Reply `/task approve {task}` or `/task deny {task}` in this conversation.")
+        };
+
+        format!("Approval needed.\n{}\nNothing runs until you decide.\n{answer}", self.text)
     }
 }
 
@@ -233,7 +237,7 @@ impl Store {
         {
             task.notice = Some(Notice {
                 id: format!("{}-{}", approval.id, task.revision),
-                text: approval.notice(&task.id),
+                text: approval.notice(&task.id, task.origin.session.starts_with("remote-")),
                 model: false,
             });
         }

@@ -25,6 +25,7 @@ packages=(
     krabb-plugin-openrouter
     krabb-plugin-local
     krabb-plugin-mcp
+    krabb-plugin-api
     krabb-plugin-memory
     krabb-plugin-discord
     krabb-plugin-signal
