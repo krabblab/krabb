@@ -215,14 +215,21 @@ jobs:
               "$PWD\install.ps1", [ref]$null, [ref]$null)
           $wanted = 'Stop-Install', 'Get-Target', 'Get-Architecture'
 
-          $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] },
-              $false) | Where-Object { $wanted -contains $_.Name } |
-              ForEach-Object { Invoke-Expression $_.Extent.Text }
+          $functions = $ast.FindAll(
+              { $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] },
+              $false)
 
-          $cases = @{ 'X64' = 'x86_64'; 'AMD64' = 'x86_64'; 'Arm64' = 'aarch64'; 'ARM64' = 'aarch64' }
+          # A foreach statement keeps the step's scope, so the functions stay defined after it.
+          foreach ($function in $functions) {
+              if ($wanted -contains $function.Name) { Invoke-Expression $function.Extent.Text }
+          }
 
-          foreach ($name in $cases.Keys) {
-              if ((Get-Target $name) -ne $cases[$name]) { throw "Get-Target $name is wrong." }
+          # Pairs, not a hashtable: its keys ignore case, so Arm64 and ARM64 would collide.
+          $cases = @(@('X64', 'x86_64'), @('AMD64', 'x86_64'), @('Arm64', 'aarch64'),
+              @('ARM64', 'aarch64'))
+
+          foreach ($case in $cases) {
+              if ((Get-Target $case[0]) -ne $case[1]) { throw "Get-Target $($case[0]) is wrong." }
           }
 
           if (Get-Target 'x86') { throw 'Get-Target accepted x86.' }

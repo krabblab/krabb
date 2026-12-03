@@ -254,6 +254,10 @@ function Get-Architecture {
         $env:PROCESSOR_ARCHITECTURE
     }
 
+    # An x64 PowerShell emulated on ARM64 Windows hears X64 from .NET, while Windows still
+    # names ARM64, so a native ARM64 build is chosen whenever Windows says so.
+    if ((Get-Target $windows) -eq "aarch64") { return "aarch64" }
+
     foreach ($name in @($reported, $windows)) {
         $target = Get-Target $name
 
