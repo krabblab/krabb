@@ -199,6 +199,9 @@ const CONVERSATION_LIMIT: usize = 100;
 /// The most recent messages one conversation read returns.
 const MESSAGE_LIMIT: usize = 200;
 
+/// The most text one conversation read returns, well within a protocol frame.
+const MESSAGE_BYTES: usize = 1024 * 1024;
+
 /// The configured client that TOKEN identifies.
 fn client(state: &State, token: &str) -> io::Result<String> {
     crate::remote::client(&state.config.clients, token)
@@ -410,7 +413,23 @@ fn deny(state: &State, caller: Caller) -> io::Result<Value> {
 /// Answers the approval a task the caller started is waiting on. The caller names the approval
 /// it read, so a late or repeated decision never lands on a different action asked for since.
 fn decide(state: &State, caller: Caller, action: krabb_core::task::Action) -> io::Result<Value> {
+    use krabb_core::task::Action::Approve;
+
     let request: Decision = arguments(&caller)?;
+
+    // A retry after a lost answer finds its decision already applied, and replays it.
+    let decided = {
+        let store = state.sessions.lock().map_err(lock)?;
+        let task = owned(&store, &caller.client, &request.task)?;
+
+        task.approval.as_ref().is_some_and(|approval| {
+            approval.id == request.approval && approval.decision == Some(action == Approve)
+        })
+    };
+
+    if decided {
+        return task(state, Caller { arguments: json!({"task": request.task}), ..caller });
+    }
 
     tasks::apply(state, &request.task, |store| {
         let task = owned(store, &caller.client, &request.task)?;
@@ -432,7 +451,7 @@ fn decide(state: &State, caller: Caller, action: krabb_core::task::Action) -> io
     task(state, Caller { arguments: json!({"task": request.task}), ..caller })
 }
 
-/// The caller's tasks that wait on an approval, oldest first.
+/// The caller's tasks that wait on an approval.
 fn approvals(state: &State, caller: Caller) -> io::Result<Value> {
     let Empty {} = arguments(&caller)?;
     let store = state.sessions.lock().map_err(lock)?;
@@ -486,20 +505,27 @@ fn conversation(state: &State, caller: Caller) -> io::Result<Value> {
         .filter(|session| own(session, &principal))
         .ok_or_else(|| not_found(UNSEEN))?;
 
-    let shown = session
-        .messages
-        .iter()
-        .filter(|message| matches!(message.role, Role::User | Role::Assistant))
-        .collect::<Vec<_>>();
+    let mut messages = Vec::new();
+    let mut size = 0;
 
-    let messages = shown[shown.len().saturating_sub(MESSAGE_LIMIT)..]
-        .iter()
-        .map(|message| {
-            let text = message.content.iter().map(Content::render).collect::<Vec<_>>();
+    // Newest first, so the bounds keep the latest messages, then back in order.
+    for message in session.messages.iter().rev() {
+        if !matches!(message.role, Role::User | Role::Assistant) {
+            continue;
+        }
 
-            json!({"role": message.role, "text": text.join("\n")})
-        })
-        .collect::<Vec<_>>();
+        let text = message.content.iter().map(Content::render).collect::<Vec<_>>().join("\n");
+
+        size += text.len();
+
+        if messages.len() == MESSAGE_LIMIT || size > MESSAGE_BYTES {
+            break;
+        }
+
+        messages.push(json!({"role": message.role, "text": text}));
+    }
+
+    messages.reverse();
 
     Ok(json!({"conversation": session.id, "context": session.context, "messages": messages}))
 }
@@ -857,7 +883,12 @@ mod tests {
 
         assert_eq!(stale.unwrap_err().to_string(), IDLE);
 
-        run(&state, ALPHA, "task_deny", decision).unwrap();
+        run(&state, ALPHA, "task_deny", decision.clone()).unwrap();
+
+        let retried = run(&state, ALPHA, "task_deny", decision.clone());
+
+        assert_eq!(retried.unwrap()["task"], id.as_str());
+        assert_eq!(run(&state, ALPHA, "task_approve", decision).unwrap_err().to_string(), IDLE);
 
         let decided = state.sessions.lock().unwrap().tasks[&id].approval.clone().unwrap();
 

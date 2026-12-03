@@ -41,7 +41,7 @@ impl Approval {
     /// `/task`, so its conversation names the API's approval routes instead.
     fn notice(&self, task: &str, remote: bool) -> String {
         let answer = if remote {
-            format!("Approve or deny it as task {task} over Krabb's API.")
+            format!("Approve or deny task {task}'s approval with `task_approve` or `task_deny`.")
         } else {
             format!("Reply `/task approve {task}` or `/task deny {task}` in this conversation.")
         };

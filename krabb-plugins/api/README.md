@@ -50,8 +50,8 @@ krabb api serve
 | `GET /v1/conversations/<conversation>` | Read a conversation's messages. |
 
 A message starts a durable task. By default the request waits for the reply and
-answers `200` with it, or `202` when the task waits on an approval or is still working
-after the wait. `"wait": false` answers `202` at once, and `"stream": true` sends
+answers `200` with it, or `202` with the task otherwise: when it waits on an approval,
+is still working after the wait, or ended without a reply. `"wait": false` answers `202` at once, and `"stream": true` sends
 server-sent events: `task`, `state` as it changes, `approval`, then `message` with the
 reply and `done`. Messages with the same `context` share one conversation. An
 `Idempotency-Key` header makes a retried request replay its task instead of running

@@ -225,6 +225,23 @@ async fn close(stream: &mut TcpStream) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Refuses a connection that is never read, without lingering, so a flood of them cannot slow
+/// the loop that accepts connections.
+pub(crate) async fn refuse(stream: &mut TcpStream, fault: &Fault) -> std::io::Result<()> {
+    let body = fault.body().to_string();
+
+    let response = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: \
+         close\r\n\r\n{body}",
+        fault.status,
+        reason(fault.status),
+        body.len()
+    );
+
+    stream.write_all(response.as_bytes()).await?;
+    stream.shutdown().await
+}
+
 pub(crate) async fn fault(stream: &mut TcpStream, fault: &Fault) -> std::io::Result<()> {
     reply(stream, fault.status, &fault.body()).await
 }

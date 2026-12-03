@@ -168,7 +168,7 @@ async fn listen(listener: TcpListener, context: Arc<Context>) {
         let Ok(permit) = Arc::clone(&capacity).try_acquire_owned() else {
             let busy = Fault::new(503, "Krabb's API is busy. Try again shortly.");
 
-            let _ = http::fault(&mut stream, &busy).await;
+            let _ = http::refuse(&mut stream, &busy).await;
             continue;
         };
 
