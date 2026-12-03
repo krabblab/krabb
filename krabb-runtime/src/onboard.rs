@@ -420,7 +420,7 @@ impl Guide {
         Ok(Flow::Next)
     }
 
-    /// Saves the security preset FLAG names, or asks for one with standard first. A home that
+    /// Saves the security preset FLAG names, or asks for one with the owner's default first. A home that
     /// already has a preset keeps it unless the step was named.
     fn preset(&mut self, flag: Option<&str>) -> Result<Flow, Error> {
         self.require_home()?;
@@ -461,22 +461,30 @@ impl Guide {
         let supported = cfg!(any(target_os = "linux", target_os = "macos", windows));
 
         match self.interactive && supported && chosen != Preset::Restricted {
-            true => self.elevation(),
+            true => self.elevation(chosen),
             false => Ok(Flow::Next),
         }
     }
 
     /// Asks how much admin power the owner's approved commands get, then sets up what lets them
     /// run: the sudoers rule on Linux and macOS, the admin task on Windows.
-    fn elevation(&mut self) -> Result<Flow, Error> {
-        let options = ELEVATIONS.map(|(_, line)| line);
+    fn elevation(&mut self, preset: Preset) -> Result<Flow, Error> {
+        // The most open preset already means full admin rights; asking would let Enter save a
+        // lower level that silently overrides it.
+        let level = if preset == Preset::Unrestricted {
+            Elevation::Full
+        } else {
+            let options = ELEVATIONS.map(|(_, line)| line);
 
-        let level = match self.ask("May approved commands use admin rights?", &options)? {
-            None => return Ok(Flow::Stop),
-            Some(index) => ELEVATIONS[index].0,
+            let level = match self.ask("May approved commands use admin rights?", &options)? {
+                None => return Ok(Flow::Stop),
+                Some(index) => ELEVATIONS[index].0,
+            };
+
+            crate::access::command::save_elevation(&self.root, Role::Owner, level)?;
+            level
         };
 
-        crate::access::command::save_elevation(&self.root, Role::Owner, level)?;
         self.done(&format!("Owner admin level: {level}."));
 
         #[cfg(windows)]

@@ -554,7 +554,7 @@ pub(crate) mod command;
 
 pub(crate) mod files;
 
-pub(crate) mod presets;
+pub(crate) mod migration;
 
 pub(crate) mod rules;
 #[cfg_attr(windows, allow(dead_code, reason = "Windows runs admin commands through its task"))]

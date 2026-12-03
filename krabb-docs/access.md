@@ -96,8 +96,10 @@ and its admin level `full`, so commands run without the OS sandbox and may do an
 root, secrets included. Choose it only for a machine Krabb may change entirely, at your
 own risk.
 
-Until 0.1.0-rc.11, `restricted` was named `chat`. Krabb still reads `chat` through
-0.1.0-rc.12, and updating renames it in `config.toml`.
+Until 0.1.0-rc.11, `restricted` was named `chat`, and the owner's default was `standard`.
+Krabb still reads `chat` through 0.1.0-rc.12, and updating renames it in `config.toml`. An
+update also saves `preset = "standard"` in a home that set presets or roles but never the
+owner's preset, so that home keeps what it allowed before.
 
 A shell command counts as read-only only when Krabb's classifier recognizes it as one.
 Any command it cannot read, every `git` command, and tools Krabb does not know count as
@@ -115,8 +117,8 @@ role or preset, and a role setting changes it.
 | --- | --- | --- |
 | `preset` | `restricted`, `hardened`, `standard`, `loose`, `unrestricted` | From the role, as above |
 | `visibility` | `chat`, `integration`, `all` | `chat` for every role |
-| `files` | `folder`, `workspace`, `home`, `system` | `hardened`: `folder`; `standard`: `workspace`; `loose`: `home` |
-| `elevation` | `none`, `packages`, `services`, `full` | `none`, or `packages` under `loose` |
+| `files` | `folder`, `workspace`, `home`, `system` | `hardened`: `folder`; `standard`: `workspace`; `loose`: `home`; `unrestricted`: `system` |
+| `elevation` | `none`, `packages`, `services`, `full` | `none`; `packages` under `loose`; `full` under `unrestricted` |
 | rules | Always allow rules | None |
 
 **`visibility`** decides where a turn's context, memory, records, file catalog, and
@@ -198,7 +200,7 @@ When settings meet, the first of these that applies decides:
    that place's `preset`, then the role in the global `[roles]`, then the top-level
    `preset`, then the role's default. A `preset` outside `[roles]` is the owner's preset
    and a cap for the other roles, which take the lower of it and their `[roles]` preset or
-   default, so `preset = "loose"` changes only the owner and `preset = "restricted"` limits every
+   default, so `preset = "unrestricted"` changes only the owner and `preset = "restricted"` limits every
    role without a setting of its own. A role set explicitly, in `[roles]` or in a channel
    or client, is never capped, and its own `files` or `elevation` wins over its preset's. `tools = false`,
    `shell = false`, and `approval = "off"` in a channel or client still narrow it.
@@ -239,7 +241,8 @@ on Linux, macOS, and Windows, or by a configured container.
   widens it for strangers too.
 
 Giving a role more than its default with `krabb access set` or `/access` states the risk
-in one line and asks once.
+in one line and asks once. Choosing a preset in `krabb init`, `krabb config set`, or
+`config.toml` does not ask again, so read the preset's table first.
 
 ## Examples
 

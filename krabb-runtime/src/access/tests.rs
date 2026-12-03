@@ -764,3 +764,40 @@ fn a_task_runs_with_the_role_of_the_person_who_started_it() {
 
     assert_eq!((task.role, task.preset), (Role::Owner, Preset::Standard));
 }
+
+#[test]
+fn the_open_presets_reach_other_roles_only_when_set_for_them() {
+    let group = config(&format!("preset = 'unrestricted'\n{GROUP}preset = 'unrestricted'\n"));
+
+    let cases = [
+        ("ada", Preset::Unrestricted),
+        ("bob", Preset::Standard),
+        ("cy", Preset::Hardened),
+        ("zed", Preset::Restricted),
+    ];
+
+    for (sender, preset) in cases {
+        let grant = resolve(&group, &origin("discord", Some(sender), &[]));
+
+        assert_eq!(grant.preset, preset, "{sender}");
+    }
+
+    let owner = resolve(&group, &origin(client::TUI, None, &[]));
+
+    assert_eq!(
+        (owner.preset, owner.files, owner.elevation),
+        (Preset::Unrestricted, Some(Files::System), Elevation::Full)
+    );
+
+    let partner = config_with_client("preset = 'unrestricted'");
+
+    assert_eq!(resolve(&partner, &remote("partner")).preset, Preset::Hardened);
+
+    let given = config("[roles]\nmember = 'unrestricted'\n");
+
+    assert_eq!(resolve(&given, &agent()).preset, Preset::Unrestricted);
+}
+
+fn config_with_client(setting: &str) -> Config {
+    config(&format!("[clients.partner]\n{setting}\n"))
+}

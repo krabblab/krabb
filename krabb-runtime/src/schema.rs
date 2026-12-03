@@ -8,9 +8,9 @@ use tracing::{info, warn};
 static STEPS: &[Step] = &[
     Step { name: "Record the home schema", paths: &[], apply: baseline },
     Step {
-        name: "Rename the chat preset to restricted",
+        name: "Rename the chat preset and keep the owner's preset",
         paths: &["config.toml"],
-        apply: crate::access::presets::rename,
+        apply: crate::access::migration::apply,
     },
 ];
 
