@@ -71,6 +71,9 @@ combinations are refused.
 
 ### macOS Isolated Desktop
 
+On macOS the plugin needs macOS 12.3 or later, whose ScreenCaptureKit it links for screen
+capture.
+
 macOS runs the session in the login session of a dedicated account, reached
 through Screen Sharing on this Mac. Logging in that way starts the account's own
 session off screen, so the signed-in person's desktop never shows it and never

@@ -12,11 +12,11 @@ publish = false
 serde.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-aes = "0.8"
+aes = "0.9"
 getrandom.workspace = true
 libc = "0.2"
-md-5 = "0.10"
-num-bigint = "0.4"
+md-5 = "0.11"
+num-bigint = "0.5"
 serde_json.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

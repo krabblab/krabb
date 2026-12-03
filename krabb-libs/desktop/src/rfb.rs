@@ -14,7 +14,7 @@ use std::{
 
 use aes::{
     Aes128,
-    cipher::{BlockEncrypt, KeyInit, generic_array::GenericArray},
+    cipher::{BlockCipherEncrypt, KeyInit},
 };
 
 use md5::{Digest, Md5};
@@ -328,7 +328,7 @@ impl Viewer {
         let shared = peer.modpow(&secret, &prime);
 
         let key = Md5::digest(padded(&shared, length));
-        let cipher = Aes128::new(GenericArray::from_slice(&key));
+        let cipher = Aes128::new(&key);
 
         let mut credentials = random(128)?;
 
@@ -336,7 +336,7 @@ impl Viewer {
         place(&mut credentials[64..], password)?;
 
         for block in credentials.as_chunks_mut::<16>().0 {
-            cipher.encrypt_block(GenericArray::from_mut_slice(block.as_mut_slice()));
+            cipher.encrypt_block(block.into());
         }
 
         let mut message = [credentials, padded(&public, length)].concat();

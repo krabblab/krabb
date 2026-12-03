@@ -8,7 +8,7 @@ use std::{
 
 use aes::{
     Aes128,
-    cipher::{BlockDecrypt, KeyInit, generic_array::GenericArray},
+    cipher::{BlockCipherDecrypt, KeyInit},
 };
 
 use krabb_desktop::{Button, Viewer, keysym};
@@ -103,14 +103,20 @@ fn login(stream: &mut TcpStream) -> (String, String) {
     stream.write_all(&offer).unwrap();
 
     let mut credentials = read(stream, 128);
+
+    // The credentials must cross the wire encrypted: a cipher that changed only a copy would
+    // send the account name as it is and still pass the round trip below.
+
+    assert!(!credentials.windows(13).any(|window| window == b"krabb-desktop"));
+
     let theirs = BigUint::from_bytes_be(&read(stream, 16));
     let shared = theirs.modpow(&secret, &prime);
 
     let key = Md5::digest(padded(&shared));
-    let cipher = Aes128::new(GenericArray::from_slice(&key));
+    let cipher = Aes128::new(&key);
 
     for block in credentials.as_chunks_mut::<16>().0 {
-        cipher.decrypt_block(GenericArray::from_mut_slice(block.as_mut_slice()));
+        cipher.decrypt_block(block.into());
     }
 
     (text(&credentials[..64]), text(&credentials[64..]))
