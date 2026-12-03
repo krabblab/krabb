@@ -5,7 +5,14 @@ use std::{io, path::Path};
 use krabb_migrations::{Registry, Step};
 use tracing::{info, warn};
 
-static STEPS: &[Step] = &[Step { name: "Record the home schema", paths: &[], apply: baseline }];
+static STEPS: &[Step] = &[
+    Step { name: "Record the home schema", paths: &[], apply: baseline },
+    Step {
+        name: "Rename the chat preset to restricted",
+        paths: &["config.toml"],
+        apply: crate::access::presets::rename,
+    },
+];
 
 static REGISTRY: Registry = Registry::new(STEPS);
 
