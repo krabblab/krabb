@@ -35,15 +35,17 @@ The rule of thumb: **the owner can do everything the configuration allows, and e
 other role can be given any of it explicitly.** Defaults keep other roles narrow, but no
 default is hard-coded beyond the fixed rules below.
 
-- Without any preset or role in the configuration, the owner, each conversation's
-  `tools`, `shell`, and `approval`, and the channel's own lists decide what runs.
+- Without any preset or role in the configuration, the channel policy and each
+  conversation's `tools`, `shell`, and `approval` decide what runs.
 - With presets or roles, each role's preset decides per action whether it runs, asks, or
   is denied, and its levers set what it may see, where it may work, and which admin
   commands it may run. Any role may be given any preset and any lever.
 - Fixed rules, whatever the configuration:
-  - Krabb's secrets, credentials, and the user's keys stay out of reach, except for a
-    role given full machine access on purpose, which Krabb then reports.
-  - An admin command above the role's admin level never runs.
+  - Krabb's secrets, credentials, and the OS account's keys stay out of reach, except for
+    a role given full machine access on purpose, which Krabb then reports.
+  - An admin command above the role's admin level never runs. Installs, admin commands,
+    and settings changes ask under every preset, unless an exact Always allow rule covers
+    them.
   - Changes to Krabb's own settings are approved only by the owner.
   - An approval is answered by the role that asked or a higher one, never a lower one.
 
@@ -67,9 +69,11 @@ default is hard-coded beyond the fixed rules below.
 
 ## Releases
 
-- Three channels: **stable** releases, **unstable** for release candidates, and **edge**
-  for local builds of a branch. The channel is recorded at install, never guessed.
-- Updates only move forward on the recorded channel. Going back is a reinstall, or
+- Three channels: **stable** follows stable releases, **unstable** the newest release of
+  either kind, and **edge** local builds of a branch. The channel is recorded at install;
+  an install from before channels follows the one its version implies.
+- Updates only move forward. `krabb update --stable` and `--unstable` switch the recorded
+  channel and move only when it has something newer. Going back is a reinstall, or
   `krabb update --rollback` to the kept recovery point.
 - Published and local builds never cross: moving between them is an uninstall and a
   reinstall, and the home is kept.
@@ -79,9 +83,9 @@ default is hard-coded beyond the fixed rules below.
 
 - **Never lose the owner's data.** Updates keep a recovery point before they change
   anything, migrate saved data in ordered steps, and roll back when a step fails.
-- **Deprecate before removing.** After a stable release, a replaced interface keeps
-  working through the next release and is removed in the one after, recorded in
-  [DEPRECATIONS.md](DEPRECATIONS.md).
+- **Deprecate before removing.** A replaced interface keeps working through the next
+  release and is removed in the one after, pre-releases included, as
+  [DEPRECATIONS.md](DEPRECATIONS.md) records.
 - **Say what changed.** A user-facing change ships with its docs, and an important
   addition with one short changelog line.
 

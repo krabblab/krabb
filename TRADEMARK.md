@@ -42,11 +42,15 @@ with the code.
 - Referring to Krabb truthfully, in articles, talks, videos, books, and courses.
 - Saying that a product works with, integrates with, or is built on Krabb, as long as it
   is accurate and does not suggest that Krabblab made or endorses it.
-- Naming a plugin, script, or tool "<name> for Krabb", where its own name comes first.
-- Redistributing unmodified official releases under their own name, with the `NOTICE`
-  file kept.
+- Naming a plugin, script, or tool "`<name>` for Krabb", or a package `krabb-<name>` or
+  `<name>-krabb`, as long as its description says that Krabblab did not make it.
+- Redistributing official releases under their own name with the `NOTICE` file kept,
+  including in an operating system's packages with only the changes needed to build,
+  install, or fit that system, such as paths, dependencies, or security fixes, that do not
+  change what Krabb does.
 - Using the logo, unchanged and following [DESIGN.md](DESIGN.md), to link to the official
-  project or to show that a product works with Krabb.
+  project, to show that a product works with Krabb, or in screenshots, articles, and talks
+  about Krabb.
 
 ## Uses That Need Permission
 
@@ -54,7 +58,8 @@ with the code.
   Krabbcloud, or something confusingly similar, such as other spellings, translations, or
   the name with a word added.
 - Offering a hosted Krabb service under any of the marks.
-- Selling merchandise with the marks.
+- Selling merchandise with the marks. Making a few items for yourself or a community
+  event, not for sale, needs no permission.
 - Changing the logo, combining it with another mark, or using it as part of another logo.
 - Anything that suggests that Krabblab made, endorses, or supports something it did not.
 
@@ -69,8 +74,9 @@ redistribution with changes must:
   visible. It may say truthfully that it is based on Krabb.
 - Not present itself as the official project, a new version of it, or its successor.
 
-Renaming every occurrence of Krabb is not needed for changes kept private, for
-contributions sent back to the project, or for builds you make only for yourself.
+Renaming every occurrence of Krabb is not needed for changes kept private, for builds you
+make only for yourself, or for a fork on a code host used to develop or contribute changes,
+which may keep the name until it publishes releases or binaries of its own.
 
 ## Official Sources
 
@@ -81,8 +87,9 @@ Official Krabb comes only from:
 - The installers `install.sh` and `install.ps1` from that repository, and the plugin index
   they read.
 
-Anything else that calls itself Krabb is not official. Report confusing or misleading uses
-to the address below.
+A package elsewhere, such as an operating system's, may carry Krabb as described above,
+but it does not come from the project. Anything changed beyond that is not Krabb and must
+not use its name. Report confusing or misleading uses to the address below.
 
 ## Asking For Permission
 

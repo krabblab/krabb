@@ -10,6 +10,7 @@ rules for any text a person reads, whether a person or an agent writes it.
 - [Language](#language)
 - [Words](#words)
 - [Messages](#messages)
+- [Terminal Text](#terminal-text)
 - [Commands](#commands)
 - [Docs](#docs)
 - [Project Text](#project-text)
@@ -36,7 +37,7 @@ Use one precise word for each thing, and the same word everywhere.
 
 | Say | For | Not |
 | --- | --- | --- |
-| owner | The person Krabb works for, and the role | user, admin (as the owner) |
+| owner | The person Krabb works for, and the role | user, admin (as the owner); "user" names only the OS account |
 | task | Work Krabb saves and runs in the background | job |
 | channel | A chat service people talk to Krabb through, such as Telegram | bot, chat app |
 | client | A program people use Krabb from, such as the TUI | frontend, app |
@@ -45,16 +46,15 @@ Use one precise word for each thing, and the same word everywhere.
 | home | Krabb's own folder | config folder, data dir |
 | workspace | The folder Krabb's tools work in | project folder, root |
 
-Names in code follow the same rule: one word when it stays clear, no vague names such as
-`utils`, `helpers`, `common`, `misc`, or `manager`, and tool names as `radix_action`, such
-as `file_read` or `task_cancel`.
+Names in code follow the same rule: one word when it stays clear, and no vague names such
+as `utils`, `helpers`, `common`, `misc`, or `manager`. Tool names follow
+[DESIGN.md](DESIGN.md#tool-names).
 
 ## Messages
 
 - **Lead with the outcome.** "Saved the new name." or "Nothing changed." comes first.
-- **Errors say what happened and the one fix.** End with a plain sentence that names the
-  command or setting to use, such as "Run `krabb doctor` to see why." Do not label it
-  "Next:" or "Hint:".
+- **Errors say what happened and the one fix**, as a plain sentence that names the command
+  or setting to use, such as "Run `krabb doctor` to see why." Do not label it "Next:".
 - **Result screens** have a headline, a tree of items and details, and at most one next
   action, as plugin output does.
 - **Empty states** say there is nothing and how to add something, in one sentence.
@@ -65,10 +65,65 @@ as `file_read` or `task_cancel`.
   from Krabb.
 - **Secrets never appear** in messages, logs, or examples, not even masked.
 
+## Terminal Text
+
+These rules cover everything a person reads: CLI output and errors, chat replies to slash
+commands, and TUI messages. Model-facing prompts and tool results are exempt.
+
+- Put one sentence on each line. Merge two short sentences into one rather than sharing
+  a line.
+- Use no semicolons. Join clauses with "and", "so", or "because", or start a new line.
+- Group related lines under a short title, with a blank line before the title and none
+  after it.
+- Put a question directly above its choices or answer, and one blank line between a
+  finished step and the next question.
+- Leave questions and steps unnumbered, and state each question's limits and an example,
+  such as `Up to 40 characters, for example: Pinch`.
+- Offer choices as a vertical list with a `›` marker on the selection, moved with the
+  arrow keys. Without a terminal, take the choice from a flag instead.
+- Say each thing once. Instead of repeating a summary or printing a file's contents,
+  print the command that shows them.
+- End every error and failure with one next action, so the person always knows how to recover:
+  the command to run, or what to change when no command fits.
+- End with the next action as a runnable command, and end that sentence with a period
+  like any other.
+- Mark finished steps with `✓` and a full sentence that names the kind of thing, such as
+  `✓ Installed openai provider.`
+- Set titles, `✓` marks, and the selection in bold Coral, questions in the normal text
+  color, hints in faint text, examples in faint italics, and values that must stand out,
+  such as links, in bold.
+- Keep every line readable without color, because `NO_COLOR`, `TERM=dumb`, and pipes
+  print plain text.
+- Start every line at the left edge. Don't indent hints, choices, or answers to line up
+  under a question, and don't justify text into columns. Blank lines and color carry the
+  grouping instead.
+- Mark where the person types with `|> `.
+
+```text
+Identity
+What should your Krabb be called?
+Up to 40 characters, for example: Pinch
+|> Pinch
+
+Intelligence
+Which provider should your Krabb think with?
+› OpenAI
+  Anthropic
+  Ollama Local
+  Skip
+
+↑/↓ to move, Enter to choose
+
+✓ Installed openai provider.
+
+Your Krabb is ready.
+Chat with it with `krabb tui`
+```
+
 ## Commands
 
-- List every form of a command on its own row: `/history list` and `/history clear`, never
-  `/history list|clear`.
+- List every form of a command on its own row: `/task pause <id>` and `/task resume <id>`,
+  never `/task pause|resume <id>`.
 - Show placeholders as `<id>` and optional parts as `[--force]`. A suggestion inserts only
   the text before its first placeholder.
 - Name the command in full in messages, in backticks: `krabb service restart`.
