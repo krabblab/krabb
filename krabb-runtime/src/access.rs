@@ -202,7 +202,7 @@ pub(crate) fn effective(
         return policy;
     }
 
-    let capable = event_grant(config, id, event).preset != Preset::Chat;
+    let capable = event_grant(config, id, event).preset != Preset::Restricted;
     let tools = capable && policy.tools != Some(false);
 
     policy.shell = Some(tools && policy.shell != Some(false));
@@ -553,6 +553,8 @@ pub(crate) fn legacy(config: &Config) -> bool {
 pub(crate) mod command;
 
 pub(crate) mod files;
+
+pub(crate) mod migration;
 
 pub(crate) mod rules;
 #[cfg_attr(windows, allow(dead_code, reason = "Windows runs admin commands through its task"))]

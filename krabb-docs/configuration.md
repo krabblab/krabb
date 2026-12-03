@@ -515,10 +515,10 @@ updates = "off"
 
 `config.toml` accepts a global `preset`, per-role defaults in `[roles]`, and the same
 two keys in any channel or client section. Roles are `owner`, `admin`, `member`, and
-`guest`; presets are `chat`, `hardened`, `standard`, and `loose`. A role takes a bare
-preset or a table that may also set `visibility` (`chat`, `integration`, `all`),
-`files` (`folder`, `workspace`, `home`, `system`), and `elevation` (`none`, `packages`,
-`services`, `full`):
+`guest`; presets are `restricted`, `hardened`, `standard`, `loose`, and `unrestricted`. A
+role takes a bare preset or a table that may also set `visibility` (`chat`, `integration`,
+`all`), `files` (`folder`, `workspace`, `home`, `system`), and `elevation` (`none`,
+`packages`, `services`, `full`):
 
 ```toml
 [roles]

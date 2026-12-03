@@ -101,6 +101,11 @@ pub(crate) fn doctor_at(
         config.validate().map_err(|error| format!("Config is invalid: {error}"))?;
         config_valid = Some(true);
         preset = Some(match (config.preset, crate::access::legacy(&config)) {
+            // The most open preset is named with its reach, so a check never reads as routine.
+            (Some(crate::access::Preset::Unrestricted), _) => {
+                Some("unrestricted, so every action runs without asking, machine-wide".to_owned())
+            }
+
             (Some(preset), _) => Some(preset.to_string()),
             (None, false) => Some("set per role, channel, or client".to_owned()),
             (None, true) => None,

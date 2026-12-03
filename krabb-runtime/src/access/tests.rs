@@ -166,8 +166,8 @@ fn local_clients_are_owners_and_remote_callers_are_members() {
     let config = config("");
 
     let cases = [
-        (origin(client::TUI, None, &[]), Role::Owner, Preset::Standard),
-        (origin(client::CLI, None, &[]), Role::Owner, Preset::Standard),
+        (origin(client::TUI, None, &[]), Role::Owner, Preset::Loose),
+        (origin(client::CLI, None, &[]), Role::Owner, Preset::Loose),
         (remote("acp"), Role::Member, Preset::Hardened),
         (remote("ag-ui"), Role::Member, Preset::Hardened),
         (agent(), Role::Member, Preset::Hardened),
@@ -206,10 +206,10 @@ fn built_in_defaults_need_no_configuration() {
     let config = config(GROUP);
 
     let cases = [
-        ("ada", Preset::Standard, Some(Files::Workspace)),
+        ("ada", Preset::Loose, Some(Files::Home)),
         ("bob", Preset::Standard, Some(Files::Workspace)),
         ("cy", Preset::Hardened, Some(Files::Folder)),
-        ("zed", Preset::Chat, None),
+        ("zed", Preset::Restricted, None),
     ];
 
     for (sender, preset, files) in cases {
@@ -218,7 +218,7 @@ fn built_in_defaults_need_no_configuration() {
         assert_eq!(grant.preset, preset, "{sender}");
         assert_eq!(grant.files, files, "{sender}");
         assert_eq!(grant.visibility, Visibility::Chat, "{sender}");
-        assert_eq!(grant.elevation, Elevation::None, "{sender}");
+        assert_eq!(grant.elevation, preset.elevation(), "{sender}");
         assert!(grant.legacy, "{sender}");
     }
 }
@@ -229,7 +229,7 @@ fn the_most_specific_setting_wins() {
         ("preset = 'loose'", "", "ada", Preset::Loose),
         ("preset = 'loose'", "", "bob", Preset::Standard),
         ("preset = 'hardened'", "", "bob", Preset::Hardened),
-        ("preset = 'hardened'", "", "zed", Preset::Chat),
+        ("preset = 'hardened'", "", "zed", Preset::Restricted),
         ("[roles]\nmember = 'loose'", "", "cy", Preset::Loose),
         ("[roles]\nguest = 'standard'", "", "zed", Preset::Standard),
         ("preset = 'hardened'\n[roles]\nowner = 'loose'", "", "ada", Preset::Loose),
@@ -238,7 +238,7 @@ fn the_most_specific_setting_wins() {
         ("preset = 'hardened'", "preset = 'loose'", "bob", Preset::Standard),
         ("preset = 'hardened'", "preset = 'loose'", "ada", Preset::Loose),
         ("", "preset = 'hardened'\nroles = { member = 'loose' }", "cy", Preset::Loose),
-        ("[roles]\nadmin = 'chat'", "roles = { member = 'loose' }", "bob", Preset::Chat),
+        ("[roles]\nadmin = 'chat'", "roles = { member = 'loose' }", "bob", Preset::Restricted),
     ];
 
     for (global, local, sender, preset) in cases {
@@ -596,7 +596,7 @@ fn the_gate_follows_the_preset_and_an_approval_mode_of_off_narrows_it() {
     assert_eq!(read, Some(Verdict::Run));
     assert_eq!(settings, Some(Verdict::Ask));
 
-    let guest = Grant { preset: Preset::Chat, ..owner };
+    let guest = Grant { preset: Preset::Restricted, ..owner };
 
     assert_eq!(
         gate(&presets, &[], &guest, "tui", "file_read", &json!({}), ApprovalMode::Auto),
@@ -763,4 +763,41 @@ fn a_task_runs_with_the_role_of_the_person_who_started_it() {
     let task = turn(&config, source(), "telegram", store.sessions.get("telegram-7"));
 
     assert_eq!((task.role, task.preset), (Role::Owner, Preset::Standard));
+}
+
+#[test]
+fn the_open_presets_reach_other_roles_only_when_set_for_them() {
+    let group = config(&format!("preset = 'unrestricted'\n{GROUP}preset = 'unrestricted'\n"));
+
+    let cases = [
+        ("ada", Preset::Unrestricted),
+        ("bob", Preset::Standard),
+        ("cy", Preset::Hardened),
+        ("zed", Preset::Restricted),
+    ];
+
+    for (sender, preset) in cases {
+        let grant = resolve(&group, &origin("discord", Some(sender), &[]));
+
+        assert_eq!(grant.preset, preset, "{sender}");
+    }
+
+    let owner = resolve(&group, &origin(client::TUI, None, &[]));
+
+    assert_eq!(
+        (owner.preset, owner.files, owner.elevation),
+        (Preset::Unrestricted, Some(Files::System), Elevation::Full)
+    );
+
+    let partner = config_with_client("preset = 'unrestricted'");
+
+    assert_eq!(resolve(&partner, &remote("partner")).preset, Preset::Hardened);
+
+    let given = config("[roles]\nmember = 'unrestricted'\n");
+
+    assert_eq!(resolve(&given, &agent()).preset, Preset::Unrestricted);
+}
+
+fn config_with_client(setting: &str) -> Config {
+    config(&format!("[clients.partner]\n{setting}\n"))
 }

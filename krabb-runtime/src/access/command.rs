@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::{Elevation, Grant, Preset, Role, RoleSetting, Scope, layered};
+use super::{Elevation, Files, Grant, Preset, Role, RoleSetting, Scope, layered};
 use crate::{Config, PluginError};
 
 #[derive(Debug, clap::Subcommand)]
@@ -21,7 +21,7 @@ pub(crate) enum Command {
         place: String,
         #[arg(help = "owner, admin, member, or guest.")]
         role: String,
-        #[arg(help = "chat, hardened, standard, or loose.")]
+        #[arg(help = "restricted, hardened, standard, loose, or unrestricted.")]
         preset: String,
         #[arg(long, help = "none, packages, services, or full.")]
         elevation: Option<String>,
@@ -62,7 +62,7 @@ pub(crate) fn run(command: Command, root: &Path, json: bool) -> Result<(), Plugi
 
         Command::Set { place, role, preset, elevation, yes } => {
             let role = parse::<Role>(&role, "role", "owner, admin, member, or guest")?;
-            let preset = parse::<Preset>(&preset, "preset", "chat, hardened, standard, or loose")?;
+            let preset = parse::<Preset>(&preset, "preset", &presets())?;
 
             let elevation = elevation
                 .map(|value| {
@@ -110,6 +110,15 @@ pub(crate) fn save(
     let key = key(&config, place, role)?;
     let current = current(&config, place, role);
 
+    // The most open preset reaches the whole machine, so its reach is written out: an earlier
+    // narrower level here, or one inherited from the global roles, must not quietly override
+    // it. An admin level given now still applies.
+    let current = if preset == Preset::Unrestricted {
+        RoleSetting { files: Some(Files::System), elevation: Some(Elevation::Full), ..current }
+    } else {
+        current
+    };
+
     let setting =
         RoleSetting { preset: Some(preset), elevation: elevation.or(current.elevation), ..current };
 
@@ -144,7 +153,7 @@ pub(crate) fn here(config: &Config, id: &str) -> Vec<Grant> {
     Role::ALL.iter().rev().map(|role| layered(config, *role, scope)).collect()
 }
 
-/// GRANTS in one line, such as `owner standard, admin standard (admin packages), guest chat`.
+/// GRANTS in one line, such as `owner standard, admin standard (admin packages), guest restricted`.
 pub(crate) fn summary(grants: &[Grant]) -> String {
     grants
         .iter()
@@ -277,7 +286,7 @@ fn listing_with(config: &Config, places: &[(String, Vec<Grant>)], confined: bool
 
         for grant in grants {
             text.push_str(&format!(
-                "\n  {:<6}  {:<8}  admin {:<8}  sees {:<11}  {}",
+                "\n  {:<6}  {:<12}  admin {:<8}  sees {:<11}  {}",
                 grant.role.name(),
                 grant.preset.name(),
                 grant.elevation.name(),
@@ -341,6 +350,15 @@ pub(crate) fn key(config: &Config, place: &str, role: Role) -> Result<String, Pl
 pub(crate) fn risk(role: Role, preset: Preset, elevation: Option<Elevation>) -> Option<String> {
     let elevation = elevation.unwrap_or(preset.elevation());
 
+    if preset == Preset::Unrestricted {
+        let root = if elevation == Elevation::Full { " and as root when needed" } else { "" };
+
+        return Some(format!(
+            "The {role} role runs every action without asking, across this whole machine{root}, \
+             at your risk."
+        ));
+    }
+
     if elevation == Elevation::Full {
         return Some(format!(
             "The {role} role gets full admin rights, so anyone in it can ask Krabb to change this \
@@ -351,6 +369,14 @@ pub(crate) fn risk(role: Role, preset: Preset, elevation: Option<Elevation>) -> 
     (preset > role.preset() || elevation > role.preset().elevation()).then(|| {
         format!("The {role} role gets more than its default ({}), at your risk.", role.preset())
     })
+}
+
+/// Every preset name, lowest first, as a list a refusal offers.
+pub(crate) fn presets() -> String {
+    let names = Preset::ALL.map(Preset::name);
+    let (last, rest) = names.split_last().unwrap_or((&"", &[]));
+
+    format!("{}, or {last}", rest.join(", "))
 }
 
 pub(crate) fn parse<T: serde::de::DeserializeOwned>(

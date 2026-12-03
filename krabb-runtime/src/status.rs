@@ -131,7 +131,7 @@ pub(crate) fn access(config: &Config) -> Value {
     Value::Array(places)
 }
 
-/// One line per place, such as `global: owner standard, admin standard, guest chat`.
+/// One line per place, such as `global: owner standard, admin standard, guest restricted`.
 fn access_lines(value: &Value) -> Vec<String> {
     let line = |place: &Value| {
         let roles = place["roles"]

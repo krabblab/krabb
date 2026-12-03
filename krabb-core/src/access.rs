@@ -16,11 +16,17 @@ pub enum Role {
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum Preset {
-    Chat,
+    // `chat` is this preset's name before 0.1.0-rc.11; a serde alias cannot carry
+    // `#[deprecated]`, so the bridge line below marks it.
+    #[serde(alias = "chat")]
+    Restricted,
     Hardened,
     Standard,
     Loose,
+    Unrestricted,
 }
+
+krabb_bridge::bridge!("The `chat` preset name", removed_in: "0.1.0-rc.13");
 
 /// Which conversations' data a role may see.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -109,9 +115,10 @@ impl Role {
 
     pub const fn preset(self) -> Preset {
         match self {
-            Self::Guest => Preset::Chat,
+            Self::Guest => Preset::Restricted,
             Self::Member => Preset::Hardened,
-            Self::Admin | Self::Owner => Preset::Standard,
+            Self::Admin => Preset::Standard,
+            Self::Owner => Preset::Loose,
         }
     }
 
@@ -121,20 +128,23 @@ impl Role {
 }
 
 impl Preset {
-    pub const ALL: [Self; 4] = [Self::Chat, Self::Hardened, Self::Standard, Self::Loose];
+    pub const ALL: [Self; 5] =
+        [Self::Restricted, Self::Hardened, Self::Standard, Self::Loose, Self::Unrestricted];
 
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Chat => "chat",
+            Self::Restricted => "restricted",
             Self::Hardened => "hardened",
             Self::Standard => "standard",
             Self::Loose => "loose",
+            Self::Unrestricted => "unrestricted",
         }
     }
 
     pub const fn decide(self, action: Action) -> Verdict {
         match (self, action) {
-            (Self::Chat, _) => Verdict::Deny,
+            (Self::Restricted, _) => Verdict::Deny,
+            (Self::Unrestricted, _) => Verdict::Run,
             (_, Action::Install | Action::Elevate | Action::Settings) => Verdict::Ask,
             (Self::Loose, _) => Verdict::Run,
             (_, Action::Read | Action::Fetch) => Verdict::Run,
@@ -145,17 +155,21 @@ impl Preset {
 
     pub const fn files(self) -> Option<Files> {
         match self {
-            Self::Chat => None,
+            Self::Restricted => None,
             Self::Hardened => Some(Files::Folder),
             Self::Standard => Some(Files::Workspace),
             Self::Loose => Some(Files::Home),
+            Self::Unrestricted => Some(Files::System),
         }
     }
 
+    /// The admin level a preset implies. `unrestricted` reaches the whole machine by design,
+    /// at the owner's own risk, so it implies full admin rights.
     pub const fn elevation(self) -> Elevation {
         match self {
             Self::Loose => Elevation::Packages,
-            Self::Chat | Self::Hardened | Self::Standard => Elevation::None,
+            Self::Unrestricted => Elevation::Full,
+            Self::Restricted | Self::Hardened | Self::Standard => Elevation::None,
         }
     }
 }
@@ -232,21 +246,22 @@ mod tests {
     #[test]
     fn every_preset_decides_every_action_as_the_table_says() {
         let table = [
-            (Read, [Deny, Run, Run, Run]),
-            (Fetch, [Deny, Run, Run, Run]),
-            (Write, [Deny, Ask, Run, Run]),
-            (WriteOutside, [Deny, Ask, Ask, Run]),
-            (Delete, [Deny, Ask, Ask, Run]),
-            (Inspect, [Deny, Ask, Run, Run]),
-            (Shell, [Deny, Ask, Ask, Run]),
-            (Install, [Deny, Ask, Ask, Ask]),
-            (Elevate, [Deny, Ask, Ask, Ask]),
-            (Settings, [Deny, Ask, Ask, Ask]),
-            (Message, [Deny, Ask, Ask, Run]),
-            (Schedule, [Deny, Ask, Ask, Run]),
+            (Read, [Deny, Run, Run, Run, Run]),
+            (Fetch, [Deny, Run, Run, Run, Run]),
+            (Write, [Deny, Ask, Run, Run, Run]),
+            (WriteOutside, [Deny, Ask, Ask, Run, Run]),
+            (Delete, [Deny, Ask, Ask, Run, Run]),
+            (Inspect, [Deny, Ask, Run, Run, Run]),
+            (Shell, [Deny, Ask, Ask, Run, Run]),
+            (Install, [Deny, Ask, Ask, Ask, Run]),
+            (Elevate, [Deny, Ask, Ask, Ask, Run]),
+            (Settings, [Deny, Ask, Ask, Ask, Run]),
+            (Message, [Deny, Ask, Ask, Run, Run]),
+            (Schedule, [Deny, Ask, Ask, Run, Run]),
         ];
 
         assert_eq!(table.map(|(action, _)| action), Action::ALL);
+        assert_eq!(table[0].1.len(), Preset::ALL.len());
 
         for (action, verdicts) in table {
             for (preset, verdict) in Preset::ALL.into_iter().zip(verdicts) {
@@ -258,10 +273,11 @@ mod tests {
     #[test]
     fn presets_imply_their_file_reach_and_elevation() {
         let table = [
-            (Preset::Chat, None, Elevation::None),
+            (Preset::Restricted, None, Elevation::None),
             (Preset::Hardened, Some(Files::Folder), Elevation::None),
             (Preset::Standard, Some(Files::Workspace), Elevation::None),
             (Preset::Loose, Some(Files::Home), Elevation::Packages),
+            (Preset::Unrestricted, Some(Files::System), Elevation::Full),
         ];
 
         for (preset, files, elevation) in table {
@@ -272,7 +288,7 @@ mod tests {
 
     #[test]
     fn roles_default_to_the_epic_presets_and_chat_visibility() {
-        let presets = [Preset::Chat, Preset::Hardened, Preset::Standard, Preset::Standard];
+        let presets = [Preset::Restricted, Preset::Hardened, Preset::Standard, Preset::Loose];
 
         for (role, preset) in Role::ALL.into_iter().zip(presets) {
             assert_eq!(role.preset(), preset, "{role}");
@@ -281,7 +297,16 @@ mod tests {
 
         assert!(Role::Guest < Role::Member && Role::Member < Role::Admin);
         assert!(Role::Admin < Role::Owner);
-        assert!(Preset::Chat < Preset::Hardened && Preset::Standard < Preset::Loose);
+        assert!(Preset::Restricted < Preset::Hardened && Preset::Standard < Preset::Loose);
+        assert!(Preset::Loose < Preset::Unrestricted);
+    }
+
+    #[test]
+    fn the_old_chat_name_still_reads_as_restricted() {
+        let preset: Preset = serde_json::from_value(serde_json::json!("chat")).unwrap();
+
+        assert_eq!(preset, Preset::Restricted);
+        assert_eq!(serde_json::json!(preset), serde_json::json!("restricted"));
     }
 
     #[test]
@@ -311,10 +336,11 @@ mod tests {
             "member",
             "admin",
             "owner",
-            "chat",
+            "restricted",
             "hardened",
             "standard",
             "loose",
+            "unrestricted",
             "chat",
             "integration",
             "all",

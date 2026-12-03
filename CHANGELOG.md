@@ -14,7 +14,7 @@ Semantic Versioning.
 - Get short progress updates while long replies and tasks run, set with `updates`.
 - Keep Krabb honest and careful with a built-in charter that personalization cannot remove.
 - Ask Krabb why a capability is off and get the exact command that turns it on.
-- Choose a security preset for each role, channel, or client: chat, hardened, standard, or loose.
+- Choose a security preset for each role, channel, or client, from restricted to unrestricted.
 - Answer an approval with Always allow to stop Krabb asking for the same action.
 - Let approved admin commands use sudo, with the sudoers rule offered by `krabb init`.
 - Answer approvals and save rules from the CLI with `krabb approval`.

@@ -1333,9 +1333,9 @@ fn status_reads_as_a_tree_with_one_next_action() {
         text.contains(
             "└─ Access\n   \
              ├─ global: owner standard (admin packages), admin standard, member hardened, \
-             guest chat\n   \
+             guest restricted\n   \
              └─ channels.telegram: owner standard (admin packages), admin loose (admin \
-             packages), member hardened, guest chat"
+             packages), member hardened, guest restricted"
         ),
         "{text}"
     );

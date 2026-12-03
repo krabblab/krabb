@@ -25,7 +25,7 @@ fn more_than_the_default_states_its_risk_once() {
     let loose = risk(Role::Guest, Preset::Loose, None).unwrap();
     let root = risk(Role::Owner, Preset::Standard, Some(Elevation::Full)).unwrap();
 
-    assert!(loose.contains("guest") && loose.contains("default (chat)"));
+    assert!(loose.contains("guest") && loose.contains("default (restricted)"));
     assert!(root.contains("full admin rights"));
 }
 
@@ -35,14 +35,18 @@ fn the_list_shows_every_role_in_every_place() {
     let text = listing_with(&config, &places(&config), true);
 
     assert!(text.starts_with(
-        "Access by role\nglobal\n  owner   standard  admin none      sees chat         files \
+        "Access by role\nglobal\n  owner   standard      admin none      sees chat         files \
          workspace (enforced)"
     ));
 
     assert!(text.contains("channels.telegram\n  owner"));
-    assert!(text.contains("  admin   loose     admin packages  sees chat         files home"));
-    assert!(text.contains("  member  hardened  admin none      sees chat         files folder"));
-    assert!(text.contains("  guest   chat") && text.contains("no files"));
+    assert!(text.contains("  admin   loose         admin packages  sees chat         files home"));
+
+    assert!(
+        text.contains("  member  hardened      admin none      sees chat         files folder")
+    );
+
+    assert!(text.contains("  guest   restricted") && text.contains("no files"));
     assert!(!text.contains("advisory"));
 
     let advisory = listing_with(&config, &places(&config), false);
@@ -135,4 +139,37 @@ fn setting_a_preset_keeps_the_roles_other_settings() {
     assert_eq!(setting.files, Some(super::super::Files::Folder));
 
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_unrestricted_preset_states_its_reach_and_clears_narrower_settings() {
+    let full = risk(Role::Member, Preset::Unrestricted, None).unwrap();
+    let lowered = risk(Role::Member, Preset::Unrestricted, Some(Elevation::None)).unwrap();
+
+    assert!(full.contains("whole machine") && full.contains("as root"), "{full}");
+    assert!(lowered.contains("whole machine") && !lowered.contains("as root"), "{lowered}");
+
+    let root = crate::tests::test_root("access-unrestricted");
+
+    std::fs::create_dir_all(&root).unwrap();
+
+    std::fs::write(
+        root.join("config.toml"),
+        "[roles.owner]\npreset = 'loose'\nfiles = 'workspace'\nelevation = 'none'\n",
+    )
+    .unwrap();
+
+    save(&root, "global", Role::Owner, Preset::Unrestricted, None).unwrap();
+
+    let config = crate::load_config_at(&root).unwrap();
+    let owner = config.roles[&Role::Owner];
+
+    assert_eq!(
+        (owner.preset, owner.files, owner.elevation),
+        (Some(Preset::Unrestricted), Some(Files::System), Some(Elevation::Full))
+    );
+
+    assert!(
+        presets().starts_with("restricted, hardened") && presets().ends_with("or unrestricted")
+    );
 }

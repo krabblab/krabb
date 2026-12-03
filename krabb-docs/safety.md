@@ -32,9 +32,10 @@ Service state must not contain symbolic links.
 
 ## Tools
 
-A security preset decides which tool calls run without asking: `chat`, `hardened`,
-`standard`, or `loose`, chosen during `krabb init` and per role, channel, or client in
-`config.toml`. Every preset asks before installs, admin rights, and settings changes, and
+A security preset decides which tool calls run without asking: `restricted`, `hardened`,
+`standard`, `loose`, or `unrestricted`, chosen during `krabb init` and per role, channel, or
+client in `config.toml`. Every preset but `unrestricted` asks before installs, admin rights,
+and settings changes, and
 the shell runs a command unasked only when the host's classifier recognizes it as
 read-only inside the workspace. See [Roles and presets](configuration.md#roles-and-presets).
 

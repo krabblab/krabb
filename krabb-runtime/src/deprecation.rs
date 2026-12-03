@@ -10,7 +10,8 @@ pub(crate) struct Bridge {
 }
 
 /// Every bridge in the code; DEPRECATIONS.md lists the same ones.
-pub(crate) const BRIDGES: &[Bridge] = &[];
+pub(crate) const BRIDGES: &[Bridge] =
+    &[Bridge { what: "The `chat` preset name", removed_in: "0.1.0-rc.13" }];
 
 mod tests {
     use super::*;
