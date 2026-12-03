@@ -232,3 +232,47 @@ pub fn contain(process_id: Option<u32>) -> io::Result<Option<TerminalJob>> {
 
     Ok(job.ok())
 }
+
+/// The console's output code page for UTF-8.
+#[cfg(windows)]
+const UTF8: u32 = 65001;
+
+/// Holds the console's output at UTF-8 and restores the earlier code page when dropped. A
+/// program that writes UTF-8 straight to the console, as the TUI does through `CONOUT$`, shows
+/// box and symbol characters as written instead of as a legacy code page reads their bytes.
+#[cfg(windows)]
+pub struct Utf8Console(Option<u32>);
+
+#[cfg(windows)]
+impl Utf8Console {
+    pub fn enter() -> Self {
+        use windows_sys::Win32::System::Console::{GetConsoleOutputCP, SetConsoleOutputCP};
+
+        // SAFETY: GetConsoleOutputCP takes no arguments and reads the process's console.
+        let previous = unsafe { GetConsoleOutputCP() };
+
+        if previous == 0 || previous == UTF8 {
+            return Self(None);
+        }
+
+        // SAFETY: SetConsoleOutputCP takes a code page identifier and changes no memory of ours.
+        if unsafe { SetConsoleOutputCP(UTF8) } == 0 {
+            return Self(None);
+        }
+
+        Self(Some(previous))
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Utf8Console {
+    fn drop(&mut self) {
+        use windows_sys::Win32::System::Console::SetConsoleOutputCP;
+
+        if let Some(previous) = self.0 {
+            // SAFETY: SetConsoleOutputCP takes the code page this console used before.
+            unsafe { SetConsoleOutputCP(previous) };
+
+        }
+    }
+}

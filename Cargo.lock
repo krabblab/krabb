@@ -2449,6 +2449,7 @@ dependencies = [
  "krabb-date",
  "krabb-file",
  "krabb-log",
+ "krabb-process",
  "krabb-text",
  "ratatui",
  "serde",

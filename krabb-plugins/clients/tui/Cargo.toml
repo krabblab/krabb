@@ -28,3 +28,6 @@ unicode-segmentation = "1.13.3"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
+
+[target.'cfg(windows)'.dependencies]
+krabb-process = { path = "../../../krabb-libs/process" }
