@@ -18,6 +18,23 @@ use crate::{IMAGE_LIMIT, denied};
 /// The one hidden desktop a session holds, since the plugin serves one session at a time.
 static HIDDEN: Mutex<Option<Desktop>> = Mutex::new(None);
 
+/// The account Screen Sharing logged in as, so a connection left on a dead screen can log in
+/// again, and when it last did.
+#[cfg(target_os = "macos")]
+struct Login {
+    user: String,
+    password: String,
+    renewed: Option<std::time::Instant>,
+}
+
+#[cfg(target_os = "macos")]
+static LOGIN: Mutex<Option<Login>> = Mutex::new(None);
+
+/// The shortest time between two logins for a black screen, so a session that is still
+/// drawing its first desktop is not logged in to over and over.
+#[cfg(target_os = "macos")]
+const RENEWAL: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// Makes the hidden desktop NAME and starts STARTUP on it, when given.
 #[cfg(target_os = "windows")]
 pub(super) fn open(name: &str, startup: Option<String>) -> krabb_core::Result<Value> {
@@ -65,6 +82,7 @@ pub(super) fn open(
     let (width, height) = desktop.size();
 
     *slot() = Some(desktop);
+    *login() = Some(Login { user: user.to_owned(), password: password.to_owned(), renewed: None });
 
     if let Some((program, arguments)) = startup {
         let helper = helper(user)?;
@@ -124,11 +142,54 @@ fn screen_sharing() -> bool {
 /// Ends the hidden desktop and the session's hold on it.
 pub(super) fn close() {
     slot().take();
+
+    #[cfg(target_os = "macos")]
+    login().take();
 }
 
 /// Whether a session holds a hidden desktop, so the tools act there.
 pub(super) fn active() -> bool {
     slot().is_some()
+}
+
+#[cfg(target_os = "macos")]
+fn login() -> std::sync::MutexGuard<'static, Option<Login>> {
+    LOGIN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// FRAME, or a new one from a fresh login when FRAME is entirely black. Logging in is what
+/// starts the account's session, so the first connection can stay on the placeholder screen
+/// shown before the session's desktop existed and keep sending black frames while the session
+/// runs behind it. A login made once the session exists reaches its live desktop, and a live
+/// macOS desktop is never entirely black, since its menu bar is always drawn.
+#[cfg(target_os = "macos")]
+fn live(frame: krabb_desktop::Frame) -> krabb_core::Result<krabb_desktop::Frame> {
+    let lit = frame.pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[..3] != [0, 0, 0]);
+
+    if lit {
+        return Ok(frame);
+    }
+
+    let mut held = login();
+
+    let Some(account) = held.as_mut() else {
+        return Ok(frame);
+    };
+
+    if account.renewed.is_some_and(|renewed| renewed.elapsed() < RENEWAL) {
+        return Ok(frame);
+    }
+
+    account.renewed = Some(std::time::Instant::now());
+
+    let desktop = Desktop::connect(("127.0.0.1", 5900), &account.user, &account.password).map_err(
+        |error| denied(format!("Could not log in to the isolated desktop again: {error}")),
+    )?;
+
+    drop(held);
+    *slot() = Some(desktop);
+
+    with(|desktop| desktop.capture())
 }
 
 fn slot() -> std::sync::MutexGuard<'static, Option<Desktop>> {
@@ -220,6 +281,10 @@ pub(super) fn capture_screen(format: &str) -> krabb_core::Result<Value> {
     };
 
     let frame = with(|desktop| desktop.capture())?;
+
+    #[cfg(target_os = "macos")]
+    let frame = live(frame)?;
+
     let (width, height) = (frame.width, frame.height);
 
     // Both desktops draw BGRA, and images hold RGBA.

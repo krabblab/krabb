@@ -194,6 +194,9 @@ try:
     opened = call("computer_open", patience=120)
     session_id = opened["session_id"]
 
+    print(f"The isolated desktop opened at {opened.get('width')}x{opened.get('height')}.",
+          flush=True)
+
     assert opened["mode"] == "isolated", opened
 
     dimensions = call("computer_displays", {"session_id": session_id})
