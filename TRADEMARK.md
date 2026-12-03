@@ -16,14 +16,13 @@ project open while making sure that anything called Krabb really is Krabb.
 
 ## The Marks
 
-This policy covers these names and the logos in [`krabb-assets/brand`](krabb-assets/brand),
-together called the marks:
+This policy covers these names and logos, together called the marks:
 
 - **Krabb**, the product.
-- **Krabblab**, the organization behind it.
-- **Krabbcloud**, a name reserved for a hosted Krabblab product.
-- The hooked-K mark and the `krabb` and `krabblab` wordmarks described in
-  [DESIGN.md](DESIGN.md).
+- **Krabblab**, the organization behind it, and the names of the products and services
+  Krabblab creates now or later.
+- The logos in [`krabb-assets/brand`](krabb-assets/brand): the hooked-K mark and the `krabb`
+  and `krabblab` wordmarks described in [DESIGN.md](DESIGN.md).
 
 The marks belong to Francesco Sardone, known as Airscript. Apache-2.0 grants no rights to
 them (section 6), so permission to copy and change the code is not permission to use the
@@ -44,7 +43,8 @@ with the code.
   is accurate and does not suggest that Krabblab made or endorses it.
 - Naming a plugin, script, or tool "`<name>` for Krabb", or a package `krabb-<name>` or
   `<name>-krabb`, as long as its description says that Krabblab did not make it.
-- Redistributing official releases under their own name with the `NOTICE` file kept,
+- Redistributing official releases under their own name, with Krabb's license and notices
+  kept as the [license guide](krabb-docs/license.md#what-apache-20-asks-of-a-copy) explains,
   including in an operating system's packages with only the changes needed to build,
   install, or fit that system, such as paths, dependencies, or security fixes, that do not
   change what Krabb does.
@@ -54,9 +54,9 @@ with the code.
 
 ## Uses That Need Permission
 
-- Naming a product, service, company, domain, package, app, or account Krabb, Krabblab, or
-  Krabbcloud, or something confusingly similar, such as other spellings, translations, or
-  the name with a word added, other than the plugin and package names allowed above.
+- Naming a product, service, company, domain, package, app, or account Krabb or Krabblab,
+  or something confusingly similar, such as other spellings, translations, or the name
+  with a word added, other than the plugin and package names allowed above.
 - Offering a hosted Krabb service under any of the marks.
 - Selling merchandise with the marks. Making a few items for yourself or a community
   event, not for sale, needs no permission.
@@ -70,8 +70,9 @@ redistribution with changes must:
 
 - Use a name of its own that is not confusingly similar to Krabb, in its project,
   binaries, packages, domains, and user-visible text, and remove the logos.
-- Keep the `LICENSE` and `NOTICE` files, as Apache-2.0 requires, so that its origin stays
-  visible. It may say truthfully that it is based on Krabb.
+- Keep Krabb's license text and the notices in its `NOTICE` file, as Apache-2.0 requires
+  and the [license guide](krabb-docs/license.md#what-apache-20-asks-of-a-copy) explains,
+  so that its origin stays visible. It may say truthfully that it is based on Krabb.
 - Not present itself as the official project, a new version of it, or its successor.
 
 Renaming every occurrence of Krabb is not needed for changes kept private, for builds you
