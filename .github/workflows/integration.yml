@@ -398,7 +398,8 @@ jobs:
         run: |
           who
           uid=$(id -u krabb-desktop)
-          ps -axo uid,comm | awk -v uid="$uid" '$1 == uid' | sed 's|.*/||' | sort | uniq -c | head -40
+          ps -axo uid,comm | awk -v uid="$uid" '$1 == uid' | sed 's|.*/||' | sort | uniq -c |
+            sed -n '1,40p'
           sudo launchctl print "gui/$uid/dev.krabb.computer.session" | head -30 || true
           log show --last 5m --style compact --predicate 'process == "screensharingd"' | tail -40
 
@@ -407,7 +408,9 @@ jobs:
         run: |
           who
           uid=$(id -u krabb-desktop)
-          ps -axo uid,comm | awk -v uid="$uid" '$1 == uid' | grep -q '/Dock$'
+          # One awk reads everything, so no early exit breaks the pipe and fails the step.
+          ps -axo uid,comm |
+            awk -v uid="$uid" '$1 == uid && /\/Dock$/ { found = 1 } END { exit !found }'
 
   sandbox:
     name: Container

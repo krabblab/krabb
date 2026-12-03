@@ -108,7 +108,9 @@ def call(method, arguments=None, host=True):
 
 
 def wait_for_title(title):
-    deadline = time.monotonic() + 5
+    # Starting the application on a hidden desktop can take several seconds on a busy runner;
+    # the title is its own signal that it is ready, so the wait only bounds a hang.
+    deadline = time.monotonic() + 30
 
     while time.monotonic() < deadline:
         windows = call("computer_windows", {"session_id": session_id}).get("windows", [])
