@@ -189,7 +189,9 @@ def steady():
 try:
     call("hello", host=False)
 
-    opened = call("computer_open")
+    # Logging a fresh account in through Screen Sharing takes several steps of up to 30 seconds
+    # each in the plugin, so the default wait would give up while the plugin is still in time.
+    opened = call("computer_open", patience=120)
     session_id = opened["session_id"]
 
     assert opened["mode"] == "isolated", opened
