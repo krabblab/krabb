@@ -103,6 +103,12 @@ fn login(stream: &mut TcpStream) -> (String, String) {
     stream.write_all(&offer).unwrap();
 
     let mut credentials = read(stream, 128);
+
+    // The credentials must cross the wire encrypted: a cipher that changed only a copy would
+    // send the account name as it is and still pass the round trip below.
+
+    assert!(!credentials.windows(13).any(|window| window == b"krabb-desktop"));
+
     let theirs = BigUint::from_bytes_be(&read(stream, 16));
     let shared = theirs.modpow(&secret, &prime);
 
