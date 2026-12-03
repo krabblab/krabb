@@ -233,3 +233,118 @@ async fn an_address_that_sends_too_much_waits_a_minute() {
     assert_eq!(exchange(&address, "GET", "/v1/models", &bearer(), "").await.0, 200);
     assert_eq!(exchange(&address, "GET", "/v1/models", &bearer(), "").await.0, 429);
 }
+
+#[test]
+fn settings_are_whole_numbers_within_their_limit() {
+    assert_eq!(parse(RATE, None).unwrap(), 60);
+    assert_eq!(parse(RATE, Some(" 120 ")).unwrap(), 120);
+
+    for invalid in ["0", "10001", "fast", "-1"] {
+        assert!(parse(RATE, Some(invalid)).unwrap_err().to_string().contains("KRABB_API_RATE"));
+    }
+}
+
+#[tokio::test]
+async fn serving_refuses_unknown_arguments_and_bad_addresses() {
+    let mut emitter = krabb_test::host::emitter(crate::hello(), answers).await;
+
+    for args in [json!(["start"]), json!(["serve", "--listen", "nowhere"])] {
+        let refused = run(&json!({"name": "api", "args": args}), &mut emitter).await;
+
+        assert!(refused.is_err(), "{args}");
+    }
+}
+
+#[tokio::test]
+async fn the_plugin_answers_only_its_own_command() {
+    let hello = crate::hello();
+
+    assert_eq!(hello.id, "api");
+    assert_eq!(hello.commands[0].name, "api");
+
+    let emitter = krabb_test::host::emitter(crate::hello(), answers).await;
+
+    let other = krabb_core::types::Request::Call {
+        jsonrpc: "2.0".into(),
+        id: 1,
+        method: "tools/list".into(),
+        params: json!({}),
+    };
+
+    assert!(crate::call(other, emitter.clone()).await.unwrap().is_none());
+
+    let wrong = krabb_core::types::Request::Call {
+        jsonrpc: "2.0".into(),
+        id: 2,
+        method: "command".into(),
+        params: json!({"name": "api", "args": ["start"]}),
+    };
+
+    assert!(crate::call(wrong, emitter).await.is_err());
+}
+
+/// Sends RAW as is and returns the status.
+async fn raw(address: &str, raw: &str) -> u16 {
+    let mut stream = TcpStream::connect(address).await.unwrap();
+
+    stream.write_all(raw.as_bytes()).await.unwrap();
+
+    let mut response = String::new();
+
+    stream.read_to_string(&mut response).await.unwrap();
+
+    response.split_whitespace().nth(1).unwrap().parse().unwrap()
+}
+
+#[tokio::test]
+async fn malformed_requests_are_refused_with_the_reason() {
+    let address = server(100).await;
+    let head = format!("POST /v1/messages HTTP/1.1\r\nHost: x\r\n{}", bearer());
+
+    assert_eq!(raw(&address, &format!("{head}Transfer-Encoding: chunked\r\n\r\n")).await, 411);
+    assert_eq!(raw(&address, &format!("{head}Content-Length: ten\r\n\r\n")).await, 400);
+
+    let twice = format!("{head}Content-Length: 2\r\nContent-Length: 2\r\n\r\n{{}}");
+
+    assert_eq!(raw(&address, &twice).await, 400);
+
+    let huge = format!("{head}Content-Length: {}\r\n\r\n", 1024 * 1024);
+
+    assert_eq!(raw(&address, &huge).await, 413);
+
+    let padding = format!("X-Padding: {}\r\n", "x".repeat(20 * 1024));
+
+    assert_eq!(raw(&address, &format!("{head}{padding}\r\n")).await, 431);
+
+    let broken = format!("{head}Content-Length: 8\r\n\r\nnot json");
+
+    assert_eq!(raw(&address, &broken).await, 400);
+
+    let missing = json!({"agent": "research"}).to_string();
+
+    assert_eq!(exchange(&address, "POST", "/v1/messages", &bearer(), &missing).await.0, 400);
+}
+
+#[tokio::test]
+async fn the_other_native_routes_pass_through_to_krabb() {
+    let address = server(100).await;
+
+    for (method, path) in [
+        ("GET", "/v1/agents"),
+        ("GET", "/v1/tasks/task-1"),
+        ("GET", "/v1/approvals"),
+        ("GET", "/v1/conversations"),
+        ("GET", "/v1/conversations/remote-1"),
+        ("DELETE", "/v1/tasks/task-1"),
+    ] {
+        let (status, body) = exchange(&address, method, path, &bearer(), "").await;
+
+        assert!([200, 400].contains(&status), "{method} {path}: {status} {body}");
+    }
+
+    let named = json!({"approval": "approval-1"}).to_string();
+
+    let (status, _) = exchange(&address, "POST", "/v1/tasks/task-2/deny", &bearer(), &named).await;
+
+    assert_eq!(status, 400);
+}

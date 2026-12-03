@@ -138,8 +138,13 @@ fn address(options: &Options) -> krabb_core::Result<SocketAddr> {
     Ok(address)
 }
 
-fn setting((name, default, limit): (&str, u64, u64)) -> krabb_core::Result<u64> {
-    let Ok(value) = std::env::var(name) else {
+fn setting(declared: (&str, u64, u64)) -> krabb_core::Result<u64> {
+    parse(declared, std::env::var(declared.0).ok().as_deref())
+}
+
+/// A setting's VALUE as a whole number within its limit, or its default when unset.
+fn parse((name, default, limit): (&str, u64, u64), value: Option<&str>) -> krabb_core::Result<u64> {
+    let Some(value) = value else {
         return Ok(default);
     };
 
