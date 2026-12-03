@@ -200,6 +200,8 @@ try:
 
     assert dimensions["width"] > 0 and dimensions["height"] > 0, dimensions
 
+    print(f"The isolated desktop is {dimensions['width']}x{dimensions['height']}.", flush=True)
+
     # A fresh account takes one to two minutes to draw its first desktop on CI runners.
     deadline = time.monotonic() + 240
 

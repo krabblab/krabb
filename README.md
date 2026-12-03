@@ -47,14 +47,19 @@ irm https://raw.githubusercontent.com/krabblab/krabb/main/install.ps1 | iex
 > the pipe so it reaches `sh`, or export it first:
 >
 > ```sh
-> curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | KRABB_VERSION=0.1.0-rc.10 sh
+> curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | KRABB_VERSION=0.1.0-rc.11 sh
 > ```
 >
 > In PowerShell, set it in the same window first:
 >
 > ```powershell
-> $env:KRABB_VERSION = '0.1.0-rc.10'; irm https://raw.githubusercontent.com/krabblab/krabb/main/install.ps1 | iex
+> $env:KRABB_VERSION = '0.1.0-rc.11'; irm https://raw.githubusercontent.com/krabblab/krabb/main/install.ps1 | iex
 > ```
+
+> [!NOTE]
+> Krabb's Windows build is not code-signed, so Windows 11's Smart App Control blocks it, and
+> the installer stops on a PC where it is on. Use Krabb in WSL with the Linux installer
+> above, or on a PC where Smart App Control is off (Windows Security, App & browser control).
 
 The installer puts `krabb` and `krabb-daemon` in `~/.local/bin`, or
 `%LOCALAPPDATA%\Krabb\bin` on Windows, where it is also added to your `PATH`. If your

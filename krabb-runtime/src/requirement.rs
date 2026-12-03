@@ -116,8 +116,10 @@ fn setting_value(setting: &str) -> Option<String> {
     std::env::var(setting).ok().filter(|value| !value.trim().is_empty())
 }
 
-/// Finds PROGRAM as a plugin would start it: an absolute path, or a file name on PATH.
-/// Windows starts a bare name only as an `.exe`, so the lookup adds only that extension.
+/// Finds PROGRAM as a plugin would start it: an absolute path, or a file name on PATH. On Windows
+/// a name without one of those extensions is found as an `.exe`, `.cmd`, or `.bat`, as Krabb
+/// starts it through `krabb_process::program`: npm installs and Java tools such as signal-cli
+/// ship as command scripts.
 pub(crate) fn locate(program: &str, path: &str) -> Option<PathBuf> {
     let candidate = Path::new(program);
 
@@ -129,15 +131,15 @@ pub(crate) fn locate(program: &str, path: &str) -> Option<PathBuf> {
         return None;
     }
 
-    let name = if cfg!(windows) && !program.to_ascii_lowercase().ends_with(".exe") {
-        format!("{program}.exe")
+    let names = if cfg!(windows) && !krabb_process::starts(program) {
+        ["exe", "cmd", "bat"].map(|extension| format!("{program}.{extension}")).to_vec()
     } else {
-        program.to_owned()
+        vec![program.to_owned()]
     };
 
     std::env::split_paths(path)
         .filter(|directory| directory.is_absolute())
-        .map(|directory| directory.join(&name))
+        .flat_map(|directory| names.iter().map(move |name| directory.join(name)))
         .find_map(|candidate| executable(&candidate))
 }
 

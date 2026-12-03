@@ -196,7 +196,8 @@ async fn call_at(
         )
     })?;
 
-    let mut process = Command::new(command);
+    // A Python install leaves `whisper` as a script launcher, which a bare name may not start.
+    let mut process = Command::new(krabb_process::program(command));
 
     process.args(command_arguments(arguments, &path)?);
 

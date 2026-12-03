@@ -929,7 +929,8 @@ fn conclude(message: String) -> String {
         return message;
     }
 
-    format!("{message}\nRun the command again with `--debug` for details.")
+    // Right after `krabb`, the flag works for plugin commands too, which take their own options.
+    format!("{message}\nRun the command again as `krabb --debug <command>` for details.")
 }
 
 fn format_cli_error(message: &str) -> String {
@@ -2810,13 +2811,18 @@ async fn restart_daemon(root: &Path) -> Result<bool, PluginError> {
         300
     } else {
         let executable = daemon_executable()?;
+        let mut daemon = std::process::Command::new(executable);
 
-        std::process::Command::new(executable)
+        daemon
             .envs(crate::home::child_variables(root))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
+            .stderr(Stdio::null());
+
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut daemon, krabb_process::DETACHED);
+
+        daemon.spawn()?;
 
         100
     };

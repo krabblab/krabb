@@ -164,14 +164,27 @@ async fn stdio(params: &Value) -> krabb_core::Result<Value> {
     let payload =
         params.get("request").cloned().ok_or_else(|| denied("stdio.request is required"))?;
 
-    let mut child = Command::new(krabb_process::program(command))
+    let mut server = Command::new(krabb_process::program(command));
+
+    server
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| denied(format!("MCP process failed to start: {error}")))?;
+        .kill_on_drop(true);
+
+    #[cfg(windows)]
+    server.creation_flags(krabb_process::CREATE_SUSPENDED);
+
+    let mut child =
+        server.spawn().map_err(|error| denied(format!("MCP process failed to start: {error}")))?;
+
+    // A server started through `npx` runs as node under cmd.exe, so the whole tree must end.
+    #[cfg(windows)]
+    let _tree = krabb_process::contain(child.id()).map_err(|error| {
+        let _ = child.start_kill();
+        denied(format!("MCP process failed to start: {error}"))
+    })?;
 
     let result = timeout(DEADLINE, async {
         let mut input = child.stdin.take().ok_or_else(|| denied("MCP process has no stdin"))?;

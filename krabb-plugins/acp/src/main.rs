@@ -201,17 +201,29 @@ async fn run_command(
         return Err(krabb_core::Error::Denied("The ACP workspace is not a directory.".into()));
     }
 
-    let mut child = Command::new(krabb_process::program(command))
+    let mut agent = Command::new(krabb_process::program(command));
+
+    agent
         .args(args)
         .current_dir(&workspace)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| {
-            krabb_core::Error::Denied(format!("ACP agent could not start: {error}."))
-        })?;
+        .kill_on_drop(true);
+
+    #[cfg(windows)]
+    agent.creation_flags(krabb_process::CREATE_SUSPENDED);
+
+    let mut child = agent.spawn().map_err(|error| {
+        krabb_core::Error::Denied(format!("ACP agent could not start: {error}."))
+    })?;
+
+    // An agent installed through npm runs under cmd.exe, so the whole tree must end with it.
+    #[cfg(windows)]
+    let _tree = krabb_process::contain(child.id()).map_err(|error| {
+        let _ = child.start_kill();
+        krabb_core::Error::Denied(format!("ACP agent could not start: {error}."))
+    })?;
 
     let stdin = child
         .stdin

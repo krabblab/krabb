@@ -368,6 +368,17 @@ impl Confinement {
             command.env(name, &self.temp);
         }
 
+        // Windows programs keep their settings and caches in the profile folders, not HOME, and
+        // the sandbox cannot reach the person's real ones, nor should it learn where they are.
+        #[cfg(windows)]
+        {
+            for name in ["USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
+                command.env(name, &self.temp);
+            }
+
+            command.env_remove("HOMEDRIVE").env_remove("HOMEPATH");
+        }
+
         for name in ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"] {
             command.env_remove(name);
         }

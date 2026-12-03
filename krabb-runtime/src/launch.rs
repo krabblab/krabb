@@ -596,12 +596,6 @@ pub(crate) fn env_for(
     root: &Path,
 ) -> Result<Vec<(String, String)>, PluginError> {
     const SAFE: &[&str] = &[
-        "PATH",
-        "SystemRoot",
-        "WINDIR",
-        "TEMP",
-        "TMP",
-        "TMPDIR",
         "RUST_BACKTRACE",
         "LLVM_PROFILE_FILE",
         "KRABB_HOME",
@@ -659,9 +653,15 @@ pub(crate) fn env_for(
         "KRABB_COMPUTER_STARTUP_ARGS",
     ];
 
+    // Every plugin may start other programs, which need the system's own variables to run.
+    let system = krabb_process::environment::system()
+        .into_iter()
+        .filter_map(|(name, value)| value.into_string().ok().map(|value| (name.to_owned(), value)));
+
     let mut values = SAFE
         .iter()
         .filter_map(|name| std::env::var(name).ok().map(|value| ((*name).to_owned(), value)))
+        .chain(system)
         .collect::<Vec<_>>();
 
     ensure_home(&mut values, root);
@@ -694,8 +694,7 @@ pub(crate) fn env_for(
     }
 
     if manifest.id == "browser" {
-        for name in ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "KRABB_BROWSER_EGRESS_PROXY"]
-        {
+        for name in ["HOME", "KRABB_BROWSER_EGRESS_PROXY"] {
             if let Ok(value) = std::env::var(name) {
                 values.push((name.into(), value));
             }
@@ -1020,7 +1019,8 @@ pub(crate) fn credential(path: impl AsRef<Path>, key: &Path, names: &[&str]) -> 
 const CODEX_STATUS: std::time::Duration = std::time::Duration::from_secs(10);
 
 pub(crate) fn codex_auth() -> bool {
-    let binary = std::env::var_os("KRABB_CODEX_BINARY").unwrap_or_else(|| "codex".into());
+    let binary = std::env::var_os("KRABB_CODEX_BINARY")
+        .unwrap_or_else(|| krabb_process::program("codex").into_os_string());
     let mut command = std::process::Command::new(binary);
     command
         .args(["login", "status"])
@@ -1032,7 +1032,21 @@ pub(crate) fn codex_auth() -> bool {
         command.env("CODEX_HOME", path);
     }
 
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(
+        &mut command,
+        krabb_process::CREATE_SUSPENDED,
+    );
+
     let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+
+    // An npm install runs Codex as node under cmd.exe; ending the job at the deadline ends both.
+    #[cfg(windows)]
+    let Ok(_tree) = krabb_process::contain(Some(child.id())) else {
+        let _ = child.kill();
+        let _ = child.wait();
         return false;
     };
 

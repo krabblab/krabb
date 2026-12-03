@@ -213,7 +213,7 @@ jobs:
         run: |
           $ast = [System.Management.Automation.Language.Parser]::ParseFile(
               "$PWD\install.ps1", [ref]$null, [ref]$null)
-          $wanted = 'Stop-Install', 'Get-Target', 'Get-Architecture'
+          $wanted = 'Stop-Install', 'Get-Target', 'Get-Architecture', 'Test-SmartAppControl'
 
           $functions = $ast.FindAll(
               { $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] },
@@ -237,3 +237,6 @@ jobs:
           $expected = $env:KRABB_TARGET.Split('-')[0]
 
           if ((Get-Architecture) -ne $expected) { throw "Get-Architecture missed $expected." }
+
+          # Runners have Smart App Control off, so the check must let the install go on.
+          Test-SmartAppControl

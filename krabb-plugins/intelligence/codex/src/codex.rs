@@ -552,6 +552,9 @@ fn instructions(messages: &[Message]) -> krabb_core::Result<String> {
 
 struct Server {
     child: Child,
+    /// An npm install runs Codex as node under cmd.exe, so the whole tree ends with the server.
+    #[cfg(windows)]
+    _tree: Option<krabb_process::TerminalJob>,
     input: BufReader<ChildStdout>,
     output: ChildStdin,
     next: u64,
@@ -609,13 +612,7 @@ impl Server {
             .stderr(Stdio::null())
             .kill_on_drop(true);
 
-        command.env_clear();
-
-        for name in ["PATH", "TEMP", "TMP", "TMPDIR"] {
-            if let Some(value) = std::env::var_os(name) {
-                command.env(name, value);
-            }
-        }
+        command.env_clear().envs(krabb_process::environment::system());
 
         if let Some(path) = home {
             command.env("CODEX_HOME", &path);
@@ -626,9 +623,18 @@ impl Server {
             }
         }
 
+        #[cfg(windows)]
+        command.creation_flags(krabb_process::CREATE_SUSPENDED);
+
         let mut child = spawn(&mut command)
             .await
             .map_err(|error| denied(&format!("Codex app-server could not start: {error}.")))?;
+
+        #[cfg(windows)]
+        let tree = krabb_process::contain(child.id()).map_err(|error| {
+            let _ = child.start_kill();
+            denied(&format!("Codex app-server could not start: {error}."))
+        })?;
 
         let output =
             child.stdin.take().ok_or_else(|| denied("Codex app-server input is unavailable."))?;
@@ -638,6 +644,8 @@ impl Server {
 
         Ok(Self {
             child,
+            #[cfg(windows)]
+            _tree: tree,
             input: BufReader::new(stdout),
             output,
             next: 1,
@@ -1097,11 +1105,24 @@ async fn spawn(command: &mut Command) -> std::io::Result<tokio::process::Child> 
 }
 
 async fn executable_output(command: &mut Command) -> std::io::Result<std::process::Output> {
-    spawn(command).await?.wait_with_output().await
+    #[cfg(windows)]
+    command.creation_flags(krabb_process::CREATE_SUSPENDED);
+
+    let child = spawn(command).await?;
+
+    // An npm install runs Codex as node under cmd.exe; if a timeout cuts the wait short, the
+    // job ends both.
+    #[cfg(windows)]
+    let _tree = krabb_process::contain(child.id())?;
+
+    child.wait_with_output().await
 }
 
+/// The Codex CLI to run. An npm install leaves only `codex.cmd` on Windows, which a bare
+/// name does not start.
 fn binary() -> OsString {
-    std::env::var_os("KRABB_CODEX_BINARY").unwrap_or_else(|| "codex".into())
+    std::env::var_os("KRABB_CODEX_BINARY")
+        .unwrap_or_else(|| krabb_process::program("codex").into_os_string())
 }
 
 fn codex_home() -> Option<PathBuf> {
