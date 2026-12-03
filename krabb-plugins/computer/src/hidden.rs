@@ -19,12 +19,13 @@ use crate::{IMAGE_LIMIT, denied};
 static HIDDEN: Mutex<Option<Desktop>> = Mutex::new(None);
 
 /// The account Screen Sharing logged in as, so a connection left on a dead screen can log in
-/// again, and when it last did.
+/// again; when it last did; and whether the desktop has shown anything since it opened.
 #[cfg(target_os = "macos")]
 struct Login {
     user: String,
     password: String,
     renewed: Option<std::time::Instant>,
+    lit: bool,
 }
 
 #[cfg(target_os = "macos")]
@@ -82,7 +83,12 @@ pub(super) fn open(
     let (width, height) = desktop.size();
 
     *slot() = Some(desktop);
-    *login() = Some(Login { user: user.to_owned(), password: password.to_owned(), renewed: None });
+    *login() = Some(Login {
+        user: user.to_owned(),
+        password: password.to_owned(),
+        renewed: None,
+        lit: false,
+    });
 
     if let Some((program, arguments)) = startup {
         let helper = helper(user)?;
@@ -157,24 +163,25 @@ fn login() -> std::sync::MutexGuard<'static, Option<Login>> {
     LOGIN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// FRAME, or a new one from a fresh login when FRAME is entirely black. Logging in is what
-/// starts the account's session, so the first connection can stay on the placeholder screen
-/// shown before the session's desktop existed and keep sending black frames while the session
-/// runs behind it. A login made once the session exists reaches its live desktop, and a live
-/// macOS desktop is never entirely black, since its menu bar is always drawn.
+/// FRAME, or a new one from a fresh login while the desktop has shown only black since it
+/// opened. Logging in is what starts the account's session, so the first connection can stay on
+/// the placeholder screen shown before the session's desktop existed and keep sending black
+/// frames while the session runs behind it; a login made once the session exists reaches its
+/// live desktop. After the first lit frame nothing logs in again, since a running desktop can
+/// legitimately be black, as a full-screen dark app or a sleeping display shows.
 #[cfg(target_os = "macos")]
 fn live(frame: krabb_desktop::Frame) -> krabb_core::Result<krabb_desktop::Frame> {
     let lit = frame.pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[..3] != [0, 0, 0]);
-
-    if lit {
-        return Ok(frame);
-    }
-
     let mut held = login();
 
     let Some(account) = held.as_mut() else {
         return Ok(frame);
     };
+
+    if lit || account.lit {
+        account.lit |= lit;
+        return Ok(frame);
+    }
 
     if account.renewed.is_some_and(|renewed| renewed.elapsed() < RENEWAL) {
         return Ok(frame);
@@ -182,11 +189,18 @@ fn live(frame: krabb_desktop::Frame) -> krabb_core::Result<krabb_desktop::Frame>
 
     account.renewed = Some(std::time::Instant::now());
 
-    let desktop = Desktop::connect(("127.0.0.1", 5900), &account.user, &account.password).map_err(
-        |error| denied(format!("Could not log in to the isolated desktop again: {error}")),
-    )?;
+    // A failed login leaves the working connection in place, so the screenshot still answers.
+    let desktop = match Desktop::connect(("127.0.0.1", 5900), &account.user, &account.password) {
+        Ok(desktop) => desktop,
+
+        Err(error) => {
+            eprintln!("Could not log in to the isolated desktop again: {error}");
+            return Ok(frame);
+        }
+    };
 
     drop(held);
+
     *slot() = Some(desktop);
 
     with(|desktop| desktop.capture())
