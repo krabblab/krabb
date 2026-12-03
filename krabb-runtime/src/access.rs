@@ -202,7 +202,7 @@ pub(crate) fn effective(
         return policy;
     }
 
-    let capable = event_grant(config, id, event).preset != Preset::Chat;
+    let capable = event_grant(config, id, event).preset != Preset::Restricted;
     let tools = capable && policy.tools != Some(false);
 
     policy.shell = Some(tools && policy.shell != Some(false));

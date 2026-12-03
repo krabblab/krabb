@@ -209,7 +209,7 @@ fn built_in_defaults_need_no_configuration() {
         ("ada", Preset::Standard, Some(Files::Workspace)),
         ("bob", Preset::Standard, Some(Files::Workspace)),
         ("cy", Preset::Hardened, Some(Files::Folder)),
-        ("zed", Preset::Chat, None),
+        ("zed", Preset::Restricted, None),
     ];
 
     for (sender, preset, files) in cases {
@@ -229,7 +229,7 @@ fn the_most_specific_setting_wins() {
         ("preset = 'loose'", "", "ada", Preset::Loose),
         ("preset = 'loose'", "", "bob", Preset::Standard),
         ("preset = 'hardened'", "", "bob", Preset::Hardened),
-        ("preset = 'hardened'", "", "zed", Preset::Chat),
+        ("preset = 'hardened'", "", "zed", Preset::Restricted),
         ("[roles]\nmember = 'loose'", "", "cy", Preset::Loose),
         ("[roles]\nguest = 'standard'", "", "zed", Preset::Standard),
         ("preset = 'hardened'\n[roles]\nowner = 'loose'", "", "ada", Preset::Loose),
@@ -238,7 +238,7 @@ fn the_most_specific_setting_wins() {
         ("preset = 'hardened'", "preset = 'loose'", "bob", Preset::Standard),
         ("preset = 'hardened'", "preset = 'loose'", "ada", Preset::Loose),
         ("", "preset = 'hardened'\nroles = { member = 'loose' }", "cy", Preset::Loose),
-        ("[roles]\nadmin = 'chat'", "roles = { member = 'loose' }", "bob", Preset::Chat),
+        ("[roles]\nadmin = 'chat'", "roles = { member = 'loose' }", "bob", Preset::Restricted),
     ];
 
     for (global, local, sender, preset) in cases {
@@ -596,7 +596,7 @@ fn the_gate_follows_the_preset_and_an_approval_mode_of_off_narrows_it() {
     assert_eq!(read, Some(Verdict::Run));
     assert_eq!(settings, Some(Verdict::Ask));
 
-    let guest = Grant { preset: Preset::Chat, ..owner };
+    let guest = Grant { preset: Preset::Restricted, ..owner };
 
     assert_eq!(
         gate(&presets, &[], &guest, "tui", "file_read", &json!({}), ApprovalMode::Auto),

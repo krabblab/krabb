@@ -341,6 +341,13 @@ pub(crate) fn key(config: &Config, place: &str, role: Role) -> Result<String, Pl
 pub(crate) fn risk(role: Role, preset: Preset, elevation: Option<Elevation>) -> Option<String> {
     let elevation = elevation.unwrap_or(preset.elevation());
 
+    if preset == Preset::Unrestricted {
+        return Some(format!(
+            "The {role} role runs every action without asking, across this whole machine and as \
+             root when needed, at your risk."
+        ));
+    }
+
     if elevation == Elevation::Full {
         return Some(format!(
             "The {role} role gets full admin rights, so anyone in it can ask Krabb to change this \

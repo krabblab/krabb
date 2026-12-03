@@ -25,15 +25,20 @@ pub(crate) enum Step {
 const ALL: [Step; 6] =
     [Step::Home, Step::Provider, Step::Preset, Step::Hatch, Step::Channel, Step::Service];
 
-/// The presets init offers, standard first so Enter picks it, each with its one-line promise.
-const PRESETS: [(crate::access::Preset, &str); 4] = [
+/// The presets init offers, the owner's default first so Enter picks it, each with its
+/// one-line promise.
+const PRESETS: [(crate::access::Preset, &str); 5] = [
+    (Preset::Loose, "Loose: everything runs except installs, admin rights, and settings changes"),
     (
         Preset::Standard,
         "Standard: reads, web pages, workspace writes, and read-only commands run; the rest asks",
     ),
     (Preset::Hardened, "Hardened: only reads and web pages run; every change asks"),
-    (Preset::Loose, "Loose: everything runs except installs, admin rights, and settings changes"),
-    (Preset::Chat, "Chat: no tools; Krabb only talks"),
+    (Preset::Restricted, "Restricted: no tools; Krabb only talks"),
+    (
+        Preset::Unrestricted,
+        "Unrestricted: everything runs without asking, across the whole machine, at your risk",
+    ),
 ];
 
 /// The admin levels init offers, none first so Enter keeps Krabb without admin rights.
@@ -424,7 +429,7 @@ impl Guide {
 
         let chosen = match flag {
             Some(name) => preset(name)?,
-            None if !self.interactive => Preset::Standard,
+            None if !self.interactive => Role::Owner.preset(),
 
             None => {
                 let mut options = PRESETS.map(|(_, line)| line).to_vec();
@@ -449,7 +454,7 @@ impl Guide {
 
         let supported = cfg!(any(target_os = "linux", target_os = "macos", windows));
 
-        match self.interactive && supported && chosen != Preset::Chat {
+        match self.interactive && supported && chosen != Preset::Restricted {
             true => self.elevation(),
             false => Ok(Flow::Next),
         }

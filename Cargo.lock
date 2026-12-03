@@ -1994,6 +1994,7 @@ version = "0.1.0-rc.10"
 name = "krabb-core"
 version = "0.1.0-rc.10"
 dependencies = [
+ "krabb-bridge",
  "krabb-process",
  "rustix 1.1.6",
  "serde",
