@@ -232,7 +232,7 @@ async fn a_pending_approval_survives_restart_and_runs_the_exact_action_once() {
     assert_eq!(
         notices_matching(
             &fixture,
-            "Approval needed.\nRun the write tool.\nKrabb says: Save the note\nArguments: {\"path\""
+            "Approval needed.\nRun the write tool.\nReason: Save the note\nArguments: {\"path\""
         ),
         1
     );
@@ -310,7 +310,7 @@ async fn a_pending_approval_survives_restart_and_runs_the_exact_action_once() {
     assert_eq!(
         notices_matching(
             &fixture,
-            "Approval needed.\nRun the write tool.\nKrabb says: Save the note\nArguments: {\"path\""
+            "Approval needed.\nRun the write tool.\nReason: Save the note\nArguments: {\"path\""
         ),
         1
     );
@@ -669,7 +669,7 @@ async fn a_live_approval_lost_with_its_turn_resumes_from_the_saved_proposal() {
     assert_eq!(
         notices_matching(
             &fixture,
-            "Approval needed.\nRun the write tool.\nKrabb says: Save the note\nArguments: {\"path\""
+            "Approval needed.\nRun the write tool.\nReason: Save the note\nArguments: {\"path\""
         ),
         1
     );

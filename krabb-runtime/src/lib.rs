@@ -91,6 +91,7 @@ mod origin;
 mod outbound;
 mod pdf;
 mod permissions;
+mod personality;
 mod plugins;
 mod process;
 mod progress;
@@ -263,7 +264,7 @@ const SCHEDULE_CALL_RANGE: u64 = 1 << 20;
 type WorkspaceLocks = Arc<AsyncMutex<HashMap<PathBuf, Arc<AsyncMutex<()>>>>>;
 const COMMAND_OUTPUT: usize = 2 * 1024 * 1024;
 /// Tools the host owns; plugins may not register these names.
-const HOST_TOOLS: [&str; 13] = [
+const HOST_TOOLS: [&str; 14] = [
     routing::NAME,
     progress::NAME,
     tasks::CONTROLS[0],
@@ -277,6 +278,7 @@ const HOST_TOOLS: [&str; 13] = [
     tasks::input::NAME,
     slash::TOOL,
     settings::TOOL,
+    personality::TOOL,
 ];
 
 const ACK_ATTEMPTS: u32 = 3;
@@ -363,6 +365,9 @@ struct ToolRegistry {
     execution: state::SessionKind,
     run: Option<krabb_core::task::Run>,
     restart: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether this turn changed the personality. The files keep one backup, so a second
+    /// change in the same turn would overwrite the version `/hatch undo` restores.
+    personality: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl ToolRegistry {

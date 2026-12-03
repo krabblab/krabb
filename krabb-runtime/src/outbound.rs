@@ -419,7 +419,7 @@ pub(crate) async fn handle_callback(
 
     let decision =
         approvals.lock().await.resolve_for(token, channel_id, &chat, thread.as_deref(), |target| {
-            if target.tool == settings::TOOL {
+            if owner_decides(&target.tool, target.requester) {
                 owner
             } else {
                 authorized && access::approves(approver, target.requester)
@@ -869,5 +869,31 @@ pub(crate) async fn wait_approval(
         _ = cancel.cancelled() => Err("The turn was cancelled.".into()),
         _ = completion.changed() => Ok(()),
         _ = tokio::time::sleep_until(deadline) => Err("The approval request expired.".into()),
+    }
+}
+
+/// Whether only the channel's owner may answer an approval for TOOL. Settings change what every
+/// conversation may do, so they always need the owner. A personality change needs the owner
+/// only without roles, when the request carries no role and any allowed sender could otherwise
+/// answer it; with roles, it follows the usual rule that a role answers its own and lower roles.
+fn owner_decides(tool: &str, requester: Option<access::Role>) -> bool {
+    tool == settings::TOOL || (tool == personality::TOOL && requester.is_none())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_owner_answers_settings_and_personality_without_roles() {
+        let member = Some(access::Role::Member);
+
+        assert!(owner_decides(settings::TOOL, None));
+        assert!(owner_decides(settings::TOOL, member));
+        assert!(owner_decides(personality::TOOL, None));
+
+        assert!(!owner_decides(personality::TOOL, member));
+        assert!(!owner_decides("file_write", None));
+        assert!(!owner_decides("shell_run", member));
     }
 }

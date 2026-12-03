@@ -1134,6 +1134,10 @@ pub(crate) async fn execute_tool_with_registry(
                 "This channel cannot show approval prompts, so settings cannot change here. The \
                  owner can change them with `krabb config set`."
                     .into()
+            } else if name == personality::TOOL {
+                "This channel cannot show approval prompts, so the personality cannot change \
+                 here. The owner can change it with `krabb hatch` or in the TUI."
+                    .into()
             } else {
                 format!(
                     "This channel cannot show approval prompts, so nothing ran. The owner can \
@@ -1199,7 +1203,11 @@ pub(crate) async fn execute_tool_with_registry(
                     .display()
                     .to_string(),
             );
-            let cached = if workspace.is_some_and(worktree::isolated) || name == settings::TOOL {
+            // Settings and personality changes are always decided afresh, so an approval of the
+            // same words never replays a change the owner has since undone.
+            let fresh = name == settings::TOOL || name == personality::TOOL;
+
+            let cached = if workspace.is_some_and(worktree::isolated) || fresh {
                 None
             } else {
                 // A decision made for a lower role's request never answers a higher role's.
@@ -1226,7 +1234,7 @@ pub(crate) async fn execute_tool_with_registry(
 
                 // A settings change is never saved to resume later, so no stored approval can
                 // grant authority after the conversation has moved on.
-                let saved_run = registry.run.as_ref().filter(|_| name != settings::TOOL);
+                let saved_run = registry.run.as_ref().filter(|_| !fresh);
 
                 if let Some(run) = saved_run {
                     let saved = sessions
@@ -1368,9 +1376,21 @@ pub(crate) async fn execute_tool_with_registry(
         return Ok(ToolResult::text(text));
     }
 
-    if name == slash::TOOL {
+    if name == slash::TOOL || name == personality::TOOL {
+        let personal = name == personality::TOOL;
+
+        if personal {
+            let conversation = registry.execution == state::SessionKind::Conversation;
+            let isolated = workspace.is_some_and(worktree::isolated);
+
+            if !personality::offered(&grant, approval_mode, conversation, isolated) {
+                return Err("Krabb's personality cannot be changed from this conversation.".into());
+            }
+        }
+
         let cancels = Arc::new(Mutex::new(BTreeMap::new()));
         let stop = Stop::new();
+        let root = home();
 
         let host = slash::Host {
             plugins,
@@ -1382,7 +1402,7 @@ pub(crate) async fn execute_tool_with_registry(
             model,
             call: id.saturating_add(1),
             answering: false,
-            home: None,
+            home: personal.then_some(root.as_path()),
         };
 
         let caller = slash::Caller {
@@ -1397,7 +1417,15 @@ pub(crate) async fn execute_tool_with_registry(
             grant,
         };
 
-        return Ok(ToolResult::text(slash::call(&host, &caller, &args).await?));
+        let text = if personal {
+            let change = args["change"].as_str().unwrap_or_default();
+
+            slash::personality(&host, &caller, change, &registry.personality).await
+        } else {
+            slash::call(&host, &caller, &args).await?
+        };
+
+        return Ok(ToolResult::text(text));
     }
 
     if name == "message_send" {

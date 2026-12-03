@@ -105,7 +105,8 @@ async fn help_lists_only_commands_this_caller_can_use() {
 
     let usage = send(&fixture, &caller("telegram-7", Origin::Text), "/help session").await;
 
-    assert!(usage.starts_with("Usage: /session [new | cancel | clear]"));
+    assert!(usage.starts_with("Usage:\n/session — "), "{usage}");
+    assert!(usage.contains("\n/session new — Start a new conversation."), "{usage}");
 
     let unknown = send(&fixture, &caller("telegram-7", Origin::Text), "/krabb nope").await;
 
@@ -264,7 +265,7 @@ async fn read_only_commands_describe_this_conversation() {
     assert!(send(&fixture, &text, "/approvals").await.starts_with("Nothing is waiting"));
     assert_eq!(send(&fixture, &text, "/plugin").await, "Active plugins:\n");
     assert!(send(&fixture, &text, "/task").await.contains("no unfinished tasks"));
-    assert!(send(&fixture, &text, "/session bogus").await.starts_with("Usage: /session"));
+    assert!(send(&fixture, &text, "/session bogus").await.starts_with("Usage:\n/session"));
 
     let tool = caller("telegram-5", Origin::Tool);
 
@@ -345,8 +346,10 @@ for line in sys.stdin:
             continue
         if sys.argv[1] == 'garbage':
             result = {'text':'I would rather not.','stop':'stop'}
-        elif sys.argv[1] == 'hatch':
-            wishes = request['params']['messages'][-1]['content'][0]['text']
+        elif sys.argv[1] == 'retry' and 'Reply again' not in json.dumps(request['params']):
+            result = {'text':'I would rather not.','stop':'stop'}
+        elif sys.argv[1] in ('hatch', 'retry'):
+            wishes = request['params']['messages'][1]['content'][0]['text']
             name = 'Pinch' if 'Pinch' in wishes else 'Krabb'
             text = ('=== KRAB.md ===\n# Personality Instructions\n\nYou are ' + name +
                     '.\n=== KLAW.md ===\n# Behavioral Instructions\n\nAsk first.\n'
@@ -851,7 +854,7 @@ async fn hatch_needs_the_owner_a_provider_and_the_owners_own_words() {
 
     let tool = send(&fixture, &hatch_caller(session, Origin::Tool), "/hatch be brief").await;
 
-    assert!(tool.contains("needs the user's own message"));
+    assert!(tool.contains("personality_change tool"), "{tool}");
 
     let long = format!("/hatch {}", "x".repeat(crate::hatch::WISH_LIMIT + 1));
 
@@ -909,7 +912,7 @@ async fn hatch_keeps_the_files_when_the_draft_is_unusable() {
     let reply = send(&fixture, &text, "/hatch be brief").await;
 
     assert!(reply.starts_with("The draft is missing === KRAB.md ==="), "{reply}");
-    assert!(reply.ends_with("Nothing changed, so send /hatch again to retry."));
+    assert!(reply.ends_with("Nothing changed, so try again."), "{reply}");
     assert!(send(&fixture, &text, "/hatch undo").await.contains("no previous personality"));
     assert_eq!(crate::hatch::read(&directory).unwrap(), crate::hatch::Files::default());
 }
@@ -974,4 +977,45 @@ async fn only_the_owner_changes_access_from_the_chat_and_confirms_any_risk() {
     let grants = crate::access::command::here(&config, "telegram");
 
     assert_eq!(grants[1].preset, crate::access::Preset::Loose);
+}
+
+#[tokio::test]
+async fn the_personality_tool_changes_the_files_after_one_retry() {
+    let fixture = Fixture::new("slash-personality");
+    let directory = fixture.root.join("data/system");
+    let caller = hatch_caller("tui-main", Origin::Tool);
+    let changed = std::sync::atomic::AtomicBool::new(false);
+
+    std::fs::create_dir_all(&directory).unwrap();
+    with_mode(&fixture, "retry").await;
+
+    let empty = super::personality(&fixture.host(), &caller, "  ", &changed).await;
+
+    assert!(empty.starts_with("Describe the change"), "{empty}");
+
+    let reply =
+        super::personality(&fixture.host(), &caller, "Rename yourself Pinch.", &changed).await;
+
+    assert_eq!(reply, "You are now Pinch.\nAsk me to undo it to go back.");
+
+    let saved = crate::hatch::read(&directory).unwrap();
+
+    assert_eq!(saved.krab, "# Personality Instructions\n\nYou are Pinch.\n");
+
+    let again = super::personality(&fixture.host(), &caller, "undo", &changed).await;
+
+    assert!(again.starts_with("The personality already changed in this reply."), "{again}");
+
+    let next = std::sync::atomic::AtomicBool::new(false);
+    let same = super::personality(&fixture.host(), &caller, "Rename yourself Pinch.", &next).await;
+
+    assert!(same.ends_with("Nothing needed to change."), "{same}");
+    assert!(!next.load(std::sync::atomic::Ordering::Acquire));
+
+    let undone = super::personality(&fixture.host(), &caller, "undo", &next).await;
+
+    assert_eq!(
+        undone,
+        "I'm back to my previous personality.\nAsk me to undo it again to switch back."
+    );
 }

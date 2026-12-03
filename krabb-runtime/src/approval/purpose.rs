@@ -40,7 +40,7 @@ pub(crate) fn take(specs: &[ToolSpec], name: &str, args: &mut Value) -> Option<S
 
 /// The labelled line PURPOSE takes in an approval prompt.
 pub(crate) fn line(purpose: &str) -> String {
-    format!("Krabb says: {purpose}")
+    format!("Reason: {purpose}")
 }
 
 fn clean(purpose: &str) -> Option<String> {

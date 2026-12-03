@@ -115,13 +115,13 @@ TUI, ACP, and saved task approvals, has the same three parts:
    kind of action, its targets, and whether it writes, deletes, uses the network, or
    needs admin rights. It reads POSIX shells, cmd, and PowerShell, including `apt`,
    `brew`, `winget`, and `choco` installs and `rm`, `del`, `rmdir`, and `Remove-Item`.
-2. The model's reason, labelled `Krabb says:`, when it gave one. It is clipped to one
+2. The model's reason, labelled `Reason:`, when it gave one. It is clipped to one
    line of 160 characters with control characters escaped.
 3. The exact command or arguments, once.
 
 ```text
 Install packages with apt: htop, tmux. It uses the network and needs admin rights.
-Krabb says: Install htop and tmux as you asked
+Reason: Install htop and tmux as you asked
 Command: apt install htop tmux
 ```
 

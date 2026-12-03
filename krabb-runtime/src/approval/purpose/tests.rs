@@ -73,5 +73,5 @@ fn takes_a_bounded_one_line_purpose_from_the_arguments() {
     assert_eq!(take(&specs, "custom", &mut args), None);
     assert_eq!(args["purpose"], "kept for the plugin");
 
-    assert_eq!(line("Install htop"), "Krabb says: Install htop");
+    assert_eq!(line("Install htop"), "Reason: Install htop");
 }

@@ -1558,27 +1558,43 @@ const TUI_COMMANDS: &[(&str, &str)] = &[
     ("/history clear", "Clear saved TUI input history."),
     ("/history help", "Show input history commands."),
     ("/status", "Show the runtime, intelligence, channels, and plugins."),
-    ("/task", "List saved tasks, or pause, resume, cancel, approve, or deny one by ID."),
-    ("/task steer|defer|extend", "Redirect, delay, or extend a task: <id> <value>."),
+    ("/task", "List saved tasks."),
+    ("/task pause <id>", "Pause a task."),
+    ("/task resume <id>", "Resume a paused task."),
+    ("/task cancel <id>", "Cancel a task."),
+    ("/task approve <id>", "Approve a task's pending action."),
+    ("/task deny <id>", "Deny a task's pending action."),
+    ("/task steer <id> <instruction>", "Redirect a task."),
+    ("/task defer <id> <time> <timezone>", "Delay a task."),
+    ("/task extend <id> <minutes>", "Give a task more time."),
     ("/plugin", "Browse installed plugins, optionally by page."),
     ("/session help", "Show session commands."),
     ("/session list", "List saved sessions, optionally by page."),
     ("/session create <id>", "Create and switch to a session."),
     ("/session switch <id>", "Switch to a saved session."),
     ("/session rename <new-id>", "Rename the active session."),
-    ("/session archive <id>...|--all", "Archive saved sessions."),
-    ("/session unarchive <id>...|--all", "Restore archived sessions."),
-    ("/session delete <id>...|--all", "Permanently delete sessions, optionally with -y or --deep."),
+    ("/session archive <id>", "Archive saved sessions."),
+    ("/session archive --all", "Archive every saved session."),
+    ("/session unarchive <id>", "Restore archived sessions."),
+    ("/session unarchive --all", "Restore every archived session."),
+    ("/session delete <id>", "Permanently delete sessions, optionally with -y or --deep."),
+    ("/session delete --all", "Permanently delete every session, optionally with -y or --deep."),
     ("/new <id>", "Create and switch to a session."),
     ("/tab new", "Open a new session, or the one named, in a tab."),
     ("/tab close", "Close this tab, or the tab numbered."),
     ("/tab next", "Show the next tab."),
     ("/tab prev", "Show the previous tab."),
-    ("/tab <n>|<name>", "Show the tab with this number or session."),
-    ("/workspace", "Show, set, or reset this session's filesystem root."),
+    ("/tab <n>", "Show the tab with this number."),
+    ("/tab <name>", "Show the tab with this session."),
+    ("/workspace", "Show this session's filesystem root."),
+    ("/workspace <path>", "Set this session's filesystem root."),
+    ("/workspace reset", "Reset this session's filesystem root."),
     ("/clear", "Clear this session's conversation."),
-    ("/statusline", "Choose which details appear in the statusline, or reset them."),
-    ("/animation", "Show typewriter animation, or turn it on or off."),
+    ("/statusline", "Choose which details appear in the statusline."),
+    ("/statusline reset", "Show the default statusline details."),
+    ("/animation", "Show the typewriter animation setting."),
+    ("/animation on", "Turn the typewriter animation on."),
+    ("/animation off", "Turn the typewriter animation off."),
     ("/attach <path>", "Attach an image, PDF, text, or audio file to the next message."),
     ("/quit", "Leave the TUI."),
     ("/exit", "Leave the TUI."),
@@ -1588,9 +1604,9 @@ fn command_options(home: &str, has_model: bool) -> Vec<(&'static str, &'static s
     let mut commands = TUI_COMMANDS.to_vec();
 
     if has_model {
-        commands.push(("/model <help|list|show|set>", "Manage the selected model."));
+        commands.extend(crate::MODEL_COMMANDS);
         commands.push(("/compact", "Summarize older turns and keep recent conversation."));
-        commands.push(crate::HATCH_COMMAND);
+        commands.extend(crate::HATCH_COMMANDS);
     }
 
     if crate::has_capability(home, "tool") {
@@ -1614,11 +1630,26 @@ fn command_options(home: &str, has_model: bool) -> Vec<(&'static str, &'static s
     }
 
     if crate::has_capability(home, "scheduler") {
-        commands.push(("/schedule <list|add|remove>", "Manage schedules."));
+        commands.extend([
+            ("/schedule help", "Show schedule commands."),
+            ("/schedule list", "List schedules and latest outcomes."),
+            ("/schedule history <id>", "Show a schedule's run history."),
+            ("/schedule add <timing> <text>", "Add a one-time or recurring task."),
+            ("/schedule run <id>", "Run a task now."),
+            ("/schedule retry <id>", "Retry a paused task."),
+            ("/schedule pause <id>", "Pause a task."),
+            ("/schedule resume <id>", "Resume a paused task."),
+            ("/schedule remove <id>", "Cancel future runs."),
+        ]);
     }
 
     if crate::has_capability(home, "memory") {
-        commands.push(("/memory <list|remember|forget>", "Manage memories."));
+        commands.extend([
+            ("/memory help", "Show memory commands."),
+            ("/memory list", "List memories."),
+            ("/memory remember <key>=<value>", "Save a memory for this session."),
+            ("/memory forget <key>", "Remove a memory."),
+        ]);
     }
 
     if crate::has_capability(home, "store") {
@@ -1629,6 +1660,15 @@ fn command_options(home: &str, has_model: bool) -> Vec<(&'static str, &'static s
     }
 
     commands
+}
+
+/// The part of a suggested COMMAND a person types as is: everything before its first
+/// placeholder, followed by a space where an argument goes.
+fn typeable(command: &str) -> String {
+    match command.find(['<', '[']) {
+        Some(start) => format!("{} ", command[..start].trim_end()),
+        None => command.to_owned(),
+    }
 }
 
 fn command_suggestions(
@@ -1858,8 +1898,15 @@ where
                     }
 
                     KeyCode::Enter => {
-                        if let Some((command, _)) = suggestions.get(app.command_selection) {
-                            app.input = command.chars().collect();
+                        let input = app.input.iter().collect::<String>();
+
+                        let typed = suggestions
+                            .get(app.command_selection)
+                            .map(|(command, _)| typeable(command))
+                            .filter(|typed| *typed != input);
+
+                        if let Some(typed) = typed {
+                            app.input = typed.chars().collect();
                             app.cursor = app.input.len();
                             app.input_scroll.follow_latest();
                             return Ok(false);
@@ -7476,6 +7523,39 @@ mod tests {
     }
 
     #[test]
+    fn every_command_suggestion_is_one_form_and_inserts_only_typeable_text() {
+        let commands = super::command_options("missing-home", true);
+
+        for (command, _) in &commands {
+            assert!(!command.contains('|'), "{command}");
+        }
+
+        assert_eq!(super::typeable("/session delete <id>"), "/session delete ");
+        assert_eq!(super::typeable("/task steer <id> <instruction>"), "/task steer ");
+        assert_eq!(super::typeable("/tab <n>"), "/tab ");
+        assert_eq!(super::typeable("/hatch undo"), "/hatch undo");
+    }
+
+    #[tokio::test]
+    async fn enter_on_a_placeholder_suggestion_leaves_the_argument_to_type() {
+        let (mut command_tx, _command_rx) = duplex(1024);
+
+        let mut app = App {
+            input: "/session del".chars().collect(),
+            cursor: 12,
+            command_options: vec![("/session delete <id>", "Delete sessions.")],
+            ..App::default()
+        };
+
+        let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+        handle_event(enter, &mut app, &mut command_tx, false).await.unwrap();
+
+        assert_eq!(app.input.iter().collect::<String>(), "/session delete ");
+        assert_eq!(app.cursor, 16);
+    }
+
+    #[test]
     fn compact_appears_in_command_picker_when_a_model_is_available() {
         let commands = super::command_options("missing-home", true);
 
@@ -7492,9 +7572,12 @@ mod tests {
         let names = commands.iter().map(|(command, _)| *command).collect::<Vec<_>>();
 
         for command in [
-            "/session archive <id>...|--all",
-            "/session unarchive <id>...|--all",
-            "/session delete <id>...|--all",
+            "/session archive <id>",
+            "/session archive --all",
+            "/session unarchive <id>",
+            "/session unarchive --all",
+            "/session delete <id>",
+            "/session delete --all",
             "/exit",
         ] {
             assert!(names.contains(&command), "missing command: {command}");
@@ -7536,8 +7619,10 @@ mod tests {
             "/deliveries",
             "/retry <id>",
             "/drop <id>",
-            "/schedule <list|add|remove>",
-            "/memory <list|remember|forget>",
+            "/schedule list",
+            "/schedule add <timing> <text>",
+            "/memory list",
+            "/memory forget <key>",
             "/data <operation>",
         ] {
             assert!(names.contains(&command), "missing command: {command}");
@@ -7729,7 +7814,7 @@ mod tests {
             cursor: 1,
             command_options: vec![
                 ("/help", "Show commands."),
-                ("/model <help|list|show|set>", "Manage the selected model."),
+                ("/schedule add <timing> <text>", "Manage the selected model."),
             ],
             ..App::default()
         };
@@ -7744,7 +7829,7 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
 
-        assert!(rendered.contains("/model <help|list|show|set>  Manage the selected model."));
+        assert!(rendered.contains("/schedule add <timing> <text>  Manage the selected model."));
     }
 
     #[test]
@@ -8739,14 +8824,14 @@ mod tests {
         assert!(row[0].spans.iter().skip(1).all(|span| span.style.fg == Some(Color::DarkGray)));
 
         let row = super::wrap_transcript_line(
-            "  /model <help|list|show|set> Manage the selected model.",
+            "  /schedule add <timing> <text> Manage the selected model.",
             "Krabb",
             100,
         )
         .lines;
 
         assert!(row[0].spans.iter().any(|span| {
-            span.content.contains("/model <help|list|show|set>") && span.style.fg.is_none()
+            span.content.contains("/schedule add <timing> <text>") && span.style.fg.is_none()
         }));
 
         let rendered = row[0].spans.iter().map(|span| span.content.as_ref()).collect::<String>();

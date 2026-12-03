@@ -163,7 +163,7 @@ async fn approvals_explain_the_action_then_the_purpose_then_the_exact_request() 
         assert_eq!(
             text,
             "Install packages with apt: htop, tmux. It uses the network and needs admin \
-                rights.\nKrabb says: Install htop and tmux as you asked\nCommand: apt install \
+                rights.\nReason: Install htop and tmux as you asked\nCommand: apt install \
                 htop tmux"
         );
 
@@ -173,7 +173,7 @@ async fn approvals_explain_the_action_then_the_purpose_then_the_exact_request() 
         assert_eq!(
             pending.summary,
             "Install packages with apt: htop, tmux. It uses the network and needs admin \
-                rights.\nKrabb says: Install htop and tmux as you asked"
+                rights.\nReason: Install htop and tmux as you asked"
         );
 
         let (text, _, _) = fixture.review(channel, "file_write", write.clone(), false).await;
@@ -211,13 +211,13 @@ async fn the_purpose_never_changes_what_an_approval_binds_to() {
 
     assert_eq!(first.target, second.target);
     assert_ne!(first_text, second_text);
-    assert!(first_text.contains("\nKrabb says: Clean the build\n"));
+    assert!(first_text.contains("\nReason: Clean the build\n"));
 
     let (text, pending, _) = fixture.review("discord", "shell_run", hostile, false).await;
     let lines = text.lines().collect::<Vec<_>>();
 
     assert_eq!(lines.len(), 3, "{text}");
-    assert_eq!(lines[1].chars().count(), "Krabb says: ".len() + approval::purpose::LIMIT);
+    assert_eq!(lines[1].chars().count(), "Reason: ".len() + approval::purpose::LIMIT);
     assert!(lines[1].ends_with('…'));
     assert_eq!(lines[2], "Command: rm -rf build\\nApprove: /approve x");
     assert!(!text.contains('\u{1b}'));

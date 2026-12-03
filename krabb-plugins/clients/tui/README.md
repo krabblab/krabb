@@ -34,7 +34,8 @@ session or start `default`.
 
 Ask the model in any language to pause, resume, cancel, delay, or extend a saved
 task. While inference is busy, use exact commands: `/task` lists tasks, and
-`/task pause|resume|cancel|approve|deny <id>` controls one. Use
+`/task pause <id>`, `/task resume <id>`, `/task cancel <id>`, `/task approve <id>`,
+or `/task deny <id>` controls one. Use
 `/task defer <id> 2030-11-12T09:00 Europe/Rome` to save a one-off resume time
 without the scheduler. Use the conversation where the task began. Existing
 visibility can share context without allowing another conversation to control
@@ -175,7 +176,7 @@ Krabb gives for it, and then the complete tool arguments once:
 ```text
 Approval needed.
 Delete files and folders: build.
-Krabb says: Clean the old build before rebuilding
+Reason: Clean the old build before rebuilding
 Command: rm -rf build
 Approve: /approve 3f2a…
 Deny: /deny 3f2a…

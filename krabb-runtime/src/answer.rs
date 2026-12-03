@@ -442,6 +442,19 @@ pub(crate) async fn answer_with_registry(
         registry.specs.push(settings::spec());
     }
 
+    let personal = registry.grant.is_some_and(|grant| {
+        personality::offered(
+            &grant,
+            approval_mode,
+            registry.execution == state::SessionKind::Conversation,
+            isolated,
+        )
+    });
+
+    if personal {
+        registry.specs.push(personality::spec());
+    }
+
     let mut specs = registry.specs.clone();
 
     let turn_id = format!("{session}:{}", *call);
@@ -1768,7 +1781,8 @@ pub(crate) fn mutating(name: &str, args: &serde_json::Value) -> bool {
         | "schedule_retry"
         | "schedule_update"
         | "message_send"
-        | settings::TOOL => true,
+        | settings::TOOL
+        | personality::TOOL => true,
         "file_read"
         | "file_list"
         | "file_search"

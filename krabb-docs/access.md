@@ -296,9 +296,9 @@ Use this only on a machine you are ready to rebuild.
 - `krabb access list` shows each role's preset, admin level, visibility, and files level,
   marked enforced, advisory, or unconfined, globally and per channel and client.
 - `krabb access set <place> <role> <preset>` saves a role, with `--elevation` for an admin
-  level; restart the service to apply it. In a chat, the owner uses
-  `/access [<role> <preset> [<admin level>] [confirm]]` for that channel or client; with no
-  arguments it shows each role's preset and admin level there.
+  level; restart the service to apply it. In a chat, the owner uses `/access <role>
+  <preset>` or `/access <role> <preset> <admin level>` for that channel or client, and
+  `/access` alone shows each role's preset and admin level there.
 - `krabb init preset` chooses a preset and offers the sudoers rule for the owner's admin
   level, or on Windows, in an administrator terminal, registers the admin task.
 - `krabb approval list`, `approve`, `deny`, `allow`, `rules`, and `forget` answer approvals
