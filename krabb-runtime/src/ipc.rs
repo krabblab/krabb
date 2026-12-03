@@ -7054,7 +7054,8 @@ for line in sys.stdin:
 
         crate::home::init_at(&state.home).unwrap();
 
-        let shell = json!({"command": "sudo apt install htop"});
+        // Above the owner's default admin level, so the saved rule cannot count yet.
+        let shell = json!({"command": "sudo systemctl restart nginx"});
 
         let allow = IpcRequest::call(
             1,

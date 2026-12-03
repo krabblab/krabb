@@ -25,7 +25,7 @@ fn more_than_the_default_states_its_risk_once() {
     let loose = risk(Role::Guest, Preset::Loose, None).unwrap();
     let root = risk(Role::Owner, Preset::Standard, Some(Elevation::Full)).unwrap();
 
-    assert!(loose.contains("guest") && loose.contains("default (chat)"));
+    assert!(loose.contains("guest") && loose.contains("default (restricted)"));
     assert!(root.contains("full admin rights"));
 }
 
@@ -42,7 +42,7 @@ fn the_list_shows_every_role_in_every_place() {
     assert!(text.contains("channels.telegram\n  owner"));
     assert!(text.contains("  admin   loose     admin packages  sees chat         files home"));
     assert!(text.contains("  member  hardened  admin none      sees chat         files folder"));
-    assert!(text.contains("  guest   chat") && text.contains("no files"));
+    assert!(text.contains("  guest   restricted") && text.contains("no files"));
     assert!(!text.contains("advisory"));
 
     let advisory = listing_with(&config, &places(&config), false);

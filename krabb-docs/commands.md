@@ -726,11 +726,12 @@ skipped when you run every step, and offers a change when you name it. Without a
 terminal, `krabb init` creates only the home, and `--provider`, `--preset`, and
 `--channel` answer their steps, as in `krabb init --provider ollama --channel none service`.
 
-The `preset` step saves `preset` in `config.toml`: `standard` lets reads, web pages,
-workspace writes, and read-only shell commands run and asks for the rest; `hardened`
-asks for every change; `loose` asks only for installs, admin rights, and settings; and
-`chat` turns tools off. Without a terminal, the named step saves `standard` unless
-`--preset` names another. "Not now" keeps a home made before presets as it is, and
+The `preset` step saves `preset` in `config.toml`: `loose`, preselected, asks only for
+installs, admin rights, and settings; `standard` lets reads, web pages, workspace writes,
+and read-only shell commands run and asks for the rest; `hardened` asks for every change;
+`restricted` turns tools off; and `unrestricted` runs everything across the whole machine,
+at your own risk. Without a terminal, the named step saves `loose` unless `--preset`
+names another. "Not now" keeps a home made before presets as it is, and
 `krabb doctor` then suggests choosing one. A home that has a preset keeps it unless you
 name the step. On Linux, the step then asks how much admin power approved commands get
 and offers the matching sudoers rule, shown in full before anything is written.

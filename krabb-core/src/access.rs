@@ -246,21 +246,22 @@ mod tests {
     #[test]
     fn every_preset_decides_every_action_as_the_table_says() {
         let table = [
-            (Read, [Deny, Run, Run, Run]),
-            (Fetch, [Deny, Run, Run, Run]),
-            (Write, [Deny, Ask, Run, Run]),
-            (WriteOutside, [Deny, Ask, Ask, Run]),
-            (Delete, [Deny, Ask, Ask, Run]),
-            (Inspect, [Deny, Ask, Run, Run]),
-            (Shell, [Deny, Ask, Ask, Run]),
-            (Install, [Deny, Ask, Ask, Ask]),
-            (Elevate, [Deny, Ask, Ask, Ask]),
-            (Settings, [Deny, Ask, Ask, Ask]),
-            (Message, [Deny, Ask, Ask, Run]),
-            (Schedule, [Deny, Ask, Ask, Run]),
+            (Read, [Deny, Run, Run, Run, Run]),
+            (Fetch, [Deny, Run, Run, Run, Run]),
+            (Write, [Deny, Ask, Run, Run, Run]),
+            (WriteOutside, [Deny, Ask, Ask, Run, Run]),
+            (Delete, [Deny, Ask, Ask, Run, Run]),
+            (Inspect, [Deny, Ask, Run, Run, Run]),
+            (Shell, [Deny, Ask, Ask, Run, Run]),
+            (Install, [Deny, Ask, Ask, Ask, Run]),
+            (Elevate, [Deny, Ask, Ask, Ask, Run]),
+            (Settings, [Deny, Ask, Ask, Ask, Run]),
+            (Message, [Deny, Ask, Ask, Run, Run]),
+            (Schedule, [Deny, Ask, Ask, Run, Run]),
         ];
 
         assert_eq!(table.map(|(action, _)| action), Action::ALL);
+        assert_eq!(table[0].1.len(), Preset::ALL.len());
 
         for (action, verdicts) in table {
             for (preset, verdict) in Preset::ALL.into_iter().zip(verdicts) {
@@ -276,6 +277,7 @@ mod tests {
             (Preset::Hardened, Some(Files::Folder), Elevation::None),
             (Preset::Standard, Some(Files::Workspace), Elevation::None),
             (Preset::Loose, Some(Files::Home), Elevation::Packages),
+            (Preset::Unrestricted, Some(Files::System), Elevation::Full),
         ];
 
         for (preset, files, elevation) in table {
@@ -286,7 +288,7 @@ mod tests {
 
     #[test]
     fn roles_default_to_the_epic_presets_and_chat_visibility() {
-        let presets = [Preset::Restricted, Preset::Hardened, Preset::Standard, Preset::Standard];
+        let presets = [Preset::Restricted, Preset::Hardened, Preset::Standard, Preset::Loose];
 
         for (role, preset) in Role::ALL.into_iter().zip(presets) {
             assert_eq!(role.preset(), preset, "{role}");
@@ -296,6 +298,15 @@ mod tests {
         assert!(Role::Guest < Role::Member && Role::Member < Role::Admin);
         assert!(Role::Admin < Role::Owner);
         assert!(Preset::Restricted < Preset::Hardened && Preset::Standard < Preset::Loose);
+        assert!(Preset::Loose < Preset::Unrestricted);
+    }
+
+    #[test]
+    fn the_old_chat_name_still_reads_as_restricted() {
+        let preset: Preset = serde_json::from_value(serde_json::json!("chat")).unwrap();
+
+        assert_eq!(preset, Preset::Restricted);
+        assert_eq!(serde_json::json!(preset), serde_json::json!("restricted"));
     }
 
     #[test]
@@ -325,10 +336,11 @@ mod tests {
             "member",
             "admin",
             "owner",
-            "chat",
+            "restricted",
             "hardened",
             "standard",
             "loose",
+            "unrestricted",
             "chat",
             "integration",
             "all",

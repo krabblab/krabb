@@ -245,7 +245,13 @@ fn preset(name: &str) -> Result<crate::access::Preset, String> {
     let parsed: Result<_, serde::de::value::Error> = Preset::deserialize(name.into_deserializer());
 
     parsed.map_err(|_| {
-        format!("Unknown preset {name}, so use one of standard, hardened, loose, or chat.")
+        let names = PRESETS.map(|(preset, _)| preset.name());
+
+        format!(
+            "Unknown preset {name}, so use one of {}, or {}.",
+            names[..names.len() - 1].join(", "),
+            names[names.len() - 1]
+        )
     })
 }
 

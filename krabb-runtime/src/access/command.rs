@@ -21,7 +21,7 @@ pub(crate) enum Command {
         place: String,
         #[arg(help = "owner, admin, member, or guest.")]
         role: String,
-        #[arg(help = "chat, hardened, standard, or loose.")]
+        #[arg(help = "restricted, hardened, standard, loose, or unrestricted.")]
         preset: String,
         #[arg(long, help = "none, packages, services, or full.")]
         elevation: Option<String>,
@@ -62,7 +62,11 @@ pub(crate) fn run(command: Command, root: &Path, json: bool) -> Result<(), Plugi
 
         Command::Set { place, role, preset, elevation, yes } => {
             let role = parse::<Role>(&role, "role", "owner, admin, member, or guest")?;
-            let preset = parse::<Preset>(&preset, "preset", "chat, hardened, standard, or loose")?;
+            let preset = parse::<Preset>(
+                &preset,
+                "preset",
+                "restricted, hardened, standard, loose, or unrestricted",
+            )?;
 
             let elevation = elevation
                 .map(|value| {

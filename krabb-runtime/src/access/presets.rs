@@ -16,8 +16,15 @@ pub(crate) fn rename(root: &Path) -> std::io::Result<()> {
         return Ok(());
     };
 
-    let text = String::from_utf8(text).map_err(std::io::Error::other)?;
-    let mut document = text.parse::<DocumentMut>().map_err(std::io::Error::other)?;
+    // A configuration Krabb cannot read stays as it is: loading it reports the problem, and a
+    // rename must never fail an update.
+    let Ok(text) = String::from_utf8(text) else {
+        return Ok(());
+    };
+
+    let Ok(mut document) = text.parse::<DocumentMut>() else {
+        return Ok(());
+    };
 
     if !scope(document.as_table_mut()) {
         return Ok(());
@@ -155,6 +162,11 @@ chat = "chat"
         rename(&root).unwrap();
 
         assert!(!root.join("config.toml").exists());
+
+        std::fs::write(root.join("config.toml"), "not toml\n").unwrap();
+        rename(&root).unwrap();
+
+        assert_eq!(std::fs::read_to_string(root.join("config.toml")).unwrap(), "not toml\n");
 
         std::fs::write(root.join("config.toml"), "preset = \"chat\"\n").unwrap();
         rename(&root).unwrap();

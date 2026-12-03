@@ -21,10 +21,10 @@ Every turn runs with the role of the person who started it.
 
 | Role | Who | Default preset |
 | --- | --- | --- |
-| `owner` | The local TUI and CLI, and the sender whose ID is a channel's `owner` | `standard` |
+| `owner` | The local TUI and CLI, and the sender whose ID is a channel's `owner` | `loose` |
 | `admin` | Senders listed in a channel's `admin` | `standard` |
 | `member` | Senders listed in `member`, and ACP, AG-UI, and A2A callers | `hardened` |
-| `guest` | Everyone in a channel that names no owner, admin, or member | `chat` |
+| `guest` | Everyone in a channel that names no owner, admin, or member | `restricted` |
 
 `admin` and `member` list sender IDs or platform role IDs, such as a Discord role's ID;
 `owner` is one sender ID. A sender takes the highest role that names them. A channel that
@@ -42,9 +42,9 @@ guide on.
 ## Presets
 
 A preset decides, for each kind of tool call, whether it runs, asks first, or is denied.
-`chat` offers no tools at all.
+`restricted` offers no tools at all, and `unrestricted` runs everything.
 
-### `chat`
+### `restricted`
 
 | Tool call | Verdict |
 | --- | --- |
@@ -85,12 +85,26 @@ A preset decides, for each kind of tool call, whether it runs, asks first, or is
 | Send messages, schedule work | Run |
 | Install packages, admin commands, change settings | Ask |
 
+### `unrestricted`
+
+| Tool call | Verdict |
+| --- | --- |
+| Every tool call | Run |
+
+`unrestricted` asks for nothing and reaches the whole machine: its files level is `system`
+and its admin level `full`, so commands run without the OS sandbox and may do anything as
+root, secrets included. Choose it only for a machine Krabb may change entirely, at your
+own risk.
+
+Until 0.1.0-rc.11, `restricted` was named `chat`. Krabb still reads `chat` through
+0.1.0-rc.12, and updating renames it in `config.toml`.
+
 A shell command counts as read-only only when Krabb's classifier recognizes it as one.
 Any command it cannot read, every `git` command, and tools Krabb does not know count as
 other shell commands. File tools write only in the conversation's folder or the
 workspace, so a write elsewhere is refused rather than asked. Installing packages, admin
-commands, and settings always ask, under every preset. Actions that run without asking
-are logged.
+commands, and settings ask under every preset but `unrestricted`. Actions that run without
+asking are logged.
 
 ## The Five Levers
 
@@ -99,7 +113,7 @@ role or preset, and a role setting changes it.
 
 | Lever | Values | Default |
 | --- | --- | --- |
-| `preset` | `chat`, `hardened`, `standard`, `loose` | From the role, as above |
+| `preset` | `restricted`, `hardened`, `standard`, `loose`, `unrestricted` | From the role, as above |
 | `visibility` | `chat`, `integration`, `all` | `chat` for every role |
 | `files` | `folder`, `workspace`, `home`, `system` | `hardened`: `folder`; `standard`: `workspace`; `loose`: `home` |
 | `elevation` | `none`, `packages`, `services`, `full` | `none`, or `packages` under `loose` |
@@ -177,13 +191,14 @@ When settings meet, the first of these that applies decides:
 2. **Secrets.** At every other level, Krabb's home apart from the workspace, its
    credentials and their key, Codex's sign-in, and `~/.ssh` and `~/.gnupg` stay out of
    reach.
-3. **Admin commands always ask.** Within the role's `elevation`, an admin command asks
-   unless an exact Always allow rule covers it, and above it the command never runs.
+3. **Admin commands ask.** Within the role's `elevation`, an admin command asks unless an
+   exact Always allow rule covers it or the role is `unrestricted`, and above it the
+   command never runs.
 4. **The most specific setting.** For each role: its setting in a channel or client, then
    that place's `preset`, then the role in the global `[roles]`, then the top-level
    `preset`, then the role's default. A `preset` outside `[roles]` is the owner's preset
    and a cap for the other roles, which take the lower of it and their `[roles]` preset or
-   default, so `preset = "loose"` changes only the owner and `preset = "chat"` limits every
+   default, so `preset = "loose"` changes only the owner and `preset = "restricted"` limits every
    role without a setting of its own. A role set explicitly, in `[roles]` or in a channel
    or client, is never capped, and its own `files` or `elevation` wins over its preset's. `tools = false`,
    `shell = false`, and `approval = "off"` in a channel or client still narrow it.
@@ -217,6 +232,7 @@ on Linux, macOS, and Windows, or by a configured container.
   as root.
 - **`elevation = "full"`** lets an approved command do anything as root, and together
   with `files = "system"` it removes every limit, secrets included.
+- **`preset = "unrestricted"`** combines both and asks for nothing.
 - **`visibility = "all"`** shows the role every conversation's memory and context that is
   not in its own worktree, the owner's private chats included.
 - **A lenient guest.** Anyone a channel admits is a guest, so widening the guest role

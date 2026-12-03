@@ -476,7 +476,7 @@ pub(crate) struct InitArgs {
     #[arg(
         long,
         value_name = "PRESET",
-        help = "Security preset to save: standard, hardened, loose, or chat."
+        help = "Security preset to save: loose, standard, hardened, restricted, or unrestricted."
     )]
     pub(crate) preset: Option<String>,
     #[arg(long, value_name = "ID", help = "Channel or client to talk through, or none.")]

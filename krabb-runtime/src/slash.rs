@@ -1147,7 +1147,11 @@ fn access(host: &Host<'_>, caller: &Caller<'_>, spec: &Spec, arguments: &str) ->
 
     let parsed = (|| {
         let role = parse::<Role>(role, "role", "owner, admin, member, or guest")?;
-        let preset = parse::<Preset>(preset, "preset", "chat, hardened, standard, or loose")?;
+        let preset = parse::<Preset>(
+            preset,
+            "preset",
+            "restricted, hardened, standard, loose, or unrestricted",
+        )?;
 
         let level = level
             .map(|value| {

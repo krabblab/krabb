@@ -166,8 +166,8 @@ fn local_clients_are_owners_and_remote_callers_are_members() {
     let config = config("");
 
     let cases = [
-        (origin(client::TUI, None, &[]), Role::Owner, Preset::Standard),
-        (origin(client::CLI, None, &[]), Role::Owner, Preset::Standard),
+        (origin(client::TUI, None, &[]), Role::Owner, Preset::Loose),
+        (origin(client::CLI, None, &[]), Role::Owner, Preset::Loose),
         (remote("acp"), Role::Member, Preset::Hardened),
         (remote("ag-ui"), Role::Member, Preset::Hardened),
         (agent(), Role::Member, Preset::Hardened),
@@ -206,7 +206,7 @@ fn built_in_defaults_need_no_configuration() {
     let config = config(GROUP);
 
     let cases = [
-        ("ada", Preset::Standard, Some(Files::Workspace)),
+        ("ada", Preset::Loose, Some(Files::Home)),
         ("bob", Preset::Standard, Some(Files::Workspace)),
         ("cy", Preset::Hardened, Some(Files::Folder)),
         ("zed", Preset::Restricted, None),
@@ -218,7 +218,7 @@ fn built_in_defaults_need_no_configuration() {
         assert_eq!(grant.preset, preset, "{sender}");
         assert_eq!(grant.files, files, "{sender}");
         assert_eq!(grant.visibility, Visibility::Chat, "{sender}");
-        assert_eq!(grant.elevation, Elevation::None, "{sender}");
+        assert_eq!(grant.elevation, preset.elevation(), "{sender}");
         assert!(grant.legacy, "{sender}");
     }
 }

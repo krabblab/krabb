@@ -471,13 +471,13 @@ fn the_preset_flag_answers_its_step_and_names_must_be_known() {
 
     let unknown = plan(&args(&["--preset", "yolo"]), true).unwrap_err();
 
-    assert!(unknown.starts_with("Unknown preset yolo, so use one of standard"));
-    assert_eq!(PRESETS[0].0, crate::access::Preset::Standard);
+    assert!(unknown.starts_with("Unknown preset yolo, so use one of loose"));
+    assert_eq!(PRESETS[0].0, crate::access::Role::Owner.preset());
     assert!(PRESETS.iter().all(|(_, line)| line.len() <= 100));
 }
 
 #[test]
-fn the_preset_step_saves_standard_or_the_flag_and_keeps_a_chosen_one() {
+fn the_preset_step_saves_the_owners_default_or_the_flag_and_keeps_a_chosen_one() {
     let root = crate::tests::test_root("onboard-preset");
     let mut guide = guide(root.clone());
 
@@ -486,7 +486,7 @@ fn the_preset_step_saves_standard_or_the_flag_and_keeps_a_chosen_one() {
 
     let saved = || crate::load_config_at(&root).unwrap().preset;
 
-    assert_eq!(saved(), Some(crate::access::Preset::Standard));
+    assert_eq!(saved(), Some(crate::access::Preset::Loose));
 
     guide.preset(Some("hardened")).unwrap();
 
