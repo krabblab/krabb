@@ -8,7 +8,7 @@ use std::{
 
 use aes::{
     Aes128,
-    cipher::{BlockDecrypt, KeyInit, generic_array::GenericArray},
+    cipher::{BlockCipherDecrypt, KeyInit},
 };
 
 use krabb_desktop::{Button, Viewer, keysym};
@@ -107,10 +107,10 @@ fn login(stream: &mut TcpStream) -> (String, String) {
     let shared = theirs.modpow(&secret, &prime);
 
     let key = Md5::digest(padded(&shared));
-    let cipher = Aes128::new(GenericArray::from_slice(&key));
+    let cipher = Aes128::new(&key);
 
     for block in credentials.as_chunks_mut::<16>().0 {
-        cipher.decrypt_block(GenericArray::from_mut_slice(block.as_mut_slice()));
+        cipher.decrypt_block(block.into());
     }
 
     (text(&credentials[..64]), text(&credentials[64..]))
