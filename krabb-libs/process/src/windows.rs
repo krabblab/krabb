@@ -269,10 +269,17 @@ impl Drop for Utf8Console {
     fn drop(&mut self) {
         use windows_sys::Win32::System::Console::SetConsoleOutputCP;
 
-        if let Some(previous) = self.0 {
-            // SAFETY: SetConsoleOutputCP takes the code page this console used before.
-            unsafe { SetConsoleOutputCP(previous) };
+        let Some(previous) = self.0 else {
+            return;
+        };
 
+        // SAFETY: SetConsoleOutputCP takes the code page this console used before.
+        let restored = unsafe { SetConsoleOutputCP(previous) };
+
+        if restored == 0 {
+            eprintln!(
+                "Could not restore the console's code page {previous}; run `chcp {previous}`."
+            );
         }
     }
 }
