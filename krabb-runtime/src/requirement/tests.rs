@@ -113,7 +113,12 @@ fn command_scripts_count_as_installed_programs_on_windows() {
 
     let path = shims.display().to_string();
 
-    assert_eq!(locate("codex", &path), Some(shims.join("codex.cmd")));
-    assert_eq!(locate("signal-cli", &path), Some(shims.join("signal-cli.bat")));
-    assert_eq!(locate("missing", &path), None);
+    // The lookup answers with the canonical path, which spells the folder differently.
+    let found = |program: &str| {
+        locate(program, &path).and_then(|found| found.file_name().map(|name| name.to_owned()))
+    };
+
+    assert_eq!(found("codex"), Some("codex.cmd".into()));
+    assert_eq!(found("signal-cli"), Some("signal-cli.bat".into()));
+    assert_eq!(found("missing"), None);
 }
