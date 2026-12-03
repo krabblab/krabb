@@ -6,6 +6,12 @@ pub struct TerminalJob(Option<usize>);
 #[cfg(windows)]
 pub const CREATE_SUSPENDED: u32 = windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
 
+/// Starts a process with no console and in its own group, so closing the terminal that started
+/// it, or Ctrl+C there, does not end it.
+#[cfg(windows)]
+pub const DETACHED: u32 = windows_sys::Win32::System::Threading::DETACHED_PROCESS
+    | windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
+
 #[cfg(windows)]
 impl TerminalJob {
     pub fn new() -> io::Result<Self> {
@@ -191,4 +197,20 @@ mod windows_tests {
         assert!(terminated, "job object should terminate its assigned command");
         assert!(!status.success(), "terminated command should not exit successfully");
     }
+}
+
+/// Resumes PROCESS_ID, started with [`CREATE_SUSPENDED`], inside a new job that ends it and every
+/// process it starts once the job is dropped. A `.cmd` program runs its real work in a child of
+/// cmd.exe, which stopping cmd.exe alone would leave running; keep the job with the child.
+#[cfg(windows)]
+pub fn contain(process_id: Option<u32>) -> io::Result<TerminalJob> {
+    let process_id = process_id.ok_or_else(|| io::Error::other("The process has no ID."))?;
+    let job = TerminalJob::new()?;
+
+    if let Err(error) = job.assign_and_resume(process_id) {
+        job.terminate();
+        return Err(error);
+    }
+
+    Ok(job)
 }

@@ -364,7 +364,9 @@ impl Confinement {
     pub fn command(&self, program: impl AsRef<OsStr>) -> Command {
         let mut command = self.wrap(program.as_ref());
 
-        for name in ["TMPDIR", "TMP", "TEMP", "HOME"] {
+        // Windows programs keep their settings and caches in the profile folders, not HOME, and
+        // the sandbox cannot reach the person's real ones.
+        for name in ["TMPDIR", "TMP", "TEMP", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
             command.env(name, &self.temp);
         }
 

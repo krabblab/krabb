@@ -552,6 +552,9 @@ fn instructions(messages: &[Message]) -> krabb_core::Result<String> {
 
 struct Server {
     child: Child,
+    /// An npm install runs Codex as node under cmd.exe, so the whole tree ends with the server.
+    #[cfg(windows)]
+    _tree: krabb_process::TerminalJob,
     input: BufReader<ChildStdout>,
     output: ChildStdin,
     next: u64,
@@ -609,13 +612,7 @@ impl Server {
             .stderr(Stdio::null())
             .kill_on_drop(true);
 
-        command.env_clear();
-
-        for name in PASSED {
-            if let Some(value) = std::env::var_os(name) {
-                command.env(name, value);
-            }
-        }
+        command.env_clear().envs(krabb_process::environment::system());
 
         if let Some(path) = home {
             command.env("CODEX_HOME", &path);
@@ -626,9 +623,18 @@ impl Server {
             }
         }
 
+        #[cfg(windows)]
+        command.creation_flags(krabb_process::CREATE_SUSPENDED);
+
         let mut child = spawn(&mut command)
             .await
             .map_err(|error| denied(&format!("Codex app-server could not start: {error}.")))?;
+
+        #[cfg(windows)]
+        let tree = krabb_process::contain(child.id()).map_err(|error| {
+            let _ = child.start_kill();
+            denied(&format!("Codex app-server could not start: {error}."))
+        })?;
 
         let output =
             child.stdin.take().ok_or_else(|| denied("Codex app-server input is unavailable."))?;
@@ -638,6 +644,8 @@ impl Server {
 
         Ok(Self {
             child,
+            #[cfg(windows)]
+            _tree: tree,
             input: BufReader::new(stdout),
             output,
             next: 1,
@@ -1044,10 +1052,6 @@ async fn emit(
     Ok(())
 }
 
-/// What Codex keeps from Krabb's environment. Windows loads its network stack from
-/// SystemRoot, so without it Codex cannot open a socket and its sign-in fails with error 10106.
-const PASSED: [&str; 6] = ["PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR"];
-
 async fn check_version(
     binary: &std::ffi::OsStr,
     home: Option<&std::path::Path>,
@@ -1104,8 +1108,11 @@ async fn executable_output(command: &mut Command) -> std::io::Result<std::proces
     spawn(command).await?.wait_with_output().await
 }
 
+/// The Codex CLI to run. An npm install leaves only `codex.cmd` on Windows, which a bare
+/// name does not start.
 fn binary() -> OsString {
-    std::env::var_os("KRABB_CODEX_BINARY").unwrap_or_else(|| "codex".into())
+    std::env::var_os("KRABB_CODEX_BINARY")
+        .unwrap_or_else(|| krabb_process::program("codex").into_os_string())
 }
 
 fn codex_home() -> Option<PathBuf> {
@@ -1177,17 +1184,10 @@ fn workspace(value: Option<&str>) -> krabb_core::Result<PathBuf> {
 #[cfg_attr(not(unix), allow(unused_imports, dead_code))]
 mod tests {
     use super::{
-        PASSED, Server, check_version, command_with, context_usage, dynamic_tools, final_text,
+        Server, check_version, command_with, context_usage, dynamic_tools, final_text,
         instructions, prompt, tool_call_failed, tool_call_key, tool_denial, tool_guidance,
         valid_rpc, version_reported, workspace,
     };
-
-    #[test]
-    fn codex_keeps_what_windows_needs_to_open_sockets() {
-        for name in ["SystemRoot", "WINDIR", "PATH"] {
-            assert!(PASSED.contains(&name), "{name}");
-        }
-    }
 
     use std::time::Duration;
 

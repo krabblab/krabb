@@ -295,7 +295,7 @@ fn open_hidden(
         let command = startup.map(|(program, arguments)| {
             std::iter::once(program)
                 .chain(arguments)
-                .map(|part| format!("\"{}\"", part.to_string_lossy().replace('"', "\\\"")))
+                .map(|part| quote(&part.to_string_lossy()))
                 .collect::<Vec<_>>()
                 .join(" ")
         });
@@ -1239,6 +1239,33 @@ async fn stop_owned_process(mut child: Child, process_id: Option<u32>) {
     }
 }
 
+/// PART as one argument of a Windows command line, by the rules programs split it with:
+/// backslashes count only before a quote, so those and the closing ones are doubled.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn quote(part: &str) -> String {
+    let mut quoted = String::from("\"");
+    let mut backslashes = 0;
+
+    for character in part.chars() {
+        match character {
+            '\\' => {
+                backslashes += 1;
+                continue;
+            }
+
+            '"' => quoted.push_str(&"\\".repeat(backslashes * 2 + 1)),
+            _ => quoted.push_str(&"\\".repeat(backslashes)),
+        }
+
+        backslashes = 0;
+        quoted.push(character);
+    }
+
+    quoted.push_str(&"\\".repeat(backslashes * 2));
+    quoted.push('"');
+    quoted
+}
+
 fn session_id() -> krabb_core::Result<String> {
     let mut bytes = [0_u8; 24];
 
@@ -1542,6 +1569,14 @@ mod tests {
         bounded_integer, close, mouse_button, open_host, open_with_config, owned_display,
         tool_specs, valid_display, valid_key,
     };
+
+    #[test]
+    fn startup_arguments_survive_windows_command_line_splitting() {
+        assert_eq!(super::quote(r"C:\Program Files\app.exe"), r#""C:\Program Files\app.exe""#);
+        assert_eq!(super::quote(r"folder\"), r#""folder\\""#);
+        assert_eq!(super::quote(r#"say "hi""#), r#""say \"hi\"""#);
+        assert_eq!(super::quote(r#"a\"b"#), r#""a\\\"b""#);
+    }
 
     use krabb_core::types::Request;
     use serde_json::json;

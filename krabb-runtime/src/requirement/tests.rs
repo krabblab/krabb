@@ -100,3 +100,20 @@ fn a_setting_overrides_the_program_and_its_off_values_need_none() {
 
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[cfg(windows)]
+#[test]
+fn command_scripts_count_as_installed_programs_on_windows() {
+    let root = crate::tests::test_root("requirement-scripts");
+    let shims = root.join("shims");
+
+    std::fs::create_dir_all(&shims).unwrap();
+    std::fs::write(shims.join("codex.cmd"), "@echo off\r\n").unwrap();
+    std::fs::write(shims.join("signal-cli.bat"), "@echo off\r\n").unwrap();
+
+    let path = shims.display().to_string();
+
+    assert_eq!(locate("codex", &path), Some(shims.join("codex.cmd")));
+    assert_eq!(locate("signal-cli", &path), Some(shims.join("signal-cli.bat")));
+    assert_eq!(locate("missing", &path), None);
+}

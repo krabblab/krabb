@@ -3,6 +3,7 @@
 mod confinement;
 pub use confinement::{Confinement, Mechanism, SANDBOX_KEY, roots, supports};
 
+pub mod environment;
 mod program;
 pub use program::program;
 
@@ -72,7 +73,7 @@ pub use appcontainer::{helper as confined, sandbox_key};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{CREATE_SUSPENDED, TerminalJob};
+pub use windows::{CREATE_SUSPENDED, DETACHED, TerminalJob, contain};
 
 #[cfg(windows)]
 pub mod service;

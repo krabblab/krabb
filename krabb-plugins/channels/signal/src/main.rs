@@ -387,7 +387,8 @@ async fn command_output(
     stdout_limit: usize,
     stderr_limit: usize,
 ) -> io::Result<Output> {
-    let mut child = Command::new(command)
+    // signal-cli ships on Windows only as `signal-cli.bat`, which a bare name does not start.
+    let mut child = Command::new(krabb_process::program(command))
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -647,7 +648,7 @@ async fn receive_to_spool(
         ))
     })?;
 
-    let mut child = match Command::new(command)
+    let mut child = match Command::new(krabb_process::program(command))
         .args(receive_args(account, prefix))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

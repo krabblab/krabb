@@ -313,7 +313,7 @@ pub(crate) fn trusted(folder: &Path) -> bool {
 }
 
 pub(crate) fn codex_binary_from_path(path: &str) -> Option<PathBuf> {
-    crate::requirement::locate(if cfg!(windows) { "codex.exe" } else { "codex" }, path)
+    crate::requirement::locate("codex", path)
 }
 
 pub(crate) fn service_path_value(path: PathBuf) -> std::io::Result<String> {

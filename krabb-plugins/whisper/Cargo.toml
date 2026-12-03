@@ -7,6 +7,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+krabb-process = { path = "../../krabb-libs/process" }
 krabb-log.workspace = true
 krabb-file = { path = "../../krabb-libs/file" }
 krabb-core = { path = "../../krabb-core" }

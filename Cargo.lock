@@ -2365,6 +2365,7 @@ dependencies = [
  "krabb-core",
  "krabb-file",
  "krabb-log",
+ "krabb-process",
  "krabb-test",
  "krabb-text",
  "serde",
@@ -2483,6 +2484,7 @@ dependencies = [
  "krabb-core",
  "krabb-file",
  "krabb-log",
+ "krabb-process",
  "serde_json",
  "tokio",
 ]
