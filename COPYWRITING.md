@@ -67,8 +67,8 @@ as `utils`, `helpers`, `common`, `misc`, or `manager`. Tool names follow
 
 ## Terminal Text
 
-These rules cover everything a person reads: CLI output and errors, chat replies to slash
-commands, and TUI messages. Model-facing prompts and tool results are exempt.
+These rules cover terminal text: CLI output and errors, chat replies to slash commands, and
+TUI messages. Model-facing prompts and tool results are exempt.
 
 - Put one sentence on each line. Merge two short sentences into one rather than sharing
   a line.
@@ -117,13 +117,13 @@ Which provider should your Krabb think with?
 ✓ Installed openai provider.
 
 Your Krabb is ready.
-Chat with it with `krabb tui`
+Chat with it in the terminal with `krabb tui`.
 ```
 
 ## Commands
 
-- List every form of a command on its own row: `/task pause <id>` and `/task resume <id>`,
-  never `/task pause|resume <id>`.
+- In command lists, help, suggestions, and usage replies, give every form of a command its
+  own row: `/task pause <id>` and `/task resume <id>`, never `/task pause|resume <id>`.
 - Show placeholders as `<id>` and optional parts as `[--force]`. A suggestion inserts only
   the text before its first placeholder.
 - Name the command in full in messages, in backticks: `krabb service restart`.

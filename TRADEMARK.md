@@ -21,7 +21,7 @@ together called the marks:
 
 - **Krabb**, the product.
 - **Krabblab**, the organization behind it.
-- **Krabbcloud**, a hosted product built on Krabb, reserved for Krabblab.
+- **Krabbcloud**, a name reserved for a hosted Krabblab product.
 - The hooked-K mark and the `krabb` and `krabblab` wordmarks described in
   [DESIGN.md](DESIGN.md).
 
@@ -56,7 +56,7 @@ with the code.
 
 - Naming a product, service, company, domain, package, app, or account Krabb, Krabblab, or
   Krabbcloud, or something confusingly similar, such as other spellings, translations, or
-  the name with a word added.
+  the name with a word added, other than the plugin and package names allowed above.
 - Offering a hosted Krabb service under any of the marks.
 - Selling merchandise with the marks. Making a few items for yourself or a community
   event, not for sale, needs no permission.
@@ -95,4 +95,4 @@ not use its name. Report confusing or misleading uses to the address below.
 
 Write to [francesco@airscript.it](mailto:francesco@airscript.it) with what you want to
 name or show, and where. Permission is given in writing, case by case, and can be
-withdrawn. This policy may change; the version in the repository applies.
+withdrawn. This policy may change; the version on the repository's `main` branch applies.
