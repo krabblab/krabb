@@ -10,6 +10,9 @@ use tokio::{
 
 const HEADER_LIMIT: usize = 16 * 1024;
 
+/// How long a closing connection reads what the client still sends.
+const LINGER: Duration = Duration::from_millis(250);
+
 /// Large enough for a long chat history in the OpenAI shape; Krabb keeps only its last message.
 const BODY_LIMIT: usize = 512 * 1024;
 
@@ -107,7 +110,7 @@ pub(crate) async fn read(stream: &mut TcpStream) -> Result<Incoming, Fault> {
         body: Vec::new(),
     };
 
-    let mut length = 0;
+    let mut length = None;
 
     for line in lines {
         let Some((name, value)) = line.split_once(':') else {
@@ -118,10 +121,17 @@ pub(crate) async fn read(stream: &mut TcpStream) -> Result<Incoming, Fault> {
         let value = value.trim();
 
         match name.as_str() {
+            // Two lengths could make a proxy and this server read different bodies.
+            "content-length" if length.is_some() => {
+                return Err(Fault::new(400, "Send one Content-Length."));
+            }
+
             "content-length" => {
-                length = value
+                let parsed = value
                     .parse::<usize>()
                     .map_err(|_| Fault::new(400, "The Content-Length is not a number."))?;
+
+                length = Some(parsed);
             }
 
             "transfer-encoding" => {
@@ -136,6 +146,8 @@ pub(crate) async fn read(stream: &mut TcpStream) -> Result<Incoming, Fault> {
             _ => {}
         }
     }
+
+    let length = length.unwrap_or_default();
 
     if length > BODY_LIMIT {
         return Err(Fault::new(413, format!("Keep the body within {BODY_LIMIT} bytes.")));
@@ -192,7 +204,25 @@ pub(crate) async fn reply(
     );
 
     stream.write_all(response.as_bytes()).await?;
-    stream.shutdown().await
+    close(stream).await
+}
+
+/// Closes after a reply. Unread request bytes would make the system reset the connection and
+/// lose the reply, as when a request is refused before it is read, so they are read and dropped
+/// for a moment first.
+async fn close(stream: &mut TcpStream) -> std::io::Result<()> {
+    stream.shutdown().await?;
+
+    let mut buffer = [0_u8; 4096];
+    let until = tokio::time::Instant::now() + LINGER;
+
+    while let Ok(Ok(count)) = tokio::time::timeout_at(until, stream.read(&mut buffer)).await {
+        if count == 0 {
+            break;
+        }
+    }
+
+    Ok(())
 }
 
 pub(crate) async fn fault(stream: &mut TcpStream, fault: &Fault) -> std::io::Result<()> {

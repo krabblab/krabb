@@ -206,7 +206,7 @@ jobs:
           cargo build --locked -p krabb-plugin-api
 
           KRABB_API_PLUGIN="$BIN/krabb-plugin-api$EXE" \
-            "$PYTHON" krabb-plugins/clients/api/tests/functional.py
+            "$PYTHON" krabb-plugins/api/tests/functional.py
 
       - name: AG-UI
         if: ${{ !cancelled() && env.AG_UI == 'true' }}

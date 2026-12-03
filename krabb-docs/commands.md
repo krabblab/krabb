@@ -894,7 +894,7 @@ the command and sets `KRABB_MCP_TOKEN`.
 [remote agents](configuration.md#remote-agents) over HTTP until interrupted, in
 Krabb's own shape and in the OpenAI-compatible one (`/v1/chat/completions`,
 `/v1/models`). An address other machines can reach needs `--public`. See the
-[API plugin](../krabb-plugins/clients/api/README.md).
+[API plugin](../krabb-plugins/api/README.md).
 
 `krabb client token <id>` creates or replaces a remote client's bearer token,
 prints it once, and keeps only its hash (`--json` prints `{"client", "token"}`).

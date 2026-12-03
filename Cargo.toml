@@ -39,7 +39,7 @@ members = [
     "krabb-plugins/browser",
     "krabb-plugins/computer",
     "krabb-plugins/clients/tui",
-    "krabb-plugins/clients/api",
+    "krabb-plugins/api",
     "krabb-plugins/whisper",
 ]
 resolver = "3"

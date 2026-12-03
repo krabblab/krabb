@@ -10,16 +10,13 @@ use super::*;
 use crate::{
     http::{Events, Fault, Incoming},
     serve::Context,
-    task::Stage,
+    task::{HEARTBEAT, Stage},
 };
 
 use tokio::{net::TcpStream, time::Instant};
 
 /// The conversation used when the request names none.
 const CONVERSATION: &str = "openai";
-
-/// How often an idle stream sends a comment to keep the connection open.
-const HEARTBEAT: Duration = Duration::from_secs(15);
 
 /// `GET /v1/models`: the agents the client may reach, as models.
 pub(crate) async fn models(
@@ -55,13 +52,23 @@ pub(crate) async fn complete(
     request: &Incoming,
     token: &str,
 ) -> std::io::Result<()> {
-    let (model, started) = match start(context, request, token).await {
+    let body = match request.json() {
+        Ok(body) => body,
+        Err(fault) => return http::fault(stream, &fault).await,
+    };
+
+    let _slot = match context.waiting() {
+        Ok(slot) => slot,
+        Err(fault) => return http::fault(stream, &fault).await,
+    };
+
+    let (model, started) = match start(context, request, &body, token).await {
         Ok(started) => started,
         Err(fault) => return http::fault(stream, &fault).await,
     };
 
     let task = started["task"].as_str().unwrap_or_default().to_owned();
-    let streaming = request.json().is_ok_and(|body| body["stream"] == true);
+    let streaming = body["stream"] == true;
     let deadline = Instant::now() + context.wait;
 
     if streaming {
@@ -82,10 +89,9 @@ pub(crate) async fn complete(
 async fn start(
     context: &Context,
     request: &Incoming,
+    body: &Value,
     token: &str,
 ) -> Result<(String, Value), Fault> {
-    let body = request.json()?;
-
     let text = last(&body["messages"])
         .ok_or_else(|| Fault::new(400, "Send at least one user message with text."))?;
 
@@ -156,7 +162,10 @@ fn answer(settled: Option<&Value>, task: &str) -> Result<String, Fault> {
     let Some(read) = settled else {
         return Err(Fault::new(
             504,
-            format!("Krabb is still working on task {task}. Read it later at /v1/tasks/{task}."),
+            format!(
+                "Krabb is still working on task {task}. Its reply will appear in this \
+                 conversation, or read it at GET /v1/tasks/{task}."
+            ),
         ));
     };
 
@@ -171,12 +180,17 @@ fn answer(settled: Option<&Value>, task: &str) -> Result<String, Fault> {
     }
 }
 
+/// The reply for a task that waits on an approval. Sending the message again would start a
+/// second task, so it says where the result appears once someone decides.
 fn approval(read: &Value, task: &str) -> String {
     let action = read["approval"]["text"].as_str().unwrap_or("an action");
+    let id = read["approval"]["id"].as_str().unwrap_or_default();
 
     format!(
         "I need your approval before I continue: {action}\nApprove it with POST \
-         /v1/tasks/{task}/approve, or deny it with POST /v1/tasks/{task}/deny, then ask again."
+         /v1/tasks/{task}/approve, or deny it with POST /v1/tasks/{task}/deny, sending \
+         {{\"approval\": \"{id}\"}}. My reply then appears in this conversation, or at GET \
+         /v1/tasks/{task}."
     )
 }
 
@@ -284,12 +298,13 @@ mod tests {
         assert_eq!(answer(Some(&replied), "task-1").unwrap(), "Sunny.");
 
         let waiting = json!({"state": "blocked", "text": null,
-            "approval": {"tool": "web_fetch", "text": "Fetch the forecast."}});
+            "approval": {"id": "approval-1", "tool": "web_fetch", "text": "Fetch the forecast."}});
 
         let asked = answer(Some(&waiting), "task-1").unwrap();
 
         assert!(asked.contains("Fetch the forecast."));
         assert!(asked.contains("/v1/tasks/task-1/approve"));
+        assert!(asked.contains("{\"approval\": \"approval-1\"}"));
 
         let failed = json!({"state": "failed", "text": null, "approval": null});
 

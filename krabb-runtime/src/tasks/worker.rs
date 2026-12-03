@@ -531,12 +531,22 @@ async fn execute(
     let (sender, mut receiver) = tokio::sync::mpsc::channel(32);
     let updates = Arc::clone(&context.sessions);
     let update_id = task.id.clone();
+    let gate = Arc::clone(&context.approvals);
 
     let drain = tokio::spawn(async move {
         while let Some(notice) = receiver.recv().await {
             let (text, model) = match notice {
                 StreamNotice::Progress(text) => (text, true),
                 StreamNotice::Status(text) => (text, false),
+
+                // Nobody watches a background task live, so its approval is cancelled at once:
+                // the task then waits with the action saved, where `/task approve` or a remote
+                // client can answer it, instead of after the live prompt expires.
+                StreamNotice::Approval { approve, .. } => {
+                    gate.lock().await.cancel(&approve);
+                    continue;
+                }
+
                 _ => continue,
             };
 

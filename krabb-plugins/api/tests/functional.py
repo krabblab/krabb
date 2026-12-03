@@ -54,7 +54,8 @@ def host(method, params):
 
     if tasks[task] == "blocked":
         return {"result": {"task": task, "state": "blocked", "text": None,
-                           "approval": {"tool": "web_fetch", "text": "Fetch the forecast."}}}
+                           "approval": {"id": "approval-1", "tool": "web_fetch",
+                                        "text": "Fetch the forecast."}}}
 
     text = "Sunny in Rome." if tasks[task] == "completed" else None
 
@@ -152,7 +153,8 @@ try:
 
     assert status == 202 and waiting["approval"]["text"] == "Fetch the forecast.", body
 
-    status, body = call(address, "POST", f"/v1/tasks/{waiting['task']}/approve")
+    status, body = call(address, "POST", f"/v1/tasks/{waiting['task']}/approve",
+                        {"approval": waiting["approval"]["id"]})
 
     assert status == 200 and json.loads(body)["text"] == "Sunny in Rome.", body
 

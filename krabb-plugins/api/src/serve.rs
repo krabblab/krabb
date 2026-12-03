@@ -14,21 +14,41 @@ use std::{
 
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::Semaphore,
+    sync::{OwnedSemaphorePermit, Semaphore},
 };
 
 const DEFAULT_LISTEN: &str = "127.0.0.1:8790";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-const CONNECTIONS: usize = 16;
+const CONNECTIONS: usize = 64;
+
+/// The most requests waiting on a reply at once, below CONNECTIONS so quick routes stay open.
+const WAITS: usize = 16;
+
+/// Beyond the reply wait, the time a request may take to arrive and its answer to be written.
+const MARGIN: Duration = Duration::from_secs(30);
 
 const RATE: (&str, u64, u64) = ("KRABB_API_RATE", 60, 10_000);
 const WAIT: (&str, u64, u64) = ("KRABB_API_WAIT", 300, 3_600);
 
-/// What every request shares: the host, how long a reply may take, and the rate limit.
+/// What every request shares: the host, how long a reply may take, and the limits.
 pub(crate) struct Context {
     pub emitter: Emitter,
     pub wait: Duration,
     pub limiter: Limiter,
+    pub waits: Arc<Semaphore>,
+}
+
+impl Context {
+    pub fn new(emitter: Emitter, wait: Duration, rate: u32) -> Self {
+        Self { emitter, wait, limiter: Limiter::new(rate), waits: Arc::new(Semaphore::new(WAITS)) }
+    }
+
+    /// A slot for a request that waits on a reply, or why there is none.
+    pub fn waiting(&self) -> Result<OwnedSemaphorePermit, Fault> {
+        Arc::clone(&self.waits)
+            .try_acquire_owned()
+            .map_err(|_| Fault::new(503, "Too many replies are being waited on. Try again soon."))
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -43,11 +63,9 @@ pub(crate) async fn run(params: &Value, emitter: &mut Emitter) -> krabb_core::Re
     let options = options(&args)?;
     let address = address(&options)?;
 
-    let context = Context {
-        emitter: emitter.clone(),
-        wait: Duration::from_secs(setting(WAIT)?),
-        limiter: Limiter::new(u32::try_from(setting(RATE)?).unwrap_or(u32::MAX)),
-    };
+    let wait = Duration::from_secs(setting(WAIT)?);
+    let rate = u32::try_from(setting(RATE)?).unwrap_or(u32::MAX);
+    let context = Context::new(emitter.clone(), wait, rate);
 
     let listener = TcpListener::bind(address).await.map_err(|error| {
         denied(format!(
@@ -159,8 +177,14 @@ async fn listen(listener: TcpListener, context: Arc<Context>) {
         tokio::spawn(async move {
             let _permit = permit;
 
-            if let Err(error) = connection(stream, peer.ip(), &context).await {
-                tracing::debug!(%error, "API request failed");
+            // A client that stops reading must not hold its connection past the longest answer.
+            let limit = context.wait + REQUEST_TIMEOUT + MARGIN;
+
+            match tokio::time::timeout(limit, connection(stream, peer.ip(), &context)).await {
+                Ok(Err(error)) => tracing::debug!(%error, "API request failed"),
+                Err(_) => tracing::debug!("API request ran past its time"),
+
+                Ok(Ok(())) => {}
             }
         });
     }
@@ -244,11 +268,11 @@ async fn route(
         }
 
         ("POST", ["v1", "tasks", task, "approve"]) => {
-            native::decide(stream, context, token, task, true).await
+            native::decide(stream, context, request, token, task, true).await
         }
 
         ("POST", ["v1", "tasks", task, "deny"]) => {
-            native::decide(stream, context, token, task, false).await
+            native::decide(stream, context, request, token, task, false).await
         }
 
         ("GET", ["v1", "approvals"]) => {

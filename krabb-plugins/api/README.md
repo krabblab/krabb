@@ -7,7 +7,7 @@ curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh
 ```
 
 `krabb api serve` serves Krabb's
-[named agents](../../../krabb-docs/configuration.md#remote-agents) over plain HTTP:
+[named agents](../../krabb-docs/configuration.md#remote-agents) over plain HTTP:
 in Krabb's own shape, and in the OpenAI-compatible shape for services and devices that
 only take a base URL and a key. It needs the daemon running and serves until interrupted.
 
@@ -29,7 +29,7 @@ krabb api serve
   own.
 - A client gets no tools or shell unless you turn them on with
   `krabb config set clients.<id>.tools=true`, so by default it can only chat. Its
-  [grants](../../../krabb-docs/configuration.md#remote-agents) choose between `read`
+  [grants](../../krabb-docs/configuration.md#remote-agents) choose between `read`
   and `create`, and with presets configured, its `preset` decides as for any client.
 - The server listens on `127.0.0.1:8790`. `--listen <address>` picks another, and an
   address other machines can reach also needs `--public`. Put a TLS reverse proxy in
@@ -43,8 +43,8 @@ krabb api serve
 | `POST /v1/messages` | Send `agent` and `text`, with an optional `context`. |
 | `GET /v1/tasks/<task>` | Read a task's state, reply, and any approval it waits on. |
 | `DELETE /v1/tasks/<task>` | Cancel a task. |
-| `POST /v1/tasks/<task>/approve` | Approve the action a task waits on. |
-| `POST /v1/tasks/<task>/deny` | Deny it. |
+| `POST /v1/tasks/<task>/approve` | Approve the action a task waits on, sending its `approval` ID. |
+| `POST /v1/tasks/<task>/deny` | Deny it, the same way. |
 | `GET /v1/approvals` | List the actions this client's tasks wait on. |
 | `GET /v1/conversations` | List this client's conversations, newest first. |
 | `GET /v1/conversations/<conversation>` | Read a conversation's messages. |
@@ -87,19 +87,26 @@ API key:  the key `krabb client token` printed
 
 ## Approvals
 
-An action that needs approval never runs silently. The task waits with its exact
-action saved, `GET /v1/approvals` lists it, and `POST /v1/tasks/<task>/approve` or
-`/deny` answers it. An OpenAI-compatible reply names the waiting action and these two
-routes instead of an answer, so someone approves it on purpose. Set the client's
-`approval` to `prompt` for this, or to `auto` to let its allowed actions run.
+A client's approval is `off` by default, so its tasks change nothing. Set it to
+`prompt` and an action that needs approval waits in the task with its exact action
+saved: `GET /v1/tasks/<task>` and `GET /v1/approvals` show it with an `id`, and
+`POST /v1/tasks/<task>/approve` or `/deny` with `{"approval": "<id>"}` answers it.
+Naming the ID means a late or repeated answer never lands on a different action asked
+for since. An OpenAI-compatible reply names the waiting action, its ID, and these
+routes instead of an answer, and the reply appears in the conversation once someone
+decides. With `prompt`, whoever holds the client's key approves, not the owner; set
+`auto` instead only when every action the client's tools allow may simply run.
 
 ## Limits
 
 - `KRABB_API_RATE`: requests per minute from one address, 60 by default. Behind a
-  reverse proxy, every request comes from the proxy's address.
+  reverse proxy every request comes from the proxy's address, so all clients share
+  one budget; raise it there, and limit callers at the proxy.
 - `KRABB_API_WAIT`: seconds a request waits for a reply, 300 by default; a slower
   task answers with its ID to read later.
-- Requests are capped at 16 KiB of headers and 512 KiB of body, 16 at a time, and 10
-  seconds to arrive. Browsers on other sites are refused.
+- Requests are capped at 16 KiB of headers and 512 KiB of body, and 10 seconds to
+  arrive. 64 connections are served at once, of which 16 may wait on a reply, and no
+  connection lasts beyond the reply wait plus 40 seconds. Browsers on other sites are
+  refused.
 
 Set the limits with `krabb api setup`.

@@ -27,8 +27,13 @@ impl Limiter {
     pub fn allow(&self, peer: IpAddr, now: Instant) -> bool {
         let mut windows = self.windows.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
 
-        if windows.len() >= ADDRESSES {
+        if windows.len() >= ADDRESSES && !windows.contains_key(&peer) {
             windows.retain(|_, (start, _)| now.duration_since(*start) < WINDOW);
+
+            // A flood of new addresses waits for older windows to end, so memory stays bounded.
+            if windows.len() >= ADDRESSES {
+                return false;
+            }
         }
 
         let window = windows.entry(peer).or_insert((now, 0));
@@ -60,5 +65,20 @@ mod tests {
         assert!(limiter.allow(two, now));
 
         assert!(limiter.allow(one, now + WINDOW));
+    }
+
+    #[test]
+    fn remembers_a_bounded_number_of_addresses() {
+        let limiter = Limiter::new(1);
+        let now = Instant::now();
+
+        for index in 0..ADDRESSES {
+            let octets = u32::try_from(index).unwrap().to_be_bytes();
+
+            assert!(limiter.allow(IpAddr::from(octets), now));
+        }
+
+        assert!(!limiter.allow(IpAddr::from([255, 255, 255, 255]), now));
+        assert!(limiter.allow(IpAddr::from([255, 255, 255, 255]), now + WINDOW));
     }
 }

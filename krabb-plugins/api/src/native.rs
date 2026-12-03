@@ -9,10 +9,9 @@ use crate::{
     task::Stage,
 };
 
-use tokio::{net::TcpStream, time::Instant};
+use crate::task::HEARTBEAT;
 
-/// How often an idle event stream says it is still waiting.
-const HEARTBEAT: Duration = Duration::from_secs(15);
+use tokio::{net::TcpStream, time::Instant};
 
 /// Answers a route that maps one to one onto a Krabb operation.
 pub(crate) async fn pass(
@@ -28,17 +27,32 @@ pub(crate) async fn pass(
     }
 }
 
-/// Approves or denies what a task waits on, then answers with the task.
+/// Approves or denies the approval a task waits on, named by the ID the caller read, then
+/// answers with the task.
 pub(crate) async fn decide(
     stream: &mut TcpStream,
     context: &Context,
+    request: &Incoming,
     token: &str,
     task: &str,
     approve: bool,
 ) -> std::io::Result<()> {
+    let body = match request.json() {
+        Ok(body) => body,
+        Err(fault) => return http::fault(stream, &fault).await,
+    };
+
+    let Some(approval) = body["approval"].as_str() else {
+        let fault = Fault::new(400, "Send the approval ID that the task shows.");
+
+        return http::fault(stream, &fault).await;
+    };
+
     let operation = if approve { "task_approve" } else { "task_deny" };
 
-    pass(stream, context, token, operation, json!({"task": task})).await
+    let arguments = json!({"task": task, "approval": approval});
+
+    pass(stream, context, token, operation, arguments).await
 }
 
 /// `POST /v1/messages`: starts a task with one of the client's agents, then waits for its
@@ -49,27 +63,45 @@ pub(crate) async fn message(
     request: &Incoming,
     token: &str,
 ) -> std::io::Result<()> {
-    let started = match start(context, request, token).await {
+    let body = match request.json() {
+        Ok(body) => body,
+        Err(fault) => return http::fault(stream, &fault).await,
+    };
+
+    let waits = body["stream"] == true || body["wait"] != false;
+
+    // Only requests that wait hold a slot of the smaller pool, so waiting replies never keep
+    // a client from reaching the routes that would let them finish, such as an approval.
+    let slot = match waits.then(|| context.waiting()).transpose() {
+        Ok(slot) => slot,
+        Err(fault) => return http::fault(stream, &fault).await,
+    };
+
+    let started = match start(context, request, &body, token).await {
         Ok(started) => started,
         Err(fault) => return http::fault(stream, &fault).await,
     };
 
-    let body = request.json().unwrap_or_default();
     let task = started["task"].as_str().unwrap_or_default().to_owned();
 
     if body["stream"] == true {
         return follow(stream, context, token, &task, &started).await;
     }
 
-    if body["wait"] == false {
+    if slot.is_none() {
         return http::reply(stream, 202, &started).await;
     }
 
     let deadline = Instant::now() + context.wait;
 
     let settled = match task::settle(&context.emitter, token, &task, deadline).await {
-        Ok(Some(read)) => read,
-        Ok(None) => started,
+        Ok(Some(read)) => Ok(read),
+        Ok(None) => task::read(&context.emitter, token, &task).await,
+        Err(fault) => Err(fault),
+    };
+
+    let settled = match settled {
+        Ok(settled) => settled,
         Err(fault) => return http::fault(stream, &fault).await,
     };
 
@@ -78,9 +110,12 @@ pub(crate) async fn message(
     http::reply(stream, status, &settled).await
 }
 
-async fn start(context: &Context, request: &Incoming, token: &str) -> Result<Value, Fault> {
-    let body = request.json()?;
-
+async fn start(
+    context: &Context,
+    request: &Incoming,
+    body: &Value,
+    token: &str,
+) -> Result<Value, Fault> {
     let (Some(agent), Some(text)) = (body["agent"].as_str(), body["text"].as_str()) else {
         return Err(Fault::new(400, "Send an agent and a text."));
     };

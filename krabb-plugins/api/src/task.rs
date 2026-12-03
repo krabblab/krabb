@@ -9,6 +9,10 @@ use tokio::time::Instant;
 
 const POLL: Duration = Duration::from_millis(500);
 
+/// How often a stream with nothing new says it is still waiting, so proxies and clients keep
+/// the connection open.
+pub(crate) const HEARTBEAT: Duration = Duration::from_secs(15);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Stage {
     Working,

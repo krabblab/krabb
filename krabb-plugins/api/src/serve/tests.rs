@@ -29,7 +29,7 @@ fn answers(method: &str, params: &Value) -> krabb_test::host::Answer {
 
         "task_read" if arguments["task"] == "task-2" => Ok(json!({"task": "task-2",
             "state": "blocked", "text": null,
-            "approval": {"tool": "web_fetch", "text": "Fetch the forecast."}})),
+            "approval": {"id": "approval-1", "tool": "web_fetch", "text": "Fetch the forecast."}})),
 
         "task_read" => Ok(json!({"task": arguments["task"], "state": "completed",
             "text": "Sunny.", "approval": null})),
@@ -45,11 +45,8 @@ async fn server(rate: u32) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
 
-    let context = Context {
-        emitter: krabb_test::host::emitter(crate::hello(), answers).await,
-        wait: Duration::from_secs(5),
-        limiter: Limiter::new(rate),
-    };
+    let emitter = krabb_test::host::emitter(crate::hello(), answers).await;
+    let context = Context::new(emitter, Duration::from_secs(5), rate);
 
     tokio::spawn(listen(listener, Arc::new(context)));
 
@@ -215,8 +212,14 @@ async fn a_native_client_sends_messages_and_answers_approvals() {
 
     assert_eq!(status, 403);
 
+    let unnamed = exchange(&address, "POST", "/v1/tasks/task-2/approve", &bearer(), "").await;
+
+    assert_eq!(unnamed.0, 400);
+
+    let named = json!({"approval": "approval-1"}).to_string();
+
     let (status, body) =
-        exchange(&address, "POST", "/v1/tasks/task-2/approve", &bearer(), "").await;
+        exchange(&address, "POST", "/v1/tasks/task-2/approve", &bearer(), &named).await;
 
     assert_eq!(status, 200);
     assert!(body.contains("\"state\":\"running\""), "{body}");

@@ -86,18 +86,20 @@ const OPERATIONS: [Operation; 9] = [
     },
     Operation {
         name: "task_approve",
-        description: "Approve the action a task this client started is waiting on.",
+        description: "Approve the action a task this client started is waiting on, named by the \
+                      approval ID task_read or approvals_list shows.",
         grant: Grant::Create,
         mutates: true,
-        input: task_input,
+        input: decision_input,
         run: approve,
     },
     Operation {
         name: "task_deny",
-        description: "Deny the action a task this client started is waiting on.",
+        description: "Deny the action a task this client started is waiting on, named by the \
+                      approval ID task_read or approvals_list shows.",
         grant: Grant::Create,
         mutates: true,
-        input: task_input,
+        input: decision_input,
         run: deny,
     },
     Operation {
@@ -133,6 +135,13 @@ fn schema(properties: Value, required: &[&str]) -> Value {
 
 fn task_input() -> Value {
     schema(json!({"task": {"type": "string"}}), &["task"])
+}
+
+fn decision_input() -> Value {
+    schema(
+        json!({"task": {"type": "string"}, "approval": {"type": "string"}}),
+        &["task", "approval"],
+    )
 }
 
 #[derive(Deserialize)]
@@ -173,12 +182,22 @@ struct TaskQuery {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Decision {
+    task: String,
+    approval: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ConversationQuery {
     conversation: String,
 }
 
 /// The most conversations one listing returns.
 const CONVERSATION_LIMIT: usize = 100;
+
+/// The most recent messages one conversation read returns.
+const MESSAGE_LIMIT: usize = 200;
 
 /// The configured client that TOKEN identifies.
 fn client(state: &State, token: &str) -> io::Result<String> {
@@ -366,10 +385,18 @@ fn task(state: &State, caller: Caller) -> io::Result<Value> {
 
 /// The action TASK is waiting on, as its approval prompt shows it, or null.
 fn waiting(task: &crate::state::Task) -> Value {
-    match task.approval.as_ref().filter(|approval| approval.decision.is_none()) {
-        Some(approval) => json!({"tool": approval.tool, "text": approval.text}),
-        None => Value::Null,
-    }
+    pending(task).map_or(
+        Value::Null,
+        |approval| json!({"id": approval.id, "tool": approval.tool, "text": approval.text}),
+    )
+}
+
+/// The undecided approval of a blocked task. Before the task blocks, its live prompt may still
+/// be answered elsewhere, and a decision here would be refused.
+fn pending(task: &crate::state::Task) -> Option<&crate::state::Approval> {
+    task.approval
+        .as_ref()
+        .filter(|approval| approval.decision.is_none() && task.status == TaskStatus::Blocked)
 }
 
 fn approve(state: &State, caller: Caller) -> io::Result<Value> {
@@ -380,20 +407,20 @@ fn deny(state: &State, caller: Caller) -> io::Result<Value> {
     decide(state, caller, krabb_core::task::Action::Deny)
 }
 
-/// Answers the action a task the caller started is waiting on. The decision applies to that
-/// saved action only, so it can never approve anything the caller did not see.
+/// Answers the approval a task the caller started is waiting on. The caller names the approval
+/// it read, so a late or repeated decision never lands on a different action asked for since.
 fn decide(state: &State, caller: Caller, action: krabb_core::task::Action) -> io::Result<Value> {
-    let request: TaskQuery = arguments(&caller)?;
+    let request: Decision = arguments(&caller)?;
 
     tasks::apply(state, &request.task, |store| {
         let task = owned(store, &caller.client, &request.task)?;
 
-        if waiting(task).is_null() {
+        if pending(task).is_none_or(|approval| approval.id != request.approval) {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, IDLE));
         }
 
         let command = krabb_core::task::Command {
-            id: format!("remote-decide-{}", task.revision),
+            id: format!("remote-decide-{}", request.approval),
             action,
             revision: task.revision,
             instruction: String::new(),
@@ -402,7 +429,7 @@ fn decide(state: &State, caller: Caller, action: krabb_core::task::Action) -> io
         store.control_task(&request.task, &command)
     })?;
 
-    task(state, caller)
+    task(state, Caller { arguments: json!({"task": request.task}), ..caller })
 }
 
 /// The caller's tasks that wait on an approval, oldest first.
@@ -414,16 +441,10 @@ fn approvals(state: &State, caller: Caller) -> io::Result<Value> {
     let waiting = store
         .tasks
         .values()
-        .filter(|task| {
-            task.origin.session.starts_with("remote-") && task.origin.source() == principal
-        })
-        .filter_map(|task| {
-            let approval = waiting(task);
-
-            (!approval.is_null()).then(|| {
-                json!({"task": task.id, "conversation": task.origin.session,
-                    "approval": approval})
-            })
+        .filter(|task| remote(task, &principal) && pending(task).is_some())
+        .map(|task| {
+            json!({"task": task.id, "conversation": task.origin.session,
+                "approval": waiting(task)})
         })
         .collect::<Vec<_>>();
 
@@ -465,10 +486,14 @@ fn conversation(state: &State, caller: Caller) -> io::Result<Value> {
         .filter(|session| own(session, &principal))
         .ok_or_else(|| not_found(UNSEEN))?;
 
-    let messages = session
+    let shown = session
         .messages
         .iter()
         .filter(|message| matches!(message.role, Role::User | Role::Assistant))
+        .collect::<Vec<_>>();
+
+    let messages = shown[shown.len().saturating_sub(MESSAGE_LIMIT)..]
+        .iter()
         .map(|message| {
             let text = message.content.iter().map(Content::render).collect::<Vec<_>>();
 
@@ -477,6 +502,11 @@ fn conversation(state: &State, caller: Caller) -> io::Result<Value> {
         .collect::<Vec<_>>();
 
     Ok(json!({"conversation": session.id, "context": session.context, "messages": messages}))
+}
+
+/// Whether TASK belongs to a remote conversation PRINCIPAL started.
+fn remote(task: &crate::state::Task, principal: &Principal) -> bool {
+    task.origin.session.starts_with("remote-") && task.origin.source() == *principal
 }
 
 /// Whether SESSION is a remote conversation PRINCIPAL started.
@@ -518,8 +548,7 @@ fn owned<'a>(store: &'a Store, client: &str, id: &str) -> io::Result<&'a crate::
         .get(id)
         .filter(|task| {
             // Only remote conversations: a client ID used locally too keeps its other tasks.
-            task.origin.session.starts_with("remote-")
-                && task.origin.source() == Principal::Client(client.to_owned())
+            remote(task, &Principal::Client(client.to_owned()))
         })
         .ok_or_else(|| not_found(MISSING))
 }
@@ -787,7 +816,8 @@ mod tests {
         let started = start(&state, ALPHA, "request-1").unwrap();
         let id = started["task"].as_str().unwrap().to_owned();
 
-        let idle = run(&state, ALPHA, "task_approve", json!({"task": id}));
+        let decision = json!({"task": id, "approval": "approval-1"});
+        let idle = run(&state, ALPHA, "task_approve", decision.clone());
 
         assert_eq!(idle.unwrap_err().to_string(), IDLE);
 
@@ -815,14 +845,19 @@ mod tests {
 
         let read = run(&state, ALPHA, "task_read", json!({"task": id})).unwrap();
 
+        assert_eq!(read["approval"]["id"], "approval-1");
         assert_eq!(read["approval"]["tool"], "file_write");
         assert_eq!(read["conversation"], started["conversation"]);
 
-        let stranger = run(&state, BETA, "task_approve", json!({"task": id}));
+        let stranger = run(&state, BETA, "task_approve", decision.clone());
 
         assert_eq!(stranger.unwrap_err().kind(), io::ErrorKind::NotFound);
 
-        run(&state, ALPHA, "task_deny", json!({"task": id})).unwrap();
+        let stale = run(&state, ALPHA, "task_approve", json!({"task": id, "approval": "old"}));
+
+        assert_eq!(stale.unwrap_err().to_string(), IDLE);
+
+        run(&state, ALPHA, "task_deny", decision).unwrap();
 
         let decided = state.sessions.lock().unwrap().tasks[&id].approval.clone().unwrap();
 

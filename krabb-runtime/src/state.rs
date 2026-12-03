@@ -10,7 +10,6 @@ pub(crate) use tasks::{
     TokensExhausted,
 };
 
-#[cfg(all(test, unix))]
 pub(crate) use tasks::Approval;
 
 pub use runs::{Receipt, Run, Target};

@@ -838,7 +838,7 @@ daemon unread, so the daemon decides the client, its agents, its tasks, and its
 conversations. It follows a task by reading it rather than by holding a turn open,
 listens on loopback unless `--public` is given, and bounds each address's request
 rate, the request size, and concurrent connections; see the
-[API plugin](../krabb-plugins/clients/api/README.md).
+[API plugin](../krabb-plugins/api/README.md).
 
 Channel plugins split outgoing text at Telegram, Discord, and WhatsApp message
 limits and retain normalized attachment metadata for providers. Telegram,
