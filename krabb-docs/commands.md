@@ -890,6 +890,12 @@ manage connected servers. Restart Krabb after a change so the model sees it. See
 Over HTTP, each request carries the client's token. With `--stdio`, an MCP client starts
 the command and sets `KRABB_MCP_TOKEN`.
 
+`krabb api serve [--listen 127.0.0.1:8790] [--public]` serves the client's granted
+[remote agents](configuration.md#remote-agents) over HTTP until interrupted, in
+Krabb's own shape and in the OpenAI-compatible one (`/v1/chat/completions`,
+`/v1/models`). An address other machines can reach needs `--public`. See the
+[API plugin](../krabb-plugins/clients/api/README.md).
+
 `krabb client token <id>` creates or replaces a remote client's bearer token,
 prints it once, and keeps only its hash (`--json` prints `{"client", "token"}`).
 `krabb a2a serve [--listen 127.0.0.1:8788]` serves the client's granted

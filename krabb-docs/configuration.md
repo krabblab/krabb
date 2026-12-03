@@ -418,6 +418,8 @@ All Krabb configuration variables use the `KRABB_` prefix:
 | `KRABB_A2A_CLIENT_SECRET` | OAuth client secret, kept in the credential vault |
 | `KRABB_A2A_SCOPE` | Optional space-separated OAuth scopes |
 | `KRABB_AG_UI_LISTEN` | Loopback AG-UI address; defaults to `127.0.0.1:8787` |
+| `KRABB_API_RATE` | Requests per minute from one address to `krabb api serve`; defaults to `60` |
+| `KRABB_API_WAIT` | Seconds an API request waits for a reply; defaults to `300` |
 | `KRABB_SANDBOX_RUNTIME` | `docker`, `podman`, or `off`; optional shell container that takes precedence over the OS sandbox and the host shell |
 | `KRABB_SANDBOX_IMAGE` | Locally available image used by the shell sandbox |
 
@@ -657,15 +659,18 @@ agents = ["travel"]
 `krabb client token partner` creates or replaces the client's token, prints it once,
 and saves only its hash as `token`. Restart Krabb with `krabb service restart` so it
 takes the new token. A remote client gets tools and the shell only when its entry
-sets `tools = true` or `shell = true`, whatever the preset. It cannot answer
-approval prompts, so its approval is `off` unless set to `auto`, and `prompt` is
-refused. With `off`, tools that change anything are refused and the turn continues.
+sets `tools = true` or `shell = true`, whatever the preset. Its approval is `off`
+unless set: tools that change anything are refused and the turn continues. With
+`prompt`, such an action waits in the client's task until the client approves or
+denies it, as `task_approve` and `task_deny`, or over the
+[API plugin](../krabb-plugins/clients/api/README.md#approvals); with `auto`, it runs.
 `grants` sets what a remote client may do with its agents: `read` lists them and
-reads the tasks the client started, and `create` also starts and cancels tasks. A
+reads the tasks, approvals, and conversations the client started, and `create` also
+starts and cancels tasks and answers their approvals. A
 client without `grants` has both, as in `grants = ["create"]`; an empty list is
 refused, and only remote clients take grants.
-[The MCP plugin](../krabb-plugins/mcp/README.md#serving-krabb-agents) serves these
-agents too. A remote client's ID cannot be a built-in client's, and it takes no
+[The MCP plugin](../krabb-plugins/mcp/README.md#serving-krabb-agents) and
+[the API plugin](../krabb-plugins/clients/api/README.md) serve these agents too. A remote client's ID cannot be a built-in client's, and it takes no
 `worktree`.
 Agent instructions guide the model, while grants, approvals, and tool settings are
 what Krabb enforces. [The A2A plugin](../krabb-plugins/a2a/README.md#server-mode)

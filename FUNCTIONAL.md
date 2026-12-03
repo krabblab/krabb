@@ -32,6 +32,7 @@ plugins and do not have separate manual checks.
 | AG-UI      | [ ]    |
 | A2A        | [ ]    |
 | Anthropic  | [x]    |
+| API        | [ ]    |
 | Browser    | [ ]    |
 | Codex      | [x]    |
 | Computer   | [ ]    |

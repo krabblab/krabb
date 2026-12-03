@@ -7,6 +7,7 @@ Semantic Versioning.
 
 ### Added
 
+- Call Krabb from any service or device over HTTP, including OpenAI-compatible routes.
 - Open several sessions as tabs in the TUI, switched with keys, `/tab`, or a click.
 - Keep files in the folders each OS expects; updating moves older homes there.
 - Run Krabb as a system service under its own account with `krabb service install --system`.

@@ -48,6 +48,7 @@ jobs:
       contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-acp') ||
       contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-tools') ||
       contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-mcp') ||
+      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-api') ||
       contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-ag-ui') ||
       contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-runner') ||
       contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-a2a') ||
@@ -130,6 +131,7 @@ jobs:
           choose BROWSER browser
           choose ACP acp tools
           choose MCP mcp
+          choose API api
           choose AG_UI ag-ui
           choose RUNNER runner a2a
           choose WHISPER whisper
@@ -197,6 +199,14 @@ jobs:
 
           "$PYTHON" krabb-plugins/mcp/tests/functional.py
           "$PYTHON" krabb-plugins/mcp/tests/serving.py
+
+      - name: API
+        if: ${{ !cancelled() && env.API == 'true' }}
+        run: |
+          cargo build --locked -p krabb-plugin-api
+
+          KRABB_API_PLUGIN="$BIN/krabb-plugin-api$EXE" \
+            "$PYTHON" krabb-plugins/clients/api/tests/functional.py
 
       - name: AG-UI
         if: ${{ !cancelled() && env.AG_UI == 'true' }}
