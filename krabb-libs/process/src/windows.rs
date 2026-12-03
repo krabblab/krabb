@@ -6,10 +6,11 @@ pub struct TerminalJob(Option<usize>);
 #[cfg(windows)]
 pub const CREATE_SUSPENDED: u32 = windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
 
-/// Starts a process with no console and in its own group, so closing the terminal that started
-/// it, or Ctrl+C there, does not end it.
+/// Starts a process with a hidden console of its own and in its own group, so closing the
+/// terminal that started it, or Ctrl+C there, does not end it, and the console programs it
+/// starts share the hidden console instead of opening windows.
 #[cfg(windows)]
-pub const DETACHED: u32 = windows_sys::Win32::System::Threading::DETACHED_PROCESS
+pub const DETACHED: u32 = windows_sys::Win32::System::Threading::CREATE_NO_WINDOW
     | windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
 
 #[cfg(windows)]
@@ -54,18 +55,17 @@ impl TerminalJob {
     }
 
     pub fn assign_and_resume(&self, process_id: u32) -> io::Result<()> {
-        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        self.assign(process_id)?;
+        resume(process_id)
+    }
+
+    /// Puts PROCESS_ID in this job.
+    fn assign(&self, process_id: u32) -> io::Result<()> {
+        use windows_sys::Win32::Foundation::CloseHandle;
 
         use windows_sys::Win32::System::{
-            Diagnostics::ToolHelp::{
-                CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First,
-                Thread32Next,
-            },
             JobObjects::AssignProcessToJobObject,
-            Threading::{
-                OpenProcess, OpenThread, PROCESS_SET_QUOTA, PROCESS_TERMINATE, ResumeThread,
-                THREAD_SUSPEND_RESUME,
-            },
+            Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE},
         };
 
         let process =
@@ -96,54 +96,7 @@ impl TerminalJob {
             return Err(error);
         }
 
-        // SAFETY: Snapshotting system thread entries returns an owned snapshot handle.
-        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
-
-        if snapshot == INVALID_HANDLE_VALUE {
-            return Err(io::Error::last_os_error());
-        }
-
-        // SAFETY: THREADENTRY32 is a C structure initialized before Thread32First.
-        let mut entry = unsafe { std::mem::zeroed::<THREADENTRY32>() };
-
-        entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
-
-        // SAFETY: `snapshot` is live and `entry` is writable for the duration of the call.
-        let mut has_entry = unsafe { Thread32First(snapshot, &mut entry) };
-
-        let mut thread_id = None;
-
-        while has_entry != 0 && thread_id.is_none() {
-            thread_id = (entry.th32OwnerProcessID == process_id).then_some(entry.th32ThreadID);
-
-            // SAFETY: `snapshot` and `entry` remain valid while enumerating this snapshot.
-            let next_entry = unsafe { Thread32Next(snapshot, &mut entry) };
-
-            has_entry = next_entry;
-        }
-
-        // SAFETY: `snapshot` is an owned handle returned by CreateToolhelp32Snapshot.
-        unsafe { CloseHandle(snapshot) };
-
-        let thread_id =
-            thread_id.ok_or_else(|| io::Error::other("The suspended process has no thread."))?;
-
-        // SAFETY: OpenThread receives a thread ID and requests only the resume right.
-        let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, thread_id) };
-
-        if thread.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-
-        // SAFETY: `thread` is live and has THREAD_SUSPEND_RESUME access.
-        let resumed = unsafe { ResumeThread(thread) };
-
-        let resume_error = (resumed == u32::MAX).then(io::Error::last_os_error);
-
-        // SAFETY: `thread` is an owned handle returned by OpenThread.
-        unsafe { CloseHandle(thread) };
-
-        resume_error.map_or(Ok(()), Err)
+        Ok(())
     }
 
     pub fn terminate(&self) -> bool {
@@ -199,18 +152,83 @@ mod windows_tests {
     }
 }
 
+/// Resumes the first thread of PROCESS_ID, started with [`CREATE_SUSPENDED`].
+#[cfg(windows)]
+fn resume(process_id: u32) -> io::Result<()> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+
+    use windows_sys::Win32::System::{
+        Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+        },
+        Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME},
+    };
+
+    // SAFETY: Snapshotting system thread entries returns an owned snapshot handle.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+
+    // SAFETY: THREADENTRY32 is a C structure initialized before Thread32First.
+    let mut entry = unsafe { std::mem::zeroed::<THREADENTRY32>() };
+
+    entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+
+    // SAFETY: `snapshot` is live and `entry` is writable for the duration of the call.
+    let mut has_entry = unsafe { Thread32First(snapshot, &mut entry) };
+
+    let mut thread_id = None;
+
+    while has_entry != 0 && thread_id.is_none() {
+        thread_id = (entry.th32OwnerProcessID == process_id).then_some(entry.th32ThreadID);
+
+        // SAFETY: `snapshot` and `entry` remain valid while enumerating this snapshot.
+        let next_entry = unsafe { Thread32Next(snapshot, &mut entry) };
+
+        has_entry = next_entry;
+    }
+
+    // SAFETY: `snapshot` is an owned handle returned by CreateToolhelp32Snapshot.
+    unsafe { CloseHandle(snapshot) };
+
+    let thread_id =
+        thread_id.ok_or_else(|| io::Error::other("The suspended process has no thread."))?;
+
+    // SAFETY: OpenThread receives a thread ID and requests only the resume right.
+    let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, thread_id) };
+
+    if thread.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+
+    // SAFETY: `thread` is live and has THREAD_SUSPEND_RESUME access.
+    let resumed = unsafe { ResumeThread(thread) };
+
+    let resume_error = (resumed == u32::MAX).then(io::Error::last_os_error);
+
+    // SAFETY: `thread` is an owned handle returned by OpenThread.
+    unsafe { CloseHandle(thread) };
+
+    resume_error.map_or(Ok(()), Err)
+}
+
 /// Resumes PROCESS_ID, started with [`CREATE_SUSPENDED`], inside a new job that ends it and every
 /// process it starts once the job is dropped. A `.cmd` program runs its real work in a child of
 /// cmd.exe, which stopping cmd.exe alone would leave running; keep the job with the child.
+/// Where no job can hold it, as under an outer job that allows no nesting, the process still
+/// runs, without one.
 #[cfg(windows)]
-pub fn contain(process_id: Option<u32>) -> io::Result<TerminalJob> {
+pub fn contain(process_id: Option<u32>) -> io::Result<Option<TerminalJob>> {
     let process_id = process_id.ok_or_else(|| io::Error::other("The process has no ID."))?;
-    let job = TerminalJob::new()?;
+    let job = TerminalJob::new().and_then(|job| job.assign(process_id).map(|()| job));
 
-    if let Err(error) = job.assign_and_resume(process_id) {
-        job.terminate();
-        return Err(error);
+    if let Err(error) = &job {
+        eprintln!("The process runs without a job that ends its children: {error}");
     }
 
-    Ok(job)
+    resume(process_id)?;
+
+    Ok(job.ok())
 }

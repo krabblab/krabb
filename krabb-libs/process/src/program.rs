@@ -13,14 +13,25 @@ pub fn program(name: impl AsRef<OsStr>) -> PathBuf {
     }
 }
 
+/// Whether NAME already ends in an extension Windows starts, so the search adds none. A name
+/// with another dot, such as `python3.11`, still gets one.
+pub fn starts(name: impl AsRef<OsStr>) -> bool {
+    Path::new(name.as_ref()).extension().and_then(OsStr::to_str).is_some_and(|extension| {
+        ["exe", "cmd", "bat", "com"].iter().any(|known| extension.eq_ignore_ascii_case(known))
+    })
+}
+
 fn find(name: &OsStr, search: Option<&OsStr>, extensions: &[&str]) -> PathBuf {
     let bare = Path::new(name);
 
-    if bare.components().count() != 1 || bare.extension().is_some() {
+    if bare.components().count() != 1 || starts(name) {
         return bare.to_path_buf();
     }
 
-    for directory in search.map(std::env::split_paths).into_iter().flatten() {
+    // A relative entry would depend on the working directory, which doctor's check does not see.
+    let directories = search.map(std::env::split_paths).into_iter().flatten();
+
+    for directory in directories.filter(|directory| directory.is_absolute()) {
         for extension in extensions {
             let mut file = name.to_os_string();
 

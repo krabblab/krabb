@@ -5,7 +5,7 @@ pub use confinement::{Confinement, Mechanism, SANDBOX_KEY, roots, supports};
 
 pub mod environment;
 mod program;
-pub use program::program;
+pub use program::{program, starts};
 
 pub mod caller;
 

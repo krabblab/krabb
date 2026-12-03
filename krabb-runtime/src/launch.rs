@@ -1032,7 +1032,21 @@ pub(crate) fn codex_auth() -> bool {
         command.env("CODEX_HOME", path);
     }
 
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(
+        &mut command,
+        krabb_process::CREATE_SUSPENDED,
+    );
+
     let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+
+    // An npm install runs Codex as node under cmd.exe; ending the job at the deadline ends both.
+    #[cfg(windows)]
+    let Ok(_tree) = krabb_process::contain(Some(child.id())) else {
+        let _ = child.kill();
+        let _ = child.wait();
         return false;
     };
 

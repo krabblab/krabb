@@ -554,7 +554,7 @@ struct Server {
     child: Child,
     /// An npm install runs Codex as node under cmd.exe, so the whole tree ends with the server.
     #[cfg(windows)]
-    _tree: krabb_process::TerminalJob,
+    _tree: Option<krabb_process::TerminalJob>,
     input: BufReader<ChildStdout>,
     output: ChildStdin,
     next: u64,
@@ -1105,7 +1105,17 @@ async fn spawn(command: &mut Command) -> std::io::Result<tokio::process::Child> 
 }
 
 async fn executable_output(command: &mut Command) -> std::io::Result<std::process::Output> {
-    spawn(command).await?.wait_with_output().await
+    #[cfg(windows)]
+    command.creation_flags(krabb_process::CREATE_SUSPENDED);
+
+    let child = spawn(command).await?;
+
+    // An npm install runs Codex as node under cmd.exe; if a timeout cuts the wait short, the
+    // job ends both.
+    #[cfg(windows)]
+    let _tree = krabb_process::contain(child.id())?;
+
+    child.wait_with_output().await
 }
 
 /// The Codex CLI to run. An npm install leaves only `codex.cmd` on Windows, which a bare

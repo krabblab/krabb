@@ -361,8 +361,18 @@ async fn check_with(account: &str, command: &str) -> krabb_core::Result<Value> {
 }
 
 async fn run_with(command: &str, args: &[String]) -> krabb_core::Result<Value> {
-    let output =
-        command_output(command, args, OUTPUT_LIMIT, OUTPUT_LIMIT).await.map_err(signal_error)?;
+    run_input(command, args, None).await
+}
+
+/// Runs signal-cli with INPUT, when given, on its standard input.
+async fn run_input(
+    command: &str,
+    args: &[String],
+    input: Option<&str>,
+) -> krabb_core::Result<Value> {
+    let output = command_output(command, args, input, OUTPUT_LIMIT, OUTPUT_LIMIT)
+        .await
+        .map_err(signal_error)?;
 
     if output.stdout.len() > OUTPUT_LIMIT || output.stderr.len() > OUTPUT_LIMIT {
         return Err(krabb_core::Error::Denied("signal-cli output exceeded the limit.".into()));
@@ -384,16 +394,31 @@ async fn run_with(command: &str, args: &[String]) -> krabb_core::Result<Value> {
 async fn command_output(
     command: &str,
     args: &[String],
+    input: Option<&str>,
     stdout_limit: usize,
     stderr_limit: usize,
 ) -> io::Result<Output> {
     // signal-cli ships on Windows only as `signal-cli.bat`, which a bare name does not start.
     let mut child = Command::new(krabb_process::program(command))
         .args(args)
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()?;
+
+    if let Some(input) = input {
+        let mut stdin = child.stdin.take().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::BrokenPipe, "signal-cli stdin was unavailable.")
+        })?;
+
+        // Closing the input once written lets signal-cli know the message is complete. A program
+        // that ends before reading it is judged by its exit and output below, not by the write.
+        match stdin.write_all(input.as_bytes()).await {
+            Err(error) if error.kind() != io::ErrorKind::BrokenPipe => return Err(error),
+            _ => drop(stdin),
+        }
+    }
 
     let mut stdout = child.stdout.take().ok_or_else(|| {
         io::Error::new(io::ErrorKind::BrokenPipe, "signal-cli stdout was unavailable.")
@@ -841,8 +866,9 @@ fn clear_redundant_receive_spool(inbox: &Inbox) -> krabb_core::Result<()> {
 
 #[cfg(all(test, unix))]
 async fn run_jsonl_with(command: &str, args: &[String]) -> krabb_core::Result<Vec<Value>> {
-    let output =
-        command_output(command, args, OUTPUT_LIMIT, OUTPUT_LIMIT).await.map_err(signal_error)?;
+    let output = command_output(command, args, None, OUTPUT_LIMIT, OUTPUT_LIMIT)
+        .await
+        .map_err(signal_error)?;
 
     if output.stdout.len() > OUTPUT_LIMIT || output.stderr.len() > OUTPUT_LIMIT {
         return Err(krabb_core::Error::Denied("signal-cli output exceeded the limit.".into()));
@@ -1046,7 +1072,9 @@ async fn send_with(
 
     let mut args = prefix.to_vec();
 
-    args.extend(["-a".into(), account.into(), "send".into(), "-m".into(), text.into()]);
+    // The text goes on standard input: Windows refuses line breaks in a `.bat` program's
+    // arguments, and signal-cli is one there.
+    args.extend(["-a".into(), account.into(), "send".into(), "--message-from-stdin".into()]);
 
     if let Some(doc) = &formatted {
         let styles = text_styles(doc);
@@ -1079,7 +1107,7 @@ async fn send_with(
         args.extend(["--".into(), chat.into()]);
     }
 
-    let mut result = run_with(command, &args).await?;
+    let mut result = run_input(command, &args, Some(text)).await?;
 
     if let Some(reply) = Reply::from_parts(&result["timestamp"], &Value::Null, Some(text)) {
         result["references"] = json!([reply]);
@@ -1257,8 +1285,9 @@ async fn get_attachment(
 async fn fetch(command: &str, args: &[String]) -> krabb_core::Result<Vec<u8>> {
     let encoded_limit = MEDIA_LIMIT.saturating_add(2) / 3 * 4;
 
-    let output =
-        command_output(command, args, encoded_limit, OUTPUT_LIMIT).await.map_err(signal_error)?;
+    let output = command_output(command, args, None, encoded_limit, OUTPUT_LIMIT)
+        .await
+        .map_err(signal_error)?;
 
     if output.stdout.len() > encoded_limit || output.stderr.len() > OUTPUT_LIMIT {
         return Err(krabb_core::Error::Denied("signal-cli output exceeded the limit.".into()));
@@ -1768,11 +1797,16 @@ mod tests {
         assert_eq!(poll["events"][0]["text"], "hello");
         assert_eq!(poll["events"][1]["text"], "world");
 
+        // The message arrives on standard input, line breaks included.
         let sent = send_with(
             "+1000",
-            &json!({"chat":"+2000","text":"hello"}),
+            &json!({"chat":"+2000","text":"hello\nworld"}),
             "sh",
-            &["-c".into(), "printf '%s' '{\"sent\":true}'".into()],
+            &[
+                "-c".into(),
+                "test \"$(cat)\" = \"$(printf 'hello\\nworld')\" && printf '%s' '{\"sent\":true}'"
+                    .into(),
+            ],
         )
         .await
         .unwrap();
@@ -1788,13 +1822,13 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(sent["output"], "-a\n+1000\nsend\n-m\nhello\n--group-id\ngroup\n");
+        assert_eq!(sent["output"], "-a\n+1000\nsend\n--message-from-stdin\n--group-id\ngroup\n");
 
         let sent = send_with(
             "+1000",
             &json!({"chat":"+2000","format":"markdown","text":"👋 **bold** *italic* ~~old~~ `code` [repo](https://example.com)\n\n> quote"}),
             "sh",
-            &["-c".into(), "printf '%s\\n' \"$@\"".into(), "signal-cli".into()],
+            &["-c".into(), "printf '%s\\n' \"$(cat)\" \"$@\"".into(), "signal-cli".into()],
         ).await.unwrap();
 
         let output = sent["output"].as_str().unwrap();

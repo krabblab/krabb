@@ -4737,7 +4737,10 @@ fn validates_manifests_and_environment() {
         }));
     }
 
-    assert!(!values.iter().any(|(key, _)| { matches!(key.as_str(), "HOME" | "USERPROFILE") }));
+    // Unix's HOME stays with the plugins that need it; Windows' profile folders are part of the
+    // system environment every plugin gets, as Windows programs need them to run.
+
+    assert!(!values.iter().any(|(key, _)| key == "HOME"));
     assert!(!values.iter().any(|(key, _)| key == "KRABB_BROWSER_EGRESS_PROXY"));
 }
 
