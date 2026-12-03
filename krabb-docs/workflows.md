@@ -33,6 +33,8 @@ krabb init
 krabb status
 ```
 
+### Pinned Installs
+
 To pin exactly what you install, as in CI, scripts, or a fleet of machines, use the
 installer attached to that release instead of the one on `main`, with the release you want
 in place of `v0.1.0`. It installs that release without `KRABB_VERSION`, and the release's
