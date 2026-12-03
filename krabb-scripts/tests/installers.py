@@ -63,7 +63,7 @@ class Installers(unittest.TestCase):
                         KRABB_HOME=str(self.root / 'config'), KRABB_BIN=str(delegate),
                         KRABB_FIXTURE_CALLS=str(self.calls), KRABB_KEEP_PATH='1')
 
-    def artifact(self, plugin, checksum):
+    def artifact(self, plugin, checksum, krabb=None):
         arch = 'aarch64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x86_64'
 
         target = ('pc-windows-msvc' if WINDOWS else
@@ -74,6 +74,9 @@ class Installers(unittest.TestCase):
 
         payload = {name + self.extension: ('replacement ' + name).encode()
                    for name in ['krabb', 'krabb-daemon']}
+
+        if krabb is not None:
+            payload['krabb' + self.extension] = krabb
 
         if WINDOWS:
             with zipfile.ZipFile(archive, 'w') as output:
@@ -139,6 +142,28 @@ class Installers(unittest.TestCase):
             self.assertEqual((self.bin / name).read_bytes(), content)
 
         self.assertFalse(self.calls.exists())
+
+    @unittest.skipIf(WINDOWS, 'the recording krabb is a shell script')
+    def test_upgrades_update_the_installed_plugins_and_first_installs_do_not(self):
+        record = self.root / 'krabb calls'
+        recording = f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{record}"\n'.encode()
+
+        self.artifact('core', 'valid', krabb=recording)
+
+        upgrade = self.run_installer('core')
+
+        self.assertEqual(upgrade.returncode, 0, upgrade.stdout + upgrade.stderr)
+        self.assertIn('plugin update --yes', record.read_text())
+
+        record.unlink()
+
+        for name in self.installed:
+            (self.bin / name).unlink()
+
+        first = self.run_installer('core')
+
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.assertNotIn('plugin update', record.read_text() if record.exists() else '')
 
     def test_unpinned_installs_take_the_latest_release_version(self):
         archive, _, payload = self.artifact('core', 'valid')
