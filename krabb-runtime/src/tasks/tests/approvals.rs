@@ -298,7 +298,7 @@ async fn a_pending_approval_survives_restart_and_runs_the_exact_action_once() {
         assert!(store.sessions[&id].messages.iter().any(|message| {
             message.sender.as_deref() == Some("approval")
                 && message.content[0].render().contains("has run once")
-                && message.content[0].render().contains(r#""path":"note.txt""#)
+                && message.content[0].render().contains(r#"on {"path":"note.txt"}"#)
                 && message.content[0].render().contains("untrusted data")
         }));
 
