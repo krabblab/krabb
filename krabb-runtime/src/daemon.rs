@@ -17,7 +17,7 @@ pub(crate) async fn serve_controlled(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Settled before anything is read, because restoring replaces the configuration too.
     if upgrade::settles_updates() && upgrade::state(root).is_dir() {
-        match upgrade::recover(root, &service_path(), upgrade::Caller::Daemon).await {
+        match upgrade::recover(root, &home_service(root), upgrade::Caller::Daemon).await {
             Ok(Some(outcome)) => {
                 info!(kept = %outcome.kept, to = %outcome.to, "Recovered an interrupted update.");
 

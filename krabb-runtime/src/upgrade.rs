@@ -129,7 +129,7 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
             return Err(interrupted::BUSY.into());
         };
 
-        snapshot::rollback(root, &service_path(), options.yes || moved, json).await?;
+        snapshot::rollback(root, &home_service(root), options.yes || moved, json).await?;
 
         // A cancelled rollback keeps its recovery point, and with it what status reports.
         if snapshot::load(root)?.is_none() {
@@ -202,7 +202,7 @@ fn inspect(root: &Path) -> Result<(), PluginError> {
             "version": VERSION,
             "schema": {"from": plan.from, "to": plan.to, "steps": plan.steps},
             "protocol": Protocol::CURRENT,
-            "definition": definition::stale(&service_path()).is_some(),
+            "definition": definition::stale(&home_service(root)).is_some(),
         })
     );
 
@@ -219,7 +219,7 @@ async fn update(
     use crate::channel::{Channel, Record};
 
     // An interrupted update is settled first, so this one starts from a working installation.
-    interrupted::before_update(root, &service_path(), json).await?;
+    interrupted::before_update(root, &home_service(root), json).await?;
 
     let record = crate::channel::current()?;
 
@@ -391,7 +391,7 @@ async fn install(
         None => (VERSION.to_owned(), version.clone()),
     };
 
-    let service = service_path();
+    let service = home_service(root);
     let running = service.is_file() && running()?;
 
     if !running && control_at("plugin.active", serde_json::json!({}), root).await?.is_some() {

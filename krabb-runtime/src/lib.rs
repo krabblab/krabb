@@ -2108,7 +2108,9 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Unit tests run commands against the developer's own home and service, which recovery
     // must never restore or start; recovery itself is tested on temporary homes.
     if recovers(&cli.command) && !cfg!(test) {
-        upgrade::before_command(&home(), &service_path(), json).await?;
+        let root = home();
+
+        upgrade::before_command(&root, &home_service(&root), json).await?;
     }
 
     if moves(&cli.command) && !cfg!(test) {
@@ -2736,6 +2738,17 @@ fn service_managed(root: &Path) -> Result<bool, PluginError> {
     Ok(service.is_file()
         && serves(&service, root)
         && service_manager_state()? == ServiceState::Active)
+}
+
+/// The service definition for ROOT's daemon. A service that runs another home, such as a
+/// second install beside this one, belongs to that home, so ROOT sees no service and its
+/// updates and recovery never stop or start it.
+fn home_service(root: &Path) -> PathBuf {
+    service_for(service_path(), root)
+}
+
+fn service_for(service: PathBuf, root: &Path) -> PathBuf {
+    if service.is_file() && !serves(&service, root) { PathBuf::new() } else { service }
 }
 
 /// Whether the service definition at SERVICE sets `KRABB_HOME` to ROOT.

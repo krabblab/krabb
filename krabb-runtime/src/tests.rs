@@ -1682,15 +1682,22 @@ fn plugin_install_failures_point_to_the_daily_application_log() {
 
 #[test]
 fn plugin_install_guidance_uses_the_service_state() {
+    use super::plugins::Hosting;
+
     assert_eq!(
-        super::plugin_service_guidance(false),
+        super::plugin_service_guidance(Hosting::Nothing),
         "The Krabb service is not installed.\nRun every plugin in the background with `krabb \
          service install`."
     );
 
     assert_eq!(
-        super::plugin_service_guidance(true),
+        super::plugin_service_guidance(Hosting::Service),
         "Activate the new plugins with `krabb service restart`."
+    );
+
+    assert_eq!(
+        super::plugin_service_guidance(Hosting::OtherHome),
+        "Activate the new plugins by restarting `krabb-daemon`."
     );
 }
 
@@ -14412,6 +14419,29 @@ fn restarts_go_through_the_service_only_for_the_home_it_runs() {
     assert!(super::serves(&service, &root));
 
     assert!(!super::serves(&service, &other));
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn updates_leave_a_service_that_runs_another_home_alone() {
+    let root = test_root("service-for");
+    let other = root.join("other");
+    let service = root.join("units/krabb.service");
+
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::create_dir_all(service.parent().unwrap()).unwrap();
+
+    assert_eq!(super::service_for(service.clone(), &root), service);
+
+    let environment = [("KRABB_HOME".to_owned(), root.display().to_string())];
+
+    std::fs::write(&service, super::service_text(Path::new("/usr/local/bin/krabb"), &environment))
+        .unwrap();
+
+    assert_eq!(super::service_for(service.clone(), &root), service);
+
+    assert!(!super::service_for(service.clone(), &other).is_file());
 
     let _ = std::fs::remove_dir_all(root);
 }
