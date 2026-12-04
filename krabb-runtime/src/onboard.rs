@@ -25,19 +25,16 @@ pub(crate) enum Step {
 const ALL: [Step; 6] =
     [Step::Home, Step::Provider, Step::Preset, Step::Hatch, Step::Channel, Step::Service];
 
-/// The presets init offers, the owner's default first so Enter picks it, each with its
-/// one-line promise.
+/// The presets init offers, from the least freedom to the most, so Enter picks the safest,
+/// each with its one-line promise.
 const PRESETS: [(crate::access::Preset, &str); 5] = [
-    (Preset::Loose, "Loose: everything runs except installs, admin rights, and settings changes"),
-    (
-        Preset::Standard,
-        "Standard: reads, web pages, workspace writes, and read-only commands run; the rest asks",
-    ),
-    (Preset::Hardened, "Hardened: only reads and web pages run; every change asks"),
-    (Preset::Restricted, "Restricted: no tools; Krabb only talks"),
+    (Preset::Restricted, "Restricted: chats only, no tools"),
+    (Preset::Hardened, "Hardened: reads and browses; asks before any change"),
+    (Preset::Standard, "Standard: reads, browses, and edits the workspace; asks for the rest"),
+    (Preset::Loose, "Loose: does almost anything; asks before installs, admin, and settings"),
     (
         Preset::Unrestricted,
-        "Unrestricted: everything runs without asking, across the whole machine, at your risk",
+        "Unrestricted: does anything on this machine without asking, at your risk",
     ),
 ];
 
@@ -105,7 +102,7 @@ const OTHER_HOME_SERVICE: &str = "The background service runs another Krabb home
 
 const TERMINAL: [Offer; 1] = [offer("Tools", "tools")];
 
-const YES_LATER: [&str; 2] = ["Yes", "Not now"];
+const YES_SKIP: [&str; 2] = ["Yes", "Skip"];
 
 /// How many listed models a choice shows, so a long catalog stays readable.
 const CHOICES: usize = 20;
@@ -143,13 +140,16 @@ pub(crate) async fn run(args: InitArgs, json: bool) -> Result<(), Error> {
         named: args.steps.clone(),
         interactive,
         started: false,
+        place: (0, steps.len()),
     };
 
     if interactive {
         println!("Let's set up your Krabb.");
     }
 
-    for step in steps {
+    for (index, step) in steps.into_iter().enumerate() {
+        guide.place.0 = index + 1;
+
         let flow = match step {
             Step::Home => guide.home()?,
             Step::Provider => guide.provider(args.provider.as_deref()).await?,
@@ -235,6 +235,17 @@ fn plan(args: &InitArgs, interactive: bool) -> Result<Vec<Step>, String> {
     }
 
     Ok(steps)
+}
+
+/// A step's title after a Coral bar, which fills the line height so it looks centred in any
+/// font, with its place in the run when the run has several steps.
+fn heading(title: &str, (number, total): (usize, usize), color: bool) -> String {
+    let title = accent(&format!("▌ {title}"), color);
+
+    match total {
+        0 | 1 => title,
+        _ => format!("{title} {}", dim(&format!("({number}/{total})"), color)),
+    }
 }
 
 /// The preset NAME names.
@@ -347,11 +358,13 @@ struct Guide {
     interactive: bool,
     /// Whether the service step started the service, which may not report running at once.
     started: bool,
+    /// The running step's number and how many steps this run has.
+    place: (usize, usize),
 }
 
 impl Guide {
     fn section(&mut self, title: &str) {
-        println!("\n{}", accent(title, self.color));
+        println!("\n{}", heading(title, self.place, self.color));
         self.spaced = true;
     }
 
@@ -420,13 +433,14 @@ impl Guide {
         Ok(Flow::Next)
     }
 
-    /// Saves the security preset FLAG names, or asks for one with the owner's default first. A home that
-    /// already has a preset keeps it unless the step was named.
+    /// Saves the security preset FLAG names, or asks for one from the least freedom to the most.
+    /// A home that already has a preset keeps it unless the step was named.
     fn preset(&mut self, flag: Option<&str>) -> Result<Flow, Error> {
         self.require_home()?;
         self.section("Security");
 
-        let current = crate::load_config_at(&self.root)?.preset;
+        let config = crate::load_config_at(&self.root)?;
+        let current = config.preset;
 
         if let Some(current) = current.filter(|_| flag.is_none() && !self.named(Step::Preset)) {
             self.done(&format!("Security preset: {current}."));
@@ -440,7 +454,10 @@ impl Guide {
             None => {
                 let mut options = PRESETS.map(|(_, line)| line).to_vec();
 
-                options.push("Not now: keep the current settings");
+                let kept = crate::access::layered(&config, Role::Owner, None).preset;
+                let skip = format!("Skip: keep {kept}, the current preset");
+
+                options.push(&skip);
 
                 match self.ask("How much may Krabb do without asking?", &options)? {
                     None => return Ok(Flow::Stop),
@@ -515,7 +532,7 @@ impl Guide {
 
         eprintln!("{question}{rule}");
 
-        let options = ["Write it now: sudo asks for your password", "Not now"];
+        let options = ["Write it now: sudo asks for your password", "Skip"];
 
         match crate::choice::pick(&options, 0)? {
             None => Ok(Flow::Stop),
@@ -560,7 +577,7 @@ impl Guide {
 
         eprintln!("{question}");
 
-        match crate::choice::pick(&["Register it now", "Not now"], 0)? {
+        match crate::choice::pick(&["Register it now", "Skip"], 0)? {
             None => Ok(Flow::Stop),
 
             Some(0) => {
@@ -798,7 +815,7 @@ impl Guide {
             return Ok(Flow::Next);
         }
 
-        match self.ask("Give your Krabb a personality now?", &YES_LATER)? {
+        match self.ask("Give your Krabb a personality now?", &YES_SKIP)? {
             None => Ok(Flow::Stop),
 
             Some(0) => {
@@ -992,7 +1009,7 @@ impl Guide {
         let (question, options) = if installed {
             ("Replace the background service that is already installed?", ["Keep it", "Replace it"])
         } else {
-            ("Keep your Krabb running in the background?", YES_LATER)
+            ("Keep your Krabb running in the background?", YES_SKIP)
         };
 
         let write = if installed && !self.named(Step::Service) {
@@ -1161,7 +1178,7 @@ impl Guide {
         }
 
         let running = self.started
-            || (crate::service_path().is_file()
+            || (crate::home_service(&self.root).is_file()
                 && matches!(crate::service_manager_state(), Ok(crate::ServiceState::Active)));
 
         let status = serde_json::json!({});

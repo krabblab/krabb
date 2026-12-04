@@ -610,16 +610,37 @@ async fn execute(
 
     drain.abort();
 
+    // The step fails over any failed tool call, so the task never reports success over it, and
+    // its reason names the failure instead of a generic error.
     if let Some(error) = failures.lock().map_err(|_| "Task failure lock is poisoned.")?.first() {
-        return Err(error.clone().into());
+        return Err(Box::new(krabb_core::Error::Denied(stopped(error))));
     }
 
     reply.map(|reply| reply.model)
 }
 
+/// Why a step stopped over the tool failure ERROR.
+fn stopped(error: &str) -> String {
+    format!("The step stopped because a tool call failed: {}", error.trim())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_tool_call_names_itself_as_the_reason() {
+        let reason = stopped("The isolated desktop is already owned by another session. ");
+        let error = krabb_core::Error::Denied(reason.clone());
+
+        assert_eq!(
+            reason,
+            "The step stopped because a tool call failed: The isolated desktop is already owned \
+             by another session."
+        );
+
+        assert_eq!(crate::failure::classify(&error).kind, krabb_core::failure::Kind::Denied);
+    }
 
     fn task() -> Task {
         let route = routing::Route {

@@ -173,10 +173,21 @@ fn answer(settled: Option<&Value>, task: &str) -> Result<String, Fault> {
         Stage::Replied => Ok(read["text"].as_str().unwrap_or_default().to_owned()),
         Stage::Approval => Ok(approval(read, task)),
 
-        _ => Err(Fault::new(
-            502,
-            format!("Krabb's task {task} ended without a reply ({}).", read["state"]),
-        )),
+        _ => Err(Fault::new(502, ended(read, task))),
+    }
+}
+
+fn ended(read: &Value, task: &str) -> String {
+    let state = read["state"].as_str().unwrap_or("unknown");
+
+    match read["reason"].as_str() {
+        Some(reason) => {
+            let end = if reason.ends_with(['.', '!', '?']) { "" } else { "." };
+
+            format!("Krabb's task {task} stopped without a reply ({state}): {reason}{end}")
+        }
+
+        None => format!("Krabb's task {task} ended without a reply ({state})."),
     }
 }
 
@@ -310,6 +321,13 @@ mod tests {
 
         assert_eq!(answer(Some(&failed), "task-1").unwrap_err().status, 502);
         assert_eq!(answer(None, "task-1").unwrap_err().status, 504);
+
+        let stopped = json!({"state": "blocked", "text": null, "approval": null,
+            "reason": "The turn exceeds the model's input budget."});
+        let fault = answer(Some(&stopped), "task-1").unwrap_err();
+
+        assert_eq!(fault.status, 502);
+        assert!(fault.message.ends_with("(blocked): The turn exceeds the model's input budget."));
     }
 
     #[test]

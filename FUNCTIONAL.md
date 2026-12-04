@@ -28,23 +28,23 @@ plugins and do not have separate manual checks.
 
 | Plugin     | Tested |
 | ---------- | ------ |
-| ACP        | [ ]    |
-| AG-UI      | [ ]    |
-| A2A        | [ ]    |
+| ACP        | [x]    |
+| AG-UI      | [x]    |
+| A2A        | [x]    |
 | Anthropic  | [x]    |
-| API        | [ ]    |
-| Browser    | [ ]    |
+| API        | [x]    |
+| Browser    | [x]    |
 | Codex      | [x]    |
-| Computer   | [ ]    |
+| Computer   | [x]    |
 | Discord    | [x]    |
 | Gemini     | [x]    |
-| Local      | [ ]    |
-| MCP        | [ ]    |
+| Local      | [x]    |
+| MCP        | [x]    |
 | Memory     | [x]    |
 | Ollama     | [x]    |
 | OpenAI     | [x]    |
 | OpenRouter | [x]    |
-| Runner     | [ ]    |
+| Runner     | [x]    |
 | Scheduler  | [x]    |
 | Signal     | [x]    |
 | Slack      | [x]    |
@@ -53,4 +53,4 @@ plugins and do not have separate manual checks.
 | Tools      | [x]    |
 | TUI        | [x]    |
 | WhatsApp   | [x]    |
-| Whisper    | [ ]    |
+| Whisper    | [x]    |

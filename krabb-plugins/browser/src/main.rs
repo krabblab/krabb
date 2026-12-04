@@ -458,9 +458,14 @@ async fn handle(
 async fn open(state: &mut BrowserState, owner: &str) -> krabb_core::Result<Value> {
     expire_sessions(state).await?;
 
-    if state.sessions.len() >= SESSION_LIMIT {
-        return Err(denied("Browser session capacity is full."));
-    }
+    // A full browser gives up OWNER's least recently used session, and only once the new one is
+    // open: a model that opened a session and forgot it would otherwise lock itself out until
+    // the idle timeout. Another conversation's sessions are never closed for it.
+    let replaced = if state.sessions.len() >= SESSION_LIMIT {
+        Some(oldest_owned(&state.sessions, owner).ok_or_else(|| denied(FULL))?)
+    } else {
+        None
+    };
 
     let session_id = session_id()?;
     let worker = worker(state).await?;
@@ -471,11 +476,39 @@ async fn open(state: &mut BrowserState, owner: &str) -> krabb_core::Result<Value
         BrowserSession { owner: owner.into(), last_used: Instant::now() },
     );
 
-    Ok(json!({
+    // A replaced session the worker cannot close is forgotten anyway, as an idle one is, so it
+    // never stays the oldest and locks this conversation out again.
+    if let Some(replaced) = &replaced
+        && close_session(state, replaced).await.is_err()
+    {
+        state.sessions.remove(replaced);
+    }
+
+    let mut opened = json!({
         "session_id": session_id,
         "tab_id": result["tab_id"],
         "viewport": result["viewport"]
-    }))
+    });
+
+    if let Some(replaced) = replaced {
+        opened["closed_session_id"] = json!(replaced);
+    }
+
+    Ok(opened)
+}
+
+async fn close_session(state: &mut BrowserState, session_id: &str) -> krabb_core::Result<()> {
+    if let Some(worker) = state.worker.as_mut() {
+        worker.call("browser_close", json!({"session_id": session_id})).await?;
+    }
+
+    state.sessions.remove(session_id);
+
+    if state.sessions.is_empty() {
+        state.worker = None;
+    }
+
+    Ok(())
 }
 
 async fn close(state: &mut BrowserState, owner: &str, params: &Value) -> krabb_core::Result<Value> {
@@ -497,6 +530,17 @@ async fn close(state: &mut BrowserState, owner: &str, params: &Value) -> krabb_c
     }
 
     Ok(json!({"closed": true}))
+}
+
+const FULL: &str = "Other conversations are using every browser session. One frees up when it \
+                    closes or after ten idle minutes.";
+
+fn oldest_owned(sessions: &BTreeMap<String, BrowserSession>, owner: &str) -> Option<String> {
+    sessions
+        .iter()
+        .filter(|(_, session)| session.owner == owner)
+        .min_by_key(|(_, session)| session.last_used)
+        .map(|(id, _)| id.clone())
 }
 
 async fn expire_sessions(state: &mut BrowserState) -> krabb_core::Result<()> {
@@ -591,7 +635,8 @@ fn object_schema(properties: Value, required: &[&str]) -> Value {
 #[cfg(all(test, unix))]
 mod tests {
     use super::{
-        BrowserSession, BrowserState, SESSION_LIMIT, Worker, handle, session_id, tool_specs,
+        BrowserSession, BrowserState, SESSION_LIMIT, Worker, handle, oldest_owned, session_id,
+        tool_specs,
     };
 
     use krabb_core::types::Request;
@@ -793,6 +838,98 @@ mod tests {
 
         assert!(state.sessions.is_empty());
         assert!(state.worker.is_none());
+    }
+
+    #[test]
+    fn a_full_browser_gives_up_only_the_callers_own_oldest_session() {
+        let now = Instant::now();
+
+        let session = |owner: &str, age: u64| BrowserSession {
+            owner: owner.into(),
+            last_used: now - Duration::from_secs(age),
+        };
+
+        let mut state = BrowserState::default();
+
+        state.sessions.insert("old".into(), session("owner-a", 30));
+        state.sessions.insert("new".into(), session("owner-a", 5));
+        state.sessions.insert("theirs".into(), session("owner-b", 60));
+
+        assert_eq!(oldest_owned(&state.sessions, "owner-a").as_deref(), Some("old"));
+        assert_eq!(oldest_owned(&state.sessions, "owner-c"), None, "others' sessions stay open");
+    }
+
+    #[tokio::test]
+    async fn opening_on_a_full_browser_replaces_only_the_callers_oldest_session() {
+        async fn open(
+            state: &Mutex<BrowserState>,
+            owner: &str,
+        ) -> krabb_core::Result<Option<krabb_core::types::Response>> {
+            let request = Request::call(
+                5,
+                "browser_open",
+                json!({"host":{"session":owner,"turn":"turn-1"},"arguments":{}}),
+            );
+
+            handle(state, request).await
+        }
+
+        let now = Instant::now();
+
+        let session = |owner: &str, age: u64| BrowserSession {
+            owner: owner.into(),
+            last_used: now - Duration::from_secs(age),
+        };
+
+        let mut sessions = BTreeMap::new();
+
+        sessions.insert("old".into(), session("owner-a", 30));
+        sessions.insert("new".into(), session("owner-a", 5));
+
+        let state = Mutex::new(BrowserState { worker: Some(lifecycle_worker().await), sessions });
+        let opened = open(&state, "owner-a").await.unwrap().unwrap().result.unwrap();
+
+        assert_eq!(opened["closed_session_id"], "old");
+        assert_eq!(state.lock().await.sessions.len(), SESSION_LIMIT);
+
+        let refusing = fake_worker(
+            r#"while IFS= read -r line; do
+                id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+                case "$line" in
+                    *browser_open*) printf '{"id":%s,"ok":true,"result":{"tab_id":"tab-2"}}\n' "$id" ;;
+                    *) printf '{"id":%s,"ok":false,"error":"close failed"}\n' "$id" ;;
+                esac
+            done"#,
+        );
+
+        let worker = Worker::start_with(&refusing, "unused", Duration::from_millis(100)).await;
+        let mut sessions = BTreeMap::new();
+
+        sessions.insert("stuck".into(), session("owner-a", 30));
+        sessions.insert("other".into(), session("owner-a", 5));
+
+        let state = Mutex::new(BrowserState { worker: Some(worker.unwrap()), sessions });
+
+        open(&state, "owner-a").await.unwrap().unwrap();
+
+        assert!(
+            !state.lock().await.sessions.contains_key("stuck"),
+            "a session the worker cannot close is forgotten, so it never locks the caller out"
+        );
+
+        let mut sessions = BTreeMap::new();
+
+        sessions.insert("b1".into(), session("owner-b", 30));
+        sessions.insert("b2".into(), session("owner-b", 5));
+
+        let state = Mutex::new(BrowserState { worker: Some(lifecycle_worker().await), sessions });
+        let refused = open(&state, "owner-a").await;
+
+        assert!(
+            refused.is_err() || refused.unwrap().is_some_and(|response| response.error.is_some())
+        );
+
+        assert_eq!(state.lock().await.sessions.len(), SESSION_LIMIT);
     }
 
     #[test]

@@ -4,6 +4,10 @@ use krabb_core::operation::{Receipt, Spec, Start, State};
 const POLL_SECONDS: u64 = 5;
 const POLL_DOUBLINGS: u32 = 6;
 const POLL_LIMIT: u64 = 300;
+
+/// Failed checks after which a cancelled task stops following its operation, about half an
+/// hour with the backoff: nobody waits on its result, and the remote may be gone for good.
+const CANCELLED_CHECKS: u32 = 12;
 /// Spreads inspections of different operations by up to 20% so they do not align.
 const SPREAD_PERCENT: u64 = 21;
 
@@ -44,6 +48,9 @@ pub(crate) struct Operation {
     /// The person's answer for a remote task that waits for input, until it is sent once.
     #[serde(default)]
     pub input: Option<String>,
+    /// Failed checks since the task was cancelled, which end the following once they add up.
+    #[serde(default)]
+    pub cancelled_failures: u32,
 }
 
 impl Operation {
@@ -164,6 +171,7 @@ impl Store {
             receipt: None,
             cancel_sent: false,
             input: None,
+            cancelled_failures: 0,
             polls: 0,
             failures: 0,
             accepted: None,
@@ -559,6 +567,30 @@ impl Store {
             let operation = task.operation.as_mut().unwrap();
             operation.failures = operation.failures.saturating_add(1);
             task.next = at.saturating_add(delay(key, operation.failures));
+
+            if matches!(task.status, TaskStatus::Cancelling | TaskStatus::Cancelled) {
+                operation.cancelled_failures = operation.cancelled_failures.saturating_add(1);
+            }
+
+            if operation.cancelled_failures >= CANCELLED_CHECKS {
+                // The remote effect is unconfirmed, so the task stays flagged for review.
+                operation.phase = Phase::Uncertain;
+                task.status = TaskStatus::Cancelled;
+                task.uncertain = true;
+                task.updated = now();
+                task.revision = task.revision.saturating_add(1);
+                task.notice = Some(Notice {
+                    id: format!("{id}-operation-{}", task.revision),
+                    text: concat!(
+                        "Krabb stopped checking the cancelled task's remote operation after ",
+                        "repeated failures, so it may still run on the remote agent."
+                    )
+                    .into(),
+                    model: false,
+                });
+
+                return;
+            }
 
             let running = task.status == TaskStatus::Running;
 

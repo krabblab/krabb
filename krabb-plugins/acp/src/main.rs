@@ -191,7 +191,13 @@ async fn run_command(
     command: PathBuf,
     args: Vec<String>,
 ) -> krabb_core::Result<Value> {
-    let mut updates = Updates { emitter, pending: String::new(), text: String::new(), emitted: 0 };
+    let mut updates = Updates {
+        emitter,
+        pending: String::new(),
+        text: String::new(),
+        emitted: 0,
+        replaying: false,
+    };
 
     let workspace = std::fs::canonicalize(&request.workspace).map_err(|error| {
         krabb_core::Error::Denied(format!("The ACP workspace is unavailable: {error}."))
@@ -276,14 +282,19 @@ async fn run_command(
     }
 
     let setup = if let Some(session_id) = &request.session {
-        agent
+        updates.replaying = true;
+
+        let loaded = agent
             .rpc(
                 1,
                 "session/load",
                 json!({"sessionId": session_id, "cwd": workspace, "mcpServers": []}),
                 &mut updates,
             )
-            .await?
+            .await;
+
+        updates.replaying = false;
+        loaded?
     } else {
         agent
             .rpc(1, "session/new", json!({"cwd": workspace, "mcpServers": []}), &mut updates)
@@ -575,6 +586,9 @@ struct Updates<'a> {
     pending: String,
     text: String,
     emitted: usize,
+    /// Whether the agent is replaying a loaded session's history, which an earlier turn already
+    /// showed when it happened.
+    replaying: bool,
 }
 
 impl Updates<'_> {
@@ -592,6 +606,10 @@ impl Updates<'_> {
 }
 
 async fn stream_update(update: &Value, updates: &mut Updates<'_>) -> krabb_core::Result<()> {
+    if updates.replaying {
+        return Ok(());
+    }
+
     let event = match update["sessionUpdate"].as_str() {
         Some("agent_message_chunk") => {
             if let Some(text) = update["content"]["text"].as_str() {
@@ -777,6 +795,7 @@ mod tests {
             pending: String::new(),
             text: String::new(),
             emitted: 0,
+            replaying: false,
         };
 
         stream_update(
@@ -823,6 +842,7 @@ mod tests {
             pending: String::new(),
             text: String::new(),
             emitted: 0,
+            replaying: false,
         };
 
         for _ in 0..300 {
@@ -896,7 +916,9 @@ mod tests {
             "  case \"$line\" in\n",
             "    *'\"method\":\"initialize\"'*) printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":true},\"authMethods\":[{\"id\":\"login\",\"name\":\"Sign in\"}]}}' ;;\n",
             "    *'\"method\":\"session/new\"'*) printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"sessionId\":\"session-1\"}}' ;;\n",
-            "    *'\"method\":\"session/load\"'*) printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}' ;;\n",
+            "    *'\"method\":\"session/load\"'*)\n",
+            "      printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"earlier\"}}}}'\n",
+            "      printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}' ;;\n",
             "    *'\"method\":\"session/prompt\"'*)\n",
             "      printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"hello\"}}}}'\n",
             "      printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"method\":\"vendor/note\",\"params\":{}}'\n",

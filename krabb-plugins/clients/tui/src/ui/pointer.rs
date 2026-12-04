@@ -482,16 +482,16 @@ mod tests {
     fn places_the_cursor_across_wrapped_rows_and_wide_characters() {
         let input = "ab界cd\nxy".chars().collect::<Vec<_>>();
 
-        assert_eq!(input_index(&input, 0, 8, 0, 0), 0);
-        assert_eq!(input_index(&input, 0, 8, 2, 0), 2);
-        assert_eq!(input_index(&input, 0, 8, 3, 0), 2);
-        assert_eq!(input_index(&input, 0, 8, 4, 0), 3);
-        assert_eq!(input_index(&input, 0, 8, 9, 0), 4);
-        assert_eq!(input_index(&input, 0, 8, 0, 1), 4);
-        assert_eq!(input_index(&input, 0, 8, 9, 1), 5);
-        assert_eq!(input_index(&input, 0, 8, 1, 2), 7);
-        assert_eq!(input_index(&input, 0, 8, 9, 9), 8);
-        assert_eq!(input_index(&[], 0, 8, 4, 0), 0);
+        assert_eq!(input_index(&input, 0, 7, 0, 0), 0);
+        assert_eq!(input_index(&input, 0, 7, 2, 0), 2);
+        assert_eq!(input_index(&input, 0, 7, 3, 0), 2);
+        assert_eq!(input_index(&input, 0, 7, 4, 0), 3);
+        assert_eq!(input_index(&input, 0, 7, 9, 0), 4);
+        assert_eq!(input_index(&input, 0, 7, 0, 1), 4);
+        assert_eq!(input_index(&input, 0, 7, 9, 1), 5);
+        assert_eq!(input_index(&input, 0, 7, 1, 2), 7);
+        assert_eq!(input_index(&input, 0, 7, 9, 9), 8);
+        assert_eq!(input_index(&[], 0, 7, 4, 0), 0);
     }
 
     #[tokio::test]
@@ -507,20 +507,20 @@ mod tests {
         let left = MouseEventKind::Down(MouseButton::Left);
         let up = MouseEventKind::Up(MouseButton::Left);
 
-        handle_event(mouse(left, area.x + 9, row), &mut app, &mut command_tx, false).await.unwrap();
+        handle_event(mouse(left, area.x + 8, row), &mut app, &mut command_tx, false).await.unwrap();
 
-        handle_event(mouse(up, area.x + 9, row), &mut app, &mut command_tx, false).await.unwrap();
+        handle_event(mouse(up, area.x + 8, row), &mut app, &mut command_tx, false).await.unwrap();
 
         assert_eq!(app.cursor, 6);
         assert_eq!(app.pointer.copy, None);
 
-        handle_event(mouse(left, area.x + 3, row), &mut app, &mut command_tx, false).await.unwrap();
+        handle_event(mouse(left, area.x + 2, row), &mut app, &mut command_tx, false).await.unwrap();
 
         let drag = MouseEventKind::Drag(MouseButton::Left);
 
-        handle_event(mouse(drag, area.x + 8, row), &mut app, &mut command_tx, false).await.unwrap();
+        handle_event(mouse(drag, area.x + 7, row), &mut app, &mut command_tx, false).await.unwrap();
 
-        handle_event(mouse(up, area.x + 8, row), &mut app, &mut command_tx, false).await.unwrap();
+        handle_event(mouse(up, area.x + 7, row), &mut app, &mut command_tx, false).await.unwrap();
 
         assert_eq!(app.pointer.copy.take().as_deref(), Some("hello"));
 
@@ -528,8 +528,8 @@ mod tests {
 
         let buffer = terminal.backend().buffer();
 
-        assert!(buffer[(area.x + 3, row)].modifier.contains(Modifier::REVERSED));
-        assert!(!buffer[(area.x + 8, row)].modifier.contains(Modifier::REVERSED));
+        assert!(buffer[(area.x + 2, row)].modifier.contains(Modifier::REVERSED));
+        assert!(!buffer[(area.x + 7, row)].modifier.contains(Modifier::REVERSED));
 
         let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
 

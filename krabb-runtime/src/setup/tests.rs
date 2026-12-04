@@ -108,7 +108,7 @@ fn validates_all_values_before_saving_and_never_quotes_invalid_values() {
 
     assert_eq!(values.len(), 2);
 
-    for invalid in ["".into(), " ".into(), "synthetic\nvalue".into(), "x".repeat(LIMIT + 1)] {
+    for invalid in [" ".into(), "synthetic\nvalue".into(), "x".repeat(LIMIT + 1)] {
         let error = collect(&names, |_, _| Ok(invalid.clone())).unwrap_err().to_string();
 
         assert!(error.starts_with("Setup value must be"));
@@ -1083,6 +1083,25 @@ fn environment_values_pass_the_same_checks_and_every_missing_one_is_named() {
 
     assert!(invalid.starts_with("KRABB_SETUP_LENGTH: "), "{invalid}");
     assert!(!invalid.contains("lots-of-secret"), "a refused value must never be echoed");
+}
+
+#[test]
+fn an_optional_setting_left_empty_stays_unset() {
+    let fields = [
+        Field::secret("KRABB_SETUP_TOKEN".into()),
+        described("KRABB_SETUP_TOKEN_URL", Prompt::default(), false, None),
+    ];
+
+    let given = BTreeMap::from([("KRABB_SETUP_TOKEN", "synthetic-secret")]);
+    let answers = environment(&fields, |name| Ok(given.get(name).map(|value| value.to_string())));
+    let answers = answers.unwrap();
+
+    assert_eq!(answers.values["KRABB_SETUP_TOKEN"], "synthetic-secret");
+    assert_eq!(answers.cleared, ["KRABB_SETUP_TOKEN_URL"]);
+
+    let typed = collect(&fields[1..], |_, _| Ok(String::new())).unwrap();
+
+    assert_eq!(typed.cleared, ["KRABB_SETUP_TOKEN_URL"]);
 }
 
 #[tokio::test]

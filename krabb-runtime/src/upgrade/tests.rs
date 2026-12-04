@@ -1509,3 +1509,28 @@ async fn an_update_settles_an_earlier_interruption_first() {
 
     let _ = fs::remove_dir_all(root);
 }
+
+#[cfg(not(target_os = "windows"))]
+#[test]
+fn a_service_for_another_home_that_runs_this_daemon_is_shared() {
+    let root = temp_root("shares");
+    let ours = root.join("bin/krabb-daemon");
+    let theirs = root.join("other/krabb-daemon");
+    let unit = root.join("units/krabb.service");
+
+    for path in [&ours, &theirs, &unit] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    fs::write(&ours, "daemon").unwrap();
+    fs::write(&theirs, "daemon").unwrap();
+
+    assert!(!shares(&unit, &ours), "no definition shares nothing");
+
+    fs::write(&unit, crate::service_text(&ours, &[])).unwrap();
+
+    assert!(shares(&unit, &ours));
+    assert!(!shares(&unit, &theirs), "a copy elsewhere is another installation");
+
+    let _ = fs::remove_dir_all(root);
+}

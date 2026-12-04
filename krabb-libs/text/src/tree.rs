@@ -24,16 +24,23 @@ pub fn format_tree_list(entries: &[String]) -> String {
     format_tree(&entries)
 }
 
-/// One tree of labeled entries, each with its own details, as plugin results print them.
+/// One tree of labeled entries, each with its own details, as plugin results print them. A
+/// blank line follows a branch that has details, so each group reads as a block.
 pub fn format_tree(entries: &[(String, Vec<String>)]) -> String {
-    entries
-        .iter()
-        .enumerate()
-        .map(|(index, (label, details))| {
-            format_tree_entry(label, details, index + 1 == entries.len())
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut output = String::new();
+
+    for (index, (label, details)) in entries.iter().enumerate() {
+        let separator = match index.checked_sub(1).map(|previous| &entries[previous].1) {
+            None => "",
+            Some(details) if details.is_empty() => "\n",
+            Some(_) => "\n\n",
+        };
+
+        output.push_str(separator);
+        output.push_str(&format_tree_entry(label, details, index + 1 == entries.len()));
+    }
+
+    output
 }
 
 #[cfg(test)]
@@ -50,6 +57,22 @@ mod tests {
         assert_eq!(
             tree,
             "├─ Runtime: running\n└─ Plugins: 2 installed\n   ├─ codex: ready\n   └─ echo: ready"
+        );
+    }
+
+    #[test]
+    fn a_blank_line_follows_each_branch_with_details() {
+        let tree = format_tree(&[
+            ("Runtime: running".into(), Vec::new()),
+            ("Plugins: 1 installed".into(), vec!["codex: ready".into()]),
+            ("Access".into(), vec!["global: owner standard".into()]),
+            ("Recovery point: none".into(), Vec::new()),
+        ]);
+
+        assert_eq!(
+            tree,
+            "├─ Runtime: running\n├─ Plugins: 1 installed\n│  └─ codex: ready\n\n├─ Access\n\
+             │  └─ global: owner standard\n\n└─ Recovery point: none"
         );
     }
 

@@ -48,7 +48,9 @@ Use natural language in the originating conversation to inspect, pause, resume,
 cancel, or steer the saved task. These host controls still work when runner is
 missing. A pause records intent and retains the external result when it settles;
 a cancellation records intent and requests interruption only when supported.
-Neither receipt claims that a remote operation stopped before confirmation.
+Neither receipt claims that a remote operation stopped before confirmation. A cancelled task
+whose operation cannot be reached stops checking it after about half an hour and says it may
+still run remotely.
 
 ## Answering The Remote Agent
 

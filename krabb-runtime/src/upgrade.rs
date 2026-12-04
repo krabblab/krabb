@@ -101,6 +101,10 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
 
     ensure_real_directory(root)?;
 
+    // Moving the home back leaves the service naming the folder it moves from, until the
+    // rollback restores the saved definition, so the service is matched to this home first.
+    let service = home_service(root);
+
     // A version from before the home moved knows only the old folder, so the home goes back
     // first, before this process holds any lock inside the folder that moves.
     let back = match snapshot::load(root)?.filter(|_| options.rollback) {
@@ -129,7 +133,7 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
             return Err(interrupted::BUSY.into());
         };
 
-        snapshot::rollback(root, &service_path(), options.yes || moved, json).await?;
+        snapshot::rollback(root, &service, options.yes || moved, json).await?;
 
         // A cancelled rollback keeps its recovery point, and with it what status reports.
         if snapshot::load(root)?.is_none() {
@@ -202,7 +206,7 @@ fn inspect(root: &Path) -> Result<(), PluginError> {
             "version": VERSION,
             "schema": {"from": plan.from, "to": plan.to, "steps": plan.steps},
             "protocol": Protocol::CURRENT,
-            "definition": definition::stale(&service_path()).is_some(),
+            "definition": definition::stale(&home_service(root)).is_some(),
         })
     );
 
@@ -219,7 +223,7 @@ async fn update(
     use crate::channel::{Channel, Record};
 
     // An interrupted update is settled first, so this one starts from a working installation.
-    interrupted::before_update(root, &service_path(), json).await?;
+    interrupted::before_update(root, &home_service(root), json).await?;
 
     let record = crate::channel::current()?;
 
@@ -391,7 +395,7 @@ async fn install(
         None => (VERSION.to_owned(), version.clone()),
     };
 
-    let service = service_path();
+    let service = home_service(root);
     let running = service.is_file() && running()?;
 
     if !running && control_at("plugin.active", serde_json::json!({}), root).await?.is_some() {
@@ -403,6 +407,15 @@ async fn install(
     }
 
     let binaries = [std::env::current_exe()?, daemon_executable()?];
+
+    if service.as_os_str().is_empty() && shares(&service_path(), &binaries[1]) {
+        return Err(concat!(
+            "The Krabb service runs another home with this same krabb-daemon, so updating ",
+            "here would replace it under that service.\nUpdate the installation the service ",
+            "runs, or give this home its own installation with KRABB_PREFIX."
+        )
+        .into());
+    }
 
     for binary in &binaries {
         stage::writable(binary)?;
@@ -852,6 +865,15 @@ fn report_current(json: bool) -> Result<(), PluginError> {
     }
 
     Ok(())
+}
+
+/// Whether the service definition at ACCOUNT runs DAEMON, the executable this update replaces.
+fn shares(account: &Path, daemon: &Path) -> bool {
+    let same = |path: &Path| std::fs::canonicalize(path).ok();
+
+    definition::executable(account)
+        .and_then(|theirs| same(&theirs))
+        .is_some_and(|theirs| Some(theirs) == same(daemon))
 }
 
 fn running() -> Result<bool, PluginError> {

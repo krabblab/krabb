@@ -729,7 +729,8 @@ krabb status
 In a terminal, `krabb init` guides you through six steps, always in this order: `home`
 creates the home directory, starter configuration, and workspace instructions;
 `provider` installs, sets up, and selects an intelligence provider; `preset` asks how
-much Krabb may do without asking, with `standard` preselected; `hatch` gives your
+much Krabb may do without asking, from the least freedom to the most, with `restricted`
+preselected; `hatch` gives your
 Krabb a personality; `channel` installs the terminal client or a chat channel and sets
 it up, and choosing the terminal also installs the `tools` plugin when it is missing, so
 your Krabb can read and save workspace files after you approve each change; and
@@ -741,14 +742,14 @@ skipped when you run every step, and offers a change when you name it. Without a
 terminal, `krabb init` creates only the home, and `--provider`, `--preset`, and
 `--channel` answer their steps, as in `krabb init --provider ollama --channel none service`.
 
-The `preset` step saves `preset` in `config.toml`: `loose`, preselected, asks only for
-installs, admin rights, and settings; `standard` lets reads, web pages, workspace writes,
-and read-only shell commands run and asks for the rest; `hardened` asks for every change;
-`restricted` turns tools off; and `unrestricted` runs everything across the whole machine,
-at your own risk. Without a terminal, the named step saves `loose` unless `--preset`
-names another. "Not now" keeps a home made before presets as it is, and
-`krabb doctor` then suggests choosing one. A home that has a preset keeps it unless you
-name the step. On Linux, the step then asks how much admin power approved commands get
+The `preset` step saves `preset` in `config.toml`: `restricted`, preselected, only chats;
+`hardened` reads and browses and asks before any change; `standard` also edits the
+workspace and runs read-only commands, and asks for the rest; `loose` does almost anything
+and asks only before installs, admin rights, and settings; and `unrestricted` does anything
+on the machine without asking, at your own risk. Without a terminal, the named step saves
+`standard` unless `--preset` names another. "Skip" keeps the preset in effect and names it, so a home made before
+presets stays as it is, and `krabb doctor` then suggests choosing one. A home that has
+a preset keeps it unless you name the step. On Linux, the step then asks how much admin power approved commands get
 and offers the matching sudoers rule, shown in full before anything is written.
 [Roles and presets](configuration.md#roles-and-presets) covers roles.
 
@@ -843,7 +844,9 @@ release before 0.1.0-rc.9 registered with SCM moves to the logon task when an up
 administrator's terminal finishes, keeping its variables and starting again if it ran; a
 failed activation puts the service back. Without an administrator, the service keeps
 running until `krabb service install --force` in an administrator's terminal moves it.
-Running `krabb-daemon` without these flags stays in the foreground.
+Running `krabb-daemon` without these flags stays in the foreground; `--help` and `--version`
+print and exit, the version with the same build commit as `krabb --version`, and any other
+argument is refused.
 Secrets set in the installing environment go to a copy next to the service definition,
 and `krabb plugin setup` saves its answers in that copy too, so the service sees rotated
 secrets after a restart. Service installation persists `KRABB_CODEX_HOME`, defaulting to the installing user's

@@ -25,7 +25,7 @@ use krabb_core::{
 use base64::Engine;
 #[cfg(test)]
 use krabb_core::types::ToolSpec;
-use krabb_text::tree::format_tree_entry;
+use krabb_text::tree::{format_tree, format_tree_entry};
 use serde_json::Value;
 #[cfg(test)]
 use std::sync::Arc;
@@ -4308,8 +4308,7 @@ fn format_data_output(args: &[&str], value: &Value) -> String {
 
             let records = items
                 .iter()
-                .enumerate()
-                .map(|(index, item)| {
+                .map(|item| {
                     let details = item["record"]
                         .as_object()
                         .into_iter()
@@ -4317,16 +4316,15 @@ fn format_data_output(args: &[&str], value: &Value) -> String {
                         .map(|(name, value)| format!("{name}={}", format_data_value(value)))
                         .collect::<Vec<_>>();
 
-                    format_tree_entry(
-                        &format!("#{}", item["id"]),
-                        &details,
-                        index + 1 == items.len(),
-                    )
+                    (format!("#{}", item["id"]), details)
                 })
                 .collect::<Vec<_>>();
 
-            let mut output = format!("Records in {database}.{table}:\n{}", records.join("\n"));
-            output.push_str(&format!("\nShowing {} record(s).", items.len()));
+            let mut output = format!(
+                "Records in {database}.{table}:\n{}\n\nShowing {} record(s).",
+                format_tree(&records),
+                items.len()
+            );
 
             if value["truncated"] == true {
                 output.push_str(&format!(" Continue after ID {}.", value["next_after"]));
@@ -6274,7 +6272,8 @@ mod tests {
                 .await;
 
         assert!(
-            records.contains("Records in foo.people:\n└─ #1\n   └─ name=Ada\nShowing 1 record(s).")
+            records
+                .contains("Records in foo.people:\n└─ #1\n   └─ name=Ada\n\nShowing 1 record(s).")
         );
     }
 

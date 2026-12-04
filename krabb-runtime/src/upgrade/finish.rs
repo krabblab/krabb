@@ -37,7 +37,7 @@ pub(super) async fn run(
         }
     }
 
-    let service = service_path();
+    let service = home_service(root);
 
     let saved = snapshot::load(root)?
         .and_then(|point| point.definition)

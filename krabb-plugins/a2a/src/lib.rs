@@ -113,9 +113,36 @@ async fn call(
     }
 
     let request = A2aRequest::parse(&args)?;
-    let result = execute(client, request, &mut emitter).await?;
+    let mut result = execute(client, request, &mut emitter).await?;
+
+    if params["json"] != true
+        && let Some(next) = unanswered(&result)
+    {
+        result["text"] = json!(next);
+    }
 
     Ok(Some(Response::ok(id, result)))
+}
+
+/// What to do next about a task that has no answer yet, since its empty text would print
+/// nothing and hide the task to check.
+fn unanswered(result: &Value) -> Option<String> {
+    let task = result["taskId"].as_str()?;
+
+    let state = result["status"].as_str()?;
+
+    let empty = result["text"].as_str().is_some_and(str::is_empty);
+
+    // Only a task still running moves on its own; one waiting for input needs a reply instead.
+    let state = match state {
+        "TASK_STATE_SUBMITTED" => "submitted",
+        "TASK_STATE_WORKING" => "working",
+        _ => return None,
+    };
+
+    empty.then(|| {
+        format!("Task {task} is {state}.\nCheck it with `krabb a2a status --task {task}`.")
+    })
 }
 
 struct A2aRequest {
@@ -585,10 +612,13 @@ async fn rpc(
     let value = read_json(response, "A2A response").await?;
 
     if let Some(error) = value.get("error") {
-        return Err(krabb_core::Error::Denied(format!(
-            "A2A {method} failed: {}.",
-            error["message"].as_str().unwrap_or("remote request failed")
-        )));
+        let message = error["message"].as_str().unwrap_or("remote request failed");
+
+        // Remote messages often end in their own punctuation, which an added period would double.
+        let message = message.trim_end();
+        let end = if message.ends_with(['.', '!', '?']) { "" } else { "." };
+
+        return Err(krabb_core::Error::Denied(format!("A2A {method} failed: {message}{end}")));
     }
 
     value
@@ -1493,6 +1523,26 @@ mod tests {
 
         assert!(events.try_recv().is_err());
         assert!(server.await.unwrap()[1].contains("SendStreamingMessage"));
+    }
+
+    #[test]
+    fn a_task_without_an_answer_says_how_to_check_it() {
+        let working = json!({"taskId": "task-1", "status": "TASK_STATE_WORKING", "text": ""});
+
+        assert_eq!(
+            super::unanswered(&working).unwrap(),
+            "Task task-1 is working.\nCheck it with `krabb a2a status --task task-1`."
+        );
+
+        let answered = json!({"taskId": "task-1", "status": "TASK_STATE_WORKING", "text": "Hi"});
+        let ended = json!({"taskId": "task-1", "status": "TASK_STATE_FAILED", "text": ""});
+        let message = json!({"taskId": null, "status": "message", "text": ""});
+        let input = json!({"taskId": "task-1", "status": "TASK_STATE_INPUT_REQUIRED", "text": ""});
+
+        assert_eq!(super::unanswered(&answered), None);
+        assert_eq!(super::unanswered(&ended), None);
+        assert_eq!(super::unanswered(&message), None);
+        assert_eq!(super::unanswered(&input), None);
     }
 
     #[test]

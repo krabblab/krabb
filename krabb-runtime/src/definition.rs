@@ -54,6 +54,18 @@ pub(crate) fn environment(path: &Path) -> Option<Vec<(String, String)>> {
     parse(&definition).map(|installed| installed.environment)
 }
 
+/// The daemon executable the installed definition runs, when Krabb can read it.
+pub(crate) fn executable(path: &Path) -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    if crate::logon::installed(path) {
+        return crate::logon::load(path).ok().map(|saved| saved.daemon);
+    }
+
+    let definition = std::fs::read_to_string(path).ok()?;
+
+    parse(&definition).map(|installed| installed.executable)
+}
+
 /// Rewrites a stale definition and makes the service manager read it. Returns whether it did.
 pub(crate) fn refresh(path: &Path) -> Result<bool, PluginError> {
     let Some(expected) = stale(path) else {

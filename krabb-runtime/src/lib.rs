@@ -186,6 +186,14 @@ fn commit() -> Option<&'static str> {
     COMMIT.and_then(krabb_text::commit::valid)
 }
 
+/// This build's version with its short commit, as `krabb version` and `krabb-daemon --version`
+/// print it.
+pub fn version_label() -> &'static str {
+    static LABEL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+    LABEL.get_or_init(|| krabb_text::commit::labeled(VERSION, commit()))
+}
+
 const RUNTIME_COMMAND_OWNER: &str = "__runtime.";
 
 const BANNER: &str = concat!(
@@ -2108,7 +2116,9 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Unit tests run commands against the developer's own home and service, which recovery
     // must never restore or start; recovery itself is tested on temporary homes.
     if recovers(&cli.command) && !cfg!(test) {
-        upgrade::before_command(&home(), &service_path(), json).await?;
+        let root = home();
+
+        upgrade::before_command(&root, &home_service(&root), json).await?;
     }
 
     if moves(&cli.command) && !cfg!(test) {
@@ -2277,7 +2287,7 @@ fn print_help_with_plugins(root: &Path) -> Result<(), PluginError> {
 
 /// The CLI with the help banner only on a terminal, so logs and scripts get only the help text.
 fn cli_command() -> clap::Command {
-    let command = Cli::command();
+    let command = Cli::command().version(version_label());
 
     if std::io::stdout().is_terminal() {
         command.before_help(banner(terminal::columns()))
@@ -2736,6 +2746,17 @@ fn service_managed(root: &Path) -> Result<bool, PluginError> {
     Ok(service.is_file()
         && serves(&service, root)
         && service_manager_state()? == ServiceState::Active)
+}
+
+/// The service definition for ROOT's daemon. A service that runs another home, such as a
+/// second install beside this one, belongs to that home, so ROOT sees no service and its
+/// updates and recovery never stop or start it.
+fn home_service(root: &Path) -> PathBuf {
+    service_for(service_path(), root)
+}
+
+fn service_for(service: PathBuf, root: &Path) -> PathBuf {
+    if service.is_file() && !serves(&service, root) { PathBuf::new() } else { service }
 }
 
 /// Whether the service definition at SERVICE sets `KRABB_HOME` to ROOT.
@@ -3296,7 +3317,7 @@ fn version(json: bool) {
         return;
     }
 
-    let label = krabb_text::commit::labeled(VERSION, commit());
+    let label = version_label();
 
     match name {
         Some(name) => println!("{NAME} {label} {}", channel::described(name, branch)),

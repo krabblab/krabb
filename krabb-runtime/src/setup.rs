@@ -485,9 +485,7 @@ fn resolve(field: &Field, input: String) -> Result<Answer, String> {
             return Err(format!("{} is required.", field.label()));
         }
 
-        if field.secret {
-            return Ok(Answer::Clear);
-        }
+        return Ok(Answer::Clear);
     }
 
     validate(&input)?;

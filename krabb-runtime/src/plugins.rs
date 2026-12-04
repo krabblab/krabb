@@ -241,12 +241,12 @@ pub(crate) async fn plugin(
                         );
                     }
                 } else if installed.len() == total && !waiting_for_credentials && !quiet {
-                    println!("\n{}", plugin_service_guidance(service_path().is_file()));
+                    println!("\n{}", plugin_service_guidance(Hosting::of(&root)));
                 }
             }
 
             if !activation_errors.is_empty() {
-                let restart = if service_path().is_file() {
+                let restart = if Hosting::of(&root) == Hosting::Service {
                     "Restart them with `krabb service restart`."
                 } else {
                     "Load them by restarting `krabb-daemon`."
@@ -527,12 +527,37 @@ pub(crate) fn plugin_log_hint(failure: &str) -> String {
     )
 }
 
-pub(crate) fn plugin_service_guidance(installed: bool) -> &'static str {
-    if installed {
-        "Activate the new plugins with `krabb service restart`."
-    } else {
-        "The Krabb service is not installed.\nRun every plugin in the background with `krabb \
-         service install`."
+/// What runs a home's daemon in the background.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hosting {
+    Service,
+    /// The account's service runs another home, which this home's commands must not restart
+    /// or replace.
+    OtherHome,
+    Nothing,
+}
+
+impl Hosting {
+    pub(crate) fn of(root: &Path) -> Self {
+        if home_service(root).is_file() {
+            Self::Service
+        } else if service_path().is_file() {
+            Self::OtherHome
+        } else {
+            Self::Nothing
+        }
+    }
+}
+
+pub(crate) fn plugin_service_guidance(hosting: Hosting) -> &'static str {
+    match hosting {
+        Hosting::Service => "Activate the new plugins with `krabb service restart`.",
+        Hosting::OtherHome => "Activate the new plugins by restarting `krabb-daemon`.",
+
+        Hosting::Nothing => {
+            "The Krabb service is not installed.\nRun every plugin in the background with \
+             `krabb service install`."
+        }
     }
 }
 

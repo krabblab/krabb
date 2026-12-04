@@ -33,6 +33,12 @@ pub(crate) struct Notice {
     model: bool,
 }
 
+impl Notice {
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct Task {
     pub id: String,
