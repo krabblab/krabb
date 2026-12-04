@@ -7102,10 +7102,6 @@ fn cli_exposes_global_modes_and_aliases() {
             .contains("\"text\"")
     );
 
-    let working = serde_json::json!({"taskId": "task-1", "status": "working", "text": ""});
-
-    assert!(super::external_command_output(&working, false).unwrap().contains("\"task-1\""));
-
     assert!(
         super::external_command_help("memory", "Manage memory.")
             .contains("Usage: krabb memory [arguments...]")

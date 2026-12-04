@@ -940,11 +940,7 @@ pub(crate) fn external_command_output(
         return Ok(serde_json::to_string_pretty(value)?);
     }
 
-    // An empty text, such as a remote task still working, says nothing, while the rest of the
-    // result holds what the person needs next, such as the task to check.
-    let text = value.as_str().or_else(|| value["text"].as_str()).filter(|text| !text.is_empty());
-
-    if let Some(text) = text {
+    if let Some(text) = value.as_str().or_else(|| value["text"].as_str()) {
         return Ok(text.to_owned());
     }
 
