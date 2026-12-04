@@ -29,7 +29,7 @@ plugins and do not have separate manual checks.
 | Plugin     | Tested |
 | ---------- | ------ |
 | ACP        | [x]    |
-| AG-UI      | [ ]    |
+| AG-UI      | [x]    |
 | A2A        | [x]    |
 | Anthropic  | [x]    |
 | API        | [x]    |
