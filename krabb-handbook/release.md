@@ -108,8 +108,9 @@ day, and uses a short standard description when the section is missing or empty.
 A pre-release gets a short standard description and is published as a GitHub
 pre-release. Releases contain no plugins. An installer attached to a release installs
 that release, and the one on `main` takes the newest stable release; `KRABB_VERSION`
-names another for either. Installers verify checksums before activation. Krabb does
-not publish crates.
+names another for either. Installers verify checksums before activation. A release's
+copy is frozen with the installer it shipped, so fix installer bugs on `main`, which every
+documented command uses and which installs any release. Krabb does not publish crates.
 
 `make bump` keeps the README's pre-release commands on the bumped version, whether they
 set `KRABB_VERSION` for the installer on `main` or fetch

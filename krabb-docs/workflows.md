@@ -33,6 +33,24 @@ krabb init
 krabb status
 ```
 
+### Pinned Installs
+
+To pin exactly what you install, as in CI, scripts, or a fleet of machines, use the
+installer attached to that release instead of the one on `main`, with the release you want
+in place of `v0.1.0`. It installs that release without `KRABB_VERSION`, and the release's
+`SHA256SUMS` covers it:
+
+```sh
+curl -fsSL https://github.com/krabblab/krabb/releases/download/v0.1.0/install.sh | sh
+```
+
+```powershell
+irm https://github.com/krabblab/krabb/releases/download/v0.1.0/install.ps1 | iex
+```
+
+Prefer the installer on `main` otherwise: it carries every installer fix and installs any
+release, while a release's own copy keeps the installer that release shipped with.
+
 ### Release Channels
 
 Krabb follows one of three channels, which `krabb version` shows after the version and
