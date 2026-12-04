@@ -33,7 +33,7 @@ plugins and do not have separate manual checks.
 | A2A        | [x]    |
 | Anthropic  | [x]    |
 | API        | [x]    |
-| Browser    | [ ]    |
+| Browser    | [x]    |
 | Codex      | [x]    |
 | Computer   | [ ]    |
 | Discord    | [x]    |
@@ -44,7 +44,7 @@ plugins and do not have separate manual checks.
 | Ollama     | [x]    |
 | OpenAI     | [x]    |
 | OpenRouter | [x]    |
-| Runner     | [ ]    |
+| Runner     | [x]    |
 | Scheduler  | [x]    |
 | Signal     | [x]    |
 | Slack      | [x]    |
