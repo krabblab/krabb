@@ -872,7 +872,8 @@ fn shares(account: &Path, daemon: &Path) -> bool {
     let same = |path: &Path| std::fs::canonicalize(path).ok();
 
     definition::executable(account)
-        .is_some_and(|theirs| same(&theirs).is_some() && same(&theirs) == same(daemon))
+        .and_then(|theirs| same(&theirs))
+        .is_some_and(|theirs| Some(theirs) == same(daemon))
 }
 
 fn running() -> Result<bool, PluginError> {
