@@ -30,7 +30,7 @@ plugins and do not have separate manual checks.
 | ---------- | ------ |
 | ACP        | [ ]    |
 | AG-UI      | [ ]    |
-| A2A        | [ ]    |
+| A2A        | [x]    |
 | Anthropic  | [x]    |
 | API        | [x]    |
 | Browser    | [ ]    |
@@ -53,4 +53,4 @@ plugins and do not have separate manual checks.
 | Tools      | [x]    |
 | TUI        | [x]    |
 | WhatsApp   | [x]    |
-| Whisper    | [ ]    |
+| Whisper    | [x]    |
