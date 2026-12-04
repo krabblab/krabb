@@ -32,14 +32,14 @@ plugins and do not have separate manual checks.
 | AG-UI      | [ ]    |
 | A2A        | [ ]    |
 | Anthropic  | [x]    |
-| API        | [ ]    |
+| API        | [x]    |
 | Browser    | [ ]    |
 | Codex      | [x]    |
 | Computer   | [ ]    |
 | Discord    | [x]    |
 | Gemini     | [x]    |
-| Local      | [ ]    |
-| MCP        | [ ]    |
+| Local      | [x]    |
+| MCP        | [x]    |
 | Memory     | [x]    |
 | Ollama     | [x]    |
 | OpenAI     | [x]    |
