@@ -118,11 +118,11 @@ request interception and proxy configuration alone are not an OS sandbox.
 
 The initial release supports headless Chromium on platforms supported by
 Playwright. It does not attach to an existing browser, upload files, or accept
-downloads. Two sessions can be open at once, and opening a third closes the same
-conversation's least recently used one; another conversation's sessions are never closed for
-it. Sessions expire after ten idle minutes; closing the final session stops the worker and
-browser process tree. Screenshots are limited to 4 MiB and
-temporary images are not persisted in session transcripts.
+downloads. Two sessions can be open at once. Opening a third closes the same conversation's
+least recently used one once the new one is open, and names it as `closed_session_id`; another
+conversation's sessions are never closed for it. Sessions expire after ten idle minutes;
+closing the final session stops the worker and browser process tree. Screenshots are limited
+to 4 MiB and temporary images are not persisted in session transcripts.
 
 ## Platforms And Isolation
 
