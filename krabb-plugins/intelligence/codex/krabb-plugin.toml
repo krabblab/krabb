@@ -8,6 +8,10 @@ check = true
 name = "KRABB_CODEX_CONTEXT_LENGTH"
 default = "auto"
 
+[[settings]]
+name = "KRABB_CODEX_SHOW_TOOL_IMAGES"
+default = "false"
+
 [[requires]]
 program = "codex"
 setting = "KRABB_CODEX_BINARY"
@@ -27,3 +31,8 @@ label = "Context length"
 help = "Tokens of context for your deployment, or auto to use the model catalog."
 kind = "integer"
 accept = ["auto"]
+
+[setup.KRABB_CODEX_SHOW_TOOL_IMAGES]
+label = "Show tool images as input"
+help = "Only for Codex models that ignore images in tool results. Screenshot text then carries more weight."
+kind = "boolean"
