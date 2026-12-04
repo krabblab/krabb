@@ -4,9 +4,9 @@
 
 - Agentskill Version: `2.1.0`.
 - Evidence Schema Version: `4`.
-- Repository Revision: `0b2e9343beeddfe9f4b75925e3f7119865792ea0`.
+- Repository Revision: `913e0856561b593906dd8e01ae61b6d083c89d18`.
 - Configuration: default signature enabled.
-- Maintainer-Confirmed Decisions: capability-free core; process plugins over JSONL; Apache-2.0; one-word naming where clear; Lefthook pre-commit gates; `make precommit` is the local gate and CI the full gate, with `make gate` as an optional deep local check (2026-11-28); Gitfleet-style releases; the implementation ledger is authoritative; security presets replace the earlier "shell disabled by default" rule, with the owner on `loose` and other roles narrower unless granted more (#376, 2026-12-04).
+- Maintainer-Confirmed Decisions: capability-free core; process plugins over JSONL; Apache-2.0; one-word naming where clear; Lefthook pre-commit gates; `make precommit` is the local gate and CI the full gate, with `make gate` as an optional deep local check (2026-11-28); Gitfleet-style releases; the implementation ledger is authoritative; security presets replace the earlier "shell disabled by default" rule, with the owner and admins on `standard` and other roles narrower unless granted more (#376; owner default moved from `loose` to `standard` in #526, 2026-12-04).
 - Unresolved Uncertainty: vendor OAuth terms remain provider-specific. Roadmap capabilities require
   implementation evidence; full host upgrades, migrations, and rollback must not be inferred from
   existing plugin update safeguards.

@@ -21,7 +21,7 @@ Every turn runs with the role of the person who started it.
 
 | Role | Who | Default preset |
 | --- | --- | --- |
-| `owner` | The local TUI and CLI, and the sender whose ID is a channel's `owner` | `loose` |
+| `owner` | The local TUI and CLI, and the sender whose ID is a channel's `owner` | `standard` |
 | `admin` | Senders listed in a channel's `admin` | `standard` |
 | `member` | Senders listed in `member`, and ACP, AG-UI, and A2A callers | `hardened` |
 | `guest` | Everyone in a channel that names no owner, admin, or member | `restricted` |

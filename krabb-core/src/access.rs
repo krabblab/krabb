@@ -118,7 +118,7 @@ impl Role {
             Self::Guest => Preset::Restricted,
             Self::Member => Preset::Hardened,
             Self::Admin => Preset::Standard,
-            Self::Owner => Preset::Loose,
+            Self::Owner => Preset::Standard,
         }
     }
 
@@ -287,8 +287,8 @@ mod tests {
     }
 
     #[test]
-    fn roles_default_to_the_epic_presets_and_chat_visibility() {
-        let presets = [Preset::Restricted, Preset::Hardened, Preset::Standard, Preset::Loose];
+    fn roles_default_to_their_presets_and_chat_visibility() {
+        let presets = [Preset::Restricted, Preset::Hardened, Preset::Standard, Preset::Standard];
 
         for (role, preset) in Role::ALL.into_iter().zip(presets) {
             assert_eq!(role.preset(), preset, "{role}");

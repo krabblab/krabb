@@ -20,6 +20,7 @@ fn guide(root: PathBuf) -> Guide {
         named: Vec::new(),
         interactive: false,
         started: false,
+        place: (0, 1),
     }
 }
 
@@ -360,6 +361,17 @@ async fn providers_with_a_models_command_offer_their_models() {
 }
 
 #[test]
+fn a_step_title_shows_its_place_only_in_a_run_of_several_steps() {
+    assert_eq!(heading("Home", (1, 6), false), "▌ Home (1/6)");
+    assert_eq!(heading("Security", (1, 1), false), "▌ Security");
+
+    assert_eq!(
+        heading("Home", (2, 6), true),
+        "\x1b[1;38;2;255;111;44m▌ Home\x1b[0m \x1b[2m(2/6)\x1b[0m"
+    );
+}
+
+#[test]
 fn questions_follow_a_title_directly_and_a_finished_step_after_a_gap() {
     let mut guide = guide(PathBuf::from("unused"));
 
@@ -471,8 +483,8 @@ fn the_preset_flag_answers_its_step_and_names_must_be_known() {
 
     let unknown = plan(&args(&["--preset", "yolo"]), true).unwrap_err();
 
-    assert!(unknown.starts_with("Unknown preset yolo, so use one of loose"));
-    assert_eq!(PRESETS[0].0, crate::access::Role::Owner.preset());
+    assert!(unknown.starts_with("Unknown preset yolo, so use one of restricted"));
+    assert_eq!(PRESETS.map(|(preset, _)| preset), crate::access::Preset::ALL);
     assert!(PRESETS.iter().all(|(_, line)| line.len() <= 100));
 }
 
@@ -486,7 +498,7 @@ fn the_preset_step_saves_the_owners_default_or_the_flag_and_keeps_a_chosen_one()
 
     let saved = || crate::load_config_at(&root).unwrap().preset;
 
-    assert_eq!(saved(), Some(crate::access::Preset::Loose));
+    assert_eq!(saved(), Some(crate::access::Preset::Standard));
 
     guide.preset(Some("hardened")).unwrap();
 

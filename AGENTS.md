@@ -21,7 +21,7 @@ protocol.
 - Keep plugin stdout as protocol-only JSON-RPC messages framed by JSONL; send
   diagnostics to stderr.
 - Normalize external payloads before they cross a plugin boundary.
-- Gate file and shell access by role presets (owner `loose`, others narrower),
+- Gate file and shell access by role presets (owner and admin `standard`, others narrower),
   and keep secrets out of logs, manifests, issues, and planning files.
 - Use one precise word for names whenever it remains clear.
 
