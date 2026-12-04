@@ -98,6 +98,8 @@ TUI messages. Model-facing prompts and tool results are exempt.
   under a question, and don't justify text into columns. Blank lines and color carry the
   grouping instead.
 - Mark where the person types with `|> `.
+- Open each `krabb init` step with a bold Coral `▌ ` and its title, and add its place, such
+  as `(2/6)`, in faint text when the run has several steps.
 
 ```text
 Identity
@@ -105,7 +107,7 @@ What should your Krabb be called?
 Up to 40 characters, for example: Pinch
 |> Pinch
 
-Intelligence
+▌ Intelligence (2/6)
 Which provider should your Krabb think with?
 › OpenAI
   Anthropic
