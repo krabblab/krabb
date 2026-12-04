@@ -559,6 +559,8 @@ struct Server {
     output: ChildStdin,
     next: u64,
     failed_tool_calls: BTreeSet<String>,
+    /// Requests that showed tool images as turn input, whose refusal is only logged.
+    steers: BTreeSet<u64>,
     context_usage: Option<ContextUsage>,
 }
 
@@ -650,6 +652,7 @@ impl Server {
             output,
             next: 1,
             failed_tool_calls: BTreeSet::new(),
+            steers: BTreeSet::new(),
             context_usage: None,
         })
     }
@@ -814,6 +817,7 @@ impl Server {
             }
 
             if value.get("method").is_none() {
+                self.steered(&value);
                 continue;
             }
 
@@ -946,7 +950,23 @@ impl Server {
 
         let request = steer_request(id, thread, turn, name, images)?;
 
+        self.steers.insert(id);
+
         jsonl::write(&mut self.output, &request).await
+    }
+
+    /// Notes when Codex refused tool images, such as an older release without `turn/steer`: the
+    /// turn goes on without them, and only the log can say why.
+    fn steered(&mut self, response: &Value) {
+        let Some(id) = response["id"].as_u64().filter(|id| self.steers.remove(id)) else {
+            return;
+        };
+
+        if let Some(message) = response["error"]["message"].as_str() {
+            let message = message.chars().take(300).collect::<String>();
+
+            eprintln!("Codex did not take the tool images of request {id}: {message}");
+        }
     }
 
     async fn reply_error(&mut self, id: Value, code: i32, message: &str) -> krabb_core::Result<()> {
@@ -1045,16 +1065,20 @@ fn tool_reply(id: Value, response: Response, steered: usize) -> krabb_core::Resu
                 "type": "inputText",
                 "text": format!("The tool returned {steered} image(s), which follow as turn input.")
             }));
-        } else {
-            for content in value["content"].as_array().into_iter().flatten() {
-                if content["kind"] == "image" {
-                    let image: krabb_core::types::ToolContent =
-                        serde_json::from_value(content.clone())?;
+        }
 
-                    if let krabb_core::types::ToolContent::Image { uri, .. } = image {
-                        items.push(json!({"type": "inputImage", "imageUrl": uri}));
-                    }
-                }
+        for content in value["content"].as_array().into_iter().flatten() {
+            if content["kind"] != "image" {
+                continue;
+            }
+
+            let image: krabb_core::types::ToolContent = serde_json::from_value(content.clone())?;
+
+            // Steered images went out as turn input; ones Codex refuses there stay here.
+            if let krabb_core::types::ToolContent::Image { uri, .. } = image
+                && (steered == 0 || codex_image_url(&uri).is_err())
+            {
+                items.push(json!({"type": "inputImage", "imageUrl": uri}));
             }
         }
     }
@@ -1355,6 +1379,23 @@ mod tests {
         );
 
         assert!(super::tool_images(&vector).is_empty(), "images Codex refuses are not steered");
+
+        let svg = "data:image/svg+xml;base64,PHN2Zz4=";
+
+        let mixed = Response::ok(
+            1,
+            json!({"content": [{"kind": "image", "uri": uri}, {"kind": "image", "uri": svg}]}),
+        );
+
+        let kept = super::tool_reply(json!(7), mixed, 1).unwrap();
+
+        assert_eq!(
+            kept["result"]["contentItems"][2],
+            json!({"type": "inputImage", "imageUrl": svg}),
+            "an image that is not steered stays in the result"
+        );
+
+        assert_eq!(kept["result"]["contentItems"].as_array().unwrap().len(), 3);
 
         let legacy =
             super::tool_reply(json!(8), Response::ok(1, json!({"text": "done"})), 0).unwrap();

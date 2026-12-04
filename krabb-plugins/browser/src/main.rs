@@ -476,11 +476,12 @@ async fn open(state: &mut BrowserState, owner: &str) -> krabb_core::Result<Value
         BrowserSession { owner: owner.into(), last_used: Instant::now() },
     );
 
+    // A replaced session the worker cannot close is forgotten anyway, as an idle one is, so it
+    // never stays the oldest and locks this conversation out again.
     if let Some(replaced) = &replaced
-        && let Err(error) = close_session(state, replaced).await
+        && close_session(state, replaced).await.is_err()
     {
-        let _ = close_session(state, &session_id).await;
-        return Err(error);
+        state.sessions.remove(replaced);
     }
 
     let mut opened = json!({
