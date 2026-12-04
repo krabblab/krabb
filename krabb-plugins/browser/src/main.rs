@@ -859,6 +859,79 @@ mod tests {
         assert_eq!(oldest_owned(&state.sessions, "owner-c"), None, "others' sessions stay open");
     }
 
+    #[tokio::test]
+    async fn opening_on_a_full_browser_replaces_only_the_callers_oldest_session() {
+        async fn open(
+            state: &Mutex<BrowserState>,
+            owner: &str,
+        ) -> krabb_core::Result<Option<krabb_core::types::Response>> {
+            let request = Request::call(
+                5,
+                "browser_open",
+                json!({"host":{"session":owner,"turn":"turn-1"},"arguments":{}}),
+            );
+
+            handle(state, request).await
+        }
+
+        let now = Instant::now();
+
+        let session = |owner: &str, age: u64| BrowserSession {
+            owner: owner.into(),
+            last_used: now - Duration::from_secs(age),
+        };
+
+        let mut sessions = BTreeMap::new();
+
+        sessions.insert("old".into(), session("owner-a", 30));
+        sessions.insert("new".into(), session("owner-a", 5));
+
+        let state = Mutex::new(BrowserState { worker: Some(lifecycle_worker().await), sessions });
+        let opened = open(&state, "owner-a").await.unwrap().unwrap().result.unwrap();
+
+        assert_eq!(opened["closed_session_id"], "old");
+        assert_eq!(state.lock().await.sessions.len(), SESSION_LIMIT);
+
+        let refusing = fake_worker(
+            r#"while IFS= read -r line; do
+                id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+                case "$line" in
+                    *browser_open*) printf '{"id":%s,"ok":true,"result":{"tab_id":"tab-2"}}\n' "$id" ;;
+                    *) printf '{"id":%s,"ok":false,"error":"close failed"}\n' "$id" ;;
+                esac
+            done"#,
+        );
+
+        let worker = Worker::start_with(&refusing, "unused", Duration::from_millis(100)).await;
+        let mut sessions = BTreeMap::new();
+
+        sessions.insert("stuck".into(), session("owner-a", 30));
+        sessions.insert("other".into(), session("owner-a", 5));
+
+        let state = Mutex::new(BrowserState { worker: Some(worker.unwrap()), sessions });
+
+        open(&state, "owner-a").await.unwrap().unwrap();
+
+        assert!(
+            !state.lock().await.sessions.contains_key("stuck"),
+            "a session the worker cannot close is forgotten, so it never locks the caller out"
+        );
+
+        let mut sessions = BTreeMap::new();
+
+        sessions.insert("b1".into(), session("owner-b", 30));
+        sessions.insert("b2".into(), session("owner-b", 5));
+
+        let state = Mutex::new(BrowserState { worker: Some(lifecycle_worker().await), sessions });
+        let refused = open(&state, "owner-a").await;
+
+        assert!(
+            refused.is_err() || refused.unwrap().is_some_and(|response| response.error.is_some())
+        );
+
+        assert_eq!(state.lock().await.sessions.len(), SESSION_LIMIT);
+    }
+
     #[test]
     fn generates_unpredictable_session_identifiers() {
         let first = session_id().unwrap();
