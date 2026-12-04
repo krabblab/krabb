@@ -207,7 +207,7 @@ pub(crate) fn retire(path: &Path) -> Result<(), PluginError> {
 }
 
 #[cfg(target_os = "windows")]
-fn load(path: &Path) -> Result<Saved, PluginError> {
+pub(crate) fn load(path: &Path) -> Result<Saved, PluginError> {
     read(&saved_path(path))
 }
 

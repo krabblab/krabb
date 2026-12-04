@@ -408,6 +408,15 @@ async fn install(
 
     let binaries = [std::env::current_exe()?, daemon_executable()?];
 
+    if service.as_os_str().is_empty() && shares(&service_path(), &binaries[1]) {
+        return Err(concat!(
+            "The Krabb service runs another home with this same krabb-daemon, so updating ",
+            "here would replace it under that service.\nUpdate the installation the service ",
+            "runs, or give this home its own installation with KRABB_PREFIX."
+        )
+        .into());
+    }
+
     for binary in &binaries {
         stage::writable(binary)?;
         stage::sweep(binary);
@@ -856,6 +865,14 @@ fn report_current(json: bool) -> Result<(), PluginError> {
     }
 
     Ok(())
+}
+
+/// Whether the service definition at ACCOUNT runs DAEMON, the executable this update replaces.
+fn shares(account: &Path, daemon: &Path) -> bool {
+    let same = |path: &Path| std::fs::canonicalize(path).ok();
+
+    definition::executable(account)
+        .is_some_and(|theirs| same(&theirs).is_some() && same(&theirs) == same(daemon))
 }
 
 fn running() -> Result<bool, PluginError> {
