@@ -409,6 +409,15 @@ pub(super) fn put_back(
 ) -> Result<bool, PluginError> {
     let name = confined(saved)?;
 
+    if service.as_os_str().is_empty() {
+        eprintln!(
+            "The service definition saved at {} now runs another home, so it was not restored.",
+            saved.path.display()
+        );
+
+        return Ok(false);
+    }
+
     if saved.path != service {
         eprintln!(
             "The service definition was saved at {}, but Krabb now uses {}, so it was not \

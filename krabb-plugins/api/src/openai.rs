@@ -181,7 +181,12 @@ fn ended(read: &Value, task: &str) -> String {
     let state = read["state"].as_str().unwrap_or("unknown");
 
     match read["reason"].as_str() {
-        Some(reason) => format!("Krabb's task {task} stopped without a reply ({state}): {reason}"),
+        Some(reason) => {
+            let end = if reason.ends_with(['.', '!', '?']) { "" } else { "." };
+
+            format!("Krabb's task {task} stopped without a reply ({state}): {reason}{end}")
+        }
+
         None => format!("Krabb's task {task} ended without a reply ({state})."),
     }
 }

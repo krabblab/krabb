@@ -101,6 +101,10 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
 
     ensure_real_directory(root)?;
 
+    // Moving the home back leaves the service naming the folder it moves from, until the
+    // rollback restores the saved definition, so the service is matched to this home first.
+    let service = home_service(root);
+
     // A version from before the home moved knows only the old folder, so the home goes back
     // first, before this process holds any lock inside the folder that moves.
     let back = match snapshot::load(root)?.filter(|_| options.rollback) {
@@ -129,7 +133,7 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
             return Err(interrupted::BUSY.into());
         };
 
-        snapshot::rollback(root, &home_service(root), options.yes || moved, json).await?;
+        snapshot::rollback(root, &service, options.yes || moved, json).await?;
 
         // A cancelled rollback keeps its recovery point, and with it what status reports.
         if snapshot::load(root)?.is_none() {

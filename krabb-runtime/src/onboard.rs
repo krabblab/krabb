@@ -1161,7 +1161,7 @@ impl Guide {
         }
 
         let running = self.started
-            || (crate::service_path().is_file()
+            || (crate::home_service(&self.root).is_file()
                 && matches!(crate::service_manager_state(), Ok(crate::ServiceState::Active)));
 
         let status = serde_json::json!({});

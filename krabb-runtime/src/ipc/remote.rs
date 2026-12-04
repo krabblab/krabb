@@ -387,8 +387,9 @@ fn task(state: &State, caller: Caller) -> io::Result<Value> {
     }))
 }
 
-/// Why TASK stopped without a reply and needs the owner, or null. Its notice may already be
-/// delivered to the conversation, which keeps the last one it posted.
+/// Why TASK stopped without a reply and needs the owner, or null: the notice waiting to be
+/// posted, or the last one posted once it was delivered. A notice posted before the task
+/// last changed is about an earlier step, not this stop.
 fn stopped(task: &crate::state::Task) -> Value {
     let needs_owner = match task.status {
         TaskStatus::Failed => true,
@@ -397,11 +398,15 @@ fn stopped(task: &crate::state::Task) -> Value {
     };
 
     let reason = match &task.notice {
-        Some(notice) => notice.text(),
-        None => task.last_notice.as_str(),
+        Some(notice) => Some(notice.text()),
+        None if task.last_notified >= task.updated => Some(task.last_notice.as_str()),
+        None => None,
     };
 
-    if needs_owner && !reason.is_empty() { json!(reason) } else { Value::Null }
+    match reason {
+        Some(reason) if needs_owner && !reason.is_empty() => json!(reason),
+        _ => Value::Null,
+    }
 }
 
 /// The action TASK is waiting on, as its approval prompt shows it, or null.
@@ -927,7 +932,18 @@ mod tests {
             let task = store.tasks.get_mut(&id).unwrap();
 
             task.status = TaskStatus::Blocked;
+            task.last_notice = "Still searching flights.".into();
+            task.last_notified = task.updated.saturating_sub(5);
+        }
+
+        assert!(read()["reason"].is_null(), "an earlier step's update is not why it stopped");
+
+        {
+            let mut store = state.sessions.lock().unwrap();
+            let task = store.tasks.get_mut(&id).unwrap();
+
             task.last_notice = "The turn exceeds the model's input budget.".into();
+            task.last_notified = task.updated;
         }
 
         assert_eq!(read()["reason"], "The turn exceeds the model's input budget.");
