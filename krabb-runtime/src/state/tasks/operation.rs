@@ -48,6 +48,9 @@ pub(crate) struct Operation {
     /// The person's answer for a remote task that waits for input, until it is sent once.
     #[serde(default)]
     pub input: Option<String>,
+    /// Failed checks since the task was cancelled, which end the following once they add up.
+    #[serde(default)]
+    pub cancelled_failures: u32,
 }
 
 impl Operation {
@@ -168,6 +171,7 @@ impl Store {
             receipt: None,
             cancel_sent: false,
             input: None,
+            cancelled_failures: 0,
             polls: 0,
             failures: 0,
             accepted: None,
@@ -564,8 +568,16 @@ impl Store {
             operation.failures = operation.failures.saturating_add(1);
             task.next = at.saturating_add(delay(key, operation.failures));
 
-            if task.status == TaskStatus::Cancelled && operation.failures >= CANCELLED_CHECKS {
+            if matches!(task.status, TaskStatus::Cancelling | TaskStatus::Cancelled) {
+                operation.cancelled_failures = operation.cancelled_failures.saturating_add(1);
+            }
+
+            if operation.cancelled_failures >= CANCELLED_CHECKS {
+                // The remote effect is unconfirmed, so the task stays flagged for review.
                 operation.phase = Phase::Uncertain;
+                task.status = TaskStatus::Cancelled;
+                task.uncertain = true;
+                task.updated = now();
                 task.revision = task.revision.saturating_add(1);
                 task.notice = Some(Notice {
                     id: format!("{id}-operation-{}", task.revision),

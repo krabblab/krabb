@@ -1661,20 +1661,27 @@ fn a_cancelled_task_stops_following_an_operation_it_cannot_reach() {
 
     store.accept_operation(&run.id, &key, receipt(State::Running), None, 1).unwrap();
 
-    for at in 2..12 {
+    for at in 2..22 {
         store.fail_operation_poll(&run.id, &key, at).unwrap();
     }
 
     assert!(store.tasks[&run.id].observing(), "a live task keeps following its operation");
 
-    store.tasks.get_mut(&run.id).unwrap().status = TaskStatus::Cancelled;
+    // Cancelling a task that follows an operation waits on the remote, so it stays cancelling.
+    store.tasks.get_mut(&run.id).unwrap().status = TaskStatus::Cancelling;
 
-    for at in 12..14 {
+    for at in 22..33 {
         store.fail_operation_poll(&run.id, &key, at).unwrap();
     }
+
+    assert!(store.tasks[&run.id].observing(), "failures before the cancel do not count");
+
+    store.fail_operation_poll(&run.id, &key, 33).unwrap();
 
     let task = &store.tasks[&run.id];
 
     assert!(!task.observing(), "a cancelled task stops after repeated failures");
+    assert_eq!(task.status, TaskStatus::Cancelled);
+    assert!(task.uncertain, "the remote effect stays flagged for review");
     assert!(task.notice.as_ref().is_some_and(|notice| notice.text().contains("may still run")));
 }
