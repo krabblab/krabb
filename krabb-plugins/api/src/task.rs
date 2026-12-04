@@ -22,6 +22,8 @@ pub(crate) enum Stage {
 }
 
 /// Where a task read stands. A reporting task already has its reply, so it counts as replied.
+/// A task blocked without an approval waits on the owner, not the caller, so waiting longer
+/// cannot change it.
 pub(crate) fn stage(read: &Value) -> Stage {
     if !read["approval"].is_null() {
         return Stage::Approval;
@@ -29,7 +31,7 @@ pub(crate) fn stage(read: &Value) -> Stage {
 
     match read["state"].as_str() {
         Some("completed" | "reporting") if read["text"].is_string() => Stage::Replied,
-        Some("completed" | "failed" | "cancelled") => Stage::Ended,
+        Some("completed" | "failed" | "cancelled" | "blocked") => Stage::Ended,
         _ => Stage::Working,
     }
 }
@@ -98,6 +100,7 @@ mod tests {
         assert_eq!(read("completed", json!("Done."), Value::Null), Stage::Replied);
         assert_eq!(read("completed", Value::Null, Value::Null), Stage::Ended);
         assert_eq!(read("failed", Value::Null, Value::Null), Stage::Ended);
+        assert_eq!(read("blocked", Value::Null, Value::Null), Stage::Ended);
         assert_eq!(read("blocked", Value::Null, json!({"text": "Write a.md."})), Stage::Approval);
     }
 }

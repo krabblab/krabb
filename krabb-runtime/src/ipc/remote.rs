@@ -383,7 +383,25 @@ fn task(state: &State, caller: Caller) -> io::Result<Value> {
         "context": context,
         "conversation": task.origin.session,
         "approval": waiting(task),
+        "reason": stopped(task),
     }))
+}
+
+/// Why TASK stopped without a reply and needs the owner, or null. Its notice may already be
+/// delivered to the conversation, which keeps the last one it posted.
+fn stopped(task: &crate::state::Task) -> Value {
+    let needs_owner = match task.status {
+        TaskStatus::Failed => true,
+        TaskStatus::Blocked => pending(task).is_none(),
+        _ => false,
+    };
+
+    let reason = match &task.notice {
+        Some(notice) => notice.text(),
+        None => task.last_notice.as_str(),
+    };
+
+    if needs_owner && !reason.is_empty() { json!(reason) } else { Value::Null }
 }
 
 /// The action TASK is waiting on, as its approval prompt shows it, or null.
@@ -893,6 +911,46 @@ mod tests {
         let decided = state.sessions.lock().unwrap().tasks[&id].approval.clone().unwrap();
 
         assert_eq!(decided.decision, Some(false));
+    }
+
+    #[test]
+    fn a_task_that_needs_the_owner_says_why() {
+        let state = fixture("reason");
+        let started = start(&state, ALPHA, "request-1").unwrap();
+        let id = started["task"].as_str().unwrap().to_owned();
+        let read = || run(&state, ALPHA, "task_read", json!({"task": id})).unwrap();
+
+        assert!(read()["reason"].is_null());
+
+        {
+            let mut store = state.sessions.lock().unwrap();
+            let task = store.tasks.get_mut(&id).unwrap();
+
+            task.status = TaskStatus::Blocked;
+            task.last_notice = "The turn exceeds the model's input budget.".into();
+        }
+
+        assert_eq!(read()["reason"], "The turn exceeds the model's input budget.");
+
+        {
+            let mut store = state.sessions.lock().unwrap();
+            let task = store.tasks.get_mut(&id).unwrap();
+
+            task.approval = Some(crate::state::Approval {
+                id: "approval-1".into(),
+                tool: "file_write".into(),
+                args: json!({"path": "trip.md"}),
+                text: "Write trip.md.".into(),
+                generation: task.step,
+                decision: None,
+                started: false,
+            });
+        }
+
+        let waiting = read();
+
+        assert!(waiting["reason"].is_null());
+        assert_eq!(waiting["approval"]["id"], "approval-1");
     }
 
     #[test]

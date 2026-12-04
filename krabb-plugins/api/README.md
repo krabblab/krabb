@@ -51,7 +51,9 @@ krabb api serve
 
 A message starts a durable task. By default the request waits for the reply and
 answers `200` with it, or `202` with the task otherwise: when it waits on an approval,
-is still working after the wait, or ended without a reply. `"wait": false` answers `202` at once, and `"stream": true` sends
+is still working after the wait, or ended without a reply. A task that stopped and needs
+the owner, such as one whose turn is too long for the model, answers at once with its
+`reason`. `"wait": false` answers `202` at once, and `"stream": true` sends
 server-sent events: `task`, `state` as it changes, `approval`, then `message` with the
 reply and `done`. Messages with the same `context` share one conversation. An
 `Idempotency-Key` header makes a retried request replay its task instead of running

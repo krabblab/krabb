@@ -729,7 +729,7 @@ krabb status
 In a terminal, `krabb init` guides you through six steps, always in this order: `home`
 creates the home directory, starter configuration, and workspace instructions;
 `provider` installs, sets up, and selects an intelligence provider; `preset` asks how
-much Krabb may do without asking, with `standard` preselected; `hatch` gives your
+much Krabb may do without asking, with `loose` preselected; `hatch` gives your
 Krabb a personality; `channel` installs the terminal client or a chat channel and sets
 it up, and choosing the terminal also installs the `tools` plugin when it is missing, so
 your Krabb can read and save workspace files after you approve each change; and
