@@ -459,7 +459,7 @@ async fn open(state: &mut BrowserState, owner: &str) -> krabb_core::Result<Value
     expire_sessions(state).await?;
 
     if state.sessions.len() >= SESSION_LIMIT {
-        return Err(denied("Browser session capacity is full."));
+        reclaim(state, owner).await?;
     }
 
     let session_id = session_id()?;
@@ -497,6 +497,34 @@ async fn close(state: &mut BrowserState, owner: &str, params: &Value) -> krabb_c
     }
 
     Ok(json!({"closed": true}))
+}
+
+/// Makes room for OWNER's new session by closing its own least recently used one: a model that
+/// opened a session and forgot it would otherwise lock itself out until the idle timeout.
+/// Another conversation's sessions are never closed for it.
+async fn reclaim(state: &mut BrowserState, owner: &str) -> krabb_core::Result<()> {
+    let Some(oldest) = oldest_owned(&state.sessions, owner) else {
+        return Err(denied(
+            "Other conversations are using every browser session. One frees up when it closes \
+             or after ten idle minutes.",
+        ));
+    };
+
+    if let Some(worker) = state.worker.as_mut() {
+        let _ = worker.call("browser_close", json!({"session_id": oldest})).await;
+    }
+
+    state.sessions.remove(&oldest);
+
+    Ok(())
+}
+
+fn oldest_owned(sessions: &BTreeMap<String, BrowserSession>, owner: &str) -> Option<String> {
+    sessions
+        .iter()
+        .filter(|(_, session)| session.owner == owner)
+        .min_by_key(|(_, session)| session.last_used)
+        .map(|(id, _)| id.clone())
 }
 
 async fn expire_sessions(state: &mut BrowserState) -> krabb_core::Result<()> {
@@ -591,7 +619,8 @@ fn object_schema(properties: Value, required: &[&str]) -> Value {
 #[cfg(all(test, unix))]
 mod tests {
     use super::{
-        BrowserSession, BrowserState, SESSION_LIMIT, Worker, handle, session_id, tool_specs,
+        BrowserSession, BrowserState, SESSION_LIMIT, Worker, handle, reclaim, session_id,
+        tool_specs,
     };
 
     use krabb_core::types::Request;
@@ -793,6 +822,35 @@ mod tests {
 
         assert!(state.sessions.is_empty());
         assert!(state.worker.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_full_browser_gives_up_only_the_callers_own_oldest_session() {
+        let now = Instant::now();
+
+        let session = |owner: &str, age: u64| BrowserSession {
+            owner: owner.into(),
+            last_used: now - Duration::from_secs(age),
+        };
+
+        let mut state = BrowserState::default();
+
+        state.sessions.insert("old".into(), session("owner-a", 30));
+        state.sessions.insert("new".into(), session("owner-a", 5));
+
+        reclaim(&mut state, "owner-a").await.unwrap();
+
+        assert_eq!(state.sessions.keys().collect::<Vec<_>>(), ["new"]);
+
+        let mut state = BrowserState::default();
+
+        state.sessions.insert("b1".into(), session("owner-b", 30));
+        state.sessions.insert("b2".into(), session("owner-b", 5));
+
+        let refused = reclaim(&mut state, "owner-a").await.unwrap_err().to_string();
+
+        assert!(refused.contains("Other conversations"), "{refused}");
+        assert_eq!(state.sessions.len(), 2, "another conversation's sessions stay open");
     }
 
     #[test]
