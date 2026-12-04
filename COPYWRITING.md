@@ -75,6 +75,9 @@ TUI messages. Model-facing prompts and tool results are exempt.
 - Use no semicolons. Join clauses with "and", "so", or "because", or start a new line.
 - Group related lines under a short title, with a blank line before the title and none
   after it.
+- In a tree, follow every branch that has details with a blank line before the next
+  branch, so each group reads as a block. Branches without details stay on consecutive
+  lines.
 - Put a question directly above its choices or answer, and one blank line between a
   finished step and the next question.
 - Leave questions and steps unnumbered, and state each question's limits and an example,

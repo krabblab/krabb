@@ -363,8 +363,9 @@ pub(crate) fn preview_updates_at_inner(
 
         if !updates.is_empty() {
             let mut section = vec!["Updates available:".to_owned()];
+            let mut entries = Vec::new();
 
-            for (index, update) in updates.iter().enumerate() {
+            for update in &updates {
                 let id = update["id"].as_str().unwrap_or("unknown");
                 let current = update["current_version"].as_str().unwrap_or("unknown");
                 let available = update["available_version"].as_str().unwrap_or("unknown");
@@ -375,12 +376,13 @@ pub(crate) fn preview_updates_at_inner(
                     ""
                 };
 
-                section.push(format_tree_entry(
-                    &format!("{id}@v{current} → v{available}{detail}"),
-                    &updates::review(&update["declarations"]),
-                    index + 1 == updates.len(),
+                entries.push((
+                    format!("{id}@v{current} → v{available}{detail}"),
+                    updates::review(&update["declarations"]),
                 ));
             }
+
+            section.push(format_tree(&entries));
 
             section.push(String::new());
             section.push("Confirm at the prompt or run `krabb plugin update --yes`.".into());

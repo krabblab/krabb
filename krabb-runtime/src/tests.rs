@@ -1666,7 +1666,7 @@ fn failed_installs_show_each_reason_and_next_command() {
         "Installed 0 of 2 plugins\n\
          ├─ telegram installation failed\n\
          │  ├─ No stable release of plugin telegram works with this version of Krabb.\n\
-         │  └─ Install the newest pre-release with `krabb plugin install telegram --unstable`.\n\
+         │  └─ Install the newest pre-release with `krabb plugin install telegram --unstable`.\n\n\
          └─ nosuch installation failed\n   \
          ├─ Plugin nosuch is not in the official plugin index.\n   \
          └─ Check the ID\u{fffd}[2J."

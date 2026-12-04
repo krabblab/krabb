@@ -1723,11 +1723,10 @@ fn approval_picker(
     let title_style =
         if theme_enabled { Style::default().fg(Color::DarkGray) } else { Style::default() };
 
-    let title = Line::styled(" Approval needed ", title_style);
-    let details = Line::raw(format!("  {}", summary.unwrap_or_else(|| format!("Request {id}"))));
+    let title = Line::styled("Approval needed", title_style);
+    let details = Line::raw(summary.unwrap_or_else(|| format!("Request {id}")));
 
     let choices = Line::from(vec![
-        Span::raw("  "),
         Span::styled(
             if selected == 0 { "[Approve]" } else { " Approve " },
             if selected == 0 && theme_enabled {
