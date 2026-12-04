@@ -1651,3 +1651,30 @@ async fn an_answer_is_not_sent_once_the_remote_task_stops_waiting() {
 
     adapter.stop().await.unwrap();
 }
+
+#[test]
+fn a_cancelled_task_stops_following_an_operation_it_cannot_reach() {
+    let fixture = fixture();
+    let (run, key) = prepare(&fixture, true);
+
+    let mut store = fixture.context.sessions.lock().unwrap();
+
+    store.accept_operation(&run.id, &key, receipt(State::Running), None, 1).unwrap();
+
+    for at in 2..12 {
+        store.fail_operation_poll(&run.id, &key, at).unwrap();
+    }
+
+    assert!(store.tasks[&run.id].observing(), "a live task keeps following its operation");
+
+    store.tasks.get_mut(&run.id).unwrap().status = TaskStatus::Cancelled;
+
+    for at in 12..14 {
+        store.fail_operation_poll(&run.id, &key, at).unwrap();
+    }
+
+    let task = &store.tasks[&run.id];
+
+    assert!(!task.observing(), "a cancelled task stops after repeated failures");
+    assert!(task.notice.as_ref().is_some_and(|notice| notice.text().contains("may still run")));
+}

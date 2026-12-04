@@ -4,6 +4,10 @@ use krabb_core::operation::{Receipt, Spec, Start, State};
 const POLL_SECONDS: u64 = 5;
 const POLL_DOUBLINGS: u32 = 6;
 const POLL_LIMIT: u64 = 300;
+
+/// Failed checks after which a cancelled task stops following its operation, about half an
+/// hour with the backoff: nobody waits on its result, and the remote may be gone for good.
+const CANCELLED_CHECKS: u32 = 12;
 /// Spreads inspections of different operations by up to 20% so they do not align.
 const SPREAD_PERCENT: u64 = 21;
 
@@ -559,6 +563,22 @@ impl Store {
             let operation = task.operation.as_mut().unwrap();
             operation.failures = operation.failures.saturating_add(1);
             task.next = at.saturating_add(delay(key, operation.failures));
+
+            if task.status == TaskStatus::Cancelled && operation.failures >= CANCELLED_CHECKS {
+                operation.phase = Phase::Uncertain;
+                task.revision = task.revision.saturating_add(1);
+                task.notice = Some(Notice {
+                    id: format!("{id}-operation-{}", task.revision),
+                    text: concat!(
+                        "Krabb stopped checking the cancelled task's remote operation after ",
+                        "repeated failures, so it may still run on the remote agent."
+                    )
+                    .into(),
+                    model: false,
+                });
+
+                return;
+            }
 
             let running = task.status == TaskStatus::Running;
 
