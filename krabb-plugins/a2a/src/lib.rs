@@ -133,12 +133,14 @@ fn unanswered(result: &Value) -> Option<String> {
 
     let empty = result["text"].as_str().is_some_and(str::is_empty);
 
-    let open =
-        !matches!(state, "TASK_STATE_COMPLETED" | "TASK_STATE_FAILED" | "TASK_STATE_CANCELED");
+    // Only a task still running moves on its own; one waiting for input needs a reply instead.
+    let state = match state {
+        "TASK_STATE_SUBMITTED" => "submitted",
+        "TASK_STATE_WORKING" => "working",
+        _ => return None,
+    };
 
-    (empty && open).then(|| {
-        let state = state.trim_start_matches("TASK_STATE_").to_lowercase().replace('_', " ");
-
+    empty.then(|| {
         format!("Task {task} is {state}.\nCheck it with `krabb a2a status --task {task}`.")
     })
 }
@@ -612,11 +614,11 @@ async fn rpc(
     if let Some(error) = value.get("error") {
         let message = error["message"].as_str().unwrap_or("remote request failed");
 
-        // Remote messages often end in their own period; an ellipsis keeps its meaning.
-        let message =
-            message.strip_suffix('.').filter(|rest| !rest.ends_with('.')).unwrap_or(message);
+        // Remote messages often end in their own punctuation, which an added period would double.
+        let message = message.trim_end();
+        let end = if message.ends_with(['.', '!', '?']) { "" } else { "." };
 
-        return Err(krabb_core::Error::Denied(format!("A2A {method} failed: {message}.")));
+        return Err(krabb_core::Error::Denied(format!("A2A {method} failed: {message}{end}")));
     }
 
     value
@@ -1535,10 +1537,12 @@ mod tests {
         let answered = json!({"taskId": "task-1", "status": "TASK_STATE_WORKING", "text": "Hi"});
         let ended = json!({"taskId": "task-1", "status": "TASK_STATE_FAILED", "text": ""});
         let message = json!({"taskId": null, "status": "message", "text": ""});
+        let input = json!({"taskId": "task-1", "status": "TASK_STATE_INPUT_REQUIRED", "text": ""});
 
         assert_eq!(super::unanswered(&answered), None);
         assert_eq!(super::unanswered(&ended), None);
         assert_eq!(super::unanswered(&message), None);
+        assert_eq!(super::unanswered(&input), None);
     }
 
     #[test]
