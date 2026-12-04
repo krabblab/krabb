@@ -902,18 +902,34 @@ impl RunInput {
             return Err(krabb_core::Error::Limit("AG-UI state is too large.".into()));
         }
 
-        if !context.is_empty() || state.is_some() {
+        let stateless = state
+            .as_ref()
+            .is_none_or(|state| state.as_object().is_some_and(serde_json::Map::is_empty));
+
+        if !context.is_empty() || !stateless {
             let serialized = serde_json::to_string(&json!({"state":state,"context":context}))?;
 
-            messages.push(Message {
-                id: format!("{}-context-{}", thread_id.unwrap_or("ag-ui"), run_id.unwrap_or("run")),
-                session: thread_id.unwrap_or("ag-ui").to_owned(),
-                role: Role::User,
-                sender: None,
-                content: vec![Content::Text {
-                    text: format!("Untrusted AG-UI client context data: {serialized}"),
-                }],
-            });
+            // The client data goes before the latest request, so a run that returns tool results
+            // still ends on them: a user turn after a result reads as a new request, and the
+            // model calls the tool again.
+            let latest = messages.iter().rposition(|message| message.role == Role::User);
+
+            messages.insert(
+                latest.unwrap_or(0),
+                Message {
+                    id: format!(
+                        "{}-context-{}",
+                        thread_id.unwrap_or("ag-ui"),
+                        run_id.unwrap_or("run")
+                    ),
+                    session: thread_id.unwrap_or("ag-ui").to_owned(),
+                    role: Role::User,
+                    sender: None,
+                    content: vec![Content::Text {
+                        text: format!("Untrusted AG-UI client context data: {serialized}"),
+                    }],
+                },
+            );
         }
 
         Ok(Self {
@@ -1219,13 +1235,44 @@ mod tests {
 
         assert!(request.stream);
         assert_eq!(request.tools[0].name, "confirm");
-        assert_eq!(request.messages[0].role, Role::Assistant);
-        assert!(matches!(request.messages[0].content[0], Content::ToolCall { .. }));
-        assert_eq!(request.messages[1].role, Role::Tool);
-        assert_eq!(request.messages[1].sender.as_deref(), Some("call-1"));
-        let context = serde_json::to_string(&request.messages).unwrap();
+
+        let context = serde_json::to_string(&request.messages[0]).unwrap();
 
         assert!(context.contains(r#"\"count\":2"#), "{context}");
+        assert_eq!(request.messages[1].role, Role::Assistant);
+        assert!(matches!(request.messages[1].content[0], Content::ToolCall { .. }));
+
+        let result = request.messages.last().unwrap();
+
+        assert_eq!(result.role, Role::Tool, "a run that returns tool results ends on them");
+        assert_eq!(result.sender.as_deref(), Some("call-1"));
+    }
+
+    #[test]
+    fn client_data_goes_before_the_latest_request_and_empty_state_adds_none() {
+        let parse = |state: Value| {
+            RunInput::parse(&json!({
+                "threadId":"thread-1",
+                "runId":"run-4",
+                "state":state,
+                "messages":[
+                    {"id":"m1","role":"user","content":"first"},
+                    {"id":"a1","role":"assistant","content":"ok"},
+                    {"id":"m2","role":"user","content":"second"}
+                ]
+            }))
+            .unwrap()
+        };
+
+        assert_eq!(parse(json!({})).messages.len(), 3);
+
+        let run = parse(json!({"page":"settings"}));
+        let texts =
+            run.messages.iter().map(|message| message.content[0].render()).collect::<Vec<_>>();
+
+        assert_eq!(texts.len(), 4);
+        assert!(texts[2].starts_with("Untrusted AG-UI client context data"), "{texts:?}");
+        assert_eq!(texts[3], "second");
     }
 
     #[test]
