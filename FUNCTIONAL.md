@@ -35,7 +35,7 @@ plugins and do not have separate manual checks.
 | API        | [x]    |
 | Browser    | [x]    |
 | Codex      | [x]    |
-| Computer   | [ ]    |
+| Computer   | [x]    |
 | Discord    | [x]    |
 | Gemini     | [x]    |
 | Local      | [x]    |
