@@ -186,6 +186,14 @@ fn commit() -> Option<&'static str> {
     COMMIT.and_then(krabb_text::commit::valid)
 }
 
+/// This build's version with its short commit, as `krabb version` and `krabb-daemon --version`
+/// print it.
+pub fn version_label() -> &'static str {
+    static LABEL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+    LABEL.get_or_init(|| krabb_text::commit::labeled(VERSION, commit()))
+}
+
 const RUNTIME_COMMAND_OWNER: &str = "__runtime.";
 
 const BANNER: &str = concat!(
@@ -2279,7 +2287,7 @@ fn print_help_with_plugins(root: &Path) -> Result<(), PluginError> {
 
 /// The CLI with the help banner only on a terminal, so logs and scripts get only the help text.
 fn cli_command() -> clap::Command {
-    let command = Cli::command();
+    let command = Cli::command().version(version_label());
 
     if std::io::stdout().is_terminal() {
         command.before_help(banner(terminal::columns()))
@@ -3309,7 +3317,7 @@ fn version(json: bool) {
         return;
     }
 
-    let label = krabb_text::commit::labeled(VERSION, commit());
+    let label = version_label();
 
     match name {
         Some(name) => println!("{NAME} {label} {}", channel::described(name, branch)),

@@ -4,9 +4,11 @@ use std::{ffi::OsString, future::Future, process::ExitCode};
 
 const HELP: &str = "Runs the Krabb daemon in the foreground, for a service manager or a terminal.
 
-Usage: krabb-daemon
+Usage: krabb-daemon [OPTIONS]
 
-Run it in the background with `krabb service install`, and see every command with `krabb --help`.";
+Options:
+  -v, --version  Print version. [alias: -V]
+  -h, --help     Print help. [alias: -H]";
 
 // A command this program confines on Windows starts through it again, before any runtime.
 #[cfg(not(test))]
@@ -68,13 +70,13 @@ fn arguments(first: Option<OsString>) -> Option<ExitCode> {
     let first = first?;
 
     match first.to_str() {
-        Some("--help" | "-h") => {
+        Some("--help" | "-h" | "-H") => {
             println!("{HELP}");
             Some(ExitCode::SUCCESS)
         }
 
-        Some("--version" | "-V") => {
-            println!("krabb-daemon {}", env!("CARGO_PKG_VERSION"));
+        Some("--version" | "-v" | "-V") => {
+            println!("krabb-daemon {}", krabb_runtime::version_label());
             Some(ExitCode::SUCCESS)
         }
 
@@ -118,6 +120,8 @@ mod tests {
 
         assert_eq!(super::arguments(None), None);
         assert_eq!(super::arguments(Some("--help".into())), Some(ExitCode::SUCCESS));
+        assert_eq!(super::arguments(Some("-H".into())), Some(ExitCode::SUCCESS));
+        assert_eq!(super::arguments(Some("-v".into())), Some(ExitCode::SUCCESS));
         assert_eq!(super::arguments(Some("-V".into())), Some(ExitCode::SUCCESS));
         assert_eq!(super::arguments(Some("--start".into())), Some(ExitCode::from(2)));
     }
