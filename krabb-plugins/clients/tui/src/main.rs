@@ -418,6 +418,11 @@ async fn run_interactive(options: TuiOptions) -> krabb_core::Result<Option<Strin
     let input = terminal("r")?;
     let output = terminal("w")?;
 
+    // The TUI writes UTF-8 straight to the console, which Windows PowerShell reads in a legacy
+    // code page, so the console stays at UTF-8 while it runs, in either mode.
+    #[cfg(windows)]
+    let _utf8 = krabb_process::Utf8Console::enter();
+
     run_at(input, output, home, plugin, model, model_override, session).await
 }
 
