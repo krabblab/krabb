@@ -909,27 +909,40 @@ impl RunInput {
         if !context.is_empty() || !stateless {
             let serialized = serde_json::to_string(&json!({"state":state,"context":context}))?;
 
-            // The client data goes before the latest request, so a run that returns tool results
-            // still ends on them: a user turn after a result reads as a new request, and the
-            // model calls the tool again.
-            let latest = messages.iter().rposition(|message| message.role == Role::User);
+            let data = Content::Text {
+                text: format!("Untrusted AG-UI client context data: {serialized}"),
+            };
 
-            messages.insert(
-                latest.unwrap_or(0),
-                Message {
-                    id: format!(
+            // The client data travels inside the latest request: after a tool result a separate
+            // user turn reads as a new request, so the model calls the tool again, and as its
+            // own message it could be summarized away from its untrusted label.
+            match messages.iter().rposition(|message| message.role == Role::User) {
+                Some(latest) => messages[latest].content.insert(0, data),
+
+                None => {
+                    let first = messages
+                        .iter()
+                        .position(|message| message.role != Role::System)
+                        .unwrap_or(messages.len());
+
+                    let id = format!(
                         "{}-context-{}",
                         thread_id.unwrap_or("ag-ui"),
                         run_id.unwrap_or("run")
-                    ),
-                    session: thread_id.unwrap_or("ag-ui").to_owned(),
-                    role: Role::User,
-                    sender: None,
-                    content: vec![Content::Text {
-                        text: format!("Untrusted AG-UI client context data: {serialized}"),
-                    }],
-                },
-            );
+                    );
+
+                    messages.insert(
+                        first,
+                        Message {
+                            id,
+                            session: thread_id.unwrap_or("ag-ui").to_owned(),
+                            role: Role::User,
+                            sender: None,
+                            content: vec![data],
+                        },
+                    );
+                }
+            }
         }
 
         Ok(Self {
@@ -1249,7 +1262,7 @@ mod tests {
     }
 
     #[test]
-    fn client_data_goes_before_the_latest_request_and_empty_state_adds_none() {
+    fn client_data_travels_in_the_latest_request_and_empty_state_adds_none() {
         let parse = |state: Value| {
             RunInput::parse(&json!({
                 "threadId":"thread-1",
@@ -1267,12 +1280,11 @@ mod tests {
         assert_eq!(parse(json!({})).messages.len(), 3);
 
         let run = parse(json!({"page":"settings"}));
-        let texts =
-            run.messages.iter().map(|message| message.content[0].render()).collect::<Vec<_>>();
+        let latest = &run.messages[2].content;
 
-        assert_eq!(texts.len(), 4);
-        assert!(texts[2].starts_with("Untrusted AG-UI client context data"), "{texts:?}");
-        assert_eq!(texts[3], "second");
+        assert_eq!(run.messages.len(), 3, "the data travels inside the latest request");
+        assert!(latest[0].render().starts_with("Untrusted AG-UI client context data"));
+        assert_eq!(latest[1].render(), "second");
     }
 
     #[test]
