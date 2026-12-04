@@ -1720,8 +1720,6 @@ fn approval_picker(
     selected: usize,
     theme_enabled: bool,
 ) -> Vec<Line<'static>> {
-    let command = if selected == 0 { "/approve" } else { "/deny" };
-
     let title_style =
         if theme_enabled { Style::default().fg(Color::DarkGray) } else { Style::default() };
 
@@ -1751,7 +1749,6 @@ fn approval_picker(
                 Style::default()
             },
         ),
-        Span::raw(format!("   ←/→ move | Enter: {command} {id}")),
     ]);
 
     vec![title, details, choices]
@@ -2586,7 +2583,15 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     let border_style =
         if app.theme_enabled { Style::default().fg(Color::DarkGray) } else { Style::default() };
 
-    let title = composer_title(app, border_style);
+    let popup = if !approvals.is_empty() {
+        Popup::Approval
+    } else if suggestions.is_some() {
+        Popup::Commands
+    } else {
+        Popup::None
+    };
+
+    let title = composer_title(app, popup, border_style);
 
     let layout = app.transcript_layout.as_mut().expect("layout was refreshed");
 
@@ -2782,10 +2787,11 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         let text = if app.compaction_active {
             format!("{}  |  {elapsed_label}", app.compaction_message)
         } else if app.generation_active {
-            let indicator =
-                if app.interrupt_requested { "Stopping…" } else { "Esc to interrupt" };
+            // The composer's key line already offers Esc, so only a requested stop is named.
+            let message =
+                if app.interrupt_requested { "Stopping…" } else { app.generation_message };
 
-            format!("{}  |  {indicator}  |  {elapsed_label}", app.generation_message)
+            format!("{message}  |  {elapsed_label}")
         } else if let Some((name, _)) = &app.running_command {
             format!("Krabb is running {name}  |  {elapsed_label}")
         } else {
@@ -3090,8 +3096,16 @@ const NEW_LINE: (&str, &str) = ("Ctrl+O", "New Line");
 
 const IMAGE: (&str, &str) = ("Ctrl+V", "Image");
 
-/// What the composer is for right now and the keys that act on it.
-fn composer_state(app: &App) -> (String, Vec<(&'static str, &'static str)>) {
+/// The list shown above the composer that takes the keys instead of the message.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Popup {
+    None,
+    Approval,
+    Commands,
+}
+
+/// The composer's mode, named in its top rule, and the keys that act in it.
+fn composer_state(app: &App, popup: Popup) -> (String, Vec<(&'static str, &'static str)>) {
     if app.exiting {
         return ("Exiting Krabb…".into(), Vec::new());
     }
@@ -3104,6 +3118,11 @@ fn composer_state(app: &App) -> (String, Vec<(&'static str, &'static str)>) {
 
     if app.compaction_active {
         return ("Compacting Conversation…".into(), Vec::new());
+    }
+
+    // An open approval ignores Esc, so it offers only the keys that answer it.
+    if popup == Popup::Approval {
+        return ("Approval".into(), vec![("←/→", "Choose"), ("Enter", "Select")]);
     }
 
     if !app.attachments.is_empty() && !app.generation_active && !app.session_working {
@@ -3125,13 +3144,17 @@ fn composer_state(app: &App) -> (String, Vec<(&'static str, &'static str)>) {
         ("Esc", "Quit")
     };
 
+    if popup == Popup::Commands {
+        return ("Command".into(), vec![("↑/↓", "Move"), ("Enter", "Choose"), stop]);
+    }
+
     ("Message".into(), vec![SEND, NEW_LINE, IMAGE, stop])
 }
 
-/// The composer's top rule: a short rule, the label, then each key in bold before its action,
-/// so the keys read as keys to press.
-fn composer_title(app: &App, rule: Style) -> Line<'static> {
-    let (label, keys) = composer_state(app);
+/// The composer's top rule: a short rule, the mode, then each key in bold before its action, so
+/// the keys read as keys to press.
+fn composer_title(app: &App, popup: Popup, rule: Style) -> Line<'static> {
+    let (label, keys) = composer_state(app, popup);
     let themed = app.theme_enabled;
 
     let style = |style: Style| if themed { style } else { Style::default() };
@@ -3183,7 +3206,7 @@ fn generation_status_line(text: &str, elapsed: Duration) -> Line<'static> {
         .collect::<Vec<_>>();
 
     if !suffix.is_empty() {
-        spans.push(Span::styled(format!("  |  {suffix}"), base_style));
+        spans.push(Span::styled(format!(" · {suffix}"), Style::default().fg(Color::Gray)));
     }
 
     Line::from(spans)
@@ -6297,11 +6320,11 @@ mod tests {
     }
 
     #[test]
-    fn the_composer_title_leads_with_the_accent_and_bold_keys_only_when_themed() {
+    fn the_composer_title_names_its_mode_and_bold_keys_only_when_themed() {
         let rule = ratatui::style::Style::default().fg(Color::DarkGray);
         let mut app = App { generation_active: true, theme_enabled: true, ..App::default() };
 
-        let themed = super::composer_title(&app, rule);
+        let themed = super::composer_title(&app, super::Popup::None, rule);
         let text = themed.spans.iter().map(|span| span.content.as_ref()).collect::<String>();
 
         assert_eq!(text, "─ Message  Enter Send · Ctrl+O New Line · Ctrl+V Image · Esc Interrupt ");
@@ -6310,9 +6333,16 @@ mod tests {
         assert!(themed.spans[3].style.add_modifier.contains(ratatui::style::Modifier::BOLD));
         assert_eq!(themed.spans[4].style.fg, Some(Color::Gray));
 
+        let picker = App { statusline_picker: true, theme_enabled: true, ..App::default() };
+        let labelled = super::composer_title(&picker, super::Popup::None, rule);
+
+        assert_eq!(labelled.spans[1].content, "Statusline");
+        assert_eq!(labelled.spans[1].style.fg, Some(super::ACCENT_COLOR));
+
         app.theme_enabled = false;
 
-        let plain = super::composer_title(&app, ratatui::style::Style::default());
+        let plain =
+            super::composer_title(&app, super::Popup::None, ratatui::style::Style::default());
 
         assert!(plain.spans.iter().all(|span| span.style == ratatui::style::Style::default()));
     }
@@ -6320,7 +6350,10 @@ mod tests {
     #[test]
     fn the_composer_title_names_only_a_state_that_takes_no_keys() {
         let app = App { compaction_active: true, ..App::default() };
-        let line = super::composer_title(&app, ratatui::style::Style::default());
+
+        let line =
+            super::composer_title(&app, super::Popup::None, ratatui::style::Style::default());
+
         let text = line.spans.iter().map(|span| span.content.as_ref()).collect::<String>();
 
         assert_eq!(text, "─ Compacting Conversation… ");
@@ -7800,7 +7833,9 @@ mod tests {
             .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
             .collect::<Vec<_>>();
 
-        let input_row = rows.iter().position(|row| row.contains("Message")).unwrap();
+        let input_row = rows.iter().position(|row| row.contains("─ Command")).unwrap();
+
+        assert!(rows[input_row].contains("─ Command  ↑/↓ Move · Enter Choose · Esc Quit "));
 
         assert!(input_row > 0);
         assert!(rows[input_row - 1].trim().is_empty());
@@ -7824,8 +7859,8 @@ mod tests {
         assert!(approval.contains("Approval needed"));
         assert!(approval.contains("touch foo"));
         assert!(approval.contains("[Approve]"));
-        assert!(approval.contains("/approve 0123456789abcdef01234567"));
-        assert!(approval.contains("←/→ move"));
+        assert!(approval.contains("─ Approval  ←/→ Choose · Enter Select "));
+        assert!(!approval.contains("Esc Interrupt"));
         assert!(approval.contains("▌ "));
         assert!(!approval.contains("╭"));
 
@@ -8128,8 +8163,8 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
 
-        assert!(rendered.contains(app.generation_message));
-        assert!(rendered.contains("Esc to interrupt"));
+        assert!(rendered.contains(&format!("{} · ", app.generation_message)));
+        assert!(!rendered.contains("Esc to interrupt"));
 
         let row_text = |row: usize| {
             terminal
@@ -8147,7 +8182,7 @@ mod tests {
             (0..12).find(|row| row_text(*row).contains(app.generation_message)).unwrap();
 
         assert!(row_text(status_row - 1).trim().is_empty());
-        assert!(row_text(status_row + 1).contains("Message  Enter Send"));
+        assert!(row_text(status_row + 1).contains("─ Message  Enter Send"));
 
         let input_area = app.input_area.unwrap();
 
@@ -8216,7 +8251,7 @@ mod tests {
 
     #[test]
     fn generation_status_glow_moves_across_the_message_only() {
-        let text = "The Krabb is thinking...  |  Esc to interrupt  |  2s";
+        let text = "The Krabb is thinking...  |  2s";
         let first = generation_status_line(text, Duration::from_secs(1));
         let later = generation_status_line(text, Duration::from_secs(3));
         let bright = Color::Rgb(255, 150, 90);
@@ -8231,15 +8266,21 @@ mod tests {
 
         assert_ne!(bright_positions(&first), bright_positions(&later));
 
-        assert!(first.spans.iter().all(|span| matches!(
+        let (timer, message) = first.spans.split_last().unwrap();
+
+        assert_eq!(timer.content, " · 2s");
+        assert_eq!(timer.style.fg, Some(Color::Gray));
+
+        assert!(message.iter().all(|span| matches!(
             span.style.fg,
             Some(Color::Rgb(255, green, blue))
                 if (111..=150).contains(&green) && (44..=90).contains(&blue)
         )));
 
-        assert_eq!(first.spans.iter().map(|span| span.content.as_ref()).collect::<String>(), text);
-        assert_eq!(later.spans.iter().map(|span| span.content.as_ref()).collect::<String>(), text);
-        assert!(later.spans.last().unwrap().style.fg == Some(super::ACCENT_COLOR));
+        let shown = "The Krabb is thinking... · 2s";
+
+        assert_eq!(first.spans.iter().map(|span| span.content.as_ref()).collect::<String>(), shown);
+        assert_eq!(later.spans.iter().map(|span| span.content.as_ref()).collect::<String>(), shown);
     }
 
     #[test]
