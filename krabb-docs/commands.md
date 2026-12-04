@@ -843,7 +843,8 @@ release before 0.1.0-rc.9 registered with SCM moves to the logon task when an up
 administrator's terminal finishes, keeping its variables and starting again if it ran; a
 failed activation puts the service back. Without an administrator, the service keeps
 running until `krabb service install --force` in an administrator's terminal moves it.
-Running `krabb-daemon` without these flags stays in the foreground.
+Running `krabb-daemon` without these flags stays in the foreground; `--help` and `--version`
+print and exit, and any other argument is refused.
 Secrets set in the installing environment go to a copy next to the service definition,
 and `krabb plugin setup` saves its answers in that copy too, so the service sees rotated
 secrets after a restart. Service installation persists `KRABB_CODEX_HOME`, defaulting to the installing user's
