@@ -587,7 +587,7 @@ async fn rpc(
     if let Some(error) = value.get("error") {
         return Err(krabb_core::Error::Denied(format!(
             "A2A {method} failed: {}.",
-            error["message"].as_str().unwrap_or("remote request failed")
+            error["message"].as_str().unwrap_or("remote request failed").trim_end_matches('.')
         )));
     }
 
