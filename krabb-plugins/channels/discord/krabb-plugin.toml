@@ -1,5 +1,5 @@
 id = "discord"
-version = "0.1.0-rc.8"
+version = "0.1.0-rc.9"
 capabilities = ["channel"]
 permissions = ["network"]
 secrets = ["KRABB_DISCORD_TOKEN"]
