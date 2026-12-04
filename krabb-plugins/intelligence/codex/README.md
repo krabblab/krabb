@@ -43,7 +43,9 @@ Krabb tools are available.
 The plugin advertises image-request support during its handshake. It sends inline image inputs through the app-server
 `turn/start` protocol and negotiates the experimental API needed for workspace
 roots. Use a vision-capable selected model; Krabb does not pin the Codex CLI
-release.
+release. Some Codex models ignore images inside tool results, so images that Krabb's tools
+return, such as screenshots, reach the model as high-detail turn input instead, marked as
+untrusted tool output.
 
 Krabb disables inherited MCP servers before each model thread so tools remain subject
 to host approval. Unsupported configuration responses stop the request before execution.
