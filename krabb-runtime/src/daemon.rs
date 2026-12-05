@@ -5,21 +5,23 @@ use crate::*;
 pub async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let stop = Arc::new(Stop::new());
 
-    backstop(Arc::clone(&stop));
+    backstop(Arc::clone(&stop), || {});
     serve_controlled(&home(), stop, || Ok(())).await
 }
 
-/// Ends this process once STOP has been signalled for `SHUTDOWN_BACKSTOP`. Aborting a task
-/// cannot end blocking work, and the runtime waits for it on exit, so only ending the process
-/// guarantees that a stop releases the binaries an uninstall or update replaces. Tests never
-/// arm it, since it would end the test binary.
-pub(crate) fn backstop(stop: Arc<Stop>) {
+/// Ends this process once STOP has been signalled for `SHUTDOWN_BACKSTOP`, after BEFORE.
+/// Aborting a task cannot end blocking work, and the runtime waits for it on exit, so only
+/// ending the process guarantees that a stop releases the binaries an uninstall or update
+/// replaces. Tests never arm it, since it would end the test binary.
+pub(crate) fn backstop(stop: Arc<Stop>, before: impl FnOnce() + Send + 'static) {
     tokio::spawn(async move {
         stop.notified().await;
 
         std::thread::spawn(|| {
             std::thread::sleep(SHUTDOWN_BACKSTOP);
             error!("The daemon did not stop in time, so it ended itself.");
+
+            before();
             std::process::exit(1);
         });
     });
@@ -247,7 +249,7 @@ pub(crate) async fn serve_inner(
             debug!(plugin = %id, "Stopping plugin.");
 
             let Ok(stopped) = tokio::time::timeout_at(deadline, process.stop()).await else {
-                warn!(plugin = %id, "A plugin did not stop in time, so it was left to end.");
+                warn!(plugin = %id, "A plugin did not stop in time, so it was ended.");
                 return Ok(());
             };
 
