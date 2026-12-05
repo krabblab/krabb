@@ -296,12 +296,14 @@ one from your release instead, such as
 `https://github.com/krabblab/krabb/releases/download/v<version>/uninstall.sh` or
 `uninstall.ps1`. The commands above use the scripts on `main` until 0.1.0.
 
-To leave nothing of Krabb on the machine, purge it. Purging also deletes `KRABB_HOME`,
-the key Krabb saved in the OS keyring for its credentials, and the files Krabb created
+To leave nothing of Krabb on the machine, purge it. Purging also deletes every folder of
+the Krabb home, in the standard system folders that [Storage](storage.md) lists or in
+`KRABB_HOME`, the key Krabb saved in the OS keyring for its credentials, and the files Krabb created
 at custom `KRABB_DB`, `KRABB_MEMORY`, `KRABB_CREDENTIALS`, and `KRABB_CREDENTIALS_KEY`
 paths. It asks for confirmation first; pass `--yes`, or `-Yes` in PowerShell, to skip it
 in scripts. Folders Krabb did not create, such as a project used as `KRABB_ROOT`, a
-`KRABB_MEDIA` folder, or a Codex profile, are listed but never deleted.
+`KRABB_MEDIA` folder, a Codex profile, or a folder another `KRABB_*_DIR` variable moved
+the home to, are listed but never deleted.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.sh | sh -s -- --purge

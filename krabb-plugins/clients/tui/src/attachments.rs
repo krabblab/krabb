@@ -15,6 +15,7 @@ pub(crate) const LIMIT: u64 = 4 * 1024 * 1024;
 pub(crate) const MAX: usize = 8;
 
 const AUDIO: &[&str] = &["aac", "flac", "m4a", "mp3", "oga", "ogg", "opus", "wav"];
+const IMAGES: &[&str] = &["gif", "jpeg", "jpg", "png", "webp"];
 
 const STALE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
@@ -27,6 +28,9 @@ pub(crate) struct Attachment {
     /// Removed after sending because Krabb created it from the clipboard.
     #[serde(default)]
     pub temporary: bool,
+    /// The placeholder, such as `[Image #1]`, that stands for it in the message text.
+    #[serde(default)]
+    pub label: String,
 }
 
 impl Attachment {
@@ -36,14 +40,40 @@ impl Attachment {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "attachment".into());
 
-        Self { path, name, temporary: false }
+        Self { path, name, temporary: false, label: String::new() }
     }
 
     pub(crate) fn audio(&self) -> bool {
+        self.extension().is_some_and(|extension| AUDIO.contains(&extension.as_str()))
+    }
+
+    /// Names attachment NUMBER of a message by its kind, such as `[Image #1]`.
+    pub(crate) fn labelled(mut self, number: usize) -> Self {
+        let kind = if self.audio() {
+            "Audio"
+        } else if self.extension().is_some_and(|extension| IMAGES.contains(&extension.as_str())) {
+            "Image"
+        } else {
+            "File"
+        };
+
+        self.label = format!("[{kind} #{number}]");
+        self
+    }
+
+    /// The number in the label, or 0 before it has one.
+    pub(crate) fn number(&self) -> usize {
+        self.label
+            .rsplit_once('#')
+            .and_then(|(_, number)| number.strip_suffix(']')?.parse().ok())
+            .unwrap_or(0)
+    }
+
+    fn extension(&self) -> Option<String> {
         Path::new(&self.name)
             .extension()
             .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| AUDIO.contains(&extension.to_ascii_lowercase().as_str()))
+            .map(str::to_ascii_lowercase)
     }
 }
 
@@ -61,6 +91,20 @@ pub(crate) fn encode(text: &str, attachments: &[Attachment]) -> String {
 
     let line = Line { text: text.into(), attachments: attachments.to_vec() };
     serde_json::to_string(&line).unwrap_or_default()
+}
+
+/// Numbers above this in text are not labels Krabb gave, and would overflow the next one.
+const HIGHEST: usize = 1_000_000;
+
+/// The highest attachment number TEXT names, such as 3 for `[Image #3]`, or 0.
+pub(crate) fn highest(text: &str) -> usize {
+    ["[Image #", "[File #", "[Audio #"]
+        .iter()
+        .flat_map(|prefix| text.split(prefix).skip(1))
+        .filter_map(|rest| rest.split_once(']')?.0.parse::<usize>().ok())
+        .filter(|number| *number <= HIGHEST)
+        .max()
+        .unwrap_or(0)
 }
 
 /// Decodes a message line from the terminal UI, or `None` when it carries no attachments.
@@ -260,7 +304,7 @@ pub(crate) fn clipboard() -> Result<Attachment, String> {
 
     krabb_file::save(&path, png).map_err(|_| "The clipboard image could not be saved.")?;
 
-    Ok(Attachment { path, name, temporary: true })
+    Ok(Attachment { path, name, temporary: true, label: String::new() })
 }
 
 #[cfg(test)]
@@ -317,8 +361,12 @@ mod tests {
 
         std::fs::write(&temporary, b"png").unwrap();
 
-        let attachment =
-            Attachment { path: temporary.clone(), name: "clip.png".into(), temporary: true };
+        let attachment = Attachment {
+            path: temporary.clone(),
+            name: "clip.png".into(),
+            temporary: true,
+            label: String::new(),
+        };
 
         drop(Cleanup(&[attachment, Attachment::file(note.clone())]));
 
@@ -330,8 +378,12 @@ mod tests {
 
     #[test]
     fn encodes_messages_for_the_engine() {
-        let attachment =
-            Attachment { path: "/tmp/a.ogg".into(), name: "a.ogg".into(), temporary: true };
+        let attachment = Attachment {
+            path: "/tmp/a.ogg".into(),
+            name: "a.ogg".into(),
+            temporary: true,
+            label: String::new(),
+        };
 
         assert_eq!(encode("hello", &[]), "\"hello\"");
         assert!(decode(&encode("hello", &[])).is_none());

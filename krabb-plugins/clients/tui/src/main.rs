@@ -1564,7 +1564,15 @@ where
 
             for attachment in &attachments {
                 match upload(&home, &session, attachment, host).await {
-                    Ok(items) => content.extend(items),
+                    Ok(items) => {
+                        // The label ties the text's `[Image #1]` to the content that follows it,
+                        // for every provider, including those that ignore image descriptions.
+                        if !attachment.label.is_empty() {
+                            content.push(Content::Text { text: attachment.label.clone() });
+                        }
+
+                        content.extend(items);
+                    }
 
                     Err(error) => {
                         failed = Some(error);
@@ -7253,6 +7261,7 @@ mod tests {
             path: path.clone(),
             name: "voice.ogg".into(),
             temporary: false,
+            label: String::new(),
         };
 
         let host = |_: String, method: String, params: serde_json::Value| async move {

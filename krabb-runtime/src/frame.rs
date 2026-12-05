@@ -2,36 +2,71 @@
 
 use std::io::Cursor;
 
-use image::{ImageFormat, ImageReader, Limits};
+use image::{DynamicImage, ImageFormat, ImageReader, Limits};
 
 // The WebP decoder allocates canvases outside `Limits`, so the header size check bounds them too.
 const SIDE: u32 = 2048;
 const MEMORY: u64 = 64 * 1024 * 1024;
 
+// Longest sides tried in turn when shrinking: models read screenshot text well at the first.
+const SIDES: [u32; 3] = [1568, 1024, 768];
+const LARGEST: u32 = 8192;
+
+/// Re-encodes an image as a PNG whose longest side is small enough for it to fit LIMIT.
+pub(crate) fn shrink(bytes: &[u8], limit: usize) -> Option<Vec<u8>> {
+    let mut image = decode(bytes, LARGEST)?;
+
+    for (step, side) in SIDES.into_iter().enumerate() {
+        // Thumbnails step down from the last one, which keeps each pass small and integer-only;
+        // an image already this small would only be encoded again unchanged.
+        if side < image.width().max(image.height()) {
+            image = image.thumbnail(side, side);
+        } else if step > 0 {
+            break;
+        }
+
+        let output = png(&image)?;
+
+        if output.len() <= limit {
+            return Some(output);
+        }
+    }
+
+    None
+}
+
 pub(crate) fn first(bytes: &[u8], limit: usize) -> Option<Vec<u8>> {
+    let output = png(&decode(bytes, SIDE)?)?;
+
+    (output.len() <= limit).then_some(output)
+}
+
+/// Decodes an image no wider or taller than SIDE within the shared memory bound.
+fn decode(bytes: &[u8], side: u32) -> Option<DynamicImage> {
     let (width, height) =
         ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()?;
 
-    if width > SIDE || height > SIDE {
+    if width > side || height > side || u64::from(width) * u64::from(height) * 4 > MEMORY {
         return None;
     }
 
     let mut limits = Limits::default();
 
-    limits.max_image_width = Some(SIDE);
-    limits.max_image_height = Some(SIDE);
+    limits.max_image_width = Some(side);
+    limits.max_image_height = Some(side);
     limits.max_alloc = Some(MEMORY);
 
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
     reader.limits(limits);
 
-    let image = reader.decode().ok()?;
+    reader.decode().ok()
+}
+
+fn png(image: &DynamicImage) -> Option<Vec<u8>> {
     let mut output = Cursor::new(Vec::new());
 
     image.write_to(&mut output, ImageFormat::Png).ok()?;
-
-    let output = output.into_inner();
-    (output.len() <= limit).then_some(output)
+    Some(output.into_inner())
 }
 
 #[cfg(test)]
@@ -44,6 +79,28 @@ mod tests {
 
         image::DynamicImage::ImageRgba8(image).write_to(&mut output, format).unwrap();
         output.into_inner()
+    }
+
+    #[test]
+    fn shrinks_large_images_to_fit_and_leaves_out_what_cannot() {
+        let noise = image::RgbaImage::from_fn(2400, 1600, |x, y| {
+            let value = (x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503)) as u8;
+            image::Rgba([value, value.rotate_left(3), value.rotate_left(5), 255])
+        });
+
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(noise).write_to(&mut png, ImageFormat::Png).unwrap();
+        let png = png.into_inner();
+        let limit = png.len() / 2;
+
+        let smaller = shrink(&png, limit).unwrap();
+        let decoded = image::load_from_memory(&smaller).unwrap();
+
+        assert!(smaller.len() <= limit);
+        assert_eq!(decoded.width(), 1568);
+
+        assert!(shrink(&png, 1024).is_none());
+        assert!(shrink(b"not an image", usize::MAX).is_none());
     }
 
     #[test]

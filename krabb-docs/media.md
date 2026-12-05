@@ -34,11 +34,15 @@ What each ✅ needs:
 - **Signal stickers** need `signal-cli` 0.13 or newer.
 - **TUI attachments**: use `/attach <path>`, paste or drag an absolute file path
   into the prompt, or press Ctrl+V (Alt+V where the terminal keeps Ctrl+V) to
-  attach a clipboard image. Clipboard images need a local
-  display; over SSH, use `/attach` instead.
+  attach a clipboard image. Each attachment appears in the message as a placeholder
+  such as `[Image #1]`, so the text can refer to it; Backspace removes the placeholder
+  with its attachment. Clipboard images need a local display; over SSH, use `/attach`
+  instead.
 
 Each file may be up to 4 MiB. Images sent to the model are limited to 4 MiB
-per turn. See [Plugins](../krabb-handbook/plugins.md) for how files are read and bounded.
+per turn, newest first: an image that does not fit is shrunk, and older images
+that still do not fit are left out. See [Plugins](../krabb-handbook/plugins.md) for
+how files are read and bounded.
 
 ## Output
 

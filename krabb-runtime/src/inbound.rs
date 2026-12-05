@@ -390,55 +390,81 @@ pub(crate) fn media_file(uri: &str, root: &Path) -> Option<PathBuf> {
 }
 
 pub(crate) fn prepare_images(messages: &mut [Message], media_root: &Path) {
-    let mut total = 0_usize;
+    let mut budget = Budget { left: IMAGE_TOTAL_LIMIT, shrinks: SHRINKS };
 
-    for message in messages {
+    // The newest images matter most to the reply, so they spend the shared budget first; within
+    // one message the order stays, so its first image is not the one left out.
+    for message in messages.iter_mut().rev() {
         message.content = std::mem::take(&mut message.content)
             .into_iter()
-            .map(|content| match content {
-                Content::Image { uri, alt } if uri.starts_with("file://") => {
-                    let remaining = IMAGE_TOTAL_LIMIT.saturating_sub(total);
-                    let image = media_file(&uri, media_root)
-                        .and_then(|path| read_image(&path, IMAGE_LIMIT.min(remaining)));
-
-                    match image.and_then(|image| still(image, IMAGE_LIMIT.min(remaining))) {
-                        Some((mime, bytes)) => {
-                            total = total.saturating_add(bytes.len());
-                            Content::Image {
-                                uri: format!("data:{mime};base64,{}", STANDARD.encode(bytes)),
-                                alt,
-                            }
-                        }
-
-                        None => unavailable_image(alt),
-                    }
-                }
-
-                Content::Image { uri, alt } if uri.starts_with("data:image/") => {
-                    match image_data_size(&uri) {
-                        Some(size)
-                            if size <= IMAGE_LIMIT
-                                && size <= IMAGE_TOTAL_LIMIT.saturating_sub(total) =>
-                        {
-                            total = total.saturating_add(size);
-                            Content::Image { uri, alt }
-                        }
-
-                        _ => unavailable_image(alt),
-                    }
-                }
-
-                Content::Image { uri, alt }
-                    if uri.starts_with("https://") && uri.len() <= META_LIMIT =>
-                {
-                    Content::Image { uri, alt }
-                }
-
-                Content::Image { alt, .. } => unavailable_image(alt),
-                content => content,
-            })
+            .map(|content| prepare_image(content, media_root, &mut budget))
             .collect();
     }
+}
+
+/// What one turn may still spend on images: bytes, and shrinks, which cost a decode and up to
+/// three encodes each and repeat on every turn for images that stay in the history.
+struct Budget {
+    left: usize,
+    shrinks: usize,
+}
+
+impl Budget {
+    /// The most bytes worth reading for one image, shrinking included.
+    fn readable(&self) -> usize {
+        if self.shrinks > 0 && self.left >= SHRINK_FLOOR { IMAGE_LIMIT } else { self.left }
+    }
+}
+
+fn prepare_image(content: Content, media_root: &Path, budget: &mut Budget) -> Content {
+    let readable = budget.readable().min(IMAGE_LIMIT);
+
+    let image = match &content {
+        Content::Image { uri, .. } if uri.starts_with("file://") => media_file(uri, media_root)
+            .and_then(|path| read_image(&path, readable))
+            .and_then(|image| still(image, readable)),
+
+        Content::Image { uri, .. } if uri.starts_with("data:image/") && readable > 0 => {
+            image_data(uri).and_then(|image| still(image, readable))
+        }
+
+        Content::Image { uri, .. } if uri.starts_with("https://") && uri.len() <= META_LIMIT => {
+            return content;
+        }
+
+        Content::Image { .. } => None,
+        _ => return content,
+    };
+
+    let Content::Image { alt, .. } = content else { return content };
+
+    match image.and_then(|image| fit(image, budget)) {
+        Some((mime, bytes)) => {
+            budget.left = budget.left.saturating_sub(bytes.len());
+
+            Content::Image { uri: format!("data:{mime};base64,{}", STANDARD.encode(bytes)), alt }
+        }
+
+        None => unavailable_image(alt),
+    }
+}
+
+/// Shrinks an image the budget left cannot hold, since a smaller copy serves the reply better
+/// than none; below `SHRINK_FLOOR` even the smallest copy would not fit, so it is not tried.
+fn fit(
+    (mime, bytes): (&'static str, Vec<u8>),
+    budget: &mut Budget,
+) -> Option<(&'static str, Vec<u8>)> {
+    if bytes.len() <= budget.left {
+        return Some((mime, bytes));
+    }
+
+    if budget.left < SHRINK_FLOOR || budget.shrinks == 0 {
+        return None;
+    }
+
+    budget.shrinks -= 1;
+    frame::shrink(&bytes, budget.left).map(|png| ("image/png", png))
 }
 
 /// Sends animated and less common formats as a PNG of their first frame, which every provider reads.
@@ -487,6 +513,11 @@ pub(crate) fn image_mime(bytes: &[u8]) -> Option<&'static str> {
 }
 
 pub(crate) fn image_data_size(uri: &str) -> Option<usize> {
+    image_data(uri).map(|(_, bytes)| bytes.len())
+}
+
+/// The MIME type and bytes of a valid inline image within the per-image limit.
+fn image_data(uri: &str) -> Option<(&'static str, Vec<u8>)> {
     let (mime, encoded) = uri.strip_prefix("data:image/")?.split_once(";base64,")?;
 
     if !matches!(mime, "png" | "jpeg" | "gif" | "webp")
@@ -504,7 +535,9 @@ pub(crate) fn image_data_size(uri: &str) -> Option<usize> {
         _ => return None,
     };
 
-    (image_mime(&bytes)? == expected).then_some(bytes.len())
+    let mime = image_mime(&bytes)?;
+
+    (mime == expected).then_some((mime, bytes))
 }
 
 pub(crate) fn unavailable_image(alt: Option<String>) -> Content {

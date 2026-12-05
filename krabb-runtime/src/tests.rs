@@ -1962,6 +1962,38 @@ fn aborts_process_when_staging_exceeds_limit() {
     let _ = fs::remove_dir_all(root);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_download_counts_only_its_own_file_against_the_limit() {
+    let root = test_root("staging-file");
+
+    fs::create_dir_all(&root).unwrap();
+
+    // An archive staged earlier in the same update, larger than the next one's limit.
+    fs::write(root.join("earlier.tar.gz"), [0_u8; 64]).unwrap();
+
+    let payload = root.join("next.tar.gz");
+
+    let write = |bytes: &str| {
+        command_output_limited(
+            std::process::Command::new("sh").args([
+                "-c",
+                "printf \"$2\" > \"$1\"",
+                "sh",
+                payload.to_str().unwrap(),
+                bytes,
+            ]),
+            Some(&payload),
+            8,
+        )
+    };
+
+    assert!(write("1234").is_ok());
+    assert_eq!(write("123456789").unwrap_err().kind(), std::io::ErrorKind::FileTooLarge);
+
+    let _ = fs::remove_dir_all(root);
+}
+
 #[test]
 fn offline_lock_ignores_stale_ipc_files() {
     let root = test_root("offline-lock");
@@ -2182,10 +2214,8 @@ fn covers_runtime_helpers() {
 
     assert_eq!(super::staging_size(&root).unwrap(), 3);
 
-    assert_eq!(
-        super::staging_size(&root.join("missing")).unwrap_err().kind(),
-        std::io::ErrorKind::NotFound
-    );
+    assert_eq!(super::staging_size(&root.join("file")).unwrap(), 3);
+    assert_eq!(super::staging_size(&root.join("missing")).unwrap(), 0);
 
     assert!(super::read_bounded(&root.join("file"), 3).is_ok());
     assert!(super::read_bounded(&root.join("file"), 2).is_err());
@@ -11509,6 +11539,40 @@ fn prepares_only_bounded_confined_images() {
             .content
             .iter()
             .any(|content| content.render().contains(&root.display().to_string()))
+    );
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn newer_images_spend_the_image_budget_first() {
+    let root = test_root("image-budget");
+
+    fs::create_dir_all(&root).unwrap();
+
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.resize(3 * 1024 * 1024, 7);
+
+    let message = |id: &str, name: &str| {
+        let path = root.join(name);
+        fs::write(&path, &bytes).unwrap();
+
+        Message {
+            id: id.into(),
+            session: "image-session".into(),
+            role: Role::User,
+            sender: None,
+            content: vec![Content::Image { uri: format!("file://{}", path.display()), alt: None }],
+        }
+    };
+
+    let mut messages = vec![message("older", "older.png"), message("newer", "newer.png")];
+
+    super::prepare_images(&mut messages, &root);
+
+    assert!(messages[0].content[0].render().contains("omitted"));
+    assert!(
+        matches!(&messages[1].content[0], Content::Image { uri, .. } if uri.starts_with("data:"))
     );
 
     let _ = fs::remove_dir_all(root);

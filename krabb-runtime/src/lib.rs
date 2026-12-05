@@ -255,6 +255,10 @@ const DOWNLOAD_TIME: u64 = 120;
 const MEDIA_LIMIT: u64 = 4 * 1024 * 1024;
 const IMAGE_LIMIT: usize = 4 * 1024 * 1024;
 const IMAGE_TOTAL_LIMIT: usize = 4 * 1024 * 1024;
+/// The budget left below which an image is left out instead of shrunk to fit.
+const SHRINK_FLOOR: usize = 256 * 1024;
+/// Images one turn may shrink to fit, newest first, as each costs a decode and encodes.
+const SHRINKS: usize = 4;
 const FILE_LIMIT: u64 = 64 * 1024;
 const TEXT_LIMIT: usize = krabb_core::types::TEXT_LIMIT;
 const META_LIMIT: usize = 4 * 1024;
@@ -1075,7 +1079,17 @@ fn command_output_limited(
     Ok(std::process::Output { status, stdout, stderr })
 }
 
+/// Bytes under ROOT: a directory a process fills, or the single file it writes, which is 0 until
+/// the process creates it.
 fn staging_size(root: &Path) -> std::io::Result<u64> {
+    match std::fs::symlink_metadata(root) {
+        Ok(metadata) if !metadata.is_dir() => return Ok(metadata.len()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+
+        Ok(_) => {}
+    }
+
     let mut size = 0_u64;
 
     for entry in std::fs::read_dir(root)? {

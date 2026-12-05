@@ -573,8 +573,8 @@ pub(crate) async fn run(args: HatchArgs, root: &Path, json: bool) -> Result<(), 
             println!("{}", serde_json::json!({"status": "unchanged"}));
         } else {
             println!(
-                "Nothing to change.\nAnswer at least one question, or describe the change: \
-                 `krabb hatch be more concise`."
+                "Every question was skipped, so the personality stays as it was.\nGive it one \
+                 later with `krabb hatch`, or describe a change: `krabb hatch be more concise`."
             );
         }
 

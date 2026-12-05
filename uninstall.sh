@@ -120,7 +120,8 @@ fi
 # The installed service names the home and stores this installation really uses. They are
 # read now, because the definition is removed before the stores are.
 variables='KRABB_HOME KRABB_DB KRABB_MEMORY KRABB_CREDENTIALS KRABB_CREDENTIALS_KEY KRABB_TIMER
-KRABB_ROOT KRABB_MEDIA KRABB_CODEX_HOME'
+KRABB_ROOT KRABB_MEDIA KRABB_CODEX_HOME KRABB_CONFIG_DIR KRABB_DATA_DIR KRABB_STATE_DIR
+KRABB_CACHE_DIR KRABB_RUNTIME_DIR'
 
 for variable in $variables; do
     value=''
@@ -135,21 +136,152 @@ path() {
 }
 
 home=$(path KRABB_HOME)
-home=${home:-"${XDG_CONFIG_HOME:-"$HOME/.config"}/krabb"}
+
+# A home moved to the standard folders leaves a marker in its old folder that sends KRABB_HOME
+# on, as Krabb itself follows it, so an older service or profile still finds the real home.
+forwarded=''
+
+if [ -n "$home" ] && [ -f "$home/moved.json" ] &&
+    { [ -f "$home/moved.settled" ] || [ -f "$home/updates/recovery/point.json" ]; }; then
+    forwarded=$home
+    home=''
+fi
+
+# The XDG specification says relative values are invalid and must be ignored.
+xdg() {
+    eval "value=\${$1:-}"
+
+    case "$value" in
+        /*) printf '%s' "$value" ;;
+        *) printf '%s' "$HOME/$2" ;;
+    esac
+}
+
+# The standard folders of each kind, which Krabb names after itself, as it lays them out.
+case "$system" in
+    Darwin)
+        standard_config="$HOME/Library/Application Support/Krabb"
+        standard_data=$standard_config
+        standard_state="$HOME/Library/Logs/Krabb"
+        standard_cache="$HOME/Library/Caches/Krabb"
+        standard_runtime="$standard_data/run"
+        ;;
+
+    *)
+        standard_config="$(xdg XDG_CONFIG_HOME .config)/krabb"
+        standard_data="$(xdg XDG_DATA_HOME .local/share)/krabb"
+        standard_state="$(xdg XDG_STATE_HOME .local/state)/krabb"
+        standard_cache="$(xdg XDG_CACHE_HOME .cache)/krabb"
+        standard_runtime="$standard_state/run"
+        ;;
+esac
 
 # Deleting a folder that is not a Krabb home, such as HOME itself, would destroy user files.
-krabb_home=false
+marked() {
+    for marker in plugins.lock config.toml schema.json moved.json; do
+        [ ! -f "$1/$marker" ] || return 0
+    done
 
-for marker in plugins.lock config.toml schema.json; do
-    [ ! -f "$home/$marker" ] || krabb_home=true
+    return 1
+}
+
+# The home folders Krabb may delete, one per line, leaving out those inside one already listed.
+folders=''
+
+add() {
+    [ -e "$1" ] || return 0
+
+    while IFS= read -r folder; do
+        [ -n "$folder" ] || continue
+
+        case "$1" in "$folder" | "$folder"/*) return 0 ;; esac
+    done << FOLDERS
+$folders
+FOLDERS
+
+    folders=${folders:+"$folders
+"}$1
+}
+
+# Each kind lives where its variable says, else in KRABB_HOME, else in its standard folder, as
+# Krabb resolves it. A variable that moves a kind elsewhere names a folder that may hold anything.
+moved=''
+krabb_home=false
+[ -z "$home" ] || ! marked "$home" || krabb_home=true
+
+for kind in data config state cache runtime; do
+    variable="KRABB_$(printf '%s' "$kind" | tr '[:lower:]' '[:upper:]')_DIR"
+    eval "standard=\$standard_$kind"
+    value=$(path "$variable")
+
+    # A one-folder home keeps its cache and runtime files in folders of their own inside it.
+    if [ -z "$value" ] && [ -n "$home" ]; then
+        case "$kind" in
+            cache) value="$home/cache" ;;
+            runtime) value="$home/run" ;;
+            *) value=$home ;;
+        esac
+    fi
+
+    value=${value:-$standard}
+    inside=false
+
+    if [ -n "$home" ]; then
+        case "$value" in "$home" | "$home"/*) inside=$krabb_home ;; esac
+    fi
+
+    if [ "$value" = "$standard" ] || [ "$inside" = true ]; then
+        add "$value"
+        eval "own_$kind=true"
+    else
+        [ -z "$(path "$variable")" ] || moved="$moved $variable"
+        eval "own_$kind=false"
+    fi
+
+    eval "folder_$kind=\$value"
 done
+
+# Without KRABB_HOME the standard folders belong to this person's default home, even those a
+# variable moved a kind away from. With it they may hold another home, so they stay.
+if [ -z "$home" ]; then
+    for kind in data config state cache runtime; do
+        eval "add \"\$standard_$kind\""
+    done
+fi
+
+# An earlier home may still sit in the one-folder place Krabb used before the standard folders.
+older="$(xdg XDG_CONFIG_HOME .config)/krabb"
+
+for folder in "$older" "$forwarded"; do
+    [ -z "$folder" ] || [ -n "$home" ] || ! marked "$folder" || add "$folder"
+done
+
+# A move that is not finished yet keeps a full copy of the home in its old folder, which the
+# record in the new data folder names.
+record="$folder_data/migrated.json"
+
+if [ "$own_data" = true ] && [ -f "$record" ]; then
+    from=$(sed -n 's/^[[:space:]]*"from"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$record" |
+        head -n 1)
+
+    [ -z "$from" ] || ! marked "$from" || add "$from"
+fi
+
+if [ -n "$home" ] && [ -e "$home" ] && [ "$krabb_home" = false ]; then
+    note kept "$home, because it does not look like a Krabb home"
+fi
 
 if [ "$purge" = true ] && [ "$yes" = false ]; then
     # Piped from curl, standard input is the script, so the answer comes from the terminal.
     ( : < /dev/tty ) 2>/dev/null || die 'Confirm --purge with --yes when no terminal is available.'
 
-    printf '%s\n' "Purging deletes $home with its plugins, settings, credentials, and" \
+    printf '%s\n' 'Purging deletes the Krabb home with its plugins, settings, credentials, and' \
         'conversations, its keyring entry, and the stores Krabb created elsewhere.' > /dev/tty
+
+    if [ -n "$folders" ]; then
+        printf '%s\n' 'The home is in:' > /dev/tty
+        printf '%s\n' "$folders" | sed 's/^/  /' > /dev/tty
+    fi
     printf 'Purge Krabb? [y/N] ' > /dev/tty
     read -r answer < /dev/tty || answer=''
 
@@ -218,7 +350,11 @@ service_credentials=$(path KRABB_CREDENTIALS)
 shell_credentials=${KRABB_CREDENTIALS:-}
 entries=''
 
-for credentials in "$service_credentials" "$shell_credentials" "$home/credentials.json"; do
+# A kept data folder keeps the key its credentials need.
+data_credentials=''
+[ "$own_data" = false ] || data_credentials="$folder_data/credentials.json"
+
+for credentials in "$service_credentials" "$shell_credentials" "$data_credentials"; do
     [ -f "$credentials" ] && grep -q '"backend": *"keyring"' "$credentials" || continue
 
     entry=$(sed -n 's/.*"key_id": *"\([0-9a-fA-F]\{64\}\)".*/credentials:\1/p' "$credentials" |
@@ -268,14 +404,13 @@ remove "$prefix/bin/krabb"
 remove "$daemon"
 remove "$prefix/bin/.krabb-channel.json"
 
-if [ "$krabb_home" = true ]; then
-    remove "$home/cache"
+# Caches and staged updates go even when the home stays.
+[ "$own_cache" = false ] || remove "$folder_cache"
 
-    for staged in "$home"/updates/v*; do
+if [ "$own_data" = true ]; then
+    for staged in "$folder_data"/updates/v*; do
         remove "$staged"
     done
-elif [ -e "$home" ]; then
-    note kept "$home, because it does not look like a Krabb home"
 fi
 
 if [ "$purge" = true ]; then
@@ -287,7 +422,11 @@ if [ "$purge" = true ]; then
     store "$shell_credentials"
     memory "$(path KRABB_MEMORY)"
 
-    [ "$krabb_home" = false ] || remove "$home"
+    while IFS= read -r folder; do
+        [ -z "$folder" ] || remove "$folder"
+    done << FOLDERS
+$folders
+FOLDERS
 
     for entry in $entries; do
         case "$system" in
@@ -310,7 +449,7 @@ if [ "$purge" = true ]; then
     done
 fi
 
-for variable in KRABB_ROOT KRABB_MEDIA KRABB_CODEX_HOME; do
+for variable in KRABB_ROOT KRABB_MEDIA KRABB_CODEX_HOME $moved; do
     value=$(path "$variable")
     [ -z "$value" ] || [ ! -e "$value" ] || note kept "$value from $variable"
 done
@@ -328,9 +467,16 @@ if [ -n "$kept" ]; then
     info "Kept:$kept"
 fi
 
-if [ "$purge" = false ] && [ "$krabb_home" = true ]; then
+if [ "$purge" = false ] && [ -n "$folders" ]; then
     section
-    info "Kept $home with your plugins, settings, credentials, and conversations."
+    info 'Kept the Krabb home with your plugins, settings, credentials, and conversations, in:'
+
+    while IFS= read -r folder; do
+        [ ! -e "$folder" ] || printf '  %s\n' "$folder"
+    done << FOLDERS
+$folders
+FOLDERS
+
     info 'Remove them too with `uninstall.sh --purge`.'
 fi
 
