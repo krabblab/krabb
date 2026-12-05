@@ -22,7 +22,7 @@ pub(crate) struct Build {
     pub version: String,
     pub krabb: PathBuf,
     pub daemon: PathBuf,
-    /// The Windows logon task's launcher, which commits before it lack.
+    /// The Windows logon task's launcher; absent elsewhere and in commits from before it.
     pub launcher: Option<PathBuf>,
     /// Each official plugin's folder, laid out as a release archive unpacks.
     pub plugins: Vec<(String, PathBuf)>,

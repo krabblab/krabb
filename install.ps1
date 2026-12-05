@@ -99,21 +99,16 @@ if (Test-Path -LiteralPath (Join-Path $bin "krabb.exe") -PathType Leaf) {
 function Install-Binaries([string] $Krabb, [string] $Daemon, [string] $Launcher) {
     New-Item -ItemType Directory -Force -Path $bin | Out-Null
 
-    $temporary = Join-Path $bin ".krabb.exe.tmp"
-    Copy-Item $Krabb $temporary
-    Move-Item -Force $temporary (Join-Path $bin "krabb.exe")
+    $sources = [ordered]@{ "krabb.exe" = $Krabb; "krabb-daemon.exe" = $Daemon }
+    if ($Launcher -and (Test-Path -LiteralPath $Launcher)) { $sources["krabb-launcher.exe"] = $Launcher }
 
-    $daemonTemporary = Join-Path $bin ".krabb-daemon.exe.tmp"
-    Copy-Item $Daemon $daemonTemporary
-    Move-Item -Force $daemonTemporary (Join-Path $bin "krabb-daemon.exe")
-
-    if ($Launcher) {
-        $launcherTemporary = Join-Path $bin ".krabb-launcher.exe.tmp"
-        Copy-Item $Launcher $launcherTemporary
-        Move-Item -Force $launcherTemporary (Join-Path $bin "krabb-launcher.exe")
+    foreach ($name in $sources.Keys) {
+        $temporary = Join-Path $bin ".$name.tmp"
+        Copy-Item $sources[$name] $temporary
+        Move-Item -Force $temporary (Join-Path $bin $name)
     }
 
-    Write-Install "Installed krabb and krabb-daemon in $bin."
+    Write-Install "Installed Krabb in $bin."
 }
 
 # Puts the bin folder on the user PATH and says how to set Krabb up.

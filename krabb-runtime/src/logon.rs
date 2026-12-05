@@ -303,13 +303,16 @@ pub(crate) fn reinstall(
     install(&saved.daemon, environment.unwrap_or(&current), path)
 }
 
-/// Places the launcher from STAGED beside this installation's daemon, then registers the task
-/// at PATH again when an earlier release registered it to run through `conhost`. Returns
-/// whether it registered the task. The update stopped the task, so no launcher runs and its
-/// file can be replaced.
+/// Places the launcher from STAGED beside the daemon the task at PATH runs, or else this
+/// installation's, then registers the task again when an earlier release registered it to run
+/// through `conhost`. Returns whether it registered the task. The update stopped the task, so
+/// no launcher runs and its file can be replaced.
 #[cfg(target_os = "windows")]
 pub(crate) fn upgrade(path: &Path, staged: &Path) -> Result<bool, PluginError> {
-    let target = launcher(&crate::service::daemon_executable()?);
+    let daemon =
+        if installed(path) { load(path)?.daemon } else { crate::service::daemon_executable()? };
+
+    let target = launcher(&daemon);
     let temporary = target.with_file_name(".krabb-launcher.exe.tmp");
 
     std::fs::copy(staged, &temporary)?;
@@ -335,8 +338,10 @@ fn utf16_units(bytes: &[u8]) -> Vec<u16> {
     bytes
         .get(2..)
         .unwrap_or_default()
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
         .collect()
 }
 
@@ -429,7 +434,9 @@ fn stop(path: &Path) -> Result<(), PluginError> {
     if released() {
         Ok(())
     } else {
-        Err("The logon task did not stop, so end krabb-daemon.exe in Task Manager.".into())
+        Err("The logon task did not stop, so end krabb-launcher.exe and krabb-daemon.exe in Task \
+             Manager."
+            .into())
     }
 }
 
@@ -586,9 +593,9 @@ mod tests {
         let launcher = Path::new(r"C:\Users\A&B\AppData\Local\Krabb\bin\krabb-launcher.exe");
 
         // Only Windows reads a backslash as a separator.
-        #[cfg(windows)]
-
-        assert_eq!(super::launcher(&launcher.with_file_name("krabb-daemon.exe")), launcher);
+        if cfg!(windows) {
+            assert_eq!(super::launcher(&launcher.with_file_name("krabb-daemon.exe")), launcher);
+        }
 
         let task = definition(
             launcher,

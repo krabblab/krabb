@@ -26,8 +26,6 @@ async fn main() -> ExitCode {
 
 #[cfg(not(windows))]
 fn main() -> ExitCode {
-    let _ = settings(std::env::args_os().skip(1));
-
     eprintln!(
         "krabb-launcher starts Krabb for the Windows logon task, so it runs only on Windows."
     );
@@ -36,6 +34,7 @@ fn main() -> ExitCode {
 }
 
 /// The task's settings file in ARGUMENTS, which are exactly `--task <settings>`.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn settings(mut arguments: impl Iterator<Item = OsString>) -> Option<OsString> {
     let flag = arguments.next()?;
     let saved = arguments.next()?;
