@@ -851,7 +851,9 @@ async fn change(
         let cleanup = process::Cleanup::default();
         let inference = &host.plugins.config.inference;
 
-        let reply = ipc::generate(
+        // Boxed, because the request's future is large and would otherwise grow every caller's
+        // future that may run a slash command, past the stack of the threads that poll them.
+        let reply = Box::pin(ipc::generate(
             &provider,
             host.model,
             &request,
@@ -859,7 +861,7 @@ async fn change(
             &cleanup,
             inference.task_millis(),
             std::time::Duration::from_secs(inference.queue_seconds),
-        );
+        ));
 
         let text = match interruptible(host, &cleanup, reply).await {
             Ok(text) => text,
