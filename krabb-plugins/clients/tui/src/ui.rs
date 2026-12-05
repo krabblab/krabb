@@ -286,6 +286,9 @@ struct App {
     input: Vec<char>,
     cursor: usize,
     attachments: Vec<crate::attachments::Attachment>,
+    /// The highest attachment number given out, kept across tabs so a number never repeats once
+    /// the transcript that showed it is trimmed.
+    last_label: usize,
     history: Vec<String>,
     history_path: Option<PathBuf>,
     history_index: Option<usize>,
@@ -2128,8 +2131,9 @@ where
 
                     let attaching = command == "/attach" || command.starts_with("/attach ");
 
-                    // A command took the draft's place, so the attachments it named go with it.
-                    if !ordinary && !attaching {
+                    // A command, or a message queued while busy, took the draft's place, so the
+                    // attachments it no longer names go with it.
+                    if !(ordinary && !busy) && !attaching {
                         app.attachments = app.referenced(&line);
                     }
 
@@ -4558,8 +4562,11 @@ impl App {
             } else {
                 // Numbers run through the conversation, so a later message can name an earlier image.
                 let staged = self.attachments.iter().map(|item| item.number()).max();
-                let number = staged.unwrap_or(0).max(crate::attachments::highest(&self.transcript));
-                let attachment = attachment.labelled(number + 1);
+                let shown = crate::attachments::highest(&self.transcript);
+                let number = staged.unwrap_or(0).max(shown).max(self.last_label) + 1;
+                let attachment = attachment.labelled(number);
+
+                self.last_label = number;
 
                 self.status = format!("Attached {} as {}.", attachment.name, attachment.label);
                 self.insert_label(&attachment.label);
@@ -9718,10 +9725,10 @@ mod tests {
 
         handle_event(Event::Paste(pasted), &mut app, &mut command_tx, false).await.unwrap();
 
-        assert_eq!(app.input.iter().collect::<String>(), "look at [Image #1] [Image #2] ");
+        assert_eq!(app.input.iter().collect::<String>(), "look at [Image #2] [Image #3] ");
 
         // A label deleted by hand leaves its attachment out of the message.
-        app.input = "look at [Image #2] ".chars().collect();
+        app.input = "look at [Image #3] ".chars().collect();
         app.cursor = app.input.len();
 
         handle_event(
@@ -9741,12 +9748,12 @@ mod tests {
 
         let (text, attachments) = crate::attachments::decode(sent.trim()).unwrap();
 
-        assert_eq!(text, "look at [Image #2] ");
+        assert_eq!(text, "look at [Image #3] ");
         assert_eq!(attachments.len(), 1);
         assert_eq!(attachments[0].path, shot);
-        assert_eq!(attachments[0].label, "[Image #2]");
+        assert_eq!(attachments[0].label, "[Image #3]");
         assert!(app.attachments.is_empty());
-        assert!(app.transcript.contains("look at [Image #2]"));
+        assert!(app.transcript.contains("look at [Image #3]"));
 
         let (mut command_tx, _command_rx) = duplex(4096);
         let mut app = App { model_available: true, ..App::default() };
@@ -9857,6 +9864,21 @@ mod tests {
 
         assert_eq!(labels, ["[Image #5]", "[Image #6]"]);
         assert_eq!(crate::attachments::highest("[File #2] [Audio #7] [Image #x]"), 7);
+        assert_eq!(crate::attachments::highest("[Image #18446744073709551615]"), 0);
+
+        // A trimmed transcript no longer shows earlier labels, yet numbers keep counting.
+        app.transcript.clear();
+        app.input.clear();
+        app.cursor = 0;
+
+        app.attach(vec![crate::attachments::Attachment {
+            path: shot.clone(),
+            name: "later.png".into(),
+            temporary: false,
+            label: String::new(),
+        }]);
+
+        assert_eq!(app.attachments.last().unwrap().label, "[Image #7]");
 
         let _ = std::fs::remove_dir_all(root);
     }

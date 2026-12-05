@@ -93,12 +93,16 @@ pub(crate) fn encode(text: &str, attachments: &[Attachment]) -> String {
     serde_json::to_string(&line).unwrap_or_default()
 }
 
+/// Numbers above this in text are not labels Krabb gave, and would overflow the next one.
+const HIGHEST: usize = 1_000_000;
+
 /// The highest attachment number TEXT names, such as 3 for `[Image #3]`, or 0.
 pub(crate) fn highest(text: &str) -> usize {
     ["[Image #", "[File #", "[Audio #"]
         .iter()
         .flat_map(|prefix| text.split(prefix).skip(1))
         .filter_map(|rest| rest.split_once(']')?.0.parse::<usize>().ok())
+        .filter(|number| *number <= HIGHEST)
         .max()
         .unwrap_or(0)
 }
