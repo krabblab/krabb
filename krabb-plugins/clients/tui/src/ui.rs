@@ -2133,7 +2133,7 @@ where
 
                     // A command, or a message queued while busy, took the draft's place, so the
                     // attachments it no longer names go with it.
-                    if !(ordinary && !busy) && !attaching {
+                    if (!ordinary || busy) && !attaching {
                         app.attachments = app.referenced(&line);
                     }
 
