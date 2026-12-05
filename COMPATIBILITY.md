@@ -26,11 +26,11 @@ passed. Track individual crates and plugins in the
 | ------- | ----- | ------ | ------------ | ------- | ------ | ------- |
 | Linux   | [x]   | [x]    | [x]          | [x]     | [x]    | [x]     |
 | macOS   | [x]   | [x]    | [x]          | [x]     | [x]    | [x]     |
-| Windows | [x]   | [x]    | [x]          | [ ]     | [ ]    | [x]     |
+| Windows | [x]   | [x]    | [x]          | [x]     | [x]    | [x]     |
 
 | Architecture | Setup | Daemon | Intelligence | Channel | Client | Plugins |
 | ------------ | ----- | ------ | ------------ | ------- | ------ | ------- |
-| x86_64       | [x]   | [x]    | [x]          | [ ]     | [ ]    | [x]     |
+| x86_64       | [x]   | [x]    | [x]          | [x]     | [x]    | [x]     |
 | aarch64      | [x]   | [x]    | [x]          | [x]     | [x]    | [x]     |
 
 See [workflows](krabb-docs/workflows.md), [providers](krabb-docs/providers.md),
