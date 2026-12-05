@@ -41,7 +41,8 @@ What each ✅ needs:
 
 Each file may be up to 4 MiB. Images sent to the model are limited to 4 MiB
 per turn, newest first: an image that does not fit is shrunk, and older images
-that still do not fit are left out. See [Plugins](../krabb-handbook/plugins.md) for how files are read and bounded.
+that still do not fit are left out. See [Plugins](../krabb-handbook/plugins.md) for
+how files are read and bounded.
 
 ## Output
 

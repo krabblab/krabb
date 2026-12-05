@@ -2,7 +2,7 @@
 
 use std::io::Cursor;
 
-use image::{ImageFormat, ImageReader, Limits};
+use image::{DynamicImage, ImageFormat, ImageReader, Limits};
 
 // The WebP decoder allocates canvases outside `Limits`, so the header size check bounds them too.
 const SIDE: u32 = 2048;
@@ -14,60 +14,56 @@ const LARGEST: u32 = 8192;
 
 /// Re-encodes an image as a PNG whose longest side is small enough for it to fit LIMIT.
 pub(crate) fn shrink(bytes: &[u8], limit: usize) -> Option<Vec<u8>> {
-    let (width, height) =
-        ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()?;
+    let mut image = decode(bytes, LARGEST)?;
 
-    if width > LARGEST || height > LARGEST || u64::from(width) * u64::from(height) * 4 > MEMORY {
-        return None;
+    for side in SIDES {
+        // Thumbnails step down from the last one, which keeps each pass small and integer-only.
+        if side < image.width().max(image.height()) {
+            image = image.thumbnail(side, side);
+        }
+
+        let output = png(&image)?;
+
+        if output.len() <= limit {
+            return Some(output);
+        }
     }
 
-    let mut limits = Limits::default();
-
-    limits.max_image_width = Some(LARGEST);
-    limits.max_image_height = Some(LARGEST);
-    limits.max_alloc = Some(MEMORY);
-
-    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
-    reader.limits(limits);
-
-    let image = reader.decode().ok()?;
-    let longest = width.max(height);
-
-    SIDES.into_iter().filter(|side| *side < longest).find_map(|side| {
-        let smaller = image.resize(side, side, image::imageops::FilterType::Triangle);
-        let mut output = Cursor::new(Vec::new());
-
-        smaller.write_to(&mut output, ImageFormat::Png).ok()?;
-
-        let output = output.into_inner();
-        (output.len() <= limit).then_some(output)
-    })
+    None
 }
 
 pub(crate) fn first(bytes: &[u8], limit: usize) -> Option<Vec<u8>> {
+    let output = png(&decode(bytes, SIDE)?)?;
+
+    (output.len() <= limit).then_some(output)
+}
+
+/// Decodes an image no wider or taller than SIDE within the shared memory bound.
+fn decode(bytes: &[u8], side: u32) -> Option<DynamicImage> {
     let (width, height) =
         ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()?;
 
-    if width > SIDE || height > SIDE {
+    if width > side || height > side || u64::from(width) * u64::from(height) * 4 > MEMORY {
         return None;
     }
 
     let mut limits = Limits::default();
 
-    limits.max_image_width = Some(SIDE);
-    limits.max_image_height = Some(SIDE);
+    limits.max_image_width = Some(side);
+    limits.max_image_height = Some(side);
     limits.max_alloc = Some(MEMORY);
 
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
     reader.limits(limits);
 
-    let image = reader.decode().ok()?;
+    reader.decode().ok()
+}
+
+fn png(image: &DynamicImage) -> Option<Vec<u8>> {
     let mut output = Cursor::new(Vec::new());
 
     image.write_to(&mut output, ImageFormat::Png).ok()?;
-
-    let output = output.into_inner();
-    (output.len() <= limit).then_some(output)
+    Some(output.into_inner())
 }
 
 #[cfg(test)]
@@ -98,7 +94,6 @@ mod tests {
         let decoded = image::load_from_memory(&smaller).unwrap();
 
         assert!(smaller.len() <= limit);
-        assert!(decoded.width().max(decoded.height()) < 2400);
         assert_eq!(decoded.width(), 1568);
 
         assert!(shrink(&png, 1024).is_none());

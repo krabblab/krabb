@@ -1373,24 +1373,23 @@ fn message_body(content: &[krabb_core::types::Content]) -> String {
         _ => "",
     };
 
-    let named = |item: &Content| matches!(item, Content::Text { text } if is_label(text) && typed.contains(text.as_str()));
-
     let mut parts = Vec::new();
-    let mut index = 0;
+    let mut hiding = false;
 
-    while let Some(item) = content.get(index) {
-        if index > 0 && named(item) {
-            index += 2;
-            continue;
+    for (index, item) in content.iter().enumerate() {
+        // An attachment may arrive as several items, so everything up to the next label is its.
+        if let Content::Text { text } = item
+            && index > 0
+            && is_label(text)
+        {
+            hiding = typed.contains(text.as_str());
         }
 
         let text = item.render();
 
-        if !text.is_empty() {
+        if !hiding && !text.is_empty() {
             parts.push(text);
         }
-
-        index += 1;
     }
 
     parts.join("\n")
@@ -9759,6 +9758,28 @@ mod tests {
         assert!(app.status.starts_with("Krabb is busy, so send the attachments"));
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn backspace_removes_a_placeholder_inside_the_text_with_its_attachment() {
+        let mut app = App { input: "see ".chars().collect(), cursor: 4, ..App::default() };
+        let attachment = |name: &str| crate::attachments::Attachment {
+            path: format!("/missing/{name}").into(),
+            name: name.into(),
+            temporary: false,
+            label: String::new(),
+        };
+
+        app.attachments = vec![attachment("a.png").labelled(1), attachment("b.pdf").labelled(2)];
+        app.input = "see [Image #1] and [File #2] now".chars().collect();
+        app.cursor = "see [Image #1]".chars().count();
+
+        assert!(app.remove_label());
+        assert_eq!(app.input.iter().collect::<String>(), "see  and [File #2] now");
+        assert_eq!(app.cursor, 4);
+        assert_eq!(app.attachments.len(), 1);
+        assert_eq!(app.attachments[0].label, "[File #2]");
+        assert!(!app.remove_label());
     }
 
     #[test]
