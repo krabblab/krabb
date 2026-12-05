@@ -1363,6 +1363,49 @@ fn display_model(model: &str, model_available: bool) -> String {
     if model_available { model.into() } else { "unset".into() }
 }
 
+/// The text of CONTENT as shown. An attachment the text already names, as in `[Image #1]`, is
+/// left out together with its label, since the reader sees it where they placed it.
+fn message_body(content: &[krabb_core::types::Content]) -> String {
+    use krabb_core::types::Content;
+
+    let typed = match content.first() {
+        Some(Content::Text { text }) => text.as_str(),
+        _ => "",
+    };
+
+    let named = |item: &Content| matches!(item, Content::Text { text } if is_label(text) && typed.contains(text.as_str()));
+
+    let mut parts = Vec::new();
+    let mut index = 0;
+
+    while let Some(item) = content.get(index) {
+        if index > 0 && named(item) {
+            index += 2;
+            continue;
+        }
+
+        let text = item.render();
+
+        if !text.is_empty() {
+            parts.push(text);
+        }
+
+        index += 1;
+    }
+
+    parts.join("\n")
+}
+
+/// Whether TEXT is an attachment label such as `[Image #1]`.
+fn is_label(text: &str) -> bool {
+    let Some((kind, number)) = text.strip_prefix('[').and_then(|rest| rest.split_once(" #")) else {
+        return false;
+    };
+
+    matches!(kind, "Image" | "File" | "Audio")
+        && number.strip_suffix(']').is_some_and(|number| number.parse::<usize>().is_ok())
+}
+
 fn render_messages(messages: &[Message], name: &str) -> String {
     let mut transcript = String::new();
 
@@ -1382,13 +1425,7 @@ fn render_messages(messages: &[Message], name: &str) -> String {
             Role::System => format_role_label("System", timestamp.as_deref()),
         };
 
-        let body = message
-            .content
-            .iter()
-            .map(krabb_core::types::Content::render)
-            .filter(|content| !content.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let body = message_body(&message.content);
 
         if body.is_empty() {
             continue;
@@ -1952,12 +1989,7 @@ where
                     app.history_index = None;
                 }
 
-                KeyCode::Backspace if app.input.is_empty() && !app.attachments.is_empty() => {
-                    if let Some(removed) = app.attachments.pop() {
-                        app.status = format!("Removed {}.", removed.name);
-                        forget(&removed);
-                    }
-                }
+                KeyCode::Backspace if app.cursor > 0 && app.remove_label() => {}
 
                 KeyCode::Backspace if app.cursor > 0 => {
                     app.cursor -= 1;
@@ -2080,7 +2112,10 @@ where
                         return Ok(false);
                     }
 
-                    if ordinary && busy && !app.attachments.is_empty() {
+                    let attached =
+                        app.attachments.iter().any(|item| line.contains(item.label.as_str()));
+
+                    if ordinary && busy && attached {
                         app.status = "Krabb is busy, so send the attachments after this turn \
                             finishes."
                             .into();
@@ -2092,24 +2127,13 @@ where
                     app.input_scroll.follow_latest();
                     app.history_index = None;
 
-                    let sending = ordinary && !busy && !app.attachments.is_empty();
+                    let sending = ordinary && !busy && attached;
 
                     if line.trim().is_empty() && !sending {
                         return Ok(false);
                     }
 
-                    let shown = if sending {
-                        let names = app
-                            .attachments
-                            .iter()
-                            .map(|attachment| attachment.name.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ");
-
-                        format!("{line}\n[Attached: {names}]").trim_start().to_owned()
-                    } else {
-                        line.clone()
-                    };
+                    let shown = line.clone();
 
                     let is_approval =
                         matches!(command, "/approvals" | "/approve" | "/always" | "/deny")
@@ -2269,11 +2293,8 @@ where
                         app.begin_compaction();
                     }
 
-                    let attachments = if ordinary && !busy {
-                        std::mem::take(&mut app.attachments)
-                    } else {
-                        Vec::new()
-                    };
+                    let attachments =
+                        if ordinary && !busy { app.referenced(&line) } else { Vec::new() };
 
                     let encoded = crate::attachments::encode(&line, &attachments);
 
@@ -3119,17 +3140,6 @@ fn composer_state(app: &App, popup: Popup) -> (String, Vec<(&'static str, &'stat
     // An open approval ignores Esc, so it offers only the keys that answer it.
     if popup == Popup::Approval {
         return ("Approval".into(), vec![("←/→", "Choose"), ("Enter", "Select")]);
-    }
-
-    if !app.attachments.is_empty() && !app.generation_active && !app.session_working {
-        let names = app
-            .attachments
-            .iter()
-            .map(|attachment| attachment.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-
-        return (format!("Attached {names}"), vec![("Backspace", "Remove"), SEND]);
     }
 
     let stop = if app.generation_active {
@@ -4526,10 +4536,59 @@ impl App {
                 self.status = format!("{} is larger than 4 MiB.", attachment.name);
                 forget(&attachment);
             } else {
-                self.status = format!("Attached {}.", attachment.name);
+                let number = self.attachments.iter().map(|item| item.number()).max().unwrap_or(0);
+                let attachment = attachment.labelled(number + 1);
+
+                self.status = format!("Attached {} as {}.", attachment.name, attachment.label);
+                self.insert_label(&attachment.label);
                 self.attachments.push(attachment);
             }
         }
+    }
+
+    /// Writes LABEL at the cursor as its own word, so the text can refer to the attachment.
+    fn insert_label(&mut self, label: &str) {
+        let before = self.cursor.checked_sub(1).and_then(|index| self.input.get(index));
+        let spaced = before.is_some_and(|character| !character.is_whitespace());
+        let text = format!("{}{label} ", if spaced { " " } else { "" });
+
+        for character in text.chars() {
+            self.input.insert(self.cursor, character);
+            self.cursor += 1;
+        }
+
+        self.input_scroll.follow_latest();
+    }
+
+    /// Removes the attachment whose label ends at the cursor, with the label itself.
+    fn remove_label(&mut self) -> bool {
+        let before = self.input[..self.cursor].iter().collect::<String>();
+        let Some(index) =
+            self.attachments.iter().position(|item| before.ends_with(item.label.as_str()))
+        else {
+            return false;
+        };
+
+        let removed = self.attachments.remove(index);
+        let length = removed.label.chars().count();
+
+        self.input.drain(self.cursor - length..self.cursor);
+        self.cursor -= length;
+        self.input_scroll.follow_latest();
+        self.status = format!("Removed {}.", removed.name);
+
+        forget(&removed);
+        true
+    }
+
+    /// Keeps the attachments LINE still refers to and lets the others go.
+    fn referenced(&mut self, line: &str) -> Vec<crate::attachments::Attachment> {
+        let (kept, dropped) = std::mem::take(&mut self.attachments)
+            .into_iter()
+            .partition::<Vec<_>, _>(|item| line.contains(item.label.as_str()));
+
+        dropped.iter().for_each(forget);
+        kept
     }
 
     /// Whether the pointer now hovers a different message or action than the last frame
@@ -9615,22 +9674,30 @@ mod tests {
         handle_event(Event::Paste(pasted.clone()), &mut app, &mut command_tx, false).await.unwrap();
 
         assert_eq!(app.attachments.len(), 1);
+        assert_eq!(app.input.iter().collect::<String>(), "[Image #1] ");
+        assert_eq!(app.status, "Attached shot.png as [Image #1].");
+
+        let backspace = Event::Key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+
+        handle_event(backspace.clone(), &mut app, &mut command_tx, false).await.unwrap();
+        handle_event(backspace, &mut app, &mut command_tx, false).await.unwrap();
+
         assert!(app.input.is_empty());
-        assert_eq!(app.status, "Attached shot.png.");
-
-        handle_event(
-            Event::Key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE)),
-            &mut app,
-            &mut command_tx,
-            false,
-        )
-        .await
-        .unwrap();
-
         assert!(app.attachments.is_empty());
         assert!(shot.exists());
 
+        app.input = "look at".chars().collect();
+        app.cursor = app.input.len();
+
+        handle_event(Event::Paste(pasted.clone()), &mut app, &mut command_tx, false).await.unwrap();
+
         handle_event(Event::Paste(pasted), &mut app, &mut command_tx, false).await.unwrap();
+
+        assert_eq!(app.input.iter().collect::<String>(), "look at [Image #1] [Image #2] ");
+
+        // A label deleted by hand leaves its attachment out of the message.
+        app.input = "look at [Image #2] ".chars().collect();
+        app.cursor = app.input.len();
 
         handle_event(
             Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
@@ -9649,10 +9716,12 @@ mod tests {
 
         let (text, attachments) = crate::attachments::decode(sent.trim()).unwrap();
 
-        assert_eq!(text, "");
+        assert_eq!(text, "look at [Image #2] ");
+        assert_eq!(attachments.len(), 1);
         assert_eq!(attachments[0].path, shot);
+        assert_eq!(attachments[0].label, "[Image #2]");
         assert!(app.attachments.is_empty());
-        assert!(app.transcript.contains("[Attached: shot.png]"));
+        assert!(app.transcript.contains("look at [Image #2]"));
 
         let (mut command_tx, _command_rx) = duplex(4096);
         let mut app = App { model_available: true, ..App::default() };
@@ -9670,10 +9739,10 @@ mod tests {
         .unwrap();
 
         assert_eq!(app.attachments.len(), 1);
-        assert!(app.transcript.contains("Attached shot.png."));
+        assert!(app.transcript.contains("Attached shot.png as [Image #1]."));
 
         app.session_working = true;
-        app.input = "describe it".chars().collect();
+        app.input = "describe [Image #1]".chars().collect();
         app.cursor = app.input.len();
 
         handle_event(
@@ -9686,10 +9755,34 @@ mod tests {
         .unwrap();
 
         assert_eq!(app.attachments.len(), 1);
-        assert_eq!(app.input.iter().collect::<String>(), "describe it");
+        assert_eq!(app.input.iter().collect::<String>(), "describe [Image #1]");
         assert!(app.status.starts_with("Krabb is busy, so send the attachments"));
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn history_shows_named_attachments_where_the_text_placed_them() {
+        use krabb_core::types::Content;
+
+        let image =
+            |name: &str| Content::Image { uri: "file:///x.png".into(), alt: Some(name.into()) };
+
+        let content = vec![
+            Content::Text { text: "Who is [Image #1]?".into() },
+            Content::Text { text: "[Image #1]".into() },
+            image("clipboard-1.png"),
+            Content::Text { text: "[Image #2]".into() },
+            image("clipboard-2.png"),
+        ];
+
+        assert_eq!(
+            super::message_body(&content),
+            "Who is [Image #1]?\n[Image #2]\n[Image: clipboard-2.png]"
+        );
+        assert_eq!(super::message_body(&[image("old.png")]), "[Image: old.png]");
+        assert!(!super::is_label("[Image #x]"));
+        assert!(!super::is_label("[Photo #1]"));
     }
 
     #[tokio::test]
