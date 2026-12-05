@@ -8,7 +8,7 @@ Semantic Versioning.
 ### Fixed
 
 - Keep answering a chat after `/session cancel`; only messages sent just before it are dropped.
-- Recover a chat whose channel worker failed mid-reply without restarting the daemon.
+- Chats recover by themselves after a channel fails mid-reply.
 
 ## [0.1.0] - 2026-12-05
 

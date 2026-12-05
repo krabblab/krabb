@@ -77,7 +77,7 @@ pub(crate) async fn bridge_with_media(
         warn!(channel = channel_id, sessions = released, "Released turns a failed worker left.");
     }
 
-    loop {
+    'poll: loop {
         let lifecycle = plugins.lifecycle.read().await;
         let Some(channel) =
             plugins.get(channel_id).await.filter(|plugin| plugin.supports(Capability::Channel))
@@ -777,7 +777,8 @@ pub(crate) async fn bridge_with_media(
                 let mut store = sessions.lock().map_err(|_| state::POISONED)?;
                 let mut commit = false;
                 let mut defer = false;
-                let workspace = if cancelling {
+                // A cancel can arrive while the message's media is prepared.
+                let workspace = if cancelling || store.cancelling(&session_name)? {
                     commit = true;
                     None
                 } else if !store.sessions.contains_key(&session_name)
@@ -1496,7 +1497,8 @@ pub(crate) async fn bridge_with_media(
                             return Ok(());
                         }
 
-                        continue;
+                        // The channel may have been replaced, so the next event polls it afresh.
+                        continue 'poll;
                     }
                 },
             };

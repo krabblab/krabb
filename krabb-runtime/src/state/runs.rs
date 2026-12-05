@@ -122,6 +122,8 @@ impl Store {
             return Ok(());
         }
 
+        self.make_room(deliveries.len())?;
+
         if self.outbox.len().saturating_add(deliveries.len()) > LIMIT {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::WouldBlock,

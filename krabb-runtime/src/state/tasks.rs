@@ -746,6 +746,10 @@ impl Store {
             ));
         }
 
+        if matches!(destination, Destination::Channel(_)) {
+            self.make_room(1)?;
+        }
+
         if matches!(destination, Destination::Channel(_)) && self.outbox.len() >= super::LIMIT {
             return Err(std::io::Error::other("The delivery outbox is full."));
         }

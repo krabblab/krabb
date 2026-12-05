@@ -29,8 +29,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub const LIMIT: usize = 100;
-/// How long after `/session cancel` a channel message still counts as sent before it, in the
-/// seconds `now` counts in. Channels deliver what was already sent at their next poll.
+/// How long after a cancelled session last changed a channel message still counts as sent
+/// before the cancel, in the seconds `now` counts in. Channels deliver what was already sent
+/// at their next poll.
 const CANCEL_WINDOW: u64 = 10;
 pub const POISONED: &str = "Session lock is poisoned.";
 const WORK_SESSION_LIMIT: usize = 1_000;
@@ -1213,7 +1214,11 @@ impl Store {
         thread: Option<String>,
         text: impl Into<String>,
     ) -> std::io::Result<()> {
-        self.make_room()?;
+        let id = id.into();
+
+        if !self.outbox.iter().any(|delivery| delivery.id == id) {
+            self.make_room(1)?;
+        }
 
         if self.outbox.len() >= LIMIT {
             return Err(std::io::Error::new(
@@ -1221,8 +1226,6 @@ impl Store {
                 "Delivery outbox is full, and no message was discarded.",
             ));
         }
-
-        let id = id.into();
 
         let channel = channel.into();
         let chat = chat.into();
@@ -1733,7 +1736,7 @@ impl Store {
             .and_then(|delivery| delivery.message_id.clone());
 
         if !self.outbox.iter().any(|delivery| delivery.id == id) {
-            self.make_room()?;
+            self.make_room(1)?;
         }
 
         if !self.outbox.iter().any(|delivery| delivery.id == id) && self.outbox.len() >= LIMIT {
@@ -2255,9 +2258,10 @@ impl Store {
         Ok(released)
     }
 
-    /// Whether a message for session ID arrives so soon after `/session cancel` that it was
-    /// likely sent before it, so it is dropped with the cancelled reply. Once the window has
-    /// passed, the session takes messages again.
+    /// Whether a message for session ID is dropped with a cancelled reply, and otherwise ends
+    /// the cancel by setting the session idle. A message is dropped while the cancelled turn
+    /// is still in flight or within `CANCEL_WINDOW` of the session's last change, which a cancel
+    /// or the end of the cancelled turn makes, since such a message was likely sent before it.
     pub fn cancelling(&mut self, id: &str) -> std::io::Result<bool> {
         let Some(session) = self.sessions.get(id) else { return Ok(false) };
 
@@ -2281,25 +2285,38 @@ impl Store {
         Ok(false)
     }
 
-    /// Moves the oldest uncertain delivery to the dead letters, with a stopped receipt, when the
-    /// outbox is full, so a channel that keeps failing cannot block every later reply. An
-    /// uncertain delivery only waits for a person to retry it by hand.
-    fn make_room(&mut self) -> std::io::Result<()> {
-        if self.outbox.len() < LIMIT {
+    /// Moves the oldest uncertain deliveries to the dead letters, with stopped receipts, until
+    /// NEEDED more fit in the outbox, so a channel that keeps failing cannot block every later
+    /// reply. An uncertain delivery only waits for a person to retry it by hand; one a reply is
+    /// still streaming into stays, so the reply can still edit it.
+    pub(crate) fn make_room(&mut self, needed: usize) -> std::io::Result<()> {
+        let excess = (self.outbox.len() + needed).saturating_sub(LIMIT);
+
+        if excess == 0 {
             return Ok(());
         }
 
-        let oldest = self
+        let streaming = self
+            .sessions
+            .values()
+            .filter_map(|session| session.stream_delivery.as_deref())
+            .collect::<BTreeSet<_>>();
+
+        let mut uncertain = self
             .outbox
             .iter()
             .filter(|delivery| delivery.status == DeliveryStatus::Uncertain)
-            .min_by_key(|delivery| delivery.updated)
-            .map(|delivery| delivery.id.clone());
+            .filter(|delivery| !streaming.contains(delivery.id.as_str()))
+            .map(|delivery| (delivery.updated, delivery.id.clone()))
+            .collect::<Vec<_>>();
 
-        match oldest {
-            Some(id) => self.dead(&id),
-            None => Ok(()),
+        uncertain.sort();
+
+        for (_, id) in uncertain.into_iter().take(excess) {
+            self.dead(&id)?;
         }
+
+        Ok(())
     }
 
     pub fn cancel(&mut self, id: &str) -> std::io::Result<()> {
@@ -3776,7 +3793,15 @@ mod tests {
         let mut store = Store::default();
 
         store.create("telegram-7", "model").unwrap();
+        store.begin("telegram-7", message(1, "telegram-7")).unwrap();
         store.cancel("telegram-7").unwrap();
+        store.sessions.get_mut("telegram-7").unwrap().updated -= super::CANCEL_WINDOW;
+
+        // The cancelled reply is still running, however long ago the cancel was.
+
+        assert!(store.cancelling("telegram-7").unwrap());
+
+        store.clear("telegram-7", "cancelled").unwrap();
 
         assert!(store.cancelling("telegram-7").unwrap());
         assert_eq!(store.sessions["telegram-7"].status, "cancelled");
