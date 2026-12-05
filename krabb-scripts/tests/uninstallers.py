@@ -6,6 +6,7 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -132,6 +133,27 @@ class Uninstallers(unittest.TestCase):
         self.assertIn('-Purge' if WINDOWS else '--purge', result.stdout)
         self.assertNotIn('security', self.recorded())
         self.assertNotIn('secret-tool', self.recorded())
+
+    @unittest.skipUnless(WINDOWS, 'only Windows refuses to delete a file that is open')
+    def test_a_daemon_binary_released_late_is_still_removed(self):
+        daemon = self.binaries[1]
+
+        # Holds the file the way a daemon that is still ending holds its image, then lets go.
+        holder = subprocess.Popen(
+            [sys.executable, '-c', 'import sys, time\n'
+             'handle = open(sys.argv[1], "rb")\nprint("held", flush=True)\ntime.sleep(3)',
+             str(daemon)], stdout=subprocess.PIPE, text=True)
+
+        self.addCleanup(holder.stdout.close)
+        self.addCleanup(holder.wait)
+
+        self.assertEqual(holder.stdout.readline().strip(), 'held')
+
+        result = self.run_uninstaller()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(daemon.exists())
+        self.assertNotIn('still in use', result.stdout + result.stderr)
 
     def test_sections_are_separated_by_one_blank_line(self):
         result = self.run_uninstaller()

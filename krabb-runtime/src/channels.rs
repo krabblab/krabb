@@ -160,7 +160,7 @@ pub(super) async fn run(context: Context) -> Result<(), Box<dyn std::error::Erro
         stop.signal();
     }
 
-    while workers.join_next().await.is_some() {}
+    drain(&mut workers, SHUTDOWN_LIMIT).await;
 
     match failure {
         Some(error) => Err(error.into()),
@@ -168,9 +168,36 @@ pub(super) async fn run(context: Context) -> Result<(), Box<dyn std::error::Erro
     }
 }
 
+/// Waits for the stopped WORKERS up to LIMIT, then ends the rest, so a worker stuck in a call
+/// cannot keep the daemon from stopping.
+async fn drain<T: 'static>(workers: &mut tokio::task::JoinSet<T>, limit: Duration) {
+    let drained =
+        tokio::time::timeout(limit, async { while workers.join_next().await.is_some() {} }).await;
+
+    if drained.is_err() {
+        warn!(workers = workers.len(), "Channel workers did not stop in time, so they were ended.");
+        workers.shutdown().await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stuck_worker_is_ended_after_the_shutdown_limit() {
+        let mut workers = tokio::task::JoinSet::new();
+
+        workers.spawn(async {});
+        workers.spawn(std::future::pending::<()>());
+
+        let started = tokio::time::Instant::now();
+
+        drain(&mut workers, Duration::from_secs(8)).await;
+
+        assert!(workers.is_empty());
+        assert_eq!(started.elapsed(), Duration::from_secs(8));
+    }
 
     #[test]
     fn a_reused_worker_slot_starts_a_new_request_range() {
