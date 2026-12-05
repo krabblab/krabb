@@ -166,7 +166,8 @@ class Installers(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn(f'Krabb is already installed in {self.bin}.', result.stderr)
                 self.assertIn('Update it with `krabb update`.', result.stderr)
-                self.assertIn('uninstall it first with `curl -fsSL ', result.stderr)
+                uninstall = 'irm ' if WINDOWS else 'curl -fsSL '
+                self.assertIn(f'uninstall it first with `{uninstall}', result.stderr)
                 self.assertIn('then run this installer again', result.stderr)
                 self.assertNotIn('Downloading', result.stdout)
                 self.assert_unchanged()
