@@ -92,8 +92,7 @@ esac
 if [ -e "$prefix/bin/krabb" ]; then
     die "Krabb is already installed in $prefix/bin.
 Update it with \`krabb update\`.
-For a clean install, such as another version or channel, uninstall it first, which keeps your home, then run this installer again:
-  curl -fsSL $uninstaller | sh"
+For a clean install, such as another version or channel, uninstall it first with \`curl -fsSL $uninstaller | sh\`, which keeps your home, then run this installer again."
 fi
 
 for command in awk curl find install mkdir mktemp mv tar tr; do

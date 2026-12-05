@@ -90,8 +90,8 @@ if ($channel -eq "edge" -and $env:KRABB_VERSION) {
 # uninstall first.
 if (Test-Path -LiteralPath (Join-Path $bin "krabb.exe") -PathType Leaf) {
     Stop-Install ("Krabb is already installed in $bin.`nUpdate it with ``krabb update``.`n" +
-        "For a clean install, such as another version or channel, uninstall it first, which " +
-        "keeps your home, then run this installer again:`n  irm $uninstaller | iex")
+        "For a clean install, such as another version or channel, uninstall it first with " +
+        "``irm $uninstaller | iex``, which keeps your home, then run this installer again.")
 }
 
 # Puts krabb.exe and krabb-daemon.exe into place from the files at KRABB and DAEMON.
