@@ -1470,8 +1470,9 @@ async fn commands_settle_what_an_update_left_and_wait_while_one_runs() {
     assert_eq!(interrupted::outcome(&home).unwrap().kept, VERSION);
     assert!(!home.join("updates/intent.json").exists());
 
-    // A record recovery may not act on is left in place, and the command still runs.
-    snapshot::create(&home, "0.1.0", "0.2.0", &binaries, None, false).unwrap();
+    // A record recovery may not act on, naming neither this build nor its successor, is left in
+    // place, and the command still runs.
+    snapshot::create(&home, "7.0.0", "7.1.0", &binaries, None, false).unwrap();
 
     assert!(interrupted::before_command(&home, &service, true).await.is_ok());
     assert!(snapshot::load(&home).unwrap().is_some_and(|point| !point.accepted));
