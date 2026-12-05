@@ -1227,6 +1227,8 @@ pub(crate) struct Config {
     agents: BTreeMap<String, remote::Agent>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     plugins: composition::Table,
+    #[serde(default)]
+    backups: backup::Retention,
 }
 
 impl Default for Config {
@@ -1251,6 +1253,7 @@ impl Default for Config {
             clients: BTreeMap::new(),
             agents: BTreeMap::new(),
             plugins: BTreeMap::new(),
+            backups: backup::Retention::default(),
         }
     }
 }

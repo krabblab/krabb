@@ -31,6 +31,7 @@ krabb migrate [--finish [-y|--yes]] [--json]
 krabb backup create [--to <folder>] [--offline] [--include-secrets] [--exclude workspace,media] [--json]
 krabb backup verify <folder> [--json]
 krabb backup restore <folder> [-y|--yes] [--json]
+krabb backup prune [--keep <n>] [-y|--yes] [--json]
 krabb completion <bash|fish|powershell|zsh>
 krabb plugin list [<page>] [--json]
 krabb plugin setup <id> [--no-activate] [--from-env] [--json]
@@ -501,6 +502,7 @@ an update.
 krabb backup create [--to <folder>] [--offline] [--include-secrets] [--exclude workspace,media]
 krabb backup verify <folder>
 krabb backup restore <folder> [-y|--yes]
+krabb backup prune [--keep <n>] [-y|--yes]
 ```
 
 `krabb backup create` copies the configuration and data into a new folder, by default
@@ -530,6 +532,14 @@ data. Restored credentials are added to the ones already on this machine. Plugin
 backup recorded are installed again, then their saved settings and grants come back, and
 plugins the backup does not list are removed. Files are checked against the manifest again
 as they are copied, and restore never writes through a link.
+
+Krabb keeps the newest 7 backups in the backups folder, or as many as `backups.keep`
+says, and deletes older ones it made there after each new backup. `krabb backup prune`
+applies the rule now, or with `--keep <n>` another number, and asks first.
+
+A backup is the whole home. To share settings without conversations, plugins, or
+credentials, export a [Krabfile](krabfile.md) with `krabb export` instead; it holds the
+configuration and plugin list, never credentials.
 
 ## Plugin Management
 

@@ -72,6 +72,30 @@ pub(crate) enum Command {
     Verify(PathArgs),
     #[command(about = "Replace this home with a backup.")]
     Restore(RestoreArgs),
+    #[command(about = "Delete all but the newest backups in the backups folder.")]
+    Prune(PruneArgs),
+}
+
+#[derive(clap::Args, Debug)]
+pub(crate) struct PruneArgs {
+    #[arg(long, value_name = "N", help = "How many of the newest backups to keep.")]
+    pub keep: Option<usize>,
+    #[arg(short, long, help = "Delete without asking.")]
+    pub yes: bool,
+}
+
+/// How many backups Krabb keeps, as `[backups]` in the configuration.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Retention {
+    /// The newest backups in the backups folder to keep after each new one; 0 keeps them all.
+    pub keep: usize,
+}
+
+impl Default for Retention {
+    fn default() -> Self {
+        Self { keep: 7 }
+    }
 }
 
 #[derive(clap::Args, Debug, Default, Deserialize, Serialize)]
@@ -168,6 +192,29 @@ pub(crate) async fn run(command: Command, json: bool) -> Result<(), Error> {
         }
 
         Command::Restore(args) => restore_here(&layout, &args, json).await,
+
+        Command::Prune(args) => {
+            let keep = match args.keep {
+                Some(keep) => keep,
+                None => crate::load_config_at(layout.data())?.backups.keep,
+            };
+
+            let doomed = old(layout.data(), keep)?;
+
+            if doomed.is_empty() {
+                return report(json, &pruned(&[], keep));
+            }
+
+            let question =
+                format!("Delete {} older backups and keep the newest {keep}?", doomed.len());
+
+            if !crate::confirm_action(args.yes, json, &question)? {
+                crate::print_cancelled("Prune", json);
+                return Ok(());
+            }
+
+            report(json, &pruned(&prune(&doomed)?, keep))
+        }
     }
 }
 
@@ -209,7 +256,83 @@ async fn create_here(layout: &Layout, args: CreateArgs) -> Result<(PathBuf, Mani
         add_secrets(layout.data(), &destination, &mut manifest, &passphrase)?;
     }
 
+    // The newest backups stay by the configured rule; one written elsewhere is never counted.
+    let keep = crate::load_config_at(layout.data())
+        .map_or(Retention::default().keep, |config| config.backups.keep);
+
+    prune(&old(layout.data(), keep)?)?;
+
     Ok((destination, manifest))
+}
+
+/// The backups in DATA's backups folder older than the newest KEEP, oldest first. Only folders
+/// Krabb named and that hold a manifest count, so nothing else there is ever deleted; KEEP 0
+/// keeps them all.
+pub(crate) fn old(data: &Path, keep: usize) -> Result<Vec<PathBuf>, Error> {
+    if keep == 0 {
+        return Ok(Vec::new());
+    }
+
+    let folder = data.join(FOLDER);
+
+    let listing = match fs::read_dir(&folder) {
+        Ok(listing) => listing,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+
+    let mut made = Vec::new();
+
+    for entry in listing {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let directory = entry.file_type()?.is_dir();
+
+        if directory && stamped(&name) && entry.path().join(MANIFEST).is_file() {
+            made.push(name);
+        }
+    }
+
+    // The time in each name sorts them oldest first.
+    made.sort();
+
+    let excess = made.len().saturating_sub(keep);
+
+    Ok(made.into_iter().take(excess).map(|name| folder.join(name)).collect())
+}
+
+/// Whether NAME is one `default_destination` gives, such as `krabb-20261205T221130Z`.
+fn stamped(name: &str) -> bool {
+    let Some(stamp) = name.strip_prefix("krabb-") else { return false };
+
+    let bytes = stamp.as_bytes();
+
+    bytes.len() == 16
+        && bytes[8] == b'T'
+        && bytes[15] == b'Z'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| matches!(index, 8 | 15) || byte.is_ascii_digit())
+}
+
+/// Deletes the backups DOOMED names and returns them.
+fn prune(doomed: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
+    for path in doomed {
+        fs::remove_dir_all(path)?;
+    }
+
+    Ok(doomed.to_vec())
+}
+
+fn pruned(removed: &[PathBuf], keep: usize) -> (String, Value) {
+    let text = match removed.len() {
+        0 => format!("Nothing to delete; Krabb keeps the newest {keep} backups."),
+        1 => format!("Deleted 1 older backup and kept the newest {keep}."),
+        count => format!("Deleted {count} older backups and kept the newest {keep}."),
+    };
+
+    (text, json!({"deleted": removed, "keep": keep}))
 }
 
 fn default_destination(data: &Path) -> PathBuf {

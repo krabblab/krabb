@@ -88,6 +88,9 @@ max_seconds = 86400
 [scheduler]
 timezone = "Europe/Rome"
 missed = "skip"
+
+[backups]
+keep = 7
 ```
 
 Channel IDs cannot reuse a built-in client name (`tui` or `cli`), and the CLI
@@ -702,6 +705,11 @@ requeuing the turn. Delivery sends are marked uncertain after ambiguous
 transport failures and require an explicit operator retry or drop. Session
 deletion is rejected while work is active and reports worktree cleanup failures
 for retry at the next daemon start.
+
+`backups.keep` is how many of the newest backups in the backups folder Krabb keeps
+after each `krabb backup create`; older ones it made there are deleted, and `0` keeps
+them all. Backups written elsewhere with `--to` and folders you put there yourself are
+never deleted. `krabb backup prune` applies the rule on demand.
 
 ## Troubleshooting
 

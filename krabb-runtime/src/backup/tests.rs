@@ -329,3 +329,67 @@ fn a_home_with_any_data_counts_as_in_use() {
 
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn pruning_keeps_the_newest_backups_krabb_made_and_nothing_else() {
+    let (root, _) = home("prune");
+    let folder = root.join(FOLDER);
+
+    for stamp in ["20261201T000000Z", "20261203T000000Z", "20261202T000000Z", "20261204T000000Z"] {
+        write(&folder.join(format!("krabb-{stamp}")).join(MANIFEST), "{}");
+    }
+
+    write(&folder.join("mine/notes.md"), "kept");
+    write(&folder.join("krabb-20261130T000000Z/notes.md"), "no manifest, so not Krabb's");
+
+    let doomed = old(&root, 2).unwrap();
+
+    assert_eq!(
+        doomed,
+        [folder.join("krabb-20261201T000000Z"), folder.join("krabb-20261202T000000Z")]
+    );
+
+    assert!(old(&root, 0).unwrap().is_empty());
+    assert!(old(&root, 9).unwrap().is_empty());
+
+    prune(&doomed).unwrap();
+
+    let mut left = fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+
+    left.sort();
+
+    assert_eq!(
+        left,
+        ["krabb-20261130T000000Z", "krabb-20261203T000000Z", "krabb-20261204T000000Z", "mine"]
+    );
+
+    assert!(!stamped("krabb-2026120T000000Z") && !stamped("krabb-20261201X000000Z"));
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_configuration_export_never_holds_credentials() {
+    let (root, _) = populated("export");
+    let krabfile = root.join("Krabfile");
+
+    crate::export_krabfile_at(
+        crate::cli::KrabfileExport {
+            destination: None,
+            path: Some(krabfile.clone()),
+            force: false,
+        },
+        &root,
+    )
+    .unwrap();
+
+    let text = fs::read_to_string(krabfile).unwrap();
+
+    assert!(text.contains("model = \"test\""), "{text}");
+    assert!(!text.contains("123:secret") && !text.contains("KRABB_TELEGRAM_TOKEN"), "{text}");
+
+    let _ = fs::remove_dir_all(root);
+}

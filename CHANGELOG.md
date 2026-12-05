@@ -8,6 +8,7 @@ Semantic Versioning.
 ### Added
 
 - Back up, verify, and restore Krabb with `krabb backup`, credentials sealed by a passphrase.
+- Keep the newest backups automatically, 7 by default, set with `backups.keep`.
 
 ## [0.1.0] - 2026-12-05
 
