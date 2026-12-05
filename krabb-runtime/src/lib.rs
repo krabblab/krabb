@@ -382,7 +382,7 @@ struct ToolRegistry {
     personality: Arc<std::sync::atomic::AtomicBool>,
     /// Whether the provider runs this turn's tools inside its own call, which holds the provider
     /// until the call returns, so a tool cannot ask it for anything more.
-    nested: bool,
+    held: bool,
     /// The personality change asked for while the provider was held, made once its call returns.
     deferred: Arc<Mutex<Option<personality::Deferred>>>,
 }

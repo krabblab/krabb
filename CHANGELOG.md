@@ -7,7 +7,7 @@ Semantic Versioning.
 
 ### Fixed
 
-- Change Krabb's personality by asking in chat with Codex too, saved once the reply ends.
+- Ask Codex in chat to change Krabb's personality; the change is saved when the reply ends.
 
 ## [0.1.0] - 2026-12-05
 

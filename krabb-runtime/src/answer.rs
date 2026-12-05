@@ -208,7 +208,6 @@ pub(crate) async fn answer(
     let route = Arc::clone(&registry.route);
     let deferred = Arc::clone(&registry.deferred);
     let changed = Arc::clone(&registry.personality);
-    let gate = Arc::clone(&approvals);
 
     let work = answer_with_registry(
         provider,
@@ -226,7 +225,7 @@ pub(crate) async fn answer(
         schedule_enabled,
         shell_enabled,
         approval_mode,
-        approvals,
+        Arc::clone(&approvals),
         cancel,
         stop,
         deadline,
@@ -280,6 +279,62 @@ pub(crate) async fn answer(
         ));
     }
 
+    // The provider's call has returned, so a change it was asked for mid-call can use it now.
+    let pending = deferred.lock().map_err(|_| state::POISONED)?.take();
+
+    let changing = match (&result, pending) {
+        (Ok(_), Some(_)) if route.handoff.borrow().is_some() => Some(
+            "The personality did not change, because the work continues in the background. \
+                 Ask again once it is done."
+                .to_owned(),
+        ),
+
+        (Ok(_), Some(pending)) => {
+            let caller = slash::Caller {
+                integration: channel,
+                chat,
+                thread,
+                session,
+                sender: None,
+                tools: tools_enabled,
+                owner: false,
+                origin: slash::Origin::Tool,
+                grant: pending.grant,
+            };
+
+            *call = call.saturating_add(1);
+
+            let change = Box::pin(personality::change(
+                plugins,
+                sessions,
+                &approvals,
+                stop,
+                &provider.hello.id,
+                model,
+                *call,
+                &caller,
+                &pending.wishes,
+                &changed,
+            ));
+
+            // Dropping the draft before it saves leaves the files as they were.
+            Some(tokio::select! {
+                outcome = change => outcome,
+
+                () = cancel.cancelled() => {
+                    "The personality change was cancelled, so nothing changed.".to_owned()
+                }
+
+                () = tokio::time::sleep_until(deadline) => {
+                    "The reply ran out of time before the personality change, so nothing changed."
+                        .to_owned()
+                }
+            })
+        }
+
+        _ => None,
+    };
+
     if let Some(foreground) = &foreground {
         let mut store = sessions.lock().map_err(|_| state::POISONED)?;
 
@@ -298,6 +353,11 @@ pub(crate) async fn answer(
             )
             || task.status == state::TaskStatus::Waiting && !task.observing()
         {
+            // The reply is not delivered, but the change it reports may have been saved.
+            if let Some(outcome) = &changing {
+                let _ = notices.try_send(StreamNotice::System(outcome.clone()));
+            }
+
             return Err(Box::new(tasks::Failure::new(
                 task.id.clone(),
                 task.status,
@@ -306,38 +366,12 @@ pub(crate) async fn answer(
         }
     }
 
-    let pending = deferred.lock().map_err(|_| state::POISONED)?.take();
-
-    if let (Ok(reply), Some(pending)) = (&mut result, pending) {
-        let caller = slash::Caller {
-            integration: channel,
-            chat,
-            thread,
-            session,
-            sender: None,
-            tools: tools_enabled,
-            owner: false,
-            origin: slash::Origin::Tool,
-            grant: pending.grant,
+    if let (Ok(reply), Some(outcome)) = (&mut result, &changing) {
+        reply.text = if reply.text.trim().is_empty() {
+            outcome.clone()
+        } else {
+            format!("{}\n\n{outcome}", reply.text.trim_end())
         };
-
-        *call = call.saturating_add(1);
-
-        let outcome = Box::pin(personality::settle(
-            plugins,
-            sessions,
-            &gate,
-            stop,
-            &provider.hello.id,
-            model,
-            *call,
-            &caller,
-            &pending.wishes,
-            &changed,
-        ))
-        .await;
-
-        reply.text = format!("{}\n\n{outcome}", reply.text.trim_end());
     }
 
     let requested = restart.load(std::sync::atomic::Ordering::Acquire);
@@ -950,7 +984,7 @@ pub(crate) async fn answer_with_registry(
         let host_thread = thread.map(str::to_owned);
         let host_notices = notices.clone();
         let host_tool_failures = tool_failures.clone();
-        let host_registry = ToolRegistry { nested: true, ..registry.clone() };
+        let host_registry = ToolRegistry { held: true, ..registry.clone() };
         let host_turn_id = turn_id.clone();
         let host_scheduled_destination = scheduled_destination.clone();
 

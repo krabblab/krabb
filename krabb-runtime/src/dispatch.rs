@@ -1388,28 +1388,11 @@ pub(crate) async fn execute_tool_with_registry(
             }
         }
 
-        if personal && registry.nested {
+        if personal && registry.held {
             let change = args["change"].as_str().unwrap_or_default();
 
             return Ok(ToolResult::text(personality::defer(&registry.deferred, change, grant)?));
         }
-
-        let cancels = Arc::new(Mutex::new(BTreeMap::new()));
-        let stop = Stop::new();
-        let root = home();
-
-        let host = slash::Host {
-            plugins,
-            sessions,
-            cancels: &cancels,
-            approvals: &approvals,
-            stop: &stop,
-            provider,
-            model,
-            call: id.saturating_add(1),
-            answering: false,
-            home: personal.then_some(root.as_path()),
-        };
 
         let caller = slash::Caller {
             integration: channel,
@@ -1423,15 +1406,45 @@ pub(crate) async fn execute_tool_with_registry(
             grant,
         };
 
-        let text = if personal {
+        let stop = Stop::new();
+        let call = id.saturating_add(1);
+
+        if personal {
             let change = args["change"].as_str().unwrap_or_default();
 
-            slash::personality(&host, &caller, change, &registry.personality).await
-        } else {
-            slash::call(&host, &caller, &args).await?
+            let text = personality::change(
+                plugins,
+                sessions,
+                &approvals,
+                &stop,
+                provider,
+                model,
+                call,
+                &caller,
+                change,
+                &registry.personality,
+            )
+            .await;
+
+            return Ok(ToolResult::text(text));
+        }
+
+        let cancels = Arc::new(Mutex::new(BTreeMap::new()));
+
+        let host = slash::Host {
+            plugins,
+            sessions,
+            cancels: &cancels,
+            approvals: &approvals,
+            stop: &stop,
+            provider,
+            model,
+            call,
+            answering: false,
+            home: None,
         };
 
-        return Ok(ToolResult::text(text));
+        return Ok(ToolResult::text(slash::call(&host, &caller, &args).await?));
     }
 
     if name == "message_send" {

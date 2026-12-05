@@ -48,12 +48,8 @@ pub(crate) fn defer(
 ) -> Result<String, PluginError> {
     let wishes = wishes.trim();
 
-    if wishes.is_empty() {
-        return Ok("Describe the change, or send undo to restore the previous version.".into());
-    }
-
-    if wishes.chars().count() > hatch::WISH_LIMIT {
-        return Ok(format!("Describe the change in at most {} characters.", hatch::WISH_LIMIT));
+    if let Some(problem) = unclear(wishes) {
+        return Ok(problem);
     }
 
     let mut slot = slot.lock().map_err(|_| state::POISONED)?;
@@ -71,10 +67,19 @@ pub(crate) fn defer(
         .into())
 }
 
-/// Makes the change WISHES asks for once the provider's call has returned, as CALLER, and
-/// returns what changed and how to go back.
+/// Why trimmed WISHES cannot be drafted, when they cannot.
+pub(crate) fn unclear(wishes: &str) -> Option<String> {
+    if wishes.is_empty() {
+        return Some("Describe the change, or send undo to restore the previous version.".into());
+    }
+
+    (wishes.chars().count() > hatch::WISH_LIMIT)
+        .then(|| format!("Describe the change in at most {} characters.", hatch::WISH_LIMIT))
+}
+
+/// Makes the change WISHES asks for as CALLER, and returns what changed and how to go back.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn settle(
+pub(crate) async fn change(
     plugins: &Plugins,
     sessions: &Arc<Mutex<state::Store>>,
     approvals: &Arc<AsyncMutex<approval::Gate>>,

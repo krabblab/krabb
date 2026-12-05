@@ -1161,7 +1161,7 @@ async fn a_personality_change_while_the_provider_holds_its_turn_waits_for_the_re
     let approvals = Arc::new(AsyncMutex::new(approval::Gate::new().unwrap()));
 
     // Codex runs its own tools inside its call, so drafting now would wait on that same call.
-    let mut registry = ToolRegistry { nested: true, ..ToolRegistry::default() };
+    let mut registry = ToolRegistry { held: true, ..ToolRegistry::default() };
 
     registry.specs.push(personality::spec());
     registry.source = Some(sharing::Principal::Client("tui".into()));
@@ -1208,7 +1208,9 @@ async fn a_personality_change_while_the_provider_holds_its_turn_waits_for_the_re
 
     let queued = change("  Call yourself Simona.  ").await;
 
-    assert!(format!("{queued:?}").contains("saved as soon as this reply ends"), "{queued:?}");
+    let queued = tool_result_text(&queued);
+
+    assert!(queued.contains("saved as soon as this reply ends"), "{queued}");
 
     let pending = registry.deferred.lock().unwrap().clone().expect("the change was not kept");
 
@@ -1217,6 +1219,8 @@ async fn a_personality_change_while_the_provider_holds_its_turn_waits_for_the_re
 
     let second = change("Reply in Italian.").await;
 
-    assert!(format!("{second:?}").contains("already waits"), "{second:?}");
+    let second = tool_result_text(&second);
+
+    assert!(second.contains("already waits"), "{second}");
     assert_eq!(registry.deferred.lock().unwrap().as_ref().unwrap().wishes, "Call yourself Simona.");
 }

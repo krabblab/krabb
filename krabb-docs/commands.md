@@ -819,9 +819,9 @@ Personalities shape how your Krabb speaks; they cannot change its built-in chart
 host policy.
 
 In a chat, the owner can simply ask, as in "Change your name to Clack.": Krabb changes
-its own files with the `personality_change` tool and replies with a summary. A provider
-that runs its own tools during a reply, such as Codex, cannot draft the change until the
-reply ends, so Krabb saves it then and adds the summary below its reply. The owner
+its own files with the `personality_change` tool and replies with a summary. With a
+provider that runs its own tools, such as Codex, Krabb saves the change once the reply ends
+and adds the summary below it. The owner
 can also send `/hatch` followed by the change, such as `/hatch be playful but brief, and
 reply in Italian`, in a channel or the TUI, and `/hatch undo` goes back either way.
 Without presets or roles, only the owner can change the personality, the conversation's
