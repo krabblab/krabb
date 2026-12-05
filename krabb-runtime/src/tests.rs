@@ -45,10 +45,10 @@ use super::{
     ensure_home, ensure_root, env_for, export_krabfile_at, generate_completion, import_krabfile_at,
     init_at, installed_at, isolate_at, krabfile_output_path, local_session, memory_scope,
     memory_tools, model_content, plugin_binary, read_manifest, read_manifest_checked,
-    reclaim_worktrees, recover, recover_plugins, redact, resolve, restart_tool, revision,
-    safe_archive, send_params, send_request, service_at, service_at_with, service_environment_from,
-    service_name, service_path_value, service_text, session_at, turn_messages, update_at,
-    validate_archive, verify_archive,
+    reclaim_worktrees, recover_plugins, redact, resolve, restart_tool, revision, safe_archive,
+    send_params, send_request, service_at, service_at_with, service_environment_from, service_name,
+    service_path_value, service_text, session_at, turn_messages, update_at, validate_archive,
+    verify_archive,
 };
 
 #[cfg(target_os = "macos")]
@@ -5187,14 +5187,15 @@ fn recovers_locks_and_plugin_staging() {
 async fn recovery_obeys_stop_signal() {
     let script = "while IFS= read -r line; do case \"$line\" in *hello*) printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocol\":{\"major\":0,\"minor\":1},\"id\":\"test\",\"version\":\"0.1.0\",\"capabilities\":[]}}' ;; esac; done";
     let process = Process::start_with("sh", ["-c", script]).await.unwrap();
-    let process = Live::new(process);
+    let plugins = registry([process]).await;
+    let process = plugins.get("test").await.unwrap();
     let stop = Stop::new();
 
     stop.signal();
 
     let mut failures = 0;
 
-    assert!(!recover(&process, &mut failures, "test", &stop).await.unwrap());
+    assert!(!super::recovery::plugin(&plugins, "test", &process, &mut failures, &stop).await);
 
     process.stop().await.unwrap();
 }
@@ -9182,13 +9183,14 @@ async fn keeps_retrying_after_a_plugin_restart_fails() {
     );
 
     let process = Process::start_with("sh", ["-c", &script]).await.unwrap();
-    let process = Live::new(process);
+    let plugins = registry([process]).await;
+    let process = plugins.get("test").await.unwrap();
 
     fs::write(&marker, "fail next startup").unwrap();
 
     let mut failures = 0;
 
-    assert!(recover(&process, &mut failures, "test", &Stop::new()).await.unwrap());
+    assert!(super::recovery::plugin(&plugins, "test", &process, &mut failures, &Stop::new()).await);
     assert_eq!(failures, 2);
 
     process.stop().await.unwrap();

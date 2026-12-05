@@ -3,6 +3,13 @@
 All notable Krabb changes are documented here using Keep a Changelog and
 Semantic Versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- Keep answering a chat after `/session cancel`; only messages sent just before it are dropped.
+- Recover a chat whose channel worker failed mid-reply without restarting the daemon.
+
 ## [0.1.0] - 2026-12-05
 
 ### Added
