@@ -166,7 +166,7 @@ fn copy(source: &Path, destination: &Path) -> Result<(), Error> {
     let mut input = fs::File::open(source)?;
     let mut output = create(destination)?;
 
-    io::copy(&mut input, &mut output)?;
+    transfer(&mut input, &mut output)?;
     output.sync_all()?;
     drop(output);
     fs::set_permissions(destination, metadata.permissions())?;
@@ -179,6 +179,57 @@ fn copy(source: &Path, destination: &Path) -> Result<(), Error> {
     }
 
     Ok(())
+}
+
+/// Copies INPUT to OUTPUT in chunks, so a test can stop it partway as a full disk would.
+fn transfer(input: &mut fs::File, output: &mut fs::File) -> io::Result<()> {
+    use io::Write;
+
+    let mut chunk = vec![0; CHUNK];
+
+    loop {
+        let read = input.read(&mut chunk)?;
+
+        if read == 0 {
+            return Ok(());
+        }
+
+        #[cfg(test)]
+        let read = fault::spend(output, &chunk[..read])?;
+
+        output.write_all(&chunk[..read])?;
+    }
+}
+
+/// A disk that fills up after a set number of bytes, for tests of partial copies.
+#[cfg(test)]
+pub(crate) mod fault {
+    use std::{cell::Cell, io, io::Write};
+
+    thread_local! {
+        static ROOM: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    /// Lets BYTES more be written on this thread, then fails like a full disk; None lifts it.
+    pub(crate) fn fill(bytes: Option<usize>) {
+        ROOM.set(bytes);
+    }
+
+    /// Writes what still fits of CHUNK and fails once the room runs out, as a full disk
+    /// leaves a partial file. Returns how much of CHUNK the caller may write itself.
+    pub(super) fn spend(output: &mut std::fs::File, chunk: &[u8]) -> io::Result<usize> {
+        let Some(room) = ROOM.get() else { return Ok(chunk.len()) };
+
+        if chunk.len() <= room {
+            ROOM.set(Some(room - chunk.len()));
+            return Ok(chunk.len());
+        }
+
+        output.write_all(&chunk[..room])?;
+        ROOM.set(Some(0));
+
+        Err(io::Error::new(io::ErrorKind::StorageFull, "No space left on device"))
+    }
 }
 
 /// Opens the copy for writing; Windows can only flush a file through a writable handle.

@@ -423,3 +423,93 @@ fn every_origin_recovers_from_interruption_at_every_phase() {
         }
     }
 }
+
+/// A home whose state file is several copy chunks long, so a full disk can stop a copy partway.
+fn large_home(name: &str) -> (PathBuf, String) {
+    let root = home(name);
+    let state = "original ".repeat(20_000);
+
+    fs::create_dir_all(root.join("data")).unwrap();
+    fs::write(root.join("data/state.txt"), &state).unwrap();
+    fs::write(root.join("old.toml"), "model = 'x'").unwrap();
+
+    (root, state)
+}
+
+#[test]
+fn a_full_disk_while_saving_the_recovery_point_changes_nothing() {
+    let (root, state) = large_home("full-save");
+    let registry = Registry::new(STEPS);
+
+    super::recovery::fault::fill(Some(70_000));
+
+    let error = migrate(&root, &registry).unwrap_err();
+
+    super::recovery::fault::fill(None);
+
+    assert!(matches!(error, Error::Unsaved(_)), "{error:?}");
+
+    let message = error.to_string();
+
+    assert!(message.contains("nothing was migrated"), "{message}");
+    assert!(message.contains("Free some disk space"), "{message}");
+    assert_eq!(version(&root).unwrap(), 0);
+    assert_eq!(fs::read_to_string(root.join("data/state.txt")).unwrap(), state);
+    assert!(root.join("old.toml").exists() && !root.join(JOURNAL).exists());
+
+    migrate(&root, &registry).unwrap();
+
+    assert_eq!(version(&root).unwrap(), STEPS.len() as u32);
+    assert!(!root.join(BACKUP).exists());
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_full_disk_during_rollback_keeps_the_recovery_point_and_both_causes() {
+    let (root, state) = large_home("full-rollback");
+    let registry = Registry::new(FAILING);
+
+    // Room for the recovery point, but not for copying the state back after the step fails.
+    super::recovery::fault::fill(Some(state.len() + 1_000));
+
+    let error = migrate(&root, &registry).unwrap_err();
+
+    super::recovery::fault::fill(None);
+
+    let message = error.to_string();
+
+    assert!(matches!(error, Error::Stuck { .. }), "{error:?}");
+    assert!(message.starts_with("Migration \"break\" failed: disk full."), "{message}");
+    assert!(message.contains("recovery point stays in .migration"), "{message}");
+    assert!(message.contains("Free some disk space"), "{message}");
+    assert!(root.join(JOURNAL).exists() && root.join(BACKUP).exists());
+
+    assert!(restore(&root).unwrap());
+    assert_eq!(fs::read_to_string(root.join("data/state.txt")).unwrap(), state);
+    assert!(!root.join("created.txt").exists());
+    assert!(!root.join(JOURNAL).exists() && !root.join(BACKUP).exists());
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_restore_killed_halfway_is_finished_by_the_next_run() {
+    let registry = Registry::new(STEPS);
+    let root = origin_home("restore-killed", 0);
+
+    // A migration that applied its first steps, then a restore that removed a live path
+    // before it was killed.
+    interrupt(&root, 0, 4);
+    fs::remove_dir_all(root.join("data")).unwrap();
+
+    let outcome = migrate(&root, &registry).unwrap();
+
+    assert!(outcome.interrupted);
+    assert_eq!(version(&root).unwrap(), STEPS.len() as u32);
+    assert_eq!(fs::read_to_string(root.join("data/state.txt")).unwrap(), "migrated");
+    assert_eq!(fs::read_to_string(root.join("config.toml")).unwrap(), "model = 'x'");
+    assert!(!root.join(JOURNAL).exists() && !root.join(BACKUP).exists());
+
+    let _ = fs::remove_dir_all(root);
+}
