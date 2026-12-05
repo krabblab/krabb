@@ -99,11 +99,6 @@ make sure the release cannot ship until someone has.
 
 | Bridge | Deprecated in | Removed in |
 | --- | --- | --- |
-| The `chat` preset name | 0.1.0-rc.11 | 0.1.0-rc.13 |
-
-`chat` still reads as `restricted` in the configuration, `/access`, and `krabb access set`.
-Updating renames it in `config.toml` as a migration step, which also keeps `standard` for the
-owner of a home that set presets or roles without choosing the owner's preset.
 
 ## Home Schema Floor
 

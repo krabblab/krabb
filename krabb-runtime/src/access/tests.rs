@@ -106,7 +106,7 @@ preset = 'hardened'
 roles = { admin = { preset = 'loose', files = 'home' } }
 
 [clients.acp]
-roles = { member = 'chat' }
+roles = { member = 'restricted' }
 ";
 
     let parsed = config(text);
@@ -151,7 +151,7 @@ fn unknown_roles_and_values_fail_clearly() {
         ("[roles]\nmember = 3", "a preset name or a table"),
         ("[channels.discord]\npreset = 'Loose'", "unknown variant `Loose`"),
         ("[channels.discord.roles]\nguest = 'sudo'", "unknown variant `sudo`"),
-        ("[clients.tui.roles]\nnobody = 'chat'", "unknown variant `nobody`"),
+        ("[clients.tui.roles]\nnobody = 'restricted'", "unknown variant `nobody`"),
     ];
 
     for (text, expected) in cases {
@@ -238,7 +238,7 @@ fn the_most_specific_setting_wins() {
         ("preset = 'hardened'", "preset = 'loose'", "bob", Preset::Standard),
         ("preset = 'hardened'", "preset = 'loose'", "ada", Preset::Loose),
         ("", "preset = 'hardened'\nroles = { member = 'loose' }", "cy", Preset::Loose),
-        ("[roles]\nadmin = 'chat'", "roles = { member = 'loose' }", "bob", Preset::Restricted),
+        ("[roles]\nadmin = 'restricted'", "roles = { member = 'loose' }", "bob", Preset::Restricted),
     ];
 
     for (global, local, sender, preset) in cases {
@@ -316,9 +316,9 @@ fn any_access_setting_anywhere_leaves_legacy_mode() {
         ("", true),
         (GROUP, true),
         ("preset = 'standard'", false),
-        ("[roles]\nguest = 'chat'", false),
+        ("[roles]\nguest = 'restricted'", false),
         ("[channels.discord]\npreset = 'loose'", false),
-        ("[channels.discord.roles]\nguest = 'chat'", false),
+        ("[channels.discord.roles]\nguest = 'restricted'", false),
         ("[clients.tui]\npreset = 'loose'", false),
         ("[clients.acp.roles]\nmember = { files = 'folder' }", false),
     ];

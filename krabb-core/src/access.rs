@@ -16,17 +16,12 @@ pub enum Role {
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum Preset {
-    // `chat` is this preset's name before 0.1.0-rc.11; a serde alias cannot carry
-    // `#[deprecated]`, so the bridge line below marks it.
-    #[serde(alias = "chat")]
     Restricted,
     Hardened,
     Standard,
     Loose,
     Unrestricted,
 }
-
-krabb_bridge::bridge!("The `chat` preset name", removed_in: "0.1.0-rc.13");
 
 /// Which conversations' data a role may see.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -299,14 +294,6 @@ mod tests {
         assert!(Role::Admin < Role::Owner);
         assert!(Preset::Restricted < Preset::Hardened && Preset::Standard < Preset::Loose);
         assert!(Preset::Loose < Preset::Unrestricted);
-    }
-
-    #[test]
-    fn the_old_chat_name_still_reads_as_restricted() {
-        let preset: Preset = serde_json::from_value(serde_json::json!("chat")).unwrap();
-
-        assert_eq!(preset, Preset::Restricted);
-        assert_eq!(serde_json::json!(preset), serde_json::json!("restricted"));
     }
 
     #[test]
