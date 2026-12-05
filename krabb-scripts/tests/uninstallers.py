@@ -182,6 +182,58 @@ class Uninstallers(unittest.TestCase):
             self.assertEqual(len(calls), 1, self.recorded())
             self.assertIn(f'credentials:{KEY}', calls[0])
 
+    def standard_folders(self):
+        user = self.root / 'user'
+
+        if WINDOWS:
+            local = user / 'AppData/Local/Krabb'
+            return {'config': user / 'AppData/Roaming/Krabb', 'data': local, 'cache': local / 'cache'}
+
+        if MACOS:
+            support = user / 'Library/Application Support/Krabb'
+
+            return {'config': support, 'data': support, 'logs': user / 'Library/Logs/Krabb',
+                    'cache': user / 'Library/Caches/Krabb'}
+
+        return {'config': user / '.config/krabb', 'data': user / '.local/share/krabb',
+                'state': user / '.local/state/krabb', 'cache': user / '.cache/krabb'}
+
+    def test_a_home_in_the_standard_folders_is_purged_whole(self):
+        for name in ['KRABB_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME']:
+            self.env.pop(name, None)
+
+        self.env['APPDATA'] = str(self.root / 'user/AppData/Roaming')
+        folders = self.standard_folders()
+
+        for kind, folder in folders.items():
+            self.write(folder / f'{kind}.txt', kind)
+
+        self.write(folders['config'] / 'config.toml', 'config')
+        self.write(folders['data'] / 'updates/v0.2.0/krabb.tar.gz', 'staged')
+
+        kept = self.run_uninstaller()
+
+        self.assertEqual(kept.returncode, 0, kept.stdout + kept.stderr)
+        self.assertFalse(folders['cache'].exists())
+        self.assertFalse((folders['data'] / 'updates/v0.2.0').exists())
+        self.assertTrue((folders['config'] / 'config.toml').exists())
+        self.assertTrue((folders['data'] / 'data.txt').exists())
+        self.assertIn('Kept the Krabb home', kept.stdout)
+        self.assertIn(str(folders['config']), kept.stdout)
+
+        custom = self.root / 'custom-data'
+        self.write(custom / 'sessions.json', 'mine')
+
+        purged = self.run_uninstaller('--purge', '--yes', KRABB_DATA_DIR=str(custom))
+
+        self.assertEqual(purged.returncode, 0, purged.stdout + purged.stderr)
+
+        for folder in folders.values():
+            self.assertFalse(folder.exists(), folder)
+
+        self.assertTrue((custom / 'sessions.json').exists())
+        self.assertIn(f'{custom} from KRABB_DATA_DIR', purged.stdout)
+
     def test_purge_without_confirmation_removes_nothing(self):
         result = self.run_uninstaller('--purge')
 

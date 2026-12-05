@@ -109,17 +109,39 @@ function Get-KrabbPath([string] $Name) {
 }
 
 $configRoot = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $profileRoot ".config" }
-$krabbHome = Get-KrabbPath "KRABB_HOME"
-if (-not $krabbHome) { $krabbHome = Join-Path $configRoot "krabb" }
+$single = Get-KrabbPath "KRABB_HOME"
+$krabbHome = if ($single) { $single } else { Join-Path $configRoot "krabb" }
 
 # Deleting a folder that is not a Krabb home, such as the profile itself, would destroy user files.
-$isHome = @("plugins.lock", "config.toml", "schema.json") |
+$isHome = @("plugins.lock", "config.toml", "schema.json", "moved.json") |
     Where-Object { Test-Path -LiteralPath (Join-Path $krabbHome $_) -PathType Leaf }
+
+# Without KRABB_HOME, Krabb keeps its settings roaming and the rest local, in folders it names
+# after itself, so they are its own to remove. The one-folder home above may hold an older home.
+$standard = @()
+$data = $krabbHome
+$cache = Join-Path $krabbHome "cache"
+
+if (-not $single) {
+    $roaming = if ($env:APPDATA) { $env:APPDATA } else { Join-Path $profileRoot "AppData\Roaming" }
+    $data = Join-Path $env:LOCALAPPDATA "Krabb"
+    $cache = Join-Path $data "cache"
+    $standard = @((Join-Path $roaming "Krabb"), $data)
+}
+
+# Every home folder that exists; the one-folder home only when it is Krabb's.
+$folders = @(@($(if ($isHome) { $krabbHome })) + $standard |
+    Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique)
 
 if ($Purge -and -not $Yes) {
     if ([Console]::IsInputRedirected) { Stop-Uninstall "Confirm -Purge with -Yes when no terminal is available." }
-    Write-Output "Purging deletes $krabbHome with its plugins, settings, credentials, and"
+    Write-Output "Purging deletes the Krabb home with its plugins, settings, credentials, and"
     Write-Output "conversations, its credential entry, and the stores Krabb created elsewhere."
+
+    if ($folders.Count -gt 0) {
+        Write-Output "The home is in:"
+        $folders | ForEach-Object { Write-Output "  $_" }
+    }
     $answer = Read-Host "Purge Krabb? [y/N]"
     if ($answer -notmatch '^(y|yes)$') { Stop-Uninstall "Nothing was removed." }
     $script:spaced = $true
@@ -281,6 +303,13 @@ if ($isHome) {
     $kept.Add("$krabbHome, because it does not look like a Krabb home")
 }
 
+# Caches and staged updates go even when the home stays, as they do from a one-folder home.
+if ($standard.Count -gt 0) {
+    Remove-Krabb $cache
+    Get-ChildItem -LiteralPath (Join-Path $data "updates") -Directory -Filter "v*" -ErrorAction SilentlyContinue |
+        ForEach-Object { Remove-Krabb $_.FullName }
+}
+
 if ($Purge) {
     # Stores at custom paths are files Krabb created; folders such as KRABB_ROOT are not.
     foreach ($name in "KRABB_DB", "KRABB_CREDENTIALS", "KRABB_CREDENTIALS_KEY", "KRABB_TIMER") {
@@ -290,7 +319,7 @@ if ($Purge) {
     Remove-Store $env:KRABB_CREDENTIALS
     Remove-Memory (Get-KrabbPath "KRABB_MEMORY")
 
-    if ($isHome) { Remove-Krabb $krabbHome }
+    $folders | ForEach-Object { Remove-Krabb $_ }
 
     foreach ($entry in $entries) {
         if ((Invoke-Tool "cmdkey.exe" @("/delete:$entry.$label")).Ok) {
@@ -299,7 +328,9 @@ if ($Purge) {
     }
 }
 
-foreach ($name in "KRABB_ROOT", "KRABB_MEDIA", "KRABB_CODEX_HOME") {
+$custom = "KRABB_CONFIG_DIR", "KRABB_DATA_DIR", "KRABB_STATE_DIR", "KRABB_CACHE_DIR", "KRABB_RUNTIME_DIR"
+
+foreach ($name in @("KRABB_ROOT", "KRABB_MEDIA", "KRABB_CODEX_HOME") + $custom) {
     $value = Get-KrabbPath $name
     if ($value -and (Test-Path -LiteralPath $value)) { $kept.Add("$value from $name") }
 }
@@ -318,9 +349,12 @@ if ($kept.Count -gt 0) {
     $kept | ForEach-Object { Write-Output "  $_" }
 }
 
-if (-not $Purge -and $isHome) {
+$left = @($folders | Where-Object { Test-Path -LiteralPath $_ })
+
+if (-not $Purge -and $left.Count -gt 0) {
     Start-Section
-    Write-Uninstall "Kept $krabbHome with your plugins, settings, credentials, and conversations."
+    Write-Uninstall "Kept the Krabb home with your plugins, settings, credentials, and conversations, in:"
+    $left | ForEach-Object { Write-Output "  $_" }
     Write-Uninstall "Remove them too with ``uninstall.ps1 -Purge``."
 }
 

@@ -120,7 +120,8 @@ fi
 # The installed service names the home and stores this installation really uses. They are
 # read now, because the definition is removed before the stores are.
 variables='KRABB_HOME KRABB_DB KRABB_MEMORY KRABB_CREDENTIALS KRABB_CREDENTIALS_KEY KRABB_TIMER
-KRABB_ROOT KRABB_MEDIA KRABB_CODEX_HOME'
+KRABB_ROOT KRABB_MEDIA KRABB_CODEX_HOME KRABB_CONFIG_DIR KRABB_DATA_DIR KRABB_STATE_DIR
+KRABB_CACHE_DIR KRABB_RUNTIME_DIR'
 
 for variable in $variables; do
     value=''
@@ -135,21 +136,76 @@ path() {
 }
 
 home=$(path KRABB_HOME)
+single=$home
 home=${home:-"${XDG_CONFIG_HOME:-"$HOME/.config"}/krabb"}
 
 # Deleting a folder that is not a Krabb home, such as HOME itself, would destroy user files.
 krabb_home=false
 
-for marker in plugins.lock config.toml schema.json; do
+for marker in plugins.lock config.toml schema.json moved.json; do
     [ ! -f "$home/$marker" ] || krabb_home=true
 done
+
+# The XDG specification says relative values are invalid and must be ignored.
+xdg() {
+    eval "value=\${$1:-}"
+
+    case "$value" in
+        /*) printf '%s' "$value" ;;
+        *) printf '%s' "$HOME/$2" ;;
+    esac
+}
+
+# Without KRABB_HOME, Krabb keeps its home in the standard folders of the system, which it names
+# after itself, so they are its own to remove. The one-folder home above may hold an older home.
+standard=''
+cache="$home/cache"
+data=$home
+
+if [ -z "$single" ]; then
+    case "$system" in
+        Darwin)
+            data="$HOME/Library/Application Support/Krabb"
+            cache="$HOME/Library/Caches/Krabb"
+            standard="$data
+$HOME/Library/Logs/Krabb
+$cache"
+            ;;
+
+        *)
+            data="$(xdg XDG_DATA_HOME .local/share)/krabb"
+            cache="$(xdg XDG_CACHE_HOME .cache)/krabb"
+            standard="$(xdg XDG_CONFIG_HOME .config)/krabb
+$data
+$(xdg XDG_STATE_HOME .local/state)/krabb
+$cache"
+            ;;
+    esac
+fi
+
+# Every home folder that exists, one per line; the one-folder home only when it is Krabb's.
+folders=''
+[ "$krabb_home" = false ] || folders=$home
+
+while IFS= read -r folder; do
+    [ -n "$folder" ] && [ "$folder" != "$home" ] && [ -e "$folder" ] || continue
+    folders=${folders:+"$folders
+"}$folder
+done << FOLDERS
+$standard
+FOLDERS
 
 if [ "$purge" = true ] && [ "$yes" = false ]; then
     # Piped from curl, standard input is the script, so the answer comes from the terminal.
     ( : < /dev/tty ) 2>/dev/null || die 'Confirm --purge with --yes when no terminal is available.'
 
-    printf '%s\n' "Purging deletes $home with its plugins, settings, credentials, and" \
+    printf '%s\n' 'Purging deletes the Krabb home with its plugins, settings, credentials, and' \
         'conversations, its keyring entry, and the stores Krabb created elsewhere.' > /dev/tty
+
+    if [ -n "$folders" ]; then
+        printf '%s\n' 'The home is in:' > /dev/tty
+        printf '%s\n' "$folders" | sed 's/^/  /' > /dev/tty
+    fi
     printf 'Purge Krabb? [y/N] ' > /dev/tty
     read -r answer < /dev/tty || answer=''
 
@@ -278,6 +334,15 @@ elif [ -e "$home" ]; then
     note kept "$home, because it does not look like a Krabb home"
 fi
 
+# Caches and staged updates go even when the home stays, as they do from a one-folder home.
+if [ -n "$standard" ]; then
+    remove "$cache"
+
+    for staged in "$data"/updates/v*; do
+        remove "$staged"
+    done
+fi
+
 if [ "$purge" = true ]; then
     # Stores at custom paths are files Krabb created; folders such as KRABB_ROOT are not.
     for variable in KRABB_DB KRABB_CREDENTIALS KRABB_CREDENTIALS_KEY KRABB_TIMER; do
@@ -287,7 +352,11 @@ if [ "$purge" = true ]; then
     store "$shell_credentials"
     memory "$(path KRABB_MEMORY)"
 
-    [ "$krabb_home" = false ] || remove "$home"
+    while IFS= read -r folder; do
+        [ -z "$folder" ] || remove "$folder"
+    done << FOLDERS
+$folders
+FOLDERS
 
     for entry in $entries; do
         case "$system" in
@@ -310,7 +379,8 @@ if [ "$purge" = true ]; then
     done
 fi
 
-for variable in KRABB_ROOT KRABB_MEDIA KRABB_CODEX_HOME; do
+for variable in KRABB_ROOT KRABB_MEDIA KRABB_CODEX_HOME KRABB_CONFIG_DIR KRABB_DATA_DIR \
+    KRABB_STATE_DIR KRABB_CACHE_DIR KRABB_RUNTIME_DIR; do
     value=$(path "$variable")
     [ -z "$value" ] || [ ! -e "$value" ] || note kept "$value from $variable"
 done
@@ -328,9 +398,16 @@ if [ -n "$kept" ]; then
     info "Kept:$kept"
 fi
 
-if [ "$purge" = false ] && [ "$krabb_home" = true ]; then
+if [ "$purge" = false ] && [ -n "$folders" ]; then
     section
-    info "Kept $home with your plugins, settings, credentials, and conversations."
+    info 'Kept the Krabb home with your plugins, settings, credentials, and conversations, in:'
+
+    while IFS= read -r folder; do
+        [ ! -e "$folder" ] || printf '  %s\n' "$folder"
+    done << FOLDERS
+$folders
+FOLDERS
+
     info 'Remove them too with `uninstall.sh --purge`.'
 fi
 
