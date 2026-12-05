@@ -588,8 +588,11 @@ pub(crate) async fn retry_schedule_finish(
     let mut retry_delay = std::time::Duration::from_secs(1);
 
     loop {
-        let mut changes = plugins.changes();
         let (scheduler_id, scheduler) = wait_for_scheduler(plugins, stop).await?;
+
+        // Taken once the scheduler is found, so the change that brought it back does not skip
+        // the next backoff.
+        let mut changes = plugins.changes();
         let request_id = *call;
         *call = call.saturating_add(1);
 

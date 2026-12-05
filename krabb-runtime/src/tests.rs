@@ -3778,7 +3778,7 @@ async fn a_plugin_change_between_subscribing_and_waiting_is_not_lost() {
 
     plugins.touch();
 
-    // A notification sent before the wait began would have been missed by a plain Notify.
+    // `Notify::notify_waiters` would have dropped a change sent before the wait began.
     tokio::time::timeout(PATIENCE, changes.changed()).await.unwrap().unwrap();
 
     let later = plugins.changes();
@@ -3792,7 +3792,7 @@ async fn a_plugin_change_between_subscribing_and_waiting_is_not_lost() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn an_in_place_restart_wakes_its_watchers_and_counts_once() {
+async fn an_in_place_restart_wakes_its_watchers() {
     let script = r#"
 while IFS= read -r line; do
     id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\),"method".*/\1/p')
