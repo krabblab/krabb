@@ -189,10 +189,28 @@ foreach ($kind in $standard.Keys) {
 if (-not $krabbHome) { $standard.Values | ForEach-Object { Add-Folder $_ } }
 
 # An earlier home may still sit in the one-folder place Krabb used before the standard folders.
-$configRoot = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $profileRoot ".config" }
+# Krabb ignores a relative XDG_CONFIG_HOME, as the XDG specification asks.
+$configRoot = if ($env:XDG_CONFIG_HOME -and [IO.Path]::IsPathRooted($env:XDG_CONFIG_HOME)) {
+    $env:XDG_CONFIG_HOME
+} else {
+    Join-Path $profileRoot ".config"
+}
 
 foreach ($folder in (Join-Path $configRoot "krabb"), $forwarded) {
     if ($folder -and -not $krabbHome -and (Test-KrabbHome $folder)) { Add-Folder $folder }
+}
+
+# A move that is not finished yet keeps a full copy of the home in its old folder, which the
+# record in the new data folder names.
+$record = Join-Path $resolved["DATA"] "migrated.json"
+
+if ($own["DATA"] -and (Test-Path -LiteralPath $record -PathType Leaf)) {
+    try {
+        $from = (Get-Content -LiteralPath $record -Raw | ConvertFrom-Json).from
+        if ($from -and (Test-KrabbHome $from)) { Add-Folder $from }
+    } catch {
+        $kept.Add("the folder $record names, because the record could not be read")
+    }
 }
 
 if ($krabbHome -and (Test-Path -LiteralPath $krabbHome) -and -not $isHome) {
@@ -287,7 +305,10 @@ function Remove-Memory([string] $Path) {
 $serviceCredentials = Get-KrabbPath "KRABB_CREDENTIALS"
 $entries = [Collections.Generic.List[string]]::new()
 
-foreach ($credentials in $serviceCredentials, $env:KRABB_CREDENTIALS, (Join-Path $resolved["DATA"] "credentials.json")) {
+# A kept data folder keeps the key its credentials need.
+$dataCredentials = if ($own["DATA"]) { Join-Path $resolved["DATA"] "credentials.json" }
+
+foreach ($credentials in $serviceCredentials, $env:KRABB_CREDENTIALS, $dataCredentials) {
     if (-not $credentials -or -not (Test-Path -LiteralPath $credentials -PathType Leaf)) { continue }
 
     try {
@@ -358,10 +379,11 @@ if (-not $env:KRABB_KEEP_PATH) {
     $variables = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Environment")
     try {
         $path = [string]$variables.GetValue("Path", "", "DoNotExpandEnvironmentNames")
-        $entries = $path -split ";"
+        $pathEntries = $path -split ";"
 
-        if ($entries -contains $bin) {
-            $variables.SetValue("Path", (($entries | Where-Object { $_ -and $_ -ne $bin }) -join ";"), "ExpandString")
+        if ($pathEntries -contains $bin) {
+            $remaining = $pathEntries | Where-Object { $_ -and $_ -ne $bin }
+            $variables.SetValue("Path", ($remaining -join ";"), "ExpandString")
             [Environment]::SetEnvironmentVariable("KRABB_PATH_REFRESH", "1", "User")
             [Environment]::SetEnvironmentVariable("KRABB_PATH_REFRESH", $null, "User")
             $removed.Add("$bin from your user PATH")

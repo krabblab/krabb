@@ -256,6 +256,17 @@ for folder in "$older" "$forwarded"; do
     [ -z "$folder" ] || [ -n "$home" ] || ! marked "$folder" || add "$folder"
 done
 
+# A move that is not finished yet keeps a full copy of the home in its old folder, which the
+# record in the new data folder names.
+record="$folder_data/migrated.json"
+
+if [ "$own_data" = true ] && [ -f "$record" ]; then
+    from=$(sed -n 's/^[[:space:]]*"from"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$record" |
+        head -n 1)
+
+    [ -z "$from" ] || ! marked "$from" || add "$from"
+fi
+
 if [ -n "$home" ] && [ -e "$home" ] && [ "$krabb_home" = false ]; then
     note kept "$home, because it does not look like a Krabb home"
 fi
@@ -339,7 +350,11 @@ service_credentials=$(path KRABB_CREDENTIALS)
 shell_credentials=${KRABB_CREDENTIALS:-}
 entries=''
 
-for credentials in "$service_credentials" "$shell_credentials" "$folder_data/credentials.json"; do
+# A kept data folder keeps the key its credentials need.
+data_credentials=''
+[ "$own_data" = false ] || data_credentials="$folder_data/credentials.json"
+
+for credentials in "$service_credentials" "$shell_credentials" "$data_credentials"; do
     [ -f "$credentials" ] && grep -q '"backend": *"keyring"' "$credentials" || continue
 
     entry=$(sed -n 's/.*"key_id": *"\([0-9a-fA-F]\{64\}\)".*/credentials:\1/p' "$credentials" |

@@ -289,6 +289,25 @@ class Uninstallers(unittest.TestCase):
         self.assertFalse(folders['data'].exists())
         self.assertFalse(self.home.exists())
 
+    def test_the_old_folder_of_an_unfinished_move_is_purged(self):
+        for name in ['KRABB_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME']:
+            self.env.pop(name, None)
+
+        self.env['APPDATA'] = str(self.root / 'user/AppData/Roaming')
+        folders = self.standard_folders()
+
+        # Until the move is finished, the old folder keeps a full copy of the home.
+        self.write(self.home / 'moved.json', '{}')
+
+        self.write(folders['data'] / 'migrated.json', json.dumps(
+            {'from': str(self.home), 'moved': ['config.toml'], 'created': 1}, indent=2))
+
+        result = self.run_uninstaller('--purge', '--yes')
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(folders['data'].exists())
+        self.assertFalse(self.home.exists())
+
     def test_purge_without_confirmation_removes_nothing(self):
         result = self.run_uninstaller('--purge')
 
