@@ -217,13 +217,15 @@ fn a_backup_may_list_only_what_create_writes() {
         "data/workspace/notes.md",
         SECRETS,
     ] {
-        assert!(allowed(path, false), "{path}");
+        assert!(allowed(path, false, &[]), "{path}");
     }
 
     for path in [
         "config/service.xml",
         "data/../outside",
+        #[cfg(windows)]
         "data/..\\..\\outside",
+        #[cfg(windows)]
         "data/C:/outside",
         "data/credentials.json",
         "data/run/ipc.token",
@@ -232,10 +234,16 @@ fn a_backup_may_list_only_what_create_writes() {
         "data/plugins/echo/bin/krabb-plugin-echo",
         "other/file",
     ] {
-        assert!(!allowed(path, false), "{path}");
+        assert!(!allowed(path, false, &[]), "{path}");
     }
 
-    assert!(allowed("data/plugins/echo/bin/krabb-plugin-echo", true));
+    assert!(allowed("data/plugins/echo/bin/krabb-plugin-echo", true, &[]));
+
+    assert!(!allowed("data/workspace/notes.md", false, &["workspace".into()]));
+
+    for path in ["data/Credentials.json", "data/CREDENTIALS.KEY", "data/Updates/x", "data/run./x"] {
+        assert!(!allowed(path, false, &[]), "{path}");
+    }
 }
 
 #[cfg(unix)]

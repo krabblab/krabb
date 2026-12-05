@@ -123,6 +123,9 @@ pub(crate) struct Manifest {
     /// Plugins whose state was copied while they ran, since they did not pause for it.
     #[serde(default)]
     pub live: Vec<String>,
+    /// Files whose names a backup cannot hold, such as a name that is not valid Unicode.
+    #[serde(default)]
+    pub left_out: Vec<String>,
     pub plugins: Vec<Plugin>,
     pub files: Vec<Entry>,
 }
@@ -260,26 +263,38 @@ pub(crate) fn create(
         .into_iter()
         .partition(|relative| STORE.iter().any(|store| relative.starts_with(store)));
 
-    for relative in
-        free.iter().filter(|relative| !skipped.iter().any(|skip| relative.starts_with(skip)))
-    {
-        copy_file(
-            &data.join(relative),
-            destination,
-            &format!("data/{}", slash(relative)),
-            &mut files,
-        )?;
+    let mut left_out = Vec::new();
+
+    // A name restore would refuse is left out and named, so the rest still restores.
+    let mut name = |relative: &Path| {
+        let name = relative.to_str().map(|_| format!("data/{}", slash(relative)));
+        let name = name.filter(|name| allowed(name, args.offline, &args.exclude));
+
+        if name.is_none() {
+            left_out.push(relative.to_string_lossy().into_owned());
+        }
+
+        name
+    };
+
+    let free = free
+        .into_iter()
+        .filter(|relative| !skipped.iter().any(|skip| relative.starts_with(skip)))
+        .filter_map(|relative| name(&relative).map(|name| (relative, name)))
+        .collect::<Vec<_>>();
+
+    let held = held.into_iter().filter_map(|relative| name(&relative).map(|name| (relative, name)));
+
+    let held = held.collect::<Vec<_>>();
+
+    for (relative, name) in free {
+        copy_file(&data.join(relative), destination, &name, &mut files)?;
     }
 
     let held_store = store.map(|store| store.lock()).transpose().map_err(|_| state::POISONED)?;
 
-    for relative in held {
-        copy_file(
-            &data.join(&relative),
-            destination,
-            &format!("data/{}", slash(&relative)),
-            &mut files,
-        )?;
+    for (relative, name) in held {
+        copy_file(&data.join(relative), destination, &name, &mut files)?;
     }
 
     drop(held_store);
@@ -293,6 +308,7 @@ pub(crate) fn create(
         secrets: false,
         excluded: args.exclude.clone(),
         live,
+        left_out,
         plugins: plugins(layout)?,
         files,
     };
@@ -532,6 +548,7 @@ fn add_secrets(
 /// and must be long enough; an existing one is only asked once.
 fn passphrase(new: bool) -> Result<String, Error> {
     let given = std::env::var("KRABB_BACKUP_PASSPHRASE").ok().filter(|value| !value.is_empty());
+    let typing = given.is_none();
 
     let typed = match given {
         Some(value) => value,
@@ -542,10 +559,7 @@ fn passphrase(new: bool) -> Result<String, Error> {
         return Err(format!("Use a passphrase of at least {PASSPHRASE} characters.").into());
     }
 
-    if new
-        && std::env::var_os("KRABB_BACKUP_PASSPHRASE").is_none()
-        && crate::setup::secret("Type it again\n")? != typed
-    {
+    if new && typing && crate::setup::secret("Type it again\n")? != typed {
         return Err("The passphrases did not match, so nothing was saved.".into());
     }
 
@@ -570,7 +584,9 @@ pub(crate) fn verify(path: &Path) -> Result<Manifest, Error> {
     let mut seen = BTreeSet::new();
 
     for entry in &manifest.files {
-        if !allowed(&entry.path, manifest.offline) || !seen.insert(&entry.path) {
+        let fit = allowed(&entry.path, manifest.offline, &manifest.excluded);
+
+        if !fit || !seen.insert(&entry.path) {
             return Err(format!("The backup lists {}, which it may not hold.", entry.path).into());
         }
 
@@ -596,31 +612,55 @@ pub(crate) fn verify(path: &Path) -> Result<Manifest, Error> {
 }
 
 /// Whether a backup may list PATH: only what `create` writes, so a crafted backup cannot plant
-/// a file outside the home, a credential, a daemon token, or update staging.
-fn allowed(path: &str, offline: bool) -> bool {
+/// a file outside the home, a credential, a daemon token, update staging, or a part it says it
+/// left out.
+fn allowed(path: &str, offline: bool, excluded: &[String]) -> bool {
     if path == SECRETS {
         return true;
     }
-
-    // Only plain names, so `..`, a Windows drive, or a backslash cannot leave the home.
-    let plain = |relative: &str| {
-        !relative.contains(['\\', ':'])
-            && Path::new(relative)
-                .components()
-                .all(|part| matches!(part, std::path::Component::Normal(_)))
-    };
 
     match path.split_once('/') {
         Some(("config", name)) => CONFIG.contains(&name),
 
         Some(("data", relative)) if plain(relative) => {
-            let skipped = skipped(&CreateArgs { offline, ..CreateArgs::default() });
+            let args = CreateArgs { offline, exclude: excluded.to_vec(), ..CreateArgs::default() };
 
-            !skipped.iter().any(|skip| Path::new(relative).starts_with(skip))
+            !skipped(&args).iter().any(|skip| under(Path::new(relative), skip))
         }
 
         _ => false,
     }
+}
+
+/// Whether RELATIVE holds only plain names. Windows also reads `\\` and `:` as separators and
+/// drives, ignores a trailing dot or space, and answers to a short `~1` name, so there those
+/// cannot name a file either.
+fn plain(relative: &str) -> bool {
+    let normal = Path::new(relative)
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)));
+
+    let windows = relative.contains(['\\', ':'])
+        || relative.split('/').any(|part| {
+            part.ends_with(['.', ' '])
+                || part.split_once('~').is_some_and(|(_, rest)| {
+                    rest.starts_with(|character: char| character.is_ascii_digit())
+                })
+        });
+
+    normal && !(cfg!(windows) && windows)
+}
+
+/// Whether RELATIVE lies under PREFIX, ignoring case, trailing dots, and spaces, since macOS and
+/// Windows name one file both ways.
+fn under(relative: &Path, prefix: &Path) -> bool {
+    let fold = |part: std::path::Component<'_>| {
+        part.as_os_str().to_string_lossy().trim_end_matches(['.', ' ']).to_lowercase()
+    };
+
+    let mut parts = relative.components().map(fold);
+
+    prefix.components().map(fold).all(|expected| parts.next().as_deref() == Some(&expected))
 }
 
 fn created(path: &Path, manifest: &Manifest) -> (String, Value) {
@@ -634,6 +674,13 @@ fn created(path: &Path, manifest: &Manifest) -> (String, Value) {
 
     if !manifest.secrets {
         lines.push("Credentials are not included; add them with --include-secrets.".into());
+    }
+
+    if !manifest.left_out.is_empty() {
+        lines.push(format!(
+            "Left out, since a backup cannot hold their names: {}.",
+            manifest.left_out.join(", ")
+        ));
     }
 
     if !manifest.live.is_empty() {
@@ -678,8 +725,19 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
     let _lock = crate::offline_lock(layout.data())
         .map_err(|_| "Stop the daemon with `krabb service stop` before restoring a backup.")?;
 
+    let source = fs::canonicalize(&args.path)?;
+    let inside =
+        |folder: &Path| fs::canonicalize(folder).is_ok_and(|folder| source.starts_with(folder));
+
+    // The wipe would delete a backup kept elsewhere in the home before it is copied back.
+    if inside(layout.config()) || inside(layout.data()) && !inside(&layout.data().join(FOLDER)) {
+        return Err("Move the backup out of the home, or into its backups folder, first.".into());
+    }
+
     let used = layout.config().join("config.toml").exists()
-        || layout.data().join("data/sessions").exists();
+        || walk(layout.data())?.0.iter().any(|relative| {
+            !skipped(&CreateArgs::default()).iter().any(|skip| relative.starts_with(skip))
+        });
 
     let reinstall =
         manifest.plugins.iter().filter(|plugin| !manifest.offline && plugin.official).count();
@@ -756,7 +814,18 @@ pub(crate) fn restore(
             });
 
         if !kept {
-            fs::remove_file(data.join(relative))?;
+            remove(&data.join(relative))?;
+        }
+    }
+
+    // A config file the backup does not hold would otherwise outlive the home it belonged to.
+    for name in CONFIG {
+        if !manifest.files.iter().any(|entry| entry.path == format!("config/{name}")) {
+            match fs::remove_file(layout.config().join(name)) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+
+                _ => {}
+            }
         }
     }
 
@@ -798,6 +867,14 @@ pub(crate) fn restore(
     Ok(())
 }
 
+/// Removes the file or link at PATH; Windows removes a link to a folder as a folder.
+fn remove(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(_) if cfg!(windows) => fs::remove_dir(path),
+        removed => removed,
+    }
+}
+
 /// RELATIVE below ROOT, refused when a folder on the way is a link that could lead elsewhere.
 fn unlinked(root: &Path, relative: &str) -> Result<PathBuf, Error> {
     let mut current = root.to_path_buf();
@@ -837,14 +914,12 @@ fn mark_executable(_: &Path) -> io::Result<()> {
 /// and grants, and removes plugin folders the lock no longer lists. Returns the plugins that
 /// could not be installed as they were.
 async fn reinstall_plugins(layout: &Layout, manifest: &Manifest) -> Vec<String> {
-    if manifest.offline {
-        return Vec::new();
-    }
-
     let lock = fs::read(layout.config().join("plugins.lock"));
     let mut missing = Vec::new();
 
-    for plugin in &manifest.plugins {
+    let reinstalled = manifest.plugins.iter().filter(|_| !manifest.offline);
+
+    for plugin in reinstalled {
         if !plugin.official {
             missing.push(plugin.id.clone());
             continue;
@@ -873,7 +948,9 @@ async fn reinstall_plugins(layout: &Layout, manifest: &Manifest) -> Vec<String> 
         }
     }
 
-    if let Ok(lock) = lock {
+    if let Ok(lock) = lock
+        && !manifest.offline
+    {
         let _ = krabb_file::save(layout.config().join("plugins.lock"), lock);
     }
 
