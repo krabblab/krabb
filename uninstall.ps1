@@ -90,6 +90,18 @@ if ($service) {
     }
 }
 
+# Without an administrator the background service is a logon task, whose daemon starts itself
+# again when it ends, so only a task that runs this installation's daemon is this installation's.
+$task = Get-ScheduledTask -TaskName Krabb -ErrorAction SilentlyContinue
+$taskRuns = if ($task) {
+    (@($task.Actions) | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join " "
+} else {
+    ""
+}
+$ownedTask = [bool]$task -and $taskRuns.IndexOf($daemon, [StringComparison]::OrdinalIgnoreCase) -ge 0
+
+if ($task -and -not $ownedTask) { $kept.Add("the Krabb logon task, which runs another installation") }
+
 # The installed service names the home and stores this installation really uses.
 function Get-KrabbPath([string] $Name) {
     if ($environment.ContainsKey($Name)) { return $environment[$Name] }
@@ -115,7 +127,16 @@ if ($Purge -and -not $Yes) {
 
 function Remove-Krabb([string] $Path) {
     if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return }
-    Remove-Item -LiteralPath $Path -Recurse -Force
+
+    try {
+        Remove-Item -LiteralPath $Path -Recurse -Force
+    } catch {
+        # A daemon running as another account, such as an earlier service, hides its path from
+        # this user, so only an administrator can end it.
+        Stop-Uninstall ("Could not remove $Path, which is still in use. End krabb-daemon.exe in " +
+            "Task Manager, or run this again as an administrator.")
+    }
+
     $removed.Add($Path)
 }
 
@@ -199,10 +220,30 @@ if ($owned) {
     Remove-Store "$definition.credentials.json.new"
 }
 
-# A daemon started by hand keeps running, so stop the ones started from this installation only.
-Get-Process -Name krabb-daemon -ErrorAction SilentlyContinue |
-    Where-Object { $_.Path -and [string]::Equals($_.Path, $daemon, [StringComparison]::OrdinalIgnoreCase) } |
-    ForEach-Object { Stop-Process -Id $_.Id -Force; $_.WaitForExit(10000) | Out-Null }
+if ($ownedTask) {
+    if (Test-Path -LiteralPath $krabb) { Invoke-Tool $krabb @("service", "uninstall", "--yes") | Out-Null }
+
+    if (Get-ScheduledTask -TaskName Krabb -ErrorAction SilentlyContinue) {
+        Invoke-Tool "schtasks.exe" @("/End", "/TN", "Krabb") | Out-Null
+        Invoke-Tool "schtasks.exe" @("/Delete", "/TN", "Krabb", "/F") | Out-Null
+    }
+
+    $removed.Add("the Krabb logon task")
+}
+
+# A daemon started by hand keeps running, so stop the ones started from this installation only. A
+# supervising daemon starts its child again, so this repeats until none is left.
+$deadline = (Get-Date).AddSeconds(10)
+
+do {
+    $running = @(Get-Process -Name krabb-daemon -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and [string]::Equals($_.Path, $daemon, [StringComparison]::OrdinalIgnoreCase) })
+
+    foreach ($process in $running) {
+        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+        $process.WaitForExit(2000) | Out-Null
+    }
+} while ($running.Count -gt 0 -and (Get-Date) -lt $deadline)
 
 Remove-Krabb $krabb
 Remove-Krabb $daemon
