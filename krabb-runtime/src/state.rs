@@ -1216,11 +1216,13 @@ impl Store {
     ) -> std::io::Result<()> {
         let id = id.into();
 
-        if !self.outbox.iter().any(|delivery| delivery.id == id) {
+        let exists = self.outbox.iter().any(|delivery| delivery.id == id);
+
+        if !exists {
             self.make_room(1)?;
         }
 
-        if self.outbox.len() >= LIMIT {
+        if !exists && self.outbox.len() >= LIMIT {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::WouldBlock,
                 "Delivery outbox is full, and no message was discarded.",
@@ -2285,10 +2287,11 @@ impl Store {
         Ok(false)
     }
 
-    /// Moves the oldest uncertain deliveries to the dead letters, with stopped receipts, until
-    /// NEEDED more fit in the outbox, so a channel that keeps failing cannot block every later
-    /// reply. An uncertain delivery only waits for a person to retry it by hand; one a reply is
-    /// still streaming into stays, so the reply can still edit it.
+    /// Moves the oldest uncertain deliveries to the dead letters, with stopped receipts, so
+    /// NEEDED more fit in the outbox, and a channel that keeps failing cannot block every later
+    /// reply. It moves none unless that frees enough room. An uncertain delivery only waits for a
+    /// person to retry it by hand; one a reply is still streaming into stays, so the reply can
+    /// still edit it.
     pub(crate) fn make_room(&mut self, needed: usize) -> std::io::Result<()> {
         let excess = (self.outbox.len() + needed).saturating_sub(LIMIT);
 
@@ -2310,13 +2313,30 @@ impl Store {
             .map(|delivery| (delivery.updated, delivery.id.clone()))
             .collect::<Vec<_>>();
 
-        uncertain.sort();
-
-        for (_, id) in uncertain.into_iter().take(excess) {
-            self.dead(&id)?;
+        if uncertain.len() < excess {
+            return Ok(());
         }
 
-        Ok(())
+        uncertain.sort();
+
+        let stale = uncertain.into_iter().take(excess).map(|(_, id)| id).collect::<BTreeSet<_>>();
+
+        self.change(|store| {
+            let (dead, kept) = std::mem::take(&mut store.outbox)
+                .into_iter()
+                .partition::<Vec<_>, _>(|delivery| stale.contains(&delivery.id));
+
+            store.outbox = kept;
+
+            for delivery in dead {
+                store.receipt(&delivery.id, Receipt::Stopped);
+                store.dead.push(delivery);
+            }
+
+            if store.dead.len() > LIMIT {
+                store.dead.drain(..store.dead.len() - LIMIT);
+            }
+        })
     }
 
     pub fn cancel(&mut self, id: &str) -> std::io::Result<()> {
