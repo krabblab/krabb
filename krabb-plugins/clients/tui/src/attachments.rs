@@ -93,6 +93,16 @@ pub(crate) fn encode(text: &str, attachments: &[Attachment]) -> String {
     serde_json::to_string(&line).unwrap_or_default()
 }
 
+/// The highest attachment number TEXT names, such as 3 for `[Image #3]`, or 0.
+pub(crate) fn highest(text: &str) -> usize {
+    ["[Image #", "[File #", "[Audio #"]
+        .iter()
+        .flat_map(|prefix| text.split(prefix).skip(1))
+        .filter_map(|rest| rest.split_once(']')?.0.parse::<usize>().ok())
+        .max()
+        .unwrap_or(0)
+}
+
 /// Decodes a message line from the terminal UI, or `None` when it carries no attachments.
 pub(crate) fn decode(line: &str) -> Option<(String, Vec<Attachment>)> {
     let line = serde_json::from_str::<Line>(line).ok()?;

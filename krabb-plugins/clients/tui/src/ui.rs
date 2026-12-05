@@ -1795,10 +1795,6 @@ async fn handle_event<W>(
 where
     W: AsyncWrite + Unpin,
 {
-    // An attachment whose label left the text by any edit is gone from view, so it goes too.
-    let input = app.input.iter().collect::<String>();
-    app.attachments = app.referenced(&input);
-
     match event {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
             app.input_cursor_needs_visibility = true;
@@ -2130,6 +2126,13 @@ where
                     app.input_scroll.follow_latest();
                     app.history_index = None;
 
+                    let attaching = command == "/attach" || command.starts_with("/attach ");
+
+                    // A command took the draft's place, so the attachments it named go with it.
+                    if !ordinary && !attaching {
+                        app.attachments = app.referenced(&line);
+                    }
+
                     let sending = ordinary && !busy && attached;
 
                     if line.trim().is_empty() && !sending {
@@ -2235,6 +2238,13 @@ where
                             .map(PathBuf::from)
                             .or_else(|| std::env::current_dir().ok())
                             .unwrap_or_default();
+
+                        // The command took the draft's place, so earlier labels come back first.
+                        let labels = app.attachments.iter().map(|item| item.label.clone());
+
+                        for label in labels.collect::<Vec<_>>() {
+                            app.insert_label(&label);
+                        }
 
                         let message = match crate::attachments::named(path, &base) {
                             Ok(attachment) => {
@@ -2433,11 +2443,15 @@ where
 
     let input = std::mem::replace(&mut app.input, command.chars().collect());
     let cursor = std::mem::replace(&mut app.cursor, app.input.len());
+
+    // The action runs as a command but leaves the draft, and its attachments, as they were.
+    let attachments = std::mem::take(&mut app.attachments);
     let enter = Event::Key(event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     let quit = Box::pin(handle_event(enter, app, command_tx, engine_finished)).await;
 
     app.input = input;
     app.cursor = cursor.min(app.input.len());
+    app.attachments = attachments;
 
     quit
 }
@@ -4528,6 +4542,9 @@ fn is_mouse_motion(event: &Event) -> bool {
 impl App {
     /// Adds attachments for the next message, reporting any that cannot be sent.
     fn attach(&mut self, attachments: Vec<crate::attachments::Attachment>) {
+        let input = self.input.iter().collect::<String>();
+        self.attachments = self.referenced(&input);
+
         for attachment in attachments {
             let size = std::fs::metadata(&attachment.path).map_or(u64::MAX, |data| data.len());
 
@@ -4539,7 +4556,9 @@ impl App {
                 self.status = format!("{} is larger than 4 MiB.", attachment.name);
                 forget(&attachment);
             } else {
-                let number = self.attachments.iter().map(|item| item.number()).max().unwrap_or(0);
+                // Numbers run through the conversation, so a later message can name an earlier image.
+                let staged = self.attachments.iter().map(|item| item.number()).max();
+                let number = staged.unwrap_or(0).max(crate::attachments::highest(&self.transcript));
                 let attachment = attachment.labelled(number + 1);
 
                 self.status = format!("Attached {} as {}.", attachment.name, attachment.label);
@@ -9770,6 +9789,7 @@ mod tests {
     #[test]
     fn backspace_removes_a_placeholder_inside_the_text_with_its_attachment() {
         let mut app = App { input: "see ".chars().collect(), cursor: 4, ..App::default() };
+
         let attachment = |name: &str| crate::attachments::Attachment {
             path: format!("/missing/{name}").into(),
             name: name.into(),
@@ -9790,24 +9810,55 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_attachment_whose_label_left_the_text_is_dropped() {
-        let (mut command_tx, _command_rx) = duplex(1024);
-        let mut app = App::default();
+    async fn attachments_number_through_the_conversation_and_follow_their_labels() {
+        let root = std::env::temp_dir().join(format!("krabb-tui-labels-{}", std::process::id()));
+        let shot = root.join("shot.png");
 
-        app.attachments = vec![
-            crate::attachments::Attachment {
-                path: "/missing/a.png".into(),
-                name: "a.png".into(),
-                temporary: false,
-                label: String::new(),
-            }
-            .labelled(1),
-        ];
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&shot, b"png").unwrap();
 
-        handle_event(Event::Paste("hello".into()), &mut app, &mut command_tx, false).await.unwrap();
+        let (mut command_tx, _command_rx) = duplex(4096);
+        let mut app = App { model_available: true, ..App::default() };
 
-        assert!(app.attachments.is_empty());
-        assert_eq!(app.input.iter().collect::<String>(), "hello");
+        app.transcript = "You\nWho is [Image #3]?\n\n".into();
+
+        let enter = || Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+        let attach = |app: &mut App| {
+            app.input = format!("/attach {}", shot.display()).chars().collect();
+            app.cursor = app.input.len();
+        };
+
+        attach(&mut app);
+        handle_event(enter(), &mut app, &mut command_tx, false).await.unwrap();
+        attach(&mut app);
+        handle_event(enter(), &mut app, &mut command_tx, false).await.unwrap();
+
+        assert_eq!(app.input.iter().collect::<String>(), "[Image #4] [Image #5] ");
+        assert_eq!(app.attachments.len(), 2);
+
+        // An action runs as a command yet keeps the draft and what it attaches.
+        super::run_action("/help", &mut app, &mut command_tx, false).await.unwrap();
+
+        assert_eq!(app.attachments.len(), 2);
+
+        // A label deleted by hand frees its attachment at the next attach.
+        app.input = "[Image #5] ".chars().collect();
+        app.cursor = app.input.len();
+
+        app.attach(vec![crate::attachments::Attachment {
+            path: shot.clone(),
+            name: "again.png".into(),
+            temporary: false,
+            label: String::new(),
+        }]);
+
+        let labels = app.attachments.iter().map(|item| item.label.as_str()).collect::<Vec<_>>();
+
+        assert_eq!(labels, ["[Image #5]", "[Image #6]"]);
+        assert_eq!(crate::attachments::highest("[File #2] [Audio #7] [Image #x]"), 7);
+
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -9829,6 +9880,7 @@ mod tests {
             super::message_body(&content),
             "Who is [Image #1]?\n[Image #2]\n[Image: clipboard-2.png]"
         );
+
         assert_eq!(super::message_body(&[image("old.png")]), "[Image: old.png]");
         assert!(!super::is_label("[Image #x]"));
         assert!(!super::is_label("[Photo #1]"));
