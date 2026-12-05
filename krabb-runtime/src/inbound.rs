@@ -392,53 +392,59 @@ pub(crate) fn media_file(uri: &str, root: &Path) -> Option<PathBuf> {
 pub(crate) fn prepare_images(messages: &mut [Message], media_root: &Path) {
     let mut total = 0_usize;
 
-    for message in messages {
+    // The newest images matter most to the reply, so they spend the shared budget first; within
+    // one message the order stays, so its first image is not the one left out.
+    for message in messages.iter_mut().rev() {
         message.content = std::mem::take(&mut message.content)
             .into_iter()
-            .map(|content| match content {
-                Content::Image { uri, alt } if uri.starts_with("file://") => {
-                    let remaining = IMAGE_TOTAL_LIMIT.saturating_sub(total);
-                    let image = media_file(&uri, media_root)
-                        .and_then(|path| read_image(&path, IMAGE_LIMIT.min(remaining)));
-
-                    match image.and_then(|image| still(image, IMAGE_LIMIT.min(remaining))) {
-                        Some((mime, bytes)) => {
-                            total = total.saturating_add(bytes.len());
-                            Content::Image {
-                                uri: format!("data:{mime};base64,{}", STANDARD.encode(bytes)),
-                                alt,
-                            }
-                        }
-
-                        None => unavailable_image(alt),
-                    }
-                }
-
-                Content::Image { uri, alt } if uri.starts_with("data:image/") => {
-                    match image_data_size(&uri) {
-                        Some(size)
-                            if size <= IMAGE_LIMIT
-                                && size <= IMAGE_TOTAL_LIMIT.saturating_sub(total) =>
-                        {
-                            total = total.saturating_add(size);
-                            Content::Image { uri, alt }
-                        }
-
-                        _ => unavailable_image(alt),
-                    }
-                }
-
-                Content::Image { uri, alt }
-                    if uri.starts_with("https://") && uri.len() <= META_LIMIT =>
-                {
-                    Content::Image { uri, alt }
-                }
-
-                Content::Image { alt, .. } => unavailable_image(alt),
-                content => content,
-            })
+            .map(|content| prepare_image(content, media_root, &mut total))
             .collect();
     }
+}
+
+fn prepare_image(content: Content, media_root: &Path, total: &mut usize) -> Content {
+    let remaining = IMAGE_TOTAL_LIMIT.saturating_sub(*total);
+
+    let image = match &content {
+        Content::Image { uri, .. } if uri.starts_with("file://") => media_file(uri, media_root)
+            .and_then(|path| read_image(&path, IMAGE_LIMIT))
+            .and_then(|image| still(image, IMAGE_LIMIT)),
+
+        Content::Image { uri, .. } if uri.starts_with("data:image/") => image_data(uri),
+
+        Content::Image { uri, .. } if uri.starts_with("https://") && uri.len() <= META_LIMIT => {
+            return content;
+        }
+
+        Content::Image { .. } => None,
+        _ => return content,
+    };
+
+    let Content::Image { alt, .. } = content else { return content };
+
+    match image.and_then(|image| fit(image, remaining)) {
+        Some((mime, bytes)) => {
+            *total = total.saturating_add(bytes.len());
+
+            Content::Image { uri: format!("data:{mime};base64,{}", STANDARD.encode(bytes)), alt }
+        }
+
+        None => unavailable_image(alt),
+    }
+}
+
+/// Shrinks an image the budget left cannot hold, since a smaller copy serves the reply better
+/// than none; below `SHRINK_FLOOR` even the smallest copy would not fit, so it is not tried.
+fn fit((mime, bytes): (&'static str, Vec<u8>), limit: usize) -> Option<(&'static str, Vec<u8>)> {
+    if bytes.len() <= limit {
+        return Some((mime, bytes));
+    }
+
+    if limit < SHRINK_FLOOR {
+        return None;
+    }
+
+    frame::shrink(&bytes, limit).map(|png| ("image/png", png))
 }
 
 /// Sends animated and less common formats as a PNG of their first frame, which every provider reads.
@@ -505,6 +511,16 @@ pub(crate) fn image_data_size(uri: &str) -> Option<usize> {
     };
 
     (image_mime(&bytes)? == expected).then_some(bytes.len())
+}
+
+/// The MIME type and bytes of a valid inline image within the per-image limit.
+fn image_data(uri: &str) -> Option<(&'static str, Vec<u8>)> {
+    image_data_size(uri)?;
+
+    let (_, encoded) = uri.split_once(";base64,")?;
+    let bytes = STANDARD.decode(encoded).ok()?;
+
+    Some((image_mime(&bytes)?, bytes))
 }
 
 pub(crate) fn unavailable_image(alt: Option<String>) -> Content {

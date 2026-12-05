@@ -399,7 +399,14 @@ pub(crate) async fn answer_with_registry(
         registry.owners.retain(|name, owner| owner == "tools" && worktree::tool(name));
     }
 
-    prepare_images(&mut messages, media_root);
+    // Shrinking a large image takes long enough to stall other turns on the async runtime.
+    let root = media_root.to_path_buf();
+
+    messages = tokio::task::spawn_blocking(move || {
+        prepare_images(&mut messages, &root);
+        messages
+    })
+    .await?;
 
     let mut tokens = 0_u64;
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));

@@ -255,6 +255,8 @@ const DOWNLOAD_TIME: u64 = 120;
 const MEDIA_LIMIT: u64 = 4 * 1024 * 1024;
 const IMAGE_LIMIT: usize = 4 * 1024 * 1024;
 const IMAGE_TOTAL_LIMIT: usize = 4 * 1024 * 1024;
+/// The budget left below which an image is left out instead of shrunk to fit.
+const SHRINK_FLOOR: usize = 256 * 1024;
 const FILE_LIMIT: u64 = 64 * 1024;
 const TEXT_LIMIT: usize = krabb_core::types::TEXT_LIMIT;
 const META_LIMIT: usize = 4 * 1024;

@@ -11514,6 +11514,40 @@ fn prepares_only_bounded_confined_images() {
     let _ = fs::remove_dir_all(root);
 }
 
+#[test]
+fn newer_images_spend_the_image_budget_first() {
+    let root = test_root("image-budget");
+
+    fs::create_dir_all(&root).unwrap();
+
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.resize(3 * 1024 * 1024, 7);
+
+    let message = |id: &str, name: &str| {
+        let path = root.join(name);
+        fs::write(&path, &bytes).unwrap();
+
+        Message {
+            id: id.into(),
+            session: "image-session".into(),
+            role: Role::User,
+            sender: None,
+            content: vec![Content::Image { uri: format!("file://{}", path.display()), alt: None }],
+        }
+    };
+
+    let mut messages = vec![message("older", "older.png"), message("newer", "newer.png")];
+
+    super::prepare_images(&mut messages, &root);
+
+    assert!(messages[0].content[0].render().contains("omitted"));
+    assert!(
+        matches!(&messages[1].content[0], Content::Image { uri, .. } if uri.starts_with("data:"))
+    );
+
+    let _ = fs::remove_dir_all(root);
+}
+
 #[tokio::test]
 async fn handles_discord_audio_without_speech_plugin() {
     let content = vec![Content::Audio { uri: "file://voice.ogg".into(), mime: None }];
