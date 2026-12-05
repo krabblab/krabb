@@ -1024,7 +1024,7 @@ async fn compact_reserved(
 
         result = tokio::time::timeout_at(
             deadline,
-            complete(
+            summarize(
                 provider,
                 &model,
                 workspace.as_deref(),
@@ -1098,8 +1098,13 @@ pub(crate) fn compaction_boundary(messages: &[Message]) -> Option<usize> {
     (users.len() > COMPACT_RETAIN_TURNS).then(|| users[users.len() - COMPACT_RETAIN_TURNS])
 }
 
-/// Asks the model for one complete reply, without streaming or tools.
-pub(crate) async fn complete(
+/// How long one host request to a provider may take: the turn limit, or CEILING when shorter.
+fn request_limit(ceiling: Option<u64>) -> Duration {
+    ceiling.map_or(super::TURN_LIMIT, |millis| super::TURN_LIMIT.min(Duration::from_millis(millis)))
+}
+
+/// Summarizes MESSAGES for compaction, without streaming or tools.
+pub(crate) async fn summarize(
     provider: &super::Live,
     model: &str,
     workspace: Option<&str>,
@@ -1108,9 +1113,7 @@ pub(crate) async fn complete(
     cleanup: &super::process::Cleanup,
     ceiling: Option<u64>,
 ) -> io::Result<String> {
-    let limit = ceiling.map_or(super::TURN_LIMIT, |millis| {
-        super::TURN_LIMIT.min(std::time::Duration::from_millis(millis))
-    });
+    let limit = request_limit(ceiling);
 
     cleanup
         .compact(
@@ -1132,7 +1135,8 @@ pub(crate) async fn complete(
 }
 
 /// Asks PROVIDER for one reply to MESSAGES without tools, for host requests such as hatching
-/// that need the model's own answer; `complete` instead summarizes MESSAGES for compaction.
+/// that need the model's own answer rather than a summary of it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn generate(
     provider: &super::Live,
     model: &str,
@@ -1140,12 +1144,13 @@ pub(crate) async fn generate(
     request_id: u64,
     cleanup: &super::process::Cleanup,
     ceiling: Option<u64>,
+    queue: Duration,
 ) -> io::Result<String> {
-    let limit = ceiling.map_or(super::TURN_LIMIT, |millis| {
-        super::TURN_LIMIT.min(std::time::Duration::from_millis(millis))
-    });
+    let deadline = tokio::time::Instant::now() + request_limit(ceiling);
 
-    let deadline = tokio::time::Instant::now() + limit;
+    // A busy provider is waited for only as long as a chat turn would wait, so a caller that
+    // already holds it, such as a turn asking through a tool, fails fast instead of hanging.
+    let queued = deadline.min(tokio::time::Instant::now() + queue);
 
     let request = if provider.supports(Capability::Context) {
         super::answer::context_request(request_id, model, messages, &[], None)
@@ -1168,13 +1173,14 @@ pub(crate) async fn generate(
             super::turns::Class::Interactive,
             model,
             request_id,
-            deadline,
+            queued,
             deadline,
         )
         .await
         .map_err(io::Error::other)?;
 
-    // The request offers no tools, so a plugin asking for one gets a refusal.
+    // The request offers no tools and no session to act on, so the host refuses whatever the
+    // plugin asks of it.
     let response = cleanup
         .call_admitted(
             admission,
@@ -1185,7 +1191,7 @@ pub(crate) async fn generate(
                 Ok(krabb_core::types::Response::fail(
                     request.id().unwrap_or_default(),
                     -32601,
-                    "This request offers no tools.",
+                    "This request accepts no host requests.",
                 ))
             },
             None,

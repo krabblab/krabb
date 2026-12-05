@@ -4976,6 +4976,11 @@ impl App {
         self.status = format!("Session {}", session_display_name(&session.id));
 
         if renamed {
+            // A renamed session keeps counting its attachments under its new name.
+            if let Some(given) = self.last_labels.remove(&self.session) {
+                self.last_labels.insert(session.id.clone(), given);
+            }
+
             self.session = session.id;
             self.model = display_model(&session.model, self.model_available);
 
@@ -5090,6 +5095,7 @@ impl App {
         let given = self.last_labels.entry(self.session.clone()).or_default();
 
         *given = (*given).max(shown);
+
         self.host_line = None;
         self.clear_transcript_selection();
         self.dismiss_approvals();
@@ -9978,6 +9984,24 @@ mod tests {
         app.transcript.clear();
 
         assert_eq!(attach(&mut app, "next.png"), "[Image #5]");
+
+        // A rename keeps the count, so the trimmed numbers are still not reused.
+        app.begin_interaction("/session rename renamed");
+
+        app.apply_session(super::SessionView {
+            id: "renamed".into(),
+            model: crate::DEFAULT_MODEL.into(),
+            workspace: None,
+            context_usage: None,
+            messages: Vec::new(),
+            working: false,
+            queue: Vec::new(),
+        });
+
+        app.transcript.clear();
+
+        assert_eq!(app.session, "renamed");
+        assert_eq!(attach(&mut app, "renamed.png"), "[Image #6]");
 
         app.pending_clear = true;
         app.observe_context_output("Conversation cleared.\n> ");

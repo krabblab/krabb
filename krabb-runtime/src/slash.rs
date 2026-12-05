@@ -648,8 +648,19 @@ async fn compact(host: &Host<'_>, caller: &Caller<'_>) -> Result<String, PluginE
         return Ok("The model is not running, so try again in a moment.".into());
     };
 
-    let summary =
-        complete(host, &provider, &model, workspace.as_deref(), &context[..boundary]).await;
+    let cleanup = process::Cleanup::default();
+
+    let summary = ipc::summarize(
+        &provider,
+        &model,
+        workspace.as_deref(),
+        &context[..boundary],
+        host.call,
+        &cleanup,
+        host.plugins.config.inference.task_millis(),
+    );
+
+    let summary = interruptible(host, &cleanup, summary).await;
 
     // Provider failures answer the user; they must not stop the channel's message loop.
     let summary = match summary {
@@ -837,7 +848,20 @@ async fn change(
     let mut retried = false;
 
     let draft = loop {
-        let text = match generate(host, &provider, &request).await {
+        let cleanup = process::Cleanup::default();
+        let inference = &host.plugins.config.inference;
+
+        let reply = ipc::generate(
+            &provider,
+            host.model,
+            &request,
+            host.call,
+            &cleanup,
+            inference.task_millis(),
+            std::time::Duration::from_secs(inference.queue_seconds),
+        );
+
+        let text = match interruptible(host, &cleanup, reply).await {
             Ok(text) => text,
 
             Err(error) => {
@@ -902,60 +926,17 @@ fn unsaved(caller: &Caller<'_>, error: &std::io::Error) -> String {
     }
 }
 
-/// Asks the model for one reply, stopping early when the daemon shuts down. Returns the
-/// reply, or the provider or cleanup failure as text for the log.
-async fn complete(
+/// Awaits REPLY, a provider request made with CLEANUP, stopping early when the daemon shuts
+/// down. Returns the reply, or the provider or cleanup failure as text for the log.
+async fn interruptible(
     host: &Host<'_>,
-    provider: &Live,
-    model: &str,
-    workspace: Option<&str>,
-    messages: &[Message],
+    cleanup: &process::Cleanup,
+    reply: impl std::future::Future<Output = std::io::Result<String>>,
 ) -> Result<String, String> {
-    let cleanup = process::Cleanup::default();
-
     let reply = tokio::select! {
         biased;
         _ = host.stop.notified() => Err("The request was interrupted.".into()),
-
-        reply = ipc::complete(
-            provider,
-            model,
-            workspace,
-            messages,
-            host.call,
-            &cleanup,
-            host.plugins.config.inference.task_millis(),
-        ) => reply.map_err(|error| error.to_string()),
-    };
-
-    let finished = cleanup.finish().await.map_err(|error| error.to_string());
-
-    match (finished, reply) {
-        (Ok(()), Ok(reply)) => Ok(reply),
-        (Err(error), _) | (_, Err(error)) => Err(error),
-    }
-}
-
-/// One model reply to MESSAGES, interrupted when the host stops.
-async fn generate(
-    host: &Host<'_>,
-    provider: &Live,
-    messages: &[Message],
-) -> Result<String, String> {
-    let cleanup = process::Cleanup::default();
-
-    let reply = tokio::select! {
-        biased;
-        _ = host.stop.notified() => Err("The request was interrupted.".into()),
-
-        reply = ipc::generate(
-            provider,
-            host.model,
-            messages,
-            host.call,
-            &cleanup,
-            host.plugins.config.inference.task_millis(),
-        ) => reply.map_err(|error| error.to_string()),
+        reply = reply => reply.map_err(|error| error.to_string()),
     };
 
     let finished = cleanup.finish().await.map_err(|error| error.to_string());
