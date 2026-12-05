@@ -88,13 +88,13 @@ reported by `krabb doctor` and retried during the next daemon start.
 
 Before an update changes your saved data, Krabb copies what it will change into a
 recovery point, `.migration` in the home folder. If the disk fills up or the update is
-stopped, Krabb puts that copy back before anything else opens the home, so the next
-`krabb update` starts from your old data.
+stopped, Krabb puts that copy back before the daemon starts, so the next `krabb update`
+starts from your old data.
 
 - "The recovery point could not be saved, so nothing was migrated" means your data is
   untouched. Free some disk space and run the update again.
 - "The home could not be put back from its recovery point" means Krabb keeps the
-  recovery point and refuses to open the home until it is restored. Free some disk
+  recovery point, and the daemon does not start until it is restored. Free some disk
   space if the disk is full, then run `krabb update` again. Do not delete `.migration`.
 
 ## Report A Bug

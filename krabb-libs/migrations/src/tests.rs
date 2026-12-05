@@ -441,18 +441,18 @@ fn a_full_disk_while_saving_the_recovery_point_changes_nothing() {
     let (root, state) = large_home("full-save");
     let registry = Registry::new(STEPS);
 
-    super::recovery::fault::fill(Some(70_000));
-
+    let full = super::recovery::fault::Full::after(70_000);
     let error = migrate(&root, &registry).unwrap_err();
 
-    super::recovery::fault::fill(None);
+    drop(full);
 
     assert!(matches!(error, Error::Unsaved(_)), "{error:?}");
 
     let message = error.to_string();
 
     assert!(message.contains("nothing was migrated"), "{message}");
-    assert!(message.contains("Free some disk space"), "{message}");
+    assert!(message.ends_with("Free some disk space, then try again."), "{message}");
+    assert!(!root.join(BACKUP).exists());
     assert_eq!(version(&root).unwrap(), 0);
     assert_eq!(fs::read_to_string(root.join("data/state.txt")).unwrap(), state);
     assert!(root.join("old.toml").exists() && !root.join(JOURNAL).exists());
@@ -471,18 +471,17 @@ fn a_full_disk_during_rollback_keeps_the_recovery_point_and_both_causes() {
     let registry = Registry::new(FAILING);
 
     // Room for the recovery point, but not for copying the state back after the step fails.
-    super::recovery::fault::fill(Some(state.len() + 1_000));
-
+    let full = super::recovery::fault::Full::after(state.len() + 1_000);
     let error = migrate(&root, &registry).unwrap_err();
 
-    super::recovery::fault::fill(None);
+    drop(full);
 
     let message = error.to_string();
 
     assert!(matches!(error, Error::Stuck { .. }), "{error:?}");
     assert!(message.starts_with("Migration \"break\" failed: disk full."), "{message}");
     assert!(message.contains("recovery point stays in .migration"), "{message}");
-    assert!(message.contains("Free some disk space"), "{message}");
+    assert!(message.ends_with("Free some disk space, then try again."), "{message}");
     assert!(root.join(JOURNAL).exists() && root.join(BACKUP).exists());
 
     assert!(restore(&root).unwrap());
