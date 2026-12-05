@@ -67,7 +67,7 @@ fn a_backup_with_sealed_credentials_restores_a_fresh_home() {
 
     let verified = verify(&destination).unwrap();
 
-    assert!(verified.secrets && verified.offline);
+    assert!(verified.sealed && verified.offline);
 
     let (fresh, fresh_layout) = home("roundtrip-fresh");
     let sealed = serde_json::from_slice(&fs::read(destination.join(SECRETS)).unwrap()).unwrap();

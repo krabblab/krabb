@@ -117,7 +117,8 @@ pub(crate) struct Manifest {
     pub created: String,
     pub schema: u32,
     pub offline: bool,
-    pub secrets: bool,
+    /// Whether credentials are sealed in `secrets.json`.
+    pub sealed: bool,
     #[serde(default)]
     pub excluded: Vec<String>,
     /// Plugins whose state was copied while they ran, since they did not pause for it.
@@ -305,7 +306,7 @@ pub(crate) fn create(
         created: jiff::Timestamp::now().to_string(),
         schema: krabb_migrations::version(data).unwrap_or_default(),
         offline: args.offline,
-        secrets: false,
+        sealed: false,
         excluded: args.exclude.clone(),
         live,
         left_out,
@@ -533,7 +534,7 @@ fn add_secrets(
     krabb_file::save(&path, &sealed)?;
     krabb_file::private(&path)?;
 
-    manifest.secrets = true;
+    manifest.sealed = true;
     manifest.files.push(Entry {
         path: SECRETS.into(),
         size: sealed.len() as u64,
@@ -680,7 +681,7 @@ fn created(path: &Path, manifest: &Manifest) -> (String, Value) {
         path.display()
     )];
 
-    if !manifest.secrets {
+    if !manifest.sealed {
         lines.push("Credentials are not included; add them with --include-secrets.".into());
     }
 
@@ -696,7 +697,7 @@ fn created(path: &Path, manifest: &Manifest) -> (String, Value) {
     }
 
     let value = json!({"path": path, "files": manifest.files.len(), "bytes": size,
-        "secrets": manifest.secrets, "offline": manifest.offline, "live": manifest.live});
+        "sealed": manifest.sealed, "offline": manifest.offline, "live": manifest.live});
 
     (lines.join("\n"), value)
 }
@@ -713,7 +714,7 @@ fn verified(path: &Path, manifest: &Manifest) -> (String, Value) {
     (
         text,
         json!({"path": path, "valid": true, "files": manifest.files.len(),
-        "version": manifest.version, "created": manifest.created, "secrets": manifest.secrets}),
+        "version": manifest.version, "created": manifest.created, "sealed": manifest.sealed}),
     )
 }
 
@@ -751,7 +752,7 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
         "Replace this home with the backup from {} ({} files{}{})?{}",
         manifest.created,
         manifest.files.len(),
-        if manifest.secrets { ", credentials" } else { "" },
+        if manifest.sealed { ", credentials" } else { "" },
         if reinstall > 0 { format!(", {reinstall} plugins to download") } else { String::new() },
         if used { " A safety backup of the current home is made first." } else { "" },
     );
@@ -761,7 +762,7 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
         return Ok(());
     }
 
-    let secrets = if manifest.secrets {
+    let secrets = if manifest.sealed {
         let bytes = krabb_file::load(args.path.join(SECRETS), 1024 * 1024)?
             .ok_or("The backup is missing secrets.json.")?;
 
@@ -1011,7 +1012,7 @@ fn restored(manifest: &Manifest, safety: Option<&Path>, missing: &[String]) -> (
         lines.push(format!("The home as it was is kept in {}.", safety.display()));
     }
 
-    if !manifest.secrets {
+    if !manifest.sealed {
         lines.push("The backup held no credentials, so the ones here stay.".into());
     }
 
@@ -1023,7 +1024,7 @@ fn restored(manifest: &Manifest, safety: Option<&Path>, missing: &[String]) -> (
     });
 
     let value = json!({"restored": manifest.files.len(), "safety": safety,
-        "secrets": manifest.secrets, "missing": missing});
+        "sealed": manifest.sealed, "missing": missing});
 
     (lines.join("\n"), value)
 }
