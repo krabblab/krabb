@@ -187,6 +187,7 @@ class Uninstallers(unittest.TestCase):
 
         if WINDOWS:
             local = user / 'AppData/Local/Krabb'
+
             return {'config': user / 'AppData/Roaming/Krabb', 'data': local,
                     'cache': local / 'cache'}
 
@@ -223,6 +224,7 @@ class Uninstallers(unittest.TestCase):
         self.assertIn(str(folders['config']), kept.stdout)
 
         custom = self.root / 'custom-data'
+
         self.write(custom / 'sessions.json', 'mine')
 
         purged = self.run_uninstaller('--purge', '--yes', KRABB_DATA_DIR=str(custom))
