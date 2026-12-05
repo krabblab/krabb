@@ -1962,6 +1962,38 @@ fn aborts_process_when_staging_exceeds_limit() {
     let _ = fs::remove_dir_all(root);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_download_counts_only_its_own_file_against_the_limit() {
+    let root = test_root("staging-file");
+
+    fs::create_dir_all(&root).unwrap();
+
+    // An archive staged earlier in the same update, larger than the next one's limit.
+    fs::write(root.join("earlier.tar.gz"), [0_u8; 64]).unwrap();
+
+    let payload = root.join("next.tar.gz");
+
+    let write = |bytes: &str| {
+        command_output_limited(
+            std::process::Command::new("sh").args([
+                "-c",
+                "printf \"$2\" > \"$1\"",
+                "sh",
+                payload.to_str().unwrap(),
+                bytes,
+            ]),
+            Some(&payload),
+            8,
+        )
+    };
+
+    assert!(write("1234").is_ok());
+    assert_eq!(write("123456789").unwrap_err().kind(), std::io::ErrorKind::FileTooLarge);
+
+    let _ = fs::remove_dir_all(root);
+}
+
 #[test]
 fn offline_lock_ignores_stale_ipc_files() {
     let root = test_root("offline-lock");

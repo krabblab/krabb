@@ -431,7 +431,6 @@ pub(crate) fn download_with(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let connect = DOWNLOAD_CONNECT.to_string();
     let time = DOWNLOAD_TIME.to_string();
-    let root = destination.parent().ok_or("Archive destination has no staging directory.")?;
     let mut command = std::process::Command::new("curl");
 
     if let Some(headers) = headers {
@@ -458,7 +457,9 @@ pub(crate) fn download_with(
             ])
             .arg(destination)
             .arg(url),
-        Some(root),
+        // Only this archive counts: an update stages every archive in one directory, and their
+        // sum can pass one archive's limit, as Windows builds do.
+        Some(destination),
         limit,
     ) {
         Ok(output) => output,

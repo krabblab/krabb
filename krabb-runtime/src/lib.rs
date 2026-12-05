@@ -1079,7 +1079,17 @@ fn command_output_limited(
     Ok(std::process::Output { status, stdout, stderr })
 }
 
+/// Bytes under ROOT: a directory a process fills, or the single file it writes, which is 0 until
+/// the process creates it.
 fn staging_size(root: &Path) -> std::io::Result<u64> {
+    match std::fs::symlink_metadata(root) {
+        Ok(metadata) if !metadata.is_dir() => return Ok(metadata.len()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+
+        Ok(_) => {}
+    }
+
     let mut size = 0_u64;
 
     for entry in std::fs::read_dir(root)? {
