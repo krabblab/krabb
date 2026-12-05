@@ -47,13 +47,13 @@ irm https://raw.githubusercontent.com/krabblab/krabb/main/install.ps1 | iex
 > the pipe so it reaches `sh`, or export it first:
 >
 > ```sh
-> curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | KRABB_VERSION=0.1.0-rc.12 sh
+> curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | KRABB_VERSION=0.1.0-rc.13 sh
 > ```
 >
 > In PowerShell, set it in the same window first:
 >
 > ```powershell
-> $env:KRABB_VERSION = '0.1.0-rc.12'; irm https://raw.githubusercontent.com/krabblab/krabb/main/install.ps1 | iex
+> $env:KRABB_VERSION = '0.1.0-rc.13'; irm https://raw.githubusercontent.com/krabblab/krabb/main/install.ps1 | iex
 > ```
 
 > [!NOTE]
