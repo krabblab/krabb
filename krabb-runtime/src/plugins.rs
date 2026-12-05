@@ -861,6 +861,16 @@ pub(crate) struct Runtime {
     pub failures: BTreeMap<String, StartFailure>,
     /// The help of a program each plugin needs that the daemon cannot find.
     pub missing: BTreeMap<String, String>,
+    /// The daemon's version and commit, which a daemon from before rc.13 does not send.
+    pub build: Option<String>,
+}
+
+impl Runtime {
+    /// Whether the daemon runs another build than this program, as it does until the service
+    /// restarts after an upgrade.
+    pub(crate) fn stale(&self) -> bool {
+        self.build.as_deref() != Some(crate::version_label())
+    }
 }
 
 pub(crate) async fn runtime_at(root: &Path) -> Result<Option<Runtime>, PluginError> {
@@ -902,7 +912,15 @@ pub(crate) fn runtime(value: serde_json::Value) -> Result<Runtime, PluginError> 
         })
         .collect();
 
-    Ok(Runtime { active: active_ids(value)?, failures, missing })
+    // The build is printed to this terminal, so only a short plain label is kept.
+    let build = value["build"]
+        .as_str()
+        .filter(|build| {
+            build.len() <= 80 && build.chars().all(|c| c.is_ascii_graphic() || c == ' ')
+        })
+        .map(str::to_owned);
+
+    Ok(Runtime { active: active_ids(value)?, failures, missing, build })
 }
 
 pub(crate) fn active_ids(value: serde_json::Value) -> Result<Vec<String>, PluginError> {

@@ -13,16 +13,18 @@ use crate::*;
     disable_version_flag = true
 )]
 pub(crate) struct Cli {
-    #[arg(long, global = true, help = "Render command output as JSON where supported.")]
+    // Options every command shares come after each command's own, in the same order everywhere.
+    #[arg(long, global = true, display_order = 900, help = "Print the result as JSON.")]
     pub(crate) json: bool,
-    #[arg(long, global = true, help = "Show diagnostic error details.")]
+    #[arg(long, global = true, display_order = 901, help = "Show error details.")]
     pub(crate) debug: bool,
-    #[arg(long, global = true, help = "Show diagnostic progress and timing.")]
+    #[arg(long, global = true, display_order = 902, help = "Show progress and timing.")]
     pub(crate) verbose: bool,
     #[arg(
         short = 'v',
         visible_short_alias = 'V',
         long = "version",
+        display_order = 903,
         action = ArgAction::Version,
         help = "Print version."
     )]
@@ -32,6 +34,7 @@ pub(crate) struct Cli {
         visible_short_alias = 'H',
         long = "help",
         global = true,
+        display_order = 904,
         action = ArgAction::Help,
         required = false,
         help = "Print help."
@@ -43,7 +46,7 @@ pub(crate) struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    #[command(about = "Initialize Krabb configuration and its global workspace.")]
+    #[command(about = "Set up Krabb step by step, or run single steps.")]
     Init(InitArgs),
     #[command(about = "Give your Krabb a name, a personality, and a way of writing.")]
     Hatch(HatchArgs),
@@ -73,8 +76,9 @@ pub(crate) enum Command {
     },
     #[command(about = "Assign an existing workspace file to global or a channel/client.")]
     Workspace {
+        #[arg(help = "Workspace file to assign.")]
         path: PathBuf,
-        #[arg(long)]
+        #[arg(long, help = "`global`, or a channel or client ID such as telegram or tui.")]
         owner: String,
     },
     #[command(about = "Show installation and daemon health.")]
@@ -145,9 +149,9 @@ pub(crate) enum CompletionShell {
 
 #[derive(Debug, Args)]
 pub(crate) struct KrabfileExport {
-    #[arg(value_name = "PATH", help = "Write the Krabfile to PATH or a directory.")]
+    #[arg(value_name = "PATH", help = "File or folder to write the Krabfile to.")]
     pub(crate) destination: Option<PathBuf>,
-    #[arg(long, value_name = "PATH", help = "Write the Krabfile to PATH or a directory.")]
+    #[arg(long, value_name = "PATH", help = "Same as PATH, as an option.")]
     pub(crate) path: Option<PathBuf>,
     #[arg(long, help = "Overwrite an existing Krabfile.")]
     pub(crate) force: bool,
@@ -202,7 +206,7 @@ pub(crate) enum PluginCommand {
 
 #[derive(Debug, Args)]
 pub(crate) struct PluginCheck {
-    #[arg(help = "Identifier.")]
+    #[arg(value_name = "ID", help = "Plugin ID, such as codex or telegram.")]
     pub(crate) id: String,
     #[arg(
         long = "for",
@@ -214,7 +218,7 @@ pub(crate) struct PluginCheck {
 
 #[derive(Debug, Args)]
 pub(crate) struct PluginUse {
-    #[arg(help = "Identifier.")]
+    #[arg(value_name = "ID", help = "Plugin ID, such as codex or telegram.")]
     pub(crate) id: String,
     #[arg(long = "for", value_name = "CAPABILITY", help = "Capability the plugin serves.")]
     pub(crate) capability: String,
@@ -253,7 +257,7 @@ pub(crate) enum DeliveryCommand {
 #[derive(Debug, Parser)]
 #[command(name = "session", about = "Manage durable agent sessions.", styles = cli_styles())]
 pub(crate) struct SessionCli {
-    #[arg(long, global = true, help = "Render command output as JSON where supported.")]
+    #[arg(long, global = true, help = "Print the result as JSON.")]
     pub(crate) json: bool,
     #[arg(long, global = true, hide = true)]
     pub(crate) debug: bool,
@@ -266,7 +270,7 @@ pub(crate) struct SessionCli {
 #[derive(Debug, Parser)]
 #[command(name = "delivery", about = "Manage pending channel deliveries.", styles = cli_styles())]
 pub(crate) struct DeliveryCli {
-    #[arg(long, global = true, help = "Render command output as JSON where supported.")]
+    #[arg(long, global = true, help = "Print the result as JSON.")]
     pub(crate) json: bool,
     #[arg(long, global = true, hide = true)]
     pub(crate) debug: bool,
@@ -441,7 +445,7 @@ pub(crate) struct SessionDelete {
 
 #[derive(Debug, Args)]
 pub(crate) struct Output {
-    #[arg(long, help = "Render the result as JSON.")]
+    #[arg(long, display_order = 900, help = "Print the result as JSON.")]
     pub(crate) json: bool,
 }
 
@@ -449,7 +453,7 @@ pub(crate) struct Output {
 pub(crate) struct ListOutput {
     #[arg(value_name = "PAGE", default_value_t = 1, help = "Page number to display.")]
     pub(crate) page: usize,
-    #[arg(long, help = "Render the complete result as JSON.")]
+    #[arg(long, display_order = 900, help = "Print every page as JSON.")]
     pub(crate) json: bool,
 }
 
@@ -457,7 +461,7 @@ pub(crate) struct ListOutput {
 pub(crate) struct PluginUpdate {
     #[arg(short, long, help = "Apply the updates listed by the preview.")]
     pub(crate) yes: bool,
-    #[arg(long, help = "Render the preview or update result as JSON.")]
+    #[arg(long, display_order = 900, help = "Print the preview or result as JSON.")]
     pub(crate) json: bool,
 }
 
@@ -466,9 +470,7 @@ pub(crate) struct InitArgs {
     #[arg(
         value_enum,
         value_name = "STEP",
-        help = "Steps to run, always in this order: home, provider, preset, hatch, channel, \
-                service. \
-                Without steps, a terminal guides you through all of them."
+        help = "Steps to run, always in the order shown. Without any, all of them."
     )]
     pub(crate) steps: Vec<crate::onboard::Step>,
     #[arg(long, value_name = "ID", help = "Intelligence provider to install and select.")]

@@ -86,19 +86,14 @@ esac
 [ "$channel" != edge ] || [ -z "${KRABB_VERSION:-}" ] || \
     die 'Edge builds from KRABB_REF, so leave KRABB_VERSION unset.'
 
-reinstall="Uninstall it first, which keeps your home:
-  curl -fsSL $uninstaller | sh"
-
-# Channels never mix: edge installs only where Krabb is not, and an edge install stays edge.
+# An installed Krabb changes only through `krabb update`, which keeps a recovery point and
+# restarts what runs; installing over it would skip both. Another version or channel takes an
+# uninstall first.
 if [ -e "$prefix/bin/krabb" ]; then
-    [ "$channel" != edge ] || \
-        die "Krabb is already installed in $prefix/bin, and edge installs only where it is not.
-$reinstall"
-
-    if grep -q '"channel": *"edge"' "$prefix/bin/.krabb-channel.json" 2>/dev/null; then
-        die "Krabb in $prefix/bin follows the edge channel, which never moves to $channel.
-$reinstall"
-    fi
+    die "Krabb is already installed in $prefix/bin.
+Update it with \`krabb update\`.
+For a clean install, such as another version or channel, uninstall it first, which keeps your home, then run this installer again:
+  curl -fsSL $uninstaller | sh"
 fi
 
 for command in awk curl find install mkdir mktemp mv tar tr; do
@@ -118,31 +113,14 @@ case "$os" in
     *) die 'Use install.ps1 on Windows.' ;;
 esac
 
-# Puts the krabb and krabb-daemon binaries at BINARY and DAEMON into place, noting whether they
-# replace an earlier install.
+# Puts the krabb and krabb-daemon binaries at BINARY and DAEMON into place.
 place() {
-    upgraded=false
-    [ -e "$prefix/bin/krabb" ] && upgraded=true
-
     mkdir -p "$prefix/bin"
     install -m 0755 "$binary" "$prefix/bin/.krabb.tmp.$$"
     mv -f "$prefix/bin/.krabb.tmp.$$" "$prefix/bin/krabb"
     install -m 0755 "$daemon" "$prefix/bin/.krabb-daemon.tmp.$$"
     mv -f "$prefix/bin/.krabb-daemon.tmp.$$" "$prefix/bin/krabb-daemon"
     info "Installed krabb and krabb-daemon in $prefix/bin."
-}
-
-# Updates the plugins an earlier install left, as `krabb update` does, so they do not stay behind
-# the new Krabb without their fixes. A failure here leaves Krabb installed and says how to retry.
-update_plugins() {
-    [ "$upgraded" = true ] || return 0
-
-    printf '\n'
-    info 'Updating the installed plugins.'
-
-    if ! "$prefix/bin/krabb" plugin update --yes; then
-        info 'Some plugins did not update. Run `krabb plugin update` to try again.'
-    fi
 }
 
 # Records the channel, then says how to reach and set up Krabb.
@@ -404,5 +382,4 @@ if ! adopted=$("$prefix/bin/krabb" update --adopt "$channel" 2>&1); then
     esac
 fi
 
-update_plugins
 finish

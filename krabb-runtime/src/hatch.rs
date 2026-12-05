@@ -223,9 +223,15 @@ pub(crate) fn parse(reply: &str) -> Result<Draft, String> {
     let mut rest = reply;
 
     for (index, marker) in MARKERS.iter().enumerate() {
-        let start = rest.find(marker).ok_or_else(|| format!("The draft is missing {marker}."))?;
-        let after = &rest[start + marker.len()..];
-        let end = MARKERS.get(index + 1).and_then(|next| after.find(next)).unwrap_or(after.len());
+        let (_, start) =
+            marked(rest, marker).ok_or_else(|| format!("The draft is missing {marker}."))?;
+
+        let after = &rest[start..];
+
+        let end = MARKERS
+            .get(index + 1)
+            .and_then(|next| marked(after, next))
+            .map_or(after.len(), |(end, _)| end);
 
         parts.push(unfence(&after[..end]));
         rest = &after[end..];
@@ -255,6 +261,24 @@ pub(crate) fn parse(reply: &str) -> Result<Draft, String> {
     }
 
     Ok(Draft { files: Files { krab: krab + "\n", klaw: klaw + "\n" }, summary })
+}
+
+/// Where the first line of TEXT that holds only MARKER starts and ends. A marker inside a
+/// sentence does not count, so prose that restates the format never splits the draft.
+fn marked(text: &str, marker: &str) -> Option<(usize, usize)> {
+    let mut start = 0;
+
+    for line in text.split_inclusive('\n') {
+        let end = start + line.len();
+
+        if line.trim() == marker {
+            return Some((start, end));
+        }
+
+        start = end;
+    }
+
+    None
 }
 
 /// TEXT under exactly HEADING. Models drift on the title line, with another heading level,
@@ -419,7 +443,7 @@ pub(crate) fn interview(
     for question in &QUESTIONS {
         if question.section != section {
             section = question.section;
-            writeln!(output, "\n{}", crate::style::accent(section, color))?;
+            writeln!(output, "\n{}", crate::style::title(section, color))?;
         } else {
             writeln!(output)?;
         }
@@ -449,7 +473,7 @@ fn ask(
     )?;
 
     loop {
-        write!(output, "|> ")?;
+        write!(output, "{}", crate::style::prompt(color))?;
         output.flush()?;
 
         let mut line = String::new();
@@ -709,6 +733,14 @@ mod tests {
         assert!(parse(&draft(krab, "", "Done.")).unwrap_err().contains("KLAW.md is empty"));
         assert!(parse(&draft(krab, klaw, " ")).unwrap_err().contains("summary"));
 
+        let restated = "Reply with `=== KRAB.md ===`, `=== KLAW.md ===`, and `=== SUMMARY ===`.";
+
+        assert!(parse(restated).unwrap_err().contains("missing === KRAB.md ==="));
+
+        let introduced = parse(&format!("{restated}\n\n{}", draft(krab, klaw, "Done."))).unwrap();
+
+        assert_eq!(introduced.files.krab, format!("{krab}\n"));
+
         let long = format!("{krab}\n{}", "x".repeat(FILE_LIMIT));
 
         assert!(parse(&draft(&long, klaw, "Done.")).unwrap_err().contains("longer"));
@@ -784,13 +816,13 @@ mod tests {
 
         assert!(output.starts_with("Your Krabb already has a personality.\n"));
         assert!(output.contains("Press Enter on any question to keep its current setting."));
-        assert!(output.contains("\nIdentity\nWhat should your Krabb be called?\n"));
+        assert!(output.contains("\n▌ Identity\nWhat should your Krabb be called?\n"));
         assert!(output.contains("\nUp to 40 characters, for example: Pinch\n"));
         assert!(output.contains("Keep this answer to 40 characters or fewer.\n"));
-        assert!(output.contains("\nWork\nHow should it get things done?"));
-        assert!(output.contains("|> \nWhat should it call you?\n"));
+        assert!(output.contains("\n▌ Work\nHow should it get things done?"));
+        assert!(output.contains("› \nWhat should it call you?\n"));
         assert!(!output.contains("1. "));
-        assert_eq!(output.matches("\nVoice\n").count(), 1);
+        assert_eq!(output.matches("\n▌ Voice\n").count(), 1);
     }
 
     #[test]

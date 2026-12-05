@@ -2402,7 +2402,9 @@ async fn runtime(state: &State) -> super::plugins::Runtime {
     .await
     .unwrap_or_default();
 
-    super::plugins::Runtime { active, failures, missing }
+    let build = Some(super::version_label().to_owned());
+
+    super::plugins::Runtime { active, failures, missing, build }
 }
 
 /// The installed plugins with their manifests and runtime states, as `krabb plugin list` shows.
@@ -2441,7 +2443,7 @@ async fn active(request: &IpcRequest, state: &State) -> IpcResponse {
     IpcResponse::ok(
         request.id,
         json!({"items": runtime.active, "detached": detached, "failures": runtime.failures,
-            "missing": runtime.missing}),
+            "missing": runtime.missing, "build": runtime.build}),
     )
 }
 

@@ -85,26 +85,17 @@ if ($channel -eq "edge" -and $env:KRABB_VERSION) {
     Stop-Install "Edge builds from KRABB_REF, so leave KRABB_VERSION unset."
 }
 
-$reinstall = "Uninstall it first, which keeps your home:`n  irm $uninstaller | iex"
-
-# Channels never mix: edge installs only where Krabb is not, and an edge install stays edge.
+# An installed Krabb changes only through `krabb update`, which keeps a recovery point and
+# restarts what runs; installing over it would skip both. Another version or channel takes an
+# uninstall first.
 if (Test-Path -LiteralPath (Join-Path $bin "krabb.exe") -PathType Leaf) {
-    if ($channel -eq "edge") {
-        Stop-Install "Krabb is already installed in $bin, and edge installs only where it is not.`n$reinstall"
-    }
-
-    $record = Join-Path $bin ".krabb-channel.json"
-    $installed = if (Test-Path -LiteralPath $record) { Get-Content -Raw $record } else { "" }
-
-    if ($installed -match '"channel":\s*"edge"') {
-        Stop-Install "Krabb in $bin follows the edge channel, which never moves to $channel.`n$reinstall"
-    }
+    Stop-Install ("Krabb is already installed in $bin.`nUpdate it with ``krabb update``.`n" +
+        "For a clean install, such as another version or channel, uninstall it first, which " +
+        "keeps your home, then run this installer again:`n  irm $uninstaller | iex")
 }
 
 # Puts krabb.exe and krabb-daemon.exe into place from the files at KRABB and DAEMON.
 function Install-Binaries([string] $Krabb, [string] $Daemon) {
-    $script:upgraded = Test-Path -LiteralPath (Join-Path $bin "krabb.exe")
-
     New-Item -ItemType Directory -Force -Path $bin | Out-Null
 
     $temporary = Join-Path $bin ".krabb.exe.tmp"
@@ -116,26 +107,6 @@ function Install-Binaries([string] $Krabb, [string] $Daemon) {
     Move-Item -Force $daemonTemporary (Join-Path $bin "krabb-daemon.exe")
 
     Write-Install "Installed krabb and krabb-daemon in $bin."
-}
-
-# Updates the plugins an earlier install left, as `krabb update` does, so they do not stay behind
-# the new Krabb without their fixes. A failure here leaves Krabb installed and says how to retry.
-function Update-Plugins {
-    if (-not $script:upgraded) { return }
-
-    Write-Output ""
-    Write-Install "Updating the installed plugins."
-
-    try {
-        & (Join-Path $bin "krabb.exe") plugin update --yes
-        $updated = $LASTEXITCODE -eq 0
-    } catch {
-        $updated = $false
-    }
-
-    if (-not $updated) {
-        Write-Install "Some plugins did not update. Run ``krabb plugin update`` to try again."
-    }
 }
 
 # Puts the bin folder on the user PATH and says how to set Krabb up.
@@ -485,7 +456,6 @@ try {
             "version implies: $($answer.Trim())")
     }
 
-    Update-Plugins
     Complete-Install
 } finally {
     if (Test-Path -LiteralPath $tmp) { Remove-Item -Recurse -Force $tmp }

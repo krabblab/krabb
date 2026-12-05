@@ -618,11 +618,17 @@ pub(crate) fn cli_colors_enabled() -> bool {
 }
 
 pub(crate) fn style_cli_help(help: &str) -> String {
+    // clap writes the help subcommand's line itself, in its own words and without a period.
+    let help = help.replace(CLAP_HELP, "Show the help of a command.");
+
     if !cli_colors_enabled() {
-        return help.to_owned();
+        return help;
     }
 
     let mut output = String::with_capacity(help.len() + 64);
+
+    // Where the last row's description starts, so its wrapped lines stay in the same style.
+    let mut column = None;
 
     for line in help.split_inclusive('\n') {
         let (content, newline) =
@@ -631,6 +637,7 @@ pub(crate) fn style_cli_help(help: &str) -> String {
         if matches!(
             content,
             "Commands:"
+                | "Arguments:"
                 | "Options:"
                 | "Notes:"
                 | "Timing:"
@@ -646,13 +653,22 @@ pub(crate) fn style_cli_help(help: &str) -> String {
             output.push_str("Usage:\x1b[0m \x1b[1m");
             output.push_str(usage);
             output.push_str("\x1b[0m");
+        } else if let Some(indent) = column.filter(|indent| wrapped(content, *indent)) {
+            output.push_str(&content[..indent]);
+            output.push_str("\x1b[90m");
+            output.push_str(&content[indent..]);
+            output.push_str("\x1b[0m");
         } else if let Some(gap) = cli_help_row_gap(content) {
+            let start = content.len() - content[gap..].trim_start().len();
+
+            column = Some(start);
             output.push_str("\x1b[1m");
             output.push_str(&content[..gap]);
             output.push_str("\x1b[0m\x1b[90m");
             output.push_str(&content[gap..]);
             output.push_str("\x1b[0m");
         } else {
+            column = None;
             output.push_str(content);
         }
 
@@ -661,6 +677,15 @@ pub(crate) fn style_cli_help(help: &str) -> String {
 
     output
 }
+
+/// Whether LINE continues the description of the row above, which starts at INDENT.
+fn wrapped(line: &str, indent: usize) -> bool {
+    line.len() > indent
+        && line[..indent].bytes().all(|byte| byte == b' ')
+        && line.as_bytes()[indent] != b' '
+}
+
+const CLAP_HELP: &str = "Print this message or the help of the given subcommand(s)";
 
 pub(crate) fn cli_help_row_gap(line: &str) -> Option<usize> {
     let trimmed = line.trim_start();

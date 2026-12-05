@@ -30,6 +30,16 @@ pub(crate) fn accent(text: &str, color: bool) -> String {
     if color { format!("{ACCENT}{text}\x1b[0m") } else { text.to_owned() }
 }
 
+/// A title after a Coral bar, which fills the line height so it looks centred in any font.
+pub(crate) fn title(text: &str, color: bool) -> String {
+    accent(&format!("▌ {text}"), color)
+}
+
+/// The mark before typed input, the same Coral pointer that marks a chosen option.
+pub(crate) fn prompt(color: bool) -> String {
+    format!("{} ", accent("›", color))
+}
+
 /// Values and names that should stand out without the accent.
 pub(crate) fn strong(text: &str, color: bool) -> String {
     if color { format!("\x1b[1m{text}\x1b[0m") } else { text.to_owned() }
@@ -56,6 +66,8 @@ mod tests {
         }
 
         assert_eq!(accent("Pinch", true), "\x1b[1;38;2;255;111;44mPinch\x1b[0m");
+        assert_eq!(title("Identity", false), "▌ Identity");
+        assert_eq!(prompt(false), "› ");
         assert!(dim("hint", true).starts_with("\x1b[2m"));
         assert!(example("Pinch", true).starts_with("\x1b[2;3m"));
     }

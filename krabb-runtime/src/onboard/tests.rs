@@ -149,7 +149,7 @@ async fn steps_after_home_refuse_a_missing_home() {
         guide.provider(Some("openai")).await.err(),
         guide.channel(Some("none")).await.err(),
         guide.hatch().await.err(),
-        guide.service().err(),
+        guide.service().await.err(),
     ] {
         assert!(error.unwrap().to_string().contains("`krabb init home`"));
     }
@@ -467,7 +467,7 @@ fn the_service_of_another_home_stays_as_it_is() {
 
     let mut guide = guide(root.clone());
 
-    assert!(matches!(guide.service_at(&service).unwrap(), Flow::Next));
+    assert!(matches!(guide.service_at(&service, true).unwrap(), Flow::Next));
     assert!(!guide.started);
     assert_eq!(std::fs::read_to_string(&service).unwrap(), text);
 

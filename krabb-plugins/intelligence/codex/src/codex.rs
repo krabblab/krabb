@@ -776,6 +776,9 @@ impl Server {
         let mut text = String::new();
         let mut pending = String::new();
         let mut message_item: Option<String> = None;
+        let mut answer = String::new();
+        let mut commentary = BTreeSet::new();
+        let mut answer_item: Option<String> = None;
         let mut calls = 0_usize;
         let mut notices = 0_usize;
         let mut stream_events = 0_usize;
@@ -831,13 +834,20 @@ impl Server {
                 continue;
             }
 
+            if let Some(item) = commentary_item(&value, thread, turn) {
+                commentary.insert(item.to_owned());
+                continue;
+            }
+
             if value["method"] == "item/agentMessage/delta" {
                 if value["params"]["threadId"] != thread || value["params"]["turnId"] != turn {
                     continue;
                 }
 
                 if let Some(delta) = value["params"]["delta"].as_str() {
-                    if let Some(item_id) = value["params"]["itemId"].as_str() {
+                    let item = value["params"]["itemId"].as_str();
+
+                    if let Some(item_id) = item {
                         if message_item.as_deref().is_some_and(|previous| previous != item_id) {
                             append("\n\n", &mut text, &mut pending)?;
                         }
@@ -846,6 +856,10 @@ impl Server {
                     }
 
                     append(delta, &mut text, &mut pending)?;
+
+                    if !item.is_some_and(|item| commentary.contains(item)) {
+                        answered(item, delta, &mut answer, &mut answer_item);
+                    }
                 }
             } else if value["method"] == "turn/completed" {
                 if value["params"]["threadId"] != thread {
@@ -858,8 +872,12 @@ impl Server {
                     return Err(denied("Codex turn did not complete successfully."));
                 }
 
+                // Commentary narrates progress before the answer, so the reply leaves it out
+                // and keeps everything only when the turn had nothing else.
                 if let Some(final_text) = final_text(result) {
                     text = final_text;
+                } else if !answer.is_empty() {
+                    text = answer;
                 }
 
                 emit(&mut pending, &mut stream_events, emitter).await?;
@@ -1098,19 +1116,47 @@ fn tool_reply(id: Value, response: Response, steered: usize) -> krabb_core::Resu
     Ok(reply)
 }
 
+/// The answer text in TURN: its agent messages without commentary, the progress narration
+/// newer models send before an answer.
 fn final_text(turn: &Value) -> Option<String> {
     let messages = turn["items"]
         .as_array()?
         .iter()
-        .filter_map(|item| {
-            (item["type"] == "agentMessage")
-                .then(|| item["text"].as_str())
-                .flatten()
-                .filter(|text| !text.is_empty())
-        })
+        .filter(|item| item["type"] == "agentMessage" && item["phase"] != "commentary")
+        .filter_map(|item| item["text"].as_str().filter(|text| !text.is_empty()))
         .collect::<Vec<_>>();
 
     (!messages.is_empty()).then(|| messages.join("\n\n"))
+}
+
+/// The id of the commentary agent message VALUE starts or completes in the active turn.
+fn commentary_item<'a>(value: &'a Value, thread: &str, turn: &str) -> Option<&'a str> {
+    let params = &value["params"];
+    let item = &params["item"];
+
+    let announced = matches!(value["method"].as_str(), Some("item/started" | "item/completed"));
+
+    (announced
+        && params["threadId"] == thread
+        && params["turnId"] == turn
+        && item["type"] == "agentMessage"
+        && item["phase"] == "commentary")
+        .then(|| item["id"].as_str())
+        .flatten()
+}
+
+/// Adds DELTA of answer message ITEM to ANSWER, separating messages as the stream does. The
+/// response limit already bounds ANSWER, which never outgrows the streamed text.
+fn answered(item: Option<&str>, delta: &str, answer: &mut String, previous: &mut Option<String>) {
+    if let Some(item) = item {
+        if previous.as_deref().is_some_and(|previous| previous != item) {
+            answer.push_str("\n\n");
+        }
+
+        *previous = Some(item.to_owned());
+    }
+
+    answer.push_str(delta);
 }
 
 fn tool_denial(
@@ -1708,6 +1754,87 @@ mod tests {
 
         assert_eq!(final_text(&turn).as_deref(), Some("Earlier.\n\nFinal."));
         assert_eq!(final_text(&json!({"items": []})), None);
+    }
+
+    #[test]
+    fn commentary_is_left_out_of_the_completed_answer() {
+        let turn = json!({
+            "items": [
+                {"type": "agentMessage", "phase": "commentary", "text": "Reply with === KRAB.md ==="},
+                {"type": "agentMessage", "phase": "final_answer", "text": "=== KRAB.md ==="}
+            ]
+        });
+
+        let only = json!({"items": [{"type": "agentMessage", "phase": "commentary", "text": "x"}]});
+
+        assert_eq!(final_text(&turn).as_deref(), Some("=== KRAB.md ==="));
+        assert_eq!(final_text(&only), None);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_streamed_answer_leaves_out_commentary_when_the_turn_lists_no_items() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("krabb-codex-{}-{nonce}", std::process::id()));
+
+        let script = r#"#!/bin/sh
+
+if [ "$1" = "--version" ]; then
+    printf '%s\n' 'codex-cli 99.0.0'
+    exit 0
+fi
+
+while IFS= read -r line; do
+    case "$line" in
+        *initialize*) printf '%s\n' '{"id":1,"result":{}}' ;;
+
+        *thread/start*) printf '%s\n' '{"id":2,"result":{"thread":{"id":"thread-1"}}}' ;;
+        *turn/start*)
+            printf '%s\n' '{"id":3,"result":{"turn":{"id":"turn-1"}}}'
+            printf '%s\n' '{"method":"item/started","params":{"item":{"id":"item-1","type":"agentMessage","phase":"commentary","text":""},"threadId":"thread-1","turnId":"turn-1"}}'
+            printf '%s\n' '{"method":"item/agentMessage/delta","params":{"delta":"Planning.","itemId":"item-1","threadId":"thread-1","turnId":"turn-1"}}'
+            printf '%s\n' '{"method":"item/started","params":{"item":{"id":"item-2","type":"agentMessage","phase":"final_answer","text":""},"threadId":"thread-1","turnId":"turn-1"}}'
+            printf '%s\n' '{"method":"item/agentMessage/delta","params":{"delta":"The answer.","itemId":"item-2","threadId":"thread-1","turnId":"turn-1"}}'
+            printf '%s\n' '{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed","items":[]}}}'
+            ;;
+    esac
+done
+"#;
+
+        write_binary(&path, script).unwrap();
+
+        let mut server = Server::start_with(path.as_os_str().to_owned(), None).await.unwrap();
+
+        server.initialize().await.unwrap();
+
+        let thread =
+            server.call("thread/start", json!({"cwd": ".", "ephemeral": true})).await.unwrap();
+
+        let turn =
+            server.call("turn/start", json!({"threadId": thread["thread"]["id"]})).await.unwrap();
+
+        let (output, _events) = mpsc::channel(256);
+        let mut emitter = crate::Emitter::new(output);
+
+        let text = server
+            .turn_with_interval(
+                thread["thread"]["id"].as_str().unwrap(),
+                turn["turn"]["id"].as_str().unwrap(),
+                &std::collections::BTreeSet::new(),
+                &mut emitter,
+                Duration::from_millis(1),
+                super::TURN_TIMEOUT,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(text, "The answer.");
+
+        drop(server);
+
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

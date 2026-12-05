@@ -18,13 +18,11 @@ pub(super) enum Command {
 
 #[derive(Debug, Args)]
 pub(super) struct Channel {
-    /// Channel plugin ID, such as discord or telegram.
+    #[arg(value_name = "CHANNEL", help = "Channel ID, such as discord or telegram.")]
     channel: String,
-    /// Restart the running daemon to apply the setting.
-    #[arg(long)]
+    #[arg(long, help = "Restart the running daemon to apply the change.")]
     force: bool,
-    /// Configure a client instead of a channel integration.
-    #[arg(long)]
+    #[arg(long, help = "Treat CHANNEL as a client ID, such as tui.")]
     client: bool,
 }
 
@@ -32,8 +30,7 @@ pub(super) struct Channel {
 pub(super) struct Options {
     #[command(flatten)]
     channel: Channel,
-    /// Approve enabling isolation and any required Git initialization without prompting.
-    #[arg(short, long)]
+    #[arg(short, long, help = "Enable worktrees, and Git if needed, without asking.")]
     yes: bool,
 }
 

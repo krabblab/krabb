@@ -7223,7 +7223,7 @@ fn cli_exposes_global_modes_and_aliases() {
 
     let help = Cli::command().render_help().to_string();
 
-    assert!(help.contains("Initialize Krabb configuration and its global workspace."));
+    assert!(help.contains("Set up Krabb step by step, or run single steps."));
     assert!(help.contains("-h, --help"));
     assert!(help.contains("alias: -H"));
     assert!(help.contains("-v, --version"));

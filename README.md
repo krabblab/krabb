@@ -64,9 +64,10 @@ irm https://raw.githubusercontent.com/krabblab/krabb/main/install.ps1 | iex
 The installer puts `krabb` and `krabb-daemon` in `~/.local/bin`, or
 `%LOCALAPPDATA%\Krabb\bin` on Windows, where it is also added to your `PATH`. If your
 shell then reports `command not found: krabb`, add the line the installer printed to
-your shell profile, such as `~/.zshrc`, and open a new terminal. Running the installer
-again over an earlier install also updates its plugins, as `krabb update` does. To install
-one exact release, as in CI, use its [pinned installer](krabb-docs/workflows.md#pinned-installs).
+your shell profile, such as `~/.zshrc`, and open a new terminal. Once Krabb is installed,
+update it with `krabb update`; the installer refuses to install over it, and a clean
+install starts with [uninstalling](krabb-docs/workflows.md#uninstall), which keeps your
+home. To install one exact release, as in CI, use its [pinned installer](krabb-docs/workflows.md#pinned-installs).
 
 To install without running a script, download the archive for your platform from
 [GitHub Releases](https://github.com/krabblab/krabb/releases) and follow

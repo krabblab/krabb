@@ -100,15 +100,16 @@ TUI messages. Model-facing prompts and tool results are exempt.
 - Start every line at the left edge. Don't indent hints, choices, or answers to line up
   under a question, and don't justify text into columns. Blank lines and color carry the
   grouping instead.
-- Mark where the person types with `|> `.
-- Open each `krabb init` step with a bold Coral `▌ ` and its title, and add its place, such
-  as `(2/6)`, in faint text when the run has several steps.
+- Mark where the person types with a bold Coral `› `, the same marker as a selection.
+- Open each title with a bold Coral `▌ `, groups of questions inside a step included. Add
+  a `krabb init` step's place, such as `(2/6)`, in faint text when the run has several
+  steps.
 
 ```text
-Identity
+▌ Identity
 What should your Krabb be called?
 Up to 40 characters, for example: Pinch
-|> Pinch
+› Pinch
 
 ▌ Intelligence (2/6)
 Which provider should your Krabb think with?
