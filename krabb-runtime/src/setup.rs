@@ -141,7 +141,7 @@ pub(super) async fn command(
             Err(error) if error.use_stderr() => return Err(error.into()),
 
             Err(error) => {
-                print!("{error}");
+                crate::print_help(&error.render(), false);
                 return Ok(());
             }
         };

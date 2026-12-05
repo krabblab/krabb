@@ -100,9 +100,9 @@ pub(crate) fn read_at(path: &Path, version: &str) -> Result<Record, PluginError>
 
     let record: Record = serde_json::from_slice(&bytes).map_err(|_| {
         format!(
-            "The channel record at {} is invalid, so Krabb cannot tell which releases to follow.\n\
-             Reinstall Krabb to record it again.",
-            path.display()
+            "The channel record at {} is invalid, so Krabb cannot tell which releases to follow.\n{}",
+            path.display(),
+            reinstall(&[])
         )
     })?;
 
@@ -110,9 +110,9 @@ pub(crate) fn read_at(path: &Path, version: &str) -> Result<Record, PluginError>
 
     if (record.channel == Channel::Edge) != branch.is_some_and(valid_branch) {
         return Err(format!(
-            "The channel record at {} names no valid branch for edge.\nReinstall Krabb to record \
-             it again.",
-            path.display()
+            "The channel record at {} names no valid branch for edge.\n{}",
+            path.display(),
+            reinstall(&[])
         )
         .into());
     }

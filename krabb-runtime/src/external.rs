@@ -685,6 +685,20 @@ fn wrapped(line: &str, indent: usize) -> bool {
         && line.as_bytes().get(indent).is_some_and(|byte| *byte != b' ')
 }
 
+/// Prints a clap help screen through `style_cli_help`. A reader that closed the pipe early,
+/// as `| head` does, is no error worth reporting.
+pub(crate) fn print_help(help: &impl std::fmt::Display, stderr: bool) {
+    use std::io::Write;
+
+    let text = style_cli_help(&help.to_string());
+
+    let _ = if stderr {
+        std::io::stderr().write_all(text.as_bytes())
+    } else {
+        std::io::stdout().write_all(text.as_bytes())
+    };
+}
+
 const CLAP_HELP: &str = "Print this message or the help of the given subcommand(s)";
 
 pub(crate) fn cli_help_row_gap(line: &str) -> Option<usize> {

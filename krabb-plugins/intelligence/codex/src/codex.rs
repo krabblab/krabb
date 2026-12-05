@@ -874,6 +874,8 @@ impl Server {
                     text = final_text;
                 } else if let Some(answer) = answer(&parts, &commentary) {
                     text = answer;
+                } else if let Some(narration) = messages(result, true).filter(|_| text.is_empty()) {
+                    text = narration;
                 }
 
                 emit(&mut pending, &mut stream_events, emitter).await?;
@@ -1115,10 +1117,16 @@ fn tool_reply(id: Value, response: Response, steered: usize) -> krabb_core::Resu
 /// The answer text in TURN: its agent messages without commentary, the progress narration
 /// newer models send before an answer.
 fn final_text(turn: &Value) -> Option<String> {
+    messages(turn, false)
+}
+
+/// The agent messages in TURN, with or without COMMENTARY, joined as the stream joins them.
+fn messages(turn: &Value, commentary: bool) -> Option<String> {
     let messages = turn["items"]
         .as_array()?
         .iter()
-        .filter(|item| item["type"] == "agentMessage" && item["phase"] != "commentary")
+        .filter(|item| item["type"] == "agentMessage")
+        .filter(|item| commentary || item["phase"] != "commentary")
         .filter_map(|item| item["text"].as_str().filter(|text| !text.is_empty()))
         .collect::<Vec<_>>();
 
@@ -1772,6 +1780,7 @@ mod tests {
 
         assert_eq!(final_text(&turn).as_deref(), Some("=== KRAB.md ==="));
         assert_eq!(final_text(&only), None);
+        assert_eq!(super::messages(&only, true).as_deref(), Some("x"));
     }
 
     #[cfg(unix)]

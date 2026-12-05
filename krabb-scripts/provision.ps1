@@ -84,7 +84,6 @@ if ($env:KRABB_PROVISION_INSTALL -ne "0") {
     }
 
     # The installer adds its folder to the PATH of new terminals, so this one adds it itself.
-
     if (($env:Path -split ";") -notcontains $bin) { $env:Path = "$bin;$env:Path" }
 }
 

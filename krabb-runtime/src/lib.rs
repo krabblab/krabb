@@ -1684,14 +1684,14 @@ fn usage_error(error: clap::Error, json: bool) -> ExitCode {
     // Every help screen goes through the one renderer that styles the top-level help, so
     // descriptions read alike on each command.
     if error.kind() == ErrorKind::DisplayHelp {
-        print!("{}", style_cli_help(&error.render().to_string()));
+        print_help(&error.render(), false);
         return ExitCode::SUCCESS;
     }
 
     // A command run without its subcommand shows its help as clap does, on stderr and as a
     // usage error, styled like the rest.
     if error.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand {
-        eprint!("{}", style_cli_help(&error.render().to_string()));
+        print_help(&error.render(), true);
         return ExitCode::from(2);
     }
 
