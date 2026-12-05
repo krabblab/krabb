@@ -156,7 +156,10 @@ class Installers(unittest.TestCase):
         self.install_previous()
         self.artifact('core', 'valid')
 
-        for env in [{}, {'KRABB_CHANNEL': 'unstable'}, {'KRABB_CHANNEL': 'edge', 'KRABB_VERSION': ''}]:
+        channels = [{}, {'KRABB_CHANNEL': 'unstable'},
+                    {'KRABB_CHANNEL': 'edge', 'KRABB_VERSION': ''}]
+
+        for env in channels:
             with self.subTest(env=env):
                 result = self.run_installer('core', **env)
 
