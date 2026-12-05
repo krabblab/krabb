@@ -270,10 +270,14 @@ const MANIFEST_LIMIT: u64 = 1024 * 1024;
 const LOCK_LIMIT: u64 = 8 * 1024 * 1024;
 const COMMAND_TIME: Duration = Duration::from_secs(120);
 const SCHEDULER_CALL_TIME: Duration = Duration::from_secs(10);
-/// How long each half of a shutdown, the channel workers and then the host's own tasks, may
-/// take before it is ended. Both halves and the plugins' bounded stops fit inside the 30 seconds
-/// a Windows logon task stop waits, so the daemon ends on its own before it is killed.
-const SHUTDOWN_LIMIT: Duration = Duration::from_secs(8);
+/// How long each phase of a shutdown, the channel workers, the host's own tasks, and the plugin
+/// stops, may take before it is ended.
+const SHUTDOWN_LIMIT: Duration = Duration::from_secs(6);
+/// How long an ended task gets to unwind before the shutdown moves on.
+const ABORT_WAIT: Duration = Duration::from_secs(1);
+/// When a stopping daemon ends its process whatever still runs: after every phase's limit, and
+/// before the 30 seconds a Windows logon task stop waits before it kills the daemon.
+const SHUTDOWN_BACKSTOP: Duration = Duration::from_secs(24);
 const SCHEDULER_RESTART_FAILURES: u32 = 3;
 const SCHEDULE_CONCURRENCY: usize = 4;
 const SCHEDULE_CALL_RANGE: u64 = 1 << 20;
@@ -1905,6 +1909,9 @@ fn service_main() {
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(async {
             let root = home();
+
+            daemon::backstop(Arc::clone(&stop));
+
             let daemon = serve_controlled(&root, stop, || service.running());
             tokio::pin!(daemon);
             let mut heartbeat = tokio::time::interval(Duration::from_secs(1));

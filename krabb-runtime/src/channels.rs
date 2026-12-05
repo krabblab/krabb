@@ -175,7 +175,7 @@ async fn drain<T: 'static>(workers: &mut tokio::task::JoinSet<T>, limit: Duratio
         tokio::time::timeout(limit, async { while workers.join_next().await.is_some() {} }).await;
 
     if drained.is_err() {
-        warn!(workers = workers.len(), "Channel workers did not stop in time, so they were ended.");
+        warn!("Channel workers did not stop in time, so they were ended.");
         workers.shutdown().await;
     }
 }
@@ -193,10 +193,10 @@ mod tests {
 
         let started = tokio::time::Instant::now();
 
-        drain(&mut workers, Duration::from_secs(8)).await;
+        drain(&mut workers, SHUTDOWN_LIMIT).await;
 
         assert!(workers.is_empty());
-        assert_eq!(started.elapsed(), Duration::from_secs(8));
+        assert_eq!(started.elapsed(), SHUTDOWN_LIMIT);
     }
 
     #[test]

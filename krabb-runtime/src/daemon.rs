@@ -3,11 +3,26 @@
 use crate::*;
 
 pub async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    serve_at(&home()).await
+    let stop = Arc::new(Stop::new());
+
+    backstop(Arc::clone(&stop));
+    serve_controlled(&home(), stop, || Ok(())).await
 }
 
-pub(crate) async fn serve_at(root: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    serve_controlled(root, Arc::new(Stop::new()), || Ok(())).await
+/// Ends this process once STOP has been signalled for `SHUTDOWN_BACKSTOP`. Aborting a task
+/// cannot end blocking work, and the runtime waits for it on exit, so only ending the process
+/// guarantees that a stop releases the binaries an uninstall or update replaces. Tests never
+/// arm it, since it would end the test binary.
+pub(crate) fn backstop(stop: Arc<Stop>) {
+    tokio::spawn(async move {
+        stop.notified().await;
+
+        std::thread::spawn(|| {
+            std::thread::sleep(SHUTDOWN_BACKSTOP);
+            error!("The daemon did not stop in time, so it ended itself.");
+            std::process::exit(1);
+        });
+    });
 }
 
 pub(crate) async fn serve_controlled(
@@ -220,15 +235,22 @@ pub(crate) async fn serve_inner(
     let _ = std::fs::remove_file(crate::home::at(root, "run/ipc.token"));
     let _ = std::fs::remove_file(crate::home::at(root, "run/ipc.port"));
     let mut cleanup = None;
+    let deadline = tokio::time::Instant::now() + SHUTDOWN_LIMIT;
 
-    // Each stop can wait seconds for a graceful exit, so plugins stop together.
+    // Each stop can wait seconds for a graceful exit, so plugins stop together. A stop also
+    // waits for the plugin's lock, which a detached IPC client may hold for a whole turn.
     let mut stops: tokio::task::JoinSet<_> = plugins
         .all()
         .await
         .into_iter()
         .map(|(id, process)| async move {
             debug!(plugin = %id, "Stopping plugin.");
-            let stopped = process.stop().await;
+
+            let Ok(stopped) = tokio::time::timeout_at(deadline, process.stop()).await else {
+                warn!(plugin = %id, "A plugin did not stop in time, so it was left to end.");
+                return Ok(());
+            };
+
             debug!(plugin = %id, "Plugin stopped.");
             stopped
         })
@@ -271,15 +293,22 @@ pub(crate) async fn serve_inner(
 
 /// Waits for the host task NAME until DEADLINE, then ends it. Ending one is like a crash, which
 /// recovery already handles, and a daemon that never ends keeps its binaries locked.
-async fn finish<T>(name: &str, task: tokio::task::JoinHandle<T>, deadline: tokio::time::Instant) {
-    debug!(task = name, "Stopping.");
+async fn finish<T>(
+    name: &str,
+    mut task: tokio::task::JoinHandle<T>,
+    deadline: tokio::time::Instant,
+) {
+    debug!(task = name, "Stopping a host task.");
 
-    let abort = task.abort_handle();
-
-    if tokio::time::timeout_at(deadline, task).await.is_err() {
-        warn!(task = name, "A task did not stop in time, so it was ended.");
-        abort.abort();
+    if tokio::time::timeout_at(deadline, &mut task).await.is_ok() {
+        return;
     }
+
+    warn!(task = name, "A host task did not stop in time, so it was ended.");
+    task.abort();
+
+    // An aborted task ends at its next await; one stuck in blocking code is left to the backstop.
+    let _ = tokio::time::timeout(ABORT_WAIT, task).await;
 }
 
 /// Names the startup phase in an error and keeps its kind for callers that match on it.

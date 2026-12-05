@@ -138,11 +138,16 @@ class Uninstallers(unittest.TestCase):
     def test_a_daemon_binary_released_late_is_still_removed(self):
         daemon = self.binaries[1]
 
-        # Holds the file the way a daemon that is still ending holds its image, then lets go.
+        # Holds the file the way a daemon that is still ending holds its image, and lets go
+        # only after krabb.exe, removed just before it, is gone, so the removal must retry.
         holder = subprocess.Popen(
-            [sys.executable, '-c', 'import sys, time\n'
-             'handle = open(sys.argv[1], "rb")\nprint("held", flush=True)\ntime.sleep(3)',
-             str(daemon)], stdout=subprocess.PIPE, text=True)
+            [sys.executable, '-c', 'import os, sys, time\n'
+             'handle = open(sys.argv[1], "rb")\nprint("held", flush=True)\n'
+             'deadline = time.monotonic() + 20\n'
+             'while os.path.exists(sys.argv[2]) and time.monotonic() < deadline:\n'
+             '    time.sleep(0.1)\n'
+             'time.sleep(1)',
+             str(daemon), str(self.binaries[0])], stdout=subprocess.PIPE, text=True)
 
         self.addCleanup(holder.stdout.close)
         self.addCleanup(holder.wait)
