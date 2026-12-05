@@ -801,7 +801,8 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
 
 /// Whether DATA holds anything a backup would copy, which makes it a home in use.
 fn holds_data(data: &Path) -> Result<bool, Error> {
-    let skipped = skipped(&CreateArgs::default());
+    // Plugin programs count, since an offline restore replaces them.
+    let skipped = skipped(&CreateArgs { offline: true, ..CreateArgs::default() });
 
     let listing = match fs::read_dir(data) {
         Ok(listing) => listing,

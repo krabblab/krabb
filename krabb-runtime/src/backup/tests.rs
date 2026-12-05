@@ -318,6 +318,11 @@ fn a_home_with_any_data_counts_as_in_use() {
 
     assert!(!holds_data(&root).unwrap());
 
+    write(&root.join("plugins/custom/bin/krabb-plugin-custom"), "program");
+
+    assert!(holds_data(&root).unwrap());
+
+    fs::remove_dir_all(root.join("plugins")).unwrap();
     write(&root.join("workspace/notes.md"), "notes");
 
     assert!(holds_data(&root).unwrap());
