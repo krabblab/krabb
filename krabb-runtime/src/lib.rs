@@ -1689,8 +1689,8 @@ fn usage_error(error: clap::Error, json: bool) -> ExitCode {
     }
 
     // A command run without its subcommand shows its help as clap does, on stderr and as a
-    // usage error, styled like the rest.
-    if error.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand {
+    // usage error, styled like the rest; with --json it stays one error document.
+    if !json && error.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand {
         print_help(&error.render(), true);
         return ExitCode::from(2);
     }
