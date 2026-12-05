@@ -45,6 +45,7 @@ mod agent;
 mod answer;
 pub(crate) mod approval;
 mod archive;
+mod backup;
 mod bridge;
 mod channel;
 mod channels;
@@ -2118,6 +2119,7 @@ fn command_label(command: &Command) -> &'static str {
         Command::Import(_) => "import",
         Command::Update(_) => "update",
         Command::Migrate(_) => "migrate",
+        Command::Backup { .. } => "backup",
         Command::External(args) => match args.first().map(String::as_str) {
             Some("session") => "session",
             Some("delivery") => "delivery",
@@ -2217,6 +2219,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
 
         Command::Migrate(args) => migrate::run(args, json).await?,
+        Command::Backup { command } => backup::run(command, json).await?,
         Command::External(args) => external_command(args, json).await?,
     }
 
