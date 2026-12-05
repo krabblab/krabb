@@ -286,9 +286,9 @@ struct App {
     input: Vec<char>,
     cursor: usize,
     attachments: Vec<crate::attachments::Attachment>,
-    /// The highest attachment number given out, kept across tabs so a number never repeats once
-    /// the transcript that showed it is trimmed.
-    last_label: usize,
+    /// The highest attachment number each session gave out, so a number never repeats in a
+    /// session once the transcript that showed it is trimmed, and each session counts its own.
+    last_labels: HashMap<String, usize>,
     history: Vec<String>,
     history_path: Option<PathBuf>,
     history_index: Option<usize>,
@@ -3132,6 +3132,12 @@ const SEND: (&str, &str) = ("Enter", "Send");
 
 const NEW_LINE: (&str, &str) = ("Ctrl+O", "New Line");
 
+/// Windows terminals keep Ctrl+V for their own text paste, so it never reaches Krabb there;
+/// both keys attach an image everywhere, and the hint names the one that works.
+#[cfg(windows)]
+const IMAGE: (&str, &str) = ("Alt+V", "Image");
+
+#[cfg(not(windows))]
 const IMAGE: (&str, &str) = ("Ctrl+V", "Image");
 
 /// The list shown above the composer that takes the keys instead of the message.
@@ -4563,10 +4569,11 @@ impl App {
                 // Numbers run through the conversation, so a later message can name an earlier image.
                 let staged = self.attachments.iter().map(|item| item.number()).max();
                 let shown = crate::attachments::highest(&self.transcript);
-                let number = staged.unwrap_or(0).max(shown).max(self.last_label) + 1;
+                let given = self.last_labels.get(&self.session).copied().unwrap_or(0);
+                let number = staged.unwrap_or(0).max(shown).max(given) + 1;
                 let attachment = attachment.labelled(number);
 
-                self.last_label = number;
+                self.last_labels.insert(self.session.clone(), number);
 
                 self.status = format!("Attached {} as {}.", attachment.name, attachment.label);
                 self.insert_label(&attachment.label);
@@ -5077,6 +5084,12 @@ impl App {
         self.transcript = render_messages(&session.messages, &self.name);
         self.drawn = session.messages.iter().map(|message| message.id.clone()).collect();
         self.draft = None;
+
+        // The full history names every number the session used, before any trimming hides some.
+        let shown = crate::attachments::highest(&self.transcript);
+        let given = self.last_labels.entry(self.session.clone()).or_default();
+
+        *given = (*given).max(shown);
         self.host_line = None;
         self.clear_transcript_selection();
         self.dismiss_approvals();
@@ -5178,6 +5191,7 @@ impl App {
         }
 
         if self.pending_clear && self.context_output.contains("Conversation cleared.") {
+            self.last_labels.remove(&self.session);
             self.transcript.clear();
             self.drawn.clear();
             self.draft = None;
@@ -6414,7 +6428,13 @@ mod tests {
         let themed = super::composer_title(&app, super::Popup::None, rule);
         let text = themed.spans.iter().map(|span| span.content.as_ref()).collect::<String>();
 
-        assert_eq!(text, "─ Message  Enter Send · Ctrl+O New Line · Ctrl+V Image · Esc Interrupt ");
+        let image = if cfg!(windows) { "Alt+V" } else { "Ctrl+V" };
+
+        assert_eq!(
+            text,
+            format!("─ Message  Enter Send · Ctrl+O New Line · {image} Image · Esc Interrupt ")
+        );
+
         assert_eq!(themed.spans[1].style.fg, Some(super::ACCENT_COLOR));
         assert_eq!(themed.spans[3].content, "Enter");
         assert!(themed.spans[3].style.add_modifier.contains(ratatui::style::Modifier::BOLD));
@@ -9879,6 +9899,90 @@ mod tests {
         }]);
 
         assert_eq!(app.attachments.last().unwrap().label, "[Image #7]");
+
+        // Another session counts its own attachments from #1, and the first keeps its count.
+        let first = app.session.clone();
+
+        app.session = "other".into();
+        app.input.clear();
+        app.cursor = 0;
+
+        app.attach(vec![crate::attachments::Attachment {
+            path: shot.clone(),
+            name: "elsewhere.png".into(),
+            temporary: false,
+            label: String::new(),
+        }]);
+
+        assert_eq!(app.attachments.last().unwrap().label, "[Image #1]");
+
+        app.session = first;
+        app.input.clear();
+        app.cursor = 0;
+
+        app.attach(vec![crate::attachments::Attachment {
+            path: shot.clone(),
+            name: "back.png".into(),
+            temporary: false,
+            label: String::new(),
+        }]);
+
+        assert_eq!(app.attachments.last().unwrap().label, "[Image #8]");
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_session_continues_its_saved_numbers_and_starts_over_when_cleared() {
+        let root = std::env::temp_dir().join(format!("krabb-tui-numbers-{}", std::process::id()));
+        let shot = root.join("shot.png");
+
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&shot, b"png").unwrap();
+
+        let attach = |app: &mut App, name: &str| {
+            app.input.clear();
+            app.cursor = 0;
+
+            app.attach(vec![crate::attachments::Attachment {
+                path: shot.clone(),
+                name: name.into(),
+                temporary: false,
+                label: String::new(),
+            }]);
+
+            app.attachments.last().unwrap().label.clone()
+        };
+
+        let mut app = App::default();
+
+        app.restore_session(super::SessionView {
+            id: "saved".into(),
+            model: crate::DEFAULT_MODEL.into(),
+            workspace: None,
+            context_usage: None,
+            messages: vec![krabb_core::types::Message {
+                id: "earlier".into(),
+                session: "saved".into(),
+                role: krabb_core::types::Role::User,
+                sender: Some("tui".into()),
+                content: vec![krabb_core::types::Content::Text {
+                    text: "compare [Image #4]".into(),
+                }],
+            }],
+            working: false,
+            queue: Vec::new(),
+        });
+
+        // The saved history set the count, so trimming the transcript does not reuse #4.
+        app.transcript.clear();
+
+        assert_eq!(attach(&mut app, "next.png"), "[Image #5]");
+
+        app.pending_clear = true;
+        app.observe_context_output("Conversation cleared.\n> ");
+
+        assert_eq!(attach(&mut app, "fresh.png"), "[Image #1]");
 
         let _ = std::fs::remove_dir_all(root);
     }
