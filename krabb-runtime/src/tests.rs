@@ -2214,10 +2214,8 @@ fn covers_runtime_helpers() {
 
     assert_eq!(super::staging_size(&root).unwrap(), 3);
 
-    assert_eq!(
-        super::staging_size(&root.join("missing")).unwrap_err().kind(),
-        std::io::ErrorKind::NotFound
-    );
+    assert_eq!(super::staging_size(&root.join("file")).unwrap(), 3);
+    assert_eq!(super::staging_size(&root.join("missing")).unwrap(), 0);
 
     assert!(super::read_bounded(&root.join("file"), 3).is_ok());
     assert!(super::read_bounded(&root.join("file"), 2).is_err());
