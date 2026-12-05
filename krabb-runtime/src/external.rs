@@ -118,14 +118,9 @@ pub(crate) async fn external_command_at(
     let help_requested = external_command_help_requested(name, &args);
 
     if help_requested && !matches!(name.as_str(), "memory" | "data") {
-        println!("{}", style_cli_help(&external_command_help(name, &owners[0].1.description)));
+        let help = external_command_help(name, &owners[0].1.description, has_setup);
 
-        if has_setup {
-            println!(
-                "\n  setup [--no-activate]  Securely configure declared secrets and settings."
-            );
-        }
-
+        println!("{}", style_cli_help(&help));
         return Ok(());
     }
 
@@ -719,20 +714,56 @@ pub(crate) fn cli_help_row_gap(line: &str) -> Option<usize> {
         .find(|index| *index > indent + 1)
 }
 
-pub(crate) fn external_command_help(name: &str, description: &str) -> String {
-    if name == krabb_core::client::TUI {
-        return format!(
-            "{description}\n\nUsage: krabb tui [OPTIONS]\n\nOptions:\n  --once <prompt>   Send one prompt and print the reply, without the full screen.\n  --session <id>    Session to open, by default tui.\n  --model <name>    Model to use instead of the configured one.\n  --plugin <id>     Provider to use instead of the configured one.\n  -h, --help        Print help."
-        );
-    }
+/// The row the runtime adds for a plugin that declares secrets or settings.
+const SETUP: (&str, &str) =
+    ("setup [--no-activate]", "Securely configure declared secrets and settings.");
+
+const CODEX_COMMANDS: [(&str, &str); 4] = [
+    ("login [--device]", "Sign in to your Codex account."),
+    ("status", "Show whether Codex is signed in."),
+    ("logout", "Sign out of Codex."),
+    ("models", "List models available to this Codex account."),
+];
+
+/// The help of plugin command NAME. With SETUP, `setup` joins its command list, aligned with
+/// the other rows, so the styling reads it as one of them.
+pub(crate) fn external_command_help(name: &str, description: &str, setup: bool) -> String {
+    let setup = setup.then_some(SETUP);
 
     if name == "codex" {
+        let commands = CODEX_COMMANDS.into_iter().chain(setup).chain([("help", "Show this help.")]);
+
         return format!(
-            "{description}\n\nUsage: krabb codex <COMMAND>\n\nCommands:\n  login [--device]  Sign in to your Codex account.\n  status            Show whether Codex is signed in.\n  logout            Sign out of Codex.\n  models            List models available to this Codex account.\n  help              Show this help.\n\nRun `krabb codex <command> --help` for command-specific help."
+            "{description}\n\nUsage: krabb codex <COMMAND>\n\nCommands:\n{}\n\n\
+             Run `krabb codex <command> --help` for command-specific help.",
+            help_rows(commands)
         );
     }
 
-    format!("{description}\n\nUsage: krabb {name} [ARGUMENTS]...")
+    let usage = if name == krabb_core::client::TUI {
+        format!(
+            "{description}\n\nUsage: krabb tui [OPTIONS]\n\nOptions:\n  --once <prompt>   Send one prompt and print the reply, without the full screen.\n  --session <id>    Session to open, by default tui.\n  --model <name>    Model to use instead of the configured one.\n  --plugin <id>     Provider to use instead of the configured one.\n  -h, --help        Print help."
+        )
+    } else {
+        format!("{description}\n\nUsage: krabb {name} [ARGUMENTS]...")
+    };
+
+    match setup {
+        Some(row) => format!("{usage}\n\nCommands:\n{}", help_rows([row])),
+        None => usage,
+    }
+}
+
+/// COMMANDS as help rows, their descriptions starting in one column.
+fn help_rows<'a>(commands: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
+    let commands = commands.into_iter().collect::<Vec<_>>();
+    let width = commands.iter().map(|(command, _)| command.len()).max().unwrap_or(0);
+
+    commands
+        .iter()
+        .map(|(command, description)| format!("  {command:<width$}  {description}"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub(crate) fn external_command_help_requested(name: &str, args: &[String]) -> bool {

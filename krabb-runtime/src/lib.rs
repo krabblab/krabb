@@ -1739,7 +1739,11 @@ pub async fn cli() -> ExitCode {
     {
         println!(
             "{}",
-            style_cli_help(&external_command_help("tui", "Open the Krabb terminal interface."))
+            style_cli_help(&external_command_help(
+                "tui",
+                "Open the Krabb terminal interface.",
+                false,
+            ))
         );
         return ExitCode::SUCCESS;
     }
