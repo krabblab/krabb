@@ -837,7 +837,7 @@ async fn change(
     let mut retried = false;
 
     let draft = loop {
-        let text = match complete(host, &provider, host.model, None, &request).await {
+        let text = match generate(host, &provider, &request).await {
             Ok(text) => text,
 
             Err(error) => {
@@ -921,6 +921,36 @@ async fn complete(
             provider,
             model,
             workspace,
+            messages,
+            host.call,
+            &cleanup,
+            host.plugins.config.inference.task_millis(),
+        ) => reply.map_err(|error| error.to_string()),
+    };
+
+    let finished = cleanup.finish().await.map_err(|error| error.to_string());
+
+    match (finished, reply) {
+        (Ok(()), Ok(reply)) => Ok(reply),
+        (Err(error), _) | (_, Err(error)) => Err(error),
+    }
+}
+
+/// One model reply to MESSAGES, interrupted when the host stops.
+async fn generate(
+    host: &Host<'_>,
+    provider: &Live,
+    messages: &[Message],
+) -> Result<String, String> {
+    let cleanup = process::Cleanup::default();
+
+    let reply = tokio::select! {
+        biased;
+        _ = host.stop.notified() => Err("The request was interrupted.".into()),
+
+        reply = ipc::generate(
+            provider,
+            host.model,
             messages,
             host.call,
             &cleanup,

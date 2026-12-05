@@ -1131,6 +1131,80 @@ pub(crate) async fn complete(
         .map_err(io::Error::other)
 }
 
+/// Asks PROVIDER for one reply to MESSAGES without tools, for host requests such as hatching
+/// that need the model's own answer; `complete` instead summarizes MESSAGES for compaction.
+pub(crate) async fn generate(
+    provider: &super::Live,
+    model: &str,
+    messages: &[Message],
+    request_id: u64,
+    cleanup: &super::process::Cleanup,
+    ceiling: Option<u64>,
+) -> io::Result<String> {
+    let limit = ceiling.map_or(super::TURN_LIMIT, |millis| {
+        super::TURN_LIMIT.min(std::time::Duration::from_millis(millis))
+    });
+
+    let deadline = tokio::time::Instant::now() + limit;
+
+    let request = if provider.supports(Capability::Context) {
+        super::answer::context_request(request_id, model, messages, &[], None)
+    } else {
+        super::answer::model_request(
+            request_id,
+            model,
+            messages,
+            &[],
+            None,
+            provider.hello.protocol,
+        )
+    }
+    .map_err(io::Error::other)?;
+
+    let admission = cleanup
+        .admit(
+            Arc::clone(&provider.process),
+            &provider.turns,
+            super::turns::Class::Interactive,
+            model,
+            request_id,
+            deadline,
+            deadline,
+        )
+        .await
+        .map_err(io::Error::other)?;
+
+    // The request offers no tools, so a plugin asking for one gets a refusal.
+    let response = cleanup
+        .call_admitted(
+            admission,
+            request,
+            deadline,
+            |_| async { Ok(()) },
+            |request| async move {
+                Ok(krabb_core::types::Response::fail(
+                    request.id().unwrap_or_default(),
+                    -32601,
+                    "This request offers no tools.",
+                ))
+            },
+            None,
+        )
+        .await
+        .map_err(io::Error::other)?;
+
+    let value = response.result.ok_or_else(|| {
+        let message =
+            response.error.map_or_else(|| "Empty model response.".into(), |error| error.message);
+
+        io::Error::other(message)
+    })?;
+
+    let reply = serde_json::from_value::<krabb_core::types::ModelReply>(value)?;
+
+    Ok(reply.text)
+}
+
 async fn session_command(
     request: &IpcRequest,
     state: &State,

@@ -344,7 +344,9 @@ for line in sys.stdin:
             print(json.dumps({'jsonrpc':'2.0','id':request['id'],
                               'error':{'code':-32000,'message':'Rate limited.'}}), flush=True)
             continue
-        if sys.argv[1] == 'garbage':
+        if 'Summarize the conversation' in json.dumps(request['params']):
+            result = {'text':'Keep the user goals.','stop':'stop'}
+        elif sys.argv[1] == 'garbage':
             result = {'text':'I would rather not.','stop':'stop'}
         elif sys.argv[1] == 'retry' and 'Reply again' not in json.dumps(request['params']):
             result = {'text':'I would rather not.','stop':'stop'}
