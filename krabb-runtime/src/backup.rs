@@ -641,14 +641,22 @@ fn plain(relative: &str) -> bool {
         .all(|part| matches!(part, std::path::Component::Normal(_)));
 
     let windows = relative.contains(['\\', ':'])
-        || relative.split('/').any(|part| {
-            part.ends_with(['.', ' '])
-                || part.split_once('~').is_some_and(|(_, rest)| {
-                    rest.starts_with(|character: char| character.is_ascii_digit())
-                })
-        });
+        || relative.split('/').any(|part| part.ends_with(['.', ' ']) || short(part));
 
     normal && !(cfg!(windows) && windows)
+}
+
+/// Whether NAME has the shape of a Windows 8.3 short name, such as `CREDEN~1.JSO`.
+fn short(name: &str) -> bool {
+    let (base, extension) = name.rsplit_once('.').unwrap_or((name, ""));
+
+    let Some((stem, number)) = base.rsplit_once('~') else { return false };
+
+    base.len() <= 8
+        && extension.len() <= 3
+        && !stem.is_empty()
+        && !number.is_empty()
+        && number.chars().all(|character| character.is_ascii_digit())
 }
 
 /// Whether RELATIVE lies under PREFIX, ignoring case, trailing dots, and spaces, since macOS and
@@ -730,14 +738,11 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
         |folder: &Path| fs::canonicalize(folder).is_ok_and(|folder| source.starts_with(folder));
 
     // The wipe would delete a backup kept elsewhere in the home before it is copied back.
-    if inside(layout.config()) || inside(layout.data()) && !inside(&layout.data().join(FOLDER)) {
+    if (inside(layout.config()) || inside(layout.data())) && !inside(&layout.data().join(FOLDER)) {
         return Err("Move the backup out of the home, or into its backups folder, first.".into());
     }
 
-    let used = layout.config().join("config.toml").exists()
-        || walk(layout.data())?.0.iter().any(|relative| {
-            !skipped(&CreateArgs::default()).iter().any(|skip| relative.starts_with(skip))
-        });
+    let used = layout.config().join("config.toml").exists() || holds_data(layout.data())?;
 
     let reinstall =
         manifest.plugins.iter().filter(|plugin| !manifest.offline && plugin.official).count();
@@ -794,6 +799,27 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
     report(json, &restored(&manifest, safety.as_deref(), &missing))
 }
 
+/// Whether DATA holds anything a backup would copy, which makes it a home in use.
+fn holds_data(data: &Path) -> Result<bool, Error> {
+    let skipped = skipped(&CreateArgs::default());
+
+    let listing = match fs::read_dir(data) {
+        Ok(listing) => listing,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+
+    for entry in listing {
+        let name = PathBuf::from(entry?.file_name());
+
+        if !skipped.iter().any(|skip| under(&name, skip)) {
+            return Ok(true);
+        }
+    }
+
+    Ok(false)
+}
+
 /// Replaces LAYOUT's config and data with the verified backup at SOURCE, then adds SECRETS to
 /// this machine's credentials, keeping any others it already has.
 pub(crate) fn restore(
@@ -808,9 +834,15 @@ pub(crate) fn restore(
 
     // A link left in place could carry a restored file outside the home.
     for relative in links.iter().chain(&files) {
-        let kept = skipped.iter().any(|skip| relative.starts_with(skip))
+        // What a backup could not hold stays, since no backup has a copy of it.
+        let unheld = relative
+            .to_str()
+            .is_none_or(|_| !allowed(&format!("data/{}", slash(relative)), true, &[]));
+
+        let kept = unheld
+            || skipped.iter().any(|skip| under(relative, skip))
             || manifest.excluded.iter().any(|part| {
-                OPTIONAL.iter().any(|(name, path)| name == part && relative.starts_with(path))
+                OPTIONAL.iter().any(|(name, path)| name == part && under(relative, Path::new(path)))
             });
 
         if !kept {

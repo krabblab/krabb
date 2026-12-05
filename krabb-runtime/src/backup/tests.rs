@@ -297,3 +297,30 @@ fn a_file_changed_after_verify_stops_the_restore() {
 
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn only_real_short_names_count_as_windows_short_names() {
+    assert!(short("CREDEN~1.JSO") && short("PROGRA~2"));
+
+    for name in ["draft~2.markdown", "notes~.md", "a-long-name~1.md", "~1"] {
+        assert!(!short(name), "{name}");
+    }
+}
+
+#[test]
+fn a_home_with_any_data_counts_as_in_use() {
+    let (root, _) = home("in-use");
+
+    assert!(!holds_data(&root).unwrap());
+
+    write(&root.join("backups/krabb-old/manifest.json"), "{}");
+    write(&root.join("logs/krabb.log"), "log");
+
+    assert!(!holds_data(&root).unwrap());
+
+    write(&root.join("workspace/notes.md"), "notes");
+
+    assert!(holds_data(&root).unwrap());
+
+    let _ = fs::remove_dir_all(root);
+}
