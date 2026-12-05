@@ -535,7 +535,8 @@ as they are copied, and restore never writes through a link.
 
 Krabb keeps the newest 7 backups in the backups folder, or as many as `backups.keep`
 says, and deletes older ones it made there after each new backup. `krabb backup prune`
-applies the rule now, or with `--keep <n>` another number, and asks first.
+applies the rule now, or with `--keep <n>` another number, and asks first; `0` keeps
+them all.
 
 A backup is the whole home. To share settings without conversations, plugins, or
 credentials, export a [Krabfile](krabfile.md) with `krabb export` instead; it holds the

@@ -393,3 +393,14 @@ fn the_configuration_export_never_holds_credentials() {
 
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn the_default_retention_stays_out_of_configuration_files() {
+    let text = toml::to_string(&crate::Config::default()).unwrap();
+
+    assert!(!text.contains("[backups]"), "{text}");
+
+    let kept: crate::Config = toml::from_str("[backups]\nkeep = 0\n").unwrap();
+
+    assert!(toml::to_string(&kept).unwrap().contains("keep = 0"));
+}
