@@ -237,6 +237,58 @@ class Uninstallers(unittest.TestCase):
         self.assertTrue((custom / 'sessions.json').exists())
         self.assertIn(f'{custom} from KRABB_DATA_DIR', purged.stdout)
 
+    @unittest.skipIf(WINDOWS, 'Windows reads the service from the registry')
+    def test_a_service_and_a_moved_home_lead_to_the_standard_folders(self):
+        for name in ['KRABB_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME']:
+            self.env.pop(name, None)
+
+        folders = self.standard_folders()
+
+        for kind, folder in folders.items():
+            self.write(folder / f'{kind}.txt', kind)
+
+        self.write(folders['config'] / 'config.toml', 'config')
+
+        # A service names the home and, for a split one, every folder, as Krabb writes it.
+        state = folders['logs'] if MACOS else folders['state']
+        runtime = (folders['data'] if MACOS else state) / 'run'
+
+        definition = self.service(self.binaries[1], {
+            'KRABB_HOME': str(folders['data']), 'KRABB_CONFIG_DIR': str(folders['config']),
+            'KRABB_DATA_DIR': str(folders['data']), 'KRABB_STATE_DIR': str(state),
+            'KRABB_CACHE_DIR': str(folders['cache']), 'KRABB_RUNTIME_DIR': str(runtime)})
+
+        result = self.run_uninstaller('--purge', '--yes')
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(definition.exists())
+
+        for folder in folders.values():
+            self.assertFalse(folder.exists(), folder)
+
+        self.assertNotIn('from KRABB_', result.stdout)
+
+    def test_a_krabb_home_that_moved_leads_to_the_standard_folders(self):
+        for name in ['XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME']:
+            self.env.pop(name, None)
+
+        self.env['APPDATA'] = str(self.root / 'user/AppData/Roaming')
+        folders = self.standard_folders()
+
+        self.write(folders['config'] / 'config.toml', 'config')
+        self.write(folders['data'] / 'data.txt', 'data')
+
+        # The old folder forwards KRABB_HOME, which still names it, to the standard folders.
+        self.write(self.home / 'moved.json', '{}')
+        self.write(self.home / 'moved.settled', '')
+
+        result = self.run_uninstaller('--purge', '--yes')
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(folders['config'].exists())
+        self.assertFalse(folders['data'].exists())
+        self.assertFalse(self.home.exists())
+
     def test_purge_without_confirmation_removes_nothing(self):
         result = self.run_uninstaller('--purge')
 

@@ -108,30 +108,106 @@ function Get-KrabbPath([string] $Name) {
     return [Environment]::GetEnvironmentVariable($Name)
 }
 
-$configRoot = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $profileRoot ".config" }
-$single = Get-KrabbPath "KRABB_HOME"
-$krabbHome = if ($single) { $single } else { Join-Path $configRoot "krabb" }
+$krabbHome = Get-KrabbPath "KRABB_HOME"
+$forwarded = $null
 
-# Deleting a folder that is not a Krabb home, such as the profile itself, would destroy user files.
-$isHome = @("plugins.lock", "config.toml", "schema.json", "moved.json") |
-    Where-Object { Test-Path -LiteralPath (Join-Path $krabbHome $_) -PathType Leaf }
-
-# Without KRABB_HOME, Krabb keeps its settings roaming and the rest local, in folders it names
-# after itself, so they are its own to remove. The one-folder home above may hold an older home.
-$standard = @()
-$data = $krabbHome
-$cache = Join-Path $krabbHome "cache"
-
-if (-not $single) {
-    $roaming = if ($env:APPDATA) { $env:APPDATA } else { Join-Path $profileRoot "AppData\Roaming" }
-    $data = Join-Path $env:LOCALAPPDATA "Krabb"
-    $cache = Join-Path $data "cache"
-    $standard = @((Join-Path $roaming "Krabb"), $data)
+# A home moved to the standard folders leaves a marker in its old folder that sends KRABB_HOME
+# on, as Krabb itself follows it, so an older service or profile still finds the real home.
+if ($krabbHome -and (Test-Path -LiteralPath (Join-Path $krabbHome "moved.json")) -and
+    ((Test-Path -LiteralPath (Join-Path $krabbHome "moved.settled")) -or
+        (Test-Path -LiteralPath (Join-Path $krabbHome "updates\recovery\point.json")))) {
+    $forwarded = $krabbHome
+    $krabbHome = $null
 }
 
-# Every home folder that exists; the one-folder home only when it is Krabb's.
-$folders = @(@($(if ($isHome) { $krabbHome })) + $standard |
-    Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique)
+# Deleting a folder that is not a Krabb home, such as the profile itself, would destroy user files.
+function Test-KrabbHome([string] $Path) {
+    $markers = "plugins.lock", "config.toml", "schema.json", "moved.json"
+    return [bool]($markers | Where-Object { Test-Path -LiteralPath (Join-Path $Path $_) -PathType Leaf })
+}
+
+# Krabb keeps its settings roaming and the rest local, in folders it names after itself.
+$roaming = if ($env:APPDATA) { $env:APPDATA } else { Join-Path $profileRoot "AppData\Roaming" }
+$local = Join-Path $env:LOCALAPPDATA "Krabb"
+$standard = [ordered]@{
+    DATA = $local; CONFIG = (Join-Path $roaming "Krabb"); STATE = $local
+    CACHE = (Join-Path $local "cache"); RUNTIME = (Join-Path $local "run")
+}
+
+$folders = [Collections.Generic.List[string]]::new()
+$moved = [Collections.Generic.List[string]]::new()
+$own = @{}
+$resolved = @{}
+$isHome = $krabbHome -and (Test-KrabbHome $krabbHome)
+
+# A home folder Krabb may delete, unless it sits inside one already listed.
+function Add-Folder([string] $Path) {
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return }
+
+    foreach ($folder in $folders) {
+        if ($Path -eq $folder -or $Path.StartsWith("$folder\", [StringComparison]::OrdinalIgnoreCase)) {
+            return
+        }
+    }
+
+    $folders.Add($Path)
+}
+
+# Each kind lives where its variable says, else in KRABB_HOME, else in its standard folder, as
+# Krabb resolves it. A variable that moves a kind elsewhere names a folder that may hold anything.
+foreach ($kind in $standard.Keys) {
+    $variable = "KRABB_$($kind)_DIR"
+    $value = Get-KrabbPath $variable
+
+    # A one-folder home keeps its cache and runtime files in folders of their own inside it.
+    if (-not $value -and $krabbHome) {
+        $value = switch ($kind) {
+            "CACHE" { Join-Path $krabbHome "cache" }
+            "RUNTIME" { Join-Path $krabbHome "run" }
+            default { $krabbHome }
+        }
+    }
+
+    if (-not $value) { $value = $standard[$kind] }
+
+    $inside = $isHome -and ($value -eq $krabbHome -or
+        $value.StartsWith("$krabbHome\", [StringComparison]::OrdinalIgnoreCase))
+
+    if ($value -eq $standard[$kind] -or $inside) {
+        Add-Folder $value
+        $own[$kind] = $true
+    } else {
+        if (Get-KrabbPath $variable) { $moved.Add($variable) }
+        $own[$kind] = $false
+    }
+
+    $resolved[$kind] = $value
+}
+
+# Without KRABB_HOME the standard folders belong to this person's default home, even those a
+# variable moved a kind away from. With it they may hold another home, so they stay.
+if (-not $krabbHome) { $standard.Values | ForEach-Object { Add-Folder $_ } }
+
+# An earlier home may still sit in the one-folder place Krabb used before the standard folders.
+$configRoot = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $profileRoot ".config" }
+
+foreach ($folder in (Join-Path $configRoot "krabb"), $forwarded) {
+    if ($folder -and -not $krabbHome -and (Test-KrabbHome $folder)) { Add-Folder $folder }
+}
+
+if ($krabbHome -and (Test-Path -LiteralPath $krabbHome) -and -not $isHome) {
+    $kept.Add("$krabbHome, because it does not look like a Krabb home")
+}
+
+# The local folder also holds the default binaries, which may belong to another installation.
+$sharedBin = Join-Path $local "bin"
+$keepBin = -not [string]::Equals($sharedBin, $bin, [StringComparison]::OrdinalIgnoreCase)
+
+# A folder holding only binaries is no home to report or keep.
+function Test-HomeContent([string] $Path) {
+    return [bool](Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -ne $sharedBin })
+}
 
 if ($Purge -and -not $Yes) {
     if ([Console]::IsInputRedirected) { Stop-Uninstall "Confirm -Purge with -Yes when no terminal is available." }
@@ -211,7 +287,7 @@ function Remove-Memory([string] $Path) {
 $serviceCredentials = Get-KrabbPath "KRABB_CREDENTIALS"
 $entries = [Collections.Generic.List[string]]::new()
 
-foreach ($credentials in $serviceCredentials, $env:KRABB_CREDENTIALS, (Join-Path $krabbHome "credentials.json")) {
+foreach ($credentials in $serviceCredentials, $env:KRABB_CREDENTIALS, (Join-Path $resolved["DATA"] "credentials.json")) {
     if (-not $credentials -or -not (Test-Path -LiteralPath $credentials -PathType Leaf)) { continue }
 
     try {
@@ -295,18 +371,11 @@ if (-not $env:KRABB_KEEP_PATH) {
     }
 }
 
-if ($isHome) {
-    Remove-Krabb (Join-Path $krabbHome "cache")
-    Get-ChildItem -LiteralPath (Join-Path $krabbHome "updates") -Directory -Filter "v*" -ErrorAction SilentlyContinue |
-        ForEach-Object { Remove-Krabb $_.FullName }
-} elseif (Test-Path -LiteralPath $krabbHome) {
-    $kept.Add("$krabbHome, because it does not look like a Krabb home")
-}
+# Caches and staged updates go even when the home stays.
+if ($own["CACHE"]) { Remove-Krabb $resolved["CACHE"] }
 
-# Caches and staged updates go even when the home stays, as they do from a one-folder home.
-if ($standard.Count -gt 0) {
-    Remove-Krabb $cache
-    Get-ChildItem -LiteralPath (Join-Path $data "updates") -Directory -Filter "v*" -ErrorAction SilentlyContinue |
+if ($own["DATA"]) {
+    Get-ChildItem -LiteralPath (Join-Path $resolved["DATA"] "updates") -Directory -Filter "v*" -ErrorAction SilentlyContinue |
         ForEach-Object { Remove-Krabb $_.FullName }
 }
 
@@ -319,7 +388,15 @@ if ($Purge) {
     Remove-Store $env:KRABB_CREDENTIALS
     Remove-Memory (Get-KrabbPath "KRABB_MEMORY")
 
-    $folders | ForEach-Object { Remove-Krabb $_ }
+    foreach ($folder in $folders) {
+        # Another installation's binaries in the shared local folder stay with their PATH entry.
+        if ($keepBin -and $folder -eq $local -and (Test-Path -LiteralPath $sharedBin)) {
+            Get-ChildItem -LiteralPath $folder -Force | Where-Object { $_.FullName -ne $sharedBin } |
+                ForEach-Object { Remove-Krabb $_.FullName }
+        } else {
+            Remove-Krabb $folder
+        }
+    }
 
     foreach ($entry in $entries) {
         if ((Invoke-Tool "cmdkey.exe" @("/delete:$entry.$label")).Ok) {
@@ -328,9 +405,7 @@ if ($Purge) {
     }
 }
 
-$custom = "KRABB_CONFIG_DIR", "KRABB_DATA_DIR", "KRABB_STATE_DIR", "KRABB_CACHE_DIR", "KRABB_RUNTIME_DIR"
-
-foreach ($name in @("KRABB_ROOT", "KRABB_MEDIA", "KRABB_CODEX_HOME") + $custom) {
+foreach ($name in @("KRABB_ROOT", "KRABB_MEDIA", "KRABB_CODEX_HOME") + $moved) {
     $value = Get-KrabbPath $name
     if ($value -and (Test-Path -LiteralPath $value)) { $kept.Add("$value from $name") }
 }
@@ -349,7 +424,7 @@ if ($kept.Count -gt 0) {
     $kept | ForEach-Object { Write-Output "  $_" }
 }
 
-$left = @($folders | Where-Object { Test-Path -LiteralPath $_ })
+$left = @($folders | Where-Object { (Test-Path -LiteralPath $_) -and (Test-HomeContent $_) })
 
 if (-not $Purge -and $left.Count -gt 0) {
     Start-Section

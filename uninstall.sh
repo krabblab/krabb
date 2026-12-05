@@ -136,15 +136,16 @@ path() {
 }
 
 home=$(path KRABB_HOME)
-single=$home
-home=${home:-"${XDG_CONFIG_HOME:-"$HOME/.config"}/krabb"}
 
-# Deleting a folder that is not a Krabb home, such as HOME itself, would destroy user files.
-krabb_home=false
+# A home moved to the standard folders leaves a marker in its old folder that sends KRABB_HOME
+# on, as Krabb itself follows it, so an older service or profile still finds the real home.
+forwarded=''
 
-for marker in plugins.lock config.toml schema.json moved.json; do
-    [ ! -f "$home/$marker" ] || krabb_home=true
-done
+if [ -n "$home" ] && [ -f "$home/moved.json" ] &&
+    { [ -f "$home/moved.settled" ] || [ -f "$home/updates/recovery/point.json" ]; }; then
+    forwarded=$home
+    home=''
+fi
 
 # The XDG specification says relative values are invalid and must be ignored.
 xdg() {
@@ -156,44 +157,108 @@ xdg() {
     esac
 }
 
-# Without KRABB_HOME, Krabb keeps its home in the standard folders of the system, which it names
-# after itself, so they are its own to remove. The one-folder home above may hold an older home.
-standard=''
-cache="$home/cache"
-data=$home
+# The standard folders of each kind, which Krabb names after itself, as it lays them out.
+case "$system" in
+    Darwin)
+        standard_config="$HOME/Library/Application Support/Krabb"
+        standard_data=$standard_config
+        standard_state="$HOME/Library/Logs/Krabb"
+        standard_cache="$HOME/Library/Caches/Krabb"
+        standard_runtime="$standard_data/run"
+        ;;
 
-if [ -z "$single" ]; then
-    case "$system" in
-        Darwin)
-            data="$HOME/Library/Application Support/Krabb"
-            cache="$HOME/Library/Caches/Krabb"
-            standard="$data
-$HOME/Library/Logs/Krabb
-$cache"
-            ;;
+    *)
+        standard_config="$(xdg XDG_CONFIG_HOME .config)/krabb"
+        standard_data="$(xdg XDG_DATA_HOME .local/share)/krabb"
+        standard_state="$(xdg XDG_STATE_HOME .local/state)/krabb"
+        standard_cache="$(xdg XDG_CACHE_HOME .cache)/krabb"
+        standard_runtime="$standard_state/run"
+        ;;
+esac
 
-        *)
-            data="$(xdg XDG_DATA_HOME .local/share)/krabb"
-            cache="$(xdg XDG_CACHE_HOME .cache)/krabb"
-            standard="$(xdg XDG_CONFIG_HOME .config)/krabb
-$data
-$(xdg XDG_STATE_HOME .local/state)/krabb
-$cache"
-            ;;
-    esac
+# Deleting a folder that is not a Krabb home, such as HOME itself, would destroy user files.
+marked() {
+    for marker in plugins.lock config.toml schema.json moved.json; do
+        [ ! -f "$1/$marker" ] || return 0
+    done
+
+    return 1
+}
+
+# The home folders Krabb may delete, one per line, leaving out those inside one already listed.
+folders=''
+
+add() {
+    [ -e "$1" ] || return 0
+
+    while IFS= read -r folder; do
+        [ -n "$folder" ] || continue
+
+        case "$1" in "$folder" | "$folder"/*) return 0 ;; esac
+    done << FOLDERS
+$folders
+FOLDERS
+
+    folders=${folders:+"$folders
+"}$1
+}
+
+# Each kind lives where its variable says, else in KRABB_HOME, else in its standard folder, as
+# Krabb resolves it. A variable that moves a kind elsewhere names a folder that may hold anything.
+moved=''
+krabb_home=false
+[ -z "$home" ] || ! marked "$home" || krabb_home=true
+
+for kind in data config state cache runtime; do
+    variable="KRABB_$(printf '%s' "$kind" | tr '[:lower:]' '[:upper:]')_DIR"
+    eval "standard=\$standard_$kind"
+    value=$(path "$variable")
+
+    # A one-folder home keeps its cache and runtime files in folders of their own inside it.
+    if [ -z "$value" ] && [ -n "$home" ]; then
+        case "$kind" in
+            cache) value="$home/cache" ;;
+            runtime) value="$home/run" ;;
+            *) value=$home ;;
+        esac
+    fi
+
+    value=${value:-$standard}
+    inside=false
+
+    if [ -n "$home" ]; then
+        case "$value" in "$home" | "$home"/*) inside=$krabb_home ;; esac
+    fi
+
+    if [ "$value" = "$standard" ] || [ "$inside" = true ]; then
+        add "$value"
+        eval "own_$kind=true"
+    else
+        [ -z "$(path "$variable")" ] || moved="$moved $variable"
+        eval "own_$kind=false"
+    fi
+
+    eval "folder_$kind=\$value"
+done
+
+# Without KRABB_HOME the standard folders belong to this person's default home, even those a
+# variable moved a kind away from. With it they may hold another home, so they stay.
+if [ -z "$home" ]; then
+    for kind in data config state cache runtime; do
+        eval "add \"\$standard_$kind\""
+    done
 fi
 
-# Every home folder that exists, one per line; the one-folder home only when it is Krabb's.
-folders=''
-[ "$krabb_home" = false ] || folders=$home
+# An earlier home may still sit in the one-folder place Krabb used before the standard folders.
+older="$(xdg XDG_CONFIG_HOME .config)/krabb"
 
-while IFS= read -r folder; do
-    [ -n "$folder" ] && [ "$folder" != "$home" ] && [ -e "$folder" ] || continue
-    folders=${folders:+"$folders
-"}$folder
-done << FOLDERS
-$standard
-FOLDERS
+for folder in "$older" "$forwarded"; do
+    [ -z "$folder" ] || [ -n "$home" ] || ! marked "$folder" || add "$folder"
+done
+
+if [ -n "$home" ] && [ -e "$home" ] && [ "$krabb_home" = false ]; then
+    note kept "$home, because it does not look like a Krabb home"
+fi
 
 if [ "$purge" = true ] && [ "$yes" = false ]; then
     # Piped from curl, standard input is the script, so the answer comes from the terminal.
@@ -274,7 +339,7 @@ service_credentials=$(path KRABB_CREDENTIALS)
 shell_credentials=${KRABB_CREDENTIALS:-}
 entries=''
 
-for credentials in "$service_credentials" "$shell_credentials" "$home/credentials.json"; do
+for credentials in "$service_credentials" "$shell_credentials" "$folder_data/credentials.json"; do
     [ -f "$credentials" ] && grep -q '"backend": *"keyring"' "$credentials" || continue
 
     entry=$(sed -n 's/.*"key_id": *"\([0-9a-fA-F]\{64\}\)".*/credentials:\1/p' "$credentials" |
@@ -324,21 +389,11 @@ remove "$prefix/bin/krabb"
 remove "$daemon"
 remove "$prefix/bin/.krabb-channel.json"
 
-if [ "$krabb_home" = true ]; then
-    remove "$home/cache"
+# Caches and staged updates go even when the home stays.
+[ "$own_cache" = false ] || remove "$folder_cache"
 
-    for staged in "$home"/updates/v*; do
-        remove "$staged"
-    done
-elif [ -e "$home" ]; then
-    note kept "$home, because it does not look like a Krabb home"
-fi
-
-# Caches and staged updates go even when the home stays, as they do from a one-folder home.
-if [ -n "$standard" ]; then
-    remove "$cache"
-
-    for staged in "$data"/updates/v*; do
+if [ "$own_data" = true ]; then
+    for staged in "$folder_data"/updates/v*; do
         remove "$staged"
     done
 fi
@@ -379,8 +434,7 @@ FOLDERS
     done
 fi
 
-for variable in KRABB_ROOT KRABB_MEDIA KRABB_CODEX_HOME KRABB_CONFIG_DIR KRABB_DATA_DIR \
-    KRABB_STATE_DIR KRABB_CACHE_DIR KRABB_RUNTIME_DIR; do
+for variable in KRABB_ROOT KRABB_MEDIA KRABB_CODEX_HOME $moved; do
     value=$(path "$variable")
     [ -z "$value" ] || [ ! -e "$value" ] || note kept "$value from $variable"
 done
