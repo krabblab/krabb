@@ -238,7 +238,12 @@ fn the_most_specific_setting_wins() {
         ("preset = 'hardened'", "preset = 'loose'", "bob", Preset::Standard),
         ("preset = 'hardened'", "preset = 'loose'", "ada", Preset::Loose),
         ("", "preset = 'hardened'\nroles = { member = 'loose' }", "cy", Preset::Loose),
-        ("[roles]\nadmin = 'restricted'", "roles = { member = 'loose' }", "bob", Preset::Restricted),
+        (
+            "[roles]\nadmin = 'restricted'",
+            "roles = { member = 'loose' }",
+            "bob",
+            Preset::Restricted,
+        ),
     ];
 
     for (global, local, sender, preset) in cases {
