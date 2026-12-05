@@ -357,9 +357,13 @@ class Publication(unittest.TestCase):
         def descends(commit, ancestor, root=None):
             return commit == after
 
+        registry.manifests['echo-0.4.0'] = built('echo', '0.4.0', after)
+        registry.manifests['echo-0.4.0']['annotations'][plugins.PROTOCOL] = '0.4'
+
         with mock.patch.object(plugins, 'Registry', return_value=registry), \
                 mock.patch.object(plugins, 'oras', registry.oras), \
                 mock.patch.object(plugins, 'descends', descends), \
+                mock.patch.object(plugins, 'known', return_value=True), \
                 mock.patch('builtins.print'):
             corrected = plugins.protocol(REGISTRY, 'a' * 40, '0.3')
 
@@ -370,10 +374,22 @@ class Publication(unittest.TestCase):
 
         self.assertEqual(corrected, ['echo-0.3.0'])
         self.assertEqual(protocols, {'echo-0.1.0': '0.2', 'echo-0.2.0': '0.2', 'echo-0.3.0': '0.3'})
+
+        # A newer protocol is never lowered.
+        self.assertEqual(registry.manifests['echo-0.4.0']['annotations'][plugins.PROTOCOL], '0.4')
         self.assertIn('index', registry.manifests)
 
-        with self.assertRaisesRegex(plugins.Failure, 'Give a full commit'):
-            plugins.protocol(REGISTRY, 'abc', '0.3')
+        with self.assertRaisesRegex(plugins.Failure, 'Give a full 40-character commit'):
+            plugins.protocol(REGISTRY, 'a' * 12, '0.3')
+
+    def test_a_protocol_the_check_cannot_read_stops_publishing(self):
+        types = self.root / 'krabb-core' / 'src' / 'types.rs'
+
+        types.parent.mkdir(parents=True)
+        types.write_text('pub const CURRENT: Protocol = Protocol::new(0, 3);\n')
+
+        with self.assertRaisesRegex(plugins.Failure, 'Cannot read Protocol::CURRENT'):
+            plugins.manifests(self.root)
 
     def test_withdrawal_annotates_the_version_and_rebuilds_the_index(self):
         registry = Fake({'echo-0.1.0': version_manifest('echo', '0.1.0')})

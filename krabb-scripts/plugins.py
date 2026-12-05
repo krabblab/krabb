@@ -257,7 +257,11 @@ def spoken(root=ROOT):
 
     match = re.search(r'CURRENT: Self = Self \{ major: (\d+), minor: (\d+) \}', path.read_text())
 
-    return f'{match[1]}.{match[2]}' if match else None
+    # A check that silently stopped reading the protocol would let manifests drift again.
+    if not match:
+        raise Failure(f'Cannot read Protocol::CURRENT from {path}; update spoken() to match.')
+
+    return f'{match[1]}.{match[2]}'
 
 
 def manifests(root=ROOT):
@@ -746,6 +750,15 @@ def withdraw(reference, plugin, version, reason):
     index(registry)
 
 
+def known(commit, root=ROOT):
+    """Whether the checkout at ROOT has COMMIT."""
+
+    result = subprocess.run(['git', 'cat-file', '-e', f'{commit}^{{commit}}'],
+                            capture_output=True, cwd=root, check=False)
+
+    return result.returncode == 0
+
+
 def descends(commit, ancestor, root=ROOT):
     """Whether COMMIT is ANCESTOR or comes after it in the checkout at ROOT."""
 
@@ -758,17 +771,29 @@ def descends(commit, ancestor, root=ROOT):
     return result.returncode == 0
 
 
+def number(value):
+    """A `major.minor` protocol as a pair that orders like the protocol does."""
+
+    major, minor = value.split('.')
+
+    return int(major), int(minor)
+
+
 def protocol(reference, ancestor, value, root=ROOT):
     """Records VALUE as the protocol of every published version built from ANCESTOR or later.
 
     Versions record the commit they were built from, so only those whose code speaks the
-    newer protocol change; one without a commit predates it."""
+    newer protocol change; one without a commit predates it. A protocol is only ever raised,
+    and every version is decided before any is pushed, so a run never stops halfway."""
 
-    if not re.fullmatch(r'[0-9]+\.[0-9]+', value) or not COMMIT.fullmatch(ancestor):
-        raise Failure('Give a full commit and a protocol such as 0.3.')
+    if not re.fullmatch(r'[0-9]+\.[0-9]+', value) or not re.fullmatch(r'[0-9a-f]{40}', ancestor):
+        raise Failure('Give a full 40-character commit and a protocol such as 0.3.')
+
+    if not known(ancestor, root):
+        raise Failure(f'The checkout has no commit {ancestor}; fetch the full history.')
 
     registry = Registry(reference)
-    corrected = []
+    pending = []
 
     for tag in sorted(tag for tag in registry.tags() if tag != INDEX_TAG):
         manifest = registry.manifest(tag)
@@ -777,12 +802,21 @@ def protocol(reference, ancestor, value, root=ROOT):
         if entry is None or 'commit' not in entry[1]:
             continue
 
-        annotations = manifest['annotations']
+        recorded = manifest['annotations'].get(PROTOCOL, '0.0')
+        commit = entry[1]['commit']
 
-        if annotations.get(PROTOCOL) == value or not descends(entry[1]['commit'], ancestor, root):
+        if number(recorded) >= number(value):
             continue
 
-        annotations[PROTOCOL] = value
+        if not known(commit, root):
+            print(f'[WARN] Skipped {tag}: the checkout has no commit {commit}.')
+            continue
+
+        if descends(commit, ancestor, root):
+            pending.append((tag, manifest))
+
+    for tag, manifest in pending:
+        manifest['annotations'][PROTOCOL] = value
 
         with tempfile.TemporaryDirectory(prefix='krabb-protocol-') as directory:
             Path(directory, 'manifest.json').write_text(json.dumps(manifest))
@@ -790,12 +824,10 @@ def protocol(reference, ancestor, value, root=ROOT):
             oras(['manifest', 'push', '--media-type', OCI_MANIFEST, f'{reference}:{tag}',
                   'manifest.json'], directory, f'Correcting {tag} failed')
 
-        corrected.append(tag)
-
-    print(f'[INFO] Recorded protocol {value} for {len(corrected)} version(s).')
+    print(f'[INFO] Recorded protocol {value} for {len(pending)} version(s).')
     index(registry)
 
-    return corrected
+    return [tag for tag, _ in pending]
 
 
 def pullable(registry, digests):
