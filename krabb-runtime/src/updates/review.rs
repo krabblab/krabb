@@ -43,6 +43,10 @@ pub(crate) fn review(changes: &Value) -> Vec<String> {
                 return text.to_owned();
             }
 
+            if let Some(delta) = delta(&change["before"], &change["after"]) {
+                return format!("{name}: {delta}");
+            }
+
             format!(
                 "{name}: {} → {}",
                 diagnostic(change["before"].to_string()),
@@ -50,4 +54,51 @@ pub(crate) fn review(changes: &Value) -> Vec<String> {
             )
         })
         .collect()
+}
+
+/// What a list gained and lost, by item or by item name, such as `adds KRABB_X, removes Y`, or
+/// `None` when the change is not a list of those or only an item's details changed.
+fn delta(before: &Value, after: &Value) -> Option<String> {
+    let keys = |value: &Value| {
+        value
+            .as_array()?
+            .iter()
+            .map(|item| item.as_str().or_else(|| item["name"].as_str()).map(str::to_owned))
+            .collect::<Option<Vec<_>>>()
+    };
+
+    let (before, after) = (keys(before)?, keys(after)?);
+    let added = after.iter().filter(|key| !before.contains(key)).cloned().collect::<Vec<_>>();
+    let removed = before.iter().filter(|key| !after.contains(key)).cloned().collect::<Vec<_>>();
+
+    let parts = [("adds", added), ("removes", removed)]
+        .into_iter()
+        .filter(|(_, keys)| !keys.is_empty())
+        .map(|(verb, keys)| diagnostic(format!("{verb} {}", keys.join(", "))))
+        .collect::<Vec<_>>();
+
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_what_a_list_gains_and_loses() {
+        let changes = json!({
+            "settings": {
+                "before": [{"name": "A", "default": "1"}],
+                "after": [{"name": "A", "default": "1"}, {"name": "B", "default": "false"}]
+            },
+            "permissions": {"before": ["network", "shell"], "after": ["network", "files"]},
+            "commands": {"before": [{"name": "x", "about": "old"}], "after": [{"name": "x"}]}
+        });
+
+        let lines = review(&changes);
+
+        assert!(lines.contains(&"settings: adds B".to_owned()));
+        assert!(lines.contains(&"permissions: adds files, removes shell".to_owned()));
+        assert!(lines.iter().any(|line| line.starts_with("commands: [") && line.contains(" → ")));
+    }
 }

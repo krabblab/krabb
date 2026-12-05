@@ -396,7 +396,8 @@ fn shutdown(path: &Path) -> Result<(), PluginError> {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
         let call = crate::ipc::call(&home, "shutdown", serde_json::json!({}));
 
-        runtime.block_on(tokio::time::timeout(SHUTDOWN_WAIT, call)).ok()
+        // A timeout needs the runtime's timer when it is made, so it is made inside the runtime.
+        runtime.block_on(async { tokio::time::timeout(SHUTDOWN_WAIT, call).await }).ok()
     })
     .join();
 
