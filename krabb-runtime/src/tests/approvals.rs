@@ -1149,3 +1149,74 @@ async fn a_personality_change_from_someone_other_than_the_owner_never_runs() {
 
     assert_eq!(error, "Krabb's personality cannot be changed from this conversation.");
 }
+
+#[tokio::test]
+async fn a_personality_change_while_the_provider_holds_its_turn_waits_for_the_reply_to_end() {
+    let plugins = Plugins::default();
+    let sessions = Arc::new(Mutex::new(state::Store::default()));
+
+    sessions.lock().unwrap().ensure("session", "test").unwrap();
+    sessions.lock().unwrap().reserve("session", "test-turn".into()).unwrap();
+
+    let approvals = Arc::new(AsyncMutex::new(approval::Gate::new().unwrap()));
+
+    // Codex runs its own tools inside its call, so drafting now would wait on that same call.
+    let mut registry = ToolRegistry { nested: true, ..ToolRegistry::default() };
+
+    registry.specs.push(personality::spec());
+    registry.source = Some(sharing::Principal::Client("tui".into()));
+
+    let change = |wishes: &'static str| {
+        let (plugins, registry, sessions, approvals) =
+            (&plugins, &registry, &sessions, Arc::clone(&approvals));
+
+        async move {
+            let (notices, _events) = tokio::sync::mpsc::channel(1);
+            let mut failed = None;
+
+            execute_tool_with_registry(
+                plugins,
+                registry,
+                "test-turn",
+                1,
+                personality::TOOL,
+                serde_json::json!({"change": wishes}),
+                "fixture",
+                "test",
+                ApprovalMode::Auto,
+                approvals,
+                "tui",
+                "local",
+                None,
+                "session",
+                sessions,
+                None,
+                false,
+                false,
+                false,
+                notices,
+                tokio::time::Instant::now() + Duration::from_secs(5),
+                &mut failed,
+                None,
+                None,
+                0,
+            )
+            .await
+            .unwrap()
+        }
+    };
+
+    let queued = change("  Call yourself Simona.  ").await;
+
+    assert!(format!("{queued:?}").contains("saved as soon as this reply ends"), "{queued:?}");
+
+    let pending = registry.deferred.lock().unwrap().clone().expect("the change was not kept");
+
+    assert_eq!(pending.wishes, "Call yourself Simona.");
+    assert_eq!(pending.grant.role, access::Role::Owner);
+
+    let second = change("Reply in Italian.").await;
+
+    assert!(format!("{second:?}").contains("already waits"), "{second:?}");
+    assert_eq!(registry.deferred.lock().unwrap().as_ref().unwrap().wishes, "Call yourself Simona.");
+}

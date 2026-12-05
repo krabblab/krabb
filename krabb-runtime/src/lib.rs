@@ -380,6 +380,11 @@ struct ToolRegistry {
     /// Whether this turn changed the personality. The files keep one backup, so a second
     /// change in the same turn would overwrite the version `/hatch undo` restores.
     personality: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether the provider runs this turn's tools inside its own call, which holds the provider
+    /// until the call returns, so a tool cannot ask it for anything more.
+    nested: bool,
+    /// The personality change asked for while the provider was held, made once its call returns.
+    deferred: Arc<Mutex<Option<personality::Deferred>>>,
 }
 
 impl ToolRegistry {

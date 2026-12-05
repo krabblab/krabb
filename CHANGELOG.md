@@ -3,6 +3,12 @@
 All notable Krabb changes are documented here using Keep a Changelog and
 Semantic Versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- Change Krabb's personality by asking in chat with Codex too, saved once the reply ends.
+
 ## [0.1.0] - 2026-12-05
 
 ### Added

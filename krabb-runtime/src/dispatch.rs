@@ -1388,6 +1388,12 @@ pub(crate) async fn execute_tool_with_registry(
             }
         }
 
+        if personal && registry.nested {
+            let change = args["change"].as_str().unwrap_or_default();
+
+            return Ok(ToolResult::text(personality::defer(&registry.deferred, change, grant)?));
+        }
+
         let cancels = Arc::new(Mutex::new(BTreeMap::new()));
         let stop = Stop::new();
         let root = home();

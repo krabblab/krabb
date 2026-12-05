@@ -31,6 +31,80 @@ pub(crate) fn spec() -> ToolSpec {
     }
 }
 
+/// A personality change the host makes after the provider's call returns, under the grant
+/// of the turn that asked for it.
+#[derive(Clone, Debug)]
+pub(crate) struct Deferred {
+    pub wishes: String,
+    pub grant: access::Grant,
+}
+
+/// Keeps WISHES in SLOT for after the provider's call, since drafting asks the same provider,
+/// which a provider running its own tools holds until it answers. Returns the tool's reply.
+pub(crate) fn defer(
+    slot: &Mutex<Option<Deferred>>,
+    wishes: &str,
+    grant: access::Grant,
+) -> Result<String, PluginError> {
+    let wishes = wishes.trim();
+
+    if wishes.is_empty() {
+        return Ok("Describe the change, or send undo to restore the previous version.".into());
+    }
+
+    if wishes.chars().count() > hatch::WISH_LIMIT {
+        return Ok(format!("Describe the change in at most {} characters.", hatch::WISH_LIMIT));
+    }
+
+    let mut slot = slot.lock().map_err(|_| state::POISONED)?;
+
+    if slot.is_some() {
+        return Ok("A personality change already waits for this reply to end. Make the next \
+                   change in a later reply."
+            .into());
+    }
+
+    *slot = Some(Deferred { wishes: wishes.to_owned(), grant });
+
+    Ok("The change is saved as soon as this reply ends, and the result follows your reply. Tell \
+        the person it is on its way, without saying it is done."
+        .into())
+}
+
+/// Makes the change WISHES asks for once the provider's call has returned, as CALLER, and
+/// returns what changed and how to go back.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn settle(
+    plugins: &Plugins,
+    sessions: &Arc<Mutex<state::Store>>,
+    approvals: &Arc<AsyncMutex<approval::Gate>>,
+    stop: &Stop,
+    provider: &str,
+    model: &str,
+    call: u64,
+    caller: &slash::Caller<'_>,
+    wishes: &str,
+    changed: &std::sync::atomic::AtomicBool,
+) -> String {
+    let cancels = Arc::new(Mutex::new(BTreeMap::new()));
+    let root = home();
+
+    let host = slash::Host {
+        plugins,
+        sessions,
+        cancels: &cancels,
+        approvals,
+        stop,
+        provider,
+        model,
+        call,
+        answering: false,
+        home: Some(root.as_path()),
+    };
+
+    slash::personality(&host, caller, wishes, changed).await
+}
+
 /// Whether this turn may change the personality files. Without presets or roles only the
 /// owner may, and the approval mode decides whether they confirm; once the owner configures
 /// roles, each role's preset decides as it does for settings changes. Resumed tasks and

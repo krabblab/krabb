@@ -206,6 +206,9 @@ pub(crate) async fn answer(
     let cleanup = registry.cleanup.clone();
     let restart = Arc::clone(&registry.restart);
     let route = Arc::clone(&registry.route);
+    let deferred = Arc::clone(&registry.deferred);
+    let changed = Arc::clone(&registry.personality);
+    let gate = Arc::clone(&approvals);
 
     let work = answer_with_registry(
         provider,
@@ -301,6 +304,40 @@ pub(crate) async fn answer(
                 result.err().unwrap_or_else(|| "The task was stopped.".into()),
             )));
         }
+    }
+
+    let pending = deferred.lock().map_err(|_| state::POISONED)?.take();
+
+    if let (Ok(reply), Some(pending)) = (&mut result, pending) {
+        let caller = slash::Caller {
+            integration: channel,
+            chat,
+            thread,
+            session,
+            sender: None,
+            tools: tools_enabled,
+            owner: false,
+            origin: slash::Origin::Tool,
+            grant: pending.grant,
+        };
+
+        *call = call.saturating_add(1);
+
+        let outcome = Box::pin(personality::settle(
+            plugins,
+            sessions,
+            &gate,
+            stop,
+            &provider.hello.id,
+            model,
+            *call,
+            &caller,
+            &pending.wishes,
+            &changed,
+        ))
+        .await;
+
+        reply.text = format!("{}\n\n{outcome}", reply.text.trim_end());
     }
 
     let requested = restart.load(std::sync::atomic::Ordering::Acquire);
@@ -913,7 +950,7 @@ pub(crate) async fn answer_with_registry(
         let host_thread = thread.map(str::to_owned);
         let host_notices = notices.clone();
         let host_tool_failures = tool_failures.clone();
-        let host_registry = registry.clone();
+        let host_registry = ToolRegistry { nested: true, ..registry.clone() };
         let host_turn_id = turn_id.clone();
         let host_scheduled_destination = scheduled_destination.clone();
 
