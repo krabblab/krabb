@@ -3,6 +3,12 @@
 All notable Krabb changes are documented here using Keep a Changelog and
 Semantic Versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- Start the Windows background service at sign-in through a windowless launcher, without conhost.
+
 ## [0.1.0] - 2026-12-05
 
 ### Added

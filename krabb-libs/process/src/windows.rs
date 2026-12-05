@@ -9,6 +9,11 @@ pub const CREATE_SUSPENDED: u32 = windows_sys::Win32::System::Threading::CREATE_
 /// Starts a process with a hidden console of its own and in its own group, so closing the
 /// terminal that started it, or Ctrl+C there, does not end it, and the console programs it
 /// starts share the hidden console instead of opening windows.
+/// Starts a console program with a hidden console of its own, which the console programs it
+/// starts share instead of opening windows.
+#[cfg(windows)]
+pub const HIDDEN: u32 = windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
 #[cfg(windows)]
 pub const DETACHED: u32 = windows_sys::Win32::System::Threading::CREATE_NO_WINDOW
     | windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;

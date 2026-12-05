@@ -94,8 +94,9 @@ if (Test-Path -LiteralPath (Join-Path $bin "krabb.exe") -PathType Leaf) {
         "``irm $uninstaller | iex``, which keeps your home, then run this installer again.")
 }
 
-# Puts krabb.exe and krabb-daemon.exe into place from the files at KRABB and DAEMON.
-function Install-Binaries([string] $Krabb, [string] $Daemon) {
+# Puts krabb.exe, krabb-daemon.exe, and the logon task's krabb-launcher.exe into place from the
+# files at KRABB, DAEMON, and LAUNCHER. Releases before the launcher have none.
+function Install-Binaries([string] $Krabb, [string] $Daemon, [string] $Launcher) {
     New-Item -ItemType Directory -Force -Path $bin | Out-Null
 
     $temporary = Join-Path $bin ".krabb.exe.tmp"
@@ -105,6 +106,12 @@ function Install-Binaries([string] $Krabb, [string] $Daemon) {
     $daemonTemporary = Join-Path $bin ".krabb-daemon.exe.tmp"
     Copy-Item $Daemon $daemonTemporary
     Move-Item -Force $daemonTemporary (Join-Path $bin "krabb-daemon.exe")
+
+    if ($Launcher) {
+        $launcherTemporary = Join-Path $bin ".krabb-launcher.exe.tmp"
+        Copy-Item $Launcher $launcherTemporary
+        Move-Item -Force $launcherTemporary (Join-Path $bin "krabb-launcher.exe")
+    }
 
     Write-Install "Installed krabb and krabb-daemon in $bin."
 }
@@ -200,7 +207,8 @@ function Install-Edge([string] $Tmp) {
     if ($status -ne 0) { Stop-Install "Cargo could not build Krabb from $branch at $short." }
 
     $release = Join-Path $built "release"
-    Install-Binaries (Join-Path $release "krabb.exe") (Join-Path $release "krabb-daemon.exe")
+    Install-Binaries (Join-Path $release "krabb.exe") (Join-Path $release "krabb-daemon.exe") `
+        (Join-Path $release "krabb-launcher.exe")
 
     try {
         & (Join-Path $bin "krabb.exe") update --adopt edge --branch $branch --source $source
@@ -210,7 +218,8 @@ function Install-Edge([string] $Tmp) {
     }
     # Without its record the build would follow a published channel, so it does not stay.
     if (-not $adopted) {
-        $built = (Join-Path $bin "krabb.exe"), (Join-Path $bin "krabb-daemon.exe")
+        $built = "krabb.exe", "krabb-daemon.exe", "krabb-launcher.exe" |
+            ForEach-Object { Join-Path $bin $_ }
         Remove-Item -Force -ErrorAction SilentlyContinue $built
         Stop-Install ("Krabb could not keep the clone it was built from, so it was removed " +
             "again; try again.")
@@ -427,6 +436,7 @@ try {
     if (-not $file) { Stop-Install "The archive does not contain '$name.exe'." }
     $daemon = Get-ChildItem $tmp -Recurse -File -Filter "krabb-daemon.exe" | Select-Object -First 1
     if (-not $daemon) { Stop-Install "The archive does not contain 'krabb-daemon.exe'." }
+    $launcher = Get-ChildItem $tmp -Recurse -File -Filter "krabb-launcher.exe" | Select-Object -First 1
 
     if ($version.Contains("-")) {
         if (-not $env:KRABB_CHANNEL) { $channel = "unstable" }
@@ -435,7 +445,7 @@ try {
         }
     }
 
-    Install-Binaries $file.FullName $daemon.FullName
+    Install-Binaries $file.FullName $daemon.FullName $(if ($launcher) { $launcher.FullName })
 
     # A record left by a newer release would outlast one that cannot write its own.
     Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $bin ".krabb-channel.json")

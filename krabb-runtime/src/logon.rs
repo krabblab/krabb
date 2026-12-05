@@ -1,10 +1,11 @@
 //! The per-user service on Windows: a Task Scheduler task that starts Krabb when its person signs
 //! in, since a Windows Service needs an administrator and runs apart from the person's session.
 //!
-//! A scheduled task cannot set variables and shows a console program's window, so the task starts
-//! the daemon through a headless console with `--task`, and the daemon starts itself again with
-//! the service's variables inside a job that ends with it, starting it again whenever it ends
-//! unless a stop asked it to.
+//! A scheduled task cannot set variables and shows a console program's window, so the task runs
+//! `krabb-launcher`, a windowless program, with `--task`. The launcher starts the daemon with the
+//! service's variables and a hidden console of its own, inside a job that ends with it, starting
+//! it again whenever it ends unless a stop asked it to. Tasks earlier releases registered run
+//! `krabb-daemon --task` through `conhost --headless` until an update registers them again.
 
 #[cfg(target_os = "windows")]
 mod transfer;
@@ -13,10 +14,7 @@ mod transfer;
 pub(crate) use transfer::{MOVED, Moved, during_update, pending, transfer};
 
 #[cfg(any(target_os = "windows", test))]
-use std::path::Path;
-
-#[cfg(target_os = "windows")]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[cfg(any(target_os = "windows", test))]
 use crate::*;
@@ -77,16 +75,23 @@ fn launching(path: &Path) -> bool {
     matches!(crate::lock_at(folder, LAUNCHER), Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists)
 }
 
-/// The task definition for the account SID that runs DAEMON with the settings at SAVED.
+/// The launcher beside the daemon at DAEMON.
 #[cfg(any(target_os = "windows", test))]
-pub(crate) fn definition(daemon: &Path, saved: &Path, sid: &str) -> String {
-    let arguments = format!("--headless \"{}\" --task \"{}\"", daemon.display(), saved.display());
+pub(crate) fn launcher(daemon: &Path) -> PathBuf {
+    daemon.with_file_name("krabb-launcher.exe")
+}
+
+/// The task definition for the account SID that runs LAUNCHER with the settings at SAVED.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn definition(launcher: &Path, saved: &Path, sid: &str) -> String {
+    let arguments = format!("--task \"{}\"", saved.display());
 
     let escape = |value: &str| {
         value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
     };
 
-    let (sid, arguments) = (escape(sid), escape(&arguments));
+    let (sid, command, arguments) =
+        (escape(sid), escape(&launcher.display().to_string()), escape(&arguments));
 
     // The launcher restarts a failed daemon itself; Task Scheduler only retries a failed launch.
     format!(
@@ -125,7 +130,7 @@ pub(crate) fn definition(daemon: &Path, saved: &Path, sid: &str) -> String {
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>conhost.exe</Command>
+      <Command>{command}</Command>
       <Arguments>{arguments}</Arguments>
     </Exec>
   </Actions>
@@ -249,6 +254,15 @@ pub(crate) fn install(
 ) -> Result<(), PluginError> {
     let saved = saved_path(path);
     let account = account()?;
+    let launcher = launcher(daemon);
+
+    if !launcher.is_file() {
+        return Err(format!(
+            "{} is missing, so the logon task cannot start Krabb.\nReinstall Krabb to restore it.",
+            launcher.display()
+        )
+        .into());
+    }
 
     let settings =
         Saved { daemon: daemon.to_path_buf(), variables: environment.iter().cloned().collect() };
@@ -258,7 +272,7 @@ pub(crate) fn install(
     let registered = (|| -> Result<(), PluginError> {
         krabb_file::save(&saved, serde_json::to_vec(&settings)?)?;
         krabb_file::private(&saved)?;
-        krabb_file::save(path, utf16(&definition(daemon, &saved, &account)))?;
+        krabb_file::save(path, utf16(&definition(&launcher, &saved, &account)))?;
 
         let file = path.display().to_string();
 
@@ -287,6 +301,43 @@ pub(crate) fn reinstall(
     let current = saved.variables.into_iter().collect::<Vec<_>>();
 
     install(&saved.daemon, environment.unwrap_or(&current), path)
+}
+
+/// Places the launcher from STAGED beside this installation's daemon, then registers the task
+/// at PATH again when an earlier release registered it to run through `conhost`. Returns
+/// whether it registered the task. The update stopped the task, so no launcher runs and its
+/// file can be replaced.
+#[cfg(target_os = "windows")]
+pub(crate) fn upgrade(path: &Path, staged: &Path) -> Result<bool, PluginError> {
+    let target = launcher(&crate::service::daemon_executable()?);
+    let temporary = target.with_file_name(".krabb-launcher.exe.tmp");
+
+    std::fs::copy(staged, &temporary)?;
+    std::fs::rename(&temporary, &target)?;
+
+    if !installed(path) {
+        return Ok(false);
+    }
+
+    let registered = std::fs::read(path)?;
+
+    if !String::from_utf16_lossy(&utf16_units(&registered)).contains("<Command>conhost.exe") {
+        return Ok(false);
+    }
+
+    reinstall(path, None)?;
+    Ok(true)
+}
+
+/// The UTF-16 units of BYTES written by `utf16`, without the byte order mark.
+#[cfg(any(target_os = "windows", test))]
+fn utf16_units(bytes: &[u8]) -> Vec<u16> {
+    bytes
+        .get(2..)
+        .unwrap_or_default()
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect()
 }
 
 /// Stops the task and removes it with its saved settings.
@@ -476,7 +527,7 @@ pub async fn task(saved: PathBuf) -> Result<(), PluginError> {
 
     while !stopped() {
         let started = std::time::Instant::now();
-        let status = run(&settings.variables).await?;
+        let status = run(&settings).await?;
 
         // A daemon that ran a while, or ended on purpose, starts again quickly.
         if status.success() || started.elapsed() > RESTART_CAP * 5 {
@@ -499,18 +550,19 @@ pub async fn task(saved: PathBuf) -> Result<(), PluginError> {
     Ok(())
 }
 
-/// Runs the daemon once with VARIABLES inside a job that ends it when this launcher ends.
+/// Runs the daemon SETTINGS name once, with their variables, inside a job that ends it when
+/// this launcher ends. Its hidden console is shared by the plugins and commands it starts, so
+/// none of them opens a window.
 #[cfg(target_os = "windows")]
-async fn run(
-    variables: &std::collections::BTreeMap<String, String>,
-) -> Result<std::process::ExitStatus, PluginError> {
+async fn run(settings: &Saved) -> Result<std::process::ExitStatus, PluginError> {
     use std::os::windows::process::CommandExt;
 
     let job = krabb_process::TerminalJob::new()?;
+    let flags = krabb_process::CREATE_SUSPENDED | krabb_process::HIDDEN;
 
-    let mut child = std::process::Command::new(std::env::current_exe()?)
-        .envs(variables)
-        .creation_flags(krabb_process::CREATE_SUSPENDED)
+    let mut child = std::process::Command::new(&settings.daemon)
+        .envs(&settings.variables)
+        .creation_flags(flags)
         .spawn()?;
 
     if let Err(error) = job.assign_and_resume(child.id()) {
@@ -530,22 +582,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_logon_task_starts_the_daemon_headless_for_its_person() {
+    fn the_logon_task_runs_the_windowless_launcher_for_its_person() {
+        let launcher = Path::new(r"C:\Users\A&B\AppData\Local\Krabb\bin\krabb-launcher.exe");
+
+        // Only Windows reads a backslash as a separator.
+        #[cfg(windows)]
+
+        assert_eq!(super::launcher(&launcher.with_file_name("krabb-daemon.exe")), launcher);
+
         let task = definition(
-            Path::new(r"C:\Users\Ada\AppData\Local\Programs\Krabb\krabb-daemon.exe"),
+            launcher,
             Path::new(r"C:\Users\Ada\AppData\Roaming\Krabb\service-environment.json"),
             "S-1-5-21-1&2",
         );
 
         assert!(task.contains("<UserId>S-1-5-21-1&amp;2</UserId>"));
         assert!(task.contains("<LogonType>InteractiveToken</LogonType>"));
-        assert!(task.contains("<Command>conhost.exe</Command>"));
-        assert!(task.contains("--headless &quot;C:\\Users\\Ada\\AppData\\Local\\Programs\\Krabb\\krabb-daemon.exe&quot; --task"));
+        assert!(task.contains(
+            r"<Command>C:\Users\A&amp;B\AppData\Local\Krabb\bin\krabb-launcher.exe</Command>"
+        ));
+
+        assert!(task.contains(r"<Arguments>--task &quot;C:\Users\Ada\AppData\Roaming\Krabb\service-environment.json&quot;</Arguments>"));
+        assert!(!task.contains("conhost"));
         assert!(task.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
 
         let bytes = utf16("<T/>");
 
         assert_eq!(&bytes[..4], &[0xFF, 0xFE, b'<', 0]);
+        assert_eq!(String::from_utf16_lossy(&utf16_units(&bytes)), "<T/>");
+        assert!(utf16_units(&[0xFF]).is_empty());
         assert!(task_text(&bytes));
         assert!(!task_text(b"<service>"));
         assert_eq!(task_state("Running\r\n"), ServiceState::Active);

@@ -22,6 +22,8 @@ pub(crate) struct Build {
     pub version: String,
     pub krabb: PathBuf,
     pub daemon: PathBuf,
+    /// The Windows logon task's launcher, which commits before it lack.
+    pub launcher: Option<PathBuf>,
     /// Each official plugin's folder, laid out as a release archive unpacks.
     pub plugins: Vec<(String, PathBuf)>,
     /// Installed plugins this commit does not have, which stay as they are.
@@ -332,6 +334,7 @@ pub(crate) fn build(root: &Path, commit: &str, ids: &[String]) -> Result<Build, 
         version,
         krabb: binary("krabb"),
         daemon: binary("krabb-daemon"),
+        launcher: Some(binary("krabb-launcher")).filter(|path| cfg!(windows) && path.is_file()),
         plugins,
         missing,
     })

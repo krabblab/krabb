@@ -40,7 +40,9 @@ class Installers(unittest.TestCase):
 
         self.extension = '.exe' if WINDOWS else ''
 
-        self.names = [name + self.extension for name in ['krabb', 'krabb-daemon']]
+        # Windows releases also carry the logon task's windowless launcher.
+        self.programs = ['krabb', 'krabb-daemon', *(['krabb-launcher'] if WINDOWS else [])]
+        self.names = [name + self.extension for name in self.programs]
         self.installed = {}
 
         self.calls = self.root / 'delegated'
@@ -70,7 +72,7 @@ class Installers(unittest.TestCase):
         archive = self.release / f'krabb-{plugin}-v1.2.3-{arch}-{target}.{suffix}'
 
         payload = {name + self.extension: ('replacement ' + name).encode()
-                   for name in ['krabb', 'krabb-daemon']}
+                   for name in self.programs}
 
         if krabb is not None:
             payload['krabb' + self.extension] = krabb
