@@ -187,7 +187,8 @@ class Uninstallers(unittest.TestCase):
 
         if WINDOWS:
             local = user / 'AppData/Local/Krabb'
-            return {'config': user / 'AppData/Roaming/Krabb', 'data': local, 'cache': local / 'cache'}
+            return {'config': user / 'AppData/Roaming/Krabb', 'data': local,
+                    'cache': local / 'cache'}
 
         if MACOS:
             support = user / 'Library/Application Support/Krabb'
