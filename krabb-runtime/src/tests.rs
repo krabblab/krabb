@@ -3,6 +3,11 @@
 
 mod krabfile;
 
+/// How long a test waits for an event before it fails. Coverage instrumentation and loaded CI
+/// runners slow processes down many times over, so this only bounds a hang: every wait ends as
+/// soon as its event happens, so a generous bound costs nothing when the code works.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
+
 #[cfg(unix)]
 mod git;
 
@@ -3766,6 +3771,53 @@ done
     stop_registry(&plugins).await;
 }
 
+#[tokio::test]
+async fn a_plugin_change_between_subscribing_and_waiting_is_not_lost() {
+    let plugins = Plugins::default();
+    let mut changes = plugins.changes();
+
+    plugins.touch();
+
+    // A notification sent before the wait began would have been missed by a plain Notify.
+    tokio::time::timeout(PATIENCE, changes.changed()).await.unwrap().unwrap();
+
+    let later = plugins.changes();
+
+    assert!(!later.has_changed().unwrap());
+
+    plugins.touch();
+
+    assert!(later.has_changed().unwrap());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_in_place_restart_wakes_its_watchers_and_counts_once() {
+    let script = r#"
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\),"method".*/\1/p')
+    case "$line" in
+        *'"method":"hello"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocol":{"major":0,"minor":1},"id":"scheduler","version":"0.1.0","capabilities":["scheduler"]}}' ;;
+        *'"method":"shutdown"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"ok":true}}'; exit 0 ;;
+    esac
+done
+"#;
+
+    let process = Process::start_with("sh", ["-c", script]).await.unwrap();
+    let live = super::Live::new(process);
+    let mut restarts = live.restarts();
+
+    assert_eq!(live.restart_generation(), 0);
+
+    live.restart().await.unwrap();
+
+    tokio::time::timeout(PATIENCE, restarts.changed()).await.unwrap().unwrap();
+
+    assert_eq!(live.restart_generation(), 1);
+
+    live.stop().await.unwrap();
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn completed_schedule_waits_for_a_restarting_scheduler_plugin() {
@@ -3793,17 +3845,11 @@ done
             async move { super::wait_for_scheduler(&waiting_plugins, &waiting_stop).await },
         );
 
-    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-
     let restarted = Process::start_with("sh", ["-c", script]).await.unwrap();
 
     plugins.insert(super::Live::new(restarted)).await;
 
-    let scheduler = tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
+    let scheduler = tokio::time::timeout(PATIENCE, waiting).await.unwrap().unwrap().unwrap();
 
     assert_eq!(scheduler.0, "scheduler");
 
@@ -3872,7 +3918,7 @@ done
     let replacement_log = log.clone();
 
     let restart = tokio::spawn(async move {
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::time::timeout(PATIENCE, async {
             loop {
                 if fs::read_to_string(&replacement_log)
                     .is_ok_and(|contents| contents.lines().count() >= 1)
@@ -3888,7 +3934,7 @@ done
 
         restarted_plugins.get("scheduler").await.unwrap().restart().await.unwrap();
 
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::time::timeout(PATIENCE, async {
             loop {
                 if fs::read_to_string(&replacement_log)
                     .is_ok_and(|contents| contents.lines().count() >= 2)
@@ -3988,7 +4034,7 @@ done
         .await;
     });
 
-    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+    tokio::time::timeout(PATIENCE, async {
         loop {
             if fs::read_to_string(&log).is_ok_and(|contents| contents.lines().count() >= 5) {
                 break;

@@ -71,6 +71,7 @@ pub(crate) async fn bridge_with_media(
     let mut provider_failures = 0_u32;
 
     loop {
+        let mut changes = plugins.changes();
         let lifecycle = plugins.lifecycle.read().await;
         let Some(channel) =
             plugins.get(channel_id).await.filter(|plugin| plugin.supports(Capability::Channel))
@@ -80,7 +81,7 @@ pub(crate) async fn bridge_with_media(
                 biased;
                 _ = tokio::signal::ctrl_c() => return Ok(()),
                 _ = stop.notified() => return Ok(()),
-                _ = plugins.changed.notified() => continue,
+                _ = changes.changed() => continue,
                 _ = tokio::time::sleep(Duration::from_millis(250)) => continue,
             }
         };
@@ -601,6 +602,8 @@ pub(crate) async fn bridge_with_media(
                 continue;
             }
 
+            let mut changes = plugins.changes();
+
             let Some(provider) = plugins
                 .get(&selected_provider)
                 .await
@@ -624,7 +627,7 @@ pub(crate) async fn bridge_with_media(
                         biased;
                         _ = stop.notified() => return Ok(()),
 
-                        _ = plugins.changed.notified() => {}
+                        _ = changes.changed() => {}
 
                         _ = tokio::time::sleep(Duration::from_millis(250)) => {}
                     }
