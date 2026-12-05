@@ -309,8 +309,12 @@ pub(crate) fn reinstall(
 /// no launcher runs and its file can be replaced.
 #[cfg(target_os = "windows")]
 pub(crate) fn upgrade(path: &Path, staged: &Path) -> Result<bool, PluginError> {
-    let daemon =
-        if installed(path) { load(path)?.daemon } else { crate::service::daemon_executable()? };
+    let saved = installed(path).then(|| load(path).ok()).flatten();
+
+    let daemon = match saved {
+        Some(saved) => saved.daemon,
+        None => crate::service::daemon_executable()?,
+    };
 
     let target = launcher(&daemon);
     let temporary = target.with_file_name(".krabb-launcher.exe.tmp");
