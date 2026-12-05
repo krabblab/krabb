@@ -2542,7 +2542,7 @@ fn session_help() -> String {
         ("/session unarchive --all", "Restore every archived session."),
         (
             "/session delete <id>... [-y] [--deep]",
-            "Delete sessions for good; -y skips asking, --deep deletes their data too.",
+            "Delete sessions for good; --deep also deletes their data.",
         ),
         ("/session delete --all [-y] [--deep]", "Delete every session for good."),
         ("/new <id>", "Create and switch to a session."),
@@ -6710,13 +6710,13 @@ mod tests {
         assert!(sessions.contains("/session rename <new-id>"));
         assert!(sessions.contains("/session delete <id>... [-y] [--deep]"));
         assert!(sessions.contains("/session delete --all [-y] [--deep]"));
-        assert!(sessions.contains("--deep deletes their data too."));
+        assert!(sessions.contains("--deep also deletes their data."));
         assert!(sessions.contains("/new <id>"));
         assert!(!sessions.contains("/sessions"));
 
         let aligned_columns = [
             "List sessions, 10 per page, active first, then recent.",
-            "Delete sessions for good; -y skips asking, --deep deletes their data too.",
+            "Delete sessions for good; --deep also deletes their data.",
         ]
         .map(|description| sessions.lines().find_map(|line| line.find(description)).unwrap());
 

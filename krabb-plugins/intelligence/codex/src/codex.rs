@@ -776,9 +776,8 @@ impl Server {
         let mut text = String::new();
         let mut pending = String::new();
         let mut message_item: Option<String> = None;
-        let mut answer = String::new();
+        let mut parts: Vec<(Option<String>, String)> = Vec::new();
         let mut commentary = BTreeSet::new();
-        let mut answer_item: Option<String> = None;
         let mut calls = 0_usize;
         let mut notices = 0_usize;
         let mut stream_events = 0_usize;
@@ -856,10 +855,7 @@ impl Server {
                     }
 
                     append(delta, &mut text, &mut pending)?;
-
-                    if !item.is_some_and(|item| commentary.contains(item)) {
-                        answered(item, delta, &mut answer, &mut answer_item);
-                    }
+                    collect(item, delta, &mut parts);
                 }
             } else if value["method"] == "turn/completed" {
                 if value["params"]["threadId"] != thread {
@@ -876,7 +872,7 @@ impl Server {
                 // and keeps everything only when the turn had nothing else.
                 if let Some(final_text) = final_text(result) {
                     text = final_text;
-                } else if !answer.is_empty() {
+                } else if let Some(answer) = answer(&parts, &commentary) {
                     text = answer;
                 }
 
@@ -1145,18 +1141,25 @@ fn commentary_item<'a>(value: &'a Value, thread: &str, turn: &str) -> Option<&'a
         .flatten()
 }
 
-/// Adds DELTA of answer message ITEM to ANSWER, separating messages as the stream does. The
-/// response limit already bounds ANSWER, which never outgrows the streamed text.
-fn answered(item: Option<&str>, delta: &str, answer: &mut String, previous: &mut Option<String>) {
-    if let Some(item) = item {
-        if previous.as_deref().is_some_and(|previous| previous != item) {
-            answer.push_str("\n\n");
-        }
-
-        *previous = Some(item.to_owned());
+/// Adds DELTA of message ITEM to PARTS, one part per message in the order they streamed.
+/// The response limit already bounds PARTS, which never outgrow the streamed text.
+fn collect(item: Option<&str>, delta: &str, parts: &mut Vec<(Option<String>, String)>) {
+    match parts.last_mut() {
+        Some((last, text)) if last.as_deref() == item => text.push_str(delta),
+        _ => parts.push((item.map(str::to_owned), delta.to_owned())),
     }
+}
 
-    answer.push_str(delta);
+/// The streamed messages without COMMENTARY, whose phase may arrive only once a message
+/// completes, joined as the stream joins them.
+fn answer(parts: &[(Option<String>, String)], commentary: &BTreeSet<String>) -> Option<String> {
+    let kept = parts
+        .iter()
+        .filter(|(item, _)| !item.as_ref().is_some_and(|item| commentary.contains(item)))
+        .map(|(_, text)| text.as_str())
+        .collect::<Vec<_>>();
+
+    (!kept.is_empty()).then(|| kept.join("\n\n"))
 }
 
 fn tool_denial(
@@ -1773,7 +1776,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn a_streamed_answer_leaves_out_commentary_when_the_turn_lists_no_items() {
+    async fn a_streamed_answer_leaves_out_commentary_known_only_once_it_completes() {
         use std::time::{SystemTime, UNIX_EPOCH};
 
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
@@ -1793,8 +1796,9 @@ while IFS= read -r line; do
         *thread/start*) printf '%s\n' '{"id":2,"result":{"thread":{"id":"thread-1"}}}' ;;
         *turn/start*)
             printf '%s\n' '{"id":3,"result":{"turn":{"id":"turn-1"}}}'
-            printf '%s\n' '{"method":"item/started","params":{"item":{"id":"item-1","type":"agentMessage","phase":"commentary","text":""},"threadId":"thread-1","turnId":"turn-1"}}'
+            printf '%s\n' '{"method":"item/started","params":{"item":{"id":"item-1","type":"agentMessage","phase":null,"text":""},"threadId":"thread-1","turnId":"turn-1"}}'
             printf '%s\n' '{"method":"item/agentMessage/delta","params":{"delta":"Planning.","itemId":"item-1","threadId":"thread-1","turnId":"turn-1"}}'
+            printf '%s\n' '{"method":"item/completed","params":{"item":{"id":"item-1","type":"agentMessage","phase":"commentary","text":"Planning."},"threadId":"thread-1","turnId":"turn-1"}}'
             printf '%s\n' '{"method":"item/started","params":{"item":{"id":"item-2","type":"agentMessage","phase":"final_answer","text":""},"threadId":"thread-1","turnId":"turn-1"}}'
             printf '%s\n' '{"method":"item/agentMessage/delta","params":{"delta":"The answer.","itemId":"item-2","threadId":"thread-1","turnId":"turn-1"}}'
             printf '%s\n' '{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed","items":[]}}}'

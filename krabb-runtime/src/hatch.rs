@@ -264,14 +264,15 @@ pub(crate) fn parse(reply: &str) -> Result<Draft, String> {
 }
 
 /// Where the first line of TEXT that holds only MARKER starts and ends. A marker inside a
-/// sentence does not count, so prose that restates the format never splits the draft.
+/// sentence does not count, so prose that restates the format never splits the draft, while
+/// bold, heading, or code marks around a marker line, which models add, are allowed.
 fn marked(text: &str, marker: &str) -> Option<(usize, usize)> {
     let mut start = 0;
 
     for line in text.split_inclusive('\n') {
         let end = start + line.len();
 
-        if line.trim() == marker {
+        if line.trim().trim_matches(|c: char| matches!(c, '*' | '#' | '`' | ' ')) == marker {
             return Some((start, end));
         }
 
@@ -732,6 +733,12 @@ mod tests {
         assert!(parse(&draft(" ", klaw, "Done.")).unwrap_err().contains("KRAB.md is empty"));
         assert!(parse(&draft(krab, "", "Done.")).unwrap_err().contains("KLAW.md is empty"));
         assert!(parse(&draft(krab, klaw, " ")).unwrap_err().contains("summary"));
+
+        let marked = format!(
+            "**=== KRAB.md ===**\n{krab}\n### === KLAW.md ===\n{klaw}\n`=== SUMMARY ===`\nDone."
+        );
+
+        assert!(parse(&marked).is_ok());
 
         let restated = "Reply with `=== KRAB.md ===`, `=== KLAW.md ===`, and `=== SUMMARY ===`.";
 

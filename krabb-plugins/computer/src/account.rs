@@ -255,7 +255,7 @@ fn owner(arguments: &[OsString]) -> Result<u32, String> {
 
 /// Creates the standard account ACCOUNT; sysadminctl asks the person for its password.
 fn create(account: &str) -> Result<(), String> {
-    println!("{}", accent("▌ Desktop account"));
+    println!("{}", accent("▌ Desktop Account"));
     println!("Choose a password for {account} when asked.");
 
     run(Command::new("/usr/sbin/sysadminctl").args([

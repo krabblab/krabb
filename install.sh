@@ -377,7 +377,7 @@ if ! adopted=$("$prefix/bin/krabb" update --adopt "$channel" 2>&1); then
         *--adopt*) info "Krabb $version follows the channel its version implies." ;;
         *)
             info "Krabb could not record the $channel channel: $adopted"
-            info 'It follows the channel its version implies until you reinstall it.'
+            info 'It follows the channel its version implies until you uninstall and install it again.'
             ;;
     esac
 fi

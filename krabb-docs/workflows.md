@@ -255,10 +255,11 @@ explicit update command, or `"auto"` for staged startup updates. Keep explicit
 Git revisions pinned in production and review permission changes before
 accepting an update.
 
-To upgrade without `krabb update`, stop the service, rerun the installer with
-`KRABB_VERSION` set to the release, update plugins with `krabb plugin update -y`, and
-start the service. The new host migrates the home on first start and restores it if
-a migration fails. This path keeps no recovery point, so back up first.
+The installer refuses to install over an existing Krabb, so every upgrade goes through
+`krabb update`, which keeps a recovery point and restarts the service. To move to a
+version `krabb update` does not offer, such as an older one, [uninstall](#uninstall)
+Krabb, which keeps your home, and install that release; this path keeps no recovery
+point, so back up first.
 
 ## Backup And Restore
 

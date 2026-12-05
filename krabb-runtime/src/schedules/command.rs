@@ -399,20 +399,20 @@ Options:
   --at <DATE-TIME>          Run at "YYYY-MM-DD HH:MM" locally or RFC 3339.
   --every <DURATION>        Repeat every 5 minutes to 1 year.
   --cron <EXPRESSION>       Repeat on a five-field cron expression.
-  --timezone <AREA/CITY>    Timezone for local --at and cron; uses scheduler config.
-  --provider <ID>           Installed intelligence provider for each run.
+  --timezone <AREA/CITY>    Timezone for local --at and --cron times.
+  --provider <ID>           Provider for each run.
   --model <NAME>            Model to use for each run.
-  --name <NAME>             Selectable name: letters, numbers, hyphens, underscores, dots.
+  --name <NAME>             Name to use instead of the ID, without spaces.
   --missed <POLICY>         Downtime policy: skip, coalesce, or replay (max 5).
   --retries <COUNT>         Automatic retries with backoff (0 to 5, default: 0).
-  --on-failure <POLICY>     Recurring task policy: pause or continue (default: pause).
+  --on-failure <POLICY>     On failure, pause (default) or continue.
   --shell                   Enable shell if configured and tools are installed.
-  --to <DESTINATION>        Deliver the result to channel:private|group:chat[:thread]; repeatable.
-  --message-channel <ID>    Channel for an authorized message; use tui for a local session.
-  --message-chat <ID>       Recipient or TUI session ID (use tui-default for the default chat).
-  --message-kind <KIND>     Recipient type: private or group (use group for tui).
+  --to <DESTINATION>        Where to deliver the result; repeatable. See Notes.
+  --message-channel <ID>    Channel for the message, or tui.
+  --message-chat <ID>       Recipient, or a TUI session such as tui-default.
+  --message-kind <KIND>     private or group; group for tui.
   --message-thread <ID>     Optional message thread.
-  --plugin <ID>             Send the action to this scheduler instead of the primary.
+  --plugin <ID>             Scheduler to use instead of the primary one.
 
 History options:
   --raw                     Print the original JSONL history.
@@ -422,6 +422,8 @@ Notes:
   CLI-created tasks require --provider and --model; TUI tasks use the current
   provider and model. CLI tasks capture the current directory as their workspace.
   Names contain no spaces and can be used instead of IDs.
+  --to takes CHANNEL:private:CHAT or CHANNEL:group:CHAT, each with an optional
+  :THREAD, and can repeat.
   Scheduling requests activate immediately without a separate approval step.
   Use seconds (60s), minutes (5m), hours (2h), days (1d), weeks (1w), months
   (1mo), or years (1y); written units such as "1 month" also work. Months are

@@ -603,7 +603,7 @@ fn advice(detail: &str) -> (String, Option<&'static str>) {
 
         STALE => (
             "The running daemon is another Krabb build",
-            "Run this build with `krabb service restart`.",
+            "Restart the daemon to run this build, such as with `krabb service restart`.",
         ),
 
         "plugin commands have name conflicts" => (

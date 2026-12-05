@@ -912,7 +912,7 @@ pub(crate) fn runtime(value: serde_json::Value) -> Result<Runtime, PluginError> 
         })
         .collect();
 
-    // The build is printed to this terminal, so only a short plain label is kept.
+    // Only compared today, but kept short and plain in case a screen ever shows it.
     let build = value["build"]
         .as_str()
         .filter(|build| {

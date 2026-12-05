@@ -1577,7 +1577,7 @@ const TUI_COMMANDS: &[(&str, &str)] = &[
     ("/session archive --all", "Archive every saved session."),
     ("/session unarchive <id>", "Restore archived sessions."),
     ("/session unarchive --all", "Restore every archived session."),
-    ("/session delete <id>", "Delete sessions for good, with -y or --deep."),
+    ("/session delete <id>", "Delete sessions for good; --deep also deletes their data."),
     ("/session delete --all", "Delete every session for good."),
     ("/new <id>", "Create and switch to a session."),
     ("/tab new", "Open a new session, or the one named, in a tab."),

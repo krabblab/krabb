@@ -645,6 +645,7 @@ pub(crate) fn style_cli_help(help: &str) -> String {
                 | "Conditional Commands:"
                 | "Plugin Commands:"
         ) {
+            column = None;
             output.push_str(crate::style::accent_code());
             output.push_str(content);
             output.push_str("\x1b[0m");
@@ -680,9 +681,8 @@ pub(crate) fn style_cli_help(help: &str) -> String {
 
 /// Whether LINE continues the description of the row above, which starts at INDENT.
 fn wrapped(line: &str, indent: usize) -> bool {
-    line.len() > indent
-        && line[..indent].bytes().all(|byte| byte == b' ')
-        && line.as_bytes()[indent] != b' '
+    line.get(..indent).is_some_and(|start| start.bytes().all(|byte| byte == b' '))
+        && line.as_bytes().get(indent).is_some_and(|byte| *byte != b' ')
 }
 
 const CLAP_HELP: &str = "Print this message or the help of the given subcommand(s)";
@@ -699,7 +699,7 @@ pub(crate) fn cli_help_row_gap(line: &str) -> Option<usize> {
         return None;
     }
 
-    line[indent + 1..]
+    line.get(indent + 1..)?
         .match_indices("  ")
         .map(|(index, _)| indent + 1 + index)
         .find(|index| *index > indent + 1)
@@ -1057,6 +1057,8 @@ mod tests {
         assert!(super::wrapped("              from its environment variable.", column));
         assert!(!super::wrapped("  --json      Print the result as JSON.", column));
         assert!(!super::wrapped("", column));
+        assert!(!super::wrapped("  Notes ’ with a curly quote", 9));
+        assert_eq!(super::cli_help_row_gap("  ’ a row"), None);
 
         let help = super::style_cli_help(&format!("Commands:\n  help  {}\n", super::CLAP_HELP));
 

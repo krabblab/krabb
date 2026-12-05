@@ -1297,7 +1297,7 @@ fn an_earlier_daemon_is_flagged_and_restarted_first() {
 
     let next = super::status::next_action(&value).unwrap();
 
-    assert_eq!(next, "Run this build with `krabb service restart`.");
+    assert!(next.contains("`krabb service restart`"), "{next}");
 }
 
 #[test]

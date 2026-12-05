@@ -994,7 +994,7 @@ impl Guide {
         }
 
         let path = crate::service::service_path();
-        let stale = path.is_file() && self.stale().await;
+        let stale = path.is_file() && ours(&path) && self.stale().await;
 
         self.service_at(&path, stale)
     }
@@ -1282,6 +1282,17 @@ fn companion_failed(id: &str, error: &str) -> String {
     } else {
         format!("Could not install the {id} plugin: {reason}.\n{fix}")
     }
+}
+
+/// Whether the service at PATH starts this build's daemon, so a restart brings this build
+/// up; a service that starts another installation stays as it is.
+fn ours(path: &Path) -> bool {
+    let canonical = |path: &Path| std::fs::canonicalize(path).ok();
+
+    let theirs = crate::definition::executable(path).and_then(|theirs| canonical(&theirs));
+    let mine = crate::service::daemon_executable().ok().and_then(|mine| canonical(&mine));
+
+    theirs.is_some() && theirs == mine
 }
 
 /// The service actions that apply the service step: a stop first when the definition of an
