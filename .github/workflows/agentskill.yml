@@ -1,4 +1,6 @@
 name: Agentskill
+run-name: >-
+  ${{ format('ci(agentskill): validate agent guidance on {0}', github.ref_name) }}
 
 on:
   workflow_call:

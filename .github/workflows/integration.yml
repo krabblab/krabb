@@ -1,4 +1,6 @@
 name: Integration
+run-name: >-
+  ${{ format('test(integration): run plugin and container checks on {0}', github.ref_name) }}
 
 on:
   workflow_dispatch:

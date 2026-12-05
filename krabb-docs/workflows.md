@@ -294,7 +294,7 @@ irm https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.ps1 | iex
 Each release with attached installers also attaches its uninstallers, so you can run the
 one from your release instead, such as
 `https://github.com/krabblab/krabb/releases/download/v<version>/uninstall.sh` or
-`uninstall.ps1`. The commands above use the scripts on `main` until 0.1.0.
+`uninstall.ps1`. The commands above use the scripts on `main`, which carry every installer fix.
 
 To leave nothing of Krabb on the machine, purge it. Purging also deletes every folder of
 the Krabb home, in the standard system folders that [Storage](storage.md) lists or in

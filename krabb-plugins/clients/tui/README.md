@@ -100,9 +100,10 @@ updates appear.
 
 Attach images, PDFs, text or code files, and audio with `/attach <path>` or by
 pasting or dragging their absolute paths into the prompt, or attach a clipboard
-image with Ctrl+V (Alt+V where the terminal keeps Ctrl+V).
-Attachments appear in the prompt title until you send them; Backspace on an
-empty prompt removes the last one. Send them once Krabb's current turn ends. See
+image with Ctrl+V, or Alt+V on Windows, whose terminals keep Ctrl+V for text.
+Each attachment appears in the message as a placeholder such as `[Image #1]`,
+numbered within the session; Backspace after it removes it with its attachment.
+Send them once Krabb's current turn ends. See
 [Media](../../../krabb-docs/media.md) for what Krabb reads.
 
 Assistant replies display bold, italic, strikethrough, headings, and inline code

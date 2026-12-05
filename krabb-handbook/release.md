@@ -112,14 +112,10 @@ names another for either. Installers verify checksums before activation. A relea
 copy is frozen with the installer it shipped, so fix installer bugs on `main`, which every
 documented command uses and which installs any release. Krabb does not publish crates.
 
-`make bump` keeps the README's pre-release commands on the bumped version, whether they
-set `KRABB_VERSION` for the installer on `main` or fetch
-`releases/download/vX.Y.Z-rc.N/install.sh`. Releases published before this change have
-no attached installers, so the README switches to the release-download form with the
-bump of the first release that has them. Once 0.1.0 is published, point the README's
-commands at `https://github.com/krabblab/krabb/releases/latest/download/` and remove its
-pre-release note; `releases/latest` ignores pre-releases, so it cannot serve them before
-then.
+Since 0.1.0, the README installs with the installers on `main` and no version, so it
+always gets the newest stable release together with every installer fix. When the README
+names a version, as it did for release candidates, `make bump` keeps it on the bumped
+version, whether it sets `KRABB_VERSION` or fetches `releases/download/vX.Y.Z/install.sh`.
 
 ## Plugin Releases
 

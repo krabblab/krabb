@@ -13,7 +13,7 @@ Krabb keeps its core provider-neutral and adds capabilities through isolated
 plugins. Native agents use the Krabb runtime. External agents connect through
 ACP, agent collaboration uses A2A, and user interfaces connect through AG-UI.
 
-> Krabb is pre-release software. Commands and configuration may change
+> Krabb is early software. Commands and configuration may change
 > incompatibly before version 1.0.
 
 ## Table Of Contents
@@ -41,20 +41,6 @@ On Windows, in PowerShell:
 ```powershell
 irm https://raw.githubusercontent.com/krabblab/krabb/main/install.ps1 | iex
 ```
-
-> [!NOTE]
-> Until Krabb 0.1.0 is released, install the release candidate. Set `KRABB_VERSION` after
-> the pipe so it reaches `sh`, or export it first:
->
-> ```sh
-> curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | KRABB_VERSION=0.1.0-rc.14 sh
-> ```
->
-> In PowerShell, set it in the same window first:
->
-> ```powershell
-> $env:KRABB_VERSION = '0.1.0-rc.14'; irm https://raw.githubusercontent.com/krabblab/krabb/main/install.ps1 | iex
-> ```
 
 > [!NOTE]
 > Krabb's Windows build is not code-signed, so Windows 11's Smart App Control blocks it, and

@@ -11,7 +11,7 @@ Legend: ✅ read by Krabb · 📝 skipped, and Krabb is told what was skipped an
 | Input | Telegram | WhatsApp | Discord | Slack | Signal | TUI |
 |---|---|---|---|---|---|---|
 | Text | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Photo or image | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Ctrl+V or file |
+| Photo or image | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Ctrl+V, Alt+V, or file |
 | Image sent as a file | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ file |
 | GIF | ✅ first frame | 📝 sent as video | ✅ upload or GIF picker | ✅ upload or GIPHY | 📝 sent as video | ✅ file |
 | Sticker | ✅ | ✅ | ✅ (Lottie 📝) | — | ✅ | — |
@@ -33,9 +33,9 @@ What each ✅ needs:
   Text from a PDF or text file is cut off after 64 KiB.
 - **Signal stickers** need `signal-cli` 0.13 or newer.
 - **TUI attachments**: use `/attach <path>`, paste or drag an absolute file path
-  into the prompt, or press Ctrl+V (Alt+V where the terminal keeps Ctrl+V) to
-  attach a clipboard image. Each attachment appears in the message as a placeholder
-  such as `[Image #1]`, so the text can refer to it; Backspace removes the placeholder
+  into the prompt, or press Ctrl+V, or Alt+V on Windows, whose terminals keep Ctrl+V
+  for text, to attach a clipboard image. Each attachment appears in the message as a
+  placeholder such as `[Image #1]`, numbered within the session, so the text can refer to it; Backspace removes the placeholder
   with its attachment. Clipboard images need a local display; over SSH, use `/attach`
   instead.
 

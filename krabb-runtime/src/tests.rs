@@ -7130,8 +7130,11 @@ fn cli_exposes_global_modes_and_aliases() {
         }
     ));
 
-    let tui_help =
-        super::external_command_help("tui", "Open the TUI; the Krabb daemon must be running.");
+    let tui_help = super::external_command_help(
+        "tui",
+        "Open the TUI; the Krabb daemon must be running.",
+        false,
+    );
 
     assert!(tui_help.contains("Usage: krabb tui [OPTIONS]"));
     assert!(tui_help.contains("daemon must be running"));
@@ -7141,12 +7144,44 @@ fn cli_exposes_global_modes_and_aliases() {
     assert!(super::external_command_help_requested("tui", &["tui".into(), "--help".into()]));
     assert!(!super::external_command_help_requested("codex", &["codex".into(), "help".into()]));
 
-    let codex_help =
-        super::external_command_help("codex", "Manage Codex sign-in and list available models.");
+    let codex_help = super::external_command_help(
+        "codex",
+        "Manage Codex sign-in and list available models.",
+        false,
+    );
 
     assert!(codex_help.contains("login [--device]"));
     assert!(codex_help.contains("  models            List models"));
     assert!(!codex_help.contains("models list"));
+    assert!(!codex_help.contains("setup"));
+
+    // Setup joins the command list before `help` and the closing hint, aligned with every row.
+    let codex_setup = super::external_command_help(
+        "codex",
+        "Manage Codex sign-in and list available models.",
+        true,
+    );
+
+    assert!(
+        codex_setup
+            .contains("Commands:\n  login [--device]       Sign in to your Codex account.\n")
+    );
+
+    assert!(codex_setup.contains(
+        "  models                 List models available to this Codex account.\n  \
+         setup [--no-activate]  Securely configure declared secrets and settings.\n  \
+         help                   Show this help.\n\nRun `krabb codex <command> --help`"
+    ));
+
+    assert!(codex_setup.ends_with("for command-specific help."));
+
+    let telegram_setup = super::external_command_help("telegram", "Talk on Telegram.", true);
+
+    assert_eq!(
+        telegram_setup,
+        "Talk on Telegram.\n\nUsage: krabb telegram [ARGUMENTS]...\n\nCommands:\n  \
+         setup [--no-activate]  Securely configure declared secrets and settings."
+    );
 
     assert!(
         super::external_command_output(&serde_json::json!({"text": "Signed in."}), false)
@@ -7161,7 +7196,7 @@ fn cli_exposes_global_modes_and_aliases() {
     );
 
     assert!(
-        super::external_command_help("memory", "Manage memory.")
+        super::external_command_help("memory", "Manage memory.", false)
             .starts_with("Manage memory.\n\nUsage: krabb memory [ARGUMENTS]...")
     );
 

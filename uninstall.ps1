@@ -244,13 +244,24 @@ if ($Purge -and -not $Yes) {
 function Remove-Krabb([string] $Path) {
     if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return }
 
-    try {
-        Remove-Item -LiteralPath $Path -Recurse -Force
-    } catch {
-        # A daemon running as another account, such as an earlier service, hides its path from
-        # this user, so only an administrator can end it.
-        Stop-Uninstall ("Could not remove $Path, which is still in use. End krabb-daemon.exe in " +
-            "Task Manager, or run this again as an administrator.")
+    # Windows keeps an executable locked for a moment after its process ends, so a removal
+    # retries for a few seconds before it reports the file as in use.
+    $deadline = (Get-Date).AddSeconds(10)
+
+    while ($true) {
+        try {
+            Remove-Item -LiteralPath $Path -Recurse -Force
+            break
+        } catch {
+            # A daemon running as another account, such as an earlier service, hides its path
+            # from this user, so only an administrator can end it.
+            if ((Get-Date) -ge $deadline) {
+                Stop-Uninstall ("Could not remove $Path, which is still in use. End " +
+                    "krabb-daemon.exe in Task Manager, or run this again as an administrator.")
+            }
+
+            Start-Sleep -Milliseconds 500
+        }
     }
 
     $removed.Add($Path)
@@ -321,6 +332,12 @@ foreach ($credentials in $serviceCredentials, $env:KRABB_CREDENTIALS, $dataCrede
     } catch {
         continue
     }
+}
+
+# Stopping a daemon that does not answer waits for it, so say why nothing is printed yet.
+if ($owned -or $ownedTask) {
+    Start-Section
+    Write-Uninstall "Stopping the background service, which can take up to a minute."
 }
 
 if ($owned) {
