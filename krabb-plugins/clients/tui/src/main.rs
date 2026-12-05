@@ -2420,7 +2420,7 @@ fn has_capability(home: &str, capability: &str) -> bool {
 
 fn command_help(home: &str, has_model: bool, daemon: bool) -> String {
     let commands = [
-        ("/help", "Show commands available in this session."),
+        ("/help", "Show the commands you can use here."),
         ("/reply last <message>", "Answer the last message, quoting it as context."),
         ("/reply <message-id> <message>", "Answer the message with this ID, quoting it."),
         ("/task", "List saved tasks."),
@@ -2429,13 +2429,13 @@ fn command_help(home: &str, has_model: bool, daemon: bool) -> String {
         ("/task cancel <id>", "Cancel a task."),
         ("/task approve <id>", "Approve a task's pending action."),
         ("/task deny <id>", "Deny a task's pending action."),
-        ("/task steer <id> <instruction>", "Redirect a task."),
-        ("/task defer <id> <time> <timezone>", "Delay a task."),
+        ("/task steer <id> <instruction>", "Give a task new instructions."),
+        ("/task defer <id> <time> <timezone>", "Run a task later."),
         ("/task extend <id> <minutes>", "Give a task more time."),
-        ("/history list", "List saved TUI input history."),
-        ("/history clear", "Clear saved TUI input history."),
-        ("/status", "Show the runtime, intelligence, channels, and plugins."),
-        ("/plugin <page>", "Browse installed plugins."),
+        ("/history list", "List your recent inputs."),
+        ("/history clear", "Clear your saved inputs."),
+        ("/status", "Show the health of Krabb and its plugins."),
+        ("/plugin <page>", "List installed plugins, by page."),
         ("/session help", "Show session commands."),
         ("/new <id>", "Create and switch to a session."),
         ("/tab new", "Open a new session, or the one named, in a tab."),
@@ -2444,12 +2444,12 @@ fn command_help(home: &str, has_model: bool, daemon: bool) -> String {
         ("/tab prev", "Show the previous tab."),
         ("/tab <n>", "Show the tab with this number."),
         ("/tab <name>", "Show the tab with this session."),
-        ("/workspace", "Show this session's filesystem root."),
-        ("/workspace <path>", "Set this session's filesystem root."),
-        ("/workspace reset", "Reset this session's filesystem root."),
+        ("/workspace", "Show this session's workspace folder."),
+        ("/workspace <path>", "Set this session's workspace folder."),
+        ("/workspace reset", "Use the default workspace folder again."),
         ("/clear", "Clear this session's conversation."),
-        ("/statusline", "Choose which details appear in the bottom statusline."),
-        ("/statusline reset", "Show the default statusline details."),
+        ("/statusline", "Choose the statusline details."),
+        ("/statusline reset", "Restore the default statusline."),
         ("/animation", "Show the typewriter animation setting."),
         ("/animation on", "Turn the typewriter animation on."),
         ("/animation off", "Turn the typewriter animation off."),
@@ -2460,7 +2460,7 @@ fn command_help(home: &str, has_model: bool, daemon: bool) -> String {
     let mut command_rows = commands.to_vec();
 
     if daemon {
-        command_rows.push(("!<command>", "Run a shell command directly in this session."));
+        command_rows.push(("!<command>", "Run a shell command in this session."));
     }
 
     let mut sections = vec![format!("Commands:\n{}", format_help_rows(&command_rows))];
@@ -2468,7 +2468,7 @@ fn command_help(home: &str, has_model: bool, daemon: bool) -> String {
 
     if has_model {
         conditional.extend(MODEL_COMMANDS);
-        conditional.push(("/compact", "Summarize older turns and keep recent conversation."));
+        conditional.push(("/compact", "Summarize older messages to free context."));
     }
 
     if daemon && has_model {
@@ -2477,11 +2477,11 @@ fn command_help(home: &str, has_model: bool, daemon: bool) -> String {
 
     if daemon && has_capability(home, "tool") {
         conditional.extend([
-            ("/approval", "Show approval policy."),
-            ("/approvals", "List pending tool approvals."),
-            ("/approve <id>", "Approve a pending tool action."),
-            ("/always <id>", "Approve it and stop asking for the same action here."),
-            ("/deny <id>", "Deny a pending tool action."),
+            ("/approval", "Show when Krabb asks before acting."),
+            ("/approvals", "List actions waiting for approval."),
+            ("/approve <id>", "Approve a waiting action."),
+            ("/always <id>", "Approve, and stop asking for this action here."),
+            ("/deny <id>", "Deny a waiting action."),
         ]);
     }
 
@@ -2502,21 +2502,18 @@ fn command_help(home: &str, has_model: bool, daemon: bool) -> String {
     }
 
     if daemon && has_capability(home, "store") {
-        conditional.push(("/data", "Manage session-scoped SQLite values and structured data."));
+        conditional.push(("/data", "Manage this session's stored data."));
     }
 
     if !conditional.is_empty() {
-        sections.push(format!(
-            "Conditional commands (shown only when usable):\n{}",
-            format_help_rows(&conditional)
-        ));
+        sections.push(format!("Conditional Commands:\n{}", format_help_rows(&conditional)));
     }
 
     sections.push(
-        "Plugin commands run in the CLI: krabb <command>.\nPage Up/Down scroll the conversation, \
-        and the mouse wheel scrolls the pane under the pointer.\nHold Shift while dragging to \
-        select and copy text.\nCtrl+O adds a message line, and so do Shift+Enter and Alt+Enter \
-        where the terminal reports them."
+        "Plugin commands run in the terminal as krabb <command>.\nPage Up and Page Down \
+        scroll the conversation; the mouse wheel scrolls the pane under the pointer.\nHold Shift \
+        while dragging to select text.\nCtrl+O starts a new line, as do Shift+Enter and \
+        Alt+Enter where the terminal supports them."
             .into(),
     );
 
@@ -2545,10 +2542,10 @@ fn session_help() -> String {
         ("/session unarchive --all", "Restore every archived session."),
         (
             "/session delete <id>... [-y] [--deep]",
-            "Permanently delete sessions, and --deep also removes local and shared session data.",
+            "Delete sessions for good; --deep also deletes their data.",
         ),
-        ("/session delete --all [-y] [--deep]", "Permanently delete every session."),
-        ("/new <id>", "Create and switch to a session (shortcut)."),
+        ("/session delete --all [-y] [--deep]", "Delete every session for good."),
+        ("/new <id>", "Create and switch to a session."),
     ];
 
     format!("Manage sessions.\n\nCommands:\n{}\n> ", format_help_rows(&commands))
@@ -2559,10 +2556,10 @@ fn model_help() -> String {
         "Manage the selected model.\n\nCommands:\n{}\n> ",
         format_help_rows(&[
             ("/model help", "Show this help."),
-            ("/model list", "List Codex models (when Codex is selected)."),
+            ("/model list", "List the available models."),
             ("/model show", "Show the selected model."),
             ("/model set <id>", "Select a model."),
-            ("/model <id>", "Select a model (shortcut)."),
+            ("/model <id>", "Select a model."),
         ])
     )
 }
@@ -6026,7 +6023,7 @@ fn unknown_command(line: &str) -> String {
 
 /// Changes the Krabb's personality through the runtime's shared `/hatch` command.
 pub(crate) const HATCH_COMMANDS: [(&str, &str); 2] = [
-    ("/hatch <what to change>", "Change my name, personality, and writing style."),
+    ("/hatch <what to change>", "Change my name, personality, or writing style."),
     ("/hatch undo", "Go back to my previous personality."),
 ];
 
@@ -6674,15 +6671,15 @@ mod tests {
         assert!(!basic.contains("/compact"));
         assert!(!basic.contains("/model [id]"));
         assert!(!basic.contains("/deliveries"));
-        assert!(basic.contains("Plugin commands run in the CLI: krabb <command>."));
-        assert!(basic.contains("Page Up/Down scroll the conversation"));
-        assert!(basic.contains("Ctrl+O adds a message line, and so do Shift+Enter and Alt+Enter"));
+        assert!(basic.contains("Plugin commands run in the terminal as krabb <command>."));
+        assert!(basic.contains("Page Up and Page Down scroll the conversation"));
+        assert!(basic.contains("Ctrl+O starts a new line, as do Shift+Enter and Alt+Enter"));
 
         let description_columns = basic
             .lines()
             .filter_map(|line| {
-                if line.contains("Set this session's filesystem root.")
-                    || line.contains("Choose which details appear in the bottom statusline.")
+                if line.contains("Set this session's workspace folder.")
+                    || line.contains("Choose the statusline details.")
                 {
                     line.find("Set this").or_else(|| line.find("Choose"))
                 } else {
@@ -6700,8 +6697,8 @@ mod tests {
         assert!(model_commands.contains("/compact"));
         assert!(model_commands.contains("/plugin <page>"));
         assert!(model_commands.lines().all(|line| !line.contains('|')), "{model_commands}");
-        assert!(model_commands.contains("Conditional commands (shown only when usable):"));
-        assert!(model_commands.contains("\n\nPlugin commands run in the CLI:"));
+        assert!(model_commands.contains("Conditional Commands:"));
+        assert!(model_commands.contains("\n\nPlugin commands run in the terminal"));
         assert!(!model_commands.contains("`krabb"));
         assert!(super::model_help().contains("/model list"));
 
@@ -6713,13 +6710,13 @@ mod tests {
         assert!(sessions.contains("/session rename <new-id>"));
         assert!(sessions.contains("/session delete <id>... [-y] [--deep]"));
         assert!(sessions.contains("/session delete --all [-y] [--deep]"));
-        assert!(sessions.contains("--deep also removes local and shared session data."));
+        assert!(sessions.contains("--deep also deletes their data."));
         assert!(sessions.contains("/new <id>"));
         assert!(!sessions.contains("/sessions"));
 
         let aligned_columns = [
             "List sessions, 10 per page, active first, then recent.",
-            "Permanently delete sessions, and --deep also removes local and shared session data.",
+            "Delete sessions for good; --deep also deletes their data.",
         ]
         .map(|description| sessions.lines().find_map(|line| line.find(description)).unwrap());
 
@@ -6730,12 +6727,15 @@ mod tests {
     fn conditional_command_descriptions_share_one_indented_column() {
         let rows = super::format_help_rows(&[
             ("/schedule add <timing> <text>", "Manage the selected model."),
-            ("/approval", "Show approval policy."),
-            ("/approvals", "List pending tool approvals."),
+            ("/approval", "Show when Krabb asks before acting."),
+            ("/approvals", "List actions waiting for approval."),
         ]);
 
-        let descriptions =
-            ["Manage the selected model.", "Show approval policy.", "List pending tool approvals."];
+        let descriptions = [
+            "Manage the selected model.",
+            "Show when Krabb asks before acting.",
+            "List actions waiting for approval.",
+        ];
 
         let description_columns = rows
             .lines()

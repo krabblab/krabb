@@ -67,16 +67,23 @@ function Install-Plugin([string] $Id) {
 
 if ($env:KRABB_PROVISION_INSTALL -ne "0") {
     Write-Step "Install Krabb"
-    $installer = "https://github.com/krabblab/krabb/releases/latest/download/install.ps1"
-    Invoke-RestMethod $installer | Invoke-Expression
 
-    # The installer adds its folder to the PATH of new terminals, so this one adds it itself.
     $bin = if ($env:KRABB_PREFIX) {
         Join-Path $env:KRABB_PREFIX "bin"
     } else {
         Join-Path $env:LOCALAPPDATA "Krabb\bin"
     }
 
+    # The installer refuses an existing Krabb, which only `krabb update` changes, so a second
+    # run provisions the installed one.
+    if (Test-Path -LiteralPath (Join-Path $bin "krabb.exe") -PathType Leaf) {
+        Write-Output "Krabb is already installed in $bin; update it with ``krabb update``."
+    } else {
+        $installer = "https://github.com/krabblab/krabb/releases/latest/download/install.ps1"
+        Invoke-RestMethod $installer | Invoke-Expression
+    }
+
+    # The installer adds its folder to the PATH of new terminals, so this one adds it itself.
     if (($env:Path -split ";") -notcontains $bin) { $env:Path = "$bin;$env:Path" }
 }
 

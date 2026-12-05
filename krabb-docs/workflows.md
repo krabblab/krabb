@@ -38,7 +38,8 @@ krabb status
 To pin exactly what you install, as in CI, scripts, or a fleet of machines, use the
 installer attached to that release instead of the one on `main`, with the release you want
 in place of `v0.1.0`. It installs that release without `KRABB_VERSION`, and the release's
-`SHA256SUMS` covers it:
+`SHA256SUMS` covers it. Installers refuse to install over an existing Krabb, so
+[uninstall](#uninstall) it first, which keeps your home:
 
 ```sh
 curl -fsSL https://github.com/krabblab/krabb/releases/download/v0.1.0/install.sh | sh
@@ -254,10 +255,11 @@ explicit update command, or `"auto"` for staged startup updates. Keep explicit
 Git revisions pinned in production and review permission changes before
 accepting an update.
 
-To upgrade without `krabb update`, stop the service, rerun the installer with
-`KRABB_VERSION` set to the release, update plugins with `krabb plugin update -y`, and
-start the service. The new host migrates the home on first start and restores it if
-a migration fails. This path keeps no recovery point, so back up first.
+The installer refuses to install over an existing Krabb, so every upgrade goes through
+`krabb update`, which keeps a recovery point and restarts the service. To move to a
+version `krabb update` does not offer, such as an older one, [uninstall](#uninstall)
+Krabb, which keeps your home, and install that release; this path keeps no recovery
+point, so back up first.
 
 ## Backup And Restore
 

@@ -1273,6 +1273,34 @@ async fn injects_only_the_current_conversations_bounded_memory_index() {
 }
 
 #[test]
+fn an_earlier_daemon_is_flagged_and_restarted_first() {
+    let current = super::plugins::runtime(serde_json::json!({
+        "items": [],
+        "build": super::version_label(),
+    }))
+    .unwrap();
+
+    let earlier = super::plugins::runtime(serde_json::json!({"items": []})).unwrap();
+
+    let odd =
+        super::plugins::runtime(serde_json::json!({"items": [], "build": "x\u{1b}[2J"})).unwrap();
+
+    assert!(!current.stale());
+    assert!(earlier.stale() && earlier.build.is_none());
+    assert!(odd.build.is_none());
+
+    let value = serde_json::json!({
+        "health": "unhealthy",
+        "health_details": ["the running daemon is another build"],
+        "plugin_states": [{"id": "codex", "state": "failed to start", "next": "x"}],
+    });
+
+    let next = super::status::next_action(&value).unwrap();
+
+    assert!(next.contains("`krabb service restart`"), "{next}");
+}
+
+#[test]
 fn status_reads_as_a_tree_with_one_next_action() {
     let value = serde_json::json!({
         "version": super::VERSION,
@@ -7078,7 +7106,7 @@ fn cli_exposes_global_modes_and_aliases() {
     assert!(tui_help.contains("Usage: krabb tui [OPTIONS]"));
     assert!(tui_help.contains("daemon must be running"));
     assert!(tui_help.contains("--once <prompt>"));
-    assert!(tui_help.contains("environment, config, or default"));
+    assert!(tui_help.contains("instead of the configured one."));
     assert!(super::external_command_help_requested("tui", &["tui".into(), "help".into()]));
     assert!(super::external_command_help_requested("tui", &["tui".into(), "--help".into()]));
     assert!(!super::external_command_help_requested("codex", &["codex".into(), "help".into()]));
@@ -7104,7 +7132,7 @@ fn cli_exposes_global_modes_and_aliases() {
 
     assert!(
         super::external_command_help("memory", "Manage memory.")
-            .contains("Usage: krabb memory [arguments...]")
+            .starts_with("Manage memory.\n\nUsage: krabb memory [ARGUMENTS]...")
     );
 
     assert_eq!(super::external_command_args("memory", &["--help".into()]), ["help"]);
@@ -7223,7 +7251,7 @@ fn cli_exposes_global_modes_and_aliases() {
 
     let help = Cli::command().render_help().to_string();
 
-    assert!(help.contains("Initialize Krabb configuration and its global workspace."));
+    assert!(help.contains("Set up Krabb step by step, or run single steps."));
     assert!(help.contains("-h, --help"));
     assert!(help.contains("alias: -H"));
     assert!(help.contains("-v, --version"));

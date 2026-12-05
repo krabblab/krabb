@@ -618,11 +618,17 @@ pub(crate) fn cli_colors_enabled() -> bool {
 }
 
 pub(crate) fn style_cli_help(help: &str) -> String {
+    // clap writes the help subcommand's line itself, in its own words and without a period.
+    let help = help.replace(CLAP_HELP, "Show the help of a command.");
+
     if !cli_colors_enabled() {
-        return help.to_owned();
+        return help;
     }
 
     let mut output = String::with_capacity(help.len() + 64);
+
+    // Where the last row's description starts, so its wrapped lines stay in the same style.
+    let mut column = None;
 
     for line in help.split_inclusive('\n') {
         let (content, newline) =
@@ -631,6 +637,7 @@ pub(crate) fn style_cli_help(help: &str) -> String {
         if matches!(
             content,
             "Commands:"
+                | "Arguments:"
                 | "Options:"
                 | "Notes:"
                 | "Timing:"
@@ -638,6 +645,7 @@ pub(crate) fn style_cli_help(help: &str) -> String {
                 | "Conditional Commands:"
                 | "Plugin Commands:"
         ) {
+            column = None;
             output.push_str(crate::style::accent_code());
             output.push_str(content);
             output.push_str("\x1b[0m");
@@ -646,13 +654,22 @@ pub(crate) fn style_cli_help(help: &str) -> String {
             output.push_str("Usage:\x1b[0m \x1b[1m");
             output.push_str(usage);
             output.push_str("\x1b[0m");
+        } else if let Some(indent) = column.filter(|indent| wrapped(content, *indent)) {
+            output.push_str(&content[..indent]);
+            output.push_str("\x1b[90m");
+            output.push_str(&content[indent..]);
+            output.push_str("\x1b[0m");
         } else if let Some(gap) = cli_help_row_gap(content) {
+            let start = content.len() - content[gap..].trim_start().len();
+
+            column = Some(start);
             output.push_str("\x1b[1m");
             output.push_str(&content[..gap]);
             output.push_str("\x1b[0m\x1b[90m");
             output.push_str(&content[gap..]);
             output.push_str("\x1b[0m");
         } else {
+            column = None;
             output.push_str(content);
         }
 
@@ -661,6 +678,28 @@ pub(crate) fn style_cli_help(help: &str) -> String {
 
     output
 }
+
+/// Whether LINE continues the description of the row above, which starts at INDENT.
+fn wrapped(line: &str, indent: usize) -> bool {
+    line.get(..indent).is_some_and(|start| start.bytes().all(|byte| byte == b' '))
+        && line.as_bytes().get(indent).is_some_and(|byte| *byte != b' ')
+}
+
+/// Prints a clap help screen through `style_cli_help`. A reader that closed the pipe early,
+/// as `| head` does, is no error worth reporting.
+pub(crate) fn print_help(help: &impl std::fmt::Display, stderr: bool) {
+    use std::io::Write;
+
+    let text = style_cli_help(&help.to_string());
+
+    let _ = if stderr {
+        std::io::stderr().write_all(text.as_bytes())
+    } else {
+        std::io::stdout().write_all(text.as_bytes())
+    };
+}
+
+const CLAP_HELP: &str = "Print this message or the help of the given subcommand(s)";
 
 pub(crate) fn cli_help_row_gap(line: &str) -> Option<usize> {
     let trimmed = line.trim_start();
@@ -674,7 +713,7 @@ pub(crate) fn cli_help_row_gap(line: &str) -> Option<usize> {
         return None;
     }
 
-    line[indent + 1..]
+    line.get(indent + 1..)?
         .match_indices("  ")
         .map(|(index, _)| indent + 1 + index)
         .find(|index| *index > indent + 1)
@@ -683,7 +722,7 @@ pub(crate) fn cli_help_row_gap(line: &str) -> Option<usize> {
 pub(crate) fn external_command_help(name: &str, description: &str) -> String {
     if name == krabb_core::client::TUI {
         return format!(
-            "{description}\n\nUsage: krabb tui [OPTIONS]\n\nOptions:\n  --once <prompt>   Send one prompt without opening the full-screen interface\n  --session <id>    Select a session (default: tui)\n  --model <name>    Select the model (default: environment, config, or default)\n  --plugin <id>     Select the intelligence plugin (default: environment, config, or codex)\n  -h, --help        Print help"
+            "{description}\n\nUsage: krabb tui [OPTIONS]\n\nOptions:\n  --once <prompt>   Send one prompt and print the reply, without the full screen.\n  --session <id>    Session to open, by default tui.\n  --model <name>    Model to use instead of the configured one.\n  --plugin <id>     Provider to use instead of the configured one.\n  -h, --help        Print help."
         );
     }
 
@@ -693,7 +732,7 @@ pub(crate) fn external_command_help(name: &str, description: &str) -> String {
         );
     }
 
-    format!("Usage: krabb {name} [arguments...]\n{description}")
+    format!("{description}\n\nUsage: krabb {name} [ARGUMENTS]...")
 }
 
 pub(crate) fn external_command_help_requested(name: &str, args: &[String]) -> bool {
@@ -1022,6 +1061,25 @@ fn stdio_relay(relay: tokio::sync::mpsc::UnboundedSender<Request>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn help_rows_keep_wrapped_descriptions_and_reword_the_help_subcommand() {
+        let row = "  --from-env  Read each value";
+
+        let gap = super::cli_help_row_gap(row).unwrap();
+        let column = row.len() - row[gap..].trim_start().len();
+
+        assert!(super::wrapped("              from its environment variable.", column));
+        assert!(!super::wrapped("  --json      Print the result as JSON.", column));
+        assert!(!super::wrapped("", column));
+        assert!(!super::wrapped("  Notes ’ with a curly quote", 9));
+        assert_eq!(super::cli_help_row_gap("  ’ a row"), None);
+
+        let help = super::style_cli_help(&format!("Commands:\n  help  {}\n", super::CLAP_HELP));
+
+        assert!(help.contains("Show the help of a command."));
+        assert!(!help.contains(super::CLAP_HELP));
+    }
+
     #[test]
     fn timed_out_commands_name_their_limit_and_next_action() {
         let error = krabb_core::Error::Io(std::io::Error::new(

@@ -31,8 +31,7 @@ const DETACHED_LIMIT: u64 = 64 * 1024;
 pub(super) struct Options {
     #[arg(
         value_name = "VERSION",
-        help = "Release to install, by default the latest one, or the latest pre-release on a \
-                pre-release."
+        help = "Release to install, by default the newest on your channel."
     )]
     version: Option<String>,
     #[arg(long, conflicts_with = "version", help = "Restore the retained recovery point.")]

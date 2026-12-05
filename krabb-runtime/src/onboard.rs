@@ -156,7 +156,7 @@ pub(crate) async fn run(args: InitArgs, json: bool) -> Result<(), Error> {
             Step::Preset => guide.preset(args.preset.as_deref())?,
             Step::Hatch => guide.hatch().await?,
             Step::Channel => guide.channel(args.channel.as_deref()).await?,
-            Step::Service => guide.service()?,
+            Step::Service => guide.service().await?,
         };
 
         match flow {
@@ -237,10 +237,9 @@ fn plan(args: &InitArgs, interactive: bool) -> Result<Vec<Step>, String> {
     Ok(steps)
 }
 
-/// A step's title after a Coral bar, which fills the line height so it looks centred in any
-/// font, with its place in the run when the run has several steps.
+/// A step's title, with its place in the run when the run has several steps.
 fn heading(title: &str, (number, total): (usize, usize), color: bool) -> String {
-    let title = accent(&format!("▌ {title}"), color);
+    let title = crate::style::title(title, color);
 
     match total {
         0 | 1 => title,
@@ -984,7 +983,7 @@ impl Guide {
         Ok(())
     }
 
-    fn service(&mut self) -> Result<Flow, Error> {
+    async fn service(&mut self) -> Result<Flow, Error> {
         self.require_home()?;
         self.section("Service");
 
@@ -994,11 +993,31 @@ impl Guide {
             return Ok(Flow::Next);
         }
 
-        self.service_at(&crate::service::service_path())
+        let path = crate::service::service_path();
+        let stale = path.is_file() && ours(&path) && self.stale().await;
+
+        self.service_at(&path, stale)
     }
 
-    /// Installs or starts the service at PATH, and leaves one that runs another home alone.
-    fn service_at(&mut self, path: &Path) -> Result<Flow, Error> {
+    /// Whether the service runs an earlier daemon, as it does after an install replaced the
+    /// binaries under it. Only a running service counts, so a daemon started by hand stays.
+    async fn stale(&self) -> bool {
+        let running = matches!(
+            crate::service::service_manager_state(),
+            Ok(crate::service::ServiceState::Active)
+        );
+
+        running
+            && crate::plugins::runtime_at(&self.root)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|runtime| runtime.stale())
+    }
+
+    /// Installs or starts the service at PATH, and leaves one that runs another home alone. A
+    /// STALE service restarts so it runs this build.
+    fn service_at(&mut self, path: &Path, stale: bool) -> Result<Flow, Error> {
         let installed = path.is_file();
 
         if installed && !crate::serves(path, &self.root) {
@@ -1038,7 +1057,9 @@ impl Guide {
 
         let silent = crate::service::ServiceReport::Silent;
 
-        for action in actions(installed && (write || patched)) {
+        let restarted = installed && stale && !write && !patched;
+
+        for action in actions(installed && (write || patched || stale)) {
             crate::service::service_action_with(path, *action, silent)?;
         }
 
@@ -1046,6 +1067,12 @@ impl Guide {
 
         if patched {
             self.done("Updated the background service so it finds Codex.");
+        }
+
+        if restarted {
+            let build = crate::version_label();
+
+            self.done(&format!("Restarted the background service so it runs Krabb {build}."));
         }
 
         self.done("Your Krabb runs as a background service.");
@@ -1257,9 +1284,20 @@ fn companion_failed(id: &str, error: &str) -> String {
     }
 }
 
+/// Whether the service at PATH starts this build's daemon, so a restart brings this build
+/// up; a service that starts another installation stays as it is.
+fn ours(path: &Path) -> bool {
+    let canonical = |path: &Path| std::fs::canonicalize(path).ok();
+
+    let theirs = crate::definition::executable(path).and_then(|theirs| canonical(&theirs));
+    let mine = crate::service::daemon_executable().ok().and_then(|mine| canonical(&mine));
+
+    theirs.is_some() && theirs == mine
+}
+
 /// The service actions that apply the service step: a stop first when the definition of an
-/// installed service changed, because only a fresh start reads it, then a start, which does
-/// nothing to a service that already runs.
+/// installed service or its daemon changed, because only a fresh start reads them, then a
+/// start, which does nothing to a service that already runs.
 fn actions(changed: bool) -> &'static [ServiceAction] {
     if changed { &[ServiceAction::Stop, ServiceAction::Start] } else { &[ServiceAction::Start] }
 }

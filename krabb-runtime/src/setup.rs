@@ -79,13 +79,11 @@ struct Answers {
 
 #[derive(Debug, Args)]
 pub(super) struct Options {
-    /// Installed plugin whose secrets and settings should be configured.
+    #[arg(value_name = "ID", help = "Installed plugin to set up.")]
     id: String,
-    /// Save credentials without contacting the running daemon.
-    #[arg(long)]
+    #[arg(long, help = "Save without restarting the plugin in the running daemon.")]
     no_activate: bool,
-    /// Read each secret and setting from its own environment variable instead of asking.
-    #[arg(long)]
+    #[arg(long, help = "Read each value from its environment variable instead of asking.")]
     from_env: bool,
     /// Suggested values that replace a setting's declared default, such as a local host.
     #[arg(skip)]
@@ -118,10 +116,9 @@ struct Setup {
 enum SetupCommand {
     /// Securely prompt for secrets and settings without starting the plugin first.
     Setup {
-        #[arg(long)]
+        #[arg(long, help = "Save without restarting the plugin in the running daemon.")]
         no_activate: bool,
-        /// Read each secret and setting from its own environment variable instead of asking.
-        #[arg(long)]
+        #[arg(long, help = "Read each value from its environment variable instead of asking.")]
         from_env: bool,
     },
 }
@@ -144,7 +141,7 @@ pub(super) async fn command(
             Err(error) if error.use_stderr() => return Err(error.into()),
 
             Err(error) => {
-                print!("{error}");
+                crate::print_help(&error.render(), false);
                 return Ok(());
             }
         };
@@ -575,7 +572,7 @@ fn read(echo: bool) -> Result<String, Error> {
     let _terminal = Terminal;
 
     crossterm::execute!(io::stderr(), crossterm::event::EnableBracketedPaste)?;
-    eprint!("|> ");
+    eprint!("{}", crate::style::prompt(crate::style::colors()));
     io::stderr().flush()?;
 
     input(echo, crossterm::event::read)

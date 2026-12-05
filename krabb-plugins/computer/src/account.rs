@@ -201,7 +201,7 @@ fn setup(arguments: &[OsString]) -> Result<(), String> {
 
     // macOS lets only a person turn on Screen Sharing and grant its permissions.
     println!();
-    println!("{}", accent("Screen Sharing"));
+    println!("{}", accent("▌ Screen Sharing"));
     println!("Turn on Screen Sharing in System Settings, General, Sharing, and allow {account}.");
 
     println!(
@@ -255,7 +255,7 @@ fn owner(arguments: &[OsString]) -> Result<u32, String> {
 
 /// Creates the standard account ACCOUNT; sysadminctl asks the person for its password.
 fn create(account: &str) -> Result<(), String> {
-    println!("{}", accent("Desktop account"));
+    println!("{}", accent("▌ Desktop Account"));
     println!("Choose a password for {account} when asked.");
 
     run(Command::new("/usr/sbin/sysadminctl").args([

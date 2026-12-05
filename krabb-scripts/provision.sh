@@ -67,10 +67,18 @@ plugin() {
 
 if [ "${KRABB_PROVISION_INSTALL:-1}" != 0 ]; then
     step "Install Krabb"
-    curl -fsSL https://github.com/krabblab/krabb/releases/latest/download/install.sh | sh
+    bin="${KRABB_PREFIX:-$HOME/.local}/bin"
+
+    # The installer refuses an existing Krabb, which only `krabb update` changes, so a second
+    # run provisions the installed one.
+    if [ -e "$bin/krabb" ]; then
+        printf '%s\n' "Krabb is already installed in $bin; update it with \`krabb update\`."
+    else
+        curl -fsSL https://github.com/krabblab/krabb/releases/latest/download/install.sh | sh
+    fi
 
     # The installer only suggests adding its folder to PATH, so this shell adds it itself.
-    PATH="${KRABB_PREFIX:-$HOME/.local}/bin:$PATH"
+    PATH="$bin:$PATH"
 fi
 
 step "Create the home"

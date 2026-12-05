@@ -19,7 +19,7 @@ pub(crate) async fn session_command(
                     | clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
             ) =>
         {
-            print!("{error}");
+            crate::print_help(&error.render(), false);
             return Ok(());
         }
 
@@ -48,7 +48,7 @@ pub(crate) async fn delivery_command(
                     | clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
             ) =>
         {
-            print!("{error}");
+            crate::print_help(&error.render(), false);
             return Ok(());
         }
 

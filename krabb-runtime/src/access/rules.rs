@@ -246,19 +246,28 @@ pub(crate) enum Command {
     List,
     #[command(about = "Approve a waiting request by its ID.")]
     Approve {
+        #[arg(help = "Request ID, as `krabb approval list` shows it.")]
         id: String,
         #[arg(long, help = "Also save a rule, as Always allow does.")]
         always: bool,
     },
     #[command(about = "Deny a waiting request by its ID.")]
-    Deny { id: String },
+    Deny {
+        #[arg(help = "Request ID, as `krabb approval list` shows it.")]
+        id: String,
+    },
     #[command(about = "Save a rule ahead of time for an exact command or path.")]
     Allow {
         #[arg(help = "The conversation, such as tui or telegram:42.")]
         place: String,
         #[arg(help = "shell_run or file_write.")]
         tool: String,
-        #[arg(long, conflicts_with = "path", required_unless_present = "path")]
+        #[arg(
+            long,
+            conflicts_with = "path",
+            required_unless_present = "path",
+            help = "The exact command to allow."
+        )]
         command: Option<String>,
         #[arg(long, help = "A path, or a folder followed by /** for everything below it.")]
         path: Option<String>,
@@ -266,7 +275,10 @@ pub(crate) enum Command {
     #[command(about = "List the saved rules.")]
     Rules,
     #[command(about = "Remove a saved rule by its ID.")]
-    Forget { id: String },
+    Forget {
+        #[arg(help = "Rule ID, as `krabb approval rules` shows it.")]
+        id: String,
+    },
 }
 
 /// Runs `krabb approval`. Answers need the running daemon; rules are saved through it when it

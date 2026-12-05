@@ -1136,7 +1136,7 @@ impl Drop for SourceRoot {
 
 #[derive(Debug, Args)]
 struct Name {
-    #[arg(help = "Identifier.")]
+    #[arg(value_name = "ID", help = "Plugin ID, such as codex or telegram.")]
     id: String,
     #[arg(short, long, help = "Skip the confirmation prompt.")]
     yes: bool,
@@ -1144,7 +1144,7 @@ struct Name {
 
 #[derive(Debug, Args)]
 struct PluginUninstall {
-    #[arg(required = true, value_name = "ID", help = "Plugin identifiers.")]
+    #[arg(required = true, value_name = "ID", help = "Plugin IDs to uninstall.")]
     ids: Vec<String>,
     #[arg(short, long, help = "Skip the confirmation prompt.")]
     yes: bool,
@@ -1162,19 +1162,19 @@ struct PluginRemove {
 
 #[derive(Debug, Args)]
 struct Id {
-    #[arg(help = "Identifier.")]
+    #[arg(value_name = "ID", help = "Plugin ID, such as codex or telegram.")]
     id: String,
 }
 
 #[derive(Debug, Args)]
 struct Ask {
-    #[arg(long, help = "Intelligence provider (overrides environment and config).")]
+    #[arg(long, help = "Provider to use instead of the configured one.")]
     provider: Option<String>,
-    #[arg(long, help = "Model identifier (overrides environment and config).")]
+    #[arg(long, help = "Model to use instead of the configured one.")]
     model: Option<String>,
-    #[arg(long, help = "Quoted message supplied as bounded reference context.")]
+    #[arg(long, help = "A message to quote as context for the prompt.")]
     quote: Option<String>,
-    #[arg(required = true, trailing_var_arg = true, help = "Prompt words.")]
+    #[arg(required = true, trailing_var_arg = true, help = "The prompt to send.")]
     prompt: Vec<String>,
 }
 
@@ -1681,9 +1681,21 @@ struct Update {
 fn usage_error(error: clap::Error, json: bool) -> ExitCode {
     use clap::error::ErrorKind;
 
-    let listing = matches!(error.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion);
+    // Every help screen goes through the one renderer that styles the top-level help, so
+    // descriptions read alike on each command.
+    if error.kind() == ErrorKind::DisplayHelp {
+        print_help(&error.render(), false);
+        return ExitCode::SUCCESS;
+    }
 
-    if !json || listing {
+    // A command run without its subcommand shows its help as clap does, on stderr and as a
+    // usage error, styled like the rest; with --json it stays one error document.
+    if !json && error.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand {
+        print_help(&error.render(), true);
+        return ExitCode::from(2);
+    }
+
+    if !json || error.kind() == ErrorKind::DisplayVersion {
         error.exit();
     }
 

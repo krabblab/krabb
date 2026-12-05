@@ -36,11 +36,9 @@ const REBASED: &[&str] =
 
 #[derive(clap::Args, Debug)]
 pub(crate) struct Args {
-    /// Delete the old folder once the moved home works.
-    #[arg(long)]
+    #[arg(long, help = "Delete the old folder once the moved home works.")]
     finish: bool,
-    /// Confirm deleting the old folder without asking.
-    #[arg(long, short = 'y')]
+    #[arg(long, short = 'y', help = "Delete the old folder without asking.")]
     yes: bool,
 }
 

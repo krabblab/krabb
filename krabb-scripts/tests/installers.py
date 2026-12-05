@@ -40,11 +40,8 @@ class Installers(unittest.TestCase):
 
         self.extension = '.exe' if WINDOWS else ''
 
-        self.installed = {name + self.extension: ('previous ' + name).encode()
-                          for name in ['krabb', 'krabb-daemon']}
-
-        for name, content in self.installed.items():
-            (self.bin / name).write_bytes(content)
+        self.names = [name + self.extension for name in ['krabb', 'krabb-daemon']]
+        self.installed = {}
 
         self.calls = self.root / 'delegated'
         delegate = self.root / ('delegate.cmd' if WINDOWS else 'delegate')
@@ -98,15 +95,30 @@ class Installers(unittest.TestCase):
         (self.release / 'SHA256SUMS').write_text(f'{expected}  {name}\n')
         return archive, digest, payload
 
-    def assert_unchanged(self):
+    def install_previous(self):
+        self.installed = {name: ('previous ' + name).encode() for name in self.names}
+
         for name, content in self.installed.items():
-            self.assertEqual((self.bin / name).read_bytes(), content, name)
+            (self.bin / name).write_bytes(content)
+
+    def assert_unchanged(self):
+        for name in self.names:
+            if name in self.installed:
+                self.assertEqual((self.bin / name).read_bytes(), self.installed[name], name)
+            else:
+                self.assertFalse((self.bin / name).exists(), name)
 
     def run_installer(self, plugin, script=INSTALLER, **env):
         executable = shutil.which('pwsh' if WINDOWS else 'sh')
 
         if not executable:
             self.skipTest('installer interpreter is unavailable')
+
+        # Each run installs afresh, since the installer refuses an existing Krabb, unless the
+        # test set up a previous installation on purpose.
+        if not self.installed:
+            for name in self.names:
+                (self.bin / name).unlink(missing_ok=True)
 
         args = [executable, '-NoProfile', '-File'] if WINDOWS else [executable]
 
@@ -126,13 +138,10 @@ class Installers(unittest.TestCase):
                            'Checksum verification failed')
 
                 self.assertIn(message, result.stderr)
-
-                for name, content in self.installed.items():
-                    self.assertEqual((self.bin / name).read_bytes(), content)
-
+                self.assert_unchanged()
                 self.assertFalse(self.calls.exists(), 'rejected download was delegated')
 
-    def test_valid_checksum_replaces_both_binaries(self):
+    def test_valid_checksum_installs_both_binaries(self):
         _, _, payload = self.artifact('core', 'valid')
         result = self.run_installer('core')
 
@@ -143,27 +152,23 @@ class Installers(unittest.TestCase):
 
         self.assertFalse(self.calls.exists())
 
-    @unittest.skipIf(WINDOWS, 'the recording krabb is a shell script')
-    def test_upgrades_update_the_installed_plugins_and_first_installs_do_not(self):
-        record = self.root / 'krabb calls'
-        recording = f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{record}"\n'.encode()
+    def test_an_existing_installation_is_refused_with_the_update_command(self):
+        self.install_previous()
+        self.artifact('core', 'valid')
 
-        self.artifact('core', 'valid', krabb=recording)
+        channels = [{}, {'KRABB_CHANNEL': 'unstable'},
+                    {'KRABB_CHANNEL': 'edge', 'KRABB_VERSION': ''}]
 
-        upgrade = self.run_installer('core')
+        for env in channels:
+            with self.subTest(env=env):
+                result = self.run_installer('core', **env)
 
-        self.assertEqual(upgrade.returncode, 0, upgrade.stdout + upgrade.stderr)
-        self.assertIn('plugin update --yes', record.read_text())
-
-        record.unlink()
-
-        for name in self.installed:
-            (self.bin / name).unlink()
-
-        first = self.run_installer('core')
-
-        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
-        self.assertNotIn('plugin update', record.read_text() if record.exists() else '')
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f'Krabb is already installed in {self.bin}.', result.stderr)
+                self.assertIn('Update it with `krabb update`.', result.stderr)
+                self.assertIn('then run this installer again', result.stderr)
+                self.assertNotIn('Downloading', result.stdout)
+                self.assert_unchanged()
 
     def test_unpinned_installs_take_the_latest_release_version(self):
         archive, _, payload = self.artifact('core', 'valid')
@@ -293,7 +298,6 @@ class Installers(unittest.TestCase):
             ({'KRABB_CHANNEL': 'nightly'}, "KRABB_CHANNEL 'nightly' is not a channel"),
             ({'KRABB_REF': 'main'}, 'set KRABB_CHANNEL=edge with it'),
             ({'KRABB_CHANNEL': 'edge'}, 'leave KRABB_VERSION unset'),
-            ({'KRABB_CHANNEL': 'edge', 'KRABB_VERSION': ''}, 'edge installs only where it is not'),
         ]
 
         for env, message in cases:
@@ -302,21 +306,6 @@ class Installers(unittest.TestCase):
 
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn(message, result.stderr)
-                self.assert_unchanged()
-
-    def test_an_edge_installation_never_moves_to_a_published_channel(self):
-        record = '{\n  "channel": "edge",\n  "branch": "main"\n}\n'
-
-        (self.bin / '.krabb-channel.json').write_text(record)
-        self.artifact('core', 'valid')
-
-        for channel in ['stable', 'unstable']:
-            with self.subTest(channel=channel):
-                result = self.run_installer('core', KRABB_CHANNEL=channel)
-
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn('follows the edge channel', result.stderr)
-                self.assertIn('uninstall', result.stderr)
                 self.assert_unchanged()
 
     def test_unpinned_installs_name_the_newest_prerelease_before_a_stable_one(self):
@@ -351,9 +340,7 @@ class Installers(unittest.TestCase):
         call = self.calls.read_text().split()
 
         self.assertEqual(call, ['plugin', 'install', 'tools', '--yes'])
-
-        for name, content in self.installed.items():
-            self.assertEqual((self.bin / name).read_bytes(), content)
+        self.assert_unchanged()
 
     def test_plugin_versions_are_passed_to_the_plugin_index(self):
         result = self.run_installer('tools@0.1.0', KRABB_VERSION='', KRABB_RELEASE_BASE='')

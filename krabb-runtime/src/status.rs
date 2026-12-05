@@ -33,6 +33,7 @@ pub(crate) fn status_with(
 
     let lock = load_lock_at(root)?;
     let installed = lock.plugins.len();
+    let stale = runtime.as_ref().is_some_and(Runtime::stale);
     let active = runtime.as_ref().map(|runtime| runtime.active.clone());
     let config = load_config_at(root).unwrap_or_default();
     let (model, _) = selection::current(&config, (None, None), (None, None));
@@ -71,7 +72,16 @@ pub(crate) fn status_with(
         .plugins
         .values()
         .any(|entry| entry.capabilities.iter().any(|capability| capability == "model"));
-    let health_details = explain(health_details, config_present, models_installed);
+    let mut health_details = explain(health_details, config_present, models_installed);
+
+    // An earlier daemon keeps running the old code after an upgrade, which explains other
+    // problems, so it leads.
+    if stale {
+        health_details.insert(0, STALE);
+    }
+
+    let health = if health_details.is_empty() { health } else { "unhealthy" };
+
     let daemon = if active.is_some() { "running" } else { "stopped" };
 
     let states = states(root, &lock, &configured, runtime);
@@ -323,6 +333,9 @@ pub(crate) fn status_health(
     (health, details)
 }
 
+/// The health detail of a daemon that runs another build than the installed `krabb`.
+const STALE: &str = "the running daemon is another build";
+
 /// Replaces a failed check with its cause and next command when the home is incomplete.
 pub(crate) fn explain(
     details: Vec<&'static str>,
@@ -492,6 +505,11 @@ pub(crate) fn next_action(value: &serde_json::Value) -> Option<String> {
         return Some("Undo the unfinished update with `krabb update --rollback`.".into());
     }
 
+    if value["health_details"].as_array().is_some_and(|details| details.iter().any(|d| d == STALE))
+    {
+        return advice(STALE).1.map(str::to_owned);
+    }
+
     let plugins = value["plugin_states"].as_array().into_iter().flatten();
 
     // A plugin that did not load also makes its capability "not ready", so its cause comes first.
@@ -582,6 +600,11 @@ fn advice(detail: &str) -> (String, Option<&'static str>) {
         "no channel is ready or the selected channel is not ready" => {
             ("No channel is ready", "Set one up with `krabb init channel`.")
         }
+
+        STALE => (
+            "The running daemon is another Krabb build",
+            "Restart the daemon to run this build, such as with `krabb service restart`.",
+        ),
 
         "plugin commands have name conflicts" => (
             "Plugin commands have name conflicts",

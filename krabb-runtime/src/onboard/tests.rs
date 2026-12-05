@@ -149,7 +149,7 @@ async fn steps_after_home_refuse_a_missing_home() {
         guide.provider(Some("openai")).await.err(),
         guide.channel(Some("none")).await.err(),
         guide.hatch().await.err(),
-        guide.service().err(),
+        guide.service().await.err(),
     ] {
         assert!(error.unwrap().to_string().contains("`krabb init home`"));
     }
@@ -451,6 +451,29 @@ fn without_a_terminal_a_blocked_tui_keeps_its_saved_approval() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+#[cfg(not(windows))]
+#[test]
+fn only_a_service_that_starts_this_build_counts_as_ours() {
+    let root = crate::tests::test_root("onboard-ours");
+    let service = root.join("units/krabb.service");
+
+    std::fs::create_dir_all(service.parent().unwrap()).unwrap();
+
+    let daemon = crate::service::daemon_executable().unwrap();
+
+    std::fs::write(&service, crate::service_text(&daemon, &[])).unwrap();
+
+    assert!(super::ours(&service));
+
+    std::fs::write(&service, crate::service_text(&root.join("krabb-daemon"), &[])).unwrap();
+
+    assert!(!super::ours(&service));
+
+    assert!(!super::ours(&root.join("missing.service")));
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 fn the_service_of_another_home_stays_as_it_is() {
     let root = crate::tests::test_root("onboard-other-service");
@@ -467,7 +490,7 @@ fn the_service_of_another_home_stays_as_it_is() {
 
     let mut guide = guide(root.clone());
 
-    assert!(matches!(guide.service_at(&service).unwrap(), Flow::Next));
+    assert!(matches!(guide.service_at(&service, true).unwrap(), Flow::Next));
     assert!(!guide.started);
     assert_eq!(std::fs::read_to_string(&service).unwrap(), text);
 
