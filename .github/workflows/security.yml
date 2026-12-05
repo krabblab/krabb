@@ -1,4 +1,6 @@
 name: Security
+run-name: >-
+  ${{ format('ci(security): audit dependencies on {0}', github.ref_name) }}
 
 on:
   workflow_call:

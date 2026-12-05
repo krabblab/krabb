@@ -1,4 +1,6 @@
 name: Check
+run-name: >-
+  ${{ format('ci(check): check the workspace on {0}', github.ref_name) }}
 
 on:
   workflow_dispatch:

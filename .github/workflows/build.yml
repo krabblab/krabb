@@ -1,4 +1,6 @@
 name: Build
+run-name: >-
+  ${{ format('build: build krabb for every target on {0}', github.ref_name) }}
 
 on:
   workflow_dispatch:
