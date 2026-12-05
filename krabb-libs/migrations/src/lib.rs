@@ -118,16 +118,19 @@ impl fmt::Display for Error {
                     write!(formatter, "{failed} ")?;
                 }
 
-                // A damaged journal or recovery point says itself to restore from a backup.
+                let detail = source.to_string();
+                let detail = detail.trim_end_matches('.');
+
+                // A damaged journal or recovery point already says to restore from a backup.
                 let next = match source.as_ref() {
                     Self::Io(error) | Self::Unsaved(error) => next_step(error),
-                    Self::Invalid(_) => "",
+                    _ if detail.contains("from a backup") => "",
                     _ => "Try again.",
                 };
 
                 write!(
                     formatter,
-                    "The home could not be put back from its recovery point: {source}. The \
+                    "The home could not be put back from its recovery point: {detail}. The \
                      recovery point stays in {BACKUP}, and the daemon does not start until it is \
                      restored.{}{next}",
                     if next.is_empty() { "" } else { " " }

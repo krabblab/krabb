@@ -512,3 +512,26 @@ fn a_restore_killed_halfway_is_finished_by_the_next_run() {
 
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn a_stuck_home_names_one_next_step_without_doubled_punctuation() {
+    let damaged = Error::Stuck {
+        failed: None,
+        source: Box::new(Error::Invalid(
+            "The migration journal .migration.json is not valid; restore the home from a backup."
+                .into(),
+        )),
+    };
+
+    let linked = Error::Stuck {
+        failed: None,
+        source: Box::new(Error::Invalid("data is a link, so it is not copied.".into())),
+    };
+
+    let damaged = damaged.to_string();
+    let linked = linked.to_string();
+
+    assert!(damaged.ends_with("does not start until it is restored."), "{damaged}");
+    assert!(linked.ends_with("restored. Try again."), "{linked}");
+    assert!(!damaged.contains("..") && !linked.contains(".."), "{damaged} {linked}");
+}
