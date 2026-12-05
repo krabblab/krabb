@@ -530,6 +530,13 @@ pub(crate) struct HatchArgs {
 pub(crate) struct DoctorArgs {
     #[arg(long, help = "Create missing safe local state without overwriting configuration.")]
     pub(crate) fix: bool,
+    #[arg(
+        long,
+        value_name = "FILE",
+        conflicts_with = "fix",
+        help = "Write a redacted diagnostic bundle to FILE for troubleshooting."
+    )]
+    pub(crate) bundle: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]

@@ -2146,7 +2146,7 @@ fn covers_runtime_helpers() {
         "init"
     );
 
-    assert_eq!(super::command_label(&Command::Doctor(DoctorArgs { fix: false })), "doctor");
+    assert_eq!(super::command_label(&Command::Doctor(DoctorArgs { fix: false, bundle: None })), "doctor");
     assert_eq!(super::command_label(&Command::Status(Output { json: false })), "status");
     assert_eq!(super::command_label(&Command::Version(Output { json: false })), "version");
 
@@ -6997,7 +6997,7 @@ fn cli_exposes_global_modes_and_aliases() {
 
     let cli = Cli::try_parse_from(["krabb", "doctor", "--fix"]).unwrap();
 
-    assert!(matches!(cli.command, Command::Doctor(DoctorArgs { fix: true })));
+    assert!(matches!(cli.command, Command::Doctor(DoctorArgs { fix: true, bundle: None })));
 
     let cli = Cli::try_parse_from(["krabb", "service", "status", "--json"]).unwrap();
 

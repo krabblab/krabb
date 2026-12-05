@@ -46,6 +46,7 @@ mod answer;
 pub(crate) mod approval;
 mod archive;
 mod bridge;
+mod bundle;
 mod channel;
 mod channels;
 mod choice;
@@ -2162,6 +2163,22 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     match cli.command {
         Command::Init(args) => onboard::run(args, json).await?,
         Command::Hatch(args) => hatch::run(args, &home(), json).await?,
+
+        Command::Doctor(DoctorArgs { bundle: Some(path), .. }) => {
+            let written = bundle::write(&home(), &path).await?;
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&written)?);
+            } else {
+                println!(
+                    "Wrote the diagnostic bundle to {} ({} bytes). It holds no conversations, \
+                     files, or credentials; read it before you share it.",
+                    path.display(),
+                    written["bytes"]
+                );
+            }
+        }
+
         Command::Doctor(args) => doctor(args.fix, json)?,
         Command::Config(args) => config_command(args.command, &home(), json).await?,
         Command::Access { command } => access::command::run(command, &home(), json)?,
