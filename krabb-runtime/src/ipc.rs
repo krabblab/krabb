@@ -2555,18 +2555,20 @@ async fn backup(request: &IpcRequest, state: &State) -> IpcResponse {
         })
         .unwrap_or_default();
 
-    let mut paused = Vec::new();
+    let mut asked = Vec::new();
     let mut live = Vec::new();
 
     for id in stateful {
         let Some(plugin) = state.plugins.get(&id).await else { continue };
 
         let pause = plugin.call(Request::call(request.id, "quiesce", json!({})));
+        let paused = tokio::time::timeout(QUIESCE_WAIT, pause).await;
 
-        match tokio::time::timeout(QUIESCE_WAIT, pause).await {
-            Ok(Ok(response)) if response.error.is_none() => paused.push(plugin),
-            _ => live.push(id),
+        if !matches!(paused, Ok(Ok(response)) if response.error.is_none()) {
+            live.push(id);
         }
+
+        asked.push(plugin);
     }
 
     let home = state.home.clone();
@@ -2579,7 +2581,8 @@ async fn backup(request: &IpcRequest, state: &State) -> IpcResponse {
     })
     .await;
 
-    for plugin in paused {
+    // A plugin that paused after its wait ran out must resume too.
+    for plugin in asked {
         let resume = plugin.call(Request::call(request.id, "resume", json!({})));
         let _ = tokio::time::timeout(QUIESCE_WAIT, resume).await;
     }

@@ -119,8 +119,12 @@ fn verify_refuses_a_changed_missing_or_escaping_file() {
     let mut manifest: Manifest =
         serde_json::from_slice(&fs::read(destination.join(MANIFEST)).unwrap()).unwrap();
 
-    manifest.files =
-        vec![Entry { path: "data/../../etc/passwd".into(), size: 0, sha256: String::new() }];
+    manifest.files = vec![Entry {
+        path: "data/../../etc/passwd".into(),
+        size: 0,
+        sha256: String::new(),
+        executable: false,
+    }];
 
     write_manifest(&destination, &manifest).unwrap();
 
@@ -200,6 +204,88 @@ fn a_backup_never_overwrites_or_lands_loose_in_the_data_folder() {
     let error = create(&layout, &full, &CreateArgs::default(), None, Vec::new()).unwrap_err();
 
     assert!(error.to_string().ends_with("is not empty, so the backup did not start."));
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_backup_may_list_only_what_create_writes() {
+    for path in [
+        "config/config.toml",
+        "config/plugins.lock",
+        "data/data/sessions/index.json",
+        "data/workspace/notes.md",
+        SECRETS,
+    ] {
+        assert!(allowed(path, false), "{path}");
+    }
+
+    for path in [
+        "config/service.xml",
+        "data/../outside",
+        "data/..\\..\\outside",
+        "data/C:/outside",
+        "data/credentials.json",
+        "data/run/ipc.token",
+        "data/updates/recovery/point.json",
+        "data/backups/krabb-old/manifest.json",
+        "data/plugins/echo/bin/krabb-plugin-echo",
+        "other/file",
+    ] {
+        assert!(!allowed(path, false), "{path}");
+    }
+
+    assert!(allowed("data/plugins/echo/bin/krabb-plugin-echo", true));
+}
+
+#[cfg(unix)]
+#[test]
+fn restore_never_writes_through_a_link_and_keeps_programs_runnable() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (root, layout) = populated("links");
+    let script = root.join("workspace/run.sh");
+
+    write(&script, "#!/bin/sh\n");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let destination = root.join("backups/krabb-now");
+    let manifest = create(&layout, &destination, &CreateArgs::default(), None, Vec::new()).unwrap();
+
+    restore(&layout, &destination, &manifest, None).unwrap();
+
+    let mode = fs::metadata(&script).unwrap().permissions().mode();
+
+    assert_ne!(mode & 0o100, 0, "{mode:o}");
+
+    // A folder turned into a link after the backup must not carry the restore elsewhere.
+    let outside = std::env::temp_dir().join(format!("krabb-backup-outside-{}", std::process::id()));
+
+    fs::create_dir_all(&outside).unwrap();
+    fs::remove_dir_all(root.join("workspace")).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("workspace")).unwrap();
+
+    let error = restore(&layout, &destination, &manifest, None);
+
+    assert!(error.is_ok() || error.unwrap_err().to_string().contains("is a link"));
+    assert!(fs::read_dir(&outside).unwrap().next().is_none());
+
+    let _ = fs::remove_dir_all(outside);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_file_changed_after_verify_stops_the_restore() {
+    let (root, layout) = populated("swapped");
+    let destination = root.join("backups/krabb-now");
+    let manifest = create(&layout, &destination, &CreateArgs::default(), None, Vec::new()).unwrap();
+
+    fs::write(destination.join("config/config.toml"), "model = 'swapped'\n").unwrap();
+
+    let error = restore(&layout, &destination, &manifest, None).unwrap_err().to_string();
+
+    assert_eq!(error, "config/config.toml changed since the backup was verified.");
+    assert_ne!(fs::read_to_string(root.join("config.toml")).unwrap(), "model = 'swapped'\n");
 
     let _ = fs::remove_dir_all(root);
 }

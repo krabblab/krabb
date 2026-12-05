@@ -71,6 +71,11 @@ pub(crate) fn open(
         |value: &str| STANDARD.decode(value).map_err(|_| "The backup's credentials are damaged.");
 
     let salt = decode(&sealed.salt)?;
+
+    if salt.len() != SALT {
+        return Err("The backup's credentials are damaged.".into());
+    }
+
     let nonce: [u8; NONCE] =
         decode(&sealed.nonce)?.try_into().map_err(|_| "The backup's credentials are damaged.")?;
 

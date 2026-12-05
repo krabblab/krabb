@@ -514,8 +514,9 @@ Plugins are recorded by version, and restore installs them again from the plugin
 architecture. Linked and custom-source plugins can only come back with `--offline`.
 
 Credentials stay out by default, since their key is kept in this machine's keyring.
-`--include-secrets` seals them into `secrets.json` with a passphrase you type twice, at
-least 8 characters, or take from `KRABB_BACKUP_PASSPHRASE`; restore asks for it again.
+`--include-secrets` seals them into `secrets.json` with a passphrase of at least 8
+characters, typed twice or taken from `KRABB_BACKUP_PASSPHRASE`; restore asks for it, or
+reads the same variable.
 
 While the daemon runs, it makes the backup itself: conversations wait for the copy of
 their saved state instead of being torn by it, and plugins that keep saved state are
@@ -525,8 +526,10 @@ named in the result.
 `krabb backup verify` checks that every file is present and unchanged. `krabb backup
 restore` verifies first, needs the daemon stopped, and previews what it replaces. A home
 in use is backed up to its backups folder before restore replaces its configuration and
-data; credentials already on this machine stay when the backup holds none. Plugins the
-backup recorded are installed again, then their saved settings and grants come back.
+data. Restored credentials are added to the ones already on this machine. Plugins the
+backup recorded are installed again, then their saved settings and grants come back, and
+plugins the backup does not list are removed. Files are checked against the manifest again
+as they are copied, and restore never writes through a link.
 
 ## Plugin Management
 

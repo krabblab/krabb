@@ -266,7 +266,10 @@ point, so back up first.
 Back up with `krabb backup create`, which works while Krabb runs, and check a backup
 with `krabb backup verify <folder>`. Add `--include-secrets` to carry credentials to
 another machine under a passphrase, and `--offline` to restore without downloading
-plugins. Treat a backup as private: it holds your conversations and settings.
+plugins. Treat a backup as private: it holds your conversations and settings. Without
+`--include-secrets`, run `krabb <plugin> setup` again after restoring on another machine:
+secrets kept in the OS keyring, and a key file Windows sealed for this machine, do not
+travel.
 
 To restore, stop the service with `krabb service stop`, run
 `krabb backup restore <folder>`, and start the service again. A backup from an older

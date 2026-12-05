@@ -50,13 +50,19 @@ const SKIPPED: &[&str] = &[
     ".migration.json",
     "credentials.json",
     "credentials.key",
+    "daemon.lock",
+    "ipc.token",
+    "ipc.port",
 ];
 
 /// What a person can leave out because it is large and theirs to keep elsewhere.
 const OPTIONAL: &[(&str, &str)] = &[("workspace", "workspace"), ("media", "data/media")];
 
 /// The session store's own files, copied while the daemon holds the store still.
-const STORE: &str = "data/sessions";
+const STORE: &[&str] = &["data/sessions", "state"];
+
+/// The shortest passphrase a new backup accepts.
+const PASSPHRASE: usize = 8;
 
 #[derive(clap::Subcommand, Debug)]
 pub(crate) enum Command {
@@ -137,6 +143,9 @@ pub(crate) struct Entry {
     pub path: String,
     pub size: u64,
     pub sha256: String,
+    /// Whether it ran as a program, such as a workspace script, so restore keeps that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub executable: bool,
 }
 
 pub(crate) async fn run(command: Command, json: bool) -> Result<(), Error> {
@@ -173,7 +182,12 @@ fn report(json: bool, (text, value): &(String, Value)) -> Result<(), Error> {
 async fn create_here(layout: &Layout, args: CreateArgs) -> Result<(PathBuf, Manifest), Error> {
     let passphrase = if args.include_secrets { Some(passphrase(true)?) } else { None };
 
-    let destination = args.to.clone().unwrap_or_else(|| default_destination(layout.data()));
+    // The daemon runs in its own folder, so a relative path must mean the same place to both.
+    let destination = match &args.to {
+        Some(path) => std::path::absolute(path)?,
+        None => default_destination(layout.data()),
+    };
+
     let request = json!({"to": destination, "offline": args.offline, "exclude": args.exclude});
 
     let copied = crate::control_at("backup.create", request, layout.data()).await?;
@@ -242,8 +256,9 @@ pub(crate) fn create(
     }
 
     let data = layout.data();
-    let (held, free): (Vec<_>, Vec<_>) =
-        entries(data)?.into_iter().partition(|relative| relative.starts_with(STORE));
+    let (held, free): (Vec<_>, Vec<_>) = entries(data)?
+        .into_iter()
+        .partition(|relative| STORE.iter().any(|store| relative.starts_with(store)));
 
     for relative in
         free.iter().filter(|relative| !skipped.iter().any(|skip| relative.starts_with(skip)))
@@ -307,7 +322,13 @@ fn skipped(args: &CreateArgs) -> Vec<PathBuf> {
 /// Every regular file below ROOT, relative to it, in a stable order. Links are left out, since
 /// restoring one could point outside the home.
 fn entries(root: &Path) -> Result<Vec<PathBuf>, Error> {
+    walk(root).map(|(files, _)| files)
+}
+
+/// Every regular file and every link below ROOT, relative to it, without following links.
+fn walk(root: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), Error> {
     let mut found = Vec::new();
+    let mut links = Vec::new();
     let mut pending = vec![PathBuf::new()];
 
     while let Some(relative) = pending.pop() {
@@ -330,7 +351,9 @@ fn entries(root: &Path) -> Result<Vec<PathBuf>, Error> {
             // Locks belong to a running process and are made again when needed.
             let lock = name.starts_with('.') && name.ends_with(".lock");
 
-            if kind.is_dir() {
+            if kind.is_symlink() {
+                links.push(path);
+            } else if kind.is_dir() {
                 pending.push(path);
             } else if kind.is_file() && !lock {
                 found.push(path);
@@ -339,7 +362,7 @@ fn entries(root: &Path) -> Result<Vec<PathBuf>, Error> {
     }
 
     found.sort();
-    Ok(found)
+    Ok((found, links))
 }
 
 /// Copies SOURCE, when it exists, to RELATIVE inside DESTINATION and records it in FILES.
@@ -351,19 +374,39 @@ fn copy_file(
 ) -> Result<(), Error> {
     let target = destination.join(relative);
 
-    let (size, sha256) = match stream(source, &target) {
+    let (size, sha256) = match stream(source, &target, None) {
         Ok(copied) => copied,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(format!("Could not copy {}: {error}", source.display()).into()),
     };
 
-    files.push(Entry { path: relative.into(), size, sha256 });
+    let executable = executable(source);
+
+    files.push(Entry { path: relative.into(), size, sha256, executable });
     Ok(())
 }
 
+#[cfg(unix)]
+fn executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::metadata(path).is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn executable(_: &Path) -> bool {
+    false
+}
+
 /// Copies SOURCE to a private TARGET through a temporary file, and returns its size and SHA-256,
-/// without holding a large workspace or media file in memory.
-fn stream(source: &Path, target: &Path) -> io::Result<(u64, String)> {
+/// without holding a large workspace or media file in memory. A copy that differs from EXPECTED
+/// never replaces TARGET.
+fn stream(source: &Path, target: &Path, expected: Option<&Entry>) -> io::Result<(u64, String)> {
+    // A link in a backup or a home could make the copy read a file outside it.
+    if fs::symlink_metadata(source)?.file_type().is_symlink() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "it is a link"));
+    }
+
     let mut input = fs::File::open(source)?;
 
     if let Some(parent) = target.parent() {
@@ -372,16 +415,26 @@ fn stream(source: &Path, target: &Path) -> io::Result<(u64, String)> {
 
     let name = target.file_name().map_or_else(Default::default, |name| name.to_string_lossy());
     let partial = target.with_file_name(format!(".{name}.partial"));
-    let mut output = fs::File::create(&partial)?;
+    let _ = fs::remove_file(&partial);
+    let mut output = fs::OpenOptions::new().write(true).create_new(true).open(&partial)?;
 
     krabb_file::private(&partial)?;
 
     let copied = pipe(&mut input, Some(&mut output));
 
+    let matches = |(size, sha256): &(u64, String)| {
+        expected.is_none_or(|entry| *size == entry.size && *sha256 == entry.sha256)
+    };
+
     match copied.and_then(|copied| output.sync_all().map(|()| copied)) {
-        Ok(copied) => {
+        Ok(copied) if matches(&copied) => {
             fs::rename(&partial, target)?;
             Ok(copied)
+        }
+
+        Ok(_) => {
+            let _ = fs::remove_file(&partial);
+            Err(io::Error::new(io::ErrorKind::InvalidData, "changed"))
         }
 
         Err(error) => {
@@ -469,30 +522,34 @@ fn add_secrets(
         path: SECRETS.into(),
         size: sealed.len() as u64,
         sha256: crate::digest::hex(&Sha256::digest(&sealed)),
+        executable: false,
     });
 
     write_manifest(destination, manifest)
 }
 
-/// Asks for the backup passphrase, twice when CONFIRM, or reads `KRABB_BACKUP_PASSPHRASE`.
-fn passphrase(confirm: bool) -> Result<String, Error> {
-    if let Ok(value) = std::env::var("KRABB_BACKUP_PASSPHRASE")
-        && !value.is_empty()
+/// Asks for the backup passphrase, or reads `KRABB_BACKUP_PASSPHRASE`. A new one is typed twice
+/// and must be long enough; an existing one is only asked once.
+fn passphrase(new: bool) -> Result<String, Error> {
+    let given = std::env::var("KRABB_BACKUP_PASSPHRASE").ok().filter(|value| !value.is_empty());
+
+    let typed = match given {
+        Some(value) => value,
+        None => crate::setup::secret("Backup passphrase\n")?,
+    };
+
+    if new && typed.chars().count() < PASSPHRASE {
+        return Err(format!("Use a passphrase of at least {PASSPHRASE} characters.").into());
+    }
+
+    if new
+        && std::env::var_os("KRABB_BACKUP_PASSPHRASE").is_none()
+        && crate::setup::secret("Type it again\n")? != typed
     {
-        return Ok(value);
-    }
-
-    let first = crate::setup::secret("Backup passphrase\n")?;
-
-    if first.chars().count() < 8 {
-        return Err("Use a passphrase of at least 8 characters.".into());
-    }
-
-    if confirm && crate::setup::secret("Type it again\n")? != first {
         return Err("The passphrases did not match, so nothing was saved.".into());
     }
 
-    Ok(first)
+    Ok(typed)
 }
 
 /// Reads the manifest at PATH and checks every file against it.
@@ -513,17 +570,20 @@ pub(crate) fn verify(path: &Path) -> Result<Manifest, Error> {
     let mut seen = BTreeSet::new();
 
     for entry in &manifest.files {
-        let inside =
-            entry.path.split('/').all(|part| !part.is_empty() && part != "." && part != "..");
-        let known = entry.path == SECRETS
-            || entry.path.starts_with("config/")
-            || entry.path.starts_with("data/");
-
-        if !inside || !known || !seen.insert(&entry.path) {
+        if !allowed(&entry.path, manifest.offline) || !seen.insert(&entry.path) {
             return Err(format!("The backup lists {}, which it may not hold.", entry.path).into());
         }
 
-        let (size, sha256) = fs::File::open(path.join(&entry.path))
+        let source = path.join(&entry.path);
+        let link = fs::symlink_metadata(&source).is_ok_and(|meta| meta.file_type().is_symlink());
+
+        if link {
+            return Err(
+                format!("{} in the backup is a link, which it may not hold.", entry.path).into()
+            );
+        }
+
+        let (size, sha256) = fs::File::open(&source)
             .and_then(|mut file| pipe(&mut file, None))
             .map_err(|_| format!("The backup is missing {}.", entry.path))?;
 
@@ -533,6 +593,34 @@ pub(crate) fn verify(path: &Path) -> Result<Manifest, Error> {
     }
 
     Ok(manifest)
+}
+
+/// Whether a backup may list PATH: only what `create` writes, so a crafted backup cannot plant
+/// a file outside the home, a credential, a daemon token, or update staging.
+fn allowed(path: &str, offline: bool) -> bool {
+    if path == SECRETS {
+        return true;
+    }
+
+    // Only plain names, so `..`, a Windows drive, or a backslash cannot leave the home.
+    let plain = |relative: &str| {
+        !relative.contains(['\\', ':'])
+            && Path::new(relative)
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+    };
+
+    match path.split_once('/') {
+        Some(("config", name)) => CONFIG.contains(&name),
+
+        Some(("data", relative)) if plain(relative) => {
+            let skipped = skipped(&CreateArgs { offline, ..CreateArgs::default() });
+
+            !skipped.iter().any(|skip| Path::new(relative).starts_with(skip))
+        }
+
+        _ => false,
+    }
 }
 
 fn created(path: &Path, manifest: &Manifest) -> (String, Value) {
@@ -590,7 +678,9 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
     let _lock = crate::offline_lock(layout.data())
         .map_err(|_| "Stop the daemon with `krabb service stop` before restoring a backup.")?;
 
-    let used = layout.config().join("config.toml").exists() || layout.data().join(STORE).exists();
+    let used = layout.config().join("config.toml").exists()
+        || layout.data().join("data/sessions").exists();
+
     let reinstall =
         manifest.plugins.iter().filter(|plugin| !manifest.offline && plugin.official).count();
 
@@ -609,7 +699,8 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
     }
 
     let secrets = if manifest.secrets {
-        let bytes = fs::read(args.path.join(SECRETS))?;
+        let bytes = krabb_file::load(args.path.join(SECRETS), 1024 * 1024)?
+            .ok_or("The backup is missing secrets.json.")?;
 
         Some(seal::open(&serde_json::from_slice(&bytes)?, &passphrase(false)?)?)
     } else {
@@ -626,16 +717,27 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
         None
     };
 
-    restore(layout, &args.path, &manifest, secrets)?;
+    if let Err(error) = restore(layout, &args.path, &manifest, secrets) {
+        return Err(match &safety {
+            Some(safety) => format!(
+                "{error}\nThe home as it was is kept in {}; restore it with \
+                 `krabb backup restore {}`.",
+                safety.display(),
+                safety.display()
+            )
+            .into(),
+
+            None => error,
+        });
+    }
 
     let missing = reinstall_plugins(layout, &manifest).await;
-    let (text, value) = restored(&manifest, safety.as_deref(), &missing);
 
-    report(json, &(text, value))
+    report(json, &restored(&manifest, safety.as_deref(), &missing))
 }
 
-/// Replaces LAYOUT's config and data with the verified backup at SOURCE, then saves SECRETS as
-/// this machine's credentials. Current credentials stay when the backup holds none.
+/// Replaces LAYOUT's config and data with the verified backup at SOURCE, then adds SECRETS to
+/// this machine's credentials, keeping any others it already has.
 pub(crate) fn restore(
     layout: &Layout,
     source: &Path,
@@ -644,33 +746,51 @@ pub(crate) fn restore(
 ) -> Result<(), Error> {
     let skipped = skipped(&CreateArgs { offline: manifest.offline, ..CreateArgs::default() });
     let data = layout.data();
+    let (files, links) = walk(data)?;
 
-    for relative in entries(data)? {
+    // A link left in place could carry a restored file outside the home.
+    for relative in links.iter().chain(&files) {
         let kept = skipped.iter().any(|skip| relative.starts_with(skip))
             || manifest.excluded.iter().any(|part| {
                 OPTIONAL.iter().any(|(name, path)| name == part && relative.starts_with(path))
             });
 
         if !kept {
-            fs::remove_file(data.join(&relative))?;
+            fs::remove_file(data.join(relative))?;
         }
     }
 
     for entry in manifest.files.iter().filter(|entry| entry.path != SECRETS) {
-        let target = match entry.path.split_once('/') {
-            Some(("config", relative)) => layout.config().join(relative),
-            Some(("data", relative)) => data.join(relative),
+        let (root, relative) = match entry.path.split_once('/') {
+            Some(("config", relative)) => (layout.config(), relative),
+            Some(("data", relative)) => (data, relative),
             _ => continue,
         };
 
-        stream(&source.join(&entry.path), &target)?;
+        let target = unlinked(root, relative)?;
+
+        // The backup could change while restore waited for its confirmation.
+        match stream(&source.join(&entry.path), &target, Some(entry)) {
+            Ok(_) => {}
+
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                return Err(format!("{} changed since the backup was verified.", entry.path).into());
+            }
+
+            Err(error) => return Err(error.into()),
+        }
+
+        if entry.executable {
+            mark_executable(&target)?;
+        }
     }
 
     if let Some(values) = secrets {
-        crate::credentials::save(
+        crate::credentials::update(
             &crate::credentials::path(data),
             &crate::credentials::key_path(data),
             values,
+            &[],
             None,
         )?;
     }
@@ -678,9 +798,44 @@ pub(crate) fn restore(
     Ok(())
 }
 
-/// Installs again the official plugins a backup without their programs recorded, then puts the
-/// backed-up lock back, which keeps their settings and grants. Returns the plugins that could
-/// not be installed as they were.
+/// RELATIVE below ROOT, refused when a folder on the way is a link that could lead elsewhere.
+fn unlinked(root: &Path, relative: &str) -> Result<PathBuf, Error> {
+    let mut current = root.to_path_buf();
+    let target = root.join(relative);
+
+    for part in Path::new(relative).parent().into_iter().flat_map(Path::components) {
+        current.push(part);
+
+        let link = fs::symlink_metadata(&current).is_ok_and(|meta| meta.file_type().is_symlink());
+
+        if link {
+            return Err(format!(
+                "{} is a link, so restore does not write through it.",
+                current.display()
+            )
+            .into());
+        }
+    }
+
+    Ok(target)
+}
+
+#[cfg(unix)]
+fn mark_executable(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+}
+
+#[cfg(not(unix))]
+fn mark_executable(_: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Installs again the official plugins a backup without their programs recorded, checks each
+/// against the version backed up, then puts the backed-up lock back, which keeps their settings
+/// and grants, and removes plugin folders the lock no longer lists. Returns the plugins that
+/// could not be installed as they were.
 async fn reinstall_plugins(layout: &Layout, manifest: &Manifest) -> Vec<String> {
     if manifest.offline {
         return Vec::new();
@@ -708,7 +863,12 @@ async fn reinstall_plugins(layout: &Layout, manifest: &Manifest) -> Vec<String> 
         let installed =
             crate::plugins::plugin(crate::cli::PluginCommand::Install(install), false).await;
 
-        if installed.is_err() {
+        let same = installed.is_ok()
+            && crate::load_lock_at(layout.data()).is_ok_and(|lock| {
+                lock.plugins.get(&plugin.id).is_some_and(|entry| entry.hash == plugin.hash)
+            });
+
+        if !same {
             missing.push(plugin.id.clone());
         }
     }
@@ -717,14 +877,16 @@ async fn reinstall_plugins(layout: &Layout, manifest: &Manifest) -> Vec<String> 
         let _ = krabb_file::save(layout.config().join("plugins.lock"), lock);
     }
 
-    if let Ok(installed) = crate::load_lock_at(layout.data()) {
-        for plugin in &manifest.plugins {
-            let same =
-                installed.plugins.get(&plugin.id).is_some_and(|entry| entry.hash == plugin.hash);
+    let listed = manifest.plugins.iter().map(|plugin| plugin.id.as_str()).collect::<BTreeSet<_>>();
+    let folders = fs::read_dir(layout.data().join("plugins")).into_iter().flatten().flatten();
 
-            if !same && !missing.contains(&plugin.id) {
-                missing.push(plugin.id.clone());
-            }
+    for folder in folders {
+        let name = folder.file_name();
+        let id = name.to_string_lossy();
+        let directory = folder.file_type().is_ok_and(|kind| kind.is_dir());
+
+        if directory && !listed.contains(id.as_ref()) {
+            let _ = fs::remove_dir_all(folder.path());
         }
     }
 
@@ -740,16 +902,15 @@ fn restored(manifest: &Manifest, safety: Option<&Path>, missing: &[String]) -> (
     }
 
     if !manifest.secrets {
-        lines.push(
-            "The backup held no credentials; set them up with `krabb <plugin> setup`.".into(),
-        );
+        lines.push("The backup held no credentials, so the ones here stay.".into());
     }
 
-    if !missing.is_empty() {
-        lines.push(format!("Install these plugins again by hand: {}.", missing.join(", ")));
-    }
-
-    lines.push("Start Krabb with `krabb service start`.".into());
+    // One next step: what still keeps the restored home from running, else starting it.
+    lines.push(if missing.is_empty() {
+        "Start Krabb with `krabb service start`.".into()
+    } else {
+        format!("Install {} again with `krabb plugin install`.", missing.join(", "))
+    });
 
     let value = json!({"restored": manifest.files.len(), "safety": safety,
         "secrets": manifest.secrets, "missing": missing});
