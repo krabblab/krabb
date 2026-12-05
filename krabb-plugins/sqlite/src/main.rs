@@ -1093,28 +1093,28 @@ fn data_help() -> &'static str {
 Usage: krabb data [--scope NAME] <COMMAND>
 
 Commands:
-  database list                                  List databases
-  database create <DB>                           Create a database
-  database drop <DB>                             Delete a database and its tables
+  database list                                  List databases.
+  database create <DB>                           Create a database.
+  database drop <DB>                             Delete a database and its tables.
 
-  table list <DB>                                List tables in a database
-  table create <DB> <TABLE>                      Create an empty table
-  table describe <DB> <TABLE>                    Show table columns
-  table drop <DB> <TABLE>                        Delete a table and its records
+  table list <DB>                                List tables in a database.
+  table create <DB> <TABLE>                      Create an empty table.
+  table describe <DB> <TABLE>                    Show table columns.
+  table drop <DB> <TABLE>                        Delete a table and its records.
 
-  column add <DB> <TABLE> <NAME> <TYPE>          Add a column
-  column remove <DB> <TABLE> <COLUMN>            Remove a column
+  column add <DB> <TABLE> <NAME> <TYPE>          Add a column.
+  column remove <DB> <TABLE> <COLUMN>            Remove a column.
 
-  insert <DB> <TABLE> <RECORD_JSON>              Insert a record
-  query <DB> <TABLE> [FILTER_JSON] [AFTER_ID]    Query records
-  update <DB> <TABLE> <ID> <CHANGES_JSON>        Update a record
-  delete <DB> <TABLE> <ID>                       Delete a record
+  insert <DB> <TABLE> <RECORD_JSON>              Insert a record.
+  query <DB> <TABLE> [FILTER_JSON] [AFTER_ID]    Query records.
+  update <DB> <TABLE> <ID> <CHANGES_JSON>        Update a record.
+  delete <DB> <TABLE> <ID>                       Delete a record.
 
-  help                                           Show this help
+  help                                           Show this help.
 
 Options:
-  --scope <NAME>  Use a data scope (default: cli)
-  -h, --help      Show this help
+  --scope <NAME>  Use a data scope (default: cli).
+  -h, --help      Print help.
 
 Notes:
   Use table create without a schema, then add columns one at a time. You can

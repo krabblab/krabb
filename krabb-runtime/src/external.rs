@@ -708,7 +708,7 @@ pub(crate) fn cli_help_row_gap(line: &str) -> Option<usize> {
 pub(crate) fn external_command_help(name: &str, description: &str) -> String {
     if name == krabb_core::client::TUI {
         return format!(
-            "{description}\n\nUsage: krabb tui [OPTIONS]\n\nOptions:\n  --once <prompt>   Send one prompt without opening the full-screen interface\n  --session <id>    Select a session (default: tui)\n  --model <name>    Select the model (default: environment, config, or default)\n  --plugin <id>     Select the intelligence plugin (default: environment, config, or codex)\n  -h, --help        Print help"
+            "{description}\n\nUsage: krabb tui [OPTIONS]\n\nOptions:\n  --once <prompt>   Send one prompt and print the reply, without the full screen.\n  --session <id>    Session to open, by default tui.\n  --model <name>    Model to use instead of the configured one.\n  --plugin <id>     Provider to use instead of the configured one.\n  -h, --help        Print help."
         );
     }
 
@@ -718,7 +718,7 @@ pub(crate) fn external_command_help(name: &str, description: &str) -> String {
         );
     }
 
-    format!("Usage: krabb {name} [arguments...]\n{description}")
+    format!("{description}\n\nUsage: krabb {name} [ARGUMENTS]...")
 }
 
 pub(crate) fn external_command_help_requested(name: &str, args: &[String]) -> bool {
@@ -1047,6 +1047,23 @@ fn stdio_relay(relay: tokio::sync::mpsc::UnboundedSender<Request>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn help_rows_keep_wrapped_descriptions_and_reword_the_help_subcommand() {
+        let row = "  --from-env  Read each value";
+
+        let gap = super::cli_help_row_gap(row).unwrap();
+        let column = row.len() - row[gap..].trim_start().len();
+
+        assert!(super::wrapped("              from its environment variable.", column));
+        assert!(!super::wrapped("  --json      Print the result as JSON.", column));
+        assert!(!super::wrapped("", column));
+
+        let help = super::style_cli_help(&format!("Commands:\n  help  {}\n", super::CLAP_HELP));
+
+        assert!(help.contains("Show the help of a command."));
+        assert!(!help.contains(super::CLAP_HELP));
+    }
+
     #[test]
     fn timed_out_commands_name_their_limit_and_next_action() {
         let error = krabb_core::Error::Io(std::io::Error::new(

@@ -1150,26 +1150,25 @@ fn command_inner_at(
 fn memory_help() -> &'static str {
     r#"Manage scoped agent memories.
 
-Usage: krabb memory <command> [arguments...]
+Usage: krabb memory <COMMAND> [ARGUMENTS]...
 
 Commands:
-  status                       Show learning mode and memory count
-  search <text> [OPTIONS]      Search saved memories
-  list [PAGE] [OPTIONS]        List saved memories
-  show <KEY> [OPTIONS]         Show one memory
-  remember <KEY> <TEXT> [OPTIONS]
-                               Save a memory
-  edit <KEY> <TEXT> [OPTIONS]  Replace a memory
-  forget <KEY> [OPTIONS]       Delete a memory
-  audit [KEY]                  Show memory change history
-  converge [OPTIONS]           Review likely conflicting memories
-  learning <MODE>              Set the learning mode: guided or autonomous
-  help                         Show this help
+  status                           Show learning mode and memory count.
+  search <TEXT> [OPTIONS]          Search saved memories.
+  list [PAGE] [OPTIONS]            List saved memories.
+  show <KEY> [OPTIONS]             Show one memory.
+  remember <KEY> <TEXT> [OPTIONS]  Save a memory.
+  edit <KEY> <TEXT> [OPTIONS]      Replace a memory.
+  forget <KEY> [OPTIONS]           Delete a memory.
+  audit [KEY]                      Show memory change history.
+  converge [OPTIONS]               Review likely conflicting memories.
+  learning <MODE>                  Set the learning mode: guided or autonomous.
+  help                             Show this help.
 
 Options:
-  --scope <ID>                 Select scope for supported commands
-  --type <TYPE>                Filter list by global or session
-  -h, --help                   Print this help
+  --scope <ID>   Select scope for supported commands.
+  --type <TYPE>  Filter list by global or session.
+  -h, --help     Print help.
 
 Notes:
   Use --scope with search, list, show, remember, edit, forget, or converge.
@@ -2330,7 +2329,7 @@ mod tests {
 
         let help = command_at(&state, 5, &json!({"args": ["help"]}), None).unwrap().unwrap();
 
-        assert!(help.result.unwrap().as_str().unwrap().contains("search <text>"));
+        assert!(help.result.unwrap().as_str().unwrap().contains("search <TEXT>"));
         assert!(super::memory_help().contains("converge [OPTIONS]"));
         assert!(super::memory_help().contains("list [PAGE] [OPTIONS]"));
         assert!(super::memory_help().contains("--scope <ID>"));

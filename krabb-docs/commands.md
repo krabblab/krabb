@@ -373,8 +373,8 @@ WhatsApp have no menu; typed commands work the same way.
 | `/task` | List background tasks. |
 | `/task pause <id>`, `/task resume <id>`, `/task cancel <id>` | Control a task. |
 | `/task approve <id>`, `/task deny <id>` | Decide a task's pending action. |
-| `/task steer <id> <instruction>` | Redirect a task. |
-| `/task defer <id> <time> <timezone>` | Delay a task. |
+| `/task steer <id> <instruction>` | Give a task new instructions. |
+| `/task defer <id> <time> <timezone>` | Run a task later. |
 | `/task extend <id> <minutes>` | Give a task more time. |
 | `/workspace` | Show whether this conversation has its own workspace. |
 | `/approvals` | List actions waiting for approval here, and each role's preset. |

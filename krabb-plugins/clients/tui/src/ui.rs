@@ -1553,23 +1553,23 @@ fn interrupt_generation(
 }
 
 const TUI_COMMANDS: &[(&str, &str)] = &[
-    ("/help", "Show commands available in this session."),
-    ("/history list", "List recent TUI input history."),
-    ("/history clear", "Clear saved TUI input history."),
-    ("/history help", "Show input history commands."),
-    ("/status", "Show the runtime, intelligence, channels, and plugins."),
+    ("/help", "Show the commands you can use here."),
+    ("/history list", "List your recent inputs."),
+    ("/history clear", "Clear your saved inputs."),
+    ("/history help", "Show the input history commands."),
+    ("/status", "Show the health of Krabb and its plugins."),
     ("/task", "List saved tasks."),
     ("/task pause <id>", "Pause a task."),
     ("/task resume <id>", "Resume a paused task."),
     ("/task cancel <id>", "Cancel a task."),
     ("/task approve <id>", "Approve a task's pending action."),
     ("/task deny <id>", "Deny a task's pending action."),
-    ("/task steer <id> <instruction>", "Redirect a task."),
-    ("/task defer <id> <time> <timezone>", "Delay a task."),
+    ("/task steer <id> <instruction>", "Give a task new instructions."),
+    ("/task defer <id> <time> <timezone>", "Run a task later."),
     ("/task extend <id> <minutes>", "Give a task more time."),
-    ("/plugin", "Browse installed plugins, optionally by page."),
+    ("/plugin", "List installed plugins, by page."),
     ("/session help", "Show session commands."),
-    ("/session list", "List saved sessions, optionally by page."),
+    ("/session list", "List sessions, by page."),
     ("/session create <id>", "Create and switch to a session."),
     ("/session switch <id>", "Switch to a saved session."),
     ("/session rename <new-id>", "Rename the active session."),
@@ -1577,8 +1577,8 @@ const TUI_COMMANDS: &[(&str, &str)] = &[
     ("/session archive --all", "Archive every saved session."),
     ("/session unarchive <id>", "Restore archived sessions."),
     ("/session unarchive --all", "Restore every archived session."),
-    ("/session delete <id>", "Permanently delete sessions, optionally with -y or --deep."),
-    ("/session delete --all", "Permanently delete every session, optionally with -y or --deep."),
+    ("/session delete <id>", "Delete sessions for good, with -y or --deep."),
+    ("/session delete --all", "Delete every session for good."),
     ("/new <id>", "Create and switch to a session."),
     ("/tab new", "Open a new session, or the one named, in a tab."),
     ("/tab close", "Close this tab, or the tab numbered."),
@@ -1586,12 +1586,12 @@ const TUI_COMMANDS: &[(&str, &str)] = &[
     ("/tab prev", "Show the previous tab."),
     ("/tab <n>", "Show the tab with this number."),
     ("/tab <name>", "Show the tab with this session."),
-    ("/workspace", "Show this session's filesystem root."),
-    ("/workspace <path>", "Set this session's filesystem root."),
-    ("/workspace reset", "Reset this session's filesystem root."),
+    ("/workspace", "Show this session's workspace folder."),
+    ("/workspace <path>", "Set this session's workspace folder."),
+    ("/workspace reset", "Use the default workspace folder again."),
     ("/clear", "Clear this session's conversation."),
-    ("/statusline", "Choose which details appear in the statusline."),
-    ("/statusline reset", "Show the default statusline details."),
+    ("/statusline", "Choose the statusline details."),
+    ("/statusline reset", "Restore the default statusline."),
     ("/animation", "Show the typewriter animation setting."),
     ("/animation on", "Turn the typewriter animation on."),
     ("/animation off", "Turn the typewriter animation off."),
@@ -1605,19 +1605,19 @@ fn command_options(home: &str, has_model: bool) -> Vec<(&'static str, &'static s
 
     if has_model {
         commands.extend(crate::MODEL_COMMANDS);
-        commands.push(("/compact", "Summarize older turns and keep recent conversation."));
+        commands.push(("/compact", "Summarize older messages to free context."));
         commands.extend(crate::HATCH_COMMANDS);
     }
 
     if crate::has_capability(home, "tool") {
         commands.extend([
-            ("/approval", "Show approval policy."),
-            ("/approvals", "List pending tool approvals."),
+            ("/approval", "Show when Krabb asks before acting."),
+            ("/approvals", "List actions waiting for approval."),
             ("/queue", "List queued messages."),
             ("/unqueue <position>", "Cancel a queued message before it starts."),
-            ("/approve <id>", "Approve a pending tool action."),
-            ("/always <id>", "Approve it and stop asking for the same action here."),
-            ("/deny <id>", "Deny a pending tool action."),
+            ("/approve <id>", "Approve a waiting action."),
+            ("/always <id>", "Approve, and stop asking for this action here."),
+            ("/deny <id>", "Deny a waiting action."),
         ]);
     }
 
@@ -1653,10 +1653,7 @@ fn command_options(home: &str, has_model: bool) -> Vec<(&'static str, &'static s
     }
 
     if crate::has_capability(home, "store") {
-        commands.push((
-            "/data <operation>",
-            "Manage session-scoped SQLite values and structured data.",
-        ));
+        commands.push(("/data <operation>", "Manage this session's stored data."));
     }
 
     commands
@@ -7465,10 +7462,7 @@ mod tests {
         let mut app = App {
             input: "/compact".chars().collect(),
             cursor: "/compact".len(),
-            command_options: vec![(
-                "/compact",
-                "Summarize older turns and keep recent conversation.",
-            )],
+            command_options: vec![("/compact", "Summarize older messages to free context.")],
             ..App::default()
         };
 
@@ -7818,7 +7812,7 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
 
-        assert!(commands.contains("Show commands available"));
+        assert!(commands.contains("Show the commands you can use"));
         assert!(commands.contains("/help"));
         assert!(commands.contains("▌ /"));
         assert!(commands.contains("▌ "));
