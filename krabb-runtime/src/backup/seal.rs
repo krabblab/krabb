@@ -2,7 +2,7 @@
 //! never held their key.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use ring::{aead, pbkdf2, rand::SecureRandom};
+use ring::{aead, pbkdf2};
 use serde::{Deserialize, Serialize};
 
 use super::Error;
@@ -33,11 +33,11 @@ pub(crate) fn seal(
 ) -> Result<Sealed, Error> {
     let random = ring::rand::SystemRandom::new();
 
-    let mut salt = [0; SALT];
-    let mut nonce = [0; NONCE];
+    let salt: [u8; SALT] =
+        ring::rand::generate(&random).map_err(|_| "Could not create a random salt.")?.expose();
 
-    random.fill(&mut salt).map_err(|_| "Could not create a random salt.")?;
-    random.fill(&mut nonce).map_err(|_| "Could not create a random nonce.")?;
+    let nonce: [u8; NONCE] =
+        ring::rand::generate(&random).map_err(|_| "Could not create a random nonce.")?.expose();
 
     let key = key(passphrase, &salt, ROUNDS)?;
     let mut sealed = serde_json::to_vec(values)?;
