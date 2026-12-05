@@ -316,6 +316,65 @@ class Publication(unittest.TestCase):
             plugins.push(REGISTRY, SOURCE, plugins.manifests(self.root)['tools'],
                          plugins.archives(self.dist, 'tools', '0.1.0'), self.dist, 'now')
 
+    def test_manifests_must_declare_the_protocol_their_code_speaks(self):
+        types = self.root / 'krabb-core' / 'src' / 'types.rs'
+
+        types.parent.mkdir(parents=True)
+        types.write_text('pub const CURRENT: Self = Self { major: 0, minor: 1 };\n')
+
+        self.assertEqual(plugins.spoken(self.root), '0.1')
+        self.assertEqual(sorted(plugins.manifests(self.root)), ['echo', 'tools'])
+
+        types.write_text('pub const CURRENT: Self = Self { major: 0, minor: 3 };\n')
+
+        with self.assertRaisesRegex(plugins.Failure,
+                                    'echo declares protocol 0.1, but its code speaks 0.3'):
+            plugins.manifests(self.root)
+
+    def test_the_repository_manifests_match_the_protocol_the_code_speaks(self):
+        current = plugins.spoken()
+
+        self.assertIsNotNone(current)
+        self.assertTrue(plugins.manifests())
+
+    def test_protocol_correction_touches_only_versions_built_after_the_change(self):
+        def built(plugin, version, commit=None):
+            manifest = version_manifest(plugin, version, protocol='0.2')
+
+            if commit:
+                manifest['annotations'][plugins.REVISION] = commit
+
+            return manifest
+
+        after, before = 'b' * 40, 'c' * 40
+
+        registry = Fake({
+            'echo-0.1.0': built('echo', '0.1.0'),
+            'echo-0.2.0': built('echo', '0.2.0', before),
+            'echo-0.3.0': built('echo', '0.3.0', after),
+        })
+
+        def descends(commit, ancestor, root=None):
+            return commit == after
+
+        with mock.patch.object(plugins, 'Registry', return_value=registry), \
+                mock.patch.object(plugins, 'oras', registry.oras), \
+                mock.patch.object(plugins, 'descends', descends), \
+                mock.patch('builtins.print'):
+            corrected = plugins.protocol(REGISTRY, 'a' * 40, '0.3')
+
+            self.assertEqual(plugins.protocol(REGISTRY, 'a' * 40, '0.3'), [])
+
+        protocols = {tag: registry.manifests[tag]['annotations'][plugins.PROTOCOL]
+                     for tag in ['echo-0.1.0', 'echo-0.2.0', 'echo-0.3.0']}
+
+        self.assertEqual(corrected, ['echo-0.3.0'])
+        self.assertEqual(protocols, {'echo-0.1.0': '0.2', 'echo-0.2.0': '0.2', 'echo-0.3.0': '0.3'})
+        self.assertIn('index', registry.manifests)
+
+        with self.assertRaisesRegex(plugins.Failure, 'Give a full commit'):
+            plugins.protocol(REGISTRY, 'abc', '0.3')
+
     def test_withdrawal_annotates_the_version_and_rebuilds_the_index(self):
         registry = Fake({'echo-0.1.0': version_manifest('echo', '0.1.0')})
 
