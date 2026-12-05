@@ -73,8 +73,7 @@ pub enum Error {
     },
     /// The recovery point could not be saved, so nothing was migrated.
     Unsaved(io::Error),
-    /// The home could not be put back from its recovery point, which stays for the next try;
-
+    /// The home could not be put back from its recovery point, which stays for the next try.
     /// FAILED says what went wrong first, when a step or the marker did.
     Stuck {
         failed: Option<String>,
@@ -119,8 +118,10 @@ impl fmt::Display for Error {
                     write!(formatter, "{failed} ")?;
                 }
 
+                // A damaged journal or recovery point says itself to restore from a backup.
                 let next = match source.as_ref() {
                     Self::Io(error) | Self::Unsaved(error) => next_step(error),
+                    Self::Invalid(_) => "",
                     _ => "Try again.",
                 };
 
@@ -128,7 +129,8 @@ impl fmt::Display for Error {
                     formatter,
                     "The home could not be put back from its recovery point: {source}. The \
                      recovery point stays in {BACKUP}, and the daemon does not start until it is \
-                     restored. {next}"
+                     restored.{}{next}",
+                    if next.is_empty() { "" } else { " " }
                 )
             }
 
@@ -240,8 +242,16 @@ pub fn migrate(root: &Path, registry: &Registry) -> Result<Plan, Error> {
     let entries =
         recovery::save(root, &root.join(BACKUP), &paths).map_err(|error| unsaved(root, error))?;
 
-    journal::write(root, &journal::Journal { from: plan.from, to: plan.to, paths: entries })
-        .map_err(|error| unsaved(root, error))?;
+    // A save can fail after the journal is already in place, which must then go first, or the
+    // next run would look for the recovery point this removes.
+    if let Err(error) =
+        journal::write(root, &journal::Journal { from: plan.from, to: plan.to, paths: entries })
+    {
+        return Err(match journal::remove(root) {
+            Ok(()) => unsaved(root, error),
+            Err(_) => Error::Stuck { failed: None, source: Box::new(error) },
+        });
+    }
 
     for step in steps {
         if let Err(source) = (step.apply)(root) {
@@ -301,13 +311,15 @@ pub fn restore(root: &Path) -> Result<bool, Error> {
 fn restore_unlocked(root: &Path) -> Result<bool, Error> {
     let backup = root.join(BACKUP);
 
-    let Some(journal) = journal::read(root)? else {
+    // Nothing is restored while the journal cannot be read, so the home stays as it is.
+    let stuck = |source| Error::Stuck { failed: None, source: Box::new(source) };
+
+    let Some(journal) = journal::read(root).map_err(stuck)? else {
         recovery::remove(&backup)?;
         return Ok(false);
     };
 
-    recovery::restore(root, &backup, &journal.paths)
-        .map_err(|source| Error::Stuck { failed: None, source: Box::new(source) })?;
+    recovery::restore(root, &backup, &journal.paths).map_err(stuck)?;
 
     journal::remove(root)?;
 
