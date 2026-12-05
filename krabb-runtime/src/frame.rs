@@ -16,10 +16,13 @@ const LARGEST: u32 = 8192;
 pub(crate) fn shrink(bytes: &[u8], limit: usize) -> Option<Vec<u8>> {
     let mut image = decode(bytes, LARGEST)?;
 
-    for side in SIDES {
-        // Thumbnails step down from the last one, which keeps each pass small and integer-only.
+    for (step, side) in SIDES.into_iter().enumerate() {
+        // Thumbnails step down from the last one, which keeps each pass small and integer-only;
+        // an image already this small would only be encoded again unchanged.
         if side < image.width().max(image.height()) {
             image = image.thumbnail(side, side);
+        } else if step > 0 {
+            break;
         }
 
         let output = png(&image)?;

@@ -1795,6 +1795,10 @@ async fn handle_event<W>(
 where
     W: AsyncWrite + Unpin,
 {
+    // An attachment whose label left the text by any edit is gone from view, so it goes too.
+    let input = app.input.iter().collect::<String>();
+    app.attachments = app.referenced(&input);
+
     match event {
         Event::Key(key) if key.kind == KeyEventKind::Press => {
             app.input_cursor_needs_visibility = true;
@@ -4562,9 +4566,12 @@ impl App {
     /// Removes the attachment whose label ends at the cursor, with the label itself.
     fn remove_label(&mut self) -> bool {
         let before = self.input[..self.cursor].iter().collect::<String>();
-        let Some(index) =
-            self.attachments.iter().position(|item| before.ends_with(item.label.as_str()))
-        else {
+        let input = self.input.iter().collect::<String>();
+
+        // A label typed twice leaves the attachment to the copy that stays.
+        let Some(index) = self.attachments.iter().position(|item| {
+            before.ends_with(item.label.as_str()) && input.matches(item.label.as_str()).count() == 1
+        }) else {
             return false;
         };
 
@@ -9780,6 +9787,27 @@ mod tests {
         assert_eq!(app.attachments.len(), 1);
         assert_eq!(app.attachments[0].label, "[File #2]");
         assert!(!app.remove_label());
+    }
+
+    #[tokio::test]
+    async fn an_attachment_whose_label_left_the_text_is_dropped() {
+        let (mut command_tx, _command_rx) = duplex(1024);
+        let mut app = App::default();
+
+        app.attachments = vec![
+            crate::attachments::Attachment {
+                path: "/missing/a.png".into(),
+                name: "a.png".into(),
+                temporary: false,
+                label: String::new(),
+            }
+            .labelled(1),
+        ];
+
+        handle_event(Event::Paste("hello".into()), &mut app, &mut command_tx, false).await.unwrap();
+
+        assert!(app.attachments.is_empty());
+        assert_eq!(app.input.iter().collect::<String>(), "hello");
     }
 
     #[test]

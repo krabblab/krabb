@@ -425,7 +425,7 @@ fn prepare_image(content: Content, media_root: &Path, budget: &mut Budget) -> Co
             .and_then(|image| still(image, readable)),
 
         Content::Image { uri, .. } if uri.starts_with("data:image/") && readable > 0 => {
-            image_data(uri)
+            image_data(uri).and_then(|image| still(image, readable))
         }
 
         Content::Image { uri, .. } if uri.starts_with("https://") && uri.len() <= META_LIMIT => {
