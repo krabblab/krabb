@@ -31,7 +31,7 @@ impl Scale {
     pub const REFERENCE: Self = Self {
         background: 8,
         foreground: 6,
-        controls: 40,
+        controls: 16,
         interrupted: 2,
         rounds: 3,
         idle: 10,
@@ -186,11 +186,12 @@ async fn round_of(daemon: &Daemon, scale: &Scale, base: usize) -> Load {
     }
 }
 
-/// Pauses one active task and resumes every paused one, timing each acknowledgement.
+/// Pauses each running background step once and resumes it, timing each acknowledgement.
+/// Controlling a task only once lets every task finish while the load runs.
 async fn controls(daemon: &Daemon, scale: &Scale, base: usize) -> (Vec<u64>, Vec<u64>) {
     let mut control = Vec::new();
-
     let mut listing = Vec::new();
+    let mut paused_once = std::collections::BTreeSet::new();
     let mut sent = 0;
 
     while control.len() < scale.controls {
@@ -207,7 +208,13 @@ async fn controls(daemon: &Daemon, scale: &Scale, base: usize) -> (Vec<u64>, Vec
         };
 
         let paused = items.iter().filter(background).filter(|task| task["status"] == "paused");
-        let active = items.iter().filter(background).find(|task| task["status"] == "running");
+        let active = items.iter().filter(background).find(|task| {
+            task["status"] == "running" && !paused_once.contains(task["id"].as_str().unwrap_or(""))
+        });
+
+        if let Some(task) = active {
+            paused_once.insert(task["id"].as_str().unwrap_or_default().to_owned());
+        }
 
         let targets = paused
             .map(|task| (task, "resume"))

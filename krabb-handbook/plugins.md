@@ -399,6 +399,14 @@ shutdown  stop accepting work and exit cleanly
 command   run a manifest-registered CLI command
 ```
 
+The host's `hello` request asks `"parallel": true`. A plugin that serves several calls at
+once answers with `"parallel": N`, the most calls it accepts, and from then on adds
+`"call": <id>` to the params of each event and host request it sends for a call, so the
+host can tell concurrent calls apart. A plugin that says nothing gets one call at a
+time, as before. `serve_events_concurrent` in `krabb-core` does all of this, and
+`serve_events_parallel` sets a lower limit, such as 1 for a local engine. The host
+sends `cancel` with the call's ID when it stops waiting for one.
+
 Capability methods are intentionally typed by the normalized protocol rather
 than by vendor wire formats. A model plugin implements `generate`; a channel
 plugin implements `poll`, `send`, and acknowledgement methods; a tool plugin

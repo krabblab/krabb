@@ -263,9 +263,21 @@ where
     F: Fn(Request, Emitter) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<Option<Response>>> + Send + 'static,
 {
+    serve_events_parallel(hello, CONCURRENT_HANDLERS, handle).await
+}
+
+/// Serves like `serve_events_concurrent`, but tells the host to send at most PARALLEL calls at
+/// once, such as 1 for a local engine that answers one request at a time.
+pub async fn serve_events_parallel<F, Fut>(hello: Hello, parallel: usize, handle: F) -> Result<()>
+where
+    F: Fn(Request, Emitter) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<Option<Response>>> + Send + 'static,
+{
     let stdin = tokio::io::stdin();
     let stdout = tokio::io::stdout();
-    serve_io_events_concurrent(hello, BufReader::new(stdin), stdout, handle).await
+    let parallel = parallel.clamp(1, CONCURRENT_HANDLERS);
+
+    serve_io_events_parallel(hello, BufReader::new(stdin), stdout, handle, parallel).await
 }
 
 pub async fn serve_io_events<R, W, F, Fut>(
@@ -403,6 +415,22 @@ pub async fn serve_io_events_concurrent<R, W, F, Fut>(
     input: R,
     output: W,
     handle: F,
+) -> Result<()>
+where
+    R: AsyncBufRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+    F: Fn(Request, Emitter) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<Option<Response>>> + Send + 'static,
+{
+    serve_io_events_parallel(hello, input, output, handle, CONCURRENT_HANDLERS).await
+}
+
+async fn serve_io_events_parallel<R, W, F, Fut>(
+    hello: Hello,
+    input: R,
+    output: W,
+    handle: F,
+    limit: usize,
 ) -> Result<()>
 where
     R: AsyncBufRead + Unpin + Send + 'static,
@@ -556,7 +584,7 @@ where
                                 && params["parallel"] == true
                             {
                                 parallel.store(true, Ordering::Relaxed);
-                                answer["parallel"] = CONCURRENT_HANDLERS.into();
+                                answer["parallel"] = limit.into();
                             }
 
                             if let Some(id) = id {
