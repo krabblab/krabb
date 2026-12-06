@@ -458,7 +458,10 @@ once before changing anything. Every official plugin moves to the newest version
 the new host supports, in the same transaction, unless it still loads and is
 pinned to a version or revision, or is no longer in the plugin index. An
 official plugin with no compatible version, or a linked or custom-source plugin
-the new host cannot load, stops the update with the installation unchanged.
+the new host cannot load, stops the update with the installation unchanged. Each
+updated plugin must pass a start check on the new host; one that fails keeps its
+installed version when the new host still loads it, with the reason shown, and
+otherwise the whole update rolls back.
 After the update, in a terminal, Krabb runs `krabb plugin update` so you can
 review and apply changes to linked and custom-source plugins; without a terminal
 or with `--json`, it reports them as pending. Either way, the new version stays
@@ -611,8 +614,10 @@ command changes appear only with `--json`. A release that cannot read the
 installed state is listed as a failed check and not offered. Reinstallation is not
 needed for these changes. `--yes` accepts
 the saved preview; stale or modified candidates are rejected. Running plugins keep
-serving during preparation and switch over between their requests. Installation
-activation errors print their cause and return a failure exit status.
+serving during preparation and switch over between their requests. Each new version
+must start and complete its handshake in a scratch home before it is kept; one that
+fails is rolled back with its reason shown, and the other plugins still update.
+Installation activation errors print their cause and return a failure exit status.
 Uninstall accepts multiple plugin IDs and confirms the batch once;
 the last model or channel plugin can require deleting dependent session or
 delivery state; `--force` with confirmation performs that purge. See

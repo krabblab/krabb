@@ -796,11 +796,15 @@ so a channel's inbox, socket, or webhook port never has two owners. The daemon c
 the files and lock record and publishes the new version under the same process slot, so
 turns already under way continue on it. As after a restart, state a plugin keeps only in
 memory does not carry over; the host keeps conversations, deliveries, and provider
-continuations. A failed start or commit restores the installed files and restarts the
-previous version from its running image; if it cannot restart, the plugin is unloaded
-and the update says to run `krabb service restart`. Inactive plugins stay
-inactive, and the daemon does not restart. If a single request runs longer than 310
-seconds, the update is deferred and the old plugin keeps running.
+continuations. Before the new version starts for real, it starts once in a scratch home
+and completes its handshake within 30 seconds, so a version that cannot start never runs
+a tool or reads, writes, or migrates the state Krabb keeps for the installed version.
+Installs and offline updates run the same start check. A failed check, start, or commit
+restores the installed files and restarts the previous version from its running image; if
+it cannot restart, the plugin is unloaded and the update says to run `krabb service
+restart`. Inactive plugins stay inactive, and the daemon does not restart. If a single
+request runs longer than 310 seconds, the update is deferred and the old plugin keeps
+running.
 
 Running processes use private executable copies, so replacing installed files does not
 change the executable used by an existing turn or its recovery. Copies are removed on

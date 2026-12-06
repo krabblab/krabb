@@ -798,7 +798,12 @@ pub(crate) fn plugin_update_error(rows: &[serde_json::Value]) -> String {
         let id = failure["id"].as_str().unwrap_or("unknown");
         let detail = sentence(failure["error"].as_str().unwrap_or("Unknown error."));
 
-        message.push_str(&format!("\n\nThe {id} plugin could not be updated. {detail}"));
+        let kept = match failure["version"].as_str() {
+            Some(version) if failure["kept"] == true => format!(", so version {version} stays"),
+            _ => String::new(),
+        };
+
+        message.push_str(&format!("\n\nThe {id} plugin could not be updated{kept}. {detail}"));
     }
 
     message.push_str(&format!("\n\n{}", plugin_log_hint("failed update")));
