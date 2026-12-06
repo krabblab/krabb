@@ -118,18 +118,30 @@ async fn load(daemon: &Daemon, scale: &Scale) -> Load {
         tasks.push(daemon.submit(&label, &format!("Please run {label}.")).await);
     }
 
-    let (control, listing) = controls(daemon, scale).await;
+    let foreground = async {
+        for index in 1..=scale.foreground {
+            let label = format!("foreground-{index}");
 
-    for index in 1..=scale.foreground {
-        let label = format!("foreground-{index}");
+            submitted.insert(label.clone(), super::fixture::now());
+            daemon.submit(&label, &format!("Please answer {label}.")).await;
 
-        submitted.insert(label.clone(), super::fixture::now());
-        daemon.submit(&label, &format!("Please answer {label}.")).await;
+            tokio::time::sleep(Duration::from_millis(scale.pace.step / 2)).await;
+        }
+    };
 
-        tokio::time::sleep(Duration::from_millis(scale.pace.step / 2)).await;
-    }
+    // Foreground requests arrive while controls run, so both meet the same busy workers.
+    let ((control, listing), ()) = tokio::join!(controls(daemon, scale), foreground);
 
     finished(daemon, &tasks, scale.limit()).await;
+
+    let answered = |ledger: &[Entry]| {
+        (1..=scale.foreground).all(|index| {
+            let label = format!("foreground-{index}");
+            ledger.iter().any(|entry| entry.label == label && entry.phase == "answer")
+        })
+    };
+
+    daemon.until("foreground answers", scale.limit(), answered).await;
 
     let ledger = daemon.ledger();
 
@@ -247,6 +259,22 @@ async fn finished(daemon: &Daemon, tasks: &[String], limit: Duration) {
     assert!(reached.is_ok(), "Background tasks did not finish: {:?}", daemon.ledger());
 }
 
+/// The LABELS whose tasks have not finished yet.
+async fn unfinished(daemon: &Daemon, labels: &[String]) -> Vec<String> {
+    let items = daemon.rpc("task.list", json!({})).await.unwrap()["items"].clone();
+
+    labels
+        .iter()
+        .filter(|label| {
+            items.as_array().into_iter().flatten().any(|task| {
+                task["goal"].as_str().is_some_and(|goal| goal.contains(&format!("{label} ")))
+                    && !terminal(task)
+            })
+        })
+        .cloned()
+        .collect()
+}
+
 fn classified(ledger: &[Entry], label: &str) -> Option<u128> {
     ledger.iter().find(|entry| entry.label == label && entry.phase == "classify").map(|entry| entry.at)
 }
@@ -276,13 +304,16 @@ async fn recover(daemon: &mut Daemon, scale: &Scale) -> Recovery {
         tasks.push(daemon.submit(label, &format!("Please run {label}.")).await);
     }
 
-    let running = |ledger: &[Entry]| {
-        labels.iter().all(|label| {
+    let started = |ledger: &[Entry]| {
+        labels.iter().any(|label| {
             ledger.iter().any(|entry| entry.label == *label && entry.phase == "work")
         })
     };
 
-    daemon.until("interrupted tasks to run", scale.limit(), running).await;
+    daemon.until("an interrupted task to run", scale.limit(), started).await;
+
+    // Only tasks still unfinished at the kill have work to resume.
+    let labels = unfinished(daemon, &labels).await;
 
     let before = daemon.ledger().len();
 
