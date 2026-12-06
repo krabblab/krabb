@@ -55,6 +55,7 @@ mod cli;
 mod clients;
 mod compaction;
 mod composition;
+mod concurrency;
 mod context;
 #[cfg(test)]
 mod context_tests;
@@ -283,7 +284,6 @@ const ABORT_WAIT: Duration = Duration::from_secs(1);
 /// may take, and before the 30 seconds a Windows logon task stop waits before it kills it.
 const SHUTDOWN_BACKSTOP: Duration = Duration::from_secs(24);
 const SCHEDULER_RESTART_FAILURES: u32 = 3;
-const SCHEDULE_CONCURRENCY: usize = 4;
 const SCHEDULE_CALL_RANGE: u64 = 1 << 20;
 type WorkspaceLocks = Arc<AsyncMutex<HashMap<PathBuf, Arc<AsyncMutex<()>>>>>;
 const COMMAND_OUTPUT: usize = 2 * 1024 * 1024;
@@ -1255,6 +1255,8 @@ pub(crate) struct Config {
     inference: inference::Config,
     #[serde(default)]
     operations: operations::Config,
+    #[serde(default, skip_serializing_if = "concurrency::Config::is_default")]
+    concurrency: concurrency::Config,
     #[serde(default)]
     channels: BTreeMap<String, ChannelConfig>,
     #[serde(default)]
@@ -1286,6 +1288,7 @@ impl Default for Config {
             scheduler: SchedulerConfig::default(),
             inference: inference::Config::default(),
             operations: operations::Config::default(),
+            concurrency: concurrency::Config::default(),
             channels: BTreeMap::new(),
             visibility: Vec::new(),
             clients: BTreeMap::new(),
@@ -1422,6 +1425,7 @@ impl Config {
         context::validate(self)?;
         self.inference.validate()?;
         self.operations.validate()?;
+        self.concurrency.validate()?;
         selection::validate(self.provider.as_deref(), self.model.as_deref())?;
         composition::validate(&self.plugins)?;
 

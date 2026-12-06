@@ -160,7 +160,7 @@ pub(crate) async fn run_scheduler(
 
         let mut claimed_work = false;
 
-        while workers.len() < SCHEDULE_CONCURRENCY {
+        while workers.len() < config.concurrency.schedules() {
             let Some((scheduler_id, scheduler)) = claimable(&plugins).await else {
                 break;
             };

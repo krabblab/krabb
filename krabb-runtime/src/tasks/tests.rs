@@ -782,7 +782,7 @@ async fn a_moved_workspace_blocks_before_inference_and_resumes_after_restoration
 
 #[tokio::test]
 async fn many_tasks_on_one_slow_model_stay_bounded_and_controllable() {
-    let fixture = Fixture::new(Principal::Client("desktop".into()));
+    let mut fixture = Fixture::new(Principal::Client("desktop".into()));
     let mut ids = vec![fixture.id.clone()];
 
     {
@@ -801,6 +801,8 @@ async fn many_tasks_on_one_slow_model_stay_bounded_and_controllable() {
     }
 
     let provider = fixture.provider("slow").await;
+
+    fixture.context.config.concurrency.workers = Some(2);
 
     let worker = fixture.start();
 
@@ -864,7 +866,7 @@ async fn many_tasks_on_one_slow_model_stay_bounded_and_controllable() {
 
 #[tokio::test]
 async fn overdue_work_after_a_clock_jump_runs_once_within_the_concurrency_bound() {
-    let fixture = Fixture::new(Principal::Client("desktop".into()));
+    let mut fixture = Fixture::new(Principal::Client("desktop".into()));
     let overdue = unix_seconds() - 3 * 86_400;
     let mut ids = vec![fixture.id.clone()];
 
@@ -887,6 +889,8 @@ async fn overdue_work_after_a_clock_jump_runs_once_within_the_concurrency_bound(
     }
 
     let provider = fixture.provider("storm").await;
+
+    fixture.context.config.concurrency.workers = Some(2);
 
     let worker = fixture.start();
     let busiest = Arc::new(std::sync::atomic::AtomicUsize::new(0));

@@ -16,6 +16,7 @@ Semantic Versioning.
 - Memory and SQLite pause their writes while a running Krabb backs them up.
 - Conversation commands answer with the same tree layout in every channel and client.
 - Save TUI replies after messages sent elsewhere while it reconnects, never over them.
+- Answer questions while background tasks run, with work limits set in `[concurrency]`.
 
 ### Changed
 

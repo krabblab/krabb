@@ -85,6 +85,10 @@ queue_seconds = 60
 [operations]
 max_seconds = 86400
 
+[concurrency]
+workers = 4
+schedules = 4
+
 [scheduler]
 timezone = "Europe/Rome"
 missed = "skip"
@@ -95,6 +99,11 @@ keep = 7
 
 Channel IDs cannot reuse a built-in client name (`tui` or `cli`), and the CLI
 shares data under visibility rules only when `[clients.cli]` is configured.
+
+Optional `[concurrency]` settings bound how much work runs at once. `workers` limits
+running steps for each class, foreground requests and background tasks, so busy
+background work never holds back a question. `schedules` limits scheduled runs. Both
+accept 1–64; unset, they follow the machine's CPU cores, from 2 up to 8.
 
 Optional `operations.max_seconds` bounds how long an accepted external operation
 may stay active, independently of inference (unset by default). Past it, the host
