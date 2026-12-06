@@ -1,11 +1,12 @@
 CARGO ?= cargo
+BASELINE ?= target/baseline.json
 JOBS ?= 2
 COVERAGE_PROFILE ?= full
 BASE ?= origin/main
 comma := ,
 .DEFAULT_GOAL := all
 .PHONY: all help install hooks precommit fmt spacing clippy check test coverage build release \
-        bump metrics ci revloop secloop testloop contribloop loops gate
+        bump metrics baseline ci revloop secloop testloop contribloop loops gate
 
 all: build
 	$(MAKE) install
@@ -26,6 +27,7 @@ help:
 	@printf '%s\n' '  release   Build optimized binaries'
 	@printf '%s\n' '  bump      Plan and apply release version bumps (BUMP_ARGS=--unstable,tools)'
 	@printf '%s\n' '  metrics   Report source and test counts'
+	@printf '%s\n' '  baseline  Measure the reference load in release mode (BASELINE=report path)'
 	@printf '%s\n' '  ci        Run local preflight, then the non-release CI pipeline with act'
 	@printf '%s\n' '  revloop   Run independent reviews until verified clean'
 	@printf '%s\n' '  secloop   Audit and remediate validated security weaknesses'
@@ -72,6 +74,10 @@ bump:
 
 metrics:
 	bash krabb-scripts/metrics.sh
+
+baseline:
+	CARGO_BUILD_JOBS=$(JOBS) KRABB_BASELINE="$(abspath $(BASELINE))" $(CARGO) test --release \
+		--locked -p krabb-runtime --test baseline
 
 ci:
 	bash krabb-ci/ci.sh
