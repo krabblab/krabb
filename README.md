@@ -7,8 +7,9 @@
 ![Krabb: a self-hostable, open-source agent OS and runtime](krabb-assets/brand/png/krabb-social-preview-coral-1280x640.png)
 
 Krabb is a light, composable agent runtime and agent OS. It is free and open source, and
-you self-host it wherever you want, from a Raspberry Pi to a server. Compose the agents
-you need from plugins, and connect them to the models, apps, and agents you already use.
+you self-host it wherever you want, from a small single-board computer to a large server.
+Compose the agents you need from plugins, and connect them to the models, apps, and agents
+you already use.
 
 For example, a scheduled task can have Krabb read the news sites you follow every morning
 and send you a short summary on Telegram, and you can answer it with a voice note.
