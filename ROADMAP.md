@@ -20,14 +20,14 @@ earlier as increments. v0.7 is the planned final release series before v1.0.
 - [Product Contract](#product-contract)
 - [Release Policy](#release-policy)
 - [Engineering Gates](#engineering-gates)
-- [v0.1 | Core](#v01--core)
-- [v0.2 | Operations](#v02--operations)
-- [v0.3 | Media](#v03--media)
-- [v0.4 | Embedded](#v04--embedded)
-- [v0.5 | Agents](#v05--agents)
-- [v0.6 | Ecosystem](#v06--ecosystem)
-- [v0.7 | Stabilization](#v07--stabilization)
-- [v1.0 | Stable](#v10--stable)
+- [v0.1 Soft Shell](#v01-soft-shell)
+- [v0.2 Steady Claw](#v02-steady-claw)
+- [v0.3 Keen Eyestalk](#v03-keen-eyestalk)
+- [v0.4 Tiny Pincer](#v04-tiny-pincer)
+- [v0.5 Many Legs](#v05-many-legs)
+- [v0.6 Wide Carapace](#v06-wide-carapace)
+- [v0.7 Final Molt](#v07-final-molt)
+- [v1.0 Hard Shell](#v10-hard-shell)
 
 ## Product Contract
 
@@ -129,11 +129,9 @@ postpone baseline security, durability, efficiency, or portability.
   functional successes in the existing compatibility and component checkboxes;
   passing builds or unit tests alone do not qualify.
 
-## v0.1 | Core
+## v0.1 Soft Shell
 
-Establish a functional single-agent Krabbling with the basic installed-system
-flow working on Linux, macOS, and Windows. This baseline precedes the explicit
-agent identities, roles, and delegation introduced by later milestones.
+Core: a working single-agent Krabbling on Linux, macOS, and Windows.
 
 - Deliver the CLI and daemon as versioned GitHub Release artifacts, and official
   plugins as independently versioned, digest-addressed registry artifacts listed
@@ -291,11 +289,9 @@ for consistent presentation, including narrow terminals, no-color mode, redirect
 output, and JSON output where supported.
 Delegation and the draft integrations listed above are outside the v0.1 boundary.
 
-## v0.2 | Operations
+## v0.2 Steady Claw
 
-Make the v0.1 Krabbling dependable to run, update, and recover for a broader
-audience: durable work with measured baselines, signed and scheduled upgrades
-with container options, and a refined everyday experience.
+Operations: run, update, and recover Krabb with confidence.
 
 ### Durability
 
@@ -371,6 +367,10 @@ provenance, distribution options, and opt-in scheduled upgrades.
 - Ship a Docker Compose file and a Kubernetes Helm chart for one daemon per home:
   persistent storage, mounted secrets, probes, and no second replica on one home.
 
+- Publish packages for Homebrew, Winget, Scoop, Debian, RPM, AUR, and Nix, and
+  rootless multi-architecture container images, each verified against signed
+  releases.
+
 #### Scheduled Updates
 
 - Keep automatic updates disabled until the operator opts in. Configure release
@@ -425,11 +425,9 @@ Orchestrator and consistent everyday operation and recovery guidance.
 Acceptance: a new user can install, configure, converse, inspect health, back up,
 and upgrade a Krabbling without reading source code or editing internal state.
 
-## v0.3 | Media
+## v0.3 Keen Eyestalk
 
-Exchange text, files, images, audio, and video across supported interfaces,
-from recorded media to optional live sessions. Live sessions start on the TUI and
-channels; first-party apps adopt them in v0.6.
+Media: files, images, voice, and video in every conversation.
 
 ### Recorded Media
 
@@ -504,10 +502,9 @@ provider and interface support it, while preserving the lightweight base setup.
 Acceptance: a supported live session can be interrupted, disconnected, resumed,
 and stopped with bounded resources, clear capture state, and no unintended actions.
 
-## v0.4 | Embedded
+## v0.4 Tiny Pincer
 
-Bring Krabb to small boards with local models and speech sized for them before
-v1.0, so the stable boundary covers small hardware.
+Embedded: Krabb on small boards and every hardware it can reach, fast and lean.
 
 ### Devices
 
@@ -539,10 +536,24 @@ server.
   resource numbers against the budgets, and tick the embedded compatibility row only
   after verified success.
 
-## v0.5 | Agents
+### Everywhere
 
-Grow from one Orchestrator to teams and peers: per-agent identity and grants,
-Orchestrator-led delegation, and federation with native and external agents.
+Run Krabb on every hardware it can reasonably reach, as fast and small as possible,
+with the same features everywhere.
+
+- Build and test more targets: armv6, armv7, i686, RISC-V, PowerPC, s390x,
+  LoongArch, musl, FreeBSD, OpenBSD, NetBSD, OpenWrt routers, and Android. Publish a
+  target only after it runs, and list its limits in the compatibility table.
+- Run on old and small machines: 32-bit Windows and Linux, old kernels and C
+  libraries, and 256 MB of RAM with a remote model.
+- Shrink and speed up: smaller binaries, less idle memory, fewer wakeups, faster
+  startup, lighter dependencies, and an optional single binary with built-in
+  plugins. Keep a saving only when the baseline measures it and every feature still
+  works.
+
+## v0.5 Many Legs
+
+Agents: many agents working as one team, and with peers.
 
 ### Identity
 
@@ -595,6 +606,20 @@ support many agents. Establish identity and authority before adding team automat
 Acceptance: two agents can use different providers and isolated state through one
 interface; cross-agent access fails without grants, and migrated single-agent use
 remains simple with no mandatory extra resident workers.
+
+### Control Plane
+
+Run and govern many agents from one place.
+
+- Supervise every agent's lifecycle from one control plane: start, stop, suspend,
+  resume, wake on events, and stop everything at once. Set quotas per agent and
+  share work fairly across agents.
+- Run several Orchestrators on one host, connect them as peers, and hand objectives
+  between them. Define teams in the Krabfile.
+- Show who can see and control whom, and share artifacts and memory only through
+  explicit grants. Isolate each agent's tools and workspace by default.
+- Snapshot, clone, and move agents; roll out instruction changes with rollback;
+  trace one objective across every agent; account costs per agent and team.
 
 ### Orchestration
 
@@ -732,11 +757,9 @@ Acceptance: two independent Orchestrators and an external agent exchange durable
 work, expose only granted descendants/data, and recover from disconnection without
 leaking authority, duplicating effects, or losing task identity.
 
-## v0.6 | Ecosystem
+## v0.6 Wide Carapace
 
-Reach people and builders beyond the TUI and channels: first-party web,
-desktop, and mobile clients, independently released components, and
-deployment topologies from one host to many.
+Ecosystem: apps, plugins, and deployments built around Krabb.
 
 ### Clients
 
@@ -847,15 +870,17 @@ and multiple machines, without making distributed infrastructure mandatory.
   network topology, and external storage choices. Keep cluster services optional and
   avoid claiming high availability until failover and consistency are verified.
 
+- Deepen deployments: a published Helm chart, Kustomize, an operator, Terraform
+  modules for AWS, Azure, GCP, DigitalOcean, Hetzner, and Oracle, and Ansible,
+  cloud-init, Nomad, and one-click deploys.
+
 Acceptance: a declared deployment topology survives node loss and maintenance
 within its documented guarantees; restoring an agent preserves identity and state
 without enabling simultaneous conflicting owners or replaying uncertain actions.
 
-## v0.7 | Stabilization
+## v0.7 Final Molt
 
-Measure and remove confirmed bottlenecks, then freeze the proposed v1.0
-contracts and validate the supported AOS as a complete product. This is the final
-planned v0.x series, including release candidates.
+Stabilization: freeze the contracts and prove the whole system.
 
 ### Efficiency
 
@@ -909,7 +934,9 @@ platforms and sustained workloads, with explicit limits and regression gates.
 Acceptance: release candidates satisfy the v1.0 criteria with reproducible evidence;
 unmet gates delay v1.0 rather than being hidden by a version bump.
 
-## v1.0 | Stable
+## v1.0 Hard Shell
+
+Stable: a maintained stability promise.
 
 v1.0 is a maintained stability contract, not a claim of perfection or support for
 every model, device, or external service. Declare the supported boundary and make
