@@ -315,6 +315,7 @@ async fn channel_commands_reply_once_without_reaching_the_model() {
                  Conversation: idle, 1 message\n```"
             )
         );
+
         assert_eq!((store.outbox[0].chat.as_str(), store.outbox[0].private), ("7", true));
     }
 
@@ -1047,6 +1048,7 @@ fn a_long_reply_reaches_a_channel_in_parts_split_between_whole_branches() {
         assert!(part.starts_with("Active plugins:\n```\n"), "{part}");
 
         // Each part closes its own code block, so no branch spills into the next message.
+
         assert_eq!(part.matches("```").count(), 2, "{part}");
     }
 

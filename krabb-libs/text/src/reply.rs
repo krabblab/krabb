@@ -89,6 +89,7 @@ impl Reply {
 
             if measured.markdown().chars().count() > limit && !part.branches.is_empty() {
                 parts.push(part);
+
                 part =
                     Reply { title: self.title.clone(), branches: vec![branch.clone()], note: None };
             } else {
@@ -105,7 +106,9 @@ impl Reply {
         let entries = self
             .branches
             .iter()
-            .map(|branch| (branch.label.clone(), branch.details.clone()))
+            .map(|branch| {
+                (line(&branch.label), branch.details.iter().map(|detail| line(detail)).collect())
+            })
             .collect::<Vec<_>>();
 
         (!entries.is_empty()).then(|| format_tree(&entries))
@@ -118,6 +121,12 @@ impl Reply {
             .collect::<Vec<_>>()
             .join("\n")
     }
+}
+
+/// TEXT on one line, since a value such as a memory can hold line breaks that would leave the
+/// tree's later lines without their branches.
+fn line(text: &str) -> String {
+    text.split(['\r', '\n']).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 /// The longest line a code block shows, so one value cannot fill a message.
@@ -171,6 +180,7 @@ mod tests {
 
         assert_eq!(reply.text(), "Stopping the current reply.");
         assert_eq!(reply.markdown(), "Stopping the current reply.");
+
         assert_eq!(
             serde_json::to_value(&reply).unwrap(),
             serde_json::json!({"title": reply.text()})
@@ -200,12 +210,20 @@ mod tests {
     fn values_cannot_close_the_code_block_or_fill_a_message() {
         let reply = Reply::new("Krabb")
             .branch("Intelligence: openai / ```@everyone", vec!["x".repeat(900)]);
+
         let markdown = reply.markdown();
 
         assert_eq!(markdown.matches("```").count(), 2, "{markdown}");
         assert!(markdown.contains("ˋˋˋ@everyone"), "{markdown}");
         assert!(markdown.lines().all(|line| line.chars().count() <= LINE + 1), "{markdown}");
         assert!(reply.text().contains("```@everyone"), "plain text keeps the value as it is");
+    }
+
+    #[test]
+    fn values_with_line_breaks_stay_on_their_branch() {
+        let reply = Reply::new("Memories:").branch("note", vec!["first\nsecond\r\nthird".into()]);
+
+        assert_eq!(reply.text(), "Memories:\n└─ note\n   └─ first second third");
     }
 
     #[test]

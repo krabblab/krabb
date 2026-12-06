@@ -1394,9 +1394,11 @@ async fn data(host: &Host<'_>, caller: &Caller<'_>, arguments: &str) -> Result<R
 
     let title = match (names.is_empty(), arguments.is_empty()) {
         (true, true) => return Ok("No databases are saved here yet.".into()),
+
         (true, false) => {
             return Ok(format!("{} has no tables.", clip(arguments.to_owned(), 64)).into());
         }
+
         (false, true) => "Databases:",
         (false, false) => "Tables:",
     };
