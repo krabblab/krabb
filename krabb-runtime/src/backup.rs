@@ -436,10 +436,11 @@ pub(crate) fn create(
         .filter_map(|relative| name(&relative).map(|name| (relative, name)))
         .collect::<Vec<_>>();
 
-    // The workspace and media go last, after paused plugins resume, since they can take long.
-    let (large, free): (Vec<_>, Vec<_>) = free
-        .into_iter()
-        .partition(|(relative, _)| OPTIONAL.iter().any(|(_, prefix)| relative.starts_with(prefix)));
+    // The workspace goes last, after paused plugins resume, since it can take long. Media
+    // stays with the state: conversations reference it, and a save after their copy may
+    // delete a file they still name.
+    let (large, free): (Vec<_>, Vec<_>) =
+        free.into_iter().partition(|(relative, _)| relative.starts_with("workspace"));
 
     let held = held.into_iter().filter_map(|relative| name(&relative).map(|name| (relative, name)));
 
@@ -489,8 +490,8 @@ pub(crate) struct Running<'a> {
     pub store: &'a Arc<Mutex<state::Store>>,
     /// Plugins whose state is copied while they run, since they did not pause.
     pub live: Vec<String>,
-    /// Called once the state is copied, before the workspace and media, so paused plugins
-    /// resume without waiting for large files.
+    /// Called once the state and media are copied, before the workspace, so paused plugins
+    /// resume without waiting for it.
     pub copied: Box<dyn FnOnce() + Send + 'a>,
 }
 

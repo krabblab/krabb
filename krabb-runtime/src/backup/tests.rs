@@ -406,7 +406,7 @@ fn the_default_retention_stays_out_of_configuration_files() {
 }
 
 #[test]
-fn a_running_backup_reports_the_state_copied_before_the_workspace_and_media() {
+fn a_running_backup_reports_the_state_and_media_copied_before_the_workspace() {
     let (root, layout) = populated("running-order");
     let destination = root.join(FOLDER).join("krabb-running");
     let store = Arc::new(Mutex::new(state::Store::load(root.join("store.json")).unwrap()));
@@ -416,15 +416,16 @@ fn a_running_backup_reports_the_state_copied_before_the_workspace_and_media() {
 
     let copied = Box::new(move || {
         let config = watched.join("config/config.toml").is_file();
+        let media = watched.join("data/data/media/photo.jpg").is_file();
         let workspace = watched.join("data/workspace/notes.md").exists();
 
-        *observed.lock().unwrap() = Some((config, workspace));
+        *observed.lock().unwrap() = Some((config, media, workspace));
     });
 
     let running = Running { store: &store, live: vec!["memory".into()], copied };
     let manifest = create(&layout, &destination, &CreateArgs::default(), Some(running)).unwrap();
 
-    assert_eq!(*seen.lock().unwrap(), Some((true, false)));
+    assert_eq!(*seen.lock().unwrap(), Some((true, true, false)));
     assert!(destination.join("data/workspace/notes.md").is_file());
     assert_eq!(manifest.live, ["memory"]);
 

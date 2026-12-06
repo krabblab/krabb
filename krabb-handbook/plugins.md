@@ -106,7 +106,7 @@ While the daemon runs, `krabb backup create` asks each loaded plugin that declar
 copy ends, also when it fails. Answer `quiesce` once your saved state is complete
 on disk, such as a SQLite store after folding its WAL into the database file, and
 `resume` with any result. The host sends a paused plugin no other request until
-the state is copied, before the workspace and media: calls wait in the host, so
+the state is copied, before the workspace: calls wait in the host, so
 nothing writes meanwhile and nothing is dropped, and they go through after it. A
 plugin gets 5 seconds to free its current request and 5 more to answer; one still
 busy keeps working while its state is copied, and one that answers late is
