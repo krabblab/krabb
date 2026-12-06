@@ -142,7 +142,7 @@ pub(super) fn built(root: &Path, build: &crate::edge::Build) -> Result<Staged, P
 
     std::fs::create_dir_all(&bin)?;
 
-    for binary in [&build.krabb, &build.daemon] {
+    for binary in [&build.krabb, &build.daemon].into_iter().chain(&build.launcher) {
         let name = binary.file_name().ok_or("A built binary has no name.")?;
 
         std::fs::copy(binary, bin.join(name))?;
@@ -530,6 +530,12 @@ fn inspect_plugin(id: &str, archive: &Path, digest: &str) -> Result<Manifest, Pl
     }
 
     Ok(manifest)
+}
+
+/// The Windows logon task's launcher staged in DIR, which the outgoing release did not swap in.
+#[cfg(target_os = "windows")]
+pub(super) fn launcher(dir: &Path) -> Result<PathBuf, PluginError> {
+    binary(&dir.join("core"), "krabb-launcher")
 }
 
 fn binary(unpacked: &Path, name: &str) -> Result<PathBuf, PluginError> {

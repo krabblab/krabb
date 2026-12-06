@@ -185,6 +185,7 @@ mod tests {
             visibility: Visibility::Chat,
             files,
             elevation,
+            search: None,
             legacy: false,
         }
     }

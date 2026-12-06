@@ -173,3 +173,23 @@ fn the_unrestricted_preset_states_its_reach_and_clears_narrower_settings() {
         presets().starts_with("restricted, hardened") && presets().ends_with("or unrestricted")
     );
 }
+
+#[test]
+fn a_role_written_back_keeps_its_search_setting() {
+    let kept = RoleSetting {
+        preset: Some(Preset::Standard),
+        search: Some(true),
+        ..RoleSetting::default()
+    };
+
+    let written = value(kept).to_string();
+
+    assert!(
+        written.contains("preset = \"standard\"") && written.contains("search = true"),
+        "{written}"
+    );
+
+    let bare = RoleSetting { preset: Some(Preset::Standard), ..RoleSetting::default() };
+
+    assert_eq!(value(bare).to_string(), "\"standard\"");
+}

@@ -12,6 +12,10 @@ publish = false
 name = "krabb-daemon"
 path = "src/main.rs"
 
+[[bin]]
+name = "krabb-launcher"
+path = "src/launcher.rs"
+
 [dependencies]
 krabb-runtime = { path = "../krabb-runtime" }
 tracing.workspace = true

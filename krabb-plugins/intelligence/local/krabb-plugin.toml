@@ -20,7 +20,7 @@ interactive = false
 
 [protocol]
 major = 0
-minor = 2
+minor = 3
 
 [setup.KRABB_LOCAL_URL]
 label = "Server"

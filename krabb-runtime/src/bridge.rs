@@ -70,7 +70,15 @@ pub(crate) async fn bridge_with_media(
     let mut channel_failures = 0_u32;
     let mut provider_failures = 0_u32;
 
-    loop {
+    // A worker that failed mid-turn left its sessions working, which would hold their queues.
+    let released = sessions.lock().map_err(|_| state::POISONED)?.release(channel_id)?;
+
+    if released > 0 {
+        warn!(channel = channel_id, sessions = released, "Released turns a failed worker left.");
+    }
+
+    'poll: loop {
+        let mut changes = plugins.changes();
         let lifecycle = plugins.lifecycle.read().await;
         let Some(channel) =
             plugins.get(channel_id).await.filter(|plugin| plugin.supports(Capability::Channel))
@@ -80,7 +88,7 @@ pub(crate) async fn bridge_with_media(
                 biased;
                 _ = tokio::signal::ctrl_c() => return Ok(()),
                 _ = stop.notified() => return Ok(()),
-                _ = plugins.changed.notified() => continue,
+                _ = changes.changed() => continue,
                 _ = tokio::time::sleep(Duration::from_millis(250)) => continue,
             }
         };
@@ -159,13 +167,17 @@ pub(crate) async fn bridge_with_media(
                         .map_err(|_| state::POISONED)?
                         .uncertain(&delivery.id, message)?;
 
-                    if !recover(
+                    // Unloading a plugin waits for the lifecycle guard, so the backoff must not hold it.
+                    drop(lifecycle);
+
+                    if !recovery::plugin(
+                        plugins,
+                        delivery_channel_id,
                         delivery_channel,
                         &mut channel_failures,
-                        delivery_channel_id,
-                        stop.as_ref(),
+                        &stop,
                     )
-                    .await?
+                    .await
                     {
                         return Ok(());
                     }
@@ -301,6 +313,8 @@ pub(crate) async fn bridge_with_media(
 
         let events = value["events"].as_array().cloned().unwrap_or_default();
         let channel_policy = channels.get(channel_id).cloned().unwrap_or_default();
+
+        let mut busy = false;
 
         for mut event in events {
             let Some(event_key) = event_id(&event["id"]) else {
@@ -601,6 +615,8 @@ pub(crate) async fn bridge_with_media(
                 continue;
             }
 
+            let mut changes = plugins.changes();
+
             let Some(provider) = plugins
                 .get(&selected_provider)
                 .await
@@ -624,7 +640,7 @@ pub(crate) async fn bridge_with_media(
                         biased;
                         _ = stop.notified() => return Ok(()),
 
-                        _ = plugins.changed.notified() => {}
+                        _ = changes.changed() => {}
 
                         _ = tokio::time::sleep(Duration::from_millis(250)) => {}
                     }
@@ -635,14 +651,13 @@ pub(crate) async fn bridge_with_media(
                 continue;
             };
 
-            let accepts_workspace = {
-                let store = sessions.lock().map_err(|_| state::POISONED)?;
-                store
-                    .sessions
-                    .get(&session_name)
-                    .map_or(store.sessions.len() < state::LIMIT, |session| {
-                        session.status != "cancelled"
-                    })
+            let (accepts_workspace, cancelling) = {
+                let mut store = sessions.lock().map_err(|_| state::POISONED)?;
+                let cancelling = store.cancelling(&session_name)?;
+                let known = store.sessions.contains_key(&session_name);
+                let accepts = if known { !cancelling } else { store.sessions.len() < state::LIMIT };
+
+                (accepts, cancelling)
             };
 
             let workspace = if !accepts_workspace {
@@ -765,11 +780,8 @@ pub(crate) async fn bridge_with_media(
                 let mut store = sessions.lock().map_err(|_| state::POISONED)?;
                 let mut commit = false;
                 let mut defer = false;
-                let workspace = if store
-                    .sessions
-                    .get(&session_name)
-                    .is_some_and(|session| session.status == "cancelled")
-                {
+                // A cancel can arrive while the message's media is prepared.
+                let workspace = if cancelling || store.cancelling(&session_name)? {
                     commit = true;
                     None
                 } else if !store.sessions.contains_key(&session_name)
@@ -895,6 +907,8 @@ pub(crate) async fn bridge_with_media(
                                 error = %diagnostic(sentence(error.to_string())),
                                 "Session turn could not start."
                             );
+
+                            busy = error.kind() == std::io::ErrorKind::WouldBlock;
                             break;
                         }
 
@@ -1253,8 +1267,14 @@ pub(crate) async fn bridge_with_media(
 
                         if !stop.is_signaled()
                             && failure::restarts(failure)
-                            && !recover(&provider, &mut provider_failures, "model", stop.as_ref())
-                                .await?
+                            && !recovery::plugin(
+                                plugins,
+                                &provider.hello.id,
+                                &provider,
+                                &mut provider_failures,
+                                &stop,
+                            )
+                            .await
                         {
                             return Ok(());
                         }
@@ -1376,8 +1396,14 @@ pub(crate) async fn bridge_with_media(
                         }
 
                         failure::Retry::Restart => {
-                            if !recover(&provider, &mut provider_failures, "model", stop.as_ref())
-                                .await?
+                            if !recovery::plugin(
+                                plugins,
+                                &provider.hello.id,
+                                &provider,
+                                &mut provider_failures,
+                                &stop,
+                            )
+                            .await
                             {
                                 return Ok(());
                             }
@@ -1470,11 +1496,12 @@ pub(crate) async fn bridge_with_media(
                             .uncertain(&delivery_id, message)?;
                         status_if_present(&sessions, &session_name, "idle")?;
 
-                        if !recover(&channel, &mut channel_failures, "channel", stop.as_ref()).await? {
+                        if !recovery::plugin(plugins, channel_id, &channel, &mut channel_failures, &stop).await {
                             return Ok(());
                         }
 
-                        continue;
+                        // The channel may have been replaced, so the next event polls it afresh.
+                        continue 'poll;
                     }
                 },
             };
@@ -1504,6 +1531,16 @@ pub(crate) async fn bridge_with_media(
 
             if restart && delivered {
                 settings::restart();
+            }
+        }
+
+        // A session still busy with a turn would be picked again at once, so its queue waits.
+        if busy {
+            tokio::select! {
+                biased;
+                _ = stop.notified() => return Ok(()),
+
+                _ = tokio::time::sleep(Duration::from_millis(250)) => {}
             }
         }
     }
@@ -1545,52 +1582,4 @@ pub(crate) fn cancelled(
         .sessions
         .get(session)
         .is_some_and(|value| value.status == "cancelled"))
-}
-
-pub(crate) async fn recover(
-    process: &Live,
-    failures: &mut u32,
-    name: &str,
-    stop: &Stop,
-) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
-    loop {
-        *failures = failures.saturating_add(1);
-        let delay = retry_delay(*failures);
-
-        warn!(
-            plugin = name,
-            attempt = *failures,
-            delay_seconds = delay.as_secs(),
-            "Plugin transport failed, retrying after backoff."
-        );
-
-        tokio::select! {
-            biased;
-            _ = stop.notified() => return Ok(false),
-
-            _ = tokio::time::sleep(delay) => {}
-        }
-
-        let result = tokio::select! {
-            biased;
-            _ = stop.notified() => return Ok(false),
-
-            result = process.restart() => result,
-        };
-
-        match result {
-            Ok(()) => {
-                info!(plugin = name, "Plugin restarted after a transport failure.");
-                return Ok(true);
-            }
-
-            Err(error) => {
-                warn!(
-                    plugin = name,
-                    error = %diagnostic(error.to_string()),
-                    "Plugin restart failed, retrying."
-                );
-            }
-        }
-    }
 }
