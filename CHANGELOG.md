@@ -14,6 +14,7 @@ Semantic Versioning.
 - Start each updated plugin before keeping it, and roll back a version that cannot start.
 - Browse backups with `krabb backup list` and `show`, and delete one with `remove`.
 - Memory and SQLite pause their writes while a running Krabb backs them up.
+- Conversation commands answer with the same tree layout in every channel and client.
 
 ### Changed
 

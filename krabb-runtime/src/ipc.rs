@@ -342,7 +342,11 @@ async fn command(request: &IpcRequest, state: &State) -> IpcResponse {
     };
 
     match super::slash::run(&host, &caller, invocation).await {
-        Ok(text) => IpcResponse::ok(request.id, json!({"handled": true, "text": text})),
+        // Text for clients that print it, and the same reply as data for those that draw it.
+        Ok(reply) => IpcResponse::ok(
+            request.id,
+            json!({"handled": true, "text": reply.text(), "reply": reply}),
+        ),
         Err(error) => IpcResponse::fail(request.id, -32000, error.to_string()),
     }
 }
@@ -4231,6 +4235,23 @@ done
             };
 
         assert!(busy.contains(krabb_core::types::SESSION_BUSY), "{busy}");
+    }
+
+    #[tokio::test]
+    async fn command_replies_reach_clients_as_text_and_as_the_same_structured_reply() {
+        let state = state_at("command-reply");
+        let params = json!({"client": "tui", "session": "tui-reply", "text": "/status"});
+        let request = IpcRequest::call(1, "secret", "command.run", params);
+        let result = super::command(&request, &state).await.result.unwrap();
+
+        let reply: krabb_text::reply::Reply =
+            serde_json::from_value(result["reply"].clone()).unwrap();
+
+        assert_eq!(result["handled"], true);
+        assert_eq!(result["text"], reply.text());
+        assert_eq!(reply.title, Some(format!("Krabb {}", crate::VERSION)));
+        assert!(reply.branches[0].label.starts_with("Intelligence: "), "{reply:?}");
+        assert!(result["text"].as_str().unwrap().contains("\n└─ Conversation: new conversation"));
     }
 
     /// Plugins by ID that pause for a backup, reject the request as older plugins do

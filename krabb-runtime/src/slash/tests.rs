@@ -86,7 +86,7 @@ fn caller<'a>(session: &'a str, origin: Origin) -> Caller<'a> {
 }
 
 async fn send(fixture: &Fixture, caller: &Caller<'_>, text: &str) -> String {
-    run(&fixture.host(), caller, krabb_core::slash::parse(text).unwrap()).await.unwrap()
+    run(&fixture.host(), caller, krabb_core::slash::parse(text).unwrap()).await.unwrap().text()
 }
 
 #[tokio::test]
@@ -105,8 +105,8 @@ async fn help_lists_only_commands_this_caller_can_use() {
 
     let usage = send(&fixture, &caller("telegram-7", Origin::Text), "/help session").await;
 
-    assert!(usage.starts_with("Usage:\n/session — "), "{usage}");
-    assert!(usage.contains("\n/session new — Start a new conversation."), "{usage}");
+    assert!(usage.starts_with("Usage:\n├─ /session\n│  └─ Show this conversation"), "{usage}");
+    assert!(usage.contains("\n├─ /session new\n│  └─ Start a new conversation."), "{usage}");
 
     let unknown = send(&fixture, &caller("telegram-7", Origin::Text), "/krabb nope").await;
 
@@ -263,9 +263,9 @@ async fn read_only_commands_describe_this_conversation() {
     assert!(send(&fixture, &text, "/session cancel").await.starts_with("Nothing is running"));
     assert!(send(&fixture, &text, "/workspace").await.contains("shared workspace"));
     assert!(send(&fixture, &text, "/approvals").await.starts_with("Nothing is waiting"));
-    assert_eq!(send(&fixture, &text, "/plugin").await, "Active plugins:\n");
+    assert_eq!(send(&fixture, &text, "/plugin").await, "No plugins are active.");
     assert!(send(&fixture, &text, "/task").await.contains("no unfinished tasks"));
-    assert!(send(&fixture, &text, "/session bogus").await.starts_with("Usage:\n/session"));
+    assert!(send(&fixture, &text, "/session bogus").await.starts_with("Usage:\n├─ /session"));
 
     let tool = caller("telegram-5", Origin::Tool);
 
@@ -308,7 +308,14 @@ async fn channel_commands_reply_once_without_reaching_the_model() {
         let store = fixture.sessions.lock().unwrap();
 
         assert_eq!(store.outbox.len(), 1);
-        assert!(store.outbox[0].text.contains("Intelligence: openai / default-model"));
+        assert_eq!(
+            store.outbox[0].text,
+            format!(
+                "Krabb {VERSION}\n```\n├─ Intelligence: openai / default-model\n└─ \
+                 Conversation: idle, 1 message\n```"
+            )
+        );
+
         assert_eq!((store.outbox[0].chat.as_str(), store.outbox[0].private), ("7", true));
     }
 
@@ -507,7 +514,9 @@ async fn compact_answers_failures_and_yields_to_shutdown() {
     let busy = Host { answering: true, ..fixture.host() };
     let compacting = krabb_core::slash::parse("/compact").unwrap();
 
-    assert!(run(&busy, &text, compacting).await.unwrap().contains("busy with another message"));
+    assert!(
+        run(&busy, &text, compacting).await.unwrap().text().contains("busy with another message")
+    );
 
     assert!(compact(&fixture.host(), &text).await.unwrap().starts_with("Summarizing failed"));
 
@@ -1020,4 +1029,31 @@ async fn the_personality_tool_changes_the_files_after_one_retry() {
         undone,
         "I'm back to my previous personality.\nAsk me to undo it again to switch back."
     );
+}
+
+#[test]
+fn a_long_reply_reaches_a_channel_in_parts_split_between_whole_branches() {
+    let reply = (0..60)
+        .fold(Reply::new("Active plugins:"), |reply, index| {
+            reply.branch(format!("plugin-{index}"), vec!["model, tool, memory, store".into()])
+        })
+        .note("Send /plugin again later.");
+
+    let parts = pieces(&reply);
+
+    assert!(parts.len() > 1, "{parts:?}");
+
+    for part in &parts {
+        assert!(part.chars().count() <= PART, "{part}");
+        assert!(part.starts_with("Active plugins:\n```\n"), "{part}");
+
+        // Each part closes its own code block, so no branch spills into the next message.
+
+        assert_eq!(part.matches("```").count(), 2, "{part}");
+    }
+
+    let branches = parts.iter().map(|part| part.matches("plugin-").count()).sum::<usize>();
+
+    assert_eq!(branches, 60);
+    assert!(parts.last().unwrap().ends_with("```\nSend /plugin again later."));
 }
