@@ -121,9 +121,10 @@ fn describe(folder: &Path, name: &str) -> Listed {
     });
 
     listed.status = if sized { Status::Complete } else { Status::Damaged };
+
     listed.created = Some(manifest.created.clone());
     listed.version = Some(manifest.version.clone());
-    listed.bytes = manifest.files.iter().map(|entry| entry.size).sum();
+    listed.bytes = size(&manifest);
     listed.files = manifest.files.len();
     listed.sealed = manifest.sealed;
     listed.offline = manifest.offline;
@@ -150,6 +151,17 @@ fn stamp(name: &str) -> Option<String> {
         &digits[11..13],
         &digits[13..15]
     ))
+}
+
+/// The files MANIFEST lists that a backup may hold; it comes from the backup, so the others
+/// are never looked at or counted.
+fn held(manifest: &Manifest) -> impl Iterator<Item = &Entry> {
+    manifest.files.iter().filter(|entry| allowed(&entry.path, manifest.offline, &manifest.excluded))
+}
+
+/// The size of what MANIFEST holds, which a crafted manifest cannot overflow.
+fn size(manifest: &Manifest) -> u64 {
+    held(manifest).fold(0, |total, entry| total.saturating_add(entry.size))
 }
 
 /// The manifest at PATH, read without checking the files it lists.
@@ -182,6 +194,7 @@ pub(crate) fn list(backups: &[Listed], args: &ListArgs) -> Result<(String, Value
 
     for (index, backup) in page.iter().enumerate() {
         let separator = if index == 0 { "\n" } else { "\n\n" };
+
         let label = format!("{} | {}", printable(&backup.name), status(&backup.status));
 
         text.push_str(separator);
@@ -269,7 +282,7 @@ pub(crate) fn find(data: &Path, given: &Path) -> Result<PathBuf, Error> {
 pub(crate) fn show(path: &Path) -> Result<(String, Value), Error> {
     let manifest = manifest(path).ok_or("The backup's manifest cannot be read.")?;
     let parts = parts(&manifest);
-    let total = manifest.files.iter().map(|entry| entry.size).sum::<u64>();
+    let total = size(&manifest);
 
     let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
 
@@ -344,12 +357,7 @@ fn parts(manifest: &Manifest) -> Vec<Part> {
     let mut workspace = 0;
     let mut media = 0;
 
-    let listed = manifest
-        .files
-        .iter()
-        .filter(|entry| allowed(&entry.path, manifest.offline, &manifest.excluded));
-
-    for entry in listed {
+    for entry in held(manifest) {
         let (branch, child) = branch(&entry.path);
 
         let tally = match branch {
@@ -358,20 +366,24 @@ fn parts(manifest: &Manifest) -> Vec<Part> {
             Branch::Plugins => &mut programs,
 
             Branch::Workspace => {
-                workspace += entry.size;
+                workspace = u64::saturating_add(workspace, entry.size);
                 continue;
             }
 
             Branch::Media => {
-                media += entry.size;
+                media = u64::saturating_add(media, entry.size);
                 continue;
             }
         };
 
-        *tally.entry(printable(&child)).or_insert(0) += entry.size;
+        let total = tally.entry(printable(&child)).or_insert(0);
+
+        *total = u64::saturating_add(*total, entry.size);
     }
 
-    let sum = |tally: &BTreeMap<String, u64>| tally.values().sum::<u64>();
+    let sum = |tally: &BTreeMap<String, u64>| {
+        tally.values().fold(0, |sum, size| u64::saturating_add(sum, *size))
+    };
 
     let left_out = |part: &str| manifest.excluded.iter().any(|excluded| excluded == part);
 
@@ -527,7 +539,14 @@ pub(crate) fn delete(data: &Path, path: &Path, name: &str) -> Result<(), Error> 
 /// Whether backup NAME in FOLDER is being written or restored. It only probes: listing never
 /// creates or writes a lock file.
 pub(crate) fn busy(folder: &Path, name: &str) -> bool {
-    let Ok(file) = fs::File::open(folder.join(lock_name(name))) else {
+    let path = folder.join(lock_name(name));
+
+    // Only a plain file is opened, so a link or a pipe there cannot stall or redirect a listing.
+    if !fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
+        return false;
+    }
+
+    let Ok(file) = fs::File::open(&path) else {
         return false;
     };
 

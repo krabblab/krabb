@@ -432,6 +432,7 @@ fn listing_shows_backups_newest_first_with_what_they_hold_and_whether_they_are_w
     let names = backups.iter().map(|backup| backup.name.as_str()).collect::<Vec<_>>();
 
     // The earlier backup `populated` planted has a manifest Krabb cannot read.
+
     assert_eq!(names[..2], ["krabb-20261202T000000Z", "krabb-20261201T000000Z"]);
     assert_eq!(backups[0].status, catalog::Status::Complete);
     assert_eq!(backups[1].status, catalog::Status::Damaged);
@@ -449,6 +450,7 @@ fn listing_shows_backups_newest_first_with_what_they_hold_and_whether_they_are_w
     assert!(
         text.starts_with("Backups (1–1 of 4, page 1 of 4)\n└─ krabb-20261202T000000Z | complete")
     );
+
     assert!(text.contains("Holds the configuration, state, media"), "{text}");
     assert!(text.ends_with("Show the next page with `krabb backup list 2`."), "{text}");
     assert_eq!((value["total"].clone(), value["pages"].clone()), (json!(4), json!(4)));
@@ -493,8 +495,10 @@ fn removal_deletes_only_backups_in_the_folder_that_nothing_is_using() {
     let folder = root.join(FOLDER);
     let busy = folder.join("krabb-20261201T000000Z");
     let idle = folder.join("krabb-20261202T000000Z");
+
     let outside =
         std::env::temp_dir().join(format!("krabb-backup-elsewhere-{}", std::process::id()));
+
     let elsewhere = outside.join("krabb-mine");
 
     for path in [&busy, &idle, &elsewhere] {
@@ -516,6 +520,7 @@ fn removal_deletes_only_backups_in_the_folder_that_nothing_is_using() {
     let error = remove(Path::new("krabb-20261201T000000Z")).unwrap_err();
 
     assert!(error.to_string().contains("is being written or restored"), "{error}");
+
     let listed = catalog::listed(&root).unwrap();
     let held_one = listed.iter().find(|backup| backup.name == "krabb-20261201T000000Z").unwrap();
 
@@ -539,17 +544,19 @@ fn removal_deletes_only_backups_in_the_folder_that_nothing_is_using() {
 fn untrusted_backups_cannot_reach_outside_or_drive_the_terminal() {
     let (root, layout) = populated("catalog-untrusted");
     let folder = root.join(FOLDER);
-    let crafted = folder.join("krabb-\u{1b}[31mred");
+    let crafted = folder.join("krabb-crafted");
 
     create(&layout, &crafted, &CreateArgs::default(), None, Vec::new()).unwrap();
 
     let mut manifest = verify(&crafted).unwrap();
 
     manifest.files[0].path = "../../outside".into();
+    manifest.files[0].size = u64::MAX;
+    manifest.version = "\u{1b}[31mred".into();
     write_manifest(&crafted, &manifest).unwrap();
 
     let backups = catalog::listed(&root).unwrap();
-    let listed = backups.iter().find(|backup| backup.name.contains("red")).unwrap();
+    let listed = backups.iter().find(|backup| backup.name == "krabb-crafted").unwrap();
 
     assert_eq!(listed.status, catalog::Status::Damaged);
 
