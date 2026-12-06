@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that relative Markdown links and their anchors resolve.
+"""Check that Markdown links to repository files and their anchors resolve.
 
 links.py [ROOT]
     Read every Markdown file under ROOT (default: the repository), and llms.txt, and
@@ -77,13 +77,13 @@ def broken(root):
     for path in documents(root):
         for number, line in prose(path):
             for target in LINK.findall(line):
-                main = target.startswith(MAIN)
+                upstream = target.startswith(MAIN)
 
-                if SCHEME.match(target) and not main:
+                if SCHEME.match(target) and not upstream:
                     continue
 
                 name, _, fragment = target.removeprefix(MAIN).partition('#')
-                base = root if main else path.parent
+                base = root if upstream else path.parent
                 resolved = (base / name).resolve() if name else path
                 place = f'{path.relative_to(root)}:{number}'
 
