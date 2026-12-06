@@ -279,12 +279,21 @@ impl Daemon {
         {
             host.kill().await.unwrap();
         }
+    }
+}
+
+impl Drop for Daemon {
+    /// Removes the temporary home even after a failed run, so repeated runs do not pile up.
+    fn drop(&mut self) {
+        if let Some(host) = self.host.as_mut() {
+            let _ = host.start_kill();
+        }
 
         let _ = fs::remove_dir_all(&self.root);
     }
 }
 
-/// Bytes stored under PATH, counting every file once.
+/// Bytes of every file under PATH.
 pub fn size(path: &Path) -> u64 {
     let Ok(entries) = fs::read_dir(path) else { return 0 };
 

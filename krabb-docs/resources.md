@@ -32,8 +32,9 @@ figures.
 JSON report to `target/baseline.json` (set `BASELINE=` for another path). A
 scripted model replies after fixed delays, so the numbers measure the host and not
 inference. The reference load queues 8 background tasks of 2-second steps on the
-default 2 workers, sends 6 foreground questions with 200 ms answers, pauses and
-resumes running tasks 40 times, then kills the daemon mid-task and restarts it.
+default 2 workers, sends 6 foreground questions with 200 ms answers, and sends 40
+pause or resume controls to running tasks, all repeated over 3 rounds; then it
+kills the daemon mid-task and restarts it.
 
 The report covers startup, idle memory and CPU, control acknowledgement, foreground
 and background waits, peak memory, storage growth, and recovery. Memory and CPU are
@@ -46,7 +47,7 @@ running Ubuntu 26.04 (Krabb 0.1.0):
 | Measurement                                      |         Result |
 | ------------------------------------------------ | -------------: |
 | Startup until the daemon answers                 |          97 ms |
-| Idle memory: daemon, one model plugin            | 22 MiB, 15 MiB |
+| Idle memory: daemon, scripted model plugin       | 22 MiB, 15 MiB |
 | Control acknowledgement, p50 and p95             |   12 ms, 20 ms |
 | Background wait before a step, p50 and p95       |   0.4 s, 6.5 s |
 | Foreground wait under that load, p50 and p95     | 11.6 s, 16.2 s |

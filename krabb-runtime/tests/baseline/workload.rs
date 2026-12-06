@@ -7,7 +7,7 @@ use std::{
 };
 
 use super::{
-    fixture::{Daemon, Entry, Pace, size},
+    fixture::{Daemon, Entry, Pace, now, size},
     process,
     report::{Idle, Recovery, Report, Spread, Storage, millis},
 };
@@ -138,7 +138,7 @@ async fn round_of(daemon: &Daemon, scale: &Scale, base: usize) -> Load {
     for index in base + 1..=base + scale.background {
         let label = format!("background-{index}");
 
-        submitted.insert(label.clone(), super::fixture::now());
+        submitted.insert(label.clone(), now());
         tasks.push(daemon.submit(&label, &format!("Please run {label}.")).await);
     }
 
@@ -146,7 +146,7 @@ async fn round_of(daemon: &Daemon, scale: &Scale, base: usize) -> Load {
         for index in base + 1..=base + scale.foreground {
             let label = format!("foreground-{index}");
 
-            submitted.insert(label.clone(), super::fixture::now());
+            submitted.insert(label.clone(), now());
             daemon.submit(&label, &format!("Please answer {label}.")).await;
 
             tokio::time::sleep(Duration::from_millis(scale.pace.step / 2)).await;
@@ -154,7 +154,13 @@ async fn round_of(daemon: &Daemon, scale: &Scale, base: usize) -> Load {
     };
 
     // Foreground requests arrive while controls run, so both meet the same busy workers.
-    let ((control, listing), ()) = tokio::join!(controls(daemon, scale, base), foreground);
+    let controls = async {
+        tokio::time::timeout(scale.limit(), controls(daemon, scale, base))
+            .await
+            .unwrap_or_else(|_| panic!("Task controls did not finish: {:?}", daemon.ledger()))
+    };
+
+    let ((control, listing), ()) = tokio::join!(controls, foreground);
 
     finished(daemon, &tasks, scale.limit()).await;
 
@@ -195,15 +201,20 @@ async fn controls(daemon: &Daemon, scale: &Scale, base: usize) -> (Vec<u64>, Vec
 
         let items = items.as_array().cloned().unwrap_or_default();
 
-        let paused = items.iter().filter(|task| task["status"] == "paused");
-        let active = items.iter().find(|task| matches!(task["status"].as_str(), Some("running")));
+        // Only background steps are controlled, never foreground turns or classification.
+        let background = |task: &&Value| {
+            task["goal"].as_str().is_some_and(|goal| goal.starts_with("Run background-"))
+        };
+
+        let paused = items.iter().filter(background).filter(|task| task["status"] == "paused");
+        let active = items.iter().filter(background).find(|task| task["status"] == "running");
 
         let targets = paused
             .map(|task| (task, "resume"))
             .chain(active.map(|task| (task, "pause")))
             .collect::<Vec<_>>();
 
-        if targets.is_empty() && items.iter().all(|task| terminal(task)) {
+        if targets.is_empty() && items.iter().all(terminal) {
             break;
         }
 
@@ -243,7 +254,9 @@ async fn resume_all(daemon: &Daemon) {
         }
 
         for task in items.iter().filter(|task| task["status"] == "paused") {
-            let command = json!({"id":format!("resume-{}-{}", task["id"].as_str().unwrap_or_default(), task["revision"]),
+            let id = task["id"].as_str().unwrap_or_default();
+
+            let command = json!({"id":format!("resume-{id}-{}", task["revision"]),
                 "action":"resume", "revision":task["revision"]});
 
             let _ = daemon.rpc("task.control", json!({"id":task["id"], "command":command})).await;
@@ -319,7 +332,7 @@ fn waits(ledger: &[Entry], phase: &str, start: impl Fn(&str) -> Option<u128>) ->
 
     first
         .into_iter()
-        .filter_map(|(label, at)| Some(u64::try_from(at.checked_sub(start(label)?)?).ok()?))
+        .filter_map(|(label, at)| u64::try_from(at.checked_sub(start(label)?)?).ok())
         .collect()
 }
 
@@ -335,23 +348,27 @@ async fn recover(daemon: &mut Daemon, scale: &Scale) -> Recovery {
         tasks.push(daemon.submit(label, &format!("Please run {label}.")).await);
     }
 
+    // Every task must be promoted to background work, so its goal names its label, and at
+    // least one must be mid-step when the host dies.
     let started = |ledger: &[Entry]| {
-        labels
-            .iter()
-            .any(|label| ledger.iter().any(|entry| entry.label == *label && entry.phase == "work"))
+        let promoted = labels.iter().all(|label| classified(ledger, label).is_some());
+        let working =
+            ledger.iter().any(|entry| labels.contains(&entry.label) && entry.phase == "work");
+
+        promoted && working
     };
 
-    daemon.until("an interrupted task to run", scale.limit(), started).await;
+    daemon.until("interrupted tasks to start", scale.limit(), started).await;
 
     // Only tasks still unfinished at the kill have work to resume.
     let labels = unfinished(daemon, &labels).await;
 
-    let before = daemon.ledger().len();
-
     daemon.kill().await;
 
+    let before = daemon.ledger().len();
+
     let restart = millis(daemon.start().await);
-    let restarted = super::fixture::now() - u128::from(restart);
+    let restarted = now() - u128::from(restart);
 
     let resumed = |ledger: &[Entry]| {
         labels.iter().all(|label| {
@@ -363,9 +380,14 @@ async fn recover(daemon: &mut Daemon, scale: &Scale) -> Recovery {
 
     daemon.until("interrupted tasks to resume", scale.limit(), resumed).await;
 
-    let resume = daemon.ledger()[before..]
+    // Each task counts from its first step after the restart; the slowest one sets the time.
+    let ledger = daemon.ledger();
+
+    let resume = labels
         .iter()
-        .filter(|entry| entry.phase == "work")
+        .filter_map(|label| {
+            ledger[before..].iter().find(|entry| entry.label == *label && entry.phase == "work")
+        })
         .map(|entry| entry.at.saturating_sub(restarted))
         .max()
         .unwrap_or_default();

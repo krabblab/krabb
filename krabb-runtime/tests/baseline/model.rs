@@ -4,7 +4,13 @@ use krabb_core::{
 };
 
 use serde_json::{Value, json};
-use std::{fs, io::Write, path::PathBuf, time::Duration};
+
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use super::fixture::{LEDGER, PACE, Pace, now};
 
@@ -37,15 +43,15 @@ pub async fn serve() -> krabb_core::Result<()> {
     .await
 }
 
-async fn answer(home: &PathBuf, pace: &Pace, request: &ModelRequest) -> krabb_core::Result<Value> {
+async fn answer(home: &Path, pace: &Pace, request: &ModelRequest) -> krabb_core::Result<Value> {
     // The host's context mentions other tasks, so only the request itself names the work.
     let text = request
         .messages
         .iter()
         .rev()
         .find(|message| message.role == Role::User)
-        .map(|message| message.content.iter().map(|content| content.render()).collect())
-        .unwrap_or_else(String::new);
+        .map(|message| message.content.iter().map(|content| content.render()).collect::<String>())
+        .unwrap_or_default();
 
     let label = label(&text).unwrap_or_default();
 
@@ -104,7 +110,7 @@ fn label(text: &str) -> Option<String> {
     })
 }
 
-fn record(home: &PathBuf, label: &str, phase: &str) -> std::io::Result<()> {
+fn record(home: &Path, label: &str, phase: &str) -> std::io::Result<()> {
     let mut ledger = fs::OpenOptions::new().create(true).append(true).open(home.join(LEDGER))?;
 
     writeln!(ledger, "{}", json!({"at":now(), "label":label, "phase":phase}))

@@ -1,7 +1,7 @@
 use serde::Serialize;
 use std::time::Duration;
 
-use super::process::Sample;
+use super::process::{Sample, Usage};
 
 /// Milliseconds at the median, the 95th percentile and the maximum of a set of waits.
 #[derive(Debug, Default, Serialize)]
@@ -78,14 +78,11 @@ impl Report {
             )
         };
 
-        let memory = |label: &str, sample: Option<Sample>, peak: bool| match sample {
-            Some(sample) if peak => format!(
-                "{label:<20} host {} KiB   plugins {} KiB\n",
-                sample.host.peak, sample.plugins.peak
-            ),
+        let memory = |label: &str, sample: Option<Sample>, pick: fn(&Usage) -> u64| match sample {
             Some(sample) => format!(
                 "{label:<20} host {} KiB   plugins {} KiB\n",
-                sample.host.resident, sample.plugins.resident
+                pick(&sample.host),
+                pick(&sample.plugins)
             ),
             None => format!("{label:<20} unavailable on this platform\n"),
         };
@@ -93,7 +90,7 @@ impl Report {
         let mut text = format!("Krabb baseline {} on {}\n\n", self.version, self.target);
 
         text.push_str(&format!("{:<20} {} ms\n", "Startup", self.startup));
-        text.push_str(&memory("Idle memory", self.idle.usage, false));
+        text.push_str(&memory("Idle memory", self.idle.usage, |usage| usage.resident));
 
         if let Some(cpu) = self.idle.host_cpu_per_minute {
             text.push_str(&format!("{:<20} {cpu} ms per minute\n", "Idle host CPU"));
@@ -112,7 +109,7 @@ impl Report {
             .join(", ");
 
         text.push_str(&format!("{:<20} host {rounds} KiB\n", "Memory per round"));
-        text.push_str(&memory("Peak memory", self.peak, true));
+        text.push_str(&memory("Peak memory", self.peak, |usage| usage.peak));
 
         text.push_str(&format!(
             "{:<20} {} KiB after the load ({} KiB before)\n",
