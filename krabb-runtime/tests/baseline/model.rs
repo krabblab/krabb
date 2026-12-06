@@ -1,5 +1,5 @@
 use krabb_core::{
-    plugin::{Emitter, serve_events},
+    plugin::{Emitter, serve_events_concurrent},
     types::{Capability, Hello, ModelRequest, Protocol, Request, Response, Role},
 };
 
@@ -15,8 +15,9 @@ use std::{
 use super::fixture::{LEDGER, PACE, Pace, now};
 
 /// A model whose replies take fixed times, so waits measure the host rather than inference.
+/// It answers calls in parallel, as every provider plugin does.
 pub async fn serve() -> krabb_core::Result<()> {
-    serve_events(
+    serve_events_concurrent(
         Hello {
             formats: Vec::new(),
             protocol: Protocol::CURRENT,
