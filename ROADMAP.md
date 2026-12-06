@@ -33,6 +33,7 @@ planned final release series before v1.0; minor versions are not limited to 0.9.
 - [v0.12 | Realtime](#v012--realtime)
 - [v0.13 | Stabilization](#v013--stabilization)
 - [v1.0 | Stable](#v10--stable)
+- [v1.1 | Embedded](#v11--embedded)
 
 ## Product Contract
 
@@ -878,3 +879,33 @@ all behavior within it predictable, inspectable, and recoverable.
   published tests and explicit operating limits. Optional engines remain optional.
 - Public APIs, protocols, configuration, and commands have documented compatibility
   and deprecation policies; data migration and recovery promises remain enforceable.
+
+## v1.1 | Embedded
+
+Run Krabb well on small devices, such as a Raspberry Pi, a Jetson, or an ARM mini PC,
+with local models and speech sized for them, so private assistants work without a big
+server.
+
+- Add a fast System 1 model that classifies each request as fast, thoughtful, or
+  background, and names the tool families it may need. The host enforces the
+  classification's effects in code, it never grants more than the role's preset, and
+  an unset, unavailable, or slow System 1 falls back to today's routing by the main
+  model.
+- Let System 1 answer fast requests itself and hand thoughtful and background work to
+  a System 2 model, which defaults to the main model, with the conversation and short
+  notes quoted as data. Set both per channel, client, or role, let the user ask for
+  System 2 explicitly, and apply memory, visibility, roles, presets, and approvals to
+  both alike.
+- Add an `embedded` profile in `krabb init` with small defaults: a quantized local
+  System 1, an optional local or remote System 2, Whisper tiny or base for speech, and
+  a plugin set and limits for low memory. Say when a model cannot fit the device and
+  suggest a smaller one or remote inference.
+- Measure Krabb's idle and active memory, CPU, disk, and startup on 2 GB and 4 GB
+  ARM64 devices and keep them within documented budgets. Keep storage bounded and safe
+  for SD cards, publish Linux aarch64 and armv7 builds or document armv7 as unsupported,
+  and write an embedded guide for boards, models, offline use, updates, and power loss.
+- Verify every release on real 2 GB and 4 GB ARM64 hardware: install, init with the
+  embedded profile, a local System 1 answer, a System 2 handoff, a voice message through
+  local Whisper, a restart after power loss, and an update with rollback. Record the
+  resource numbers against the budgets, and tick the embedded compatibility row only
+  after verified success.
