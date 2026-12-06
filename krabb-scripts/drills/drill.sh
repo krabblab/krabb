@@ -361,13 +361,14 @@ update_serve() {
 
     case "$candidate" in *-*) unstable=true ;; esac
 
-    # A stable Krabb names no release candidate; it moves to one by following the unstable
-    # channel, which takes the version the release base serves.
+    # A stable Krabb refuses a named release candidate; it reaches one by following the
+    # unstable channel, which takes the version the release base serves.
     target=$candidate
 
-    if [ "$unstable" = true ] && [[ "$KRABB_PREVIOUS" != *-* ]]; then
-        target=--unstable
-    fi
+    case "$unstable:$KRABB_PREVIOUS" in
+        true:*-*) ;;
+        true:*) target=--unstable ;;
+    esac
 
     {
         echo "KRABB_CANDIDATE=$candidate"
