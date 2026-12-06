@@ -58,6 +58,8 @@ pub struct Report {
     pub listing: Spread,
     pub foreground_wait: Spread,
     pub background_wait: Spread,
+    /// Memory after each round of the load.
+    pub rounds: Vec<Option<Sample>>,
     pub peak: Option<Sample>,
     pub storage: Storage,
     pub recovery: Recovery,
@@ -101,6 +103,15 @@ impl Report {
         text.push_str(&spread("Task list", &self.listing));
         text.push_str(&spread("Foreground wait", &self.foreground_wait));
         text.push_str(&spread("Background wait", &self.background_wait));
+
+        let rounds = self
+            .rounds
+            .iter()
+            .map(|sample| sample.map_or("?".to_owned(), |sample| sample.host.resident.to_string()))
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        text.push_str(&format!("{:<20} host {rounds} KiB\n", "Memory per round"));
         text.push_str(&memory("Peak memory", self.peak, true));
 
         text.push_str(&format!(

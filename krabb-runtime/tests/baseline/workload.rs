@@ -19,6 +19,8 @@ pub struct Scale {
     pub foreground: usize,
     pub controls: usize,
     pub interrupted: usize,
+    /// Times the load repeats, so memory growth over a longer run shows.
+    pub rounds: usize,
     /// Seconds the host stays idle before and while idle use is sampled.
     pub idle: u64,
     pub pace: Pace,
@@ -31,6 +33,7 @@ impl Scale {
         foreground: 6,
         controls: 40,
         interrupted: 2,
+        rounds: 3,
         idle: 10,
         pace: Pace { answer: 200, step: 2_000 },
     };
@@ -41,6 +44,7 @@ impl Scale {
         foreground: 2,
         controls: 4,
         interrupted: 1,
+        rounds: 2,
         idle: 1,
         pace: Pace { answer: 20, step: 300 },
     };
@@ -58,7 +62,14 @@ pub async fn run(scale: Scale) -> Report {
 
     let idle = idle(&daemon, scale.idle).await;
     let before = size(&daemon.home);
-    let load = load(&daemon, &scale).await;
+    let mut load = Load::default();
+    let mut rounds = Vec::new();
+
+    for round in 1..=scale.rounds {
+        load.add(round_of(&daemon, &scale, round * 1_000).await);
+        rounds.push(process::sample(daemon.pid()));
+    }
+
     let peak = process::sample(daemon.pid());
     let after = size(&daemon.home);
     let recovery = recover(&mut daemon, &scale).await;
@@ -71,10 +82,11 @@ pub async fn run(scale: Scale) -> Report {
         workload: scale,
         startup,
         idle,
-        control: load.control,
-        listing: load.listing,
-        foreground_wait: load.foreground,
-        background_wait: load.background,
+        control: Spread::of(load.control),
+        listing: Spread::of(load.listing),
+        foreground_wait: Spread::of(load.foreground),
+        background_wait: Spread::of(load.background),
+        rounds,
         peak,
         storage: Storage { before, after },
         recovery,
@@ -93,25 +105,37 @@ async fn idle(daemon: &Daemon, seconds: u64) -> Idle {
 
     let last = process::sample(daemon.pid());
 
-    let host_cpu_per_minute = first.zip(last).map(|(first, last)| {
-        (last.host.cpu.saturating_sub(first.host.cpu)) * 60 / seconds.max(1)
-    });
+    let host_cpu_per_minute = first
+        .zip(last)
+        .map(|(first, last)| (last.host.cpu.saturating_sub(first.host.cpu)) * 60 / seconds.max(1));
 
     Idle { usage: last, host_cpu_per_minute }
 }
 
+/// Milliseconds measured over every round.
+#[derive(Default)]
 struct Load {
-    control: Spread,
-    listing: Spread,
-    foreground: Spread,
-    background: Spread,
+    control: Vec<u64>,
+    listing: Vec<u64>,
+    foreground: Vec<u64>,
+    background: Vec<u64>,
 }
 
-async fn load(daemon: &Daemon, scale: &Scale) -> Load {
+impl Load {
+    fn add(&mut self, round: Load) {
+        self.control.extend(round.control);
+        self.listing.extend(round.listing);
+        self.foreground.extend(round.foreground);
+        self.background.extend(round.background);
+    }
+}
+
+/// Runs the load once, numbering its requests from BASE so rounds never share a label.
+async fn round_of(daemon: &Daemon, scale: &Scale, base: usize) -> Load {
     let mut submitted = HashMap::new();
     let mut tasks = Vec::new();
 
-    for index in 1..=scale.background {
+    for index in base + 1..=base + scale.background {
         let label = format!("background-{index}");
 
         submitted.insert(label.clone(), super::fixture::now());
@@ -119,7 +143,7 @@ async fn load(daemon: &Daemon, scale: &Scale) -> Load {
     }
 
     let foreground = async {
-        for index in 1..=scale.foreground {
+        for index in base + 1..=base + scale.foreground {
             let label = format!("foreground-{index}");
 
             submitted.insert(label.clone(), super::fixture::now());
@@ -130,12 +154,12 @@ async fn load(daemon: &Daemon, scale: &Scale) -> Load {
     };
 
     // Foreground requests arrive while controls run, so both meet the same busy workers.
-    let ((control, listing), ()) = tokio::join!(controls(daemon, scale), foreground);
+    let ((control, listing), ()) = tokio::join!(controls(daemon, scale, base), foreground);
 
     finished(daemon, &tasks, scale.limit()).await;
 
     let answered = |ledger: &[Entry]| {
-        (1..=scale.foreground).all(|index| {
+        (base + 1..=base + scale.foreground).all(|index| {
             let label = format!("foreground-{index}");
             ledger.iter().any(|entry| entry.label == label && entry.phase == "answer")
         })
@@ -145,17 +169,21 @@ async fn load(daemon: &Daemon, scale: &Scale) -> Load {
 
     let ledger = daemon.ledger();
 
+    let background =
+        |label: &str| submitted.contains_key(label).then(|| classified(&ledger, label)).flatten();
+
     Load {
-        control: Spread::of(control),
-        listing: Spread::of(listing),
-        foreground: Spread::of(waits(&ledger, "answer", |label| submitted.get(label).copied())),
-        background: Spread::of(waits(&ledger, "work", |label| classified(&ledger, label))),
+        control,
+        listing,
+        foreground: waits(&ledger, "answer", |label| submitted.get(label).copied()),
+        background: waits(&ledger, "work", background),
     }
 }
 
 /// Pauses one active task and resumes every paused one, timing each acknowledgement.
-async fn controls(daemon: &Daemon, scale: &Scale) -> (Vec<u64>, Vec<u64>) {
+async fn controls(daemon: &Daemon, scale: &Scale, base: usize) -> (Vec<u64>, Vec<u64>) {
     let mut control = Vec::new();
+
     let mut listing = Vec::new();
     let mut sent = 0;
 
@@ -182,7 +210,7 @@ async fn controls(daemon: &Daemon, scale: &Scale) -> (Vec<u64>, Vec<u64>) {
         for (task, action) in targets {
             sent += 1;
 
-            let command = json!({"id":format!("control-{sent}"), "action":action,
+            let command = json!({"id":format!("control-{}", base + sent), "action":action,
                 "revision":task["revision"]});
 
             let started = Instant::now();
@@ -210,8 +238,7 @@ async fn resume_all(daemon: &Daemon) {
         let items = daemon.rpc("task.list", json!({})).await.unwrap()["items"].clone();
         let items = items.as_array().cloned().unwrap_or_default();
 
-        if !items.iter().any(|task| matches!(task["status"].as_str(), Some("paused" | "pausing")))
-        {
+        if !items.iter().any(|task| matches!(task["status"].as_str(), Some("paused" | "pausing"))) {
             return;
         }
 
@@ -276,7 +303,10 @@ async fn unfinished(daemon: &Daemon, labels: &[String]) -> Vec<String> {
 }
 
 fn classified(ledger: &[Entry], label: &str) -> Option<u128> {
-    ledger.iter().find(|entry| entry.label == label && entry.phase == "classify").map(|entry| entry.at)
+    ledger
+        .iter()
+        .find(|entry| entry.label == label && entry.phase == "classify")
+        .map(|entry| entry.at)
 }
 
 /// For each label, the time from START until the model first saw it in PHASE.
@@ -296,7 +326,8 @@ fn waits(ledger: &[Entry], phase: &str, start: impl Fn(&str) -> Option<u128>) ->
 /// Kills the host while tasks run, then times its restart and the tasks' return to work.
 async fn recover(daemon: &mut Daemon, scale: &Scale) -> Recovery {
     let mut tasks = Vec::new();
-    let first = scale.background + 1;
+
+    let first = (scale.rounds + 1) * 1_000 + 1;
     let labels = (first..first + scale.interrupted).map(|index| format!("background-{index}"));
     let labels = labels.collect::<Vec<_>>();
 
@@ -305,9 +336,9 @@ async fn recover(daemon: &mut Daemon, scale: &Scale) -> Recovery {
     }
 
     let started = |ledger: &[Entry]| {
-        labels.iter().any(|label| {
-            ledger.iter().any(|entry| entry.label == *label && entry.phase == "work")
-        })
+        labels
+            .iter()
+            .any(|label| ledger.iter().any(|entry| entry.label == *label && entry.phase == "work"))
     };
 
     daemon.until("an interrupted task to run", scale.limit(), started).await;

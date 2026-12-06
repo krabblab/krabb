@@ -63,14 +63,15 @@ async fn answer(home: &PathBuf, pace: &Pace, request: &ModelRequest) -> krabb_co
 
     match phase {
         "classify" => Ok(json!({"text":"", "stop":"tool", "events":[{"kind":"tool",
-            "name":"task_classify", "args":{
-                "kind":"background",
-                "message":"I will run this in the background.",
-                "instruction":format!("Run {label} to completion.")
-            }}]})),
+        "name":"task_classify", "args":{
+            "kind":"background",
+            "message":"I will run this in the background.",
+            "instruction":format!("Run {label} to completion.")
+        }}]})),
 
         "answer" => {
             tokio::time::sleep(Duration::from_millis(pace.answer)).await;
+
             Ok(json!({"text":format!("Answered {label}."), "stop":"stop"}))
         }
 
@@ -78,11 +79,11 @@ async fn answer(home: &PathBuf, pace: &Pace, request: &ModelRequest) -> krabb_co
             tokio::time::sleep(Duration::from_millis(pace.step)).await;
 
             Ok(json!({"text":"", "stop":"tool", "events":[{"kind":"tool",
-                "name":"task_checkpoint", "args":{
-                    "state":"complete",
-                    "summary":format!("Finished {label}."),
-                    "message":format!("Finished {label}.")
-                }}]}))
+            "name":"task_checkpoint", "args":{
+                "state":"complete",
+                "summary":format!("Finished {label}."),
+                "message":format!("Finished {label}.")
+            }}]}))
         }
 
         _ => Ok(json!({"text":"Started in the background.", "stop":"stop"})),
@@ -93,6 +94,7 @@ async fn answer(home: &PathBuf, pace: &Pace, request: &ModelRequest) -> krabb_co
 fn label(text: &str) -> Option<String> {
     ["background-", "foreground-"].iter().find_map(|prefix| {
         let start = text.find(prefix)?;
+
         let digits = text[start + prefix.len()..]
             .chars()
             .take_while(char::is_ascii_digit)
@@ -107,4 +109,3 @@ fn record(home: &PathBuf, label: &str, phase: &str) -> std::io::Result<()> {
 
     writeln!(ledger, "{}", json!({"at":now(), "label":label, "phase":phase}))
 }
-

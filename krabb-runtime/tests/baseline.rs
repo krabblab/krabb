@@ -56,6 +56,7 @@ async fn main() -> ExitCode {
 
     let output = std::env::var_os(OUTPUT);
     let scale = if output.is_some() { workload::Scale::REFERENCE } else { workload::Scale::SMOKE };
+
     let report = workload::run(scale).await;
 
     println!("ok\n\n{}", report.summary());

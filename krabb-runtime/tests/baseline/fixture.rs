@@ -89,8 +89,10 @@ impl Daemon {
         fs::write(daemon.home.join(PACE), serde_json::to_vec(&pace).unwrap()).unwrap();
 
         let source = daemon.root.join("fixture");
-        let binary =
-            source.join("bin").join(format!("krabb-plugin-fixture{}", std::env::consts::EXE_SUFFIX));
+
+        let binary = source
+            .join("bin")
+            .join(format!("krabb-plugin-fixture{}", std::env::consts::EXE_SUFFIX));
 
         fs::create_dir_all(source.join("bin")).unwrap();
 
