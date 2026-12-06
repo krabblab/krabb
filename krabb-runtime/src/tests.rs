@@ -2146,7 +2146,11 @@ fn covers_runtime_helpers() {
         "init"
     );
 
-    assert_eq!(super::command_label(&Command::Doctor(DoctorArgs { fix: false, bundle: None })), "doctor");
+    assert_eq!(
+        super::command_label(&Command::Doctor(DoctorArgs { fix: false, bundle: None })),
+        "doctor"
+    );
+
     assert_eq!(super::command_label(&Command::Status(Output { json: false })), "status");
     assert_eq!(super::command_label(&Command::Version(Output { json: false })), "version");
 

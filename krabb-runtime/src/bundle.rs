@@ -24,8 +24,8 @@ pub(crate) const LIMIT: usize = 10 * 1024 * 1024;
 /// How much of the end of each log file a bundle starts from, before it trims to `LIMIT`.
 const TAIL: u64 = 2 * 1024 * 1024;
 
-/// The configuration values a bundle shows as they are; others show only that they are set,
-/// since names, IDs, and addresses can identify people.
+/// The settings, by the last part of their name, a bundle shows as they are; others show only
+/// that they are set, since names, IDs, and addresses can identify people.
 const SHOWN: &[&str] = &["provider", "model", "update", "approval", "shell", "tools", "preset"];
 
 /// Writes the bundle for ROOT's home to PATH, and returns what it holds.
@@ -37,7 +37,9 @@ pub(crate) async fn write(root: &Path, path: &Path) -> Result<Value, Error> {
     }
 
     let runtime = crate::control_at("plugin.active", json!({}), root).await.ok().flatten();
-    let mut bundle = collect(root, runtime.as_ref())?;
+
+    // The home folder's path names the person, wherever in the bundle it appears.
+    let mut bundle = private(&collect(root, runtime.as_ref())?);
     let text = fit(&mut bundle)?;
 
     krabb_file::save(path, text.as_bytes())?;
@@ -48,16 +50,26 @@ pub(crate) async fn write(root: &Path, path: &Path) -> Result<Value, Error> {
 
 /// Everything a bundle holds for ROOT, with RUNTIME as the daemon reports it when it runs.
 pub(crate) fn collect(root: &Path, runtime: Option<&Value>) -> Result<Value, Error> {
-    let store = crate::sessions_at(root).unwrap_or_default();
+    let store = crate::sessions_at(root);
     let local = crate::doctor::report(root);
+
+    let (tasks, deliveries) = match &store {
+        Ok(store) => (tasks(store), deliveries(store)),
+
+        Err(error) => {
+            let unreadable = json!({"readable": false, "error": redact(&error.to_string())});
+
+            (unreadable.clone(), unreadable)
+        }
+    };
 
     Ok(json!({
         "format": FORMAT,
         "created": jiff::Timestamp::now().to_string(),
         "version": crate::version_label(),
         "system": {"os": std::env::consts::OS, "arch": std::env::consts::ARCH},
-        "folders": private(&crate::home::folders(root)),
-        "health": health(local.as_ref().ok(), runtime),
+        "folders": crate::home::folders(root),
+        "health": health(local.as_ref().ok(), runtime, store.is_ok()),
         "doctor": local.as_ref().map_or_else(|error| json!({"error": redact(&error.to_string())}), Clone::clone),
         "config": config(root),
         "plugins": plugins(root),
@@ -65,16 +77,20 @@ pub(crate) fn collect(root: &Path, runtime: Option<&Value>) -> Result<Value, Err
             json!({"running": true, "active": runtime["items"], "failures": runtime["failures"],
                 "missing": runtime["missing"], "build": runtime["build"]})
         }),
-        "tasks": tasks(&store),
-        "deliveries": deliveries(&store),
+        "tasks": tasks,
+        "deliveries": deliveries,
         "logs": logs(root),
     }))
 }
 
 /// The overall state: healthy only when the local checks pass and the daemon, when it runs,
 /// started every plugin; otherwise each reason that keeps it from being healthy.
-fn health(local: Option<&Value>, runtime: Option<&Value>) -> Value {
+fn health(local: Option<&Value>, runtime: Option<&Value>, readable: bool) -> Value {
     let mut reasons = Vec::new();
+
+    if !readable {
+        reasons.push("The saved conversations and tasks could not be read.".to_owned());
+    }
 
     match local {
         Some(local) if local["health"]["status"] == "healthy" => {}
@@ -85,16 +101,17 @@ fn health(local: Option<&Value>, runtime: Option<&Value>) -> Value {
     match runtime {
         None => reasons.push("The daemon is not running, so plugins were not checked.".to_owned()),
 
+        // The daemon reports both by plugin ID.
         Some(runtime) => {
-            for failure in runtime["failures"].as_array().into_iter().flatten() {
-                let id = failure["id"].as_str().unwrap_or("A plugin");
-
-                reasons.push(format!("{id} did not start."));
+            for (id, failure) in runtime["failures"].as_object().into_iter().flatten() {
+                match failure["reason"].as_str() {
+                    Some(reason) => reasons.push(format!("{id} did not start: {}", redact(reason))),
+                    None => reasons.push(format!("{id} did not start.")),
+                }
             }
 
-            for id in runtime["missing"].as_array().into_iter().flatten() {
-                reasons
-                    .push(format!("{} is installed but not running.", id.as_str().unwrap_or("")));
+            for (id, _) in runtime["missing"].as_object().into_iter().flatten() {
+                reasons.push(format!("{id} needs a program that is not installed."));
             }
         }
     }
@@ -133,7 +150,11 @@ fn masked(value: &toml::Value, key: &str) -> Value {
         toml::Value::Boolean(value) => json!(value),
         toml::Value::Integer(value) => json!(value),
         toml::Value::Float(value) => json!(value),
-        toml::Value::String(value) if SHOWN.contains(&key) => json!(value),
+
+        toml::Value::String(value) if SHOWN.contains(&key.rsplit('.').next().unwrap_or(key)) => {
+            json!(value)
+        }
+
         _ => json!("set"),
     }
 }
@@ -200,7 +221,13 @@ fn logs(root: &Path) -> Value {
     files
         .iter()
         .filter_map(|path| {
-            let lines = tail(path).ok()?.lines().map(redact).collect::<Vec<_>>();
+            // Plugin output is relayed as is and can carry message text.
+            let lines = tail(path)
+                .ok()?
+                .lines()
+                .filter(|line| !line.contains("Plugin stderr."))
+                .map(redact)
+                .collect::<Vec<_>>();
             let name = path.file_name()?.to_string_lossy().into_owned();
 
             Some(json!({"file": name, "lines": lines}))
@@ -270,18 +297,26 @@ fn fit(bundle: &mut Value) -> Result<String, Error> {
 /// Drops at least EXCESS bytes of the oldest log lines; false when none are left.
 fn trim(logs: &mut Value, excess: usize) -> bool {
     let mut removed = 0;
+    let mut dropped = false;
 
     for file in logs.as_array_mut().into_iter().flatten() {
         let Some(lines) = file["lines"].as_array_mut() else { continue };
 
-        while removed < excess && !lines.is_empty() {
-            removed += lines.remove(0).as_str().map_or(0, str::len) + 8;
+        // Indent, quotes, comma, and newline around each line, as pretty JSON writes it.
+        let mut count = 0;
+
+        while removed < excess && count < lines.len() {
+            removed += lines[count].as_str().map_or(0, str::len) + 16;
+            count += 1;
         }
+
+        dropped |= count > 0;
+        lines.drain(..count);
 
         if removed >= excess {
             break;
         }
     }
 
-    removed > 0
+    dropped
 }

@@ -13,22 +13,34 @@ fn home(name: &str) -> std::path::PathBuf {
 fn health_names_every_reason_it_is_not_healthy() {
     let local = json!({"health": {"status": "healthy"}});
 
-    let running = json!({"failures": [{"id": "telegram"}], "missing": ["memory"]});
-    let degraded = health(Some(&local), Some(&running));
+    // The shape the daemon's `plugin.active` reply has.
+    let running = json!({
+        "failures": {"telegram": {"reason": "The token was rejected.", "setup": true}},
+        "missing": {"signal": "Install signal-cli."}
+    });
+
+    let degraded = health(Some(&local), Some(&running), true);
 
     assert_eq!(degraded["status"], "degraded");
 
     assert_eq!(
         degraded["reasons"],
-        json!(["telegram did not start.", "memory is installed but not running."])
+        json!([
+            "telegram did not start: The token was rejected.",
+            "signal needs a program that is not installed."
+        ])
     );
 
-    let stopped = health(Some(&local), None);
+    let unreadable = health(Some(&local), Some(&json!({})), false);
+
+    assert_eq!(unreadable["reasons"][0], "The saved conversations and tasks could not be read.");
+
+    let stopped = health(Some(&local), None, true);
 
     assert_eq!(stopped["status"], "degraded");
     assert!(stopped["reasons"][0].as_str().unwrap().contains("daemon is not running"));
 
-    let clean = health(Some(&local), Some(&json!({"failures": [], "missing": []})));
+    let clean = health(Some(&local), Some(&json!({"failures": {}, "missing": {}})), true);
 
     assert_eq!(clean, json!({"status": "healthy", "reasons": []}));
 }
@@ -36,7 +48,7 @@ fn health_names_every_reason_it_is_not_healthy() {
 #[test]
 fn configuration_shows_only_harmless_values() {
     let table: toml::Table = toml::from_str(
-        "provider = 'codex'\nmodel = 'gpt'\nname = 'Ada'\n\n[channels.telegram]\nowner = '42'\nadmin = ['7', '8']\n",
+        "provider = 'codex'\nmodel = 'gpt'\nname = 'Ada'\n\n[channels.telegram]\nowner = '42'\nadmin = ['7', '8']\nmodel = 'small'\n",
     )
     .unwrap();
 
@@ -47,6 +59,7 @@ fn configuration_shows_only_harmless_values() {
     assert_eq!(shown["name"], "set");
     assert_eq!(shown["channels"]["telegram"]["owner"], "set");
     assert_eq!(shown["channels"]["telegram"]["admin"], "2 entries");
+    assert_eq!(shown["channels"]["telegram"]["model"], "small");
 }
 
 #[test]
@@ -58,7 +71,7 @@ fn deliveries_and_logs_carry_ids_but_no_message_text() {
 
     fs::write(
         logs.join("2026-12-05.log"),
-        "WARN Channel delivery is uncertain. delivery=telegram-42 token=sk-abcdefghijklmnopqrstuvwxyz0123\n",
+        "WARN Channel delivery is uncertain. delivery=telegram-42 token=sk-abcdefghijklmnopqrstuvwxyz0123\nDEBUG Plugin stderr. line=a-private-message\n",
     )
     .unwrap();
 
@@ -70,7 +83,7 @@ fn deliveries_and_logs_carry_ids_but_no_message_text() {
     let text = bundle.to_string();
 
     assert!(text.contains("telegram-42"), "{text}");
-    assert!(!text.contains("a private reply"), "{text}");
+    assert!(!text.contains("a private reply") && !text.contains("a-private-message"), "{text}");
     assert!(!text.contains("sk-abcdefghijklmnopqrstuvwxyz0123"), "{text}");
     assert_eq!(bundle["deliveries"][0].get("chat"), None);
 
