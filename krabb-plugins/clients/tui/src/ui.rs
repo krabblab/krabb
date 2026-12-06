@@ -86,6 +86,18 @@ const QUEUE_ROWS: usize = 3;
 const SAVE_ATTEMPTS: u32 = 30;
 const UNSAVED_LIMIT: usize = 64;
 const UNSAVED: &str = "Krabb could not save a reply, so copy it before you close this window.";
+/// What the daemon says when a message identity is already saved with other content.
+const CONFLICT: &str = "already saved with different content";
+
+/// The notice for COUNT messages that other interfaces added while a reply waited to be saved.
+fn concurrent(count: usize) -> String {
+    let messages = if count == 1 { "1 message".to_owned() } else { format!("{count} messages") };
+
+    format!(
+        "{messages} arrived from elsewhere while this reply waited to be saved, so it was \
+         saved after them. Your history is complete; scroll up to read them in order."
+    )
+}
 const UNSAVED_FIRST: &str = "Krabb is still saving an earlier reply, so press Enter to try again.";
 /// How long the daemon keeps an approval request open.
 const APPROVAL_LIFE: Duration = Duration::from_secs(300);
@@ -273,6 +285,9 @@ struct App {
     /// The messages of the last snapshot drawn, by ID, so an event about one of them does not
     /// draw it again.
     drawn: HashSet<String>,
+    /// The last message of the last snapshot drawn, which saves name as `after`, so the daemon
+    /// can tell how many messages other interfaces added since this window last saw them.
+    seen: Option<String>,
     transcript_generation: u64,
     transcript_layout: Option<TranscriptLayout>,
     /// The last layout after the transcript changed, kept apart from the live one so nothing
@@ -1006,7 +1021,7 @@ where
     }
 
     for (mut unsaved, _) in std::mem::take(&mut app.unsaved) {
-        let _ = save(&home, &mut unsaved, host).await;
+        let _ = save(&home, &mut unsaved, None, host).await;
     }
 
     let _ = tabs::save(&tabs_path, &open_tabs.saved(&app));
@@ -1172,12 +1187,15 @@ fn session_view(id: &str, value: &serde_json::Value) -> Result<SessionView> {
 async fn persist_interaction<C, F>(
     home: &str,
     interaction: &mut SavedInteraction,
+    after: Option<&str>,
     host: C,
-) -> Result<()>
+) -> Result<usize>
 where
     C: Fn(String, String, serde_json::Value) -> F + Copy,
     F: std::future::Future<Output = Result<serde_json::Value>>,
 {
+    let mut concurrent = 0;
+
     if !interaction.user_message_persisted {
         let message = Message {
             id: interaction.user_message_id.clone(),
@@ -1189,7 +1207,7 @@ where
             }],
         };
 
-        append_message(home, message, host).await?;
+        concurrent = append_message(home, message, after, host).await?;
         interaction.user_message_persisted = true;
     }
 
@@ -1207,29 +1225,41 @@ where
         content: vec![krabb_core::types::Content::Text { text: bounded_interaction_text(output) }],
     };
 
-    append_message(home, message, host).await
+    append_message(home, message, None, host).await?;
+
+    Ok(concurrent)
 }
 
-async fn append_message<C, F>(home: &str, message: Message, host: C) -> Result<()>
+/// Saves MESSAGE, and returns how many messages arrived after AFTER, the last this window saw.
+async fn append_message<C, F>(
+    home: &str,
+    message: Message,
+    after: Option<&str>,
+    host: C,
+) -> Result<usize>
 where
     C: Fn(String, String, serde_json::Value) -> F + Copy,
     F: std::future::Future<Output = Result<serde_json::Value>>,
 {
-    let params = serde_json::json!({"id": message.session, "message": message});
+    let params = serde_json::json!({"id": message.session, "message": message, "after": after});
+    let saved = host(home.to_owned(), "session.append".into(), params).await?;
 
-    host(home.to_owned(), "session.append".into(), params).await?;
-
-    Ok(())
+    Ok(saved["concurrent"].as_u64().unwrap_or_default() as usize)
 }
 
-async fn save<C, F>(home: &str, unsaved: &mut Unsaved, host: C) -> Result<()>
+async fn save<C, F>(
+    home: &str,
+    unsaved: &mut Unsaved,
+    after: Option<&str>,
+    host: C,
+) -> Result<usize>
 where
     C: Fn(String, String, serde_json::Value) -> F + Copy,
     F: std::future::Future<Output = Result<serde_json::Value>>,
 {
     let saved = match unsaved {
         Unsaved::Interaction(interaction) => {
-            return persist_interaction(home, interaction, host).await;
+            return persist_interaction(home, interaction, after, host).await;
         }
 
         Unsaved::System(saved) => saved,
@@ -1243,7 +1273,24 @@ where
         content: vec![krabb_core::types::Content::Text { text: saved.text.clone() }],
     };
 
-    append_message(home, message, host).await
+    append_message(home, message, after, host).await
+}
+
+impl Unsaved {
+    fn session(&self) -> &str {
+        match self {
+            Unsaved::Interaction(interaction) => &interaction.session,
+            Unsaved::System(message) => &message.session,
+        }
+    }
+
+    /// The last message it saves, which this window has then seen.
+    fn last(&self) -> &str {
+        match self {
+            Unsaved::Interaction(interaction) => &interaction.assistant_message_id,
+            Unsaved::System(message) => &message.id,
+        }
+    }
 }
 
 /// Saves UNSAVED, or keeps it for a later retry, so a daemon restart or a busy session never
@@ -1253,9 +1300,32 @@ where
     C: Fn(String, String, serde_json::Value) -> F + Copy,
     F: std::future::Future<Output = Result<serde_json::Value>>,
 {
-    let Err(error) = save(home, &mut unsaved, host).await else {
-        return;
+    // Saves run in order and each moves `seen` past itself, so the count names only messages
+    // from other interfaces, never this window's own earlier replies.
+    let here = unsaved.session() == app.session;
+    let after = app.seen.clone().filter(|_| here);
+
+    let error = match save(home, &mut unsaved, after.as_deref(), host).await {
+        Ok(count) => {
+            if here {
+                app.seen = Some(unsaved.last().to_owned());
+            }
+
+            if count > 0 {
+                app.push_control_notice(&concurrent(count));
+            }
+
+            return;
+        }
+
+        Err(error) => error,
     };
+
+    // Another message holds this one's identity, so retrying cannot save it.
+    if error.to_string().contains(CONFLICT) {
+        app.drop_unsaved(&unsaved);
+        return;
+    }
 
     let busy = error.to_string().contains(krabb_core::types::SESSION_BUSY);
 
@@ -4731,6 +4801,13 @@ impl App {
 
         self.pending_snapshot_messages.retain(|(owner, id)| owner != session || !ids.contains(&id));
 
+        // The text stays in the transcript, named, so it is reported rather than silently lost.
+        let text = match unsaved {
+            Unsaved::Interaction(interaction) => interaction.output.clone(),
+            Unsaved::System(message) => message.text.clone(),
+        };
+
+        self.push_control_notice(&format!("{UNSAVED} It was not saved:\n{text}"));
         self.status = UNSAVED.into();
     }
 
@@ -5088,6 +5165,7 @@ impl App {
         self.queue = session.queue;
         self.transcript = render_messages(&session.messages, &self.name);
         self.drawn = session.messages.iter().map(|message| message.id.clone()).collect();
+        self.seen = session.messages.last().map(|message| message.id.clone());
         self.draft = None;
 
         // The full history names every number the session used, before any trimming hides some.
@@ -5200,6 +5278,7 @@ impl App {
             self.last_labels.remove(&self.session);
             self.transcript.clear();
             self.drawn.clear();
+            self.seen = None;
             self.draft = None;
             self.host_line = None;
             self.invalidate_transcript_layout();
@@ -6217,7 +6296,7 @@ mod tests {
 
         let mut saved = saved.into_iter().next().unwrap();
 
-        super::persist_interaction(&home, &mut saved, crate::local_aware).await.unwrap();
+        super::persist_interaction(&home, &mut saved, None, crate::local_aware).await.unwrap();
 
         let session = crate::read_session(&home, "default", crate::local_aware).await.unwrap();
 
@@ -7156,6 +7235,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn saves_after_a_disconnect_report_concurrent_history_and_conflicts() {
+        let calls = std::sync::Mutex::new(Vec::new());
+        let conflict = std::sync::Mutex::new(false);
+
+        let host = |_home: String, _method: String, params: serde_json::Value| {
+            let after = params["after"].as_str().map(str::to_owned);
+            let id = params["message"]["id"].as_str().unwrap_or_default().to_owned();
+
+            calls.lock().unwrap().push((id, after.clone()));
+
+            // Two messages from another interface arrived after the snapshot this window saw.
+            let result = if *conflict.lock().unwrap() {
+                Err(krabb_core::Error::Denied(
+                    "This message is already saved with different content.".into(),
+                ))
+            } else if after.as_deref() == Some("seen-before") {
+                Ok(serde_json::json!({"concurrent": 2}))
+            } else {
+                Ok(serde_json::json!({"concurrent": 0}))
+            };
+
+            async move { result }
+        };
+
+        let mut app =
+            App { session: "default".into(), seen: Some("seen-before".into()), ..App::default() };
+
+        for (input, output) in [("first", "One."), ("second", "Two.")] {
+            app.begin_interaction(input);
+            app.capture_interaction_output(output);
+            app.completed_interactions = app.finish_interactions();
+
+            super::persist_pending("home", &mut app, host).await;
+        }
+
+        let calls = std::mem::take(&mut *calls.lock().unwrap());
+
+        // The first reply names the last message seen; the next names that reply, not the
+        // snapshot, so this window's own reply never counts as someone else's.
+        assert_eq!(calls[0].1.as_deref(), Some("seen-before"));
+        assert_eq!(calls[2].1.as_deref(), Some(calls[1].0.as_str()));
+        assert_eq!(app.transcript.matches("2 messages arrived from elsewhere").count(), 1);
+
+        *conflict.lock().unwrap() = true;
+
+        app.begin_interaction("third");
+        app.capture_interaction_output("Three.");
+        app.completed_interactions = app.finish_interactions();
+
+        super::persist_pending("home", &mut app, host).await;
+
+        assert!(app.unsaved.is_empty(), "a conflict cannot be retried into saving");
+        assert!(app.transcript.contains("It was not saved:\nThree."), "{}", app.transcript);
+    }
+
+    #[tokio::test]
     async fn a_refused_save_is_kept_and_retried_without_resending_saved_lines() {
         let appended = std::sync::Mutex::new(Vec::new());
         let refusal = std::sync::Mutex::new(None::<String>);
@@ -7654,7 +7789,7 @@ mod tests {
         };
 
         for mut interaction in saved {
-            super::persist_interaction("home", &mut interaction, host).await.unwrap();
+            super::persist_interaction("home", &mut interaction, None, host).await.unwrap();
         }
 
         let appended = appended.into_inner().unwrap();
@@ -9454,7 +9589,7 @@ mod tests {
 
         let mut saved = app.capture_interaction_output("> ").pop().unwrap();
 
-        super::persist_interaction(&home, &mut saved, crate::local_aware).await.unwrap();
+        super::persist_interaction(&home, &mut saved, None, crate::local_aware).await.unwrap();
 
         app.begin_interaction("hello without a model");
 
@@ -9465,14 +9600,14 @@ mod tests {
             .pop()
             .unwrap();
 
-        super::persist_interaction(&home, &mut saved, crate::local_aware).await.unwrap();
+        super::persist_interaction(&home, &mut saved, None, crate::local_aware).await.unwrap();
 
         app.begin_interaction("/session missing");
         app.capture_interaction_output("\nSession was not found.");
 
         let mut saved = app.finish_interactions().pop().unwrap();
 
-        super::persist_interaction(&home, &mut saved, crate::local_aware).await.unwrap();
+        super::persist_interaction(&home, &mut saved, None, crate::local_aware).await.unwrap();
 
         let session = super::load_session(&home, "tui-work", crate::local_aware).await.unwrap();
         let transcript = super::render_messages(&session.messages, "Krabb");

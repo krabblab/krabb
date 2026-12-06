@@ -83,8 +83,11 @@ When the daemon restarts, for example after `krabb config set`, the TUI reconnec
 on its own for about half a minute and clears approval prompts the restart dropped.
 If it cannot reconnect, it says so once and asks you to reopen it with `krabb tui`.
 Replies the daemon cannot save while it restarts or another turn runs are saved once the
-session is free, and the status says so if one still cannot be saved after about half a
-minute.
+session is free, after anything other channels or clients added meanwhile, which is
+never overwritten; a notice says how many messages arrived from elsewhere. A reply that
+still cannot be saved after about half a minute, or whose identity another message
+already holds, stays in the transcript under a notice that it was not saved, so you can
+copy it.
 A new message tries those saves first and waits until they succeed, so the
 conversation keeps its order.
 Approval prompts close when you answer them or after five minutes, when the daemon

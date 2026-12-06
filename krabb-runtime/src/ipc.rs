@@ -2945,9 +2945,23 @@ fn dispatch(request: &IpcRequest, state: &State) -> io::Result<IpcResponse> {
                 message.content = super::quote(std::mem::take(&mut message.content), &reply);
             }
 
+            // Messages others added after the one the client last saw, so a client back from a
+            // disconnect can say its own were saved after them.
+            let concurrent = request.params["after"].as_str().and_then(|after| {
+                let seen = session.messages.iter().position(|kept| kept.id == after)?;
+
+                Some(session.messages.len() - seen - 1)
+            });
+
             if !reserved
                 && let Some(saved) = session.messages.iter().find(|kept| kept.id == message.id)
             {
+                // A retry repeats what was sent; anything else under the same ID is another
+                // message, which is reported instead of silently replaced by the saved one.
+                if !same(saved, &message) {
+                    return Err(conflict("This message is already saved with different content."));
+                }
+
                 break 'append json!({"id": id, "saved": true, "message": saved});
             }
 
@@ -2982,7 +2996,7 @@ fn dispatch(request: &IpcRequest, state: &State) -> io::Result<IpcResponse> {
 
             attach::release(&uploads);
 
-            json!({"id": id, "saved": true, "message": saved})
+            json!({"id": id, "saved": true, "message": saved, "concurrent": concurrent})
         }
 
         "session.clear" => {
@@ -3419,6 +3433,27 @@ fn invalid(message: &str) -> io::Error {
 
 fn not_found(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::NotFound, message)
+}
+
+fn conflict(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::AlreadyExists, message)
+}
+
+/// Whether SAVED is the message a client sends again: the same role and text. Attachments are
+/// left out, since saving rewrites them to the copies it keeps.
+fn same(saved: &Message, message: &Message) -> bool {
+    saved.role == message.role && texts(saved) == texts(message)
+}
+
+fn texts(message: &Message) -> Vec<&str> {
+    message
+        .content
+        .iter()
+        .filter_map(|content| match content {
+            Content::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn lock<T>(_: std::sync::PoisonError<T>) -> io::Error {
@@ -6097,6 +6132,45 @@ for line in sys.stdin:
         let saved = state.sessions.lock().unwrap().sessions["one"].messages.len();
 
         assert_eq!(saved, 1);
+    }
+
+    #[tokio::test]
+    async fn appends_report_history_others_added_and_refuse_a_reused_identity() {
+        let state = state();
+
+        dispatch(&IpcRequest::call(1, "secret", "session.new", json!({"id": "one"})), &state)
+            .unwrap();
+
+        let message = |id: &str, text: &str| Message {
+            id: id.into(),
+            session: "one".into(),
+            role: Role::User,
+            sender: Some("tui".into()),
+            content: vec![Content::Text { text: text.into() }],
+        };
+
+        let append = |message: Message, after: Option<&str>| {
+            let params = json!({"id": "one", "message": message, "after": after});
+
+            dispatch(&IpcRequest::call(2, "secret", "session.append", params), &state)
+        };
+
+        append(message("seen", "from the tui"), None).unwrap();
+        append(message("telegram-1", "from a channel"), None).unwrap();
+        append(message("telegram-2", "from a channel again"), None).unwrap();
+
+        let saved = append(message("late", "back from a disconnect"), Some("seen")).unwrap();
+
+        assert_eq!(saved.result.unwrap()["concurrent"], 2);
+
+        // A retry of the same message is still idempotent, while another one under its
+        // identity is refused instead of answered with the saved copy.
+        assert!(append(message("late", "back from a disconnect"), Some("seen")).is_ok());
+
+        let error = append(message("late", "something else"), None).unwrap_err();
+
+        assert!(error.to_string().contains("already saved with different content"), "{error}");
+        assert_eq!(state.sessions.lock().unwrap().sessions["one"].messages.len(), 4);
     }
 
     #[tokio::test]
