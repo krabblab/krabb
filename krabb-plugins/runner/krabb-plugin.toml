@@ -15,7 +15,7 @@ name = "KRABB_RUNNER_SCOPE"
 
 [protocol]
 major = 0
-minor = 2
+minor = 3
 
 [setup.KRABB_RUNNER_TOKEN]
 label = "Bearer token"

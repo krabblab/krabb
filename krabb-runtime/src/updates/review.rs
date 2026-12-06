@@ -33,11 +33,16 @@ pub(crate) fn declarations(previous: &Entry, next: &Manifest) -> Value {
     Value::Object(changes)
 }
 
+/// Declaration changes that need no approval, which the preview leaves to `--json` so the
+/// bumps and the changes to approve stand out.
+const QUIET: &[&str] = &["settings", "commands"];
+
 pub(crate) fn review(changes: &Value) -> Vec<String> {
     changes
         .as_object()
         .into_iter()
         .flatten()
+        .filter(|(name, _)| !QUIET.contains(&name.as_str()))
         .map(|(name, change)| {
             if let Some(text) = change["text"].as_str() {
                 return text.to_owned();
@@ -56,14 +61,14 @@ pub(crate) fn review(changes: &Value) -> Vec<String> {
         .collect()
 }
 
-/// What a list gained and lost, by item or by item name, such as `adds KRABB_X, removes Y`, or
-/// `None` when the change is not a list of those or only an item's details changed.
+/// What a list of names gained and lost, such as `adds KRABB_X, removes Y`, or `None` when the
+/// change is not a list of names.
 fn delta(before: &Value, after: &Value) -> Option<String> {
     let keys = |value: &Value| {
         value
             .as_array()?
             .iter()
-            .map(|item| item.as_str().or_else(|| item["name"].as_str()).map(str::to_owned))
+            .map(|item| item.as_str().map(str::to_owned))
             .collect::<Option<Vec<_>>>()
     };
 
@@ -85,7 +90,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_what_a_list_gains_and_loses() {
+    fn names_what_a_list_gains_and_loses_and_leaves_settings_and_commands_to_json() {
         let changes = json!({
             "settings": {
                 "before": [{"name": "A", "default": "1"}],
@@ -97,8 +102,6 @@ mod tests {
 
         let lines = review(&changes);
 
-        assert!(lines.contains(&"settings: adds B".to_owned()));
-        assert!(lines.contains(&"permissions: adds files, removes shell".to_owned()));
-        assert!(lines.iter().any(|line| line.starts_with("commands: [") && line.contains(" → ")));
+        assert_eq!(lines, ["permissions: adds files, removes shell"]);
     }
 }

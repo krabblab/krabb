@@ -206,6 +206,8 @@ pub(crate) async fn answer(
     let cleanup = registry.cleanup.clone();
     let restart = Arc::clone(&registry.restart);
     let route = Arc::clone(&registry.route);
+    let deferred = Arc::clone(&registry.deferred);
+    let changed = Arc::clone(&registry.personality);
 
     let work = answer_with_registry(
         provider,
@@ -223,7 +225,7 @@ pub(crate) async fn answer(
         schedule_enabled,
         shell_enabled,
         approval_mode,
-        approvals,
+        Arc::clone(&approvals),
         cancel,
         stop,
         deadline,
@@ -277,6 +279,47 @@ pub(crate) async fn answer(
         ));
     }
 
+    let handed_off = route.handoff.borrow().is_some();
+
+    // The provider's call has returned, so a change it was asked for mid-call can use it now.
+    let pending = deferred.lock().map_err(|_| state::POISONED)?.take();
+
+    let changing = match (&result, pending) {
+        (Ok(_), Some(pending)) => Some(
+            Box::pin(deferred_change(
+                provider,
+                plugins,
+                sessions,
+                &approvals,
+                stop,
+                cancel,
+                deadline,
+                model,
+                call,
+                channel,
+                chat,
+                thread,
+                session,
+                tools_enabled,
+                handed_off,
+                pending,
+                &changed,
+            ))
+            .await,
+        ),
+
+        _ => None,
+    };
+
+    // A foreground task keeps the reply as its result, which the delivery is checked against.
+    if let (Ok(reply), Some(outcome)) = (&mut result, &changing) {
+        reply.text = if reply.text.trim().is_empty() {
+            outcome.clone()
+        } else {
+            format!("{}\n\n{outcome}", reply.text.trim_end())
+        };
+    }
+
     if let Some(foreground) = &foreground {
         let mut store = sessions.lock().map_err(|_| state::POISONED)?;
 
@@ -295,6 +338,11 @@ pub(crate) async fn answer(
             )
             || task.status == state::TaskStatus::Waiting && !task.observing()
         {
+            // The reply is not delivered, but the change it reports may have been saved.
+            if let Some(outcome) = &changing {
+                let _ = notices.try_send(StreamNotice::System(outcome.clone()));
+            }
+
             return Err(Box::new(tasks::Failure::new(
                 task.id.clone(),
                 task.status,
@@ -304,7 +352,6 @@ pub(crate) async fn answer(
     }
 
     let requested = restart.load(std::sync::atomic::Ordering::Acquire);
-    let handed_off = route.handoff.borrow().is_some();
 
     // A turn that handed its work to a background task must not restart under that task.
     if requested && handed_off {
@@ -318,6 +365,74 @@ pub(crate) async fn answer(
     let restart = requested && !handed_off;
 
     result.map(|model| tasks::Answer { model, foreground, restart })
+}
+
+/// Makes the personality change PENDING asked for while the provider held its call, as the
+/// turn's caller, and returns what to tell the person. A cancel or the turn's deadline drops the
+/// draft before it saves, leaving the files as they were.
+#[allow(clippy::too_many_arguments)]
+async fn deferred_change(
+    provider: &Live,
+    plugins: &Plugins,
+    sessions: &Arc<Mutex<state::Store>>,
+    approvals: &Arc<AsyncMutex<approval::Gate>>,
+    stop: &Stop,
+    cancel: &Cancellation,
+    deadline: tokio::time::Instant,
+    model: &str,
+    call: &mut u64,
+    channel: &str,
+    chat: &str,
+    thread: Option<&str>,
+    session: &str,
+    tools_enabled: bool,
+    handed_off: bool,
+    pending: personality::Deferred,
+    changed: &std::sync::atomic::AtomicBool,
+) -> String {
+    // A background task may take the provider for a long run, so the draft would only time out.
+    if handed_off {
+        return "The personality did not change, because the work continues in the background. \
+                Ask again once it is done."
+            .into();
+    }
+
+    let caller = slash::Caller {
+        integration: channel,
+        chat,
+        thread,
+        session,
+        sender: None,
+        tools: tools_enabled,
+        owner: false,
+        origin: slash::Origin::Tool,
+        grant: pending.grant,
+    };
+
+    *call = call.saturating_add(1);
+
+    let change = personality::change(
+        plugins,
+        sessions,
+        approvals,
+        stop,
+        &provider.hello.id,
+        model,
+        *call,
+        &caller,
+        &pending.wishes,
+        changed,
+    );
+
+    tokio::select! {
+        outcome = change => outcome,
+
+        () = cancel.cancelled() => "The personality change was cancelled, so nothing changed.".into(),
+
+        () = tokio::time::sleep_until(deadline) => {
+            "The reply ran out of time before the personality change, so nothing changed.".into()
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -922,7 +1037,7 @@ pub(crate) async fn answer_with_registry(
         let host_thread = thread.map(str::to_owned);
         let host_notices = notices.clone();
         let host_tool_failures = tool_failures.clone();
-        let host_registry = registry.clone();
+        let host_registry = ToolRegistry { held: true, ..registry.clone() };
         let host_turn_id = turn_id.clone();
         let host_scheduled_destination = scheduled_destination.clone();
 
