@@ -807,7 +807,7 @@ where
     F: std::future::Future<Output = krabb_core::Result<serde_json::Value>>,
 {
     for (mut unsaved, _) in std::mem::take(&mut view.unsaved) {
-        let _ = save(home, &mut unsaved, host).await;
+        let _ = save(home, &mut unsaved, None, host).await;
     }
 
     drop(crate::attachments::Cleanup(&view.attachments));
