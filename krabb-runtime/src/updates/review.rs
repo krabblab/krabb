@@ -61,14 +61,14 @@ pub(crate) fn review(changes: &Value) -> Vec<String> {
         .collect()
 }
 
-/// What a list gained and lost, by item or by item name, such as `adds KRABB_X, removes Y`, or
-/// `None` when the change is not a list of those or only an item's details changed.
+/// What a list of names gained and lost, such as `adds KRABB_X, removes Y`, or `None` when the
+/// change is not a list of names.
 fn delta(before: &Value, after: &Value) -> Option<String> {
     let keys = |value: &Value| {
         value
             .as_array()?
             .iter()
-            .map(|item| item.as_str().or_else(|| item["name"].as_str()).map(str::to_owned))
+            .map(|item| item.as_str().map(str::to_owned))
             .collect::<Option<Vec<_>>>()
     };
 
