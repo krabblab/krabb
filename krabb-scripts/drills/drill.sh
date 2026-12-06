@@ -320,10 +320,11 @@ install_layout() {
     [ -f "$data/migrated.json" ] || fail "The moved home has no record of the move."
 }
 
-# Whether plugin ID is installed with its credentials saved.
-set_up() {
-    krabb --json plugin list < /dev/null |
-        jq -e --arg id "$1" 'any(.items[]; .id == $id and .health != "needs setup")' > /dev/null
+# Whether AG-UI still holds its saved token: setup without the token in the environment
+# keeps the saved one, and fails when there is none.
+token_kept() {
+    krabb --json plugin setup ag-ui --from-env --no-activate < /dev/null |
+        jq -e 'any(.changes[]; .name == "KRABB_AG_UI_TOKEN" and .change == "kept")' > /dev/null
 }
 
 # Backs up a home holding configuration, a credential, plugin state, and a session, wipes
@@ -339,10 +340,11 @@ install_backup() {
     krabb memory remember drill "The backup drill keeps this." < /dev/null > /dev/null
 
     # AG-UI's token needs no connection test, so setup reaches no outside service.
-    KRABB_AG_UI_TOKEN=drill-token krabb --json plugin setup ag-ui --from-env --no-activate \
-        < /dev/null > /dev/null || fail "Setup did not save the credential."
+    KRABB_AG_UI_TOKEN=backup-drill-token-of-thirty-two-plus \
+        krabb --json plugin setup ag-ui --from-env --no-activate < /dev/null > /dev/null ||
+        fail "Setup did not save the credential."
 
-    set_up ag-ui || fail "The credential was not saved."
+    token_kept || fail "The credential was not saved."
 
     # A running daemon makes the backup itself, as it does for people who never stop it.
     krabb-daemon >> "$log" 2>&1 &
@@ -376,7 +378,7 @@ install_backup() {
     krabb memory show drill < /dev/null | grep -q "The backup drill keeps this." ||
         fail "The memory plugin's state did not come back."
 
-    set_up ag-ui || fail "The sealed credential did not come back."
+    token_kept || fail "The sealed credential did not come back."
 
     krabb-daemon >> "$log" 2>&1 &
     pid=$!

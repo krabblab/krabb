@@ -384,10 +384,14 @@ function Test-Provision {
   }
 }
 
-# Whether plugin ID is installed with its credentials saved.
-function Test-SetUp([string] $Id) {
-  $plugin = (Invoke-Krabb --json plugin list).items | Where-Object { $_.id -eq $Id }
-  return ($null -ne $plugin -and $plugin.health -ne "needs setup")
+# Whether AG-UI still holds its saved token: setup without the token in the environment
+# keeps the saved one, and fails when there is none.
+function Test-TokenKept {
+  $output = krabb --json plugin setup ag-ui --from-env --no-activate
+  if ($LASTEXITCODE -ne 0) { return $false }
+
+  $changes = ($output | Out-String | ConvertFrom-Json).changes
+  return @($changes | Where-Object { $_.name -eq "KRABB_AG_UI_TOKEN" -and $_.change -eq "kept" }).Count -gt 0
 }
 
 # Backs up a home holding configuration, a credential, plugin state, and a session, wipes
@@ -412,10 +416,10 @@ function Test-Backup {
   }
 
   # AG-UI's token needs no connection test, so setup reaches no outside service.
-  $env:KRABB_AG_UI_TOKEN = "drill-token"
+  $env:KRABB_AG_UI_TOKEN = "backup-drill-token-of-thirty-two-plus"
   Invoke-Krabb --json plugin setup ag-ui --from-env --no-activate | Out-Null
   Remove-Item Env:KRABB_AG_UI_TOKEN
-  if (!(Test-SetUp "ag-ui")) { throw "The credential was not saved." }
+  if (!(Test-TokenKept)) { throw "The credential was not saved." }
 
   # A running daemon makes the backup itself, as it does for people who never stop it.
   $daemon = Start-Daemon
@@ -436,7 +440,7 @@ function Test-Backup {
   $result = Invoke-Krabb --json backup restore $backup --yes
   $result | ConvertTo-Json -Depth 4
 
-  if ($result.sealed -ne $true -or @($result.missing).Where({ $_ }).Count -gt 0) {
+  if ($result.sealed -ne $true -or @($result.missing).Count -gt 0) {
     throw "The restore did not bring back the credentials and every plugin."
   }
 
@@ -451,7 +455,7 @@ function Test-Backup {
     throw "The memory plugin's state did not come back."
   }
 
-  if (!(Test-SetUp "ag-ui")) { throw "The sealed credential did not come back." }
+  if (!(Test-TokenKept)) { throw "The sealed credential did not come back." }
 
   $daemon = Start-Daemon
   Wait-Daemon "running" @($out, $err)

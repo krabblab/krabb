@@ -4,11 +4,12 @@ run-name: >-
 
 # Installs the archives Release packaged the way the README does, with the installers packaged
 # for them, and walks the first-run flow on every target. It then backs up a home, wipes the
-# installation, installs again, and restores the backup, as a move to a fresh machine does. Plugins are installed but not set
-# up, because setup needs third-party accounts; they come from the published index, or from a
-# local index when the release directory also holds plugin archives. Release runs it on the
-# archives it is about to publish, and every Sunday in a dry run, so a release whose
-# installation does not work is never published. The steps live in krabb-scripts/drills.
+# installation, installs again, and restores the backup, as a move to a fresh machine does.
+# Plugins are installed but not set up, because setup needs third-party accounts; they come
+# from the published index, or from a local index when the release directory also holds plugin
+# archives. Release runs it on the archives it is about to publish, and every Sunday in a dry
+# run, so a release whose installation does not work is never published. The steps live in
+# krabb-scripts/drills.
 
 on:
   workflow_call:
