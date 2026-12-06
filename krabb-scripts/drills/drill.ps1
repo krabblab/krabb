@@ -384,6 +384,83 @@ function Test-Provision {
   }
 }
 
+# Whether plugin ID is installed with its credentials saved.
+function Test-SetUp([string] $Id) {
+  $plugin = (Invoke-Krabb --json plugin list).items | Where-Object { $_.id -eq $Id }
+  return ($null -ne $plugin -and $plugin.health -ne "needs setup")
+}
+
+# Backs up a home holding configuration, a credential, plugin state, and a session, wipes
+# the installation with its folders, installs again, and restores the backup onto it.
+function Test-Backup {
+  $backup = Join-Path $env:RUNNER_TEMP "backup"
+  $out = Join-Path $env:RUNNER_TEMP "backup-daemon.out"
+  $err = Join-Path $env:RUNNER_TEMP "backup-daemon.err"
+  $env:KRABB_BACKUP_PASSPHRASE = "drill-passphrase"
+
+  # A runner has no unlocked keyring, so the credential key lives in a file the wipe removes.
+  $env:KRABB_KEYRING = "0"
+
+  function Start-Daemon {
+    Start-Process krabb-daemon -PassThru -NoNewWindow -RedirectStandardOutput $out `
+      -RedirectStandardError $err
+  }
+
+  Invoke-Krabb --json config set backups.keep=3 | Out-Null
+  Invoke-Native "krabb memory remember failed." {
+    krabb memory remember drill "The backup drill keeps this." | Out-Null
+  }
+
+  # AG-UI's token needs no connection test, so setup reaches no outside service.
+  $env:KRABB_AG_UI_TOKEN = "drill-token"
+  Invoke-Krabb --json plugin setup ag-ui --from-env --no-activate | Out-Null
+  Remove-Item Env:KRABB_AG_UI_TOKEN
+  if (!(Test-SetUp "ag-ui")) { throw "The credential was not saved." }
+
+  # A running daemon makes the backup itself, as it does for people who never stop it.
+  $daemon = Start-Daemon
+  Wait-Daemon "running" @($out, $err)
+  Invoke-Krabb --json session new backup-drill | Out-Null
+  Invoke-Krabb --json backup create --to $backup --include-secrets | Out-Null
+
+  Stop-Process -Id $daemon.Id
+  $daemon.WaitForExit()
+  Wait-Daemon "stopped" @($out, $err)
+
+  $uninstaller = Join-Path $env:RUNNER_TEMP "installers\uninstall.ps1"
+  Invoke-Native "uninstall.ps1 -Purge failed." { pwsh -NoProfile -File $uninstaller -Purge -Yes }
+  if (Test-Path $env:KRABB_HOME) { throw "Purge left $env:KRABB_HOME." }
+
+  Install-Krabb
+
+  $result = Invoke-Krabb --json backup restore $backup --yes
+  $result | ConvertTo-Json -Depth 4
+
+  if ($result.sealed -ne $true -or @($result.missing).Where({ $_ }).Count -gt 0) {
+    throw "The restore did not bring back the credentials and every plugin."
+  }
+
+  Invoke-Native "krabb doctor failed after the restore." { krabb --json doctor | Out-Null }
+
+  if ((Invoke-Krabb --json config get backups.keep) -ne 3) {
+    throw "The configuration did not come back."
+  }
+
+  $memory = krabb memory show drill | Out-String
+  if (!$memory.Contains("The backup drill keeps this.")) {
+    throw "The memory plugin's state did not come back."
+  }
+
+  if (!(Test-SetUp "ag-ui")) { throw "The sealed credential did not come back." }
+
+  $daemon = Start-Daemon
+  Wait-Daemon "running" @($out, $err)
+  if ((Get-Sessions) -notcontains "backup-drill") { throw "The session did not come back." }
+
+  Stop-Process -Id $daemon.Id
+  $daemon.WaitForExit()
+}
+
 function Test-Uninstall {
   $bin = Join-Path $env:LOCALAPPDATA "Krabb\bin"
 
@@ -650,6 +727,7 @@ switch ($Step) {
   "shell" { Test-Shell }
   "layout" { Test-Layout }
   "provision" { Test-Provision }
+  "backup" { Test-Backup }
   "uninstall" { Test-Uninstall }
   "broken" { New-Broken }
   "update-home" { Set-Home $false }
