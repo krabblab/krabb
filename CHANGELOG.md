@@ -18,6 +18,8 @@ Semantic Versioning.
 - Stop the daemon within seconds even when a task hangs, so uninstalls finish in one run.
 - Start the Windows background service at sign-in through a windowless launcher, without conhost.
 - Ask Codex in chat to change Krabb's personality; the change is saved when the reply ends.
+- Keep answering a chat after `/session cancel`; only messages sent just before it are dropped.
+- Chats recover by themselves after a channel fails mid-reply.
 
 ## [0.1.0] - 2026-12-05
 
