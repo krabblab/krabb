@@ -1,0 +1,113 @@
+//! Start checks: a new plugin version starts in a scratch home and completes its handshake
+//! before an install or update keeps it.
+
+use super::*;
+
+/// The longest a start check may take, handshake and shutdown together.
+pub(crate) const LIMIT: Duration = Duration::from_secs(30);
+
+/// Variables that lead a plugin to the files it keeps, which a start check points elsewhere.
+const KEPT: &[&str] = &["KRABB_DB", "KRABB_MEMORY", "KRABB_MEDIA", "KRABB_ROOT", "KRABB_SYSTEM"];
+
+/// A private folder beside the installed plugins, removed when the check ends.
+pub(crate) struct Scratch {
+    pub path: PathBuf,
+}
+
+impl Scratch {
+    pub fn new(root: &Path, id: &str) -> Result<Self, PluginError> {
+        let plugins = root.join("plugins");
+
+        std::fs::create_dir_all(&plugins)?;
+
+        let path = plugins.join(format!(".{id}.check-{}-{}", std::process::id(), now()));
+
+        std::fs::create_dir(&path)?;
+
+        let scratch = Self { path };
+
+        home::private(&scratch.path)?;
+
+        Ok(scratch)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// ENV with every home, layout and state variable pointing into SCRATCH instead.
+pub(crate) fn environment(env: &[(String, String)], scratch: &Path) -> Vec<(String, String)> {
+    let mut values = env.iter().filter(|(name, _)| !redirected(name)).cloned().collect::<Vec<_>>();
+
+    values.push(("KRABB_HOME".into(), scratch.display().to_string()));
+    values.push(("KRABB_ROOT".into(), scratch.join("workspace").display().to_string()));
+    values
+}
+
+fn redirected(name: &str) -> bool {
+    let layout = krabb_file::Kind::ALL.iter().any(|kind| kind.variable() == name);
+
+    name == "KRABB_HOME" || name.starts_with("KRABB_UPDATE_") || layout || KEPT.contains(&name)
+}
+
+/// Proves the plugin image at PATH starts and advertises ID's manifest, without touching the
+/// state the installed version keeps.
+pub(crate) fn health(
+    root: &Path,
+    path: PathBuf,
+    id: &str,
+    config: &Config,
+) -> Result<(), PluginError> {
+    let root = root.to_path_buf();
+    let id = id.to_owned();
+    let config = config.clone();
+
+    // Callers run inside and outside a runtime, so the check gets its own.
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Runtime::new()?;
+
+        runtime.block_on(async move {
+            let scratch = Scratch::new(&root, &id)?;
+            let verified = launch::verify_unlocked(&root, path, &id, &config)?;
+
+            verified.check(&scratch.path).await
+        })
+    })
+    .join()
+    .map_err(|_| "Plugin start check panicked.")?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checks_point_every_kept_location_into_the_scratch_home() {
+        let scratch = Path::new("/scratch");
+
+        let env = [
+            ("KRABB_HOME", "/home"),
+            ("KRABB_DATA_DIR", "/data"),
+            ("KRABB_CONFIG_DIR", "/config"),
+            ("KRABB_DB", "/home/krabb.db"),
+            ("KRABB_MEMORY", "/home/memory.json"),
+            ("KRABB_ROOT", "/home/workspace"),
+            ("KRABB_SYSTEM", "1"),
+            ("KRABB_UPDATE_BEGAN", "1"),
+            ("KRABB_NAME", "Krabb"),
+            ("PATH", "/bin"),
+        ]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()));
+
+        let checked = environment(&env, scratch);
+
+        let names = checked.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>();
+
+        assert_eq!(names, ["KRABB_NAME", "PATH", "KRABB_HOME", "KRABB_ROOT"]);
+        assert_eq!(checked[2].1, "/scratch");
+        assert_eq!(checked[3].1, Path::new("/scratch").join("workspace").display().to_string());
+    }
+}

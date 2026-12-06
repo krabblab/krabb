@@ -10916,6 +10916,34 @@ async fn updates_plugins_offline_when_the_daemon_is_absent() {
 }
 
 #[cfg(any(unix, windows))]
+/// A plugin source folder for ID at VERSION whose binary answers the handshake.
+pub(super) fn plugin_source(root: &Path, id: &str, capability: &str, version: &str) -> PathBuf {
+    let source = root.join("sources").join(id);
+
+    fs::create_dir_all(source.join("bin")).unwrap();
+
+    fs::write(
+        source.join("krabb-plugin.toml"),
+        format!(
+            "id = '{id}'\nversion = '{version}'\n\
+             protocol = {{ major = 0, minor = 1 }}\ncapabilities = ['{capability}']\n"
+        ),
+    )
+    .unwrap();
+
+    write_test_plugin(&source.join("bin").join(super::plugin_name(id)), id, capability, version);
+
+    source
+}
+
+/// Rewrites the shell plugin at PATH to run PREFIX before it answers anything.
+#[cfg(unix)]
+pub(super) fn prefix_test_plugin(path: &Path, prefix: &str) {
+    let script = fs::read_to_string(path).unwrap();
+
+    fs::write(path, script.replacen("#!/bin/sh\n", &format!("#!/bin/sh\n{prefix}\n"), 1)).unwrap();
+}
+
 pub(super) fn write_test_plugin(path: &Path, id: &str, capability: &str, version: &str) {
     #[cfg(unix)]
         fs::write(

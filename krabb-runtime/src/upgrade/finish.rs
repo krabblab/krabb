@@ -23,9 +23,7 @@ pub(super) async fn run(
         .into());
     }
 
-    for artifact in &plan.plugins {
-        install(root, dir, artifact)?;
-    }
+    let kept = plugins(root, dir, &plan)?;
 
     for (id, entry) in load_lock_at(root)?.plugins {
         if !Protocol::CURRENT.compatible(entry.protocol) {
@@ -43,7 +41,7 @@ pub(super) async fn run(
         .and_then(|point| point.definition)
         .is_some_and(|saved| saved.path == service);
 
-    let mut report = Report::default();
+    let mut report = Report { kept, ..Report::default() };
 
     if saved {
         match definition::refresh(&service) {
@@ -226,6 +224,60 @@ pub(super) struct Report {
     /// Why an outdated service definition could not be rewritten.
     #[serde(default)]
     pub unrefreshed: Option<String>,
+    /// Plugins whose new version failed, so their installed version stays.
+    #[serde(default)]
+    pub kept: Vec<Kept>,
+}
+
+/// A plugin that stayed at its installed version because its update failed.
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
+pub(super) struct Kept {
+    pub id: String,
+    pub version: String,
+    pub reason: String,
+}
+
+/// Installs the staged plugins, keeping the installed version of each one whose update fails
+/// while that version still loads.
+pub(super) fn plugins(
+    root: &Path,
+    dir: &Path,
+    plan: &stage::Plan,
+) -> Result<Vec<Kept>, PluginError> {
+    let installed = load_lock_at(root)?;
+    let mut kept = Vec::new();
+
+    for artifact in &plan.plugins {
+        let Err(error) = install(root, dir, artifact) else {
+            continue;
+        };
+
+        let id = &artifact.id;
+        let reason = sentence(error.to_string());
+
+        // The version already installed stays when it still loads, so one plugin's broken
+        // release costs only its own update.
+        let Some(previous) = installed.plugins.get(id).filter(|entry| loads(root, id, entry))
+        else {
+            return Err(format!("Plugin {id} failed: {reason}").into());
+        };
+
+        eprintln!(
+            "Plugin {id} stays at version {}, because its update failed: {reason}",
+            previous.version
+        );
+
+        kept.push(Kept { id: id.clone(), version: previous.version.clone(), reason });
+    }
+
+    Ok(kept)
+}
+
+/// Whether ID's installed version is intact and speaks a protocol this Krabb supports.
+fn loads(root: &Path, id: &str, entry: &Entry) -> bool {
+    Protocol::CURRENT.compatible(entry.protocol)
+        && binary_at(id, root)
+            .is_some_and(|binary| verify_plugin_integrity(root, id, &binary).is_ok())
 }
 
 const REPORT: &str = "finish.json";
@@ -281,8 +333,7 @@ fn install(root: &Path, dir: &Path, artifact: &stage::Artifact) -> Result<(), Pl
         false,
         root,
         Some(&recorded),
-    )
-    .map_err(|error| format!("Plugin {} failed: {}", artifact.id, sentence(error.to_string())))?;
+    )?;
 
     Ok(())
 }

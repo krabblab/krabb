@@ -117,6 +117,16 @@ pub(crate) fn verify_checked(
     verify(root, path, expected, None, true, config, Some(hash))
 }
 
+/// Prepares an image of a plugin that is not locked yet, such as a staged install or update.
+pub(crate) fn verify_unlocked(
+    root: &Path,
+    path: PathBuf,
+    expected: &str,
+    config: &Config,
+) -> Result<Verified, PluginError> {
+    verify(root, path, expected, None, true, config, None)
+}
+
 async fn start(
     root: &Path,
     path: PathBuf,
@@ -223,10 +233,38 @@ fn verify(
 impl Verified {
     /// Starts the verified image and checks that it advertises what its manifest declares.
     pub(crate) async fn start(self) -> Result<Process, PluginError> {
-        let Self { expected, capability, manifest, capabilities, commands, image, env } = self;
+        let mut process = self.spawn(&self.env).await?;
+
+        process.image = Some(self.image);
+
+        Ok(process)
+    }
+
+    /// Starts the image with SCRATCH as its home, completes the handshake, and stops it, so
+    /// a new version proves it loads without reading or migrating the state it would keep.
+    pub(crate) async fn check(&self, scratch: &Path) -> Result<(), PluginError> {
+        let env = trial::environment(&self.env, scratch);
+
+        let checked = async {
+            self.spawn(&env).await?.stop().await?;
+
+            Ok::<(), PluginError>(())
+        };
+
+        tokio::time::timeout(trial::LIMIT, checked).await.map_err(|_| {
+            format!(
+                "Plugin {} did not finish its start check within {} seconds.",
+                self.expected,
+                trial::LIMIT.as_secs()
+            )
+        })?
+    }
+
+    async fn spawn(&self, env: &[(String, String)]) -> Result<Process, PluginError> {
+        let Self { expected, capability, manifest, capabilities, commands, image, .. } = self;
 
         let env = env
-            .into_iter()
+            .iter()
             .map(|(key, value)| (key.into(), value.into()))
             .collect::<Vec<(std::ffi::OsString, std::ffi::OsString)>>();
 
@@ -238,7 +276,6 @@ impl Verified {
             _ => Process::start_confined_with_env(&image.binary, env).await?,
         };
 
-        process.image = Some(image);
         process.approvals = manifest.approvals;
         process.typing = manifest.typing;
 
@@ -262,12 +299,13 @@ impl Verified {
 
         actual_commands.sort_by(|left, right| left.name.cmp(&right.name));
 
-        if process.hello.id != expected
+        if process.hello.id != *expected
             || process.hello.version != manifest.version
             || capability
-                .is_some_and(|capability| !process.hello.capabilities.contains(&capability))
-            || capabilities != actual_capabilities
-            || commands != actual_commands
+                .as_ref()
+                .is_some_and(|capability| !process.hello.capabilities.contains(capability))
+            || *capabilities != actual_capabilities
+            || *commands != actual_commands
         {
             let actual = process.hello.id.clone();
             let _ = process.stop().await;

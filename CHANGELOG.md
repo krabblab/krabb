@@ -11,6 +11,7 @@ Semantic Versioning.
 - Collect a redacted diagnostic bundle for bug reports with `krabb doctor --bundle`.
 - Back up, verify, and restore Krabb with `krabb backup`, credentials sealed by a passphrase.
 - Keep the newest backups automatically, 7 by default, set with `backups.keep`.
+- Start each updated plugin before keeping it, and roll back a version that cannot start.
 
 ### Changed
 

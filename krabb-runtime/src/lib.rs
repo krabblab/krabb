@@ -108,6 +108,7 @@ mod sessions;
 mod style;
 mod tasks;
 mod tools;
+mod trial;
 
 pub use pdf::child as pdf_child;
 
@@ -155,6 +156,7 @@ use sessions::*;
 use sources::*;
 use status::*;
 use tools::*;
+use trial::health;
 use updates::command::*;
 mod schema;
 mod selection;
@@ -3516,32 +3518,6 @@ mod renewal {
         assert!(state.exhausted());
         assert_eq!(state.next(3), 0);
     }
-}
-
-fn health(
-    root: &Path,
-    path: PathBuf,
-    expected: &str,
-    config: &Config,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let root = root.to_path_buf();
-    let expected = expected.to_owned();
-    let config = config.clone();
-
-    std::thread::spawn(move || {
-        let runtime = tokio::runtime::Runtime::new()
-            .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { error.into() })?;
-
-        runtime.block_on(async move {
-            let process = launch(&root, path, &expected, None, true, &config).await?;
-            process.stop().await?;
-            Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
-        })
-    })
-    .join()
-    .map_err(|_| "Plugin health check panicked.")??;
-
-    Ok(())
 }
 
 fn now() -> u64 {
