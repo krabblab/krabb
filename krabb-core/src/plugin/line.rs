@@ -1,0 +1,474 @@
+//! One plugin process's pipes, shared by every call in flight. A reader task routes each frame
+//! the plugin writes to the call it belongs to, so several calls can run at once without one
+//! reading another's frames.
+
+use super::*;
+
+/// Frames one call may have waiting; a plugin that floods a call ends that call.
+const WAITING: usize = 64;
+
+/// The key a plugin that runs calls in parallel adds to each event and host request, naming the
+/// call it belongs to.
+pub(super) const CALL: &str = "call";
+
+/// A handle to one plugin process that several calls can use at once.
+#[derive(Clone)]
+pub struct Line {
+    output: Arc<tokio::sync::Mutex<Option<Output>>>,
+    routes: Arc<SyncMutex<Routes>>,
+}
+
+type Output = Box<dyn AsyncWrite + Unpin + Send>;
+
+#[derive(Default)]
+struct Routes {
+    /// Calls in flight, oldest first, with where their frames go.
+    calls: Vec<(u64, mpsc::Sender<Value>)>,
+    /// The call each request from the plugin belongs to, so a later cancellation finds it.
+    requests: BTreeMap<u64, u64>,
+    /// Why the plugin's output ended, once it has.
+    ended: Option<String>,
+}
+
+/// The frames for one call, which stops receiving them when dropped.
+pub(super) struct Frames {
+    id: u64,
+    receiver: mpsc::Receiver<Value>,
+    routes: Arc<SyncMutex<Routes>>,
+}
+
+impl Frames {
+    pub async fn next(&mut self) -> Result<Value> {
+        if let Some(value) = self.receiver.recv().await {
+            return Ok(value);
+        }
+
+        let reason = lock(&self.routes)
+            .ended
+            .clone()
+            .unwrap_or_else(|| "the plugin sent this call more frames than it can hold".into());
+
+        Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, reason).into())
+    }
+}
+
+impl Drop for Frames {
+    fn drop(&mut self) {
+        let mut routes = lock(&self.routes);
+
+        routes.calls.retain(|(id, _)| *id != self.id);
+        routes.requests.retain(|_, call| *call != self.id);
+    }
+}
+
+fn lock(routes: &SyncMutex<Routes>) -> std::sync::MutexGuard<'_, Routes> {
+    routes.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+impl Line {
+    pub(super) fn start(
+        input: impl AsyncBufRead + Unpin + Send + 'static,
+        output: impl AsyncWrite + Unpin + Send + 'static,
+    ) -> Self {
+        let line = Self {
+            output: Arc::new(tokio::sync::Mutex::new(Some(Box::new(output)))),
+            routes: Arc::default(),
+        };
+
+        tokio::spawn(route(input, Arc::clone(&line.routes)));
+
+        line
+    }
+
+    /// Starts receiving the frames of call ID.
+    fn open(&self, id: u64) -> Result<Frames> {
+        let mut routes = lock(&self.routes);
+
+        if let Some(reason) = &routes.ended {
+            return Err(
+                std::io::Error::new(std::io::ErrorKind::UnexpectedEof, reason.clone()).into()
+            );
+        }
+
+        if routes.calls.iter().any(|(open, _)| *open == id) {
+            return Err(Error::Protocol("a call with this ID is already running".into()));
+        }
+
+        let (sender, receiver) = mpsc::channel(WAITING);
+
+        routes.calls.push((id, sender));
+
+        Ok(Frames { id, receiver, routes: Arc::clone(&self.routes) })
+    }
+
+    pub(super) async fn write(&self, value: &impl serde::Serialize) -> Result<()> {
+        let mut output = self.output.lock().await;
+        let output =
+            output.as_mut().ok_or_else(|| Error::Protocol("Plugin input is closed.".into()))?;
+
+        jsonl::write(output, value).await
+    }
+
+    /// Calls the plugin within LIMIT, as `Process::call_full_timeout_async` does, forwarding
+    /// INBOUND notes mid-call when given.
+    pub async fn call<F, Fut, C, Cfut>(
+        &self,
+        request: Request,
+        limit: Duration,
+        note: F,
+        mut call: C,
+        inbound: Option<mpsc::UnboundedReceiver<Request>>,
+    ) -> Result<Response>
+    where
+        F: FnMut(Request) -> Fut,
+        Fut: Future<Output = Result<()>>,
+        C: FnMut(Request) -> Cfut,
+        Cfut: Future<Output = Result<Response>>,
+    {
+        self.exchange(request, Some(limit), note, move |request, _| call(request), inbound).await
+    }
+
+    /// Asks the plugin to stop call ID, which a caller that gave up on it no longer reads.
+    pub async fn cancel(&self, id: u64) -> Result<()> {
+        let note = Request::Note {
+            jsonrpc: "2.0".into(),
+            method: "cancel".into(),
+            params: json!({"id": id}),
+        };
+
+        self.write(&note).await
+    }
+
+    /// Whether the plugin's output has ended, so the process needs a restart.
+    pub fn ended(&self) -> bool {
+        lock(&self.routes).ended.is_some()
+    }
+
+    /// Closes the plugin's input, so a plugin waiting on it exits.
+    pub(super) async fn close(&self) {
+        *self.output.lock().await = None;
+    }
+
+    pub(super) async fn exchange<F, Fut, C, Cfut>(
+        &self,
+        request: Request,
+        limit: Option<Duration>,
+        mut note: F,
+        mut call: C,
+        mut inbound: Option<mpsc::UnboundedReceiver<Request>>,
+    ) -> Result<Response>
+    where
+        F: FnMut(Request) -> Fut,
+        Fut: Future<Output = Result<()>>,
+        C: FnMut(Request, mpsc::UnboundedSender<Request>) -> Cfut,
+        Cfut: Future<Output = Result<Response>>,
+    {
+        if !request.valid() {
+            return Err(Error::Protocol("requests must use JSON-RPC 2.0".into()));
+        }
+
+        let id = request.id().ok_or_else(|| Error::Protocol("calls need an id".into()))?;
+        let (outgoing, mut outgoing_events) = mpsc::unbounded_channel();
+
+        let operation = async {
+            let mut frames = self.open(id)?;
+
+            self.write(&request).await?;
+            let mut notes = 0_usize;
+            let mut calls = 0_usize;
+            let mut events_closed = false;
+            let mut queued = VecDeque::new();
+            let mut forwarded = 0_usize;
+
+            loop {
+                let (value, received) = match queued.pop_front() {
+                    Some(value) => value,
+
+                    None => loop {
+                        tokio::select! {
+                            biased;
+
+                            frame = frames.next() => {
+                                break (frame?, tokio::time::Instant::now());
+                            }
+
+                            event = async { inbound.as_mut()?.recv().await },
+                                if inbound.is_some() =>
+                            {
+                                let Some(event) = event else {
+                                    inbound = None;
+                                    continue;
+                                };
+
+                                forwarded += 1;
+
+                                // A call's notes are counted, while a listen serves until it is
+                                // stopped, so only each note's size bounds it.
+                                if !matches!(event, Request::Note { .. })
+                                    || !event.valid()
+                                    || (limit.is_some() && forwarded > NOTES)
+                                    || serde_json::to_vec(&event)?.len().saturating_add(1) > FRAME
+                                {
+                                    return Err(Error::Protocol(
+                                        "host emitted an invalid or excessive call notification"
+                                            .into(),
+                                    ));
+                                }
+
+                                self.write(&event).await?;
+                            }
+                        }
+                    },
+                };
+
+                if value.get("method").is_some() {
+                    let request: Request = serde_json::from_value(value)?;
+
+                    if !request.valid() {
+                        return Err(Error::Protocol("plugin sent an invalid request".into()));
+                    }
+
+                    if let Request::Note { method, params, .. } = &request
+                        && method == "cancel"
+                    {
+                        if let Some(cancelled) = params["id"].as_u64() {
+                            queued.retain(|(value, _)| value["id"].as_u64() != Some(cancelled));
+                        }
+
+                        continue;
+                    }
+
+                    if let Some(server_id) = request.id() {
+                        let deadline = received + limit.unwrap_or(TURN_LIMIT);
+
+                        if tokio::time::Instant::now() >= deadline {
+                            self.write(&Response::fail(server_id, -32800, "host request expired"))
+                                .await?;
+                            continue;
+                        }
+
+                        calls = calls.saturating_add(1);
+
+                        if limit.is_some() && calls > NOTES {
+                            return Err(Error::Limit(
+                                "plugin sent too many server requests".into(),
+                            ));
+                        }
+
+                        let handler = async {
+                            let result =
+                                tokio::time::timeout_at(deadline, call(request, outgoing.clone()))
+                                    .await
+                                    .unwrap_or_else(|_| {
+                                        Err(Error::Protocol("host request timed out".into()))
+                                    });
+
+                            if limit.is_none() {
+                                Ok(result.unwrap_or_else(|error| {
+                                    Response::fail(server_id, -32000, error.to_string())
+                                }))
+                            } else {
+                                result
+                            }
+                        };
+
+                        let mut emitted = 0_usize;
+                        tokio::pin!(handler);
+                        let response = loop {
+                            tokio::select! {
+                                biased;
+
+                                incoming = frames.next() => {
+                                    let value = incoming?;
+
+                                    if value["method"] == "cancel" && value.get("id").is_none() {
+                                        let cancel: Request = serde_json::from_value(value)?;
+
+                                        if !cancel.valid() {
+                                            return Err(Error::Protocol("plugin sent an invalid cancellation".into()));
+                                        }
+
+                                        if let Request::Note { params, .. } = cancel
+                                            && let Some(cancelled) = params["id"].as_u64()
+                                        {
+                                            queued.retain(|(value, _)| value["id"].as_u64() != Some(cancelled));
+
+                                            if cancelled == server_id {
+                                                break Response::fail(server_id, -32800, "host request cancelled");
+                                            }
+                                        }
+                                    } else {
+                                        if queued.len() >= OUTPUT {
+                                            return Err(Error::Limit("plugin sent too many queued requests".into()));
+                                        }
+
+                                        queued.push_back((value, tokio::time::Instant::now()));
+                                    }
+                                }
+
+                                event = outgoing_events.recv(), if !events_closed => {
+                                    match event {
+                                        Some(event) => {
+                                            if !matches!(event, Request::Note { .. }) || !event.valid() {
+                                                return Err(Error::Protocol(
+                                                    "host emitted an invalid stream notification".into(),
+                                                ));
+                                            }
+
+                                            if serde_json::to_vec(&event)?.len().saturating_add(1) > FRAME {
+                                                return Err(Error::Limit(
+                                                    "host stream notification exceeds the frame limit".into(),
+                                                ));
+                                            }
+
+                                            emitted += 1;
+
+                                            if emitted > NOTES {
+                                                return Err(Error::Limit(
+                                                    "host emitted too many stream notifications".into(),
+                                                ));
+                                            }
+
+                                            self.write(&event).await?;
+                                        }
+
+                                        None => events_closed = true,
+                                    }
+                                }
+
+                                response = &mut handler => break response?,
+                            }
+                        };
+
+                        while let Ok(event) = outgoing_events.try_recv() {
+                            if !matches!(event, Request::Note { .. }) || !event.valid() {
+                                return Err(Error::Protocol(
+                                    "host emitted an invalid stream notification".into(),
+                                ));
+                            }
+
+                            if serde_json::to_vec(&event)?.len().saturating_add(1) > FRAME {
+                                return Err(Error::Limit(
+                                    "host stream notification exceeds the frame limit".into(),
+                                ));
+                            }
+
+                            emitted += 1;
+
+                            if emitted > NOTES {
+                                return Err(Error::Limit(
+                                    "host emitted too many stream notifications".into(),
+                                ));
+                            }
+
+                            self.write(&event).await?;
+                        }
+
+                        if !response.valid() || response.id != server_id {
+                            return Err(Error::Protocol(
+                                "server request handler returned an invalid response".into(),
+                            ));
+                        }
+
+                        self.write(&response).await?;
+
+                        if limit.is_none() {
+                            notes = 0;
+                        }
+                    } else {
+                        notes = notes.saturating_add(1);
+
+                        // A listen serves until it is stopped, so only each note's size bounds it.
+                        if limit.is_some() && notes > NOTES {
+                            return Err(Error::Limit(
+                                "plugin emitted too many stream notifications".into(),
+                            ));
+                        }
+
+                        note(request).await?;
+                    }
+
+                    continue;
+                }
+
+                let response: Response = serde_json::from_value(value)?;
+
+                if !response.valid() {
+                    return Err(Error::Protocol("plugin sent an invalid response".into()));
+                }
+
+                if response.id == id {
+                    return Ok(response);
+                }
+            }
+        };
+
+        match limit {
+            Some(limit) => timeout(limit, operation).await.map_err(|_| {
+                Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "plugin response timed out",
+                ))
+            })?,
+            None => operation.await,
+        }
+    }
+}
+
+/// Reads the plugin's frames until its output ends, handing each to its call.
+async fn route(mut input: impl AsyncBufRead + Unpin, routes: Arc<SyncMutex<Routes>>) {
+    let mut frame = Vec::new();
+
+    let reason = loop {
+        match read_frame(&mut input, &mut frame).await {
+            Ok(value) => deliver(&routes, value),
+            Err(error) => break error.to_string(),
+        }
+    };
+
+    let mut routes = lock(&routes);
+
+    routes.ended = Some(reason);
+
+    // Dropping the senders wakes every waiting call with the reason above.
+    routes.calls.clear();
+}
+
+/// Hands VALUE to the call it names: a response by its ID, and a plugin event or request by the
+/// call key, or by the request it cancels. A plugin that does not name calls runs one call at a
+/// time, so its frames go to the oldest call.
+fn deliver(routes: &SyncMutex<Routes>, mut value: Value) {
+    let mut routes = lock(routes);
+
+    let target = if value.get("method").is_some() {
+        let named = value
+            .get_mut("params")
+            .and_then(Value::as_object_mut)
+            .and_then(|params| params.remove(CALL))
+            .and_then(|call| call.as_u64());
+
+        let cancelled = (value["method"] == "cancel" && value.get("id").is_none())
+            .then(|| value["params"]["id"].as_u64())
+            .flatten()
+            .and_then(|request| routes.requests.get(&request).copied());
+
+        let target = named.or(cancelled).or_else(|| routes.calls.first().map(|(id, _)| *id));
+
+        if let (Some(target), Some(request)) = (target, value.get("id").and_then(Value::as_u64)) {
+            routes.requests.insert(request, target);
+        }
+
+        target
+    } else {
+        value.get("id").and_then(Value::as_u64)
+    };
+
+    let Some(target) = target else { return };
+
+    let Some(position) = routes.calls.iter().position(|(id, _)| *id == target) else { return };
+
+    // A full call is flooded and ends; a frame for a finished call has nobody to read it.
+    if routes.calls[position].1.try_send(value).is_err() {
+        routes.calls.remove(position);
+    }
+}

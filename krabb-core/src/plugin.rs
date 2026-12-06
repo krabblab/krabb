@@ -26,6 +26,10 @@ use crate::{
     types::{Hello, Protocol, Request, Response},
 };
 
+mod line;
+
+pub use line::Line;
+
 const FRAME: usize = jsonl::MAX;
 /// Launch retries while a just-written plugin binary is still open for writing elsewhere,
 /// such as in a process forked during the write.
@@ -49,6 +53,9 @@ pub struct Emitter {
     streams: Arc<SyncMutex<BTreeMap<u64, mpsc::UnboundedSender<Value>>>>,
     /// Set once the host's input ends, so a handler that serves until stopped can stop too.
     closed: Arc<tokio::sync::watch::Sender<bool>>,
+    /// The host call this emitter serves, named in its events and requests once the host has
+    /// asked for parallel calls, so the host can tell concurrent calls apart.
+    origin: Option<u64>,
 }
 
 /// How long a plugin waits for the host to answer one call. A tool call can wait for a person
@@ -67,6 +74,7 @@ impl Emitter {
             replies: Arc::new(SyncMutex::new(BTreeMap::new())),
             streams: Arc::new(SyncMutex::new(BTreeMap::new())),
             closed: Arc::new(tokio::sync::watch::channel(false).0),
+            origin: None,
         }
     }
 
@@ -74,6 +82,15 @@ impl Emitter {
     /// such as a server, selects on it so the plugin never outlives its host.
     pub async fn closed(&self) {
         let _ = self.closed.subscribe().wait_for(|closed| *closed).await;
+    }
+
+    /// PARAMS with the host call this emitter serves, once the host asked for parallel calls.
+    fn tag(&self, mut params: Value) -> Value {
+        if let (Some(origin), Some(fields)) = (self.origin, params.as_object_mut()) {
+            fields.insert(line::CALL.into(), origin.into());
+        }
+
+        params
     }
 
     pub async fn event(&mut self, event: Value) -> Result<()> {
@@ -90,7 +107,7 @@ impl Emitter {
         let note = Request::Note {
             jsonrpc: "2.0".into(),
             method: "event".into(),
-            params: json!({"event": event}),
+            params: self.tag(json!({"event": event})),
         };
 
         if serde_json::to_vec(&note)?.len().saturating_add(1) > FRAME {
@@ -125,7 +142,7 @@ impl Emitter {
             return Err(Error::Limit("plugin exhausted its request IDs".into()));
         }
 
-        let request = crate::types::Request::call(id, method, params);
+        let request = crate::types::Request::call(id, method, self.tag(params));
 
         if serde_json::to_vec(&request)?.len().saturating_add(1) > FRAME {
             return Err(Error::Limit("plugin request exceeds the frame limit".into()));
@@ -340,6 +357,7 @@ where
                         replies: Arc::clone(&replies),
                         streams: Arc::clone(&streams),
                         closed: Arc::clone(&closed),
+                        origin: None,
                     };
 
                     match handle(request, emitter).await {
@@ -418,6 +436,9 @@ where
     });
 
     let handle = Arc::new(handle);
+
+    // Set when the host asks for parallel calls, so this plugin names the call of each event.
+    let parallel = std::sync::atomic::AtomicBool::new(false);
     let mut workers = tokio::task::JoinSet::new();
     let mut active = BTreeMap::<u64, tokio::task::AbortHandle>::new();
     let (notes, mut queued) = mpsc::unbounded_channel::<Request>();
@@ -439,6 +460,7 @@ where
                     replies: Arc::clone(&replies),
                     streams: Arc::clone(&streams),
                     closed: Arc::clone(&closed),
+                    origin: None,
                 };
 
                 // A note has no reply, so its failure has nobody to report to.
@@ -527,12 +549,18 @@ where
 
                     match method {
                         "hello" => {
+                            let mut answer = serde_json::to_value(&hello)?;
+
+                            // Hosts that predate parallel calls never ask, and see the old answer.
+                            if let Request::Call { params, .. } = &request
+                                && params["parallel"] == true
+                            {
+                                parallel.store(true, Ordering::Relaxed);
+                                answer["parallel"] = CONCURRENT_HANDLERS.into();
+                            }
+
                             if let Some(id) = id {
-                                write_output(
-                                    &sender,
-                                    Response::ok(id, serde_json::to_value(&hello)?),
-                                )
-                                .await?;
+                                write_output(&sender, Response::ok(id, answer)).await?;
                             }
                         }
 
@@ -562,6 +590,7 @@ where
                                 replies: Arc::clone(&replies),
                                 streams: Arc::clone(&streams),
                                 closed: Arc::clone(&closed),
+                                origin: parallel.load(Ordering::Relaxed).then_some(id).flatten(),
                             };
 
                             let worker = workers.spawn(async move {
@@ -877,10 +906,10 @@ async fn read_frame(input: &mut (impl AsyncBufRead + Unpin), frame: &mut Vec<u8>
 pub struct Process {
     pub hello: Hello,
     tree: Tree,
-    input: BufReader<tokio::process::ChildStdout>,
-    frame: Vec<u8>,
-    /// Closed by `halt`, so a plugin waiting on its input exits; `restart` opens a new one.
-    output: Option<tokio::process::ChildStdin>,
+    /// The pipes every call shares; `halt` closes its input, `restart` opens a new one.
+    line: line::Line,
+    /// How many calls the plugin accepts at once; 1 for a plugin that does not say.
+    pub parallel: usize,
     stderr: Option<mpsc::Receiver<Vec<u8>>>,
     path: PathBuf,
     args: Vec<OsString>,
@@ -1070,7 +1099,8 @@ impl Process {
                 .ok_or_else(|| Error::Handshake("missing stdout".into()))?;
 
             let mut input = BufReader::new(stdout);
-            let request = Request::call(1, "hello", json!({"protocol": Protocol::CURRENT}));
+            let request =
+                Request::call(1, "hello", json!({"protocol": Protocol::CURRENT, "parallel": true}));
 
             let mut stdin =
                 tree.child.stdin.take().ok_or_else(|| Error::Handshake("missing stdin".into()))?;
@@ -1092,6 +1122,14 @@ impl Process {
                 )
             })?;
 
+            // A plugin that runs calls in parallel says how many; older plugins say nothing.
+            let parallel = value
+                .get("parallel")
+                .and_then(Value::as_u64)
+                .and_then(|count| usize::try_from(count).ok())
+                .unwrap_or(1)
+                .max(1);
+
             let hello: Hello = serde_json::from_value(value)?;
 
             if hello.id.trim().is_empty() || hello.version.trim().is_empty() {
@@ -1102,17 +1140,16 @@ impl Process {
                 return Err(Error::Protocol(format!("{} {:?}.", hello.id, hello.protocol)));
             }
 
-            Ok::<_, Error>((hello, input, stdin))
+            Ok::<_, Error>((hello, parallel, input, stdin))
         }
         .await;
 
         match result {
-            Ok((hello, input, output)) => Ok(Self {
+            Ok((hello, parallel, input, output)) => Ok(Self {
                 hello,
                 tree,
-                input,
-                frame: Vec::new(),
-                output: Some(output),
+                line: line::Line::start(input, output),
+                parallel,
                 stderr,
                 path,
                 args,
@@ -1125,6 +1162,11 @@ impl Process {
                 Err(error)
             }
         }
+    }
+
+    /// A handle for calls that run beside others, when the plugin accepts that.
+    pub fn line(&self) -> Line {
+        self.line.clone()
     }
 
     pub fn take_stderr(&mut self) -> Option<mpsc::Receiver<Vec<u8>>> {
@@ -1140,7 +1182,7 @@ impl Process {
             return Err(Error::Protocol("notifications must be valid JSON-RPC notes".into()));
         }
 
-        jsonl::write(writer(&mut self.output)?, &request).await
+        self.line.write(&request).await
     }
 
     pub async fn call_stream<F>(&mut self, request: Request, mut note: F) -> Result<Response>
@@ -1298,9 +1340,9 @@ impl Process {
         &mut self,
         request: Request,
         limit: Option<Duration>,
-        mut note: F,
-        mut call: C,
-        mut inbound: Option<mpsc::UnboundedReceiver<Request>>,
+        note: F,
+        call: C,
+        inbound: Option<mpsc::UnboundedReceiver<Request>>,
     ) -> Result<Response>
     where
         F: FnMut(Request) -> Fut,
@@ -1308,256 +1350,7 @@ impl Process {
         C: FnMut(Request, mpsc::UnboundedSender<Request>) -> Cfut,
         Cfut: Future<Output = Result<Response>>,
     {
-        if !request.valid() {
-            return Err(Error::Protocol("requests must use JSON-RPC 2.0".into()));
-        }
-
-        let id = request.id().ok_or_else(|| Error::Protocol("calls need an id".into()))?;
-        let (outgoing, mut outgoing_events) = mpsc::unbounded_channel();
-
-        let operation = async {
-            jsonl::write(writer(&mut self.output)?, &request).await?;
-            let mut notes = 0_usize;
-            let mut calls = 0_usize;
-            let mut events_closed = false;
-            let mut queued = VecDeque::new();
-            let mut forwarded = 0_usize;
-
-            loop {
-                let (value, received) = match queued.pop_front() {
-                    Some(value) => value,
-
-                    None => loop {
-                        tokio::select! {
-                            biased;
-
-                            frame = read_frame(&mut self.input, &mut self.frame) => {
-                                break (frame?, tokio::time::Instant::now());
-                            }
-
-                            event = async { inbound.as_mut()?.recv().await },
-                                if inbound.is_some() =>
-                            {
-                                let Some(event) = event else {
-                                    inbound = None;
-                                    continue;
-                                };
-
-                                forwarded += 1;
-
-                                // A call's notes are counted, while a listen serves until it is
-                                // stopped, so only each note's size bounds it.
-                                if !matches!(event, Request::Note { .. })
-                                    || !event.valid()
-                                    || (limit.is_some() && forwarded > NOTES)
-                                    || serde_json::to_vec(&event)?.len().saturating_add(1) > FRAME
-                                {
-                                    return Err(Error::Protocol(
-                                        "host emitted an invalid or excessive call notification"
-                                            .into(),
-                                    ));
-                                }
-
-                                jsonl::write(writer(&mut self.output)?, &event).await?;
-                            }
-                        }
-                    },
-                };
-
-                if value.get("method").is_some() {
-                    let request: Request = serde_json::from_value(value)?;
-
-                    if !request.valid() {
-                        return Err(Error::Protocol("plugin sent an invalid request".into()));
-                    }
-
-                    if let Request::Note { method, params, .. } = &request
-                        && method == "cancel"
-                    {
-                        if let Some(cancelled) = params["id"].as_u64() {
-                            queued.retain(|(value, _)| value["id"].as_u64() != Some(cancelled));
-                        }
-
-                        continue;
-                    }
-
-                    if let Some(server_id) = request.id() {
-                        let deadline = received + limit.unwrap_or(TURN_LIMIT);
-
-                        if tokio::time::Instant::now() >= deadline {
-                            jsonl::write(
-                                writer(&mut self.output)?,
-                                &Response::fail(server_id, -32800, "host request expired"),
-                            )
-                            .await?;
-                            continue;
-                        }
-
-                        calls = calls.saturating_add(1);
-
-                        if limit.is_some() && calls > NOTES {
-                            return Err(Error::Limit(
-                                "plugin sent too many server requests".into(),
-                            ));
-                        }
-
-                        let handler = async {
-                            let result =
-                                tokio::time::timeout_at(deadline, call(request, outgoing.clone()))
-                                    .await
-                                    .unwrap_or_else(|_| {
-                                        Err(Error::Protocol("host request timed out".into()))
-                                    });
-
-                            if limit.is_none() {
-                                Ok(result.unwrap_or_else(|error| {
-                                    Response::fail(server_id, -32000, error.to_string())
-                                }))
-                            } else {
-                                result
-                            }
-                        };
-
-                        let mut emitted = 0_usize;
-                        tokio::pin!(handler);
-                        let response = loop {
-                            tokio::select! {
-                                biased;
-
-                                incoming = read_frame(&mut self.input, &mut self.frame) => {
-                                    let value = incoming?;
-
-                                    if value["method"] == "cancel" && value.get("id").is_none() {
-                                        let cancel: Request = serde_json::from_value(value)?;
-
-                                        if !cancel.valid() {
-                                            return Err(Error::Protocol("plugin sent an invalid cancellation".into()));
-                                        }
-
-                                        if let Request::Note { params, .. } = cancel
-                                            && let Some(cancelled) = params["id"].as_u64()
-                                        {
-                                            queued.retain(|(value, _)| value["id"].as_u64() != Some(cancelled));
-
-                                            if cancelled == server_id {
-                                                break Response::fail(server_id, -32800, "host request cancelled");
-                                            }
-                                        }
-                                    } else {
-                                        if queued.len() >= OUTPUT {
-                                            return Err(Error::Limit("plugin sent too many queued requests".into()));
-                                        }
-
-                                        queued.push_back((value, tokio::time::Instant::now()));
-                                    }
-                                }
-
-                                event = outgoing_events.recv(), if !events_closed => {
-                                    match event {
-                                        Some(event) => {
-                                            if !matches!(event, Request::Note { .. }) || !event.valid() {
-                                                return Err(Error::Protocol(
-                                                    "host emitted an invalid stream notification".into(),
-                                                ));
-                                            }
-
-                                            if serde_json::to_vec(&event)?.len().saturating_add(1) > FRAME {
-                                                return Err(Error::Limit(
-                                                    "host stream notification exceeds the frame limit".into(),
-                                                ));
-                                            }
-
-                                            emitted += 1;
-
-                                            if emitted > NOTES {
-                                                return Err(Error::Limit(
-                                                    "host emitted too many stream notifications".into(),
-                                                ));
-                                            }
-
-                                            jsonl::write(writer(&mut self.output)?, &event).await?;
-                                        }
-
-                                        None => events_closed = true,
-                                    }
-                                }
-
-                                response = &mut handler => break response?,
-                            }
-                        };
-
-                        while let Ok(event) = outgoing_events.try_recv() {
-                            if !matches!(event, Request::Note { .. }) || !event.valid() {
-                                return Err(Error::Protocol(
-                                    "host emitted an invalid stream notification".into(),
-                                ));
-                            }
-
-                            if serde_json::to_vec(&event)?.len().saturating_add(1) > FRAME {
-                                return Err(Error::Limit(
-                                    "host stream notification exceeds the frame limit".into(),
-                                ));
-                            }
-
-                            emitted += 1;
-
-                            if emitted > NOTES {
-                                return Err(Error::Limit(
-                                    "host emitted too many stream notifications".into(),
-                                ));
-                            }
-
-                            jsonl::write(writer(&mut self.output)?, &event).await?;
-                        }
-
-                        if !response.valid() || response.id != server_id {
-                            return Err(Error::Protocol(
-                                "server request handler returned an invalid response".into(),
-                            ));
-                        }
-
-                        jsonl::write(writer(&mut self.output)?, &response).await?;
-
-                        if limit.is_none() {
-                            notes = 0;
-                        }
-                    } else {
-                        notes = notes.saturating_add(1);
-
-                        // A listen serves until it is stopped, so only each note's size bounds it.
-                        if limit.is_some() && notes > NOTES {
-                            return Err(Error::Limit(
-                                "plugin emitted too many stream notifications".into(),
-                            ));
-                        }
-
-                        note(request).await?;
-                    }
-
-                    continue;
-                }
-
-                let response: Response = serde_json::from_value(value)?;
-
-                if !response.valid() {
-                    return Err(Error::Protocol("plugin sent an invalid response".into()));
-                }
-
-                if response.id == id {
-                    return Ok(response);
-                }
-            }
-        };
-
-        match limit {
-            Some(limit) => timeout(limit, operation).await.map_err(|_| {
-                Error::Io(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    "plugin response timed out",
-                ))
-            })?,
-            None => operation.await,
-        }
+        self.line.exchange(request, limit, note, call, inbound).await
     }
 
     pub async fn restart(&mut self) -> Result<()> {
@@ -1582,7 +1375,7 @@ impl Process {
         let _ = timeout(Duration::from_secs(2), shutdown).await;
 
         // Closing stdin lets a plugin blocked on its input reader exit without the grace wait.
-        self.output = None;
+        self.line.close().await;
 
         let _ = timeout(Duration::from_secs(2), self.tree.child.wait()).await;
 
@@ -1621,12 +1414,6 @@ async fn spawn(command: &mut Command) -> std::io::Result<Child> {
             result => return result,
         }
     }
-}
-
-fn writer(
-    output: &mut Option<tokio::process::ChildStdin>,
-) -> Result<&mut tokio::process::ChildStdin> {
-    output.as_mut().ok_or_else(|| Error::Protocol("Plugin input is closed.".into()))
 }
 
 /// Ends the plugin and everything it started, after the graceful phase its callers give it.
@@ -1719,6 +1506,7 @@ fn kill_session(group: Pid, signal: Signal) -> bool {
 #[cfg(test)]
 mod tests {
     mod admission;
+    mod parallel;
     mod teardown;
 
     use super::{
