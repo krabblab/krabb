@@ -879,6 +879,7 @@ async fn change(
             &cleanup,
             inference.task_millis(),
             std::time::Duration::from_secs(inference.queue_seconds),
+            host.plugins.config.concurrency.calls(),
         ));
 
         let text = match interruptible(host, &cleanup, reply).await {

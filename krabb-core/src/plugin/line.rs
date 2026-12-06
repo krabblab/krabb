@@ -4,8 +4,13 @@
 
 use super::*;
 
-/// Frames one call may have waiting; a plugin that floods a call ends that call.
+/// Frames one call may have waiting before the plugin waits for it to read.
 const WAITING: usize = 64;
+
+/// How long a call may leave its frames unread before the line gives up on it.
+const STALLED: Duration = Duration::from_secs(30);
+
+type Sender = mpsc::Sender<Value>;
 
 /// The key a plugin that runs calls in parallel adds to each event and host request, naming the
 /// call it belongs to.
@@ -17,6 +22,8 @@ pub struct Line {
     output: Arc<tokio::sync::Mutex<Option<Output>>>,
     routes: Arc<SyncMutex<Routes>>,
     next: Arc<AtomicU64>,
+    /// Whether calls may run at once, so each needs its own wire ID.
+    parallel: bool,
 }
 
 type Output = Box<dyn AsyncWrite + Unpin + Send>;
@@ -92,12 +99,14 @@ impl Line {
     pub(super) fn start(
         input: impl AsyncBufRead + Unpin + Send + 'static,
         output: impl AsyncWrite + Unpin + Send + 'static,
+        parallel: bool,
     ) -> Self {
         let line = Self {
             output: Arc::new(tokio::sync::Mutex::new(Some(Box::new(output)))),
             routes: Arc::default(),
             // Far above the numbers callers use, so a renumbered call never meets theirs.
             next: Arc::new(AtomicU64::new(1 << 52)),
+            parallel,
         };
 
         tokio::spawn(route(input, Arc::clone(&line.routes)));
@@ -105,9 +114,10 @@ impl Line {
         line
     }
 
-    /// Starts receiving the frames of the call CALLER numbered. It keeps that number on the
-    /// wire unless another call in flight already uses it, since callers number their calls
-    /// independently; then it gets one of the line's own.
+    /// Starts receiving the frames of the call CALLER numbered. Calls that run at once get
+    /// the line's own wire IDs, since callers number their calls independently and a late
+    /// reply to a call given up on must never reach a newer one. A plugin that runs one call
+    /// at a time keeps the caller's number, as it always has.
     fn open(&self, caller: u64) -> Result<Frames> {
         let mut routes = lock(&self.routes);
 
@@ -117,7 +127,7 @@ impl Line {
             );
         }
 
-        let mut id = caller;
+        let mut id = if self.parallel { self.next.fetch_add(1, Ordering::Relaxed) } else { caller };
 
         while routes.calls.iter().any(|(open, _)| *open == id) {
             id = self.next.fetch_add(1, Ordering::Relaxed);
@@ -225,10 +235,18 @@ impl Line {
                             event = async { inbound.as_mut()?.recv().await },
                                 if inbound.is_some() =>
                             {
-                                let Some(event) = event else {
+                                let Some(mut event) = event else {
                                     inbound = None;
                                     continue;
                                 };
+
+                                // Host notes about this call, such as a renewal, name it as its
+                                // caller knows it.
+                                if let Request::Note { params, .. } = &mut event
+                                    && params["id"].as_u64() == Some(caller)
+                                {
+                                    params["id"] = id.into();
+                                }
 
                                 forwarded += 1;
 
@@ -401,6 +419,7 @@ impl Line {
                         }
 
                         self.write(&response).await?;
+                        lock(&self.routes).requests.remove(&server_id);
 
                         if limit.is_none() {
                             notes = 0;
@@ -453,7 +472,15 @@ async fn route(mut input: impl AsyncBufRead + Unpin, routes: Arc<SyncMutex<Route
 
     let reason = loop {
         match read_frame(&mut input, &mut frame).await {
-            Ok(value) => deliver(&routes, value),
+            Ok(value) => {
+                let Some((call, value, sender)) = deliver(&routes, value) else { continue };
+
+                // A slow reader slows the plugin, as a pipe would, and ends its call only when it
+                // stops reading altogether.
+                if timeout(STALLED, sender.send(value)).await.is_err() {
+                    lock(&routes).calls.retain(|(id, _)| *id != call);
+                }
+            }
             Err(error) => break error.to_string(),
         }
     };
@@ -469,7 +496,7 @@ async fn route(mut input: impl AsyncBufRead + Unpin, routes: Arc<SyncMutex<Route
 /// Hands VALUE to the call it names: a response by its ID, and a plugin event or request by the
 /// call key, or by the request it cancels. A plugin that does not name calls runs one call at a
 /// time, so its frames go to the oldest call.
-fn deliver(routes: &SyncMutex<Routes>, mut value: Value) {
+fn deliver(routes: &SyncMutex<Routes>, mut value: Value) -> Option<(u64, Value, Sender)> {
     let mut routes = lock(routes);
 
     let target = if value.get("method").is_some() {
@@ -484,23 +511,21 @@ fn deliver(routes: &SyncMutex<Routes>, mut value: Value) {
             .flatten()
             .and_then(|request| routes.requests.get(&request).copied());
 
-        let target = named.or(cancelled).or_else(|| routes.calls.first().map(|(id, _)| *id));
-
-        if let (Some(target), Some(request)) = (target, value.get("id").and_then(Value::as_u64)) {
-            routes.requests.insert(request, target);
-        }
-
-        target
+        named.or(cancelled).or_else(|| routes.calls.first().map(|(id, _)| *id))
     } else {
         value.get("id").and_then(Value::as_u64)
     };
 
-    let Some(target) = target else { return };
+    // A frame for a call that already finished has nobody to read it.
+    let target = target?;
+    let sender = routes.calls.iter().find(|(id, _)| *id == target)?.1.clone();
 
-    let Some(position) = routes.calls.iter().position(|(id, _)| *id == target) else { return };
-
-    // A full call is flooded and ends; a frame for a finished call has nobody to read it.
-    if routes.calls[position].1.try_send(value).is_err() {
-        routes.calls.remove(position);
+    // Requests are remembered only for open calls, until the host answers them.
+    if value.get("method").is_some()
+        && let Some(request) = value.get("id").and_then(Value::as_u64)
+    {
+        routes.requests.insert(request, target);
     }
+
+    Some((target, value, sender))
 }

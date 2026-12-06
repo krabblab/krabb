@@ -169,6 +169,14 @@ pub(crate) async fn answer(
 
     if let (Some(workspace), Some(_)) = (workspace, &run) {
         registry.workspace = Workspace::new(Arc::clone(&plugins.workspaces), workspace.into());
+
+        // A one-call provider holds its process while its tools run, so its steps take the
+        // workspace first, as they always have, and the two locks never meet in reverse order.
+        let parallel = provider.process.lock().await.as_ref().map_or(1, |process| process.parallel);
+
+        if parallel.min(plugins.config.concurrency.calls()) <= 1 {
+            registry.workspace.hold().await;
+        }
     }
 
     let foreground = if let Some(workspace) = workspace.filter(|_| run.is_none()) {
@@ -754,6 +762,10 @@ pub(crate) async fn answer_with_registry(
                 approved(&approval.tool, &approval.args)
             )
         } else {
+            if mutating(&approval.tool, &approval.args) {
+                registry.workspace.hold().await;
+            }
+
             sessions.lock().map_err(|_| state::POISONED)?.start_approval(&run, &approval.id)?;
 
             let output = execute_tool_with_registry(
@@ -1477,6 +1489,11 @@ pub(crate) async fn answer_with_registry(
 
             if cancelled(sessions, session)? {
                 return Err("The turn was cancelled.".into());
+            }
+
+            // A change waits for its workspace before its time starts counting.
+            if mutating(name, args) && name != routing::NAME {
+                registry.workspace.hold().await;
             }
 
             let tool_deadline = operation_deadline.min(tokio::time::Instant::now() + legacy_bound);

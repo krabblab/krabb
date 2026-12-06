@@ -88,12 +88,11 @@ impl Preset {
         }
     }
 
-    /// Model calls per provider; each plugin also caps what it accepts.
+    /// Model calls per provider; each plugin also caps what it accepts, at most 4.
     fn calls(self) -> usize {
         match self {
             Self::Minimal => 1,
-            Self::Standard => 4,
-            Self::Parallel => 16,
+            Self::Standard | Self::Parallel => 4,
         }
     }
 }
@@ -116,7 +115,7 @@ mod tests {
         assert_eq!(Preset::Parallel.workers(64), 32);
 
         assert_eq!(Preset::Minimal.calls(), 1);
-        assert!(Preset::Parallel.calls() > Preset::Standard.calls());
+        assert_eq!(Preset::Standard.calls(), 4);
     }
 
     #[test]

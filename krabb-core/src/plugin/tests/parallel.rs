@@ -49,7 +49,7 @@ async fn plugin(concurrent: bool) -> (Line, tokio::task::JoinHandle<crate::Resul
         })
     };
 
-    (Line::start(BufReader::new(host_read), host_write), server)
+    (Line::start(BufReader::new(host_read), host_write, concurrent), server)
 }
 
 /// Asks the plugin for parallel calls, returning how many it accepts.
@@ -163,7 +163,7 @@ async fn a_closed_plugin_ends_waiting_calls_with_its_reason() {
     let (host, plugin) = duplex(1024);
     let (host_read, host_write) = split(host);
 
-    let line = Line::start(BufReader::new(host_read), host_write);
+    let line = Line::start(BufReader::new(host_read), host_write, true);
 
     let call = line.call(
         Request::call(1, "generate", json!({})),
@@ -185,4 +185,20 @@ async fn a_closed_plugin_ends_waiting_calls_with_its_reason() {
     })
     .await
     .expect("the line ends once the plugin's output closes");
+}
+
+#[tokio::test]
+async fn a_late_reply_never_reaches_a_newer_call_with_the_same_caller_id() {
+    let (line, _server) = plugin(true).await;
+
+    greet(&line).await;
+
+    let abandoned = generate(&line, 5, "abandoned");
+
+    assert!(tokio::time::timeout(Duration::from_millis(50), abandoned).await.is_err());
+
+    let (result, seen) = generate(&line, 5, "newer").await;
+
+    assert_eq!(result["label"], "newer");
+    assert_eq!(seen, ["newer", "newer"]);
 }

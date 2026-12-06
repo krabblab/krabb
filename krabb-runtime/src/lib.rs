@@ -419,6 +419,7 @@ impl Workspace {
 
     async fn hold(&self) {
         let Some((locks, path)) = &self.target else { return };
+
         let mut held = self.held.lock().await;
 
         if held.is_none() {
@@ -507,8 +508,8 @@ pub(crate) struct Live {
 
 impl Live {
     /// Calls the plugin within LIMIT, counted from when the call is sent rather than while it
-    /// waits behind another caller. A call that runs out restarts the plugin under the lock it
-    /// already holds, so its late answer is never read as the reply to a later call.
+    /// waits behind another caller. A call that runs out on a one-call plugin restarts it under
+    /// the lock it already holds, so its late answer is never read as the reply to a later call.
     pub(crate) async fn call_within(
         &self,
         request: Request,
@@ -526,8 +527,10 @@ impl Live {
         match outcome {
             Ok(result) => Some(result),
 
+            // A plugin running calls in parallel keeps late replies apart by call, and others
+            // may be running, so only a one-call plugin restarts to drop the late answer.
             Err(_) => {
-                if process.restart().await.is_ok() {
+                if process.parallel <= 1 && process.restart().await.is_ok() {
                     self.restarted();
                 }
 

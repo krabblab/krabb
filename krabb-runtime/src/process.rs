@@ -47,14 +47,12 @@ async fn acquire(
     class: crate::turns::Class,
     deadline: tokio::time::Instant,
 ) -> Result<OwnedMutexGuard<Option<Process>>> {
-    let expired = busy;
-
     let guard = tokio::time::timeout_at(deadline, turns.acquire(class, process))
         .await
-        .map_err(|_| expired())?;
+        .map_err(|_| busy())?;
 
     if tokio::time::Instant::now() >= deadline {
-        return Err(expired());
+        return Err(busy());
     }
 
     Ok(guard)
@@ -112,7 +110,9 @@ impl Cleanup {
             permit = Some(waited.map_err(|_| busy())?.map_err(|_| busy())?);
         };
 
-        let mut call = Call { process: Some(guard), cleanup: self.clone(), armed: true };
+        // A call that runs beside others never restarts their process unless its output ended.
+        let shared = permit.is_some();
+        let mut call = Call { process: Some(guard), cleanup: self.clone(), armed: !shared };
 
         let process = call
             .process
@@ -130,7 +130,8 @@ impl Cleanup {
             Ok(krabb_core::context::Profile::default())
         };
 
-        call.armed = result.as_ref().is_err_and(|error| !answered(error));
+        call.armed = result.as_ref().is_err_and(|error| !answered(error))
+            && (!shared || process.inner.line().ended());
 
         let profile = result?;
 
@@ -153,7 +154,8 @@ impl Cleanup {
         Cfut: std::future::Future<Output = Result<krabb_core::types::Response>>,
     {
         let Admission { process, slot, permit, .. } = admission;
-        let mut call = Call { process: Some(process), cleanup: self.clone(), armed: true };
+        let mut call =
+            Call { process: Some(process), cleanup: self.clone(), armed: permit.is_none() };
 
         let process = call
             .process
@@ -175,16 +177,18 @@ impl Cleanup {
 
         let mut request = request;
 
-        if let Some(answer) = process.prepare(&mut request, deadline).await? {
-            call.armed = false;
+        // Other calls share this process, so only a plugin whose output ended is restarted.
+        let prepared = process.prepare(&mut request, deadline).await;
+
+        call.armed = prepared.is_err() && process.inner.line().ended();
+
+        if let Some(answer) = prepared? {
             return Ok(answer);
         }
 
         let key = super::compaction::Key::from_request(&request);
         let line = process.inner.line();
 
-        // Other calls share the process from here, so only this call's own failure stops it.
-        call.armed = false;
         drop(call);
 
         let limit = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -522,11 +526,10 @@ impl Process {
         match self.context.prepare(&mut self.inner, request, deadline).await {
             Ok(()) => Ok(None),
 
-            Err(error) if answered(&error) && id.is_some() => {
-                Ok(Some(krabb_core::failure::response(id.unwrap_or_default(), error)))
-            }
-
-            Err(error) => Err(error),
+            Err(error) => match id {
+                Some(id) if answered(&error) => Ok(Some(krabb_core::failure::response(id, error))),
+                _ => Err(error),
+            },
         }
     }
 
@@ -645,6 +648,9 @@ impl Process {
 
     pub async fn restart(&mut self) -> Result<()> {
         self.context.invalidate();
+
+        // The new process states its own call limit.
+        self.calls = None;
         let result = self.inner.restart().await;
 
         if let Some(plugin) = &self.diagnostics

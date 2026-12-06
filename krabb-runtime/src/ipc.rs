@@ -1150,6 +1150,7 @@ pub(crate) async fn generate(
     cleanup: &super::process::Cleanup,
     ceiling: Option<u64>,
     queue: Duration,
+    calls: usize,
 ) -> io::Result<String> {
     let deadline = tokio::time::Instant::now() + request_limit(ceiling);
 
@@ -1180,7 +1181,7 @@ pub(crate) async fn generate(
             request_id,
             queued,
             deadline,
-            1,
+            calls,
         )
         .await
         .map_err(io::Error::other)?;

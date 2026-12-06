@@ -405,7 +405,8 @@ once answers with `"parallel": N`, the most calls it accepts, and from then on a
 host can tell concurrent calls apart. A plugin that says nothing gets one call at a
 time, as before. `serve_events_concurrent` in `krabb-core` does all of this, and
 `serve_events_parallel` sets a lower limit, such as 1 for a local engine. The host
-sends `cancel` with the call's ID when it stops waiting for one.
+sends `cancel` with the call's ID when it stops waiting for one. A model plugin changes
+files and runs commands only through Krabb's tools, which hold the workspace for the change.
 
 Capability methods are intentionally typed by the normalized protocol rather
 than by vendor wire formats. A model plugin implements `generate`; a channel

@@ -547,7 +547,7 @@ where
                         Request::Call { method, .. } | Request::Note { method, .. } => method.as_str(),
                     };
 
-                    if workers.len() >= CONCURRENT_HANDLERS
+                    if workers.len() >= limit
                         && !matches!(method, "hello" | "ping" | "shutdown")
                     {
                         if let Some(id) = id {
@@ -1180,7 +1180,7 @@ impl Process {
             Ok((hello, parallel, input, output)) => Ok(Self {
                 hello,
                 tree,
-                line: line::Line::start(input, output),
+                line: line::Line::start(input, output, parallel > 1),
                 parallel,
                 stderr,
                 path,
