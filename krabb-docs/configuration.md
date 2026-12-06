@@ -122,8 +122,10 @@ for a decision instead of continuing automatically.
 `inference.max_seconds` bounds a request's active envelope (1–86400 seconds,
 default 3600); `queue_seconds` bounds provider admission wait (1–300, default 60).
 The request also retains its caller deadline. These settings do not create a
-lifetime deadline for durable tasks. Providers without negotiated deadline support
-retain their legacy class limits.
+lifetime deadline for durable tasks. A provider without negotiated deadlines starts with
+fixed limits per request class; once Krabb has timed a model, the limit makes room for
+twice its slowest recent call, so a slow local model gets the time it needs, never past
+`max_seconds`.
 
 If the predicted inference cannot fit the admitted envelope, the saved task blocks
 before generation with a reason to split the request or change its authorized
@@ -142,6 +144,10 @@ limit, so the last admitted step's output can exceed the cap; the task then bloc
 before its next step. A request without a saved task keeps no account; it is refused
 only when its estimated input alone reaches the allowance. Currency cost is not
 estimated: provider prices are not reported.
+
+Optional `inference.day_tokens` caps the input and output tokens all calls use in one
+local day. A request that would pass it is refused with the time it renews, at
+midnight; reported counts are used, and host estimates when a provider reports none.
 
 Optional `inference.task_seconds` caps cumulative inference admission for each saved
 host task. It is unset by default. The task retains its captured allowance across
