@@ -33,7 +33,8 @@ class Uninstallers(unittest.TestCase):
 
         self.bin = self.root / 'prefix/bin'
         self.home = self.root / 'krabb-home'
-        self.binaries = [self.bin / ('krabb' + extension), self.bin / ('krabb-daemon' + extension)]
+        programs = ['krabb', 'krabb-daemon', *(['krabb-launcher'] if WINDOWS else [])]
+        self.binaries = [self.bin / (name + extension) for name in programs]
         self.calls = self.root / 'calls'
         stubs = self.root / 'stubs'
 

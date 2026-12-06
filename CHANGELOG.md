@@ -12,6 +12,7 @@ Semantic Versioning.
 ### Fixed
 
 - Stop the daemon within seconds even when a task hangs, so uninstalls finish in one run.
+- Start the Windows background service at sign-in through a windowless launcher, without conhost.
 
 ## [0.1.0] - 2026-12-05
 

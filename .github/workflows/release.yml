@@ -4,8 +4,8 @@ run-name: >-
        github.event_name == 'workflow_dispatch' && !inputs.publish)
   && format('chore(release): dry run from {0}', github.ref_name)
   || github.event_name == 'workflow_run'
-  && format('chore(release): publish {0} after {1}', github.event.workflow_run.head_branch,
-            github.event.workflow_run.display_title)
+  && format('chore(release): publish new versions merged to {0}',
+            github.event.workflow_run.head_branch)
   || format('chore(release): publish from {0}', github.ref_name) }}
 
 # Publishes what the head of main declares once CI passes for it: Krabb at its workspace

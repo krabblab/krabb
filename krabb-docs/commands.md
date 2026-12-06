@@ -836,9 +836,11 @@ Manage the background service with
 not start it. `--force` replaces an existing service configuration; uninstall
 confirms before removing it. Generated services preserve explicitly configured
 browser and computer settings, including Playwright paths and native desktop
-opt-in. On Windows, a person's install registers a Task Scheduler task that starts
-`krabb-daemon --task` in a headless console when they sign in, restarts it after a failure,
-and passes the service's variables from `service-environment.json` beside the definition;
+opt-in. On Windows, a person's install registers a Task Scheduler task that runs the
+windowless `krabb-launcher --task` when they sign in. The launcher starts `krabb-daemon`
+without a console window, restarts it after a failure, and passes the service's variables
+from `service-environment.json` beside the definition. A task an earlier release registered
+through `conhost` moves to the launcher when `krabb update` finishes;
 a system install registers `krabb-daemon --service` with SCM, which receives lifecycle status
 and sends stop/shutdown controls through normal daemon cleanup. A person's install that a
 release before 0.1.0-rc.9 registered with SCM moves to the logon task when an update from an
