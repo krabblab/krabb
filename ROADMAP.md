@@ -10,9 +10,9 @@ This is a delivery plan, not a claim that the described features already ship.
 Versions express dependency and product priority, not promised dates. Ship useful
 increments within each milestone. The first public release, v0.1, must be useful
 without a source checkout: install official binaries, configure a single Krabbling,
-and interact through a channel or client. Later releases deepen recovery, media,
-managed upgrades, orchestration, federation, and client support. v0.13 is the
-planned final release series before v1.0; minor versions are not limited to 0.9.
+and interact through a channel or client. Each later release bundles several
+related themes, as v0.1 did: operations, media, embedded devices, agents, and the
+ecosystem. v0.7 is the planned final release series before v1.0.
 
 ## Table Of Contents
 
@@ -20,20 +20,13 @@ planned final release series before v1.0; minor versions are not limited to 0.9.
 - [Release Policy](#release-policy)
 - [Engineering Gates](#engineering-gates)
 - [v0.1 | Core](#v01--core)
-- [v0.2 | Durability](#v02--durability)
+- [v0.2 | Operations](#v02--operations)
 - [v0.3 | Media](#v03--media)
-- [v0.4 | Distribution](#v04--distribution)
-- [v0.5 | Experience](#v05--experience)
-- [v0.6 | Agents](#v06--agents)
-- [v0.7 | Orchestration](#v07--orchestration)
-- [v0.8 | Federation](#v08--federation)
-- [v0.9 | Clients](#v09--clients)
-- [v0.10 | Ecosystem](#v010--ecosystem)
-- [v0.11 | Deployment](#v011--deployment)
-- [v0.12 | Realtime](#v012--realtime)
-- [v0.13 | Stabilization](#v013--stabilization)
+- [v0.4 | Embedded](#v04--embedded)
+- [v0.5 | Agents](#v05--agents)
+- [v0.6 | Ecosystem](#v06--ecosystem)
+- [v0.7 | Stabilization](#v07--stabilization)
 - [v1.0 | Stable](#v10--stable)
-- [v1.1 | Embedded](#v11--embedded)
 
 ## Product Contract
 
@@ -194,7 +187,7 @@ agent identities, roles, and delegation introduced by later milestones.
   actionable health and configuration errors, visible installation/update progress,
   service start/stop/restart, and documented manual upgrades and uninstallation.
   Preserve configuration and credentials during upgrades. Keep failed replacements
-  recoverable. Advanced distribution and scheduled updates follow in v0.4.
+  recoverable. Advanced distribution and scheduled updates follow in v0.2.
 - Remove a plugin's saved credentials, tokens, and authorization grants on
   uninstall, including its entries in Krabb-managed secret stores and keyrings.
   Stop its access before cleanup; report incomplete cleanup and make it retryable.
@@ -297,7 +290,14 @@ for consistent presentation, including narrow terminals, no-color mode, redirect
 output, and JSON output where supported.
 Delegation and the draft integrations listed above are outside the v0.1 boundary.
 
-## v0.2 | Durability
+## v0.2 | Operations
+
+Make the v0.1 Krabbling dependable to run, update, and recover for a broader
+audience: durable work with measured baselines, signed and scheduled upgrades
+with container options, and a refined everyday experience. Ship when every
+part below meets its acceptance.
+
+### Durability
 
 Deepen single-agent recovery and the v0.1 migration machinery, and establish
 operational and resource baselines before structural changes.
@@ -344,59 +344,7 @@ operational and resource baselines before structural changes.
 Acceptance: recover an interrupted migration and restore a complete installation;
 crash/retry tests show no silent state loss or automatic replay of uncertain actions.
 
-## v0.3 | Media
-
-Exchange text, files, images, audio, and recorded video across supported interfaces.
-Ship file exchange and images first, then voice and video as independently usable
-increments. Keep every processing engine optional and suitable for local or remote use.
-
-- Declare input and output support separately for each selected model and endpoint,
-  including formats and limits. Re-evaluate support when model selection changes;
-  understanding an image or audio clip does not imply generating that medium.
-- Reuse normalized media/artifact contracts, authenticated transfer, bounded
-  processing, cancellation, retention, cleanup, and delivery receipts. Preserve
-  source attachments and identify derived content, subject to retention policy.
-- Prefer native inputs when supported. Reuse platform transcripts where available
-  and appropriate; use alternative transcription, parsing, or conversion only when
-  configured. Report unsupported media without silent provider switching or uploads.
-- Extend channel/client adapters for uploads, downloads, captions, previews or
-  playback, and platform limits. Distinguish native media delivery from a generic
-  file attachment, with a clear alternative when the interface cannot render it.
-
-### Files And Images
-
-- Read native document inputs or use explicit parsers for PDF, office documents,
-  spreadsheets, and text. Bound decompression and parsing; report encrypted,
-  malformed, unsupported, or partly interpreted documents with their limitations.
-- Generate and edit downloadable shell scripts, source files, JSON, CSV, Markdown,
-  and other text artifacts. Use tools/libraries for PDF, spreadsheets, and binary
-  outputs. Creating or sending executable content must not execute it.
-- Support native vision and optional image generation/editing. Keep file names,
-  MIME types, versions, ownership, and provenance; deliver actual artifacts rather
-  than only code blocks or inaccessible host paths.
-
-### Voice And Video
-
-- Accept voice notes and audio through native audio models or optional local/remote
-  STT. Retain Whisper as an STT implementation and provide guided setup without
-  requiring hand-written wrappers for supported engines.
-- Add local/remote TTS and native audio output. Offer text, voice, both, or
-  follow-input replies, with voice and language selection independent of the
-  conversational model. Deliver voice notes or audio files as supported.
-- Support native video understanding and explicit alternatives using frames,
-  timestamps, and transcripts. Explain that extracted material loses information
-  and must not be presented as full native video comprehension.
-- Add optional image/video generation and editing backends with durable job state,
-  progress, cancellation, result retrieval, and expiry. Handle uncertain remote
-  completion without automatically repeating paid generation.
-- Verify media input on live Signal and Discord accounts, Windows terminals, and
-  desktop clipboards, beyond simulated tests.
-
-Acceptance: receive, interpret, create, and deliver representative files and media
-on supported routes; test mixed turns, model switches, limits, interrupted jobs,
-and missing capabilities with deterministic fixtures and separate functional checks.
-
-## v0.4 | Distribution
+### Distribution
 
 Extend the v0.1 coordinated update and rollback workflow with stronger release
 provenance, distribution options, and opt-in scheduled upgrades.
@@ -423,7 +371,7 @@ provenance, distribution options, and opt-in scheduled upgrades.
 - Ship a Docker Compose file and a Kubernetes Helm chart for one daemon per home:
   persistent storage, mounted secrets, probes, and no second replica on one home.
 
-### Scheduled Updates
+#### Scheduled Updates
 
 - Keep automatic updates disabled until the operator opts in. Configure release
   channel, version pinning, included components, local time, IANA timezone,
@@ -447,7 +395,7 @@ Acceptance: clean-host install and skipped-version upgrade work on supported
 platforms; scheduled updates respect their window, preserve work, and recover from
 bad downloads, incompatible plugins, migration interruption, and failed startup.
 
-## v0.5 | Experience
+### Experience
 
 Refine the first-release experience for a broader audience, with a useful default
 Orchestrator and consistent everyday operation and recovery guidance.
@@ -477,7 +425,128 @@ Orchestrator and consistent everyday operation and recovery guidance.
 Acceptance: a new user can install, configure, converse, inspect health, back up,
 and upgrade a Krabbling without reading source code or editing internal state.
 
-## v0.6 | Agents
+## v0.3 | Media
+
+Exchange text, files, images, audio, and video across supported interfaces,
+from recorded media to optional live sessions. Ship when every part below
+meets its acceptance.
+
+### Recorded
+
+Exchange text, files, images, audio, and recorded video across supported interfaces.
+Ship file exchange and images first, then voice and video as independently usable
+increments. Keep every processing engine optional and suitable for local or remote use.
+
+- Declare input and output support separately for each selected model and endpoint,
+  including formats and limits. Re-evaluate support when model selection changes;
+  understanding an image or audio clip does not imply generating that medium.
+- Reuse normalized media/artifact contracts, authenticated transfer, bounded
+  processing, cancellation, retention, cleanup, and delivery receipts. Preserve
+  source attachments and identify derived content, subject to retention policy.
+- Prefer native inputs when supported. Reuse platform transcripts where available
+  and appropriate; use alternative transcription, parsing, or conversion only when
+  configured. Report unsupported media without silent provider switching or uploads.
+- Extend channel/client adapters for uploads, downloads, captions, previews or
+  playback, and platform limits. Distinguish native media delivery from a generic
+  file attachment, with a clear alternative when the interface cannot render it.
+
+#### Files And Images
+
+- Read native document inputs or use explicit parsers for PDF, office documents,
+  spreadsheets, and text. Bound decompression and parsing; report encrypted,
+  malformed, unsupported, or partly interpreted documents with their limitations.
+- Generate and edit downloadable shell scripts, source files, JSON, CSV, Markdown,
+  and other text artifacts. Use tools/libraries for PDF, spreadsheets, and binary
+  outputs. Creating or sending executable content must not execute it.
+- Support native vision and optional image generation/editing. Keep file names,
+  MIME types, versions, ownership, and provenance; deliver actual artifacts rather
+  than only code blocks or inaccessible host paths.
+
+#### Voice And Video
+
+- Accept voice notes and audio through native audio models or optional local/remote
+  STT. Retain Whisper as an STT implementation and provide guided setup without
+  requiring hand-written wrappers for supported engines.
+- Add local/remote TTS and native audio output. Offer text, voice, both, or
+  follow-input replies, with voice and language selection independent of the
+  conversational model. Deliver voice notes or audio files as supported.
+- Support native video understanding and explicit alternatives using frames,
+  timestamps, and transcripts. Explain that extracted material loses information
+  and must not be presented as full native video comprehension.
+- Add optional image/video generation and editing backends with durable job state,
+  progress, cancellation, result retrieval, and expiry. Handle uncertain remote
+  completion without automatically repeating paid generation.
+- Verify media input on live Signal and Discord accounts, Windows terminals, and
+  desktop clipboards, beyond simulated tests.
+
+Acceptance: receive, interpret, create, and deliver representative files and media
+on supported routes; test mixed turns, model switches, limits, interrupted jobs,
+and missing capabilities with deterministic fixtures and separate functional checks.
+
+### Realtime
+
+Extend recorded media to live voice and optional live video where both the
+provider and interface support it, while preserving the lightweight base setup.
+
+- Add optional streaming audio input/output, turn detection, playback, interruption,
+  and echo handling. Preserve transcripts and task continuity according to policy;
+  stop speech independently from cancelling unrelated agent work.
+- Add explicitly enabled camera/screen streams and supported live video inputs.
+  Negotiate codecs, sample rates, frame rates, bandwidth, and provider capabilities;
+  unsupported combinations fail clearly rather than silently recording elsewhere.
+- Bound session duration, concurrency, buffering, latency, and cost. Handle network
+  changes, reconnects, provider failure, device loss, and client suspension without
+  duplicated speech, orphan sessions, or accidentally continuing capture.
+- Use visible capture indicators and explicit microphone/camera permissions.
+  Define recording retention and deletion; default to retaining no raw live recording
+  beyond the processing needs unless the operator enables recording.
+
+Acceptance: a supported live session can be interrupted, disconnected, resumed,
+and stopped with bounded resources, clear capture state, and no unintended actions.
+
+## v0.4 | Embedded
+
+Run Krabb well on small devices with local models and speech sized for them.
+This release comes before v1.0 so the stable boundary covers small hardware. Ship
+when every part below meets its acceptance.
+
+### Devices
+
+Run Krabb well on small devices, such as a Raspberry Pi, a Jetson, or an ARM mini PC,
+with local models and speech sized for them, so private assistants work without a big
+server.
+
+- Add a fast System 1 model that classifies each request as fast, thoughtful, or
+  background, and names the tool families it may need. The host enforces the
+  classification's effects in code, it never grants more than the role's preset, and
+  an unset, unavailable, or slow System 1 falls back to today's routing by the main
+  model.
+- Let System 1 answer fast requests itself and hand thoughtful and background work to
+  a System 2 model, which defaults to the main model, with the conversation and short
+  notes quoted as data. Set both per channel, client, or role, let the user ask for
+  System 2 explicitly, and apply memory, visibility, roles, presets, and approvals to
+  both alike.
+- Add an `embedded` profile in `krabb init` with small defaults: a quantized local
+  System 1, an optional local or remote System 2, Whisper tiny or base for speech, and
+  a plugin set and limits for low memory. Say when a model cannot fit the device and
+  suggest a smaller one or remote inference.
+- Measure Krabb's idle and active memory, CPU, disk, and startup on 2 GB and 4 GB
+  ARM64 devices and keep them within documented budgets. Keep storage bounded and safe
+  for SD cards, publish Linux aarch64 and armv7 builds or document armv7 as unsupported,
+  and write an embedded guide for boards, models, offline use, updates, and power loss.
+- Verify every release on real 2 GB and 4 GB ARM64 hardware: install, init with the
+  embedded profile, a local System 1 answer, a System 2 handoff, a voice message through
+  local Whisper, a restart after power loss, and an update with rollback. Record the
+  resource numbers against the budgets, and tick the embedded compatibility row only
+  after verified success.
+
+## v0.5 | Agents
+
+Grow from one Orchestrator to teams and peers: per-agent identity and grants,
+Orchestrator-led delegation, and federation with native and external agents.
+Ship when every part below meets its acceptance.
+
+### Identity
 
 Make one Orchestrator the simplest instance of the same architecture that will
 support many agents. Establish identity and authority before adding team automation.
@@ -529,7 +598,7 @@ Acceptance: two agents can use different providers and isolated state through on
 interface; cross-agent access fails without grants, and migrated single-agent use
 remains simple with no mandatory extra resident workers.
 
-## v0.7 | Orchestration
+### Orchestration
 
 Let one Orchestrator coordinate Executors and Subexecutors while retaining
 responsibility for the outcome and minimizing human coordination effort.
@@ -633,7 +702,7 @@ with a small context window, and configured provider failover without duplicate
 effects. Verify sandbox limits and both MCP directions with scoped identities;
 an app connection must not expose unrelated Krabb state or authority.
 
-## v0.8 | Federation
+### Federation
 
 Connect Orchestrators as peers and let native or external agents request work
 through explicit authority, without assuming control of remote runtimes.
@@ -665,12 +734,19 @@ Acceptance: two independent Orchestrators and an external agent exchange durable
 work, expose only granted descendants/data, and recover from disconnection without
 leaking authority, duplicating effects, or losing task identity.
 
-## v0.9 | Clients
+## v0.6 | Ecosystem
+
+Reach people and builders beyond the TUI and channels: first-party web,
+desktop, and mobile clients, independently released components, and
+deployment topologies from one host to many. Ship when every part below
+meets its acceptance.
+
+### Clients
 
 Deliver first-party web and desktop applications alongside the TUI, all using
 the same daemon-owned agent, task, approval, and artifact state.
 
-- Harden the v0.6 client API for authenticated remote use: encrypted transport,
+- Harden the v0.5 client API for authenticated remote use: encrypted transport,
   device/session credentials, pairing, revocation, bounded subscriptions, resumable
   event cursors, and explicit protocol compatibility. Avoid public unauthenticated
   listeners; distinguish remote access from local IPC and bind privileges narrowly.
@@ -694,7 +770,7 @@ the same daemon-owned agent, task, approval, and artifact state.
 Acceptance: the same authorized work can be started in TUI and observed or resumed
 in web/desktop clients without a second runtime, duplicate actions, or state divergence.
 
-### Mobile
+#### Mobile
 
 Provide Android and iOS clients that make the Orchestrator accessible away from
 the workstation without requiring the phone to host the AOS daemon.
@@ -716,7 +792,7 @@ the workstation without requiring the phone to host the AOS daemon.
 Acceptance: a phone can submit an objective, disconnect, receive or recover progress,
 review a decision, and retrieve an artifact without losing or duplicating work.
 
-## v0.10 | Ecosystem
+### Components
 
 Make clients, intelligence providers, channels, and optional capabilities easy
 to extend and release independently using established contracts and packaging.
@@ -724,7 +800,7 @@ to extend and release independently using established contracts and packaging.
 - Publish shared manifests, SDK/contracts, conformance fixtures, capability schemas,
   and a minimal Hello Krabb starter. Support non-Rust implementations over the
   protocol and test malformed or incompatible implementations at the host boundary.
-- Extend v0.4 artifact metadata into an official/community catalog with pinned
+- Extend v0.2 artifact metadata into an official/community catalog with pinned
   sources, immutable versions, digests, compatibility ranges, maintainers, permission
   declarations, provenance, and clear trust/review status. Support private catalogs
   and direct installs without requiring inclusion in a public registry.
@@ -755,7 +831,7 @@ Acceptance: an independently released third-party component passes conformance,
 installs from a verified artifact, declares its authority, and updates or rolls back
 without breaking unrelated agents or requiring a kernel release.
 
-## v0.11 | Deployment
+### Deployment
 
 Scale deployment choices from a small personal host to isolated agent instances
 and multiple machines, without making distributed infrastructure mandatory.
@@ -778,28 +854,7 @@ Acceptance: a declared deployment topology survives node loss and maintenance
 within its documented guarantees; restoring an agent preserves identity and state
 without enabling simultaneous conflicting owners or replaying uncertain actions.
 
-## v0.12 | Realtime
-
-Extend recorded media to live voice and optional live video where both the
-provider and interface support it, while preserving the lightweight base setup.
-
-- Add optional streaming audio input/output, turn detection, playback, interruption,
-  and echo handling. Preserve transcripts and task continuity according to policy;
-  stop speech independently from cancelling unrelated agent work.
-- Add explicitly enabled camera/screen streams and supported live video inputs.
-  Negotiate codecs, sample rates, frame rates, bandwidth, and provider capabilities;
-  unsupported combinations fail clearly rather than silently recording elsewhere.
-- Bound session duration, concurrency, buffering, latency, and cost. Handle network
-  changes, reconnects, provider failure, device loss, and client suspension without
-  duplicated speech, orphan sessions, or accidentally continuing capture.
-- Use visible capture indicators and explicit microphone/camera permissions.
-  Define recording retention and deletion; default to retaining no raw live recording
-  beyond the processing needs unless the operator enables recording.
-
-Acceptance: a supported live session can be interrupted, disconnected, resumed,
-and stopped with bounded resources, clear capture state, and no unintended actions.
-
-## v0.13 | Stabilization
+## v0.7 | Stabilization
 
 Measure and remove confirmed bottlenecks, then freeze the proposed v1.0
 contracts and validate the supported AOS as a complete product. This is the final
@@ -879,33 +934,3 @@ all behavior within it predictable, inspectable, and recoverable.
   published tests and explicit operating limits. Optional engines remain optional.
 - Public APIs, protocols, configuration, and commands have documented compatibility
   and deprecation policies; data migration and recovery promises remain enforceable.
-
-## v1.1 | Embedded
-
-Run Krabb well on small devices, such as a Raspberry Pi, a Jetson, or an ARM mini PC,
-with local models and speech sized for them, so private assistants work without a big
-server.
-
-- Add a fast System 1 model that classifies each request as fast, thoughtful, or
-  background, and names the tool families it may need. The host enforces the
-  classification's effects in code, it never grants more than the role's preset, and
-  an unset, unavailable, or slow System 1 falls back to today's routing by the main
-  model.
-- Let System 1 answer fast requests itself and hand thoughtful and background work to
-  a System 2 model, which defaults to the main model, with the conversation and short
-  notes quoted as data. Set both per channel, client, or role, let the user ask for
-  System 2 explicitly, and apply memory, visibility, roles, presets, and approvals to
-  both alike.
-- Add an `embedded` profile in `krabb init` with small defaults: a quantized local
-  System 1, an optional local or remote System 2, Whisper tiny or base for speech, and
-  a plugin set and limits for low memory. Say when a model cannot fit the device and
-  suggest a smaller one or remote inference.
-- Measure Krabb's idle and active memory, CPU, disk, and startup on 2 GB and 4 GB
-  ARM64 devices and keep them within documented budgets. Keep storage bounded and safe
-  for SD cards, publish Linux aarch64 and armv7 builds or document armv7 as unsupported,
-  and write an embedded guide for boards, models, offline use, updates, and power loss.
-- Verify every release on real 2 GB and 4 GB ARM64 hardware: install, init with the
-  embedded profile, a local System 1 answer, a System 2 handoff, a voice message through
-  local Whisper, a restart after power loss, and an update with rollback. Record the
-  resource numbers against the budgets, and tick the embedded compatibility row only
-  after verified success.
