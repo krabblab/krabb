@@ -263,7 +263,7 @@ async fn read_only_commands_describe_this_conversation() {
     assert!(send(&fixture, &text, "/session cancel").await.starts_with("Nothing is running"));
     assert!(send(&fixture, &text, "/workspace").await.contains("shared workspace"));
     assert!(send(&fixture, &text, "/approvals").await.starts_with("Nothing is waiting"));
-    assert_eq!(send(&fixture, &text, "/plugin").await, "Active plugins:");
+    assert_eq!(send(&fixture, &text, "/plugin").await, "No plugins are active.");
     assert!(send(&fixture, &text, "/task").await.contains("no unfinished tasks"));
     assert!(send(&fixture, &text, "/session bogus").await.starts_with("Usage:\n├─ /session"));
 

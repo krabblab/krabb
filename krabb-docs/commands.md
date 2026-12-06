@@ -421,7 +421,7 @@ minutes.
 Every reply has the same shape everywhere: a title, a tree of entries like the CLI's, and
 an optional closing line. Channels show the tree in a monospace block, so it stays aligned,
 and a reply too long for one message arrives in several, each with its title and only whole
-entries. The TUI answers `/access` and `/task` with the same replies as the channels. Local
+entries. The TUI answers `/access` with the same reply as the channels. Local
 clients that run commands through the daemon's `command.run` get the text and the same reply
 as data (`title`, `branches` with `label` and `details`, and `note`) to draw it themselves.
 

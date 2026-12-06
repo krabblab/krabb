@@ -194,14 +194,18 @@ pub(crate) enum Command {
     Ask(String),
 }
 
-fn receipt(host: &Host<'_>, session: &str, key: &str) -> Result<Option<String>, PluginError> {
+/// The reply a command already got, so a retried event sends the same parts under the same
+/// keys and only the ones still missing go out. Receipts from before replies had parts are text.
+fn receipt(host: &Host<'_>, session: &str, key: &str) -> Result<Option<Reply>, PluginError> {
     let store = host.sessions.lock().map_err(|_| state::POISONED)?;
 
-    Ok(store
+    let stored = store
         .sessions
         .get(session)
         .and_then(|value| value.commands.iter().find(|control| control.id == key))
-        .map(|control| control.reply.clone()))
+        .map(|control| control.reply.clone());
+
+    Ok(stored.map(|text| serde_json::from_str(&text).unwrap_or_else(|_| Reply::from(text))))
 }
 
 /// Turns an `/again` event into the question it re-asks; native content would otherwise win.
@@ -358,7 +362,7 @@ pub(crate) async fn channel(
     let key = intake.key("slash");
 
     if let Some(reply) = receipt(host, &intake.session, &key)? {
-        intake.reply(host, integration, event, key, reply.into())?;
+        intake.reply(host, integration, event, key, reply)?;
 
         return Ok(Command::Handled);
     }
@@ -378,7 +382,9 @@ pub(crate) async fn channel(
     let mut store = host.sessions.lock().map_err(|_| state::POISONED)?;
 
     if store.sessions.contains_key(&intake.session) {
-        store.record_control(&intake.session, &key, intake.author(), text, &reply.markdown())?;
+        let stored = serde_json::to_string(&reply)?;
+
+        store.record_control(&intake.session, &key, intake.author(), text, &stored)?;
     }
 
     drop(store);
@@ -429,7 +435,7 @@ pub(crate) async fn run(
         "access" => Ok(access(host, caller, spec, arguments)),
         "plugin" => Ok(plugin(host).await),
         "memory" => memory(host, caller, spec, arguments).await,
-        "data" => data(host, caller, arguments).await.map(Reply::from),
+        "data" => data(host, caller, arguments).await,
         "task" => task(host, caller, arguments).map(Reply::from),
         "schedule" => schedule(host).await.map(Reply::from),
         _ => Ok(usage(spec)),
@@ -1324,6 +1330,10 @@ async fn plugin(host: &Host<'_>) -> Reply {
         })
         .collect::<Vec<_>>();
 
+    if rows.is_empty() {
+        return "No plugins are active.".into();
+    }
+
     rows.into_iter().fold(Reply::new("Active plugins:"), |reply, (id, capabilities)| {
         reply.branch(id, vec![capabilities])
     })
@@ -1351,18 +1361,20 @@ async fn memory(
             let key = item["key"].as_str().unwrap_or("memory");
             let text = item["value"].as_str().unwrap_or_default();
 
-            format!("{key}: {}", clip(text.to_owned(), 200))
+            (key.to_owned(), clip(text.to_owned(), 200))
         })
         .collect::<Vec<_>>();
 
-    Ok(if rows.is_empty() { "No matching memories.".into() } else { rows.join("\n").into() })
+    if rows.is_empty() {
+        return Ok("No matching memories.".into());
+    }
+
+    Ok(rows
+        .into_iter()
+        .fold(Reply::new("Memories:"), |reply, (key, text)| reply.branch(key, vec![text])))
 }
 
-async fn data(
-    host: &Host<'_>,
-    caller: &Caller<'_>,
-    arguments: &str,
-) -> Result<String, PluginError> {
+async fn data(host: &Host<'_>, caller: &Caller<'_>, arguments: &str) -> Result<Reply, PluginError> {
     let args = if arguments.is_empty() {
         serde_json::json!({"operation": "list_databases"})
     } else {
@@ -1380,12 +1392,16 @@ async fn data(
         .filter_map(|item| item.as_str().or_else(|| item["name"].as_str()))
         .collect::<Vec<_>>();
 
-    Ok(match (names.is_empty(), arguments.is_empty()) {
-        (true, true) => "No databases are saved here yet.".into(),
-        (true, false) => format!("{} has no tables.", clip(arguments.to_owned(), 64)),
-        (false, true) => format!("Databases:\n{}", names.join("\n")),
-        (false, false) => format!("Tables:\n{}", names.join("\n")),
-    })
+    let title = match (names.is_empty(), arguments.is_empty()) {
+        (true, true) => return Ok("No databases are saved here yet.".into()),
+        (true, false) => {
+            return Ok(format!("{} has no tables.", clip(arguments.to_owned(), 64)).into());
+        }
+        (false, true) => "Databases:",
+        (false, false) => "Tables:",
+    };
+
+    Ok(names.into_iter().fold(Reply::new(title), |reply, name| reply.branch(name, Vec::new())))
 }
 
 /// Runs a read-only host tool under the same scope and sharing rules as a turn.

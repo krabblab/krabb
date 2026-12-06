@@ -65,7 +65,7 @@ impl Reply {
     /// The reply as Markdown, with the tree in a code block so every platform keeps its
     /// alignment in a monospace font, and a plain-text reader still sees the same tree.
     pub fn markdown(&self) -> String {
-        self.join(self.tree().map(|tree| format!("```\n{tree}\n```")))
+        self.join(self.tree().map(|tree| format!("```\n{}\n```", fenced(&tree))))
     }
 
     /// The reply in parts whose Markdown fits LIMIT characters, split between whole branches;
@@ -118,6 +118,25 @@ impl Reply {
             .collect::<Vec<_>>()
             .join("\n")
     }
+}
+
+/// The longest line a code block shows, so one value cannot fill a message.
+const LINE: usize = 400;
+
+/// TREE safe inside a code block: values such as model or tool names come from outside, so a
+/// backtick becomes a look-alike that cannot close the block, and long lines are clipped.
+fn fenced(tree: &str) -> String {
+    tree.lines()
+        .map(|line| {
+            let line = line.replace('`', "\u{2cb}");
+
+            match line.char_indices().nth(LINE) {
+                Some((end, _)) => format!("{}…", &line[..end]),
+                None => line,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]
@@ -175,6 +194,18 @@ mod tests {
         assert_eq!(parts.last().unwrap().note.as_deref(), Some("Ask in plain words too."));
         assert!(parts[..parts.len() - 1].iter().all(|part| part.note.is_none()));
         assert_eq!(reply.parts(10_000), vec![reply.clone()]);
+    }
+
+    #[test]
+    fn values_cannot_close_the_code_block_or_fill_a_message() {
+        let reply = Reply::new("Krabb")
+            .branch("Intelligence: openai / ```@everyone", vec!["x".repeat(900)]);
+        let markdown = reply.markdown();
+
+        assert_eq!(markdown.matches("```").count(), 2, "{markdown}");
+        assert!(markdown.contains("ˋˋˋ@everyone"), "{markdown}");
+        assert!(markdown.lines().all(|line| line.chars().count() <= LINE + 1), "{markdown}");
+        assert!(reply.text().contains("```@everyone"), "plain text keeps the value as it is");
     }
 
     #[test]

@@ -2483,11 +2483,9 @@ fn command_help(home: &str, has_model: bool, daemon: bool) -> String {
         conditional.extend(HATCH_COMMANDS);
     }
 
-    // The runtime's own rows, so the TUI describes these commands as every channel does.
+    // The runtime's own rows, so the TUI describes `/access` as every channel does.
     if daemon {
-        for name in ["access", "task"] {
-            conditional.extend(krabb_core::slash::find(name).map_or(&[][..], |spec| spec.forms));
-        }
+        conditional.extend(krabb_core::slash::find("access").map_or(&[][..], |spec| spec.forms));
     }
 
     if daemon && has_capability(home, "tool") {
@@ -6013,9 +6011,10 @@ where
             result["text"].as_str().unwrap_or_default().to_owned()
         }
 
-        Err(error @ krabb_core::Error::Io(_)) if daemon_unavailable(&error) => {
-            unknown_command(line)
-        }
+        Err(error @ krabb_core::Error::Io(_)) if daemon_unavailable(&error) => format!(
+            "{} needs Krabb running.\nStart it with `krabb service start`.",
+            line.split_whitespace().next().unwrap_or(line)
+        ),
 
         Err(error) => format!("{}.", sentence(error.to_string())),
 
@@ -6026,7 +6025,7 @@ where
 /// Commands the runtime answers for every conversation, which the TUI shows as the channels do.
 /// Others stay local, because the TUI gives commands such as `/session` and `/help` its own
 /// meaning.
-const SHARED: [&str; 3] = ["hatch", "access", "task"];
+const SHARED: [&str; 2] = ["hatch", "access"];
 
 /// Whether LINE names a command the runtime shares with every conversation.
 fn shared(line: &str) -> bool {
@@ -7513,18 +7512,20 @@ mod tests {
 
         assert!(slow.ends_with("The daemon did not respond in time."), "{slow}");
         assert!(super::shared("/hatch undo") && !super::shared("/hatchet"));
-        assert!(super::shared("/access") && super::shared("/task cancel t1"));
+        assert!(super::shared("/access") && !super::shared("/task cancel t1"));
         assert!(!super::shared("/help session") && !super::shared("/tasks"));
 
-        for line in ["/nonsense now", "/offline"] {
-            let unknown = super::shared_command("home", "tui-main", line, host).await;
-            let name = line.split_whitespace().next().unwrap();
+        let unknown = super::shared_command("home", "tui-main", "/nonsense now", host).await;
 
-            assert_eq!(
-                unknown,
-                format!("Unknown TUI command: {name}.\nUse /help to see available commands.")
-            );
-        }
+        assert_eq!(
+            unknown,
+            "Unknown TUI command: /nonsense.\nUse /help to see available commands."
+        );
+
+        // A shared command exists even while Krabb is stopped, so it says what it needs.
+        let offline = super::shared_command("home", "tui-main", "/offline", host).await;
+
+        assert_eq!(offline, "/offline needs Krabb running.\nStart it with `krabb service start`.");
     }
 
     #[test]
