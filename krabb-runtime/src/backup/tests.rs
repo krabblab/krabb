@@ -404,3 +404,133 @@ fn the_default_retention_stays_out_of_configuration_files() {
 
     assert!(toml::to_string(&kept).unwrap().contains("keep = 0"));
 }
+
+#[test]
+fn listing_shows_backups_newest_first_with_what_they_hold_and_whether_they_are_whole() {
+    let (root, layout) = populated("catalog-list");
+    let folder = root.join(FOLDER);
+    let older = folder.join("krabb-20261201T000000Z");
+    let newer = folder.join("krabb-20261202T000000Z");
+
+    create(
+        &layout,
+        &older,
+        &CreateArgs { offline: true, ..CreateArgs::default() },
+        None,
+        Vec::new(),
+    )
+    .unwrap();
+
+    let lean = CreateArgs { exclude: vec!["workspace".into()], ..CreateArgs::default() };
+
+    create(&layout, &newer, &lean, None, Vec::new()).unwrap();
+
+    write(&older.join("data/data/system/KRAB.md"), "shorter");
+    fs::create_dir_all(folder.join("unfinished")).unwrap();
+
+    let backups = catalog::listed(&root).unwrap();
+    let names = backups.iter().map(|backup| backup.name.as_str()).collect::<Vec<_>>();
+
+    // The earlier backup `populated` planted has a manifest Krabb cannot read.
+    assert_eq!(names[..2], ["krabb-20261202T000000Z", "krabb-20261201T000000Z"]);
+    assert_eq!(backups[0].status, catalog::Status::Complete);
+    assert_eq!(backups[1].status, catalog::Status::Damaged);
+    assert!(!backups[0].workspace && backups[0].media && !backups[0].offline);
+    assert!(backups[1].workspace && backups[1].offline);
+
+    assert!(
+        backups[2..].iter().all(|backup| backup.status == catalog::Status::Unreadable),
+        "{backups:?}"
+    );
+
+    let first = catalog::ListArgs { page: 1, page_size: 1 };
+    let (text, value) = catalog::list(&backups, &first).unwrap();
+
+    assert!(
+        text.starts_with("Backups (1–1 of 4, page 1 of 4)\n└─ krabb-20261202T000000Z | complete")
+    );
+    assert!(text.contains("Holds the configuration, state, media"), "{text}");
+    assert!(text.ends_with("Show the next page with `krabb backup list 2`."), "{text}");
+    assert_eq!((value["total"].clone(), value["pages"].clone()), (json!(4), json!(4)));
+    assert_eq!(value["items"][0]["status"], "complete");
+
+    let beyond = catalog::ListArgs { page: 5, page_size: 1 };
+
+    assert!(catalog::list(&backups, &beyond).is_err());
+    assert!(catalog::list(&[], &first).unwrap().0.starts_with("No backups yet."));
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn showing_a_backup_sizes_each_branch_and_names_what_it_left_out() {
+    let (root, layout) = populated("catalog-show");
+    let path = root.join(FOLDER).join("krabb-20261201T000000Z");
+    let args = CreateArgs { exclude: vec!["media".into()], ..CreateArgs::default() };
+
+    create(&layout, &path, &args, None, Vec::new()).unwrap();
+
+    let found = catalog::find(&root, Path::new("krabb-20261201T000000Z")).unwrap();
+    let (text, value) = catalog::show(&found).unwrap();
+
+    assert!(text.contains("├─ Configuration: "), "{text}");
+    assert!(text.contains("config.toml: 15 bytes"), "{text}");
+    assert!(text.contains("data/system: "), "{text}");
+    assert!(text.contains("├─ Workspace: 5 bytes"), "{text}");
+    assert!(text.contains("├─ Media: left out"), "{text}");
+    assert!(text.contains("└─ Credentials: not included"), "{text}");
+    assert_eq!(value["parts"][3]["name"], "Workspace");
+    assert_eq!(value["parts"][3]["bytes"], 5);
+
+    assert!(catalog::find(&root, Path::new("missing")).is_err());
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn removal_deletes_only_backups_in_the_folder_that_nothing_is_using() {
+    let (root, layout) = populated("catalog-remove");
+    let folder = root.join(FOLDER);
+    let busy = folder.join("krabb-20261201T000000Z");
+    let idle = folder.join("krabb-20261202T000000Z");
+    let outside =
+        std::env::temp_dir().join(format!("krabb-backup-elsewhere-{}", std::process::id()));
+    let elsewhere = outside.join("krabb-mine");
+
+    for path in [&busy, &idle, &elsewhere] {
+        create(&layout, path, &CreateArgs::default(), None, Vec::new()).unwrap();
+    }
+
+    let remove = |backup: &Path| {
+        let args = catalog::RemoveArgs { backup: backup.to_path_buf(), yes: true };
+
+        catalog::remove(&root, &args, true)
+    };
+
+    let error = remove(&elsewhere).unwrap_err();
+
+    assert!(error.to_string().contains("is not in the backups folder"), "{error}");
+    assert!(elsewhere.join(MANIFEST).is_file());
+
+    let held = catalog::hold(&root, &busy).unwrap();
+    let error = remove(Path::new("krabb-20261201T000000Z")).unwrap_err();
+
+    assert!(error.to_string().contains("is being written or restored"), "{error}");
+    let listed = catalog::listed(&root).unwrap();
+    let held_one = listed.iter().find(|backup| backup.name == "krabb-20261201T000000Z").unwrap();
+
+    assert_eq!(held_one.status, catalog::Status::Busy);
+    assert_eq!(prune(&root, std::slice::from_ref(&busy)).unwrap(), Vec::<PathBuf>::new());
+    assert!(busy.is_dir());
+
+    drop(held);
+
+    remove(Path::new("krabb-20261202T000000Z")).unwrap();
+    remove(&busy).unwrap();
+
+    assert!(!busy.exists() && !idle.exists());
+    assert!(!folder.join(".krabb-20261201T000000Z.lock").exists());
+
+    let _ = fs::remove_dir_all(root);
+    let _ = fs::remove_dir_all(outside);
+}

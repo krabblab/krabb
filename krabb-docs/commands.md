@@ -30,8 +30,11 @@ krabb update [<version>|--stable|--unstable] [-y|--yes] [--json]
 krabb update --rollback [-y|--yes] [--json]
 krabb migrate [--finish [-y|--yes]] [--json]
 krabb backup create [--to <folder>] [--offline] [--include-secrets] [--exclude workspace,media] [--json]
-krabb backup verify <folder> [--json]
-krabb backup restore <folder> [-y|--yes] [--json]
+krabb backup list [<page>] [--page-size <n>] [--json]
+krabb backup show <backup> [--json]
+krabb backup verify <backup> [--json]
+krabb backup restore <backup> [-y|--yes] [--json]
+krabb backup remove <backup> [-y|--yes] [--json]
 krabb backup prune [--keep <n>] [-y|--yes] [--json]
 krabb completion <bash|fish|powershell|zsh>
 krabb plugin list [<page>] [--json]
@@ -512,8 +515,11 @@ an update.
 
 ```sh
 krabb backup create [--to <folder>] [--offline] [--include-secrets] [--exclude workspace,media]
-krabb backup verify <folder>
-krabb backup restore <folder> [-y|--yes]
+krabb backup list [<page>] [--page-size <n>]
+krabb backup show <backup>
+krabb backup verify <backup>
+krabb backup restore <backup> [-y|--yes]
+krabb backup remove <backup> [-y|--yes]
 krabb backup prune [--keep <n>] [-y|--yes]
 ```
 
@@ -549,6 +555,19 @@ Krabb keeps the newest 7 backups in the backups folder, or as many as `backups.k
 says, and deletes older ones it made there after each new backup. `krabb backup prune`
 applies the rule now, or with `--keep <n>` another number, and asks first; `0` keeps
 them all.
+
+`krabb backup list` shows the backups in the backups folder, newest first, 5 to a page
+unless `--page-size` says otherwise: when and by which Krabb each was made, its size,
+what it holds besides the configuration and state (sealed credentials, workspace, media,
+plugin programs), and whether every file it lists is there with its size. A backup being
+written or restored shows as such; `krabb backup verify` checks every file's hash.
+`krabb backup show <backup>` prints what one holds as a tree, with the size of its
+configuration, state, plugins, workspace, and media, without restoring anything. A
+`<backup>` is a name from the list or a path to a backup folder.
+
+`krabb backup remove <backup>` deletes one backup after asking, or at once with `--yes`.
+It deletes only backups in the backups folder, and refuses one being written or restored;
+pruning skips those until the next run.
 
 A backup is the whole home. To share settings without conversations, plugins, or
 credentials, export a [Krabfile](krabfile.md) with `krabb export` instead; it holds the
