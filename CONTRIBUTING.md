@@ -237,7 +237,7 @@ with the issue forms:
   `release`, or `documentation`.
 
 Each [ROADMAP](ROADMAP.md) release has a milestone with the same name, such as
-`v0.3 Keen Eyestalk`. The roadmap stays the plan; its milestone tracks the work. When a
+`v0.3 | Keen Eyestalk`. The roadmap stays the plan; its milestone tracks the work. When a
 milestone closes, update the roadmap and changelog.
 
 ## Pull Requests

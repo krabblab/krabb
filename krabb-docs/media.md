@@ -58,4 +58,4 @@ Krabb replies with text on every channel and client.
 ## Planned
 
 Video, office documents, file and voice replies, and media generation are
-planned for the [v0.3 Keen Eyestalk](../ROADMAP.md#v03-keen-eyestalk) milestone.
+planned for the [v0.3 | Keen Eyestalk](../ROADMAP.md#v03--keen-eyestalk) milestone.

@@ -7,27 +7,28 @@ Channels and clients provide access to authorized agents; they do not define an
 agent's identity, intelligence provider, or ownership of state.
 
 This is a delivery plan, not a claim that the described features already ship.
-Versions express dependency and product priority, not promised dates. Ship useful
-increments within each milestone. The first public release, v0.1, must be useful
-without a source checkout: install official binaries, configure a single Krabbling,
-and interact through a channel or client. Each later release bundles several
-related themes, as v0.1 did: operations, media, embedded devices, agents, and the
-ecosystem. A release ships when all its parts meet their acceptance; parts may land
-earlier as increments. v0.7 is the planned final release series before v1.0.
+Versions express dependency and product priority; milestone due dates are targets
+that keep releases in order, not promises. Ship useful increments within each
+milestone. The first public release, v0.1, must be useful without a source checkout:
+install official binaries, configure a single Krabbling, and interact through a
+channel or client. Each later release keeps one topic: operations, media, embedded
+devices, agents, the ecosystem, and stabilization. A release ships when all its parts
+meet their acceptance; parts may land earlier as increments. v0.7 is the planned
+final release series before v1.0.
 
 ## Table Of Contents
 
 - [Product Contract](#product-contract)
 - [Release Policy](#release-policy)
 - [Engineering Gates](#engineering-gates)
-- [v0.1 Soft Shell](#v01-soft-shell)
-- [v0.2 Steady Claw](#v02-steady-claw)
-- [v0.3 Keen Eyestalk](#v03-keen-eyestalk)
-- [v0.4 Tiny Pincer](#v04-tiny-pincer)
-- [v0.5 Many Legs](#v05-many-legs)
-- [v0.6 Wide Carapace](#v06-wide-carapace)
-- [v0.7 Final Molt](#v07-final-molt)
-- [v1.0 Hard Shell](#v10-hard-shell)
+- [v0.1 | Soft Shell](#v01--soft-shell)
+- [v0.2 | Steady Claw](#v02--steady-claw)
+- [v0.3 | Keen Eyestalk](#v03--keen-eyestalk)
+- [v0.4 | Tiny Pincer](#v04--tiny-pincer)
+- [v0.5 | Many Legs](#v05--many-legs)
+- [v0.6 | Wide Carapace](#v06--wide-carapace)
+- [v0.7 | Final Molt](#v07--final-molt)
+- [v1.0 | Hard Shell](#v10--hard-shell)
 
 ## Product Contract
 
@@ -129,7 +130,7 @@ postpone baseline security, durability, efficiency, or portability.
   functional successes in the existing compatibility and component checkboxes;
   passing builds or unit tests alone do not qualify.
 
-## v0.1 Soft Shell
+## v0.1 | Soft Shell
 
 A working single-agent Krabbling on Linux, macOS, and Windows.
 
@@ -289,7 +290,7 @@ for consistent presentation, including narrow terminals, no-color mode, redirect
 output, and JSON output where supported.
 Delegation and the draft integrations listed above are outside the v0.1 boundary.
 
-## v0.2 Steady Claw
+## v0.2 | Steady Claw
 
 Run, update, and recover Krabb with confidence.
 
@@ -425,7 +426,7 @@ Orchestrator and consistent everyday operation and recovery guidance.
 Acceptance: a new user can install, configure, converse, inspect health, back up,
 and upgrade a Krabbling without reading source code or editing internal state.
 
-## v0.3 Keen Eyestalk
+## v0.3 | Keen Eyestalk
 
 Files, images, voice, and video in every conversation.
 
@@ -502,7 +503,7 @@ provider and interface support it, while preserving the lightweight base setup.
 Acceptance: a supported live session can be interrupted, disconnected, resumed,
 and stopped with bounded resources, clear capture state, and no unintended actions.
 
-## v0.4 Tiny Pincer
+## v0.4 | Tiny Pincer
 
 Krabb on small boards and on every hardware it can reach, fast and lean.
 
@@ -551,7 +552,7 @@ with the same features everywhere.
   plugins. Keep a saving only when the baseline measures it and every feature still
   works.
 
-## v0.5 Many Legs
+## v0.5 | Many Legs
 
 Many agents working as one team, and with their peers.
 
@@ -757,7 +758,7 @@ Acceptance: two independent Orchestrators and an external agent exchange durable
 work, expose only granted descendants/data, and recover from disconnection without
 leaking authority, duplicating effects, or losing task identity.
 
-## v0.6 Wide Carapace
+## v0.6 | Wide Carapace
 
 Apps, plugins, and deployments built around Krabb.
 
@@ -878,7 +879,7 @@ Acceptance: a declared deployment topology survives node loss and maintenance
 within its documented guarantees; restoring an agent preserves identity and state
 without enabling simultaneous conflicting owners or replaying uncertain actions.
 
-## v0.7 Final Molt
+## v0.7 | Final Molt
 
 Freeze the contracts and prove the whole system.
 
@@ -934,7 +935,7 @@ platforms and sustained workloads, with explicit limits and regression gates.
 Acceptance: release candidates satisfy the v1.0 criteria with reproducible evidence;
 unmet gates delay v1.0 rather than being hidden by a version bump.
 
-## v1.0 Hard Shell
+## v1.0 | Hard Shell
 
 A maintained promise of stability.
 
