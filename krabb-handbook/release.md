@@ -70,10 +70,12 @@ Plan ── Package ─┬─ Install ─┬─ Publish (Plugins, then Krabb)
   archives. Install uses the installers Package wrote; when the run built plugins, it
   installs them from a local plugin index that `krabb-scripts/plugins.py local` writes
   from the archives, with published versions filling in the other plugins, through
-  `KRABB_PLUGIN_INDEX`, and otherwise from the published index. Update starts from the
-  newest published Krabb older than this one, downloaded from GitHub Releases with its
-  own installer and the published plugins it can load, which `krabb-scripts/previous.py`
-  picks.
+  `KRABB_PLUGIN_INDEX`, and otherwise from the published index. Install also backs up a
+  home with configuration, a sealed credential, memory, and a session, wipes the
+  installation and its folders, installs again, and restores the backup, which must bring
+  all of them back. Update starts from the newest published Krabb older than this one,
+  downloaded from GitHub Releases with its own installer and the published plugins it can
+  load, which `krabb-scripts/previous.py` picks.
 - **Publish** runs only when both drills passed, so nothing is published from a run
   whose archives fail on any target: its Plugins job pushes the new plugin versions and
   rebuilds the index, and its Krabb job then publishes the Krabb GitHub Release. Plan
@@ -87,9 +89,11 @@ branch before merging it. A dry run runs from any branch, plans the same decisio
 builds, and drills, but skips Publish and its permissions, and never joins the release
 queue. A dry run with nothing new still builds Krabb and runs both drills, and one whose
 Krabb version is already published builds the commit as the next pre-release, such as
-`0.1.0-rc.10` after `0.1.0-rc.9`, so Update goes from the published release to that
-commit. Every Sunday a dry run tests the latest `main` this way. When every version is already published, name plugins under rebuild
-to build and drill them anyway:
+`0.1.0-rc.10` after `0.1.0-rc.9`, or `0.1.1-rc.1` after `0.1.0`, so Update goes from the
+published release to that commit. From a stable release, Update moves to a release
+candidate with `krabb update --unstable`, as people on the stable channel do. Every
+Sunday a dry run tests the latest `main` this way. When every version is already
+published, name plugins under rebuild to build and drill them anyway:
 
 ```sh
 gh workflow run release.yml --ref <branch> -f publish=false -f rebuild="tools memory"
