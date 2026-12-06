@@ -1105,7 +1105,11 @@ impl Process {
             let mut stdin =
                 tree.child.stdin.take().ok_or_else(|| Error::Handshake("missing stdin".into()))?;
 
-            jsonl::write(&mut stdin, &request).await?;
+            // A plugin that quits at once may close its input before the greeting arrives.
+            jsonl::write(&mut stdin, &request)
+                .await
+                .map_err(|_| Error::Handshake("plugin exited before hello".into()))?;
+
             let response: Response =
                 timeout(Duration::from_secs(5), jsonl::read(&mut input, FRAME))
                     .await

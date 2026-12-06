@@ -788,6 +788,10 @@ pub(crate) async fn execute_tool_with_registry(
         return Ok(ToolResult::text("The update was sent; continue the work."));
     }
 
+    if mutating(name, &args) && name != routing::NAME {
+        registry.workspace.hold().await;
+    }
+
     let _mutation = if (mutating(name, &args) && name != routing::NAME) || name == tasks::CHECKPOINT
     {
         Some(registry.route.gate.lock().await)

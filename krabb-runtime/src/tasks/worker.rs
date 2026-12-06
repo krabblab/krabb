@@ -451,13 +451,6 @@ async fn execute(
 
     let _boundary = context.plugins.lifecycle.read().await;
 
-    let _workspace = tokio::select! {
-        biased;
-        _ = context.stop.notified() => return Err("The turn was interrupted.".into()),
-        _ = cancel.cancelled() => return Err("The turn was cancelled.".into()),
-        guard = lock_workspace(&context.plugins.workspaces, task.workspace.clone()) => guard,
-    };
-
     let user = Message {
         id: format!("{}-step-{}", task.id, task.step),
         session: task.id.clone(),

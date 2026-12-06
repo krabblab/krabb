@@ -139,12 +139,23 @@ async fn a_call_given_up_mid_way_leaves_the_line_usable() {
 
     assert!(tokio::time::timeout(Duration::from_millis(50), abandoned).await.is_err());
 
-    line.cancel(2).await.unwrap();
-
     let (result, seen) = generate(&line, 3, "next").await;
 
     assert_eq!(result, json!({"label": "next", "host": "next"}));
     assert_eq!(seen, ["next", "next"]);
+}
+
+#[tokio::test]
+async fn calls_with_the_same_caller_id_run_apart() {
+    let (line, _server) = plugin(true).await;
+
+    greet(&line).await;
+
+    let ((first, _), (second, _)) =
+        tokio::join!(generate(&line, 7, "first"), generate(&line, 7, "second"));
+
+    assert_eq!(first["label"], "first");
+    assert_eq!(second["label"], "second");
 }
 
 #[tokio::test]

@@ -167,6 +167,10 @@ pub(crate) async fn answer(
 ) -> Result<tasks::Answer, PluginError> {
     let mut registry = tool_registry(plugins, tools_enabled, shell_enabled).await?;
 
+    if let (Some(workspace), Some(_)) = (workspace, &run) {
+        registry.workspace = Workspace::new(Arc::clone(&plugins.workspaces), workspace.into());
+    }
+
     let foreground = if let Some(workspace) = workspace.filter(|_| run.is_none()) {
         let mut store = sessions.lock().map_err(|_| state::POISONED)?;
 
@@ -208,6 +212,7 @@ pub(crate) async fn answer(
     let route = Arc::clone(&registry.route);
     let deferred = Arc::clone(&registry.deferred);
     let changed = Arc::clone(&registry.personality);
+    let held = registry.workspace.clone();
 
     let work = answer_with_registry(
         provider,
@@ -239,6 +244,9 @@ pub(crate) async fn answer(
     );
 
     let mut result = progress::pace(work, &route, &notices).await;
+
+    // Tool calls may keep registry copies, so the step's workspace lock ends here explicitly.
+    held.release().await;
 
     let finished: Result<bool, PluginError> = async {
         cleanup.finish().await?;
@@ -874,6 +882,7 @@ pub(crate) async fn answer_with_registry(
                 *call,
                 queued,
                 deadline,
+                plugins.config.concurrency.calls(),
             ) => result?,
         };
 

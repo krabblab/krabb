@@ -16,6 +16,7 @@ pub(super) const CALL: &str = "call";
 pub struct Line {
     output: Arc<tokio::sync::Mutex<Option<Output>>>,
     routes: Arc<SyncMutex<Routes>>,
+    next: Arc<AtomicU64>,
 }
 
 type Output = Box<dyn AsyncWrite + Unpin + Send>;
@@ -30,11 +31,14 @@ struct Routes {
     ended: Option<String>,
 }
 
-/// The frames for one call, which stops receiving them when dropped.
+/// The frames for one call, which stops receiving them when dropped and asks the plugin to
+/// stop a call nobody waits for any more.
 pub(super) struct Frames {
     id: u64,
     receiver: mpsc::Receiver<Value>,
     routes: Arc<SyncMutex<Routes>>,
+    output: Arc<tokio::sync::Mutex<Option<Output>>>,
+    done: bool,
 }
 
 impl Frames {
@@ -58,6 +62,25 @@ impl Drop for Frames {
 
         routes.calls.retain(|(id, _)| *id != self.id);
         routes.requests.retain(|_, call| *call != self.id);
+
+        if self.done || routes.ended.is_some() {
+            return;
+        }
+
+        let output = Arc::clone(&self.output);
+        let note = Request::Note {
+            jsonrpc: "2.0".into(),
+            method: "cancel".into(),
+            params: json!({"id": self.id}),
+        };
+
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                if let Some(output) = output.lock().await.as_mut() {
+                    let _ = jsonl::write(output, &note).await;
+                }
+            });
+        }
     }
 }
 
@@ -73,6 +96,8 @@ impl Line {
         let line = Self {
             output: Arc::new(tokio::sync::Mutex::new(Some(Box::new(output)))),
             routes: Arc::default(),
+            // Far above the numbers callers use, so a renumbered call never meets theirs.
+            next: Arc::new(AtomicU64::new(1 << 52)),
         };
 
         tokio::spawn(route(input, Arc::clone(&line.routes)));
@@ -80,8 +105,10 @@ impl Line {
         line
     }
 
-    /// Starts receiving the frames of call ID.
-    fn open(&self, id: u64) -> Result<Frames> {
+    /// Starts receiving the frames of the call CALLER numbered. It keeps that number on the
+    /// wire unless another call in flight already uses it, since callers number their calls
+    /// independently; then it gets one of the line's own.
+    fn open(&self, caller: u64) -> Result<Frames> {
         let mut routes = lock(&self.routes);
 
         if let Some(reason) = &routes.ended {
@@ -90,15 +117,23 @@ impl Line {
             );
         }
 
-        if routes.calls.iter().any(|(open, _)| *open == id) {
-            return Err(Error::Protocol("a call with this ID is already running".into()));
+        let mut id = caller;
+
+        while routes.calls.iter().any(|(open, _)| *open == id) {
+            id = self.next.fetch_add(1, Ordering::Relaxed);
         }
 
         let (sender, receiver) = mpsc::channel(WAITING);
 
         routes.calls.push((id, sender));
 
-        Ok(Frames { id, receiver, routes: Arc::clone(&self.routes) })
+        Ok(Frames {
+            id,
+            receiver,
+            routes: Arc::clone(&self.routes),
+            output: Arc::clone(&self.output),
+            done: false,
+        })
     }
 
     pub(super) async fn write(&self, value: &impl serde::Serialize) -> Result<()> {
@@ -128,17 +163,6 @@ impl Line {
         self.exchange(request, Some(limit), note, move |request, _| call(request), inbound).await
     }
 
-    /// Asks the plugin to stop call ID, which a caller that gave up on it no longer reads.
-    pub async fn cancel(&self, id: u64) -> Result<()> {
-        let note = Request::Note {
-            jsonrpc: "2.0".into(),
-            method: "cancel".into(),
-            params: json!({"id": id}),
-        };
-
-        self.write(&note).await
-    }
-
     /// Whether the plugin's output has ended, so the process needs a restart.
     pub fn ended(&self) -> bool {
         lock(&self.routes).ended.is_some()
@@ -151,7 +175,7 @@ impl Line {
 
     pub(super) async fn exchange<F, Fut, C, Cfut>(
         &self,
-        request: Request,
+        mut request: Request,
         limit: Option<Duration>,
         mut note: F,
         mut call: C,
@@ -167,12 +191,18 @@ impl Line {
             return Err(Error::Protocol("requests must use JSON-RPC 2.0".into()));
         }
 
-        let id = request.id().ok_or_else(|| Error::Protocol("calls need an id".into()))?;
+        let caller = request.id().ok_or_else(|| Error::Protocol("calls need an id".into()))?;
+
+        let mut frames = self.open(caller)?;
+        let id = frames.id;
+
+        if let Request::Call { id: wire, .. } = &mut request {
+            *wire = id;
+        }
+
         let (outgoing, mut outgoing_events) = mpsc::unbounded_channel();
 
         let operation = async {
-            let mut frames = self.open(id)?;
-
             self.write(&request).await?;
             let mut notes = 0_usize;
             let mut calls = 0_usize;
@@ -398,7 +428,9 @@ impl Line {
                 }
 
                 if response.id == id {
-                    return Ok(response);
+                    frames.done = true;
+
+                    return Ok(Response { id: caller, ..response });
                 }
             }
         };

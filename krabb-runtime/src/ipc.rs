@@ -1180,6 +1180,7 @@ pub(crate) async fn generate(
             request_id,
             queued,
             deadline,
+            1,
         )
         .await
         .map_err(io::Error::other)?;

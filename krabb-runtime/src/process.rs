@@ -9,7 +9,7 @@ use krabb_core::{Result, plugin::Process as CoreProcess};
 
 use tokio::{
     process::Command,
-    sync::{Mutex, OwnedMutexGuard},
+    sync::{Mutex, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore},
     time::{Duration, timeout},
 };
 
@@ -26,8 +26,17 @@ struct Call {
 
 pub(crate) struct Admission {
     process: OwnedMutexGuard<Option<Process>>,
+    /// The process slot, relocked after a parallel call to save what the call taught it.
+    slot: std::sync::Arc<Mutex<Option<Process>>>,
+    /// Held by a call that runs beside others instead of holding the process.
+    permit: Option<OwnedSemaphorePermit>,
     pub profile: krabb_core::context::Profile,
     pub cold: bool,
+}
+
+fn busy() -> krabb_core::Error {
+    krabb_core::failure::Failure::new(krabb_core::failure::Kind::Throttled)
+        .error("The provider stayed busy past the request's queue allowance.")
 }
 
 /// Waits for the provider within the request's queue allowance. A busy provider is a passing
@@ -38,10 +47,7 @@ async fn acquire(
     class: crate::turns::Class,
     deadline: tokio::time::Instant,
 ) -> Result<OwnedMutexGuard<Option<Process>>> {
-    let expired = || {
-        krabb_core::failure::Failure::new(krabb_core::failure::Kind::Throttled)
-            .error("The provider stayed busy past the request's queue allowance.")
-    };
+    let expired = busy;
 
     let guard = tokio::time::timeout_at(deadline, turns.acquire(class, process))
         .await
@@ -75,8 +81,37 @@ impl Cleanup {
         id: u64,
         queued: tokio::time::Instant,
         deadline: tokio::time::Instant,
+        calls: usize,
     ) -> Result<Admission> {
-        let guard = acquire(process, turns, class, queued).await?;
+        let slot = std::sync::Arc::clone(&process);
+        let mut permit = None;
+
+        // A call waits for a free parallel slot without holding the process, so calls already
+        // running can finish and save their results.
+        let guard = loop {
+            let mut guard = acquire(std::sync::Arc::clone(&process), turns, class, queued).await?;
+
+            let Some(semaphore) = guard.as_mut().and_then(|process| process.semaphore(calls))
+            else {
+                break guard;
+            };
+
+            if permit.is_some() {
+                break guard;
+            }
+
+            if let Ok(taken) = std::sync::Arc::clone(&semaphore).try_acquire_owned() {
+                permit = Some(taken);
+                break guard;
+            }
+
+            drop(guard);
+
+            let waited = tokio::time::timeout_at(queued, semaphore.acquire_owned()).await;
+
+            permit = Some(waited.map_err(|_| busy())?.map_err(|_| busy())?);
+        };
+
         let mut call = Call { process: Some(guard), cleanup: self.clone(), armed: true };
 
         let process = call
@@ -99,7 +134,7 @@ impl Cleanup {
 
         let profile = result?;
 
-        Ok(Admission { process: call.process.take().unwrap(), profile, cold })
+        Ok(Admission { process: call.process.take().unwrap(), slot, permit, profile, cold })
     }
 
     pub async fn call_admitted<F, Fut, C, Cfut>(
@@ -117,8 +152,8 @@ impl Cleanup {
         C: FnMut(krabb_core::types::Request) -> Cfut,
         Cfut: std::future::Future<Output = Result<krabb_core::types::Response>>,
     {
-        let mut call =
-            Call { process: Some(admission.process), cleanup: self.clone(), armed: true };
+        let Admission { process, slot, permit, .. } = admission;
+        let mut call = Call { process: Some(process), cleanup: self.clone(), armed: true };
 
         let process = call
             .process
@@ -127,10 +162,50 @@ impl Cleanup {
             .as_mut()
             .ok_or_else(|| krabb_core::Error::Protocol("Plugin is stopped.".into()))?;
 
-        let limit = deadline.saturating_duration_since(tokio::time::Instant::now());
-        let result = process.call_prepared(request, limit, note, handler, inbound).await;
+        let Some(permit) = permit else {
+            let limit = deadline.saturating_duration_since(tokio::time::Instant::now());
+            // Boxed, as is the parallel call below, so each turn's future stays small.
+            let result =
+                Box::pin(process.call_prepared(request, limit, note, handler, inbound)).await;
 
-        call.armed = result.is_err();
+            call.armed = result.is_err();
+
+            return result;
+        };
+
+        let mut request = request;
+
+        if let Some(answer) = process.prepare(&mut request, deadline).await? {
+            call.armed = false;
+            return Ok(answer);
+        }
+
+        let key = super::compaction::Key::from_request(&request);
+        let line = process.inner.line();
+
+        // Other calls share the process from here, so only this call's own failure stops it.
+        call.armed = false;
+        drop(call);
+
+        let limit = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let result = Box::pin(line.call(request, limit, note, handler, inbound)).await;
+
+        drop(permit);
+
+        let mut slot = slot.lock().await;
+
+        if let Some(process) = slot.as_mut() {
+            match &result {
+                Ok(response) => process.context.capture(key, response),
+
+                Err(_) if process.inner.line().ended() => {
+                    process.context.invalidate();
+                    process.inner.restart().await?;
+                }
+
+                Err(_) => {}
+            }
+        }
 
         result
     }
@@ -286,6 +361,8 @@ pub(crate) struct Process {
     pub typing: Option<super::typing::Indicator>,
     /// The plugin whose stderr is logged, again after every restart.
     pub diagnostics: Option<String>,
+    /// Calls that may run at once, set at the first call the plugin can run in parallel.
+    calls: Option<std::sync::Arc<Semaphore>>,
 }
 
 struct Containers {
@@ -303,6 +380,7 @@ impl From<CoreProcess> for Process {
             approvals: false,
             typing: None,
             diagnostics: None,
+            calls: None,
         }
     }
 }
@@ -397,20 +475,8 @@ impl Process {
     {
         let deadline = tokio::time::Instant::now() + limit;
 
-        let id = request.id();
-
-        if let Err(error) = self.context.prepare(&mut self.inner, &mut request, deadline).await {
-            if matches!(
-                error,
-                krabb_core::Error::Limit(_)
-                    | krabb_core::Error::Denied(_)
-                    | krabb_core::Error::Failed { .. }
-            ) && let Some(id) = id
-            {
-                return Ok(krabb_core::failure::response(id, error));
-            }
-
-            return Err(error);
+        if let Some(answer) = self.prepare(&mut request, deadline).await? {
+            return Ok(answer);
         }
 
         let key = super::compaction::Key::from_request(&request);
@@ -428,6 +494,40 @@ impl Process {
 
         self.context.capture(key, &response);
         Ok(response)
+    }
+
+    /// The slots for calls that run at once, when both the plugin and CALLS allow more than
+    /// one.
+    fn semaphore(&mut self, calls: usize) -> Option<std::sync::Arc<Semaphore>> {
+        let limit = calls.min(self.inner.parallel);
+
+        if limit <= 1 {
+            return None;
+        }
+
+        Some(std::sync::Arc::clone(
+            self.calls.get_or_insert_with(|| std::sync::Arc::new(Semaphore::new(limit))),
+        ))
+    }
+
+    /// Fits REQUEST to the model's context, or answers it with the refusal a person should
+    /// see when it cannot fit.
+    async fn prepare(
+        &mut self,
+        request: &mut krabb_core::types::Request,
+        deadline: tokio::time::Instant,
+    ) -> Result<Option<krabb_core::types::Response>> {
+        let id = request.id();
+
+        match self.context.prepare(&mut self.inner, request, deadline).await {
+            Ok(()) => Ok(None),
+
+            Err(error) if answered(&error) && id.is_some() => {
+                Ok(Some(krabb_core::failure::response(id.unwrap_or_default(), error)))
+            }
+
+            Err(error) => Err(error),
+        }
     }
 
     #[cfg(all(test, unix))]
@@ -539,6 +639,7 @@ impl Process {
             approvals: false,
             typing: None,
             diagnostics: None,
+            calls: None,
         })
     }
 
