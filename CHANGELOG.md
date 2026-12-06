@@ -11,7 +11,7 @@ Semantic Versioning.
 - Collect a redacted diagnostic bundle for bug reports with `krabb doctor --bundle`.
 - Back up, verify, and restore Krabb with `krabb backup`, credentials sealed by a passphrase.
 - Keep the newest backups automatically, 7 by default, set with `backups.keep`.
-- The TUI saves replies after messages others sent while it reconnected, and reports conflicts.
+- Save TUI replies after messages sent elsewhere while it reconnects, never over them.
 
 ### Changed
 

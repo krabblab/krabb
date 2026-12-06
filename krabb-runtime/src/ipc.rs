@@ -2933,36 +2933,57 @@ fn dispatch(request: &IpcRequest, state: &State) -> io::Result<IpcResponse> {
                 return Err(invalid(krabb_core::types::SESSION_BUSY));
             }
 
-            if let Some(target) = request.params.get("reply_to").filter(|value| !value.is_null()) {
-                let target = target
-                    .as_str()
-                    .ok_or_else(|| invalid("reply_to must be a message ID or last."))?;
-
-                let reply = krabb_core::reply::Reply::select(&session.messages, target)
-                    .ok_or_else(|| {
-                        not_found("The referenced message is unavailable in this session.")
-                    })?;
-                message.content = super::quote(std::mem::take(&mut message.content), &reply);
-            }
-
-            // Messages others added after the one the client last saw, so a client back from a
-            // disconnect can say its own were saved after them.
+            // Messages others added after the one the client last saw, not counting this one
+            // when it is a retry, so a client back from a disconnect can say its own were
+            // saved after them.
             let concurrent = request.params["after"].as_str().and_then(|after| {
                 let seen = session.messages.iter().position(|kept| kept.id == after)?;
+                let later = &session.messages[seen + 1..];
 
-                Some(session.messages.len() - seen - 1)
+                Some(later.iter().filter(|kept| kept.id != message.id).count())
             });
+
+            // The quoted message is checked even on a retry, so a reference to one this session
+            // does not hold is refused either way.
+            let reply = match request.params.get("reply_to").filter(|value| !value.is_null()) {
+                Some(target) => {
+                    let target = target
+                        .as_str()
+                        .ok_or_else(|| invalid("reply_to must be a message ID or last."))?;
+
+                    let reply = krabb_core::reply::Reply::select(&session.messages, target)
+                        .ok_or_else(|| {
+                            not_found("The referenced message is unavailable in this session.")
+                        })?;
+
+                    Some(reply)
+                }
+
+                None => None,
+            };
 
             if !reserved
                 && let Some(saved) = session.messages.iter().find(|kept| kept.id == message.id)
             {
                 // A retry repeats what was sent; anything else under the same ID is another
                 // message, which is reported instead of silently replaced by the saved one.
-                if !same(saved, &message) {
-                    return Err(conflict("This message is already saved with different content."));
+                // Quoting rewrote a reply's saved text, so only its role can be compared.
+                let retried = if reply.is_some() {
+                    saved.role == message.role
+                } else {
+                    same(saved, &message)
+                };
+
+                if !retried {
+                    return Err(conflict(krabb_core::types::MESSAGE_CONFLICT));
                 }
 
-                break 'append json!({"id": id, "saved": true, "message": saved});
+                break 'append json!({"id": id, "saved": true, "message": saved,
+                    "concurrent": concurrent});
+            }
+
+            if let Some(reply) = &reply {
+                message.content = super::quote(std::mem::take(&mut message.content), reply);
             }
 
             let owner = if reserved {
@@ -6169,7 +6190,7 @@ for line in sys.stdin:
 
         let error = append(message("late", "something else"), None).unwrap_err();
 
-        assert!(error.to_string().contains("already saved with different content"), "{error}");
+        assert_eq!(error.to_string(), krabb_core::types::MESSAGE_CONFLICT);
         assert_eq!(state.sessions.lock().unwrap().sessions["one"].messages.len(), 4);
     }
 

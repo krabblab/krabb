@@ -296,6 +296,10 @@ pub const TEXT_LIMIT: usize = 256 * 1024;
 /// Reports that a session already has a turn running; clients match it to queue input.
 pub const SESSION_BUSY: &str = "Session is already working.";
 
+/// Reports that another message already holds a message's identity; clients match it to save
+/// theirs under a new one.
+pub const MESSAGE_CONFLICT: &str = "This message identity is already saved with other content.";
+
 /// Reports that a session's bounded queue refused a message without dropping another.
 pub const QUEUE_FULL: &str = "Session queue is full, and no message was discarded.";
 

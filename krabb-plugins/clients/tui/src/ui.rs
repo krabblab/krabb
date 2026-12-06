@@ -86,19 +86,16 @@ const QUEUE_ROWS: usize = 3;
 const SAVE_ATTEMPTS: u32 = 30;
 const UNSAVED_LIMIT: usize = 64;
 const UNSAVED: &str = "Krabb could not save a reply, so copy it before you close this window.";
-/// What the daemon says when a message identity is already saved with other content.
-const CONFLICT: &str = "already saved with different content";
+const REIDENTIFIED: &str =
+    "Another message already had this reply's identity, so Krabb saves it as a new one.";
+const UNSAVED_FIRST: &str = "Krabb is still saving an earlier reply, so press Enter to try again.";
 
-/// The notice for COUNT messages that other interfaces added while a reply waited to be saved.
+/// The status for COUNT messages that other interfaces added while a reply waited to be saved.
 fn concurrent(count: usize) -> String {
     let messages = if count == 1 { "1 message".to_owned() } else { format!("{count} messages") };
 
-    format!(
-        "{messages} arrived from elsewhere while this reply waited to be saved, so it was \
-         saved after them. Your history is complete; scroll up to read them in order."
-    )
+    format!("{messages} arrived from elsewhere first, so Krabb saved your reply after them.")
 }
-const UNSAVED_FIRST: &str = "Krabb is still saving an earlier reply, so press Enter to try again.";
 /// How long the daemon keeps an approval request open.
 const APPROVAL_LIFE: Duration = Duration::from_secs(300);
 /// How long after an interrupt a repeated Esc is still taken as part of it.
@@ -522,6 +519,9 @@ struct SavedInteraction {
     user_message_persisted: bool,
     user_message_id: String,
     assistant_message_id: String,
+    /// Messages from elsewhere counted when the user line was saved, kept for when the reply
+    /// line is saved on a later attempt.
+    counted: usize,
 }
 
 struct SavedSystemMessage {
@@ -1194,8 +1194,6 @@ where
     C: Fn(String, String, serde_json::Value) -> F + Copy,
     F: std::future::Future<Output = Result<serde_json::Value>>,
 {
-    let mut concurrent = 0;
-
     if !interaction.user_message_persisted {
         let message = Message {
             id: interaction.user_message_id.clone(),
@@ -1207,7 +1205,7 @@ where
             }],
         };
 
-        concurrent = append_message(home, message, after, host).await?;
+        interaction.counted = append_message(home, message, after, host).await?;
         interaction.user_message_persisted = true;
     }
 
@@ -1225,9 +1223,10 @@ where
         content: vec![krabb_core::types::Content::Text { text: bounded_interaction_text(output) }],
     };
 
-    append_message(home, message, None, host).await?;
+    // The reply follows the user line, so anything between them also came from elsewhere.
+    let between = append_message(home, message, Some(&interaction.user_message_id), host).await?;
 
-    Ok(concurrent)
+    Ok(interaction.counted + between)
 }
 
 /// Saves MESSAGE, and returns how many messages arrived after AFTER, the last this window saw.
@@ -1311,8 +1310,10 @@ where
                 app.seen = Some(unsaved.last().to_owned());
             }
 
+            // A status rather than a transcript line, since the next snapshot redraws the
+            // transcript, which then shows those messages in their order.
             if count > 0 {
-                app.push_control_notice(&concurrent(count));
+                app.status = concurrent(count);
             }
 
             return;
@@ -1321,10 +1322,10 @@ where
         Err(error) => error,
     };
 
-    // Another message holds this one's identity, so retrying cannot save it.
-    if error.to_string().contains(CONFLICT) {
-        app.drop_unsaved(&unsaved);
-        return;
+    // Another message holds this one's identity, so it is saved as a new message instead.
+    if error.to_string().contains(krabb_core::types::MESSAGE_CONFLICT) {
+        app.reidentify(&mut unsaved);
+        app.status = REIDENTIFIED.into();
     }
 
     let busy = error.to_string().contains(krabb_core::types::SESSION_BUSY);
@@ -4801,14 +4802,41 @@ impl App {
 
         self.pending_snapshot_messages.retain(|(owner, id)| owner != session || !ids.contains(&id));
 
-        // The text stays in the transcript, named, so it is reported rather than silently lost.
-        let text = match unsaved {
-            Unsaved::Interaction(interaction) => interaction.output.clone(),
-            Unsaved::System(message) => message.text.clone(),
+        self.status = UNSAVED.into();
+    }
+
+    /// Gives UNSAVED's lines not saved yet new identities, and waits for those in snapshots.
+    fn reidentify(&mut self, unsaved: &mut Unsaved) {
+        self.interaction_sequence = self.interaction_sequence.saturating_add(1);
+
+        let sequence = self.interaction_sequence;
+        let session = unsaved.session().to_owned();
+
+        let lines = match unsaved {
+            Unsaved::Interaction(interaction) => {
+                let mut lines = vec![&mut interaction.assistant_message_id];
+
+                if !interaction.user_message_persisted {
+                    lines.push(&mut interaction.user_message_id);
+                }
+
+                lines
+            }
+
+            Unsaved::System(message) => vec![&mut message.id],
         };
 
-        self.push_control_notice(&format!("{UNSAVED} It was not saved:\n{text}"));
-        self.status = UNSAVED.into();
+        for id in lines {
+            let fresh = crate::message_id(&format!("{id}-again"), sequence);
+
+            for pending in &mut self.pending_snapshot_messages {
+                if pending.0 == session && pending.1 == *id {
+                    pending.1.clone_from(&fresh);
+                }
+            }
+
+            *id = fresh;
+        }
     }
 
     /// Hides the live approval prompts of a turn that ended, since the daemon no longer
@@ -5014,6 +5042,7 @@ impl App {
             input: interaction.input,
             output: interaction.output.trim_matches('\n').to_owned(),
             user_message_persisted: interaction.user_message_persisted,
+            counted: 0,
             user_message_id: crate::message_id("interaction-user", self.interaction_sequence),
             assistant_message_id: crate::message_id(
                 &format!(
@@ -5216,6 +5245,10 @@ impl App {
 
         self.pending_snapshot_messages.retain(|(id, _)| id != &session.id);
 
+        // Moved with every snapshot applied, so the window's own turns, which the daemon saves,
+        // never count as messages from elsewhere.
+        let seen = session.messages.last().map(|message| message.id.clone());
+
         if self.session != session.id
             || self.model != model
             || self.workspace != workspace
@@ -5231,6 +5264,8 @@ impl App {
                 queue: session.queue,
             });
         }
+
+        self.seen = seen;
 
         true
     }
@@ -7247,9 +7282,7 @@ mod tests {
 
             // Two messages from another interface arrived after the snapshot this window saw.
             let result = if *conflict.lock().unwrap() {
-                Err(krabb_core::Error::Denied(
-                    "This message is already saved with different content.".into(),
-                ))
+                Err(krabb_core::Error::Denied(krabb_core::types::MESSAGE_CONFLICT.into()))
             } else if after.as_deref() == Some("seen-before") {
                 Ok(serde_json::json!({"concurrent": 2}))
             } else {
@@ -7262,21 +7295,26 @@ mod tests {
         let mut app =
             App { session: "default".into(), seen: Some("seen-before".into()), ..App::default() };
 
+        let mut statuses = Vec::new();
+
         for (input, output) in [("first", "One."), ("second", "Two.")] {
             app.begin_interaction(input);
             app.capture_interaction_output(output);
             app.completed_interactions = app.finish_interactions();
+            app.status = "Ready".into();
 
             super::persist_pending("home", &mut app, host).await;
+            statuses.push(app.status.clone());
         }
 
-        let calls = std::mem::take(&mut *calls.lock().unwrap());
+        let sent = std::mem::take(&mut *calls.lock().unwrap());
 
-        // The first reply names the last message seen; the next names that reply, not the
-        // snapshot, so this window's own reply never counts as someone else's.
-        assert_eq!(calls[0].1.as_deref(), Some("seen-before"));
-        assert_eq!(calls[2].1.as_deref(), Some(calls[1].0.as_str()));
-        assert_eq!(app.transcript.matches("2 messages arrived from elsewhere").count(), 1);
+        // The first reply names the last message seen and its reply line names the user line;
+        // the next names that reply, so this window's own lines never count as from elsewhere.
+        assert_eq!(sent[0].1.as_deref(), Some("seen-before"));
+        assert_eq!(sent[1].1.as_deref(), Some(sent[0].0.as_str()));
+        assert_eq!(sent[2].1.as_deref(), Some(sent[1].0.as_str()));
+        assert_eq!(statuses, [super::concurrent(2), "Ready".to_owned()]);
 
         *conflict.lock().unwrap() = true;
 
@@ -7286,8 +7324,18 @@ mod tests {
 
         super::persist_pending("home", &mut app, host).await;
 
-        assert!(app.unsaved.is_empty(), "a conflict cannot be retried into saving");
-        assert!(app.transcript.contains("It was not saved:\nThree."), "{}", app.transcript);
+        assert_eq!(app.status, super::REIDENTIFIED);
+        assert_eq!(app.unsaved.len(), 1, "a conflict keeps the reply to save it as a new one");
+
+        *conflict.lock().unwrap() = false;
+        calls.lock().unwrap().clear();
+
+        super::retry_unsaved("home", &mut app, host).await;
+
+        let saved = calls.lock().unwrap().clone();
+
+        assert!(app.unsaved.is_empty());
+        assert!(saved.iter().all(|(id, _)| id.contains("-again")), "{saved:?}");
     }
 
     #[tokio::test]
