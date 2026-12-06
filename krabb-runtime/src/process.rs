@@ -170,7 +170,7 @@ impl Cleanup {
             let result =
                 Box::pin(process.call_prepared(request, limit, note, handler, inbound)).await;
 
-            call.armed = result.is_err();
+            call.armed = result.is_err() && process.restartable();
 
             return result;
         };
@@ -234,7 +234,7 @@ impl Cleanup {
 
         let result = process.context.summarize(&mut process.inner, input, id, deadline).await;
 
-        call.armed = result.as_ref().is_err_and(|error| !answered(error));
+        call.armed = result.as_ref().is_err_and(|error| !answered(error)) && process.restartable();
 
         result
     }
@@ -498,6 +498,12 @@ impl Process {
 
         self.context.capture(key, &response);
         Ok(response)
+    }
+
+    /// Whether a failed call may restart this plugin: it runs one call at a time, or its output
+    /// already ended, so no other call is cut off.
+    fn restartable(&self) -> bool {
+        self.inner.parallel <= 1 || self.inner.line().ended()
     }
 
     /// The slots for calls that run at once, when both the plugin and CALLS allow more than

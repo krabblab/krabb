@@ -547,6 +547,10 @@ where
                         Request::Call { method, .. } | Request::Note { method, .. } => method.as_str(),
                     };
 
+                    // Handlers that already replied still count until collected, which would
+                    // refuse the next call to a plugin that takes one at a time.
+                    while workers.try_join_next().is_some() {}
+
                     if workers.len() >= limit
                         && !matches!(method, "hello" | "ping" | "shutdown")
                     {

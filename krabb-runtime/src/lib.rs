@@ -427,6 +427,10 @@ impl Workspace {
         }
     }
 
+    fn holds(&self) -> bool {
+        self.held.try_lock().map_or(true, |held| held.is_some())
+    }
+
     async fn release(&self) {
         *self.held.lock().await = None;
     }

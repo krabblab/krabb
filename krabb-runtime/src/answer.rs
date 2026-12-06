@@ -894,7 +894,9 @@ pub(crate) async fn answer_with_registry(
                 *call,
                 queued,
                 deadline,
-                plugins.config.concurrency.calls(),
+                // A step holding its workspace never waits for a parallel slot that a step
+                // waiting for this workspace may hold.
+                if registry.workspace.holds() { 1 } else { plugins.config.concurrency.calls() },
             ) => result?,
         };
 

@@ -4,13 +4,16 @@
 
 use super::*;
 
-/// Frames one call may have waiting before the plugin waits for it to read.
-const WAITING: usize = 64;
+/// Frames one call may leave unread; a call that falls further behind ends, so a slow reader
+/// never holds up the other calls on the line.
+const WAITING: usize = 1_024;
 
-/// How long a call may leave its frames unread before the line gives up on it.
-const STALLED: Duration = Duration::from_secs(30);
-
-type Sender = mpsc::Sender<Value>;
+/// Where a call's frames go, and how many of them it has not read yet.
+#[derive(Clone)]
+struct Sender {
+    frames: mpsc::UnboundedSender<Value>,
+    unread: Arc<AtomicUsize>,
+}
 
 /// The key a plugin that runs calls in parallel adds to each event and host request, naming the
 /// call it belongs to.
@@ -31,7 +34,7 @@ type Output = Box<dyn AsyncWrite + Unpin + Send>;
 #[derive(Default)]
 struct Routes {
     /// Calls in flight, oldest first, with where their frames go.
-    calls: Vec<(u64, mpsc::Sender<Value>)>,
+    calls: Vec<(u64, Sender)>,
     /// The call each request from the plugin belongs to, so a later cancellation finds it.
     requests: BTreeMap<u64, u64>,
     /// Why the plugin's output ended, once it has.
@@ -42,7 +45,8 @@ struct Routes {
 /// stop a call nobody waits for any more.
 pub(super) struct Frames {
     id: u64,
-    receiver: mpsc::Receiver<Value>,
+    receiver: mpsc::UnboundedReceiver<Value>,
+    unread: Arc<AtomicUsize>,
     routes: Arc<SyncMutex<Routes>>,
     output: Arc<tokio::sync::Mutex<Option<Output>>>,
     done: bool,
@@ -51,6 +55,7 @@ pub(super) struct Frames {
 impl Frames {
     pub async fn next(&mut self) -> Result<Value> {
         if let Some(value) = self.receiver.recv().await {
+            self.unread.fetch_sub(1, Ordering::Relaxed);
             return Ok(value);
         }
 
@@ -133,13 +138,15 @@ impl Line {
             id = self.next.fetch_add(1, Ordering::Relaxed);
         }
 
-        let (sender, receiver) = mpsc::channel(WAITING);
+        let (frames, receiver) = mpsc::unbounded_channel();
+        let unread = Arc::new(AtomicUsize::new(0));
 
-        routes.calls.push((id, sender));
+        routes.calls.push((id, Sender { frames, unread: Arc::clone(&unread) }));
 
         Ok(Frames {
             id,
             receiver,
+            unread,
             routes: Arc::clone(&self.routes),
             output: Arc::clone(&self.output),
             done: false,
@@ -475,12 +482,13 @@ async fn route(mut input: impl AsyncBufRead + Unpin, routes: Arc<SyncMutex<Route
             Ok(value) => {
                 let Some((call, value, sender)) = deliver(&routes, value) else { continue };
 
-                // A slow reader slows the plugin, as a pipe would, and ends its call only when it
-                // stops reading altogether.
-                if timeout(STALLED, sender.send(value)).await.is_err() {
+                let full = sender.unread.fetch_add(1, Ordering::Relaxed) >= WAITING;
+
+                if full || sender.frames.send(value).is_err() {
                     lock(&routes).calls.retain(|(id, _)| *id != call);
                 }
             }
+
             Err(error) => break error.to_string(),
         }
     };
