@@ -11,10 +11,10 @@ Versions express dependency and product priority; milestone due dates are target
 that keep releases in order, not promises. Ship useful increments within each
 milestone. The first public release, v0.1, must be useful without a source checkout:
 install official binaries, configure a single Krabbling, and interact through a
-channel or client. Each later release keeps one topic: operations, media, embedded
-devices, agents, the ecosystem, and stabilization. A release ships when all its parts
-meet their acceptance; parts may land earlier as increments. v0.7 is the planned
-final release series before v1.0.
+channel or client. Each later release keeps one topic: operations, media,
+embedded devices, agents, the ecosystem, and stabilization. A release ships when
+all its parts meet their acceptance; parts may land earlier as increments. v0.7 is
+the planned final release series before v1.0.
 
 ## Table Of Contents
 
