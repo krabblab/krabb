@@ -61,11 +61,34 @@ pub struct Plan {
 
 #[derive(Debug)]
 pub enum Error {
-    Newer { found: u32, supported: u32 },
+    Newer {
+        found: u32,
+        supported: u32,
+    },
     Busy,
     Invalid(String),
-    Step { name: &'static str, source: io::Error },
+    Step {
+        name: &'static str,
+        source: io::Error,
+    },
+    /// The recovery point could not be saved, so nothing was migrated.
+    Unsaved(io::Error),
+    /// The home could not be put back from its recovery point, which stays for the next try.
+    /// FAILED says what went wrong first, when a step or the marker did.
+    Stuck {
+        failed: Option<String>,
+        source: Box<Error>,
+    },
     Io(io::Error),
+}
+
+/// The one thing to do after SOURCE, which differs when the disk is full.
+fn next_step(source: &io::Error) -> &'static str {
+    if source.kind() == io::ErrorKind::StorageFull {
+        "Free some disk space, then try again."
+    } else {
+        "Try again."
+    }
 }
 
 impl fmt::Display for Error {
@@ -84,6 +107,36 @@ impl fmt::Display for Error {
                 write!(formatter, "Migration \"{name}\" failed and was rolled back: {source}")
             }
 
+            Self::Unsaved(source) => write!(
+                formatter,
+                "The recovery point could not be saved, so nothing was migrated: {source}. {}",
+                next_step(source)
+            ),
+
+            Self::Stuck { failed, source } => {
+                if let Some(failed) = failed {
+                    write!(formatter, "{failed} ")?;
+                }
+
+                let detail = source.to_string();
+                let detail = detail.trim_end_matches('.');
+
+                // A damaged journal or recovery point already says to restore from a backup.
+                let next = match source.as_ref() {
+                    Self::Io(error) | Self::Unsaved(error) => next_step(error),
+                    _ if detail.contains("from a backup") => "",
+                    _ => "Try again.",
+                };
+
+                write!(
+                    formatter,
+                    "The home could not be put back from its recovery point: {detail}. The \
+                     recovery point stays in {BACKUP}, and the daemon does not start until it is \
+                     restored.{}{next}",
+                    if next.is_empty() { "" } else { " " }
+                )
+            }
+
             Self::Io(error) => write!(formatter, "{error}"),
         }
     }
@@ -92,7 +145,8 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Step { source, .. } | Self::Io(source) => Some(source),
+            Self::Step { source, .. } | Self::Unsaved(source) | Self::Io(source) => Some(source),
+            Self::Stuck { source, .. } => Some(source.as_ref()),
             _ => None,
         }
     }
@@ -109,7 +163,12 @@ impl From<Error> for io::Error {
         let kind = match &error {
             Error::Newer { .. } | Error::Invalid(_) => io::ErrorKind::InvalidData,
             Error::Busy => io::ErrorKind::WouldBlock,
-            Error::Step { source, .. } | Error::Io(source) => source.kind(),
+
+            Error::Step { source, .. } | Error::Unsaved(source) | Error::Io(source) => {
+                source.kind()
+            }
+
+            Error::Stuck { .. } => io::ErrorKind::Other,
         };
 
         io::Error::new(kind, error.to_string())
@@ -182,30 +241,67 @@ pub fn migrate(root: &Path, registry: &Registry) -> Result<Plan, Error> {
         }
     }
 
-    let entries = recovery::save(root, &root.join(BACKUP), &paths)?;
+    // Without a journal, the next run discards a half-saved recovery point and starts over.
+    let entries =
+        recovery::save(root, &root.join(BACKUP), &paths).map_err(|error| unsaved(root, error))?;
 
-    journal::write(root, &journal::Journal { from: plan.from, to: plan.to, paths: entries })?;
+    // A save can fail after the journal is already in place, which must then go first, or the
+    // next run would look for the recovery point this removes.
+    if let Err(error) =
+        journal::write(root, &journal::Journal { from: plan.from, to: plan.to, paths: entries })
+    {
+        return Err(match journal::remove(root) {
+            Ok(()) => unsaved(root, error),
+            Err(_) => Error::Stuck { failed: None, source: Box::new(error) },
+        });
+    }
 
     for step in steps {
         if let Err(source) = (step.apply)(root) {
-            restore_unlocked(root)?;
+            let failed = Error::Step { name: step.name, source };
 
-            return Err(Error::Step { name: step.name, source });
+            return Err(roll_back(root, failed));
         }
     }
 
     let marker = serde_json::to_vec(&Marker { schema: plan.to }).map_err(io::Error::other)?;
 
     if let Err(error) = krabb_file::save(root.join(MARKER), marker) {
-        restore_unlocked(root)?;
-
-        return Err(error.into());
+        return Err(roll_back(root, Error::Io(error)));
     }
 
     journal::remove(root)?;
     recovery::remove(&root.join(BACKUP))?;
 
     Ok(plan)
+}
+
+/// The recovery point failure SOURCE, as the error that says nothing was migrated. The partial
+/// copy goes, since it holds the space a full disk needs back.
+fn unsaved(root: &Path, source: Error) -> Error {
+    let _ = recovery::remove(&root.join(BACKUP));
+
+    match source {
+        Error::Io(error) => Error::Unsaved(error),
+        other => other,
+    }
+}
+
+/// Puts the home back after FAILED, keeping both errors when that fails too.
+fn roll_back(root: &Path, failed: Error) -> Error {
+    // Only a failed restore leaves the home changed; a cleanup after it repeats on the next run.
+    let source = match restore_unlocked(root) {
+        Err(Error::Stuck { source, .. }) => source,
+        Ok(_) | Err(_) => return failed,
+    };
+
+    // A step's own message says it was rolled back, which is what just failed.
+    let failed = match failed {
+        Error::Step { name, source } => format!("Migration \"{name}\" failed: {source}."),
+        other => format!("{other}."),
+    };
+
+    Error::Stuck { failed: Some(failed), source }
 }
 
 /// Restores the recovery point of an interrupted migration; returns whether one existed.
@@ -218,13 +314,18 @@ pub fn restore(root: &Path) -> Result<bool, Error> {
 fn restore_unlocked(root: &Path) -> Result<bool, Error> {
     let backup = root.join(BACKUP);
 
-    let Some(journal) = journal::read(root)? else {
+    // Nothing is restored while the journal cannot be read, so the home stays as it is.
+    let stuck = |source| Error::Stuck { failed: None, source: Box::new(source) };
+
+    let Some(journal) = journal::read(root).map_err(stuck)? else {
         recovery::remove(&backup)?;
         return Ok(false);
     };
 
-    recovery::restore(root, &backup, &journal.paths)?;
+    recovery::restore(root, &backup, &journal.paths).map_err(stuck)?;
+
     journal::remove(root)?;
+
     recovery::remove(&backup)?;
 
     Ok(true)
