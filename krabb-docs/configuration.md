@@ -499,6 +499,11 @@ enabled and the sender is authorized. Use `approval = "prompt"` or
 `approval = "auto"` to enable channel tools. Scheduled tasks capture these
 effective permissions when created and use them for their later runs.
 
+`search = true` or `false` allows or forbids the provider's own web search for everyone
+in a channel or client, and a role's own `search`, such as `[roles.member] search = true`,
+decides for that role. Left unset, presets from `standard` up allow it. See
+[Search](providers.md#search).
+
 `updates` sets how often long work reports progress: `quiet` (the default, at
 most 5 updates per turn or task step), `frequent` (half the quiet intervals,
 tasks still at most every 2 minutes), or `off`, which also skips the routing

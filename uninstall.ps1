@@ -62,6 +62,7 @@ $bin = if ($env:KRABB_PREFIX) {
 }
 $krabb = Join-Path $bin "krabb.exe"
 $daemon = Join-Path $bin "krabb-daemon.exe"
+$launcher = Join-Path $bin "krabb-launcher.exe"
 $definition = Join-Path $profileRoot "krabb-service.xml"
 $label = "it.airscript.krabb"
 $removed = [Collections.Generic.List[string]]::new()
@@ -90,15 +91,18 @@ if ($service) {
     }
 }
 
-# Without an administrator the background service is a logon task, whose daemon starts itself
-# again when it ends, so only a task that runs this installation's daemon is this installation's.
+# Without an administrator the background service is a logon task, whose launcher starts the
+# daemon again when it ends, so only a task that runs this installation's launcher, or its daemon
+# as earlier releases did, is this installation's.
 $task = Get-ScheduledTask -TaskName Krabb -ErrorAction SilentlyContinue
 $taskRuns = if ($task) {
     (@($task.Actions) | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join " "
 } else {
     ""
 }
-$ownedTask = [bool]$task -and $taskRuns.IndexOf($daemon, [StringComparison]::OrdinalIgnoreCase) -ge 0
+$ownedTask = [bool]$task -and ($launcher, $daemon | Where-Object {
+    $taskRuns.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -ge 0
+})
 
 if ($task -and -not $ownedTask) { $kept.Add("the Krabb logon task, which runs another installation") }
 
@@ -368,12 +372,13 @@ if ($ownedTask) {
 }
 
 # A daemon started by hand keeps running, so stop the ones started from this installation only. A
-# supervising daemon starts its child again, so this repeats until none is left.
+# launcher, or an earlier release's supervising daemon, starts its daemon again, so this repeats
+# until none is left.
 $deadline = (Get-Date).AddSeconds(10)
 
 do {
-    $running = @(Get-Process -Name krabb-daemon -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and [string]::Equals($_.Path, $daemon, [StringComparison]::OrdinalIgnoreCase) })
+    $running = @(Get-Process -Name krabb-launcher, krabb-daemon -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and ($launcher, $daemon -contains $_.Path) })
 
     foreach ($process in $running) {
         Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
@@ -383,6 +388,7 @@ do {
 
 Remove-Krabb $krabb
 Remove-Krabb $daemon
+Remove-Krabb $launcher
 Remove-Krabb (Join-Path $bin ".krabb-channel.json")
 
 foreach ($folder in $bin, (Split-Path $bin)) {

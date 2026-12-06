@@ -24,7 +24,7 @@ interactive = false
 
 [protocol]
 major = 0
-minor = 2
+minor = 3
 
 [setup.KRABB_CODEX_CONTEXT_LENGTH]
 label = "Context length"

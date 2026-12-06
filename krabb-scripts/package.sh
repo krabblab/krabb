@@ -121,6 +121,13 @@ for name in "${names[@]}"; do
         [[ -f "$daemon" ]] || daemon="$release/krabb-daemon.exe"
         [[ -f "$daemon" ]] || die "Built binary 'krabb-daemon' was not found for '$target'."
         cp "$daemon" "$package_dir/bin/"
+
+        # Windows runs the logon task through a windowless launcher.
+        if [[ "$target" == *-pc-windows-* ]]; then
+            launcher="$release/krabb-launcher.exe"
+            [[ -f "$launcher" ]] || die "Built binary 'krabb-launcher' was not found for '$target'."
+            cp "$launcher" "$package_dir/bin/"
+        fi
     elif [[ -n "$commit" ]]; then
         { printf 'commit = "%s"\n' "$commit"; cat "$(manifest_for "$name")"; } \
             > "$package_dir/krabb-plugin.toml"

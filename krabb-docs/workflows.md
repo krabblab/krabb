@@ -161,7 +161,8 @@ if ($actual -ne $expected) { throw "Checksum verification failed for $archive." 
 Expand-Archive -Force $archive -DestinationPath krabb
 $bin = Join-Path $env:LOCALAPPDATA "Krabb\bin"
 New-Item -ItemType Directory -Force $bin | Out-Null
-Get-ChildItem krabb -Recurse -Include krabb.exe, krabb-daemon.exe | Copy-Item -Destination $bin
+Get-ChildItem krabb -Recurse -Include krabb.exe, krabb-daemon.exe, krabb-launcher.exe |
+    Copy-Item -Destination $bin
 
 $path = [Environment]::GetEnvironmentVariable("Path", "User")
 
