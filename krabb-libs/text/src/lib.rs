@@ -3,6 +3,7 @@
 mod citation;
 pub mod commit;
 pub mod listing;
+pub mod reply;
 pub mod tree;
 
 pub use citation::citation;

@@ -215,10 +215,10 @@ async fn replace_with_commit(
             return Err(superseded(&id));
         }
 
-        // Nothing runs this plugin, so its replacement only has to start before promotion.
-        let candidate = verified.start().await?;
+        // Nothing runs this plugin, so its replacement only has to pass the start check.
+        trial::run(&root, &id, &verified).await?;
+
         let promoted = replacement.promote(&root, &id, &mut commit);
-        let _ = candidate.stop().await;
 
         drop(guard);
         promoted?;
@@ -263,6 +263,12 @@ async fn replace_with_commit(
         );
 
         return Err(restore(plugins, &mut slot, &live, &id, error.into()).await);
+    }
+
+    // The real start follows only a check in a scratch home, so a version that cannot start
+    // never reads or migrates the state the restored version keeps.
+    if let Err(error) = trial::run(&root, &id, &verified).await {
+        return Err(restore(plugins, &mut slot, &live, &id, error).await);
     }
 
     let mut candidate = match verified.start().await {
