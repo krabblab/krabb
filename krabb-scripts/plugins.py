@@ -32,6 +32,10 @@ stale REGISTRY
 withdraw REGISTRY ID VERSION REASON
     Mark a published version as withdrawn, then rebuild the index.
 
+protocol REGISTRY COMMIT MAJOR.MINOR
+    Record MAJOR.MINOR as the protocol of every published version built from COMMIT or a
+    commit after it, then rebuild the index. Run it from a checkout that has COMMIT.
+
 KRABB_REGISTRY_USER and KRABB_REGISTRY_TOKEN authenticate registry reads; pushes use the
 credentials from `oras login`.
 """
@@ -243,10 +247,28 @@ def body(response, limit):
     return response.read(limit)
 
 
+def spoken(root=ROOT):
+    """The plugin protocol the code at ROOT speaks, as `major.minor`, or None outside it."""
+
+    path = root / 'krabb-core' / 'src' / 'types.rs'
+
+    if not path.is_file():
+        return None
+
+    match = re.search(r'CURRENT: Self = Self \{ major: (\d+), minor: (\d+) \}', path.read_text())
+
+    # A check that silently stopped reading the protocol would let manifests drift again.
+    if not match:
+        raise Failure(f'Cannot read Protocol::CURRENT from {path}; update spoken() to match.')
+
+    return f'{match[1]}.{match[2]}'
+
+
 def manifests(root=ROOT):
     """Every official plugin manifest by ID."""
 
     found = {}
+    current = spoken(root)
 
     for path in sorted((root / 'krabb-plugins').rglob('krabb-plugin.toml')):
         if 'target' in path.relative_to(root).parts:
@@ -263,6 +285,17 @@ def manifests(root=ROOT):
 
         if not VERSION.fullmatch(manifest['version']):
             raise Failure(f"Plugin {plugin} has an invalid version: {manifest['version']}.")
+
+        # The index tells older hosts which versions they can load, so it must not drift from
+        # the protocol the plugin's own code reports.
+        protocol = manifest.get('protocol') or {}
+        declared = f"{protocol.get('major')}.{protocol.get('minor')}"
+
+        if current and declared != current:
+            raise Failure(
+                f'Plugin {plugin} declares protocol {declared}, but its code speaks {current}; '
+                'set [protocol] in its manifest to match.'
+            )
 
         if 'krabb' in manifest and not VERSION.fullmatch(str(manifest['krabb'])):
             raise Failure(f"Plugin {plugin} names an invalid Krabb version: {manifest['krabb']}.")
@@ -717,6 +750,86 @@ def withdraw(reference, plugin, version, reason):
     index(registry)
 
 
+def known(commit, root=ROOT):
+    """Whether the checkout at ROOT has COMMIT."""
+
+    result = subprocess.run(['git', 'cat-file', '-e', f'{commit}^{{commit}}'],
+                            capture_output=True, cwd=root, check=False)
+
+    return result.returncode == 0
+
+
+def descends(commit, ancestor, root=ROOT):
+    """Whether COMMIT is ANCESTOR or comes after it in the checkout at ROOT."""
+
+    result = subprocess.run(['git', 'merge-base', '--is-ancestor', ancestor, commit],
+                            capture_output=True, cwd=root, check=False)
+
+    if result.returncode > 1:
+        raise Failure(f'Git cannot compare {commit} with {ancestor}; fetch the full history.')
+
+    return result.returncode == 0
+
+
+def number(value):
+    """A `major.minor` protocol as a pair that orders like the protocol does."""
+
+    major, minor = value.split('.')
+
+    return int(major), int(minor)
+
+
+def protocol(reference, ancestor, value, root=ROOT):
+    """Records VALUE as the protocol of every published version built from ANCESTOR or later.
+
+    Versions record the commit they were built from, so only those whose code speaks the
+    newer protocol change; one without a commit predates it. A protocol is only ever raised,
+    and every version is decided before any is pushed, so a run never stops halfway."""
+
+    if not re.fullmatch(r'[0-9]+\.[0-9]+', value) or not re.fullmatch(r'[0-9a-f]{40}', ancestor):
+        raise Failure('Give a full 40-character commit and a protocol such as 0.3.')
+
+    if not known(ancestor, root):
+        raise Failure(f'The checkout has no commit {ancestor}; fetch the full history.')
+
+    registry = Registry(reference)
+    pending = []
+
+    for tag in sorted(tag for tag in registry.tags() if tag != INDEX_TAG):
+        manifest = registry.manifest(tag)
+        entry = release(tag, manifest)
+
+        if entry is None or 'commit' not in entry[1]:
+            continue
+
+        recorded = manifest['annotations'].get(PROTOCOL, '0.0')
+        commit = entry[1]['commit']
+
+        if number(recorded) >= number(value):
+            continue
+
+        if not known(commit, root):
+            print(f'[WARN] Skipped {tag}: the checkout has no commit {commit}.')
+            continue
+
+        if descends(commit, ancestor, root):
+            pending.append((tag, manifest))
+
+    for tag, manifest in pending:
+        manifest['annotations'][PROTOCOL] = value
+
+        with tempfile.TemporaryDirectory(prefix='krabb-protocol-') as directory:
+            Path(directory, 'manifest.json').write_text(json.dumps(manifest))
+
+            oras(['manifest', 'push', '--media-type', OCI_MANIFEST, f'{reference}:{tag}',
+                  'manifest.json'], directory, f'Correcting {tag} failed')
+
+    print(f'[INFO] Recorded protocol {value} for {len(pending)} version(s).')
+    index(registry)
+
+    return [tag for tag, _ in pending]
+
+
 def pullable(registry, digests):
     """Confirms that an anonymous client can download every blob, as Krabb does."""
 
@@ -774,6 +887,8 @@ def main(arguments):
                 print(str(stale(Registry(registry))).lower())
             case ['withdraw', registry, plugin, version, reason]:
                 withdraw(registry, plugin, version, reason)
+            case ['protocol', registry, ancestor, value]:
+                protocol(registry, ancestor, value)
             case _:
                 print(__doc__.strip(), file=sys.stderr)
                 return 2
