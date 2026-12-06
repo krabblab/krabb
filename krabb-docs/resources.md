@@ -41,18 +41,19 @@ and background waits, peak memory, storage growth, and recovery. Memory and CPU 
 read on Linux only. Every push to `main` records the report in CI as a trend;
 shared runners vary, so those runs are not resource claims.
 
-Reference results, measured on a 4-core Arm Neoverse-N1 at 2.0 GHz with 7 GB of RAM
+Reference results, measured on a 4-core Arm Neoverse-N1 at 2.0 GHz with 8 GiB of RAM
 running Ubuntu 26.04 (Krabb 0.1.0):
 
 | Measurement                                      |         Result |
 | ------------------------------------------------ | -------------: |
-| Startup until the daemon answers                 |         101 ms |
+| Startup until the daemon answers                 |         107 ms |
 | Idle memory: daemon, scripted model plugin       | 22 MiB, 15 MiB |
-| Control acknowledgement, p50 and p95             |   11 ms, 25 ms |
-| Background wait before a step, p50 and p95       |  0.7 s, 20.9 s |
-| Foreground wait under that load, p50 and p95     |  3.5 s, 13.7 s |
-| Daemon memory after each of the 3 rounds         | 24, 24, 24 MiB |
-| Restart after a crash; interrupted tasks running |  128 ms; 2.4 s |
+| Control acknowledgement, p50 and p95             |   12 ms, 46 ms |
+| Background wait before a step, p50 and p95       |  0.6 s, 10.8 s |
+| Foreground wait under that load, p50 and p95     |  1.9 s, 19.7 s |
+| Daemon memory after each of the 3 rounds         | 23, 23, 23 MiB |
+| Restart after a crash; interrupted tasks running |  136 ms; 2.4 s |
 
-Foreground questions and queued background steps currently wait behind busy
-workers; fairer sharing of the workers is planned.
+The long waits have one cause: Krabb sends one model call at a time to each
+provider, so a question waits behind background steps on the same provider.
+Parallel calls per provider are planned.
