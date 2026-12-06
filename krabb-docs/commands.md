@@ -418,6 +418,13 @@ channel's configured `owner` can use it, and the same goes for changing access w
 after the same sender repeats it with the four-digit code it returns, within two
 minutes.
 
+Every reply has the same shape everywhere: a title, a tree of entries like the CLI's, and
+an optional closing line. Channels show the tree in a monospace block, so it stays aligned,
+and a reply too long for one message arrives in several, each with its title and only whole
+entries. The TUI answers `/access` and `/task` with the same replies as the channels. Local
+clients that run commands through the daemon's `command.run` get the text and the same reply
+as data (`title`, `branches` with `label` and `details`, and `note`) to draw it themselves.
+
 `/compact` replaces all but the last two exchanges with a summary in what the model
 sees; the stored history is unchanged. Messages from other chats on the channel are
 received while it summarizes and answered right after. `/again` removes the latest reply

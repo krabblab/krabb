@@ -4166,6 +4166,23 @@ done
         assert!(busy.contains(krabb_core::types::SESSION_BUSY), "{busy}");
     }
 
+    #[tokio::test]
+    async fn command_replies_reach_clients_as_text_and_as_the_same_structured_reply() {
+        let state = state_at("command-reply");
+        let params = json!({"client": "tui", "session": "tui-reply", "text": "/status"});
+        let request = IpcRequest::call(1, "secret", "command.run", params);
+        let result = super::command(&request, &state).await.result.unwrap();
+
+        let reply: krabb_text::reply::Reply =
+            serde_json::from_value(result["reply"].clone()).unwrap();
+
+        assert_eq!(result["handled"], true);
+        assert_eq!(result["text"], reply.text());
+        assert_eq!(reply.title, Some(format!("Krabb {}", crate::VERSION)));
+        assert!(reply.branches[0].label.starts_with("Intelligence: "), "{reply:?}");
+        assert!(result["text"].as_str().unwrap().contains("\n└─ Conversation: new conversation"));
+    }
+
     pub(super) fn state_at(label: &str) -> State {
         let path = test_store_path(label);
         let thread = std::thread::current()

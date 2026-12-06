@@ -7513,7 +7513,8 @@ mod tests {
 
         assert!(slow.ends_with("The daemon did not respond in time."), "{slow}");
         assert!(super::shared("/hatch undo") && !super::shared("/hatchet"));
-        assert!(!super::shared("/help session"));
+        assert!(super::shared("/access") && super::shared("/task cancel t1"));
+        assert!(!super::shared("/help session") && !super::shared("/tasks"));
 
         for line in ["/nonsense now", "/offline"] {
             let unknown = super::shared_command("home", "tui-main", line, host).await;

@@ -308,7 +308,13 @@ async fn channel_commands_reply_once_without_reaching_the_model() {
         let store = fixture.sessions.lock().unwrap();
 
         assert_eq!(store.outbox.len(), 1);
-        assert!(store.outbox[0].text.contains("Intelligence: openai / default-model"));
+        assert_eq!(
+            store.outbox[0].text,
+            format!(
+                "Krabb {VERSION}\n```\n├─ Intelligence: openai / default-model\n└─ \
+                 Conversation: idle, 1 message\n```"
+            )
+        );
         assert_eq!((store.outbox[0].chat.as_str(), store.outbox[0].private), ("7", true));
     }
 
@@ -1022,4 +1028,30 @@ async fn the_personality_tool_changes_the_files_after_one_retry() {
         undone,
         "I'm back to my previous personality.\nAsk me to undo it again to switch back."
     );
+}
+
+#[test]
+fn a_long_reply_reaches_a_channel_in_parts_split_between_whole_branches() {
+    let reply = (0..60)
+        .fold(Reply::new("Active plugins:"), |reply, index| {
+            reply.branch(format!("plugin-{index}"), vec!["model, tool, memory, store".into()])
+        })
+        .note("Send /plugin again later.");
+
+    let parts = pieces(&reply);
+
+    assert!(parts.len() > 1, "{parts:?}");
+
+    for part in &parts {
+        assert!(part.chars().count() <= PART, "{part}");
+        assert!(part.starts_with("Active plugins:\n```\n"), "{part}");
+
+        // Each part closes its own code block, so no branch spills into the next message.
+        assert_eq!(part.matches("```").count(), 2, "{part}");
+    }
+
+    let branches = parts.iter().map(|part| part.matches("plugin-").count()).sum::<usize>();
+
+    assert_eq!(branches, 60);
+    assert!(parts.last().unwrap().ends_with("```\nSend /plugin again later."));
 }

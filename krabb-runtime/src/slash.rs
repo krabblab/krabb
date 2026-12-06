@@ -158,7 +158,7 @@ impl Intake {
     ) -> Result<(), PluginError> {
         let mut store = host.sessions.lock().map_err(|_| state::POISONED)?;
 
-        for (index, part) in reply.parts(PART).into_iter().enumerate() {
+        for (index, text) in pieces(&reply).into_iter().enumerate() {
             let key = if index == 0 { key.clone() } else { format!("{key}-{index}") };
 
             store.queue_delivery(
@@ -167,7 +167,7 @@ impl Intake {
                 self.chat.clone(),
                 event["private"] == true,
                 self.thread.clone(),
-                part.markdown(),
+                text,
             )?;
         }
 
@@ -178,6 +178,11 @@ impl Intake {
 /// The longest part of a command reply in one message, under Discord's 2,000 characters, the
 /// smallest limit of the channels, so no platform splits a reply inside a branch.
 const PART: usize = 1_900;
+
+/// REPLY as the channel messages that carry it, each within `PART`.
+fn pieces(reply: &Reply) -> Vec<String> {
+    reply.parts(PART).iter().map(Reply::markdown).collect()
+}
 
 /// What a channel event's slash command left for the bridge to do.
 pub(crate) enum Command {
