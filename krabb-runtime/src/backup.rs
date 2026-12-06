@@ -6,6 +6,7 @@
 //! copied with `--offline`. Credentials stay out unless `--include-secrets` seals them under a
 //! passphrase, since their key lives in this machine's keyring.
 
+mod catalog;
 mod seal;
 
 #[cfg(test)]
@@ -30,6 +31,7 @@ type Error = PluginError;
 
 pub(crate) const FORMAT: &str = "krabb.backup.v1";
 const MANIFEST: &str = "manifest.json";
+const MANIFEST_LIMIT: u64 = 64 * 1024 * 1024;
 const SECRETS: &str = "secrets.json";
 
 /// Where backups go by default, inside the data folder, which a backup never copies.
@@ -72,6 +74,12 @@ pub(crate) enum Command {
     Verify(PathArgs),
     #[command(about = "Replace this home with a backup.")]
     Restore(RestoreArgs),
+    #[command(about = "List the backups in the backups folder, newest first.")]
+    List(catalog::ListArgs),
+    #[command(about = "Show what a backup holds, without restoring it.")]
+    Show(PathArgs),
+    #[command(about = "Delete one backup from the backups folder.")]
+    Remove(catalog::RemoveArgs),
     #[command(about = "Delete all but the newest backups in the backups folder.")]
     Prune(PruneArgs),
 }
@@ -129,13 +137,13 @@ pub(crate) struct CreateArgs {
 
 #[derive(clap::Args, Debug)]
 pub(crate) struct PathArgs {
-    #[arg(value_name = "FOLDER", help = "The backup folder.")]
+    #[arg(value_name = "BACKUP", help = "The backup's name in the backups folder, or its path.")]
     pub path: PathBuf,
 }
 
 #[derive(clap::Args, Debug)]
 pub(crate) struct RestoreArgs {
-    #[arg(value_name = "FOLDER", help = "The backup folder.")]
+    #[arg(value_name = "BACKUP", help = "The backup's name in the backups folder, or its path.")]
     pub path: PathBuf,
     #[arg(short, long, help = "Replace the home without asking.")]
     pub yes: bool,
@@ -195,12 +203,29 @@ pub(crate) async fn run(command: Command, json: bool) -> Result<(), Error> {
         }
 
         Command::Verify(args) => {
-            let manifest = verify(&args.path)?;
+            let path = catalog::find(layout.data(), &args.path)?;
+            let manifest = verify(&path)?;
 
-            report(json, &verified(&args.path, &manifest))
+            report(json, &verified(&path, &manifest))
         }
 
-        Command::Restore(args) => restore_here(&layout, &args, json).await,
+        Command::List(args) => {
+            let backups = catalog::listed(layout.data())?;
+
+            report(json, &catalog::list(&backups, &args)?)
+        }
+
+        Command::Show(args) => {
+            report(json, &catalog::show(&catalog::find(layout.data(), &args.path)?)?)
+        }
+
+        Command::Remove(args) => catalog::remove(layout.data(), &args, json),
+
+        Command::Restore(args) => {
+            let path = catalog::find(layout.data(), &args.path)?;
+
+            restore_here(&layout, &RestoreArgs { path, ..args }, json).await
+        }
 
         Command::Prune(args) => {
             let keep = match args.keep {
@@ -224,7 +249,7 @@ pub(crate) async fn run(command: Command, json: bool) -> Result<(), Error> {
                 return Ok(());
             }
 
-            report(json, &pruned(&prune(&doomed)?, keep))
+            report(json, &pruned(&prune(layout.data(), &doomed)?, keep))
         }
     }
 }
@@ -273,7 +298,7 @@ async fn create_here(layout: &Layout, args: CreateArgs) -> Result<(PathBuf, Mani
             let doomed = old(layout.data(), config.backups.keep)
                 .map(|doomed| doomed.into_iter().filter(|path| *path != destination).collect());
 
-            if let Err(error) = doomed.and_then(|doomed: Vec<_>| prune(&doomed)) {
+            if let Err(error) = doomed.and_then(|doomed: Vec<_>| prune(layout.data(), &doomed)) {
                 eprintln!("Older backups were not deleted: {error}");
             }
         }
@@ -337,17 +362,28 @@ fn stamped(name: &str) -> bool {
             .all(|(index, byte)| matches!(index, 8 | 15) || byte.is_ascii_digit())
 }
 
-/// Deletes the backups DOOMED names and returns them; one already gone counts as deleted.
-fn prune(doomed: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
-    for path in doomed {
-        match fs::remove_dir_all(path) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+/// Deletes the backups DOOMED names in DATA's backups folder and returns those deleted; one
+/// already gone counts as deleted, and one being written or restored waits for the next prune.
+fn prune(data: &Path, doomed: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
+    let mut removed = Vec::new();
 
-            _ => {}
-        }
+    for path in doomed {
+        let name = path.file_name().map(|name| name.to_string_lossy().into_owned());
+        let Some(name) = name else { continue };
+
+        // One being written or restored waits for the next prune.
+        let held = match catalog::take(data, path) {
+            Ok(held) => held,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.into()),
+        };
+
+        catalog::delete(data, path, &name)?;
+        drop(held);
+        removed.push(path.clone());
     }
 
-    Ok(doomed.to_vec())
+    Ok(removed)
 }
 
 fn pruned(removed: &[PathBuf], keep: usize) -> (String, Value) {
@@ -396,6 +432,8 @@ pub(crate) fn create(
     {
         return Err("A backup inside the data folder must go in its backups folder.".into());
     }
+
+    let _held = catalog::hold(layout.data(), destination)?;
 
     fs::create_dir_all(destination)?;
     crate::home::private(destination)?;
@@ -717,7 +755,7 @@ fn passphrase(new: bool) -> Result<String, Error> {
 
 /// Reads the manifest at PATH and checks every file against it.
 pub(crate) fn verify(path: &Path) -> Result<Manifest, Error> {
-    let bytes = krabb_file::load(path.join(MANIFEST), 64 * 1024 * 1024)?.ok_or_else(|| {
+    let bytes = krabb_file::load(path.join(MANIFEST), MANIFEST_LIMIT)?.ok_or_else(|| {
         format!("{} has no {MANIFEST}, so it is not a Krabb backup.", path.display())
     })?;
 
@@ -881,6 +919,8 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
     let manifest = verify(&args.path)?;
     let _lock = crate::offline_lock(layout.data())
         .map_err(|_| "Stop the daemon with `krabb service stop` before restoring a backup.")?;
+
+    let _held = catalog::hold(layout.data(), &args.path)?;
 
     let source = fs::canonicalize(&args.path)?;
     let inside =

@@ -12,6 +12,7 @@ Semantic Versioning.
 - Back up, verify, and restore Krabb with `krabb backup`, credentials sealed by a passphrase.
 - Keep the newest backups automatically, 7 by default, set with `backups.keep`.
 - Start each updated plugin before keeping it, and roll back a version that cannot start.
+- Browse backups with `krabb backup list` and `show`, and delete one with `remove`.
 
 ### Changed
 
