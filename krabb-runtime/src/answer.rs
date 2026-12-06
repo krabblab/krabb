@@ -591,6 +591,8 @@ pub(crate) async fn answer_with_registry(
 
     let mut fix = None;
     let mut section = None;
+    let searches =
+        access::searches(&plugins.config, registry.source.as_ref(), registry.grant.as_ref());
 
     if let Some(source) = &registry.source {
         let installed = installed_plugins(plugins).await;
@@ -605,6 +607,7 @@ pub(crate) async fn answer_with_registry(
             scheduler,
             memory: memory_plugin.is_some() && tools_enabled,
             grants: grants(&plugins.config, source, tools_enabled, schedule_enabled),
+            search: searches,
             background: !registry.execution.interactive(),
             isolated,
             adjustable,
@@ -910,6 +913,12 @@ pub(crate) async fn answer_with_registry(
                 "The request allowance expired before dispatch.".into(),
             )
             .into());
+        }
+
+        // A denial travels with the request, since compaction would otherwise turn search on
+        // for a model that offers it.
+        if profile.search && !searches {
+            inference::forbid_search(&mut request, &profile)?;
         }
 
         let limits = plugins

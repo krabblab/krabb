@@ -16,6 +16,8 @@ pub(crate) struct RoleSetting {
     pub visibility: Option<Visibility>,
     pub files: Option<Files>,
     pub elevation: Option<Elevation>,
+    /// Whether the provider's own web search may run for the role, whatever its preset.
+    pub search: Option<bool>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -29,6 +31,8 @@ struct Table {
     files: Option<Files>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     elevation: Option<Elevation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    search: Option<bool>,
 }
 
 impl From<Table> for RoleSetting {
@@ -38,14 +42,15 @@ impl From<Table> for RoleSetting {
             visibility: table.visibility,
             files: table.files,
             elevation: table.elevation,
+            search: table.search,
         }
     }
 }
 
 impl Serialize for RoleSetting {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if let (Some(preset), None, None, None) =
-            (self.preset, self.visibility, self.files, self.elevation)
+        if let (Some(preset), None, None, None, None) =
+            (self.preset, self.visibility, self.files, self.elevation, self.search)
         {
             return preset.serialize(serializer);
         }
@@ -55,6 +60,7 @@ impl Serialize for RoleSetting {
             visibility: self.visibility,
             files: self.files,
             elevation: self.elevation,
+            search: self.search,
         }
         .serialize(serializer)
     }
@@ -72,7 +78,9 @@ impl<'de> Visitor<'de> for SettingVisitor {
     type Value = RoleSetting;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a preset name or a table of preset, visibility, files, and elevation")
+        formatter.write_str(
+            "a preset name or a table of preset, visibility, files, elevation, and search",
+        )
     }
 
     fn visit_str<E: de::Error>(self, value: &str) -> Result<RoleSetting, E> {
@@ -95,6 +103,8 @@ pub(crate) struct Grant {
     pub visibility: Visibility,
     pub files: Option<Files>,
     pub elevation: Elevation,
+    /// The role's own `search` setting, which beats the section's and the preset's.
+    pub search: Option<bool>,
     pub legacy: bool,
 }
 
@@ -104,6 +114,31 @@ impl Grant {
     pub fn reach(&self) -> Visibility {
         if self.legacy { Visibility::Integration } else { self.visibility }
     }
+}
+
+/// Whether the provider's own web search may run for SOURCE under GRANT. The role's own
+/// `search` setting decides first, then the section's for everyone in it; otherwise every
+/// preset from `standard` up allows it, as does a home without presets.
+pub(crate) fn searches(
+    config: &Config,
+    source: Option<&crate::sharing::Principal>,
+    grant: Option<&Grant>,
+) -> bool {
+    let explicit = match source {
+        Some(crate::sharing::Principal::Channel(id)) => {
+            config.channels.get(id).and_then(|section| section.search)
+        }
+
+        Some(crate::sharing::Principal::Client(id)) => {
+            config.clients.get(id).and_then(|section| section.search)
+        }
+
+        _ => None,
+    };
+
+    grant.and_then(|grant| grant.search).or(explicit).unwrap_or_else(|| {
+        grant.is_none_or(|grant| grant.legacy || grant.preset >= Preset::Standard)
+    })
 }
 
 /// The highest list that names the sender, directly or through one of its platform roles.
@@ -183,6 +218,7 @@ pub(crate) fn layered(config: &Config, role: Role, scope: Scope<'_>) -> Grant {
         visibility: local.visibility.or(global.visibility).unwrap_or(role.visibility()),
         files: local.files.or(global.files).or(preset.files()),
         elevation: local.elevation.or(global.elevation).unwrap_or(preset.elevation()),
+        search: local.search.or(global.search),
         legacy: legacy(config),
     }
 }

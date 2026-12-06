@@ -78,6 +78,8 @@ pub(super) struct Setup<'a> {
     pub scheduler: bool,
     pub memory: bool,
     pub grants: Grants,
+    /// Whether the provider's own web search may run here.
+    pub search: bool,
     pub background: bool,
     pub isolated: bool,
     pub adjustable: bool,
@@ -120,6 +122,7 @@ impl Setup<'_> {
              - Workspace tools: {tools}\n\
              - Schedules: {schedules}\n\
              - Memory: {memory}\n\
+             - Web search: {search}\n\
              - Installed plugins: {plugins}.\n\
              {adjust}`--force` restarts the daemon when a setting needs it. The owner can check the \
              installation with `krabb doctor`, read settings with `krabb config get`, and list \
@@ -130,6 +133,7 @@ impl Setup<'_> {
             tools = status(self.tools, self.tools_blocker(&key)),
             schedules = status(self.schedules, self.schedules_blocker(&key)),
             memory = status(self.memory, self.memory_blocker(&key)),
+            search = self.search_note(&key),
             plugins = self.plugin_list(),
             adjust = if self.adjustable { ADJUST } else { "" },
         );
@@ -141,6 +145,18 @@ impl Setup<'_> {
             sender: None,
             content: vec![Content::Text { text }],
         })
+    }
+
+    /// Search is the provider's own, so a model without it has none and Krabb never substitutes
+    /// another service.
+    fn search_note(&self, key: &str) -> String {
+        if self.search {
+            "allowed; the model has it only when its provider offers native search, and Krabb \
+             never uses another search service."
+                .into()
+        } else {
+            format!("off. Fix: `krabb config set {key}.search=true --force`.")
+        }
     }
 
     fn tools_blocker(&self, key: &str) -> Option<String> {
@@ -398,6 +414,7 @@ mod tests {
             scheduler: true,
             memory: false,
             grants: Grants { tools: false, shell: false, sender: true },
+            search: true,
             background: false,
             isolated: false,
             adjustable: false,
@@ -449,6 +466,14 @@ mod tests {
         assert!(text.contains(
             "- Memory: off, because no memory plugin is installed. Fix: \
              `krabb plugin install memory`."
+        ));
+
+        assert!(text.contains("- Web search: allowed; the model has it only when its provider"));
+
+        let unsearched = render(&Setup { search: false, ..telegram_setup(&telegram, &plugins) });
+
+        assert!(unsearched.contains(
+            "- Web search: off. Fix: `krabb config set channels.telegram.search=true --force`."
         ));
 
         let granted = Grants { tools: true, ..setup.grants };

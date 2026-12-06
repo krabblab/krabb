@@ -142,6 +142,7 @@ mod tests {
             visibility: access::Visibility::Chat,
             files: None,
             elevation: access::Elevation::None,
+            search: None,
             legacy,
         }
     }

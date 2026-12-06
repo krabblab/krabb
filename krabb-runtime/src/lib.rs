@@ -1294,6 +1294,9 @@ struct ClientConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tools: Option<bool>,
     shell: Option<bool>,
+    /// Whether the provider's own web search may run here; unset follows the preset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    search: Option<bool>,
     #[serde(default = "default_tui_theme")]
     theme: bool,
     #[serde(default)]
@@ -1326,6 +1329,7 @@ impl Default for ClientConfig {
             model: None,
             tools: None,
             shell: None,
+            search: None,
             theme: true,
             worktree: false,
             visibility: None,
@@ -1495,6 +1499,9 @@ struct ChannelConfig {
     tools: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shell: Option<bool>,
+    /// Whether the provider's own web search may run here; unset follows the preset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    search: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     preset: Option<access::Preset>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

@@ -5,6 +5,10 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Allow or forbid the provider's own web search per channel or client with `search`.
+
 ### Changed
 
 - `krabb plugin update` previews only version bumps and the changes you approve.

@@ -197,7 +197,9 @@ impl Context {
             limits,
             output: input.generation.map_or(window.output, |value| value.output.min(window.output)),
             summary: input.generation.is_some_and(|value| value.summary),
-            search: profile.search && !input.generation.is_some_and(|value| value.summary),
+            // A turn whose grant forbids search says so in its generation.
+            search: profile.search
+                && input.generation.is_none_or(|value| value.search && !value.summary),
         });
 
         let session =
