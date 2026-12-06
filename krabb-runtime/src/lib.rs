@@ -364,7 +364,9 @@ pub(crate) struct Plugins {
     /// Why each plugin that the daemon could not start failed, redacted and bounded.
     failures: Arc<RwLock<BTreeMap<String, StartFailure>>>,
     loading: Arc<AsyncMutex<()>>,
-    changed: Arc<Notify>,
+    /// A revision bumped whenever a plugin is added, removed, or recomposed. A waiter subscribes
+    /// before it looks at the plugins, so a change in between still wakes it.
+    changed: Arc<watch::Sender<u64>>,
     lifecycle: Arc<RwLock<()>>,
     tasks: Arc<tasks::Signals>,
     workspaces: WorkspaceLocks,
@@ -433,7 +435,7 @@ impl Default for Plugins {
             detached: Arc::new(RwLock::new(BTreeSet::new())),
             failures: Arc::new(RwLock::new(BTreeMap::new())),
             loading: Arc::new(AsyncMutex::new(())),
-            changed: Arc::new(Notify::new()),
+            changed: Arc::new(watch::channel(0).0),
             lifecycle: Arc::new(RwLock::new(())),
             tasks: Arc::new(tasks::Signals::default()),
             workspaces: Arc::new(AsyncMutex::new(HashMap::new())),
@@ -465,7 +467,8 @@ pub(crate) struct Live {
     typing: Option<typing::Indicator>,
     process: Arc<AsyncMutex<Option<Process>>>,
     turns: Arc<turns::Turns>,
-    restart_generation: Arc<std::sync::atomic::AtomicU64>,
+    /// How many times this slot's process restarted in place, which a waiter can watch.
+    restart_generation: Arc<watch::Sender<u64>>,
 }
 
 struct CancelPluginCall {
@@ -540,7 +543,7 @@ impl Live {
 
             Err(_) => {
                 if process.restart().await.is_ok() {
-                    self.restart_generation.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    self.restarted();
                 }
 
                 None
@@ -557,7 +560,7 @@ impl Live {
             typing: process.typing,
             process: Arc::new(AsyncMutex::new(Some(process))),
             turns: Arc::default(),
-            restart_generation: Arc::default(),
+            restart_generation: Arc::new(watch::channel(0).0),
         }
     }
 
@@ -578,7 +581,17 @@ impl Live {
     }
 
     fn restart_generation(&self) -> u64 {
-        self.restart_generation.load(std::sync::atomic::Ordering::Relaxed)
+        *self.restart_generation.borrow()
+    }
+
+    /// Records an in-place restart and wakes whoever watches for one.
+    fn restarted(&self) {
+        self.restart_generation.send_modify(|generation| *generation = generation.wrapping_add(1));
+    }
+
+    /// A subscription that wakes on the next in-place restart.
+    fn restarts(&self) -> watch::Receiver<u64> {
+        self.restart_generation.subscribe()
     }
 
     async fn call(&self, request: Request) -> krabb_core::Result<Response> {
@@ -612,7 +625,7 @@ impl Live {
             .restart()
             .await?;
 
-        self.restart_generation.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.restarted();
         Ok(())
     }
 
@@ -632,8 +645,8 @@ impl Plugins {
 
     async fn insert(&self, plugin: Live) -> Option<Arc<Live>> {
         let old = self.items.write().await.insert(plugin.hello.id.clone(), Arc::new(plugin));
-        self.changed.notify_waiters();
-        self.changed.notify_one();
+
+        self.touch();
         old
     }
 
@@ -641,11 +654,20 @@ impl Plugins {
         let plugin = self.items.write().await.remove(id);
 
         if plugin.is_some() {
-            self.changed.notify_waiters();
-            self.changed.notify_one();
+            self.touch();
         }
 
         plugin
+    }
+
+    /// Wakes every waiter that subscribed before this change.
+    fn touch(&self) {
+        self.changed.send_modify(|revision| *revision = revision.wrapping_add(1));
+    }
+
+    /// A subscription that wakes on the next change, taken before looking at the plugins.
+    fn changes(&self) -> watch::Receiver<u64> {
+        self.changed.subscribe()
     }
 
     async fn find(&self, capability: Capability) -> Option<(String, Arc<Live>)> {

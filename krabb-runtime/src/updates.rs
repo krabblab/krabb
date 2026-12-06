@@ -295,7 +295,7 @@ async fn replace_with_commit(
         return Err(restore(plugins, &mut slot, &live, &id, error).await);
     }
 
-    live.restart_generation.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    live.restarted();
 
     let successor = live.successor(hello, approvals, typing);
 
@@ -354,7 +354,7 @@ async fn restore(
 
     match process.restart().await {
         Ok(()) => {
-            live.restart_generation.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            live.restarted();
             info!(plugin = %id, "Previous plugin version restored.");
 
             error

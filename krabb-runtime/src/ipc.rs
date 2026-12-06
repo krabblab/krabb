@@ -2616,7 +2616,7 @@ fn dispatch(request: &IpcRequest, state: &State) -> io::Result<IpcResponse> {
                 .map_err(|error| invalid(&error))?;
 
             *state.plugins.composition.lock().map_err(lock)? = Some(config.plugins);
-            state.plugins.changed.notify_waiters();
+            state.plugins.touch();
             json!({"applied": true})
         }
 
