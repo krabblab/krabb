@@ -28,6 +28,8 @@ const FAST_OUTPUT: u64 = 512;
 /// The default most `/task extend` may raise one task's inference allowance to: one day.
 const TASK_CEILING_SECONDS: u64 = 86_400;
 const OUTPUT: u64 = 1_024;
+/// Recent calls an allowance learns from, so a model that got faster sheds old slow calls.
+const RECENT: usize = 16;
 pub(crate) const WINDOW_OUTPUT: u64 = 2_048;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -338,11 +340,49 @@ impl History {
         Ok(Some(limits))
     }
 
+    /// The history key of PROVIDER's MODEL. A provider without negotiated execution still gets
+    /// one, so the host learns how long its calls take.
     fn key(provider: &str, model: &str, profile: &krabb_core::context::Profile) -> Option<String> {
-        let execution = profile.execution.as_ref()?;
-        let data =
-            serde_json::to_vec(&(provider, model, &execution.identity, profile.window)).ok()?;
+        let data = match profile.execution.as_ref() {
+            Some(execution) => {
+                serde_json::to_vec(&(provider, model, &execution.identity, profile.window)).ok()?
+            }
+
+            None => serde_json::to_vec(&("observed", provider, model)).ok()?,
+        };
+
         Some(crate::digest::sha256(data))
+    }
+
+    /// How long a call to PROVIDER's MODEL may run when its plugin negotiates no deadlines.
+    /// FIXED applies until the host has timed the model; then the allowance makes room for twice
+    /// the slowest recent call, timed-out ones included, so a slow local model gets the time it
+    /// needs. It never drops below FIXED nor passes CEILING.
+    pub fn allowance(
+        &self,
+        provider: &str,
+        model: &str,
+        profile: &krabb_core::context::Profile,
+        fixed: Duration,
+        ceiling: Duration,
+    ) -> Duration {
+        let slowest = Self::key(provider, model, profile).and_then(|key| {
+            let data = self.data.lock().ok()?;
+
+            data.entries
+                .get(&key)?
+                .samples()
+                .iter()
+                .rev()
+                .take(RECENT)
+                .filter(|sample| matches!(sample.outcome, Outcome::Complete | Outcome::TimedOut))
+                .map(|sample| sample.elapsed_millis)
+                .max()
+        });
+
+        let learned = Duration::from_millis(slowest.unwrap_or(0).saturating_mul(2));
+
+        learned.max(fixed).min(ceiling.max(fixed))
     }
 
     pub fn plan(

@@ -979,11 +979,19 @@ pub(crate) async fn answer_with_registry(
             deadline.min(generation_started + Duration::from_millis(limits.total_millis))
         });
 
-        let legacy_bound = if registry.execution == state::SessionKind::Task {
+        let fixed = if registry.execution == state::SessionKind::Task {
             routing::STEP_LIMIT
         } else {
             TURN_LIMIT
         };
+
+        let legacy_bound = plugins.inference.allowance(
+            &provider.hello.id,
+            model,
+            &profile,
+            fixed,
+            Duration::from_secs(plugins.config.inference.max_seconds),
+        );
 
         let reserved_millis = limits.map_or_else(
             || remaining.min(legacy_bound.as_millis() as u64),
