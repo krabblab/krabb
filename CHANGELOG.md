@@ -13,6 +13,7 @@ Semantic Versioning.
 - Keep the newest backups automatically, 7 by default, set with `backups.keep`.
 - Start each updated plugin before keeping it, and roll back a version that cannot start.
 - Browse backups with `krabb backup list` and `show`, and delete one with `remove`.
+- Memory and SQLite pause their writes while a running Krabb backs them up.
 
 ### Changed
 

@@ -1,5 +1,5 @@
 id = "memory"
-version = "0.1.0"
+version = "0.1.1"
 capabilities = ["memory"]
 permissions = ["memory"]
 
@@ -11,3 +11,6 @@ interactive = false
 [protocol]
 major = 0
 minor = 3
+
+[state]
+schema = 1

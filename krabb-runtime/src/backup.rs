@@ -284,7 +284,7 @@ async fn create_here(layout: &Layout, args: CreateArgs) -> Result<(PathBuf, Mani
         None => {
             let _lock = crate::offline_lock(layout.data())?;
 
-            create(layout, &destination, &args, None, Vec::new())?
+            create(layout, &destination, &args, None)?
         }
     };
 
@@ -410,9 +410,13 @@ pub(crate) fn create(
     layout: &Layout,
     destination: &Path,
     args: &CreateArgs,
-    store: Option<&Arc<Mutex<state::Store>>>,
-    live: Vec<String>,
+    running: Option<Running<'_>>,
 ) -> Result<Manifest, Error> {
+    let (store, live, mut copied) = match running {
+        Some(running) => (Some(running.store), running.live, Some(running.copied)),
+        None => (None, Vec::new(), None),
+    };
+
     for part in &args.exclude {
         if !OPTIONAL.iter().any(|(name, _)| name == part) {
             return Err(format!("Krabb can leave out workspace or media, not {part}.").into());
@@ -470,6 +474,12 @@ pub(crate) fn create(
         .filter_map(|relative| name(&relative).map(|name| (relative, name)))
         .collect::<Vec<_>>();
 
+    // The workspace goes last, after paused plugins resume, since it can take long. Media
+    // stays with the state: conversations reference it, and a save after their copy may
+    // delete a file they still name.
+    let (large, free): (Vec<_>, Vec<_>) =
+        free.into_iter().partition(|(relative, _)| relative.starts_with("workspace"));
+
     let held = held.into_iter().filter_map(|relative| name(&relative).map(|name| (relative, name)));
 
     let held = held.collect::<Vec<_>>();
@@ -485,6 +495,14 @@ pub(crate) fn create(
     }
 
     drop(held_store);
+
+    if let Some(copied) = copied.take() {
+        copied();
+    }
+
+    for (relative, name) in large {
+        copy_file(&data.join(relative), destination, &name, &mut files)?;
+    }
 
     let manifest = Manifest {
         format: FORMAT.into(),
@@ -502,6 +520,17 @@ pub(crate) fn create(
 
     write_manifest(destination, &manifest)?;
     Ok(manifest)
+}
+
+/// What a backup made while the daemon runs shares with it.
+pub(crate) struct Running<'a> {
+    /// The session store, held still while its own files are copied.
+    pub store: &'a Arc<Mutex<state::Store>>,
+    /// Plugins whose state is copied while they run, since they did not pause.
+    pub live: Vec<String>,
+    /// Called once the state and media are copied, before the workspace, so paused plugins
+    /// resume without waiting for it.
+    pub copied: Box<dyn FnOnce() + Send + 'a>,
 }
 
 /// Home-relative paths a backup leaves out for ARGS.
@@ -963,7 +992,7 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
         let destination = default_destination(layout.data());
         let args = CreateArgs { offline: true, ..CreateArgs::default() };
 
-        create(layout, &destination, &args, None, Vec::new())?;
+        create(layout, &destination, &args, None)?;
         Some(destination)
     } else {
         None

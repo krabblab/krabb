@@ -142,6 +142,14 @@ fn visible(scope: &str, params: &serde_json::Value) -> bool {
 }
 
 fn call(items: &Arc<Mutex<State>>, request: Request) -> krabb_core::Result<Option<Response>> {
+    // Every write is saved before its call answers, and the host holds later calls until
+    // `resume`, so a backup finds the memories complete with nothing more to do here.
+    if let Request::Call { id, method, .. } = &request
+        && matches!(method.as_str(), "quiesce" | "resume")
+    {
+        return Ok(Some(Response::ok(*id, serde_json::json!({"ok": true}))));
+    }
+
     if let Request::Call { id, method, params, .. } = &request
         && method == "scoped"
     {
@@ -1707,6 +1715,27 @@ mod tests {
 
     fn items() -> Arc<Mutex<State>> {
         Arc::new(Mutex::new(State::default()))
+    }
+
+    #[test]
+    fn pausing_for_a_backup_answers_without_touching_memories() {
+        let items = items();
+
+        call(
+            &items,
+            Request::call(1, "remember", json!({"key": "name", "value": "Ada", "approved": true})),
+        )
+        .unwrap();
+
+        for (id, method) in [(2, "quiesce"), (3, "resume")] {
+            let answer = call(&items, Request::call(id, method, json!({}))).unwrap().unwrap();
+
+            assert_eq!(answer.result.unwrap()["ok"], true, "{method}");
+        }
+
+        let list = call(&items, Request::call(4, "list", json!({}))).unwrap().unwrap();
+
+        assert_eq!(list.result.unwrap()["items"][0]["value"], "Ada");
     }
 
     #[test]

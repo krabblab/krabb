@@ -54,7 +54,7 @@ fn a_backup_with_sealed_credentials_restores_a_fresh_home() {
     let destination = source.join("backups/krabb-now");
     let args = CreateArgs { offline: true, ..CreateArgs::default() };
 
-    let mut manifest = create(&layout, &destination, &args, None, Vec::new()).unwrap();
+    let mut manifest = create(&layout, &destination, &args, None).unwrap();
 
     add_secrets(&source, &destination, &mut manifest, "correct horse battery").unwrap();
 
@@ -102,7 +102,7 @@ fn verify_refuses_a_changed_missing_or_escaping_file() {
     let (root, layout) = populated("verify");
     let destination = root.join("backups/krabb-now");
 
-    create(&layout, &destination, &CreateArgs::default(), None, Vec::new()).unwrap();
+    create(&layout, &destination, &CreateArgs::default(), None).unwrap();
 
     fs::write(destination.join("data/workspace/notes.md"), "edited").unwrap();
 
@@ -152,7 +152,7 @@ fn excluded_parts_stay_out_of_the_backup_and_in_place_on_restore() {
     let args =
         CreateArgs { exclude: vec!["workspace".into(), "media".into()], ..CreateArgs::default() };
 
-    let manifest = create(&layout, &destination, &args, None, Vec::new()).unwrap();
+    let manifest = create(&layout, &destination, &args, None).unwrap();
 
     assert!(manifest.files.iter().all(|entry| {
         !entry.path.starts_with("data/workspace") && !entry.path.starts_with("data/data/media")
@@ -192,16 +192,16 @@ fn a_backup_never_overwrites_or_lands_loose_in_the_data_folder() {
     let (root, layout) = populated("refused");
 
     let unknown = CreateArgs { exclude: vec!["sessions".into()], ..CreateArgs::default() };
-    let error = create(&layout, &root.join("backups/a"), &unknown, None, Vec::new()).unwrap_err();
+    let error = create(&layout, &root.join("backups/a"), &unknown, None).unwrap_err();
 
     assert_eq!(error.to_string(), "Krabb can leave out workspace or media, not sessions.");
 
-    let loose = create(&layout, &root.join("data/copy"), &CreateArgs::default(), None, Vec::new());
+    let loose = create(&layout, &root.join("data/copy"), &CreateArgs::default(), None);
 
     assert!(loose.unwrap_err().to_string().contains("must go in its backups folder"));
 
     let full = root.join("backups/krabb-old");
-    let error = create(&layout, &full, &CreateArgs::default(), None, Vec::new()).unwrap_err();
+    let error = create(&layout, &full, &CreateArgs::default(), None).unwrap_err();
 
     assert!(error.to_string().ends_with("is not empty, so the backup did not start."));
 
@@ -258,7 +258,7 @@ fn restore_never_writes_through_a_link_and_keeps_programs_runnable() {
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 
     let destination = root.join("backups/krabb-now");
-    let manifest = create(&layout, &destination, &CreateArgs::default(), None, Vec::new()).unwrap();
+    let manifest = create(&layout, &destination, &CreateArgs::default(), None).unwrap();
 
     restore(&layout, &destination, &manifest, None).unwrap();
 
@@ -286,7 +286,7 @@ fn restore_never_writes_through_a_link_and_keeps_programs_runnable() {
 fn a_file_changed_after_verify_stops_the_restore() {
     let (root, layout) = populated("swapped");
     let destination = root.join("backups/krabb-now");
-    let manifest = create(&layout, &destination, &CreateArgs::default(), None, Vec::new()).unwrap();
+    let manifest = create(&layout, &destination, &CreateArgs::default(), None).unwrap();
 
     fs::write(destination.join("config/config.toml"), "model = 'swapped'\n").unwrap();
 
@@ -406,24 +406,43 @@ fn the_default_retention_stays_out_of_configuration_files() {
 }
 
 #[test]
+fn a_running_backup_reports_the_state_and_media_copied_before_the_workspace() {
+    let (root, layout) = populated("running-order");
+    let destination = root.join(FOLDER).join("krabb-running");
+    let store = Arc::new(Mutex::new(state::Store::load(root.join("store.json")).unwrap()));
+    let seen = Arc::new(Mutex::new(None));
+    let observed = Arc::clone(&seen);
+    let watched = destination.clone();
+
+    let copied = Box::new(move || {
+        let config = watched.join("config/config.toml").is_file();
+        let media = watched.join("data/data/media/photo.jpg").is_file();
+        let workspace = watched.join("data/workspace/notes.md").exists();
+
+        *observed.lock().unwrap() = Some((config, media, workspace));
+    });
+
+    let running = Running { store: &store, live: vec!["memory".into()], copied };
+    let manifest = create(&layout, &destination, &CreateArgs::default(), Some(running)).unwrap();
+
+    assert_eq!(*seen.lock().unwrap(), Some((true, true, false)));
+    assert!(destination.join("data/workspace/notes.md").is_file());
+    assert_eq!(manifest.live, ["memory"]);
+
+    let _ = fs::remove_dir_all(root);
+}
+
 fn listing_shows_backups_newest_first_with_what_they_hold_and_whether_they_are_whole() {
     let (root, layout) = populated("catalog-list");
     let folder = root.join(FOLDER);
     let older = folder.join("krabb-20261201T000000Z");
     let newer = folder.join("krabb-20261202T000000Z");
 
-    create(
-        &layout,
-        &older,
-        &CreateArgs { offline: true, ..CreateArgs::default() },
-        None,
-        Vec::new(),
-    )
-    .unwrap();
+    create(&layout, &older, &CreateArgs { offline: true, ..CreateArgs::default() }, None).unwrap();
 
     let lean = CreateArgs { exclude: vec!["workspace".into()], ..CreateArgs::default() };
 
-    create(&layout, &newer, &lean, None, Vec::new()).unwrap();
+    create(&layout, &newer, &lean, None).unwrap();
 
     write(&older.join("data/data/system/KRAB.md"), "shorter");
     fs::create_dir_all(folder.join("unfinished")).unwrap();
@@ -470,7 +489,7 @@ fn showing_a_backup_sizes_each_branch_and_names_what_it_left_out() {
     let path = root.join(FOLDER).join("krabb-20261201T000000Z");
     let args = CreateArgs { exclude: vec!["media".into()], ..CreateArgs::default() };
 
-    create(&layout, &path, &args, None, Vec::new()).unwrap();
+    create(&layout, &path, &args, None).unwrap();
 
     let found = catalog::find(&root, Path::new("krabb-20261201T000000Z")).unwrap();
     let (text, value) = catalog::show(&found).unwrap();
@@ -502,7 +521,7 @@ fn removal_deletes_only_backups_in_the_folder_that_nothing_is_using() {
     let elsewhere = outside.join("krabb-mine");
 
     for path in [&busy, &idle, &elsewhere] {
-        create(&layout, path, &CreateArgs::default(), None, Vec::new()).unwrap();
+        create(&layout, path, &CreateArgs::default(), None).unwrap();
     }
 
     let remove = |backup: &Path| {
@@ -546,7 +565,7 @@ fn untrusted_backups_cannot_reach_outside_or_drive_the_terminal() {
     let folder = root.join(FOLDER);
     let crafted = folder.join("krabb-crafted");
 
-    create(&layout, &crafted, &CreateArgs::default(), None, Vec::new()).unwrap();
+    create(&layout, &crafted, &CreateArgs::default(), None).unwrap();
 
     let mut manifest = verify(&crafted).unwrap();
 
@@ -578,8 +597,7 @@ fn a_bare_name_means_the_backups_folder_only_when_a_backup_there_has_it() {
 
     assert!(error.starts_with(&format!("No backup was found at {name}.")), "{error}");
 
-    create(&layout, &root.join(FOLDER).join(name), &CreateArgs::default(), None, Vec::new())
-        .unwrap();
+    create(&layout, &root.join(FOLDER).join(name), &CreateArgs::default(), None).unwrap();
 
     assert_eq!(catalog::find(&root, Path::new(name)).unwrap(), root.join(FOLDER).join(name));
 
@@ -593,7 +611,7 @@ fn removal_refuses_a_link_into_the_backups_folder_that_points_elsewhere() {
     let outside = std::env::temp_dir().join(format!("krabb-backup-target-{}", std::process::id()));
     let link = root.join(FOLDER).join("krabb-linked");
 
-    create(&layout, &outside, &CreateArgs::default(), None, Vec::new()).unwrap();
+    create(&layout, &outside, &CreateArgs::default(), None).unwrap();
     std::os::unix::fs::symlink(&outside, &link).unwrap();
 
     let args = catalog::RemoveArgs { backup: "krabb-linked".into(), yes: true };
