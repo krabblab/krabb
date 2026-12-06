@@ -2270,7 +2270,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-memory"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "krabb-core",
  "krabb-file",
@@ -2392,7 +2392,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-sqlite"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "krabb-core",
  "krabb-file",
@@ -2549,6 +2549,7 @@ name = "krabb-text"
 version = "0.1.0"
 dependencies = [
  "pulldown-cmark",
+ "serde",
  "serde_json",
 ]
 

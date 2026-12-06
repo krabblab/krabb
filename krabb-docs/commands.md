@@ -30,8 +30,11 @@ krabb update [<version>|--stable|--unstable] [-y|--yes] [--json]
 krabb update --rollback [-y|--yes] [--json]
 krabb migrate [--finish [-y|--yes]] [--json]
 krabb backup create [--to <folder>] [--offline] [--include-secrets] [--exclude workspace,media] [--json]
-krabb backup verify <folder> [--json]
-krabb backup restore <folder> [-y|--yes] [--json]
+krabb backup list [<page>] [--page-size <n>] [--json]
+krabb backup show <backup> [--json]
+krabb backup verify <backup> [--json]
+krabb backup restore <backup> [-y|--yes] [--json]
+krabb backup remove <backup> [-y|--yes] [--json]
 krabb backup prune [--keep <n>] [-y|--yes] [--json]
 krabb completion <bash|fish|powershell|zsh>
 krabb plugin list [<page>] [--json]
@@ -418,6 +421,13 @@ channel's configured `owner` can use it, and the same goes for changing access w
 after the same sender repeats it with the four-digit code it returns, within two
 minutes.
 
+Every reply has the same shape everywhere: a title, a tree of entries like the CLI's, and
+an optional closing line. Channels show the tree in a monospace block, so it stays aligned,
+and a reply too long for one message arrives in several, each with its title and only whole
+entries. The TUI answers `/access` with the same reply as the channels. Local
+clients that run commands through the daemon's `command.run` get the text and the same reply
+as data (`title`, `branches` with `label` and `details`, and `note`) to draw it themselves.
+
 `/compact` replaces all but the last two exchanges with a summary in what the model
 sees; the stored history is unchanged. Messages from other chats on the channel are
 received while it summarizes and answered right after. `/again` removes the latest reply
@@ -458,7 +468,10 @@ once before changing anything. Every official plugin moves to the newest version
 the new host supports, in the same transaction, unless it still loads and is
 pinned to a version or revision, or is no longer in the plugin index. An
 official plugin with no compatible version, or a linked or custom-source plugin
-the new host cannot load, stops the update with the installation unchanged.
+the new host cannot load, stops the update with the installation unchanged. Each
+updated plugin must pass a start check on the new host; one that fails keeps its
+installed version when the new host still loads it, with the reason shown, and
+otherwise the whole update rolls back.
 After the update, in a terminal, Krabb runs `krabb plugin update` so you can
 review and apply changes to linked and custom-source plugins; without a terminal
 or with `--json`, it reports them as pending. Either way, the new version stays
@@ -512,8 +525,11 @@ an update.
 
 ```sh
 krabb backup create [--to <folder>] [--offline] [--include-secrets] [--exclude workspace,media]
-krabb backup verify <folder>
-krabb backup restore <folder> [-y|--yes]
+krabb backup list [<page>] [--page-size <n>]
+krabb backup show <backup>
+krabb backup verify <backup>
+krabb backup restore <backup> [-y|--yes]
+krabb backup remove <backup> [-y|--yes]
 krabb backup prune [--keep <n>] [-y|--yes]
 ```
 
@@ -533,9 +549,10 @@ characters, typed twice or taken from `KRABB_BACKUP_PASSPHRASE`; restore asks fo
 reads the same variable.
 
 While the daemon runs, it makes the backup itself: conversations wait for the copy of
-their saved state instead of being torn by it, and plugins that keep saved state are
-asked to pause their writes. A plugin that does not pause is copied while it runs and
-named in the result.
+their saved state instead of being torn by it, and plugins that keep saved state, such
+as memory and SQLite, pause their writes; requests to them wait for the copy instead of
+being dropped. A plugin that does not pause is copied while it runs and named in the
+result.
 
 `krabb backup verify` checks that every file is present and unchanged. `krabb backup
 restore` verifies first, needs the daemon stopped, and previews what it replaces. A home
@@ -549,6 +566,19 @@ Krabb keeps the newest 7 backups in the backups folder, or as many as `backups.k
 says, and deletes older ones it made there after each new backup. `krabb backup prune`
 applies the rule now, or with `--keep <n>` another number, and asks first; `0` keeps
 them all.
+
+`krabb backup list` shows the backups in the backups folder, newest first, 5 to a page
+unless `--page-size` says otherwise: when and by which Krabb each was made, its size,
+what it holds besides the configuration and state (sealed credentials, workspace, media,
+plugin programs), and whether every file it lists is there with its size. A backup being
+written or restored shows as such; `krabb backup verify` checks every file's hash.
+`krabb backup show <backup>` prints what one holds as a tree, with the size of its
+configuration, state, plugins, workspace, and media, without restoring anything. A
+`<backup>` is a name from the list or a path to a backup folder.
+
+`krabb backup remove <backup>` deletes one backup after asking, or at once with `--yes`.
+It deletes only backups in the backups folder, and refuses one being written or restored;
+pruning skips those until the next run.
 
 A backup is the whole home. To share settings without conversations, plugins, or
 credentials, export a [Krabfile](krabfile.md) with `krabb export` instead; it holds the
@@ -611,8 +641,10 @@ command changes appear only with `--json`. A release that cannot read the
 installed state is listed as a failed check and not offered. Reinstallation is not
 needed for these changes. `--yes` accepts
 the saved preview; stale or modified candidates are rejected. Running plugins keep
-serving during preparation and switch over between their requests. Installation
-activation errors print their cause and return a failure exit status.
+serving during preparation and switch over between their requests. Each new version
+must start and complete its handshake in a scratch home before it is kept; one that
+fails is rolled back with its reason shown, and the other plugins still update.
+Installation activation errors print their cause and return a failure exit status.
 Uninstall accepts multiple plugin IDs and confirms the batch once;
 the last model or channel plugin can require deleting dependent session or
 delivery state; `--force` with confirmation performs that purge. See
