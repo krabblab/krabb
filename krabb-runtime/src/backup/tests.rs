@@ -352,7 +352,7 @@ fn pruning_keeps_the_newest_backups_krabb_made_and_nothing_else() {
     assert!(old(&root, 0).unwrap().is_empty());
     assert!(old(&root, 9).unwrap().is_empty());
 
-    prune(&doomed).unwrap();
+    prune(&root, &doomed).unwrap();
 
     let mut left = fs::read_dir(&folder)
         .unwrap()
