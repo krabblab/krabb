@@ -27,12 +27,13 @@ pub(crate) async fn run_scheduler(
     let mut restarts = 0_u32;
 
     loop {
+        let mut changes = plugins.changes();
         let lifecycle = Arc::new(Arc::clone(&plugins.lifecycle).read_owned().await);
         let Some((scheduler_id, scheduler)) = claimable(&plugins).await else {
             drop(lifecycle);
             tokio::select! {
                 _ = stop.notified() => return,
-                _ = plugins.changed.notified() => continue,
+                _ = changes.changed() => continue,
 
                 result = workers.join_next_with_id(), if !workers.is_empty() => {
                     match result {
@@ -61,6 +62,8 @@ pub(crate) async fn run_scheduler(
             continue;
         };
 
+        // Taken before the generation is read, so a restart right after still wakes this loop.
+        let mut restarted = scheduler.restarts();
         let generation = scheduler.restart_generation();
         let needs_recovery =
             recovered_scheduler.as_ref().is_none_or(|(previous, previous_generation)| {
@@ -100,7 +103,7 @@ pub(crate) async fn run_scheduler(
 
                         _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}
 
-                        _ = plugins.changed.notified() => {}
+                        _ = changes.changed() => {}
                     }
 
                     continue;
@@ -136,7 +139,7 @@ pub(crate) async fn run_scheduler(
 
                         _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}
 
-                        _ = plugins.changed.notified() => {}
+                        _ = changes.changed() => {}
                     }
 
                     continue;
@@ -305,7 +308,9 @@ pub(crate) async fn run_scheduler(
 
             }) => {}
 
-            _ = plugins.changed.notified() => {}
+            _ = changes.changed() => {}
+
+            _ = restarted.changed() => {}
 
             result = workers.join_next_with_id(), if !workers.is_empty() => {
                 match result {
@@ -364,7 +369,7 @@ pub(crate) async fn supervise(
     let mut started = BTreeSet::new();
 
     loop {
-        let changed = plugins.changed.notified();
+        let mut changes = plugins.changes();
         let members = plugins.members(&Capability::Scheduler).await;
 
         for (id, _) in members.all() {
@@ -390,7 +395,7 @@ pub(crate) async fn supervise(
         tokio::select! {
             _ = stop.notified() => break,
 
-            _ = changed => {}
+            _ = changes.changed() => {}
         }
     }
 
@@ -584,6 +589,10 @@ pub(crate) async fn retry_schedule_finish(
 
     loop {
         let (scheduler_id, scheduler) = wait_for_scheduler(plugins, stop).await?;
+
+        // Taken once the scheduler is found, so the change that brought it back does not skip
+        // the next backoff.
+        let mut changes = plugins.changes();
         let request_id = *call;
         *call = call.saturating_add(1);
 
@@ -619,7 +628,7 @@ pub(crate) async fn retry_schedule_finish(
         tokio::select! {
             _ = stop.notified() => return None,
 
-            _ = plugins.changed.notified() => {},
+            _ = changes.changed() => {},
 
             _ = tokio::time::sleep(retry_delay) => {
                 retry_delay = (retry_delay * 2).min(std::time::Duration::from_secs(30));
@@ -806,6 +815,8 @@ pub(crate) async fn wait_for_scheduler(
     stop: &Stop,
 ) -> Option<(String, Arc<Live>)> {
     loop {
+        let mut changes = plugins.changes();
+
         if let Some(scheduler) = plugins.find(Capability::Scheduler).await {
             return Some(scheduler);
         }
@@ -813,9 +824,7 @@ pub(crate) async fn wait_for_scheduler(
         tokio::select! {
             _ = stop.notified() => return None,
 
-            _ = plugins.changed.notified() => {}
-
-            _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}
+            _ = changes.changed() => {}
         }
     }
 }

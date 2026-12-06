@@ -47,6 +47,7 @@ pub(crate) mod approval;
 mod archive;
 mod backup;
 mod bridge;
+mod bundle;
 mod channel;
 mod channels;
 mod choice;
@@ -271,6 +272,14 @@ const MANIFEST_LIMIT: u64 = 1024 * 1024;
 const LOCK_LIMIT: u64 = 8 * 1024 * 1024;
 const COMMAND_TIME: Duration = Duration::from_secs(120);
 const SCHEDULER_CALL_TIME: Duration = Duration::from_secs(10);
+/// How long each phase of a shutdown, the channel workers, the host's own tasks, and the plugin
+/// stops, may wait before its work is ended.
+const SHUTDOWN_LIMIT: Duration = Duration::from_secs(6);
+/// How long an ended host task gets to unwind; four of them extend their phase to 10 seconds.
+const ABORT_WAIT: Duration = Duration::from_secs(1);
+/// When a stopping daemon ends its process whatever still runs: after the 22 seconds all phases
+/// may take, and before the 30 seconds a Windows logon task stop waits before it kills it.
+const SHUTDOWN_BACKSTOP: Duration = Duration::from_secs(24);
 const SCHEDULER_RESTART_FAILURES: u32 = 3;
 const SCHEDULE_CONCURRENCY: usize = 4;
 const SCHEDULE_CALL_RANGE: u64 = 1 << 20;
@@ -357,7 +366,9 @@ pub(crate) struct Plugins {
     /// Why each plugin that the daemon could not start failed, redacted and bounded.
     failures: Arc<RwLock<BTreeMap<String, StartFailure>>>,
     loading: Arc<AsyncMutex<()>>,
-    changed: Arc<Notify>,
+    /// A revision bumped whenever a plugin is added, removed, or recomposed. A waiter subscribes
+    /// before it looks at the plugins, so a change in between still wakes it.
+    changed: Arc<watch::Sender<u64>>,
     lifecycle: Arc<RwLock<()>>,
     tasks: Arc<tasks::Signals>,
     workspaces: WorkspaceLocks,
@@ -381,6 +392,11 @@ struct ToolRegistry {
     /// Whether this turn changed the personality. The files keep one backup, so a second
     /// change in the same turn would overwrite the version `/hatch undo` restores.
     personality: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether the provider runs this turn's tools inside its own call, which holds the provider
+    /// until the call returns, so a tool cannot ask it for anything more.
+    held: bool,
+    /// The personality change asked for while the provider was held, made once its call returns.
+    deferred: Arc<Mutex<Option<personality::Deferred>>>,
 }
 
 impl ToolRegistry {
@@ -421,7 +437,7 @@ impl Default for Plugins {
             detached: Arc::new(RwLock::new(BTreeSet::new())),
             failures: Arc::new(RwLock::new(BTreeMap::new())),
             loading: Arc::new(AsyncMutex::new(())),
-            changed: Arc::new(Notify::new()),
+            changed: Arc::new(watch::channel(0).0),
             lifecycle: Arc::new(RwLock::new(())),
             tasks: Arc::new(tasks::Signals::default()),
             workspaces: Arc::new(AsyncMutex::new(HashMap::new())),
@@ -453,7 +469,8 @@ pub(crate) struct Live {
     typing: Option<typing::Indicator>,
     process: Arc<AsyncMutex<Option<Process>>>,
     turns: Arc<turns::Turns>,
-    restart_generation: Arc<std::sync::atomic::AtomicU64>,
+    /// How many times this slot's process restarted in place, which a waiter can watch.
+    restart_generation: Arc<watch::Sender<u64>>,
 }
 
 struct CancelPluginCall {
@@ -528,7 +545,7 @@ impl Live {
 
             Err(_) => {
                 if process.restart().await.is_ok() {
-                    self.restart_generation.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    self.restarted();
                 }
 
                 None
@@ -545,7 +562,7 @@ impl Live {
             typing: process.typing,
             process: Arc::new(AsyncMutex::new(Some(process))),
             turns: Arc::default(),
-            restart_generation: Arc::default(),
+            restart_generation: Arc::new(watch::channel(0).0),
         }
     }
 
@@ -566,7 +583,17 @@ impl Live {
     }
 
     fn restart_generation(&self) -> u64 {
-        self.restart_generation.load(std::sync::atomic::Ordering::Relaxed)
+        *self.restart_generation.borrow()
+    }
+
+    /// Records an in-place restart and wakes whoever watches for one.
+    fn restarted(&self) {
+        self.restart_generation.send_modify(|generation| *generation = generation.wrapping_add(1));
+    }
+
+    /// A subscription that wakes on the next in-place restart.
+    fn restarts(&self) -> watch::Receiver<u64> {
+        self.restart_generation.subscribe()
     }
 
     async fn call(&self, request: Request) -> krabb_core::Result<Response> {
@@ -600,7 +627,7 @@ impl Live {
             .restart()
             .await?;
 
-        self.restart_generation.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.restarted();
         Ok(())
     }
 
@@ -620,8 +647,8 @@ impl Plugins {
 
     async fn insert(&self, plugin: Live) -> Option<Arc<Live>> {
         let old = self.items.write().await.insert(plugin.hello.id.clone(), Arc::new(plugin));
-        self.changed.notify_waiters();
-        self.changed.notify_one();
+
+        self.touch();
         old
     }
 
@@ -629,11 +656,20 @@ impl Plugins {
         let plugin = self.items.write().await.remove(id);
 
         if plugin.is_some() {
-            self.changed.notify_waiters();
-            self.changed.notify_one();
+            self.touch();
         }
 
         plugin
+    }
+
+    /// Wakes every waiter that subscribed before this change.
+    fn touch(&self) {
+        self.changed.send_modify(|revision| *revision = revision.wrapping_add(1));
+    }
+
+    /// A subscription that wakes on the next change, taken before looking at the plugins.
+    fn changes(&self) -> watch::Receiver<u64> {
+        self.changed.subscribe()
     }
 
     async fn find(&self, capability: Capability) -> Option<(String, Arc<Live>)> {
@@ -1282,6 +1318,9 @@ struct ClientConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tools: Option<bool>,
     shell: Option<bool>,
+    /// Whether the provider's own web search may run here; unset follows the preset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    search: Option<bool>,
     #[serde(default = "default_tui_theme")]
     theme: bool,
     #[serde(default)]
@@ -1314,6 +1353,7 @@ impl Default for ClientConfig {
             model: None,
             tools: None,
             shell: None,
+            search: None,
             theme: true,
             worktree: false,
             visibility: None,
@@ -1483,6 +1523,9 @@ struct ChannelConfig {
     tools: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shell: Option<bool>,
+    /// Whether the provider's own web search may run here; unset follows the preset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    search: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     preset: Option<access::Preset>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1902,6 +1945,13 @@ fn service_main() {
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(async {
             let root = home();
+
+            // A service that ends without reporting its stop counts as failed, and its
+            // recovery would start it again while an update replaces its binaries.
+            daemon::backstop(Arc::clone(&stop), move || {
+                let _ = service.stopped(false);
+            });
+
             let daemon = serve_controlled(&root, stop, || service.running());
             tokio::pin!(daemon);
             let mut heartbeat = tokio::time::interval(Duration::from_secs(1));
@@ -2164,6 +2214,22 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     match cli.command {
         Command::Init(args) => onboard::run(args, json).await?,
         Command::Hatch(args) => hatch::run(args, &home(), json).await?,
+
+        Command::Doctor(DoctorArgs { bundle: Some(path), .. }) => {
+            let written = bundle::write(&home(), &path).await?;
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&written)?);
+            } else {
+                println!(
+                    "Wrote the diagnostic bundle to {} ({} bytes). It holds no conversations, \
+                     files, or credentials; read it before you share it.",
+                    path.display(),
+                    written["bytes"]
+                );
+            }
+        }
+
         Command::Doctor(args) => doctor(args.fix, json)?,
         Command::Config(args) => config_command(args.command, &home(), json).await?,
         Command::Access { command } => access::command::run(command, &home(), json)?,

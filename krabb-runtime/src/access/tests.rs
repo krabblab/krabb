@@ -41,7 +41,7 @@ fn setting(
     files: Option<Files>,
     elevation: Option<Elevation>,
 ) -> RoleSetting {
-    RoleSetting { preset, visibility, files, elevation }
+    RoleSetting { preset, visibility, files, elevation, search: None }
 }
 
 #[test]
@@ -805,4 +805,54 @@ fn the_open_presets_reach_other_roles_only_when_set_for_them() {
 
 fn config_with_client(setting: &str) -> Config {
     config(&format!("[clients.partner]\n{setting}\n"))
+}
+
+#[test]
+fn web_search_follows_the_section_setting_then_the_preset() {
+    let grant = |preset, legacy| Grant {
+        role: Role::Member,
+        preset,
+        visibility: Visibility::Chat,
+        files: None,
+        elevation: Elevation::None,
+        search: None,
+        legacy,
+    };
+
+    let telegram = Principal::Channel("telegram".into());
+    let plain = config("");
+
+    assert!(searches(&plain, Some(&telegram), Some(&grant(Preset::Standard, false))));
+    assert!(searches(&plain, Some(&telegram), Some(&grant(Preset::Loose, false))));
+    assert!(!searches(&plain, Some(&telegram), Some(&grant(Preset::Hardened, false))));
+    assert!(!searches(&plain, Some(&telegram), Some(&grant(Preset::Restricted, false))));
+    assert!(searches(&plain, Some(&telegram), Some(&grant(Preset::Restricted, true))));
+    assert!(searches(&plain, None, None));
+
+    let granted = config("[channels.telegram]\nsearch = true\n");
+
+    assert!(searches(&granted, Some(&telegram), Some(&grant(Preset::Hardened, false))));
+
+    // A role's own setting decides before the section's.
+    let member = Grant { search: Some(true), ..grant(Preset::Hardened, false) };
+
+    assert!(searches(
+        &config("[channels.telegram]\nsearch = false\n"),
+        Some(&telegram),
+        Some(&member)
+    ));
+
+    let layered = config("[roles.member]\nsearch = true\n");
+    let resolved = layered_grant(&layered);
+
+    assert_eq!(resolved.search, Some(true));
+
+    let refused = config("[clients.tui]\nsearch = false\n");
+    let tui = Principal::Client("tui".into());
+
+    assert!(!searches(&refused, Some(&tui), Some(&grant(Preset::Unrestricted, false))));
+}
+
+fn layered_grant(config: &Config) -> Grant {
+    layered(config, Role::Member, None)
 }

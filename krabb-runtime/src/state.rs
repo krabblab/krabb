@@ -29,6 +29,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub const LIMIT: usize = 100;
+/// How long after a cancelled session last changed a channel message still counts as sent
+/// before the cancel, in the seconds `now` counts in. Channels deliver what was already sent
+/// at their next poll.
+const CANCEL_WINDOW: u64 = 10;
 pub const POISONED: &str = "Session lock is poisoned.";
 const WORK_SESSION_LIMIT: usize = 1_000;
 const SEEN_LIMIT: usize = 10_000;
@@ -459,6 +463,43 @@ struct DeliveryIndex {
     dead: Vec<String>,
 }
 
+/// Ends a turn SESSION left in flight when its worker stopped, as a restart does: a message no
+/// mutating tool touched goes back to the front of the queue, and the session reads interrupted.
+/// A TUI reservation without a message is a live claim, not a lost turn. Returns whether it
+/// ended one.
+fn interrupt(session: &mut Session) -> bool {
+    let tui_reservation = session.status == "working"
+        && session.inflight.is_none()
+        && session.reservation_until.is_some();
+
+    if tui_reservation || (session.status != "working" && session.inflight.is_none()) {
+        return false;
+    }
+
+    let roles = std::mem::take(&mut session.inflight_roles);
+
+    session.stream_delivery = None;
+
+    if let Some(message) = session.inflight.take()
+        && session.status != "cancelled"
+        && session.phase == "safe"
+    {
+        if !roles.is_empty() {
+            session.queue_roles.insert(message.id.clone(), roles);
+        }
+
+        session.queued.insert(0, message);
+    }
+
+    session.phase = safe();
+
+    session.status = "interrupted".into();
+    session.reservation_until = None;
+    session.reservation_owner = None;
+
+    true
+}
+
 impl Store {
     pub fn load(path: impl Into<PathBuf>) -> std::io::Result<Self> {
         let path = path.into();
@@ -598,33 +639,7 @@ impl Store {
                 .queue_roles
                 .retain(|id, _| session.queued.iter().any(|message| &message.id == id));
 
-            let tui_reservation = session.status == "working"
-                && session.inflight.is_none()
-                && session.reservation_until.is_some();
-
-            if !tui_reservation && (session.status == "working" || session.inflight.is_some()) {
-                let roles = std::mem::take(&mut session.inflight_roles);
-
-                session.stream_delivery = None;
-
-                if let Some(message) = session.inflight.take()
-                    && session.status != "cancelled"
-                    && session.phase == "safe"
-                {
-                    if !roles.is_empty() {
-                        session.queue_roles.insert(message.id.clone(), roles);
-                    }
-
-                    session.queued.insert(0, message);
-                }
-
-                session.phase = safe();
-
-                session.status = "interrupted".into();
-                session.reservation_until = None;
-                session.reservation_owner = None;
-                changed = true;
-            }
+            changed |= interrupt(session);
         }
 
         let total = self.outbox.len();
@@ -1199,14 +1214,20 @@ impl Store {
         thread: Option<String>,
         text: impl Into<String>,
     ) -> std::io::Result<()> {
-        if self.outbox.len() >= LIMIT {
+        let id = id.into();
+
+        let exists = self.outbox.iter().any(|delivery| delivery.id == id);
+
+        if !exists {
+            self.make_room(1)?;
+        }
+
+        if !exists && self.outbox.len() >= LIMIT {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::WouldBlock,
                 "Delivery outbox is full, and no message was discarded.",
             ));
         }
-
-        let id = id.into();
 
         let channel = channel.into();
         let chat = chat.into();
@@ -1716,6 +1737,10 @@ impl Store {
             .flatten()
             .and_then(|delivery| delivery.message_id.clone());
 
+        if !self.outbox.iter().any(|delivery| delivery.id == id) {
+            self.make_room(1)?;
+        }
+
         if !self.outbox.iter().any(|delivery| delivery.id == id) && self.outbox.len() >= LIMIT {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::WouldBlock,
@@ -2206,6 +2231,111 @@ impl Store {
                     updated: now,
                 },
             );
+        })
+    }
+
+    /// Ends the turns that CHANNEL's previous worker left in flight when it failed, so its
+    /// sessions take messages again without a daemon restart. Returns how many it ended.
+    pub fn release(&mut self, channel: &str) -> std::io::Result<usize> {
+        let orphaned = |session: &Session| {
+            session.channel.as_deref() == Some(channel)
+                && (session.status == "working" || session.inflight.is_some())
+        };
+
+        if !self.sessions.values().any(orphaned) {
+            return Ok(0);
+        }
+
+        let mut released = 0;
+
+        self.change(|store| {
+            for session in store.sessions.values_mut().filter(|session| orphaned(session)) {
+                if interrupt(session) {
+                    session.updated = now();
+                    released += 1;
+                }
+            }
+        })?;
+
+        Ok(released)
+    }
+
+    /// Whether a message for session ID is dropped with a cancelled reply, and otherwise ends
+    /// the cancel by setting the session idle. A message is dropped while the cancelled turn
+    /// is still in flight or within `CANCEL_WINDOW` of the session's last change, which a cancel
+    /// or the end of the cancelled turn makes, since such a message was likely sent before it.
+    pub fn cancelling(&mut self, id: &str) -> std::io::Result<bool> {
+        let Some(session) = self.sessions.get(id) else { return Ok(false) };
+
+        if session.status != "cancelled" {
+            return Ok(false);
+        }
+
+        let recent = now().saturating_sub(session.updated) < CANCEL_WINDOW;
+
+        if session.inflight.is_some() || recent {
+            return Ok(true);
+        }
+
+        self.change(|store| {
+            if let Some(session) = store.sessions.get_mut(id) {
+                session.status = "idle".into();
+                session.updated = now();
+            }
+        })?;
+
+        Ok(false)
+    }
+
+    /// Moves the oldest uncertain deliveries to the dead letters, with stopped receipts, so
+    /// NEEDED more fit in the outbox, and a channel that keeps failing cannot block every later
+    /// reply. It moves none unless that frees enough room. An uncertain delivery only waits for a
+    /// person to retry it by hand; one a reply is still streaming into stays, so the reply can
+    /// still edit it.
+    pub(crate) fn make_room(&mut self, needed: usize) -> std::io::Result<()> {
+        let excess = (self.outbox.len() + needed).saturating_sub(LIMIT);
+
+        if excess == 0 {
+            return Ok(());
+        }
+
+        let streaming = self
+            .sessions
+            .values()
+            .filter_map(|session| session.stream_delivery.as_deref())
+            .collect::<BTreeSet<_>>();
+
+        let mut uncertain = self
+            .outbox
+            .iter()
+            .filter(|delivery| delivery.status == DeliveryStatus::Uncertain)
+            .filter(|delivery| !streaming.contains(delivery.id.as_str()))
+            .map(|delivery| (delivery.updated, delivery.id.clone()))
+            .collect::<Vec<_>>();
+
+        if uncertain.len() < excess {
+            return Ok(());
+        }
+
+        uncertain.sort();
+
+        let stale = uncertain.into_iter().take(excess).map(|(_, id)| id).collect::<BTreeSet<_>>();
+
+        self.change(|store| {
+            let (dead, kept) = std::mem::take(&mut store.outbox)
+                .into_iter()
+                .partition::<Vec<_>, _>(|delivery| stale.contains(&delivery.id));
+
+            store.outbox = kept;
+
+            for delivery in dead {
+                store.receipt(&delivery.id, Receipt::Stopped);
+                store.dead.push(delivery);
+            }
+
+            if store.dead.len() > LIMIT {
+                store.dead.drain(..store.dead.len() - LIMIT);
+            }
         })
     }
 
@@ -3648,6 +3778,89 @@ mod tests {
 
         assert_eq!(store.task("task-1").unwrap_err().to_string(), "Task not found.");
         assert_eq!(store.session("absent").unwrap_err().to_string(), "Conversation not found.");
+    }
+
+    #[test]
+    fn a_channel_worker_releases_only_its_own_turns_and_requeues_their_messages() {
+        let mut store = Store::default();
+
+        for (id, channel) in [("telegram-7", "telegram"), ("discord-9", "discord")] {
+            store.create(id, "model").unwrap();
+            store.sessions.get_mut(id).unwrap().channel = Some(channel.into());
+            store.begin(id, message(1, id)).unwrap();
+        }
+
+        store.queue_with_roles("telegram-7", message(2, "telegram-7"), Vec::new()).unwrap();
+
+        assert_eq!(store.release("telegram").unwrap(), 1);
+
+        let released = &store.sessions["telegram-7"];
+
+        assert_eq!(released.status, "interrupted");
+        assert!(released.inflight.is_none());
+
+        assert_eq!(
+            released.queued.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
+            ["1", "2"]
+        );
+
+        assert_eq!(store.sessions["discord-9"].status, "working");
+        assert_eq!(store.release("telegram").unwrap(), 0);
+    }
+
+    #[test]
+    fn a_cancel_drops_only_messages_sent_just_before_it() {
+        let mut store = Store::default();
+
+        store.create("telegram-7", "model").unwrap();
+        store.begin("telegram-7", message(1, "telegram-7")).unwrap();
+        store.cancel("telegram-7").unwrap();
+        store.sessions.get_mut("telegram-7").unwrap().updated -= super::CANCEL_WINDOW;
+
+        // The cancelled reply is still running, however long ago the cancel was.
+
+        assert!(store.cancelling("telegram-7").unwrap());
+
+        store.clear("telegram-7", "cancelled").unwrap();
+
+        assert!(store.cancelling("telegram-7").unwrap());
+        assert_eq!(store.sessions["telegram-7"].status, "cancelled");
+
+        store.sessions.get_mut("telegram-7").unwrap().updated -= super::CANCEL_WINDOW;
+
+        assert!(!store.cancelling("telegram-7").unwrap());
+        assert_eq!(store.sessions["telegram-7"].status, "idle");
+        assert!(!store.cancelling("absent").unwrap());
+    }
+
+    #[test]
+    fn a_full_outbox_gives_way_to_its_oldest_uncertain_delivery() {
+        let mut store = Store::default();
+
+        for index in 0..LIMIT {
+            store.queue_delivery(format!("d-{index}"), "telegram", "7", false, None, "x").unwrap();
+        }
+
+        let refused = store.queue_delivery("blocked", "telegram", "7", false, None, "x");
+
+        assert_eq!(refused.unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+
+        for id in ["d-3", "d-5"] {
+            store.uncertain(id, "The channel did not answer.").unwrap();
+        }
+
+        store.outbox.iter_mut().find(|delivery| delivery.id == "d-5").unwrap().updated = 1;
+
+        store.queue_delivery("next", "telegram", "7", false, None, "x").unwrap();
+
+        assert_eq!(store.outbox.len(), LIMIT);
+        assert!(store.outbox.iter().any(|delivery| delivery.id == "next"));
+        assert!(store.outbox.iter().any(|delivery| delivery.id == "d-3"));
+
+        assert_eq!(
+            store.dead.iter().map(|delivery| delivery.id.as_str()).collect::<Vec<_>>(),
+            ["d-5"]
+        );
     }
 
     fn message(id: usize, session: &str) -> Message {

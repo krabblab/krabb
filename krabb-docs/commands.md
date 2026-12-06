@@ -19,6 +19,7 @@ krabb approval forget <id> [--json]
 krabb hatch [<what to change>...] [--name <text>] [--call <text>] [--personality <text>] [--voice <text>] [--writing <text>] [--work <text>] [--language <text>] [--notes <text>] [-y|--yes] [--json]
 krabb hatch --undo [-y|--yes] [--json]
 krabb doctor [--fix] [--json]
+krabb doctor --bundle <file> [--json]
 krabb config get [<key>] [--json]
 krabb config set <key=value> [--force] [--json]
 krabb worktree setup <channel-or-client> [--client] [-y|--yes] [--force] [--json]
@@ -299,6 +300,17 @@ Use `--json` for automation. Capability objects are named `intelligence` and
 plugin's `id`, `state`, `reason` (why it failed to start, or `null`), and `next` step,
 which is `null` when ready. The former `messaging` key
 has been renamed to `channels`; update scripts that read it.
+
+`krabb doctor --bundle <file>` writes one JSON document, at most 10 MB, to attach to a bug
+report: the version, OS, and folders, the doctor checks, which settings are set (values
+only for the provider, model, approval, update, shell, tools, and preset), installed plugin
+versions, what the daemon loaded or failed to start when it runs, each task and delivery by
+ID and status, and the end of the logs. Its health is `healthy` only when the local checks
+pass and the running daemon started every plugin; otherwise `degraded`, with each reason.
+Delivery and task log lines carry `delivery=` and `task=`, so a bundle's logs match its
+entries. It never holds conversations, workspace or media files, credentials, or message
+text; secrets in log lines are redacted and your home folder is shown as `~`. Read it
+before you share it, since logs can still name chats or files.
 
 ## Terminal User Interface
 
@@ -582,8 +594,9 @@ capability's read-only conformance probes; without `--for` it runs the plugin's
 connection test. See [Plugin Composition](../krabb-handbook/plugins.md#plugin-composition).
 
 `plugin update` previews changes, then replaces changed plugins after
-confirmation, including reviewed changes to capabilities, permissions, secret names,
-settings, commands, and the plugin's state schema. A release that cannot read the
+confirmation. The preview lists each version bump and the changes you approve with it:
+capabilities, permissions, secret names, and the plugin's state schema; setting and
+command changes appear only with `--json`. A release that cannot read the
 installed state is listed as a failed check and not offered. Reinstallation is not
 needed for these changes. `--yes` accepts
 the saved preview; stale or modified candidates are rejected. Running plugins keep
@@ -859,7 +872,9 @@ Personalities shape how your Krabb speaks; they cannot change its built-in chart
 host policy.
 
 In a chat, the owner can simply ask, as in "Change your name to Clack.": Krabb changes
-its own files with the `personality_change` tool and replies with a summary. The owner
+its own files with the `personality_change` tool and replies with a summary. With a
+provider that runs its own tools, such as Codex, Krabb saves the change once the reply ends
+and adds the summary below it. The owner
 can also send `/hatch` followed by the change, such as `/hatch be playful but brief, and
 reply in Italian`, in a channel or the TUI, and `/hatch undo` goes back either way.
 Without presets or roles, only the owner can change the personality, the conversation's
@@ -875,9 +890,11 @@ Manage the background service with
 not start it. `--force` replaces an existing service configuration; uninstall
 confirms before removing it. Generated services preserve explicitly configured
 browser and computer settings, including Playwright paths and native desktop
-opt-in. On Windows, a person's install registers a Task Scheduler task that starts
-`krabb-daemon --task` in a headless console when they sign in, restarts it after a failure,
-and passes the service's variables from `service-environment.json` beside the definition;
+opt-in. On Windows, a person's install registers a Task Scheduler task that runs the
+windowless `krabb-launcher --task` when they sign in. The launcher starts `krabb-daemon`
+without a console window, restarts it after a failure, and passes the service's variables
+from `service-environment.json` beside the definition. A task an earlier release registered
+through `conhost` moves to the launcher when `krabb update` finishes;
 a system install registers `krabb-daemon --service` with SCM, which receives lifecycle status
 and sends stop/shutdown controls through normal daemon cleanup. A person's install that a
 release before 0.1.0-rc.9 registered with SCM moves to the logon task when an update from an

@@ -166,7 +166,13 @@ fn copy(source: &Path, destination: &Path) -> Result<(), Error> {
     let mut input = fs::File::open(source)?;
     let mut output = create(destination)?;
 
+    // Tests copy in chunks so a full disk can stop a copy partway; builds keep the kernel's copy.
+    #[cfg(not(test))]
     io::copy(&mut input, &mut output)?;
+
+    #[cfg(test)]
+    fault::transfer(&mut input, &mut output)?;
+
     output.sync_all()?;
     drop(output);
     fs::set_permissions(destination, metadata.permissions())?;
@@ -179,6 +185,64 @@ fn copy(source: &Path, destination: &Path) -> Result<(), Error> {
     }
 
     Ok(())
+}
+
+/// A disk that fills up after a set number of bytes, for tests of partial copies.
+#[cfg(test)]
+pub(crate) mod fault {
+    use std::{
+        cell::Cell,
+        fs::File,
+        io::{self, Read, Write},
+    };
+
+    thread_local! {
+        static ROOM: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    /// A disk on this thread with room for a set number of bytes, until it is dropped.
+    pub(crate) struct Full;
+
+    impl Full {
+        pub(crate) fn after(bytes: usize) -> Self {
+            ROOM.set(Some(bytes));
+            Self
+        }
+    }
+
+    impl Drop for Full {
+        fn drop(&mut self) {
+            ROOM.set(None);
+        }
+    }
+
+    /// Copies INPUT to OUTPUT in chunks, writing what still fits and then failing as a full
+    /// disk does, which leaves a partial file.
+    pub(super) fn transfer(input: &mut File, output: &mut File) -> io::Result<()> {
+        let mut chunk = vec![0; super::CHUNK];
+
+        loop {
+            let read = match input.read(&mut chunk) {
+                Ok(0) => return Ok(()),
+                Ok(read) => read,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            };
+
+            let room = ROOM.get().unwrap_or(usize::MAX);
+
+            if read <= room {
+                ROOM.set(ROOM.get().map(|room| room - read));
+                output.write_all(&chunk[..read])?;
+                continue;
+            }
+
+            output.write_all(&chunk[..room])?;
+            ROOM.set(Some(0));
+
+            return Err(io::Error::new(io::ErrorKind::StorageFull, "No space left on device"));
+        }
+    }
 }
 
 /// Opens the copy for writing; Windows can only flush a file through a writable handle.

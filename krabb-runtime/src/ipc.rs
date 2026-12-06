@@ -1180,6 +1180,14 @@ pub(crate) async fn generate(
         .await
         .map_err(io::Error::other)?;
 
+    // Hatching needs no web search, which compaction would otherwise turn on.
+    let mut request = request;
+
+    if admission.profile.search {
+        super::inference::forbid_search(&mut request, &admission.profile)
+            .map_err(|error| io::Error::other(error.to_string()))?;
+    }
+
     // The request offers no tools and no session to act on, so the host refuses whatever the
     // plugin asks of it.
     let response = cleanup
@@ -2675,7 +2683,7 @@ fn dispatch(request: &IpcRequest, state: &State) -> io::Result<IpcResponse> {
                 .map_err(|error| invalid(&error))?;
 
             *state.plugins.composition.lock().map_err(lock)? = Some(config.plugins);
-            state.plugins.changed.notify_waiters();
+            state.plugins.touch();
             json!({"applied": true})
         }
 
