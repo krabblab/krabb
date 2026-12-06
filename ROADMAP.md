@@ -131,7 +131,7 @@ postpone baseline security, durability, efficiency, or portability.
 
 ## v0.1 Soft Shell
 
-Core: a working single-agent Krabbling on Linux, macOS, and Windows.
+A working single-agent Krabbling on Linux, macOS, and Windows.
 
 - Deliver the CLI and daemon as versioned GitHub Release artifacts, and official
   plugins as independently versioned, digest-addressed registry artifacts listed
@@ -291,7 +291,7 @@ Delegation and the draft integrations listed above are outside the v0.1 boundary
 
 ## v0.2 Steady Claw
 
-Operations: run, update, and recover Krabb with confidence.
+Run, update, and recover Krabb with confidence.
 
 ### Durability
 
@@ -427,7 +427,7 @@ and upgrade a Krabbling without reading source code or editing internal state.
 
 ## v0.3 Keen Eyestalk
 
-Media: files, images, voice, and video in every conversation.
+Files, images, voice, and video in every conversation.
 
 ### Recorded Media
 
@@ -504,7 +504,7 @@ and stopped with bounded resources, clear capture state, and no unintended actio
 
 ## v0.4 Tiny Pincer
 
-Embedded: Krabb on small boards and every hardware it can reach, fast and lean.
+Krabb on small boards and on every hardware it can reach, fast and lean.
 
 ### Devices
 
@@ -553,7 +553,7 @@ with the same features everywhere.
 
 ## v0.5 Many Legs
 
-Agents: many agents working as one team, and with peers.
+Many agents working as one team, and with their peers.
 
 ### Identity
 
@@ -759,7 +759,7 @@ leaking authority, duplicating effects, or losing task identity.
 
 ## v0.6 Wide Carapace
 
-Ecosystem: apps, plugins, and deployments built around Krabb.
+Apps, plugins, and deployments built around Krabb.
 
 ### Clients
 
@@ -880,7 +880,7 @@ without enabling simultaneous conflicting owners or replaying uncertain actions.
 
 ## v0.7 Final Molt
 
-Stabilization: freeze the contracts and prove the whole system.
+Freeze the contracts and prove the whole system.
 
 ### Efficiency
 
@@ -936,7 +936,7 @@ unmet gates delay v1.0 rather than being hidden by a version bump.
 
 ## v1.0 Hard Shell
 
-Stable: a maintained stability promise.
+A maintained promise of stability.
 
 v1.0 is a maintained stability contract, not a claim of perfection or support for
 every model, device, or external service. Declare the supported boundary and make
