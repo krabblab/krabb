@@ -70,10 +70,12 @@ Plan ── Package ─┬─ Install ─┬─ Publish (Plugins, then Krabb)
   archives. Install uses the installers Package wrote; when the run built plugins, it
   installs them from a local plugin index that `krabb-scripts/plugins.py local` writes
   from the archives, with published versions filling in the other plugins, through
-  `KRABB_PLUGIN_INDEX`, and otherwise from the published index. Update starts from the
-  newest published Krabb older than this one, downloaded from GitHub Releases with its
-  own installer and the published plugins it can load, which `krabb-scripts/previous.py`
-  picks.
+  `KRABB_PLUGIN_INDEX`, and otherwise from the published index. Install also backs up a
+  home with configuration, a sealed credential, memory, and a session, wipes the
+  installation and its folders, installs again, and restores the backup, which must bring
+  all of them back. Update starts from the newest published Krabb older than this one,
+  downloaded from GitHub Releases with its own installer and the published plugins it can
+  load, which `krabb-scripts/previous.py` picks.
 - **Publish** runs only when both drills passed, so nothing is published from a run
   whose archives fail on any target: its Plugins job pushes the new plugin versions and
   rebuilds the index, and its Krabb job then publishes the Krabb GitHub Release. Plan

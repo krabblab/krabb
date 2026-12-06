@@ -1036,13 +1036,15 @@ pub(crate) fn restore(
         }
     }
 
+    // The key goes where this machine keeps it, as setup does, so `KRABB_KEYRING=0` keeps it
+    // in a file even where a keyring exists but is locked.
     if let Some(values) = secrets {
         crate::credentials::update(
             &crate::credentials::path(data),
             &crate::credentials::key_path(data),
             values,
             &[],
-            None,
+            crate::credentials::preference()?,
         )?;
     }
 
