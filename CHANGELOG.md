@@ -8,6 +8,7 @@ Semantic Versioning.
 ### Added
 
 - Allow or forbid the provider's own web search per channel or client with `search`.
+- Collect a redacted diagnostic bundle for bug reports with `krabb doctor --bundle`.
 
 ### Changed
 

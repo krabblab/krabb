@@ -86,5 +86,6 @@ reported by `krabb doctor` and retried during the next daemon start.
 ## Report A Bug
 
 Include the version, operating system, command, expected result, actual result,
-and redacted logs. Never include tokens, credential files, private message
+and redacted logs; `krabb doctor --bundle krabb-bundle.json` collects most of it in one
+file, without conversations or credentials. Never include tokens, credential files, private message
 content, or a full workspace transcript.

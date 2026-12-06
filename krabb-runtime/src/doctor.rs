@@ -49,6 +49,73 @@ pub(crate) fn doctor_at(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     schema::check(root)?;
 
+    let repairs = if fix { repair(root)? } else { Vec::new() };
+
+    let Inspection { value, checks, healthy, installed } = inspect(root)?;
+
+    if fix {
+        if repairs.is_empty() {
+            info!(healthy, "Doctor repair completed with no changes needed.");
+        } else {
+            info!(repair_count = repairs.len(), healthy, "Doctor applied repairs.");
+        }
+    } else if healthy {
+        info!("Doctor check passed.");
+    } else {
+        warn!("Doctor check found unhealthy local state.");
+    }
+
+    if json {
+        if fix {
+            println!("{}", serde_json::to_string_pretty(&serde_json::json!({"repairs": repairs}))?);
+        } else {
+            println!("{}", serde_json::to_string_pretty(&value)?);
+        }
+    } else if fix {
+        if repairs.is_empty() {
+            println!("No repairs were needed.\nCheck the runtime and plugins with `krabb status`.");
+        } else {
+            let descriptions = repairs
+                .iter()
+                .map(|repair| match *repair {
+                    "created_config" => "default configuration",
+                    "created_plugins_directory" => "plugins directory",
+                    "created_workspace_directory" => "workspace directory",
+                    "created_krab_instructions" => "KRAB.md instructions",
+                    "created_klaw_instructions" => "KLAW.md instructions",
+                    _ => repair,
+                })
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+
+            println!("Repairs applied:\n{}", format_tree_list(&descriptions));
+        }
+    } else {
+        println!("{}", doctor_text(root, &checks, installed, healthy));
+    }
+
+    Ok(())
+}
+
+/// The local checks `krabb doctor` reports, as its JSON document, for a diagnostic bundle.
+pub(crate) fn report(
+    root: &Path,
+) -> Result<serde_json::Value, Box<dyn std::error::Error + Send + Sync>> {
+    schema::check(root)?;
+
+    Ok(inspect(root)?.value)
+}
+
+/// What the local checks found.
+struct Inspection {
+    value: serde_json::Value,
+    checks: Checks,
+    healthy: bool,
+    installed: usize,
+}
+
+/// Creates the safe local state that is missing, and returns what it created.
+fn repair(root: &Path) -> Result<Vec<&'static str>, Box<dyn std::error::Error + Send + Sync>> {
     let config_path = crate::home::at(root, "config.toml");
     let plugins_path = root.join("plugins");
     let workspace_path = root.join("workspace");
@@ -61,30 +128,38 @@ pub(crate) fn doctor_at(
     let klaw_instructions_were_present = regular_file_present(&klaw_path);
     let mut repairs = Vec::new();
 
-    if fix {
-        init_at(root)?;
+    init_at(root)?;
 
-        if !config_was_present && regular_file_present(&config_path) {
-            repairs.push("created_config");
-        }
-
-        if !plugins_directory_was_present && directory_present(&plugins_path) {
-            repairs.push("created_plugins_directory");
-        }
-
-        if !workspace_directory_was_present && directory_present(&workspace_path) {
-            repairs.push("created_workspace_directory");
-        }
-
-        if !krab_instructions_were_present && regular_file_present(&krab_path) {
-            repairs.push("created_krab_instructions");
-        }
-
-        if !klaw_instructions_were_present && regular_file_present(&klaw_path) {
-            repairs.push("created_klaw_instructions");
-        }
+    if !config_was_present && regular_file_present(&config_path) {
+        repairs.push("created_config");
     }
 
+    if !plugins_directory_was_present && directory_present(&plugins_path) {
+        repairs.push("created_plugins_directory");
+    }
+
+    if !workspace_directory_was_present && directory_present(&workspace_path) {
+        repairs.push("created_workspace_directory");
+    }
+
+    if !krab_instructions_were_present && regular_file_present(&krab_path) {
+        repairs.push("created_krab_instructions");
+    }
+
+    if !klaw_instructions_were_present && regular_file_present(&klaw_path) {
+        repairs.push("created_klaw_instructions");
+    }
+
+    Ok(repairs)
+}
+
+/// Checks the local installation without changing it.
+fn inspect(root: &Path) -> Result<Inspection, Box<dyn std::error::Error + Send + Sync>> {
+    let config_path = crate::home::at(root, "config.toml");
+    let plugins_path = root.join("plugins");
+    let workspace_path = root.join("workspace");
+    let krab_path = root.join("data/system/KRAB.md");
+    let klaw_path = root.join("data/system/KLAW.md");
     let config_present = regular_file_present(&config_path);
     let plugins_directory_present = directory_present(&plugins_path);
     let workspace_directory_present = directory_present(&workspace_path);
@@ -150,18 +225,6 @@ pub(crate) fn doctor_at(
         klaw_instructions_present,
     );
 
-    if fix {
-        if repairs.is_empty() {
-            info!(healthy, "Doctor repair completed with no changes needed.");
-        } else {
-            info!(repair_count = repairs.len(), healthy, "Doctor applied repairs.");
-        }
-    } else if healthy {
-        info!("Doctor check passed.");
-    } else {
-        warn!("Doctor check found unhealthy local state.");
-    }
-
     let health = if healthy {
         serde_json::json!({"status": "healthy"})
     } else {
@@ -171,78 +234,51 @@ pub(crate) fn doctor_at(
         })
     };
 
-    if json {
-        if fix {
-            println!("{}", serde_json::to_string_pretty(&serde_json::json!({"repairs": repairs}))?);
-        } else {
-            let value = serde_json::json!({
-                "config": {"present": config_present, "valid": config_valid},
-                "access": {
-                    "preset": preset.clone().flatten(),
-                    "sudo": sudo.map(crate::access::sudo::Status::name),
-                },
-                "health": health,
-                "home": root,
-                "mode": if krabb_file::system() { "system" } else { "user" },
-                "account": krabb_file::system().then_some(crate::system::ACCOUNT),
-                "folders": crate::home::folders(root),
-                "plugin_integrity": "valid",
-                "plugins": {
-                    "directory_present": plugins_directory_present,
-                    "installed": lock.plugins.keys().collect::<Vec<_>>(),
-                    "missing_programs": missing,
-                },
+    let value = serde_json::json!({
+        "config": {"present": config_present, "valid": config_valid},
+        "access": {
+            "preset": preset.clone().flatten(),
+            "sudo": sudo.map(crate::access::sudo::Status::name),
+        },
+        "health": health,
+        "home": root,
+        "mode": if krabb_file::system() { "system" } else { "user" },
+        "account": krabb_file::system().then_some(crate::system::ACCOUNT),
+        "folders": crate::home::folders(root),
+        "plugin_integrity": "valid",
+        "plugins": {
+            "directory_present": plugins_directory_present,
+            "installed": lock.plugins.keys().collect::<Vec<_>>(),
+            "missing_programs": missing,
+        },
 
-                "workspace": {
-                    "directory_present": workspace_directory_present,
-                    "krab_instructions_present": krab_instructions_present,
-                    "klaw_instructions_present": klaw_instructions_present,
-                },
+        "workspace": {
+            "directory_present": workspace_directory_present,
+            "krab_instructions_present": krab_instructions_present,
+            "klaw_instructions_present": klaw_instructions_present,
+        },
 
-                "protocol": {
-                    "major": Protocol::CURRENT.major,
-                    "minor": Protocol::CURRENT.minor,
-                },
-            });
+        "protocol": {
+            "major": Protocol::CURRENT.major,
+            "minor": Protocol::CURRENT.minor,
+        },
+    });
 
-            println!("{}", serde_json::to_string_pretty(&value)?);
-        }
-    } else if fix {
-        if repairs.is_empty() {
-            println!("No repairs were needed.\nCheck the runtime and plugins with `krabb status`.");
-        } else {
-            let descriptions = repairs
-                .iter()
-                .map(|repair| match *repair {
-                    "created_config" => "default configuration",
-                    "created_plugins_directory" => "plugins directory",
-                    "created_workspace_directory" => "workspace directory",
-                    "created_krab_instructions" => "KRAB.md instructions",
-                    "created_klaw_instructions" => "KLAW.md instructions",
-                    _ => repair,
-                })
-                .map(str::to_owned)
-                .collect::<Vec<_>>();
+    let checks = Checks {
+        configuration: config_valid == Some(true),
+        plugins: plugins_directory_present,
+        workspace: workspace_directory_present,
+        krab: krab_instructions_present,
+        klaw: klaw_instructions_present,
+        preset,
+        sudo,
+        unranked,
+        missing,
+    };
 
-            println!("Repairs applied:\n{}", format_tree_list(&descriptions));
-        }
-    } else {
-        let checks = Checks {
-            configuration: config_valid == Some(true),
-            plugins: plugins_directory_present,
-            workspace: workspace_directory_present,
-            krab: krab_instructions_present,
-            klaw: klaw_instructions_present,
-            preset,
-            sudo,
-            unranked,
-            missing,
-        };
+    let installed = lock.plugins.len();
 
-        println!("{}", doctor_text(root, &checks, lock.plugins.len(), healthy));
-    }
-
-    Ok(())
+    Ok(Inspection { value, checks, healthy, installed })
 }
 
 /// What the read-only check found in the home.

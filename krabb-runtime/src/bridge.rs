@@ -150,18 +150,18 @@ pub(crate) async fn bridge_with_media(
 
                     match channels::intake::settle(&mut store, &delivery.id, response)? {
                         None => {
-                            debug!(channel = delivery_channel_id, "Channel delivery acknowledged.");
+                            debug!(channel = delivery_channel_id, delivery = %delivery.id, "Channel delivery acknowledged.");
                         }
 
                         Some(message) => {
-                            warn!(channel = delivery_channel_id, error = %diagnostic(&message), "Channel delivery is uncertain.");
+                            warn!(channel = delivery_channel_id, delivery = %delivery.id, error = %diagnostic(&message), "Channel delivery is uncertain.");
                         }
                     }
                 }
 
                 Err(error) => {
                     let message = sentence(error.to_string());
-                    warn!(channel = delivery_channel_id, error = %diagnostic(&message), "Channel delivery is uncertain.");
+                    warn!(channel = delivery_channel_id, delivery = %delivery.id, error = %diagnostic(&message), "Channel delivery is uncertain.");
                     sessions
                         .lock()
                         .map_err(|_| state::POISONED)?
@@ -1489,7 +1489,7 @@ pub(crate) async fn bridge_with_media(
 
                     Err(error) => {
                         let message = sentence(error.to_string());
-                        warn!(channel = channel_id, error = %diagnostic(&message), "Channel delivery is uncertain.");
+                        warn!(channel = channel_id, delivery = %delivery_id, error = %diagnostic(&message), "Channel delivery is uncertain.");
                         sessions
                             .lock()
                             .map_err(|_| state::POISONED)?
@@ -1517,10 +1517,12 @@ pub(crate) async fn bridge_with_media(
             let delivered = settled.is_none();
 
             match settled {
-                None => debug!(channel = channel_id, "Channel delivery acknowledged."),
+                None => {
+                    debug!(channel = channel_id, delivery = %delivery_id, "Channel delivery acknowledged.")
+                }
 
                 Some(message) => {
-                    warn!(channel = channel_id, error = %diagnostic(&message), "Channel delivery is uncertain.");
+                    warn!(channel = channel_id, delivery = %delivery_id, error = %diagnostic(&message), "Channel delivery is uncertain.");
                 }
             }
 

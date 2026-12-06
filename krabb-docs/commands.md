@@ -19,6 +19,7 @@ krabb approval forget <id> [--json]
 krabb hatch [<what to change>...] [--name <text>] [--call <text>] [--personality <text>] [--voice <text>] [--writing <text>] [--work <text>] [--language <text>] [--notes <text>] [-y|--yes] [--json]
 krabb hatch --undo [-y|--yes] [--json]
 krabb doctor [--fix] [--json]
+krabb doctor --bundle <file> [--json]
 krabb config get [<key>] [--json]
 krabb config set <key=value> [--force] [--json]
 krabb worktree setup <channel-or-client> [--client] [-y|--yes] [--force] [--json]
@@ -295,6 +296,17 @@ Use `--json` for automation. Capability objects are named `intelligence` and
 plugin's `id`, `state`, `reason` (why it failed to start, or `null`), and `next` step,
 which is `null` when ready. The former `messaging` key
 has been renamed to `channels`; update scripts that read it.
+
+`krabb doctor --bundle <file>` writes one JSON document, at most 10 MB, to attach to a bug
+report: the version, OS, and folders, the doctor checks, which settings are set (values
+only for the provider, model, approval, update, shell, tools, and preset), installed plugin
+versions, what the daemon loaded or failed to start when it runs, each task and delivery by
+ID and status, and the end of the logs. Its health is `healthy` only when the local checks
+pass and the running daemon started every plugin; otherwise `degraded`, with each reason.
+Delivery and task log lines carry `delivery=` and `task=`, so a bundle's logs match its
+entries. It never holds conversations, workspace or media files, credentials, or message
+text; secrets in log lines are redacted and your home folder is shown as `~`. Read it
+before you share it, since logs can still name chats or files.
 
 ## Terminal User Interface
 

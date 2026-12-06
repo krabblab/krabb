@@ -296,7 +296,7 @@ pub(crate) fn request(
         Err(error) => {
             let message = sentence(error.to_string());
 
-            warn!(channel, error = %diagnostic(&message), "Channel delivery is uncertain.");
+            warn!(channel, delivery = %delivery.id, error = %diagnostic(&message), "Channel delivery is uncertain.");
             store.uncertain(&delivery.id, message)?;
             Ok(None)
         }
