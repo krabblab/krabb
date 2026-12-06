@@ -534,3 +534,67 @@ fn removal_deletes_only_backups_in_the_folder_that_nothing_is_using() {
     let _ = fs::remove_dir_all(root);
     let _ = fs::remove_dir_all(outside);
 }
+
+#[test]
+fn untrusted_backups_cannot_reach_outside_or_drive_the_terminal() {
+    let (root, layout) = populated("catalog-untrusted");
+    let folder = root.join(FOLDER);
+    let crafted = folder.join("krabb-\u{1b}[31mred");
+
+    create(&layout, &crafted, &CreateArgs::default(), None, Vec::new()).unwrap();
+
+    let mut manifest = verify(&crafted).unwrap();
+
+    manifest.files[0].path = "../../outside".into();
+    write_manifest(&crafted, &manifest).unwrap();
+
+    let backups = catalog::listed(&root).unwrap();
+    let listed = backups.iter().find(|backup| backup.name.contains("red")).unwrap();
+
+    assert_eq!(listed.status, catalog::Status::Damaged);
+
+    let (text, _) = catalog::list(&backups, &catalog::ListArgs { page: 1, page_size: 9 }).unwrap();
+
+    assert!(!text.contains('\u{1b}'), "{text:?}");
+    assert!(!catalog::show(&crafted).unwrap().0.contains('\u{1b}'));
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_bare_name_means_the_backups_folder_only_when_a_backup_there_has_it() {
+    let (root, layout) = populated("catalog-find");
+    let name = "krabb-20261201T000000Z";
+
+    // Without a backup of that name in the folder, the name is a path in the current folder.
+    let error = catalog::find(&root, Path::new(name)).unwrap_err().to_string();
+
+    assert!(error.starts_with(&format!("No backup was found at {name}.")), "{error}");
+
+    create(&layout, &root.join(FOLDER).join(name), &CreateArgs::default(), None, Vec::new())
+        .unwrap();
+
+    assert_eq!(catalog::find(&root, Path::new(name)).unwrap(), root.join(FOLDER).join(name));
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
+#[test]
+fn removal_refuses_a_link_into_the_backups_folder_that_points_elsewhere() {
+    let (root, layout) = populated("catalog-link");
+    let outside = std::env::temp_dir().join(format!("krabb-backup-target-{}", std::process::id()));
+    let link = root.join(FOLDER).join("krabb-linked");
+
+    create(&layout, &outside, &CreateArgs::default(), None, Vec::new()).unwrap();
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+
+    let args = catalog::RemoveArgs { backup: "krabb-linked".into(), yes: true };
+    let error = catalog::remove(&root, &args, true).unwrap_err();
+
+    assert!(error.to_string().contains("is not in the backups folder"), "{error}");
+    assert!(outside.join(MANIFEST).is_file());
+
+    let _ = fs::remove_dir_all(root);
+    let _ = fs::remove_dir_all(outside);
+}

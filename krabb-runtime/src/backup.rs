@@ -365,27 +365,21 @@ fn stamped(name: &str) -> bool {
 /// Deletes the backups DOOMED names in DATA's backups folder and returns those deleted; one
 /// already gone counts as deleted, and one being written or restored waits for the next prune.
 fn prune(data: &Path, doomed: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
-    let folder = data.join(FOLDER);
     let mut removed = Vec::new();
 
     for path in doomed {
         let name = path.file_name().map(|name| name.to_string_lossy().into_owned());
         let Some(name) = name else { continue };
 
-        if catalog::busy(&folder, &name) {
-            continue;
-        }
+        // One being written or restored waits for the next prune.
+        let held = match catalog::take(data, path) {
+            Ok(held) => held,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.into()),
+        };
 
-        let held = catalog::hold(data, path)?;
-
-        match fs::remove_dir_all(path) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
-
-            _ => {}
-        }
-
+        catalog::delete(data, path, &name)?;
         drop(held);
-        catalog::release(data, &name);
         removed.push(path.clone());
     }
 

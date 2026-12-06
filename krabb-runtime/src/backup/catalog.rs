@@ -1,6 +1,6 @@
 //! Lists, shows, and removes the backups in the backups folder.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Component};
 
 use krabb_text::tree::{format_tree, format_tree_entry};
 
@@ -77,9 +77,11 @@ pub(crate) fn listed(data: &Path) -> Result<Vec<Listed>, Error> {
         backups.push(describe(&folder, &name));
     }
 
-    // Krabb's names sort by time; the manifest's time decides for any other name.
+    // The manifest's time decides, or the time in Krabb's name while it has no manifest yet.
+    let when = |backup: &Listed| backup.created.clone().or_else(|| stamp(&backup.name));
+
     backups.sort_by(|left, right| {
-        right.created.cmp(&left.created).then_with(|| right.name.cmp(&left.name))
+        when(right).cmp(&when(left)).then_with(|| right.name.cmp(&left.name))
     });
 
     Ok(backups)
@@ -111,9 +113,11 @@ fn describe(folder: &Path, name: &str) -> Listed {
         return listed;
     };
 
+    // Paths come from the manifest, so only those a backup may hold are looked at.
     let sized = manifest.files.iter().all(|entry| {
-        fs::symlink_metadata(path.join(&entry.path))
-            .is_ok_and(|metadata| metadata.is_file() && metadata.len() == entry.size)
+        allowed(&entry.path, manifest.offline, &manifest.excluded)
+            && fs::symlink_metadata(path.join(&entry.path))
+                .is_ok_and(|metadata| metadata.is_file() && metadata.len() == entry.size)
     });
 
     listed.status = if sized { Status::Complete } else { Status::Damaged };
@@ -126,6 +130,26 @@ fn describe(folder: &Path, name: &str) -> Listed {
     listed.workspace = !manifest.excluded.iter().any(|part| part == "workspace");
     listed.media = !manifest.excluded.iter().any(|part| part == "media");
     listed
+}
+
+/// The time in a name Krabb gave, such as `krabb-20261205T221130Z`, written as manifests write
+/// times, so the two sort together.
+fn stamp(name: &str) -> Option<String> {
+    let digits = name.strip_prefix("krabb-")?;
+
+    if !super::stamped(name) {
+        return None;
+    }
+
+    Some(format!(
+        "{}-{}-{}T{}:{}:{}Z",
+        &digits[0..4],
+        &digits[4..6],
+        &digits[6..8],
+        &digits[9..11],
+        &digits[11..13],
+        &digits[13..15]
+    ))
 }
 
 /// The manifest at PATH, read without checking the files it lists.
@@ -158,7 +182,7 @@ pub(crate) fn list(backups: &[Listed], args: &ListArgs) -> Result<(String, Value
 
     for (index, backup) in page.iter().enumerate() {
         let separator = if index == 0 { "\n" } else { "\n\n" };
-        let label = format!("{} | {}", backup.name, status(&backup.status));
+        let label = format!("{} | {}", printable(&backup.name), status(&backup.status));
 
         text.push_str(separator);
         text.push_str(&format_tree_entry(&label, &details(backup), index + 1 == page.len()));
@@ -215,7 +239,7 @@ fn details(backup: &Listed) -> Vec<String> {
     };
 
     vec![
-        format!("Made on {created} by Krabb {version}"),
+        format!("Made on {} by Krabb {}", printable(created), printable(version)),
         format!("{} files, {}", backup.files, bytes(backup.bytes)),
         includes,
     ]
@@ -223,8 +247,12 @@ fn details(backup: &Listed) -> Vec<String> {
 
 /// The backup GIVEN names: a name in DATA's backups folder, or a path to one anywhere.
 pub(crate) fn find(data: &Path, given: &Path) -> Result<PathBuf, Error> {
-    let named = given.components().count() == 1;
-    let path = if named { data.join(FOLDER).join(given) } else { given.to_path_buf() };
+    let named = data.join(FOLDER).join(given);
+
+    // A bare name means the backups folder only when a backup there has it, so a backup in
+    // the current folder keeps working by its name.
+    let simple = matches!(given.components().collect::<Vec<_>>()[..], [Component::Normal(_)]);
+    let path = if simple && named.join(MANIFEST).is_file() { named } else { given.to_path_buf() };
 
     if !path.join(MANIFEST).is_file() {
         return Err(format!(
@@ -243,14 +271,13 @@ pub(crate) fn show(path: &Path) -> Result<(String, Value), Error> {
     let parts = parts(&manifest);
     let total = manifest.files.iter().map(|entry| entry.size).sum::<u64>();
 
+    let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+
     let heading = format!(
         "Backup {} from Krabb {}, made on {}: {} files, {}",
-        path.file_name().map_or_else(
-            || path.display().to_string(),
-            |name| { name.to_string_lossy().into_owned() }
-        ),
-        manifest.version,
-        manifest.created,
+        printable(&name),
+        printable(&manifest.version),
+        printable(&manifest.created),
         manifest.files.len(),
         bytes(total)
     );
@@ -317,7 +344,12 @@ fn parts(manifest: &Manifest) -> Vec<Part> {
     let mut workspace = 0;
     let mut media = 0;
 
-    for entry in &manifest.files {
+    let listed = manifest
+        .files
+        .iter()
+        .filter(|entry| allowed(&entry.path, manifest.offline, &manifest.excluded));
+
+    for entry in listed {
         let (branch, child) = branch(&entry.path);
 
         let tally = match branch {
@@ -336,7 +368,7 @@ fn parts(manifest: &Manifest) -> Vec<Part> {
             }
         };
 
-        *tally.entry(child).or_insert(0) += entry.size;
+        *tally.entry(printable(&child)).or_insert(0) += entry.size;
     }
 
     let sum = |tally: &BTreeMap<String, u64>| tally.values().sum::<u64>();
@@ -356,7 +388,7 @@ fn parts(manifest: &Manifest) -> Vec<Part> {
         .map(|plugin| {
             let size = programs.get(&plugin.id).copied().unwrap_or_default();
 
-            (format!("{} {}", plugin.id, plugin.version), size)
+            (printable(&format!("{} {}", plugin.id, plugin.version)), size)
         })
         .collect::<Vec<_>>();
 
@@ -459,31 +491,47 @@ pub(crate) fn remove(data: &Path, args: &RemoveArgs, json: bool) -> Result<(), E
     let name = canonical.file_name().map(|name| name.to_string_lossy().into_owned());
     let name = name.ok_or("The backup has no name.")?;
 
-    let question = format!("Delete the backup {name}? This cannot be undone.");
+    // Held before asking, so a busy backup is refused before anyone confirms its deletion.
+    let held = hold(data, &canonical)?;
+
+    let question = format!("Delete the backup {}? This cannot be undone.", printable(&name));
 
     if !crate::confirm_action(args.yes, json, &question)? {
         crate::print_cancelled("Removal", json);
         return Ok(());
     }
 
-    let held = hold(data, &canonical)?;
-
-    fs::remove_dir_all(&canonical)?;
+    delete(data, &canonical, &name)?;
     drop(held);
-    release(data, &name);
 
-    let text = format!("Deleted the backup {name}.");
+    let text = format!("Deleted the backup {}.", printable(&name));
 
     super::report(json, &(text, json!({"deleted": canonical})))
 }
 
-/// Whether backup NAME in FOLDER is being written or restored.
-pub(crate) fn busy(folder: &Path, name: &str) -> bool {
-    let lock = lock_name(name);
+/// Deletes the backup at PATH and its lock file, which the caller holds, so no one else can
+/// take the lock of a backup on its way out.
+pub(crate) fn delete(data: &Path, path: &Path, name: &str) -> Result<(), Error> {
+    match fs::remove_dir_all(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
 
-    // Only a backup that was ever held has a lock file, so listing creates none.
-    folder.join(&lock).is_file()
-        && matches!(crate::lock_at(folder, &lock), Err(error) if error.kind() == io::ErrorKind::AlreadyExists)
+        _ => {}
+    }
+
+    // Windows keeps a held file; it stays as clutter that nothing reads as a backup.
+    let _ = fs::remove_file(data.join(FOLDER).join(lock_name(name)));
+
+    Ok(())
+}
+
+/// Whether backup NAME in FOLDER is being written or restored. It only probes: listing never
+/// creates or writes a lock file.
+pub(crate) fn busy(folder: &Path, name: &str) -> bool {
+    let Ok(file) = fs::File::open(folder.join(lock_name(name))) else {
+        return false;
+    };
+
+    matches!(file.try_lock_shared(), Err(fs::TryLockError::WouldBlock))
 }
 
 fn lock_name(name: &str) -> String {
@@ -493,6 +541,23 @@ fn lock_name(name: &str) -> String {
 /// Holds the backup at PATH while it is written, restored, or deleted, when it sits in DATA's
 /// backups folder, where removal and pruning reach; elsewhere nothing else deletes it.
 pub(crate) fn hold(data: &Path, path: &Path) -> Result<Option<crate::DaemonLock>, Error> {
+    take(data, path).map_err(|error| -> Error {
+        if error.kind() != io::ErrorKind::AlreadyExists {
+            return error.into();
+        }
+
+        let name = path.file_name().map(|name| printable(&name.to_string_lossy()));
+
+        format!(
+            "The backup {} is being written or restored, so try again once that ends.",
+            name.unwrap_or_default()
+        )
+        .into()
+    })
+}
+
+/// The lock `hold` takes, failing with `AlreadyExists` while someone else holds it.
+pub(crate) fn take(data: &Path, path: &Path) -> io::Result<Option<crate::DaemonLock>> {
     let folder = data.join(FOLDER);
 
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
@@ -507,21 +572,11 @@ pub(crate) fn hold(data: &Path, path: &Path) -> Result<Option<crate::DaemonLock>
         return Ok(None);
     }
 
-    let name = name.to_string_lossy();
-
-    match crate::lock_at(&folder, &lock_name(&name)) {
-        Ok(lock) => Ok(Some(lock)),
-
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(format!(
-            "The backup {name} is being written or restored, so try again once that ends."
-        )
-        .into()),
-
-        Err(error) => Err(error.into()),
-    }
+    crate::lock_at(&folder, &lock_name(&name.to_string_lossy())).map(Some)
 }
 
-/// Removes the lock file of the deleted backup NAME; one still held stays until it is free.
-pub(crate) fn release(data: &Path, name: &str) {
-    let _ = fs::remove_file(data.join(FOLDER).join(lock_name(name)));
+/// TEXT with control characters replaced, since backup names and manifests can come from
+/// anywhere and must not drive the terminal.
+fn printable(text: &str) -> String {
+    text.chars().map(|character| if character.is_control() { ' ' } else { character }).collect()
 }
