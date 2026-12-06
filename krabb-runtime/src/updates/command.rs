@@ -196,6 +196,7 @@ pub(crate) fn update_with_commit(
                         "id": id,
                         "version": previous.version,
                         "status": "failed",
+                        "kept": !rollback_failed,
                         "error": format!("Could not save the plugin lock: {}{detail}", sentence(error.to_string()))
                     }));
                 } else {
@@ -218,6 +219,7 @@ pub(crate) fn update_with_commit(
                     "id": id,
                     "version": previous.version,
                     "status": "failed",
+                    "kept": true,
                     "error": sentence(error.to_string())
                 }));
             }

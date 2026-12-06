@@ -320,6 +320,75 @@ install_layout() {
     [ -f "$data/migrated.json" ] || fail "The moved home has no record of the move."
 }
 
+# Whether AG-UI still holds its saved token: setup without the token in the environment
+# keeps the saved one, and fails when there is none.
+token_kept() {
+    krabb --json plugin setup ag-ui --from-env --no-activate < /dev/null |
+        jq -e 'any(.changes[]; .name == "KRABB_AG_UI_TOKEN" and .change == "kept")' > /dev/null
+}
+
+# Backs up a home holding configuration, a credential, plugin state, and a session, wipes
+# the installation with its folders, installs again, and restores the backup onto it.
+install_backup() {
+    local backup="$RUNNER_TEMP/backup" log="$RUNNER_TEMP/backup-daemon.log" pid result
+    export KRABB_BACKUP_PASSPHRASE=drill-passphrase
+
+    # A runner has no unlocked keyring, so the credential key lives in a file the wipe removes.
+    export KRABB_KEYRING=0
+
+    krabb --json config set backups.keep=3 < /dev/null > /dev/null
+    krabb memory remember drill "The backup drill keeps this." < /dev/null > /dev/null
+
+    # AG-UI's token needs no connection test, so setup reaches no outside service.
+    KRABB_AG_UI_TOKEN=backup-drill-token-of-thirty-two-plus \
+        krabb --json plugin setup ag-ui --from-env --no-activate < /dev/null > /dev/null ||
+        fail "Setup did not save the credential."
+
+    token_kept || fail "The credential was not saved."
+
+    # A running daemon makes the backup itself, as it does for people who never stop it.
+    krabb-daemon >> "$log" 2>&1 &
+    pid=$!
+    until_daemon running || { cat "$log"; fail "The daemon did not start."; }
+    krabb --json session new backup-drill < /dev/null > /dev/null
+
+    krabb --json backup create --to "$backup" --include-secrets < /dev/null > /dev/null ||
+        fail "The backup failed."
+
+    kill "$pid"
+    wait "$pid" || true
+    until_daemon stopped || { cat "$log"; fail "The daemon did not stop."; }
+
+    sh "$RUNNER_TEMP/installers/uninstall.sh" --purge --yes
+    [ ! -e "$KRABB_HOME" ] || fail "Purge left $KRABB_HOME."
+
+    sh "$RUNNER_TEMP/installers/install.sh"
+
+    result=$(krabb --json backup restore "$backup" --yes < /dev/null) || fail "The restore failed."
+    echo "$result"
+
+    jq -e '.sealed == true and (.missing | length == 0)' <<<"$result" > /dev/null ||
+        fail "The restore did not bring back the credentials and every plugin."
+
+    krabb --json doctor < /dev/null > /dev/null || fail "Doctor failed after the restore."
+
+    [ "$(krabb --json config get backups.keep < /dev/null)" = 3 ] ||
+        fail "The configuration did not come back."
+
+    krabb memory show drill < /dev/null | grep -q "The backup drill keeps this." ||
+        fail "The memory plugin's state did not come back."
+
+    token_kept || fail "The sealed credential did not come back."
+
+    krabb-daemon >> "$log" 2>&1 &
+    pid=$!
+    until_daemon running || { cat "$log"; fail "The restored daemon did not start."; }
+    has_session backup-drill || fail "The session did not come back."
+
+    kill "$pid"
+    wait "$pid" || true
+}
+
 install_uninstall() {
     local path left
     runner_systemd
@@ -345,7 +414,7 @@ install_uninstall() {
 }
 
 update_serve() {
-    local candidate root unstable=false
+    local candidate root unstable=false target
     candidate=$(bash krabb-scripts/version.sh)
     test "$candidate" != "$KRABB_PREVIOUS"
     check_release "$RUNNER_TEMP/previous" "$KRABB_PREVIOUS"
@@ -361,8 +430,18 @@ update_serve() {
 
     case "$candidate" in *-*) unstable=true ;; esac
 
+    # A stable Krabb refuses a named release candidate; it reaches one by following the
+    # unstable channel, which takes the version the release base serves.
+    target=$candidate
+
+    case "$unstable:$KRABB_PREVIOUS" in
+        true:*-*) ;;
+        true:*) target=--unstable ;;
+    esac
+
     {
         echo "KRABB_CANDIDATE=$candidate"
+        echo "KRABB_REQUESTED=$target"
         echo "KRABB_UNSTABLE=$unstable"
         echo "KRABB_PREVIOUS_BASE=file://$root/previous"
         echo "KRABB_CANDIDATE_BASE=file://$root/candidate"
@@ -444,7 +523,7 @@ update_restore() {
     local err="$RUNNER_TEMP/failed.err" status plugins
 
     if KRABB_RELEASE_BASE="$KRABB_BROKEN_BASE" \
-        krabb --json update "$KRABB_CANDIDATE" --yes < /dev/null > /dev/null 2> "$err"; then
+        krabb --json update "$KRABB_REQUESTED" --yes < /dev/null > /dev/null 2> "$err"; then
         cat "$err"
         fail "The update succeeded although the new daemon cannot start."
     fi
@@ -486,7 +565,7 @@ update_candidate() {
     echo "Detached $detached; ready before the update: $before."
 
     result=$(KRABB_RELEASE_BASE="$KRABB_CANDIDATE_BASE" \
-        krabb --json update "$KRABB_CANDIDATE" --yes < /dev/null) || fail "The update failed."
+        krabb --json update "$KRABB_REQUESTED" --yes < /dev/null) || fail "The update failed."
 
     echo "$result"
 
@@ -597,6 +676,7 @@ main() {
         service) install_service ;;
         system) install_system ;;
         layout) install_layout ;;
+        backup) install_backup ;;
         uninstall) install_uninstall ;;
         provision) install_provision ;;
         update-serve) update_serve ;;

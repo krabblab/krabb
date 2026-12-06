@@ -1183,6 +1183,11 @@ fn activation_reports_reach_the_json_result() {
         unloaded: vec!["echo".into()],
         refreshed: false,
         unrefreshed: Some("The service manager could not reload the service definition.".into()),
+        kept: vec![finish::Kept {
+            id: "memory".into(),
+            version: "0.1.0".into(),
+            reason: "Plugin memory did not advertise memory correctly.".into(),
+        }],
     };
 
     krabb_file::save(root.join("finish.json"), serde_json::to_vec(&report).unwrap()).unwrap();
@@ -1534,4 +1539,87 @@ fn a_service_for_another_home_that_runs_this_daemon_is_shared() {
     assert!(!shares(&unit, &theirs), "a copy elsewhere is another installation");
 
     let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
+#[test]
+fn activation_keeps_a_plugin_whose_new_version_fails_only_while_the_old_one_still_loads() {
+    struct Cleanup(PathBuf);
+
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let root = temp_root("finish-keep");
+    let _cleanup = Cleanup(root.clone());
+    let dir = root.join("staged");
+
+    init_at(&root).unwrap();
+
+    for (id, capability) in [("memory", "memory"), ("sqlite", "store")] {
+        let source = crate::tests::plugin_source(&root, id, capability, "0.1.0");
+
+        link_at(
+            Source {
+                id: id.into(),
+                source: Some(source.display().to_string()),
+                revision: None,
+                version: None,
+                yes: true,
+            },
+            false,
+            &root,
+        )
+        .unwrap();
+
+        crate::tests::plugin_source(&dir, id, capability, "0.2.0");
+    }
+
+    crate::tests::prefix_test_plugin(&dir.join("sources/memory/bin/krabb-plugin-memory"), "exit 3");
+
+    let staged = |id: &str| stage::Artifact {
+        id: id.into(),
+        file: format!("sources/{id}"),
+        sha256: String::new(),
+        pin: None,
+        edge: true,
+    };
+
+    let plan = stage::Plan {
+        version: VERSION.into(),
+        plugins: vec![staged("memory"), staged("sqlite")],
+        attached: Vec::new(),
+        detached: Vec::new(),
+    };
+
+    let kept = finish::plugins(&root, &dir, &plan).unwrap();
+    let mut lock = load_lock_at(&root).unwrap();
+
+    assert_eq!(kept.len(), 1);
+    assert_eq!((kept[0].id.as_str(), kept[0].version.as_str()), ("memory", "0.1.0"));
+    assert!(kept[0].reason.contains("exited before hello"), "{}", kept[0].reason);
+    assert_eq!(lock.plugins["memory"].version, "0.1.0");
+    assert_eq!(lock.plugins["sqlite"].version, "0.2.0");
+
+    // An installed version that was altered leaves nothing to keep, so the update fails.
+    let binary = root.join("plugins/memory/bin/krabb-plugin-memory");
+    let original = fs::read(&binary).unwrap();
+
+    crate::tests::prefix_test_plugin(&binary, "true");
+
+    let error = finish::plugins(&root, &dir, &plan).unwrap_err();
+
+    assert!(error.to_string().starts_with("Plugin memory failed:"), "{error}");
+
+    fs::write(&binary, original).unwrap();
+
+    // So does one this Krabb cannot load.
+    lock.plugins.get_mut("memory").unwrap().protocol = Protocol { major: 9, minor: 0 };
+    save_lock_at(&root, &lock).unwrap();
+
+    let error = finish::plugins(&root, &dir, &plan).unwrap_err();
+
+    assert!(error.to_string().starts_with("Plugin memory failed:"), "{error}");
 }
