@@ -270,6 +270,14 @@ const MANIFEST_LIMIT: u64 = 1024 * 1024;
 const LOCK_LIMIT: u64 = 8 * 1024 * 1024;
 const COMMAND_TIME: Duration = Duration::from_secs(120);
 const SCHEDULER_CALL_TIME: Duration = Duration::from_secs(10);
+/// How long each phase of a shutdown, the channel workers, the host's own tasks, and the plugin
+/// stops, may wait before its work is ended.
+const SHUTDOWN_LIMIT: Duration = Duration::from_secs(6);
+/// How long an ended host task gets to unwind; four of them extend their phase to 10 seconds.
+const ABORT_WAIT: Duration = Duration::from_secs(1);
+/// When a stopping daemon ends its process whatever still runs: after the 22 seconds all phases
+/// may take, and before the 30 seconds a Windows logon task stop waits before it kills it.
+const SHUTDOWN_BACKSTOP: Duration = Duration::from_secs(24);
 const SCHEDULER_RESTART_FAILURES: u32 = 3;
 const SCHEDULE_CONCURRENCY: usize = 4;
 const SCHEDULE_CALL_RANGE: u64 = 1 << 20;
@@ -1901,6 +1909,13 @@ fn service_main() {
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(async {
             let root = home();
+
+            // A service that ends without reporting its stop counts as failed, and its
+            // recovery would start it again while an update replaces its binaries.
+            daemon::backstop(Arc::clone(&stop), move || {
+                let _ = service.stopped(false);
+            });
+
             let daemon = serve_controlled(&root, stop, || service.running());
             tokio::pin!(daemon);
             let mut heartbeat = tokio::time::interval(Duration::from_secs(1));

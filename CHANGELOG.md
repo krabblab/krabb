@@ -5,8 +5,13 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- `krabb plugin update` previews only version bumps and the changes you approve.
+
 ### Fixed
 
+- Stop the daemon within seconds even when a task hangs, so uninstalls finish in one run.
 - Start the Windows background service at sign-in through a windowless launcher, without conhost.
 
 ## [0.1.0] - 2026-12-05

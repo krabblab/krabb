@@ -542,8 +542,9 @@ capability's read-only conformance probes; without `--for` it runs the plugin's
 connection test. See [Plugin Composition](../krabb-handbook/plugins.md#plugin-composition).
 
 `plugin update` previews changes, then replaces changed plugins after
-confirmation, including reviewed changes to capabilities, permissions, secret names,
-settings, commands, and the plugin's state schema. A release that cannot read the
+confirmation. The preview lists each version bump and the changes you approve with it:
+capabilities, permissions, secret names, and the plugin's state schema; setting and
+command changes appear only with `--json`. A release that cannot read the
 installed state is listed as a failed check and not offered. Reinstallation is not
 needed for these changes. `--yes` accepts
 the saved preview; stale or modified candidates are rejected. Running plugins keep

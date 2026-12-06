@@ -6,6 +6,7 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -133,6 +134,32 @@ class Uninstallers(unittest.TestCase):
         self.assertIn('-Purge' if WINDOWS else '--purge', result.stdout)
         self.assertNotIn('security', self.recorded())
         self.assertNotIn('secret-tool', self.recorded())
+
+    @unittest.skipUnless(WINDOWS, 'only Windows refuses to delete a file that is open')
+    def test_a_daemon_binary_released_late_is_still_removed(self):
+        daemon = self.binaries[1]
+
+        # Holds the file the way a daemon that is still ending holds its image, and lets go
+        # only after krabb.exe, removed just before it, is gone, so the removal must retry.
+        holder = subprocess.Popen(
+            [sys.executable, '-c', 'import os, sys, time\n'
+             'handle = open(sys.argv[1], "rb")\nprint("held", flush=True)\n'
+             'deadline = time.monotonic() + 20\n'
+             'while os.path.exists(sys.argv[2]) and time.monotonic() < deadline:\n'
+             '    time.sleep(0.1)\n'
+             'time.sleep(1)',
+             str(daemon), str(self.binaries[0])], stdout=subprocess.PIPE, text=True)
+
+        self.addCleanup(holder.stdout.close)
+        self.addCleanup(holder.wait)
+
+        self.assertEqual(holder.stdout.readline().strip(), 'held')
+
+        result = self.run_uninstaller()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(daemon.exists())
+        self.assertNotIn('still in use', result.stdout + result.stderr)
 
     def test_sections_are_separated_by_one_blank_line(self):
         result = self.run_uninstaller()
