@@ -1,6 +1,6 @@
 name: Test
 run-name: >-
-  ${{ format('test: test krabb on every target on {0}', github.ref_name) }}
+  ${{ format('test: run every test on every target on {0}', github.ref_name) }}
 
 on:
   workflow_dispatch:

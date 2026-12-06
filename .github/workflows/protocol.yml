@@ -1,0 +1,64 @@
+name: Protocol
+run-name: >-
+  ${{ format('chore(release): record protocol {0} for plugins built since {1}', inputs.protocol, inputs.commit) }}
+
+# Records the plugin protocol of published versions whose manifests declared an older one, so
+# the index stops offering them to hosts that cannot load them. The versions stay unchanged.
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "Full commit that changed the plugin protocol"
+        required: true
+        type: string
+
+      protocol:
+        description: "The protocol that commit introduced, such as 0.3"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: index
+  cancel-in-progress: false
+
+jobs:
+  protocol:
+    name: Protocol
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install ORAS
+        uses: oras-project/setup-oras@v2
+
+      - name: Sign In To The Registry
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+        run: printf '%s' "$GITHUB_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Record The Protocol
+        env:
+          KRABB_COMMIT: ${{ inputs.commit }}
+          KRABB_PROTOCOL: ${{ inputs.protocol }}
+          KRABB_REGISTRY_TOKEN: ${{ github.token }}
+          KRABB_REGISTRY_USER: ${{ github.actor }}
+
+        run: |
+          set -euo pipefail
+          python3 krabb-scripts/plugins.py protocol "ghcr.io/${GITHUB_REPOSITORY,,}/plugins" \
+            "$KRABB_COMMIT" "$KRABB_PROTOCOL"

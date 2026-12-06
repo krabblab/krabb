@@ -64,6 +64,26 @@ pub(super) async fn run(
         }
     }
 
+    // The outgoing release swapped in only krabb and krabb-daemon. A task left on `conhost`
+    // keeps working, so a failure here is reported and the update goes on.
+    #[cfg(target_os = "windows")]
+    match stage::launcher(dir).and_then(|staged| crate::logon::upgrade(&service, &staged)) {
+        Ok(registered) => {
+            report.refreshed |= registered;
+
+            if registered && !json {
+                eprintln!("Krabb now starts at sign-in without a console window.");
+            }
+        }
+
+        Err(error) => {
+            let error = sentence(error.to_string());
+
+            eprintln!("The windowless launcher could not be installed: {error}");
+            report.unrefreshed.get_or_insert(error);
+        }
+    }
+
     drop(offline_lock(root)?);
 
     // Before the home moves, so a moved home rewrites the task and every later failure puts the
