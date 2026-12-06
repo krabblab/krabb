@@ -40,6 +40,9 @@ pub(crate) struct Config {
     pub task_seconds: Option<u64>,
     pub task_ceiling_seconds: u64,
     pub task_tokens: Option<u64>,
+    /// Input and output tokens all calls may use in one local day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub day_tokens: Option<u64>,
 }
 
 impl Default for Config {
@@ -50,6 +53,7 @@ impl Default for Config {
             task_seconds: None,
             task_ceiling_seconds: TASK_CEILING_SECONDS,
             task_tokens: None,
+            day_tokens: None,
         }
     }
 }
@@ -66,8 +70,8 @@ impl Config {
             ));
         }
 
-        if self.task_tokens == Some(0) {
-            return Err("Task token allowance must be a positive number of tokens.".into());
+        if self.task_tokens == Some(0) || self.day_tokens == Some(0) {
+            return Err("Token allowances must be a positive number of tokens.".into());
         }
 
         if self.task_seconds.is_some_and(|seconds| seconds == 0 || seconds > u64::MAX / 1_000) {
@@ -112,12 +116,26 @@ impl Config {
 struct Snapshot {
     version: u64,
     entries: BTreeMap<String, Series>,
+    #[serde(default)]
+    spent: Spent,
+}
+
+/// The tokens calls used on one local day.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Spent {
+    day: String,
+    tokens: u64,
 }
 
 impl Default for Snapshot {
     fn default() -> Self {
-        Self { version: VERSION, entries: BTreeMap::new() }
+        Self { version: VERSION, entries: BTreeMap::new(), spent: Spent::default() }
     }
+}
+
+fn today() -> String {
+    jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::system()).date().to_string()
 }
 
 pub(crate) struct History {
@@ -352,6 +370,40 @@ impl History {
         };
 
         Some(crate::digest::sha256(data))
+    }
+
+    /// Refuses a call of about ESTIMATE input tokens once today's calls have used CAP, the
+    /// optional daily allowance.
+    pub fn spendable(&self, cap: Option<u64>, estimate: u64) -> Result<(), String> {
+        let Some(cap) = cap else { return Ok(()) };
+        let Ok(data) = self.data.lock() else { return Ok(()) };
+        let spent = if data.spent.day == today() { data.spent.tokens } else { 0 };
+
+        if spent.saturating_add(estimate) > cap {
+            return Err(format!(
+                "Today's {spent} of {cap} tokens leave no room for this request; the \
+                 inference.day_tokens allowance renews at midnight."
+            ));
+        }
+
+        Ok(())
+    }
+
+    /// Adds TOKENS a finished call used to today's total.
+    pub fn spend(&self, tokens: u64) {
+        let Ok(mut data) = self.data.lock() else { return };
+        let day = today();
+
+        if data.spent.day != day {
+            data.spent = Spent { day, tokens: 0 };
+        }
+
+        data.spent.tokens = data.spent.tokens.saturating_add(tokens);
+        drop(data);
+
+        if let Some(writer) = &self.writer {
+            let _ = writer.try_send(());
+        }
     }
 
     /// How long a call to PROVIDER's MODEL may run when its plugin negotiates no deadlines.

@@ -574,3 +574,24 @@ fn allowances_start_fixed_then_grow_for_slow_models_within_the_ceiling() {
 
     assert_eq!(history.allowance("local", "slow", &plain, fixed, ceiling), ceiling);
 }
+
+#[test]
+fn the_daily_token_allowance_refuses_once_spent_and_renews_on_a_new_day() {
+    let history = History::default();
+
+    assert!(history.spendable(None, u64::MAX).is_ok());
+    assert!(history.spendable(Some(1_000), 900).is_ok());
+
+    history.spend(800);
+
+    assert!(history.spendable(Some(1_000), 200).is_ok());
+    assert!(history.spendable(Some(1_000), 201).unwrap_err().contains("renews at midnight"));
+
+    history.data.lock().unwrap().spent.day = "2000-01-01".into();
+
+    assert!(history.spendable(Some(1_000), 900).is_ok());
+
+    history.spend(100);
+
+    assert_eq!(history.data.lock().unwrap().spent.tokens, 100);
+}

@@ -1001,6 +1001,11 @@ pub(crate) async fn answer_with_registry(
         let token_limit = plugins.config.inference.task_tokens;
         let input_estimate = krabb_core::context::estimate(&messages, &specs);
 
+        plugins
+            .inference
+            .spendable(plugins.config.inference.day_tokens, input_estimate)
+            .map_err(accounting::Blocked)?;
+
         if registry.run.is_none() && token_limit.is_some_and(|limit| input_estimate >= limit) {
             return Err(accounting::Blocked(
                 "This request exceeds the configured inference.task_tokens allowance.".into(),
@@ -1317,14 +1322,22 @@ pub(crate) async fn answer_with_registry(
             account.complete()?;
         }
 
-        if let Some(run) = &registry.run {
-            let produced = parsed
-                .events
-                .iter()
-                .fold(krabb_core::context::text_tokens(&parsed.text), |sum, event| {
-                    sum.saturating_add(output_tokens(event))
-                });
+        let produced = parsed
+            .events
+            .iter()
+            .fold(krabb_core::context::text_tokens(&parsed.text), |sum, event| {
+                sum.saturating_add(output_tokens(event))
+            });
 
+        // Reported counts win; a provider that reports none is charged the host's estimates.
+        plugins.inference.spend(
+            parsed
+                .input
+                .unwrap_or(input_estimate)
+                .saturating_add(parsed.output.unwrap_or(produced)),
+        );
+
+        if let Some(run) = &registry.run {
             sessions.lock().map_err(|_| state::POISONED)?.settle_tokens(
                 &run.id,
                 (input_estimate, produced),
