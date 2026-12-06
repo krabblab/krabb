@@ -196,6 +196,28 @@ impl Daemon {
         self.host.as_ref().and_then(Child::id).expect("The host is not running.")
     }
 
+    /// What a failed run needs to show: the tasks, the end of the daemon's log, and its stderr.
+    pub async fn diagnosis(&self) -> String {
+        let tasks = self.rpc("task.list", json!({})).await.map(|tasks| tasks.to_string());
+
+        let mut logs = fs::read_dir(self.home.join("logs"))
+            .map(|entries| entries.flatten().map(|entry| entry.path()).collect::<Vec<_>>())
+            .unwrap_or_default();
+
+        logs.sort();
+
+        let log = logs
+            .iter()
+            .filter(|path| path.is_file())
+            .filter_map(|path| fs::read_to_string(path).ok())
+            .collect::<String>();
+
+        let tail = log.lines().rev().take(80).collect::<Vec<_>>();
+        let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+
+        format!("Tasks: {tasks:?}\nDaemon log:\n{tail}\nStderr:\n{}", self.stderr())
+    }
+
     fn stderr(&self) -> String {
         fs::read_to_string(self.root.join("host.stderr")).unwrap_or_default()
     }
@@ -260,7 +282,11 @@ impl Daemon {
         .await;
 
         if reached.is_err() {
-            panic!("Timed out waiting for {label}: {:?}\n{}", self.ledger(), self.stderr());
+            panic!(
+                "Timed out waiting for {label}: {:?}\n{}",
+                self.ledger(),
+                self.diagnosis().await
+            );
         }
     }
 
