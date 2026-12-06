@@ -6186,6 +6186,7 @@ for line in sys.stdin:
 
         // A retry of the same message is still idempotent, while another one under its
         // identity is refused instead of answered with the saved copy.
+
         assert!(append(message("late", "back from a disconnect"), Some("seen")).is_ok());
 
         let error = append(message("late", "something else"), None).unwrap_err();

@@ -86,8 +86,10 @@ const QUEUE_ROWS: usize = 3;
 const SAVE_ATTEMPTS: u32 = 30;
 const UNSAVED_LIMIT: usize = 64;
 const UNSAVED: &str = "Krabb could not save a reply, so copy it before you close this window.";
+
 const REIDENTIFIED: &str =
     "Another message already had this reply's identity, so Krabb saves it as a new one.";
+
 const UNSAVED_FIRST: &str = "Krabb is still saving an earlier reply, so press Enter to try again.";
 
 /// The status for COUNT messages that other interfaces added while a reply waited to be saved.
@@ -96,6 +98,7 @@ fn concurrent(count: usize) -> String {
 
     format!("{messages} arrived from elsewhere first, so Krabb saved your reply after them.")
 }
+
 /// How long the daemon keeps an approval request open.
 const APPROVAL_LIFE: Duration = Duration::from_secs(300);
 /// How long after an interrupt a repeated Esc is still taken as part of it.
@@ -519,9 +522,9 @@ struct SavedInteraction {
     user_message_persisted: bool,
     user_message_id: String,
     assistant_message_id: String,
-    /// Messages from elsewhere counted when the user line was saved, kept for when the reply
-    /// line is saved on a later attempt.
-    counted: usize,
+    /// Messages from elsewhere counted when this window saved the user line, kept for when
+    /// the reply line is saved on a later attempt; None when the engine saved the user line.
+    counted: Option<usize>,
 }
 
 struct SavedSystemMessage {
@@ -1205,7 +1208,7 @@ where
             }],
         };
 
-        interaction.counted = append_message(home, message, after, host).await?;
+        interaction.counted = Some(append_message(home, message, after, host).await?);
         interaction.user_message_persisted = true;
     }
 
@@ -1223,10 +1226,19 @@ where
         content: vec![krabb_core::types::Content::Text { text: bounded_interaction_text(output) }],
     };
 
-    // The reply follows the user line, so anything between them also came from elsewhere.
-    let between = append_message(home, message, Some(&interaction.user_message_id), host).await?;
+    // The reply follows the user line, so anything between them also came from elsewhere. The
+    // engine saves a prompt's user line under an identity this window never learns, so then the
+    // reply counts from the last message seen, less that one line of its own.
+    match interaction.counted {
+        Some(counted) => {
+            let between =
+                append_message(home, message, Some(&interaction.user_message_id), host).await?;
 
-    Ok(interaction.counted + between)
+            Ok(counted + between)
+        }
+
+        None => Ok(append_message(home, message, after, host).await?.saturating_sub(1)),
+    }
 }
 
 /// Saves MESSAGE, and returns how many messages arrived after AFTER, the last this window saw.
@@ -4812,22 +4824,23 @@ impl App {
         let sequence = self.interaction_sequence;
         let session = unsaved.session().to_owned();
 
+        // Each new identity comes from a fixed base, so repeated conflicts never grow it.
         let lines = match unsaved {
             Unsaved::Interaction(interaction) => {
-                let mut lines = vec![&mut interaction.assistant_message_id];
+                let mut lines = vec![(&mut interaction.assistant_message_id, "reply-again")];
 
                 if !interaction.user_message_persisted {
-                    lines.push(&mut interaction.user_message_id);
+                    lines.push((&mut interaction.user_message_id, "interaction-user-again"));
                 }
 
                 lines
             }
 
-            Unsaved::System(message) => vec![&mut message.id],
+            Unsaved::System(message) => vec![(&mut message.id, "system-notice-again")],
         };
 
-        for id in lines {
-            let fresh = crate::message_id(&format!("{id}-again"), sequence);
+        for (id, base) in lines {
+            let fresh = crate::message_id(base, sequence);
 
             for pending in &mut self.pending_snapshot_messages {
                 if pending.0 == session && pending.1 == *id {
@@ -5042,7 +5055,7 @@ impl App {
             input: interaction.input,
             output: interaction.output.trim_matches('\n').to_owned(),
             user_message_persisted: interaction.user_message_persisted,
-            counted: 0,
+            counted: None,
             user_message_id: crate::message_id("interaction-user", self.interaction_sequence),
             assistant_message_id: crate::message_id(
                 &format!(
@@ -7311,6 +7324,7 @@ mod tests {
 
         // The first reply names the last message seen and its reply line names the user line;
         // the next names that reply, so this window's own lines never count as from elsewhere.
+
         assert_eq!(sent[0].1.as_deref(), Some("seen-before"));
         assert_eq!(sent[1].1.as_deref(), Some(sent[0].0.as_str()));
         assert_eq!(sent[2].1.as_deref(), Some(sent[1].0.as_str()));
@@ -7336,6 +7350,35 @@ mod tests {
 
         assert!(app.unsaved.is_empty());
         assert!(saved.iter().all(|(id, _)| id.contains("-again")), "{saved:?}");
+    }
+
+    #[tokio::test]
+    async fn a_reply_to_a_prompt_the_engine_saved_counts_from_the_last_message_seen() {
+        let calls = std::sync::Mutex::new(Vec::new());
+
+        let host = |_home: String, _method: String, params: serde_json::Value| {
+            let after = params["after"].as_str().map(str::to_owned);
+
+            calls.lock().unwrap().push(after.clone());
+
+            // Since the last snapshot: two messages from a channel and the prompt's own line.
+            let concurrent = if after.as_deref() == Some("seen-before") { 3 } else { 0 };
+
+            async move { Ok(serde_json::json!({"concurrent": concurrent})) }
+        };
+
+        let mut app =
+            App { session: "default".into(), seen: Some("seen-before".into()), ..App::default() };
+
+        app.begin_interaction("hello");
+        app.mark_user_line_saved("hello");
+        app.capture_interaction_output("Hi.");
+        app.completed_interactions = app.finish_interactions();
+
+        super::persist_pending("home", &mut app, host).await;
+
+        assert_eq!(*calls.lock().unwrap(), [Some("seen-before".to_owned())]);
+        assert_eq!(app.status, super::concurrent(2));
     }
 
     #[tokio::test]
