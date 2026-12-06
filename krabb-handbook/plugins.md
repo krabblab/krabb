@@ -103,15 +103,18 @@ hold them.
 
 While the daemon runs, `krabb backup create` asks each loaded plugin that declares
 `[state]` to pause with an optional `quiesce` request, and sends `resume` once the
-copy ends, also when it fails. Answer `quiesce` within 5 seconds once your saved
-state is complete on disk, such as a SQLite store after folding its WAL into the
-database file, and `resume` with any result. The host sends a paused plugin no
-other request until the copy ends: calls wait in the host, so nothing writes
-meanwhile and nothing is dropped, and they go through after the copy. If the host
-stops, the plugin exits with it. A plugin that answers `quiesce` with an error, or
-not in time, keeps working while its state is copied, and the backup names it as
-copied while running. Plugins built before this request reject it and are copied
-that way, as before. The official memory and SQLite plugins implement it.
+copy ends, also when it fails. Answer `quiesce` once your saved state is complete
+on disk, such as a SQLite store after folding its WAL into the database file, and
+`resume` with any result. The host sends a paused plugin no other request until
+the state is copied, before the workspace and media: calls wait in the host, so
+nothing writes meanwhile and nothing is dropped, and they go through after it. A
+plugin gets 5 seconds to free its current request and 5 more to answer; one still
+busy keeps working while its state is copied, and one that answers late is
+restarted. Either way, and when it answers `quiesce` with an error, the backup
+names it as copied while running. A plugin that declares `[state]` must answer
+`quiesce` or reject it at once, as an unknown method; ignoring it costs a restart.
+Plugins built before this request reject it and are copied that way, as before.
+The official memory and SQLite plugins implement it.
 
 ## Credentials And Sign-In
 

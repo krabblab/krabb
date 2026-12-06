@@ -54,7 +54,7 @@ fn a_backup_with_sealed_credentials_restores_a_fresh_home() {
     let destination = source.join("backups/krabb-now");
     let args = CreateArgs { offline: true, ..CreateArgs::default() };
 
-    let mut manifest = create(&layout, &destination, &args, None, Vec::new()).unwrap();
+    let mut manifest = create(&layout, &destination, &args, None).unwrap();
 
     add_secrets(&source, &destination, &mut manifest, "correct horse battery").unwrap();
 
@@ -102,7 +102,7 @@ fn verify_refuses_a_changed_missing_or_escaping_file() {
     let (root, layout) = populated("verify");
     let destination = root.join("backups/krabb-now");
 
-    create(&layout, &destination, &CreateArgs::default(), None, Vec::new()).unwrap();
+    create(&layout, &destination, &CreateArgs::default(), None).unwrap();
 
     fs::write(destination.join("data/workspace/notes.md"), "edited").unwrap();
 
@@ -152,7 +152,7 @@ fn excluded_parts_stay_out_of_the_backup_and_in_place_on_restore() {
     let args =
         CreateArgs { exclude: vec!["workspace".into(), "media".into()], ..CreateArgs::default() };
 
-    let manifest = create(&layout, &destination, &args, None, Vec::new()).unwrap();
+    let manifest = create(&layout, &destination, &args, None).unwrap();
 
     assert!(manifest.files.iter().all(|entry| {
         !entry.path.starts_with("data/workspace") && !entry.path.starts_with("data/data/media")
@@ -192,16 +192,16 @@ fn a_backup_never_overwrites_or_lands_loose_in_the_data_folder() {
     let (root, layout) = populated("refused");
 
     let unknown = CreateArgs { exclude: vec!["sessions".into()], ..CreateArgs::default() };
-    let error = create(&layout, &root.join("backups/a"), &unknown, None, Vec::new()).unwrap_err();
+    let error = create(&layout, &root.join("backups/a"), &unknown, None).unwrap_err();
 
     assert_eq!(error.to_string(), "Krabb can leave out workspace or media, not sessions.");
 
-    let loose = create(&layout, &root.join("data/copy"), &CreateArgs::default(), None, Vec::new());
+    let loose = create(&layout, &root.join("data/copy"), &CreateArgs::default(), None);
 
     assert!(loose.unwrap_err().to_string().contains("must go in its backups folder"));
 
     let full = root.join("backups/krabb-old");
-    let error = create(&layout, &full, &CreateArgs::default(), None, Vec::new()).unwrap_err();
+    let error = create(&layout, &full, &CreateArgs::default(), None).unwrap_err();
 
     assert!(error.to_string().ends_with("is not empty, so the backup did not start."));
 
@@ -258,7 +258,7 @@ fn restore_never_writes_through_a_link_and_keeps_programs_runnable() {
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 
     let destination = root.join("backups/krabb-now");
-    let manifest = create(&layout, &destination, &CreateArgs::default(), None, Vec::new()).unwrap();
+    let manifest = create(&layout, &destination, &CreateArgs::default(), None).unwrap();
 
     restore(&layout, &destination, &manifest, None).unwrap();
 
@@ -286,7 +286,7 @@ fn restore_never_writes_through_a_link_and_keeps_programs_runnable() {
 fn a_file_changed_after_verify_stops_the_restore() {
     let (root, layout) = populated("swapped");
     let destination = root.join("backups/krabb-now");
-    let manifest = create(&layout, &destination, &CreateArgs::default(), None, Vec::new()).unwrap();
+    let manifest = create(&layout, &destination, &CreateArgs::default(), None).unwrap();
 
     fs::write(destination.join("config/config.toml"), "model = 'swapped'\n").unwrap();
 
@@ -403,4 +403,30 @@ fn the_default_retention_stays_out_of_configuration_files() {
     let kept: crate::Config = toml::from_str("[backups]\nkeep = 0\n").unwrap();
 
     assert!(toml::to_string(&kept).unwrap().contains("keep = 0"));
+}
+
+#[test]
+fn a_running_backup_reports_the_state_copied_before_the_workspace_and_media() {
+    let (root, layout) = populated("running-order");
+    let destination = root.join(FOLDER).join("krabb-running");
+    let store = Arc::new(Mutex::new(state::Store::load(root.join("store.json")).unwrap()));
+    let seen = Arc::new(Mutex::new(None));
+    let observed = Arc::clone(&seen);
+    let watched = destination.clone();
+
+    let copied = Box::new(move || {
+        let config = watched.join("config/config.toml").is_file();
+        let workspace = watched.join("data/workspace/notes.md").exists();
+
+        *observed.lock().unwrap() = Some((config, workspace));
+    });
+
+    let running = Running { store: &store, live: vec!["memory".into()], copied };
+    let manifest = create(&layout, &destination, &CreateArgs::default(), Some(running)).unwrap();
+
+    assert_eq!(*seen.lock().unwrap(), Some((true, false)));
+    assert!(destination.join("data/workspace/notes.md").is_file());
+    assert_eq!(manifest.live, ["memory"]);
+
+    let _ = fs::remove_dir_all(root);
 }

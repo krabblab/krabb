@@ -258,14 +258,22 @@ fn store(db: &Arc<Mutex<Connection>>, request: Request) -> krabb_core::Result<Op
         // A backup copies the database file; folding the WAL into it first lets the file
         // stand alone. The host holds later calls until `resume`, so nothing writes meanwhile.
         "quiesce" => {
-            db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").map_err(|error| {
-                krabb_core::Error::Denied(format!("SQLite checkpoint failed: {error}."))
-            })?;
+            let busy: i64 = db
+                .query_row("PRAGMA wal_checkpoint(TRUNCATE);", [], |row| row.get(0))
+                .map_err(|error| {
+                    krabb_core::Error::Denied(format!("SQLite checkpoint failed: {error}."))
+                })?;
 
-            serde_json::json!({"paused": true})
+            // A reader that kept the WAL busy leaves it partly folded, so the backup copies
+            // this store while it runs instead.
+            if busy != 0 {
+                return Err(denied("SQLite is busy, so it could not pause for the backup."));
+            }
+
+            serde_json::json!({"ok": true})
         }
 
-        "resume" => serde_json::json!({"resumed": true}),
+        "resume" => serde_json::json!({"ok": true}),
         _ => return Ok(None),
     };
 
@@ -1989,7 +1997,7 @@ mod tests {
 
         let paused = store(&db, Request::call(2, "quiesce", json!({}))).unwrap().unwrap();
 
-        assert_eq!(paused.result.unwrap()["paused"], true);
+        assert_eq!(paused.result.unwrap()["ok"], true);
 
         // A copy of the database file alone, as a backup that misses the WAL would hold.
         let copy = folder.join("copy.db");
@@ -2009,7 +2017,7 @@ mod tests {
 
         let resumed = store(&db, Request::call(3, "resume", json!({}))).unwrap().unwrap();
 
-        assert_eq!(resumed.result.unwrap()["resumed"], true);
+        assert_eq!(resumed.result.unwrap()["ok"], true);
 
         drop((copied, db));
         let _ = std::fs::remove_dir_all(folder);
