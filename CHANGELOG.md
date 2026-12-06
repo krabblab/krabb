@@ -9,6 +9,10 @@ Semantic Versioning.
 
 - `krabb plugin update` previews only version bumps and the changes you approve.
 
+### Fixed
+
+- Stop the daemon within seconds even when a task hangs, so uninstalls finish in one run.
+
 ## [0.1.0] - 2026-12-05
 
 ### Added

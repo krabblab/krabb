@@ -3,11 +3,28 @@
 use crate::*;
 
 pub async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    serve_at(&home()).await
+    let stop = Arc::new(Stop::new());
+
+    backstop(Arc::clone(&stop), || {});
+    serve_controlled(&home(), stop, || Ok(())).await
 }
 
-pub(crate) async fn serve_at(root: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    serve_controlled(root, Arc::new(Stop::new()), || Ok(())).await
+/// Ends this process once STOP has been signalled for `SHUTDOWN_BACKSTOP`, after BEFORE.
+/// Aborting a task cannot end blocking work, and the runtime waits for it on exit, so only
+/// ending the process guarantees that a stop releases the binaries an uninstall or update
+/// replaces. Tests never arm it, since it would end the test binary.
+pub(crate) fn backstop(stop: Arc<Stop>, before: impl FnOnce() + Send + 'static) {
+    tokio::spawn(async move {
+        stop.notified().await;
+
+        std::thread::spawn(|| {
+            std::thread::sleep(SHUTDOWN_BACKSTOP);
+            error!("The daemon did not stop in time, so it ended itself.");
+
+            before();
+            std::process::exit(1);
+        });
+    });
 }
 
 pub(crate) async fn serve_controlled(
@@ -208,27 +225,34 @@ pub(crate) async fn serve_inner(
     };
 
     stop.signal();
-    debug!("Stopping storage maintenance.");
-    let _ = storage_task.await;
-    debug!("Stopping the scheduler.");
-    let _ = scheduler_task.await;
-    debug!("Stopping background tasks.");
-    let _ = worker.await;
-    debug!("Stopping local IPC.");
-    let _ = ipc_task.await;
+
+    let deadline = tokio::time::Instant::now() + SHUTDOWN_LIMIT;
+
+    finish("storage maintenance", storage_task, deadline).await;
+    finish("the scheduler", scheduler_task, deadline).await;
+    finish("background tasks", worker, deadline).await;
+    finish("local IPC", ipc_task, deadline).await;
+
     debug!("Stopping plugins.");
     let _ = std::fs::remove_file(crate::home::at(root, "run/ipc.token"));
     let _ = std::fs::remove_file(crate::home::at(root, "run/ipc.port"));
     let mut cleanup = None;
+    let deadline = tokio::time::Instant::now() + SHUTDOWN_LIMIT;
 
-    // Each stop can wait seconds for a graceful exit, so plugins stop together.
+    // Each stop can wait seconds for a graceful exit, so plugins stop together. A stop also
+    // waits for the plugin's lock, which a detached IPC client may hold for a whole turn.
     let mut stops: tokio::task::JoinSet<_> = plugins
         .all()
         .await
         .into_iter()
         .map(|(id, process)| async move {
             debug!(plugin = %id, "Stopping plugin.");
-            let stopped = process.stop().await;
+
+            let Ok(stopped) = tokio::time::timeout_at(deadline, process.stop()).await else {
+                warn!(plugin = %id, "A plugin did not stop in time, so it was ended.");
+                return Ok(());
+            };
+
             debug!(plugin = %id, "Plugin stopped.");
             stopped
         })
@@ -267,6 +291,26 @@ pub(crate) async fn serve_inner(
 
     info!("Daemon stopped.");
     Ok(())
+}
+
+/// Waits for the host task NAME until DEADLINE, then ends it. Ending one is like a crash, which
+/// recovery already handles, and a daemon that never ends keeps its binaries locked.
+async fn finish<T>(
+    name: &str,
+    mut task: tokio::task::JoinHandle<T>,
+    deadline: tokio::time::Instant,
+) {
+    debug!(task = name, "Stopping a host task.");
+
+    if tokio::time::timeout_at(deadline, &mut task).await.is_ok() {
+        return;
+    }
+
+    warn!(task = name, "A host task did not stop in time, so it was ended.");
+    task.abort();
+
+    // An aborted task ends at its next await; one stuck in blocking code is left to the backstop.
+    let _ = tokio::time::timeout(ABORT_WAIT, task).await;
 }
 
 /// Names the startup phase in an error and keeps its kind for callers that match on it.
@@ -308,6 +352,32 @@ async fn remove_stale(path: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_host_task_that_ignores_the_stop_is_ended_at_the_deadline() {
+        let (dropped, observed) = tokio::sync::oneshot::channel::<()>();
+
+        let task = tokio::spawn(async move {
+            let _dropped = dropped;
+            std::future::pending::<()>().await;
+        });
+
+        let started = tokio::time::Instant::now();
+
+        finish("a stuck task", task, started + SHUTDOWN_LIMIT).await;
+
+        assert_eq!(started.elapsed(), SHUTDOWN_LIMIT);
+        assert!(observed.await.is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_host_task_that_stops_is_not_waited_for() {
+        let started = tokio::time::Instant::now();
+
+        finish("a quick task", tokio::spawn(async {}), started + SHUTDOWN_LIMIT).await;
+
+        assert!(started.elapsed() < SHUTDOWN_LIMIT);
+    }
 
     #[test]
     fn startup_errors_name_their_phase_and_keep_their_kind() {
