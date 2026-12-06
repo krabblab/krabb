@@ -46,12 +46,13 @@ running Ubuntu 26.04 (Krabb 0.1.0):
 
 | Measurement                                      |         Result |
 | ------------------------------------------------ | -------------: |
-| Startup until the daemon answers                 |          97 ms |
+| Startup until the daemon answers                 |         101 ms |
 | Idle memory: daemon, scripted model plugin       | 22 MiB, 15 MiB |
-| Control acknowledgement, p50 and p95             |   12 ms, 20 ms |
-| Background wait before a step, p50 and p95       |   0.4 s, 6.5 s |
-| Foreground wait under that load, p50 and p95     | 11.6 s, 16.2 s |
-| Restart after a crash; interrupted tasks running |  140 ms; 2.3 s |
+| Control acknowledgement, p50 and p95             |   11 ms, 25 ms |
+| Background wait before a step, p50 and p95       |  0.7 s, 20.9 s |
+| Foreground wait under that load, p50 and p95     |  3.5 s, 13.7 s |
+| Daemon memory after each of the 3 rounds         | 24, 24, 24 MiB |
+| Restart after a crash; interrupted tasks running |  128 ms; 2.4 s |
 
-Foreground questions currently wait behind busy background workers; fairer sharing
-of the workers is planned.
+Foreground questions and queued background steps currently wait behind busy
+workers; fairer sharing of the workers is planned.
