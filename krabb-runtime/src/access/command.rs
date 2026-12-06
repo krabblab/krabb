@@ -200,8 +200,8 @@ pub(crate) fn save_elevation(
 
 /// SETTING as config.toml writes it: a bare preset name, or an inline table.
 fn value(setting: RoleSetting) -> toml_edit::Value {
-    if let (Some(preset), None, None, None) =
-        (setting.preset, setting.visibility, setting.files, setting.elevation)
+    if let (Some(preset), None, None, None, None) =
+        (setting.preset, setting.visibility, setting.files, setting.elevation, setting.search)
     {
         return preset.name().into();
     }
@@ -222,6 +222,10 @@ fn value(setting: RoleSetting) -> toml_edit::Value {
 
     if let Some(elevation) = setting.elevation {
         table.insert("elevation", elevation.name().into());
+    }
+
+    if let Some(search) = setting.search {
+        table.insert("search", search.into());
     }
 
     table.into()

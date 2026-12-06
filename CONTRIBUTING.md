@@ -172,6 +172,10 @@ supports Bash, Fish, PowerShell, and Zsh through `clap_complete`.
   modules or comments that merely restate code.
 - Add deterministic tests and documentation for public behavior, permissions,
   and protocol changes.
+- Make tests wait for the event they need, such as a change signal or a file a fixture
+  writes, never for a fixed sleep. Bound each wait generously, as `PATIENCE` does in
+  `krabb-runtime`: coverage builds and loaded runners can be many times slower, and a
+  wait that ends on its event costs nothing extra when the code works.
 - Follow the [deprecation policy](DEPRECATIONS.md) when you replace an interface or
   change saved data. Register every bridge with the release that removes it, and
   change saved data only through `krabb-migrations` steps.

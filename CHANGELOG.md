@@ -5,8 +5,19 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Allow or forbid the provider's own web search per channel or client with `search`.
+
+### Changed
+
+- `krabb plugin update` previews only version bumps and the changes you approve.
+
 ### Fixed
 
+- Stop the daemon within seconds even when a task hangs, so uninstalls finish in one run.
+- Start the Windows background service at sign-in through a windowless launcher, without conhost.
+- Ask Codex in chat to change Krabb's personality; the change is saved when the reply ends.
 - Keep answering a chat after `/session cancel`; only messages sent just before it are dropped.
 - Chats recover by themselves after a channel fails mid-reply.
 

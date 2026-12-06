@@ -746,8 +746,8 @@ pub(crate) async fn personality(
 
     let wishes = wishes.trim();
 
-    if wishes.is_empty() {
-        return "Describe the change, or send undo to restore the previous version.".into();
+    if let Some(problem) = personality::unclear(wishes) {
+        return problem;
     }
 
     apply(host, caller, &home.join("data/system"), wishes, Some(changed)).await

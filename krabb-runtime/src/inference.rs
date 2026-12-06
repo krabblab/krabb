@@ -129,6 +129,32 @@ impl Default for History {
     }
 }
 
+/// Asks the provider not to search in REQUEST, whatever PROFILE offers, for a turn whose grant
+/// does not allow web search.
+pub(crate) fn forbid_search(
+    request: &mut Request,
+    profile: &krabb_core::context::Profile,
+) -> Result<(), PluginError> {
+    let Request::Call { params, .. } = request else {
+        return Err("Inference call required.".into());
+    };
+
+    let mut input: ModelRequest = serde_json::from_value(params.clone())?;
+    let output = profile.window.map_or(WINDOW_OUTPUT, |window| window.output);
+
+    let generation = input.generation.get_or_insert(krabb_core::context::Generation {
+        output,
+        limits: None,
+        summary: false,
+        search: false,
+    });
+
+    generation.search = false;
+    *params = serde_json::to_value(input)?;
+
+    Ok(())
+}
+
 impl History {
     pub fn open(root: &Path) -> Arc<Self> {
         let path = match krabb_file::directory(root, Path::new("data")) {

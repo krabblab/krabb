@@ -149,6 +149,14 @@ run the Withdraw workflow with the plugin ID, the version, and a reason. Krabb
 then skips the version when choosing one, installs it only when it is named
 explicitly, and shows the reason.
 
+Each plugin manifest's `[protocol]` must match `Protocol::CURRENT` in `krabb-core`,
+since the index tells older hosts which versions they can load; publishing refuses a
+manifest that does not, and so does the plugin script test. When a protocol change
+reaches the code without its manifests, run the Protocol workflow with the commit that
+changed the protocol and the new protocol. It records that protocol for every published
+version built from that commit or a later one, which the index carries, and rebuilds the
+index; the versions themselves stay as they were published.
+
 ## Release Checklist
 
 1. Run `make bump` and review the planned versions and changelog notes.
