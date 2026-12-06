@@ -3,6 +3,12 @@
 All notable Krabb changes are documented here using Keep a Changelog and
 Semantic Versioning.
 
+## [Unreleased]
+
+### Changed
+
+- `krabb plugin update` previews only version bumps and the changes you approve.
+
 ## [0.1.0] - 2026-12-05
 
 ### Added
