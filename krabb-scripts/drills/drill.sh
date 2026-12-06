@@ -345,7 +345,7 @@ install_uninstall() {
 }
 
 update_serve() {
-    local candidate root unstable=false
+    local candidate root unstable=false target
     candidate=$(bash krabb-scripts/version.sh)
     test "$candidate" != "$KRABB_PREVIOUS"
     check_release "$RUNNER_TEMP/previous" "$KRABB_PREVIOUS"
@@ -361,8 +361,17 @@ update_serve() {
 
     case "$candidate" in *-*) unstable=true ;; esac
 
+    # A stable Krabb names no release candidate; it moves to one by following the unstable
+    # channel, which takes the version the release base serves.
+    target=$candidate
+
+    if [ "$unstable" = true ] && [[ "$KRABB_PREVIOUS" != *-* ]]; then
+        target=--unstable
+    fi
+
     {
         echo "KRABB_CANDIDATE=$candidate"
+        echo "KRABB_REQUESTED=$target"
         echo "KRABB_UNSTABLE=$unstable"
         echo "KRABB_PREVIOUS_BASE=file://$root/previous"
         echo "KRABB_CANDIDATE_BASE=file://$root/candidate"
@@ -444,7 +453,7 @@ update_restore() {
     local err="$RUNNER_TEMP/failed.err" status plugins
 
     if KRABB_RELEASE_BASE="$KRABB_BROKEN_BASE" \
-        krabb --json update "$KRABB_CANDIDATE" --yes < /dev/null > /dev/null 2> "$err"; then
+        krabb --json update "$KRABB_REQUESTED" --yes < /dev/null > /dev/null 2> "$err"; then
         cat "$err"
         fail "The update succeeded although the new daemon cannot start."
     fi
@@ -486,7 +495,7 @@ update_candidate() {
     echo "Detached $detached; ready before the update: $before."
 
     result=$(KRABB_RELEASE_BASE="$KRABB_CANDIDATE_BASE" \
-        krabb --json update "$KRABB_CANDIDATE" --yes < /dev/null) || fail "The update failed."
+        krabb --json update "$KRABB_REQUESTED" --yes < /dev/null) || fail "The update failed."
 
     echo "$result"
 

@@ -87,9 +87,11 @@ branch before merging it. A dry run runs from any branch, plans the same decisio
 builds, and drills, but skips Publish and its permissions, and never joins the release
 queue. A dry run with nothing new still builds Krabb and runs both drills, and one whose
 Krabb version is already published builds the commit as the next pre-release, such as
-`0.1.0-rc.10` after `0.1.0-rc.9`, so Update goes from the published release to that
-commit. Every Sunday a dry run tests the latest `main` this way. When every version is already published, name plugins under rebuild
-to build and drill them anyway:
+`0.1.0-rc.10` after `0.1.0-rc.9`, or `0.1.1-rc.1` after `0.1.0`, so Update goes from the
+published release to that commit. From a stable release, Update moves to a release
+candidate with `krabb update --unstable`, as people on the stable channel do. Every
+Sunday a dry run tests the latest `main` this way. When every version is already
+published, name plugins under rebuild to build and drill them anyway:
 
 ```sh
 gh workflow run release.yml --ref <branch> -f publish=false -f rebuild="tools memory"

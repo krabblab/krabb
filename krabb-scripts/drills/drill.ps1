@@ -468,7 +468,7 @@ function Test-Restore {
 
   $output = & {
     $ErrorActionPreference = "Continue"
-    krabb --json update $env:KRABB_CANDIDATE --yes 2>&1
+    krabb --json update $env:KRABB_REQUESTED --yes 2>&1
   } | Out-String
 
   $code = $LASTEXITCODE
@@ -517,7 +517,7 @@ function Update-Candidate {
   Write-Output "Detached $detached; ready before the update: $($before -join ', ')."
 
   $env:KRABB_RELEASE_BASE = $env:KRABB_CANDIDATE_BASE
-  $result = Invoke-Krabb --json update $env:KRABB_CANDIDATE --yes
+  $result = Invoke-Krabb --json update $env:KRABB_REQUESTED --yes
   Remove-Item Env:KRABB_RELEASE_BASE
   $result | ConvertTo-Json -Depth 8
 
