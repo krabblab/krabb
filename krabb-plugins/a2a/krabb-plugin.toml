@@ -20,7 +20,7 @@ name = "KRABB_A2A_SCOPE"
 
 [protocol]
 major = 0
-minor = 2
+minor = 3
 
 [setup.KRABB_A2A_TOKEN]
 label = "Bearer token"
