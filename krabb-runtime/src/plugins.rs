@@ -218,27 +218,36 @@ pub(crate) async fn plugin(
                 let total = installed.len() + errors.len();
                 let failed = !errors.is_empty() || !activation_errors.is_empty();
 
+                // A quiet install runs inside another command, whose own output owns stdout.
+                let say = |text: String| {
+                    if quiet {
+                        eprintln!("{text}");
+                    } else {
+                        println!("{text}");
+                    }
+                };
+
                 if !quiet || failed {
-                    println!("{}", plugin_install_output(&outcomes, linked));
+                    say(plugin_install_output(&outcomes, linked));
                 }
 
                 for notice in &notices {
-                    println!("\n{notice}");
+                    say(format!("\n{notice}"));
                 }
 
                 if !errors.is_empty() {
-                    println!();
+                    say(String::new());
                     std::io::stdout().flush()?;
                     return Err(plugin_install_error().into());
                 }
 
                 if !activation_errors.is_empty() {
                     for failure in &activation_errors {
-                        println!(
+                        say(format!(
                             "\n{}: {}",
                             failure["id"].as_str().unwrap_or("plugin"),
                             diagnostic(failure["error"].as_str().unwrap_or("Activation failed."))
-                        );
+                        ));
                     }
                 } else if installed.len() == total && !waiting_for_credentials && !quiet {
                     println!("\n{}", plugin_service_guidance(Hosting::of(&root)));
@@ -789,7 +798,12 @@ pub(crate) fn plugin_update_error(rows: &[serde_json::Value]) -> String {
         let id = failure["id"].as_str().unwrap_or("unknown");
         let detail = sentence(failure["error"].as_str().unwrap_or("Unknown error."));
 
-        message.push_str(&format!("\n\nThe {id} plugin could not be updated. {detail}"));
+        let kept = match failure["version"].as_str() {
+            Some(version) if failure["kept"] == true => format!(", so version {version} stays"),
+            _ => String::new(),
+        };
+
+        message.push_str(&format!("\n\nThe {id} plugin could not be updated{kept}. {detail}"));
     }
 
     message.push_str(&format!("\n\n{}", plugin_log_hint("failed update")));

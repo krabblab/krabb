@@ -2567,42 +2567,113 @@ async fn backup(request: &IpcRequest, state: &State) -> IpcResponse {
         })
         .unwrap_or_default();
 
-    let mut asked = Vec::new();
-    let mut live = Vec::new();
-
-    for id in stateful {
-        let Some(plugin) = state.plugins.get(&id).await else { continue };
-
-        let pause = plugin.call(Request::call(request.id, "quiesce", json!({})));
-        let paused = tokio::time::timeout(QUIESCE_WAIT, pause).await;
-
-        if !matches!(paused, Ok(Ok(response)) if response.error.is_none()) {
-            live.push(id);
-        }
-
-        asked.push(plugin);
-    }
-
     let home = state.home.clone();
     let sessions = Arc::clone(&state.sessions);
 
-    let created = tokio::task::spawn_blocking(move || {
-        let layout = krabb_file::Layout::of(&home);
+    let created =
+        paused(&state.plugins, stateful, request.id, QUIESCE_WAIT, move |live, copied| {
+            let layout = krabb_file::Layout::of(&home);
 
-        super::backup::create(&layout, &destination, &args, Some(&sessions), live)
-    })
-    .await;
+            let running = super::backup::Running { store: &sessions, live, copied };
 
-    // A plugin that paused after its wait ran out must resume too.
-    for plugin in asked {
-        let resume = plugin.call(Request::call(request.id, "resume", json!({})));
-        let _ = tokio::time::timeout(QUIESCE_WAIT, resume).await;
-    }
+            super::backup::create(&layout, &destination, &args, Some(running))
+        })
+        .await;
 
     match created {
         Ok(Ok(manifest)) => IpcResponse::ok(request.id, json!({"manifest": manifest})),
         Ok(Err(error)) => IpcResponse::fail(request.id, -32000, error.to_string()),
         Err(error) => IpcResponse::fail(request.id, -32000, error.to_string()),
+    }
+}
+
+/// Asks the plugins IDS name to pause their writes, runs COPY with those that did not, and
+/// resumes the paused ones once COPY calls back that their state is copied, or ends. A paused
+/// plugin's slot stays held from its pause to its resume, so calls to it wait in the host: none
+/// writes while its state is copied and none is dropped. Each plugin gets WAIT for its slot
+/// and for each answer.
+async fn paused<T: Send + 'static>(
+    plugins: &crate::Plugins,
+    ids: Vec<String>,
+    request: u64,
+    wait: Duration,
+    copy: impl FnOnce(Vec<String>, Box<dyn FnOnce() + Send>) -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    let mut held = Vec::new();
+    let mut live = Vec::new();
+
+    for id in ids {
+        let Some(plugin) = plugins.get(&id).await else { continue };
+
+        // A plugin busy with a long call is copied while it runs rather than stalling the
+        // backup, and with it every plugin already paused.
+        let Ok(mut slot) =
+            tokio::time::timeout(wait, Arc::clone(&plugin.process).lock_owned()).await
+        else {
+            live.push(id);
+            continue;
+        };
+
+        let pause = Request::call(request, "quiesce", json!({}));
+
+        if answered(&plugin, &mut slot, pause, wait).await {
+            held.push((plugin, slot));
+        } else {
+            live.push(id);
+        }
+    }
+
+    let (done, state) = tokio::sync::oneshot::channel::<()>();
+
+    let signal: Box<dyn FnOnce() + Send> = Box::new(move || {
+        let _ = done.send(());
+    });
+
+    let mut copy = tokio::task::spawn_blocking(move || copy(live, signal));
+
+    // A copy that fails before the state is done drops its signal, which resumes them too.
+    let ended = tokio::select! {
+        _ = state => None,
+        result = &mut copy => Some(result),
+    };
+
+    for (plugin, mut slot) in held {
+        let resume = Request::call(request, "resume", json!({}));
+
+        answered(&plugin, &mut slot, resume, wait).await;
+    }
+
+    match ended {
+        Some(result) => result,
+        None => copy.await,
+    }
+}
+
+/// Sends REQUEST through the held SLOT and whether it succeeded within WAIT. A plugin that
+/// runs out restarts, so its late answer is never read as the reply to a later call.
+async fn answered(
+    plugin: &crate::Live,
+    slot: &mut tokio::sync::OwnedMutexGuard<Option<crate::Process>>,
+    request: Request,
+    wait: Duration,
+) -> bool {
+    let Some(process) = slot.as_mut() else {
+        return false;
+    };
+
+    let request = crate::messaging::prepare(request, &process.hello.formats);
+
+    match tokio::time::timeout(wait, process.call(request)).await {
+        Ok(Ok(response)) => response.error.is_none(),
+        Ok(Err(_)) => false,
+
+        Err(_) => {
+            if process.restart().await.is_ok() {
+                plugin.restarted();
+            }
+
+            false
+        }
     }
 }
 
@@ -4181,6 +4252,118 @@ done
         assert_eq!(reply.title, Some(format!("Krabb {}", crate::VERSION)));
         assert!(reply.branches[0].label.starts_with("Intelligence: "), "{reply:?}");
         assert!(result["text"].as_str().unwrap().contains("\n└─ Conversation: new conversation"));
+    }
+
+    /// Plugins by ID that pause for a backup, reject the request as older plugins do
+    /// (`older`), or never answer it (`stuck`), and answer every other call at once.
+    #[cfg(unix)]
+    async fn pausing_fixtures(fixtures: &[(&str, &str)]) -> crate::Plugins {
+        let plugins = crate::Plugins::default();
+
+        let script = r#"
+id="$1"
+mode="$2"
+while IFS= read -r line; do
+    call=$(printf '%s' "$line" | sed -n 's/^{"jsonrpc":"2.0","id":\([0-9][0-9]*\).*/\1/p')
+
+    case "$line" in
+        *'"method":"hello"'*)
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"protocol":{"major":0,"minor":1},"id":"%s","version":"0.1.0","capabilities":["memory"]}}\n' "$call" "$id"
+            ;;
+        *'"method":"quiesce"'*)
+            if [ "$mode" = stuck ]; then
+                continue
+            elif [ "$mode" = older ]; then
+                printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found."}}\n' "$call"
+            else
+                printf '{"jsonrpc":"2.0","id":%s,"result":{"ok":true}}\n' "$call"
+            fi
+            ;;
+        *'"method":"shutdown"'*) exit 0 ;;
+        *) printf '{"jsonrpc":"2.0","id":%s,"result":{"ok":true}}\n' "$call" ;;
+    esac
+done
+"#;
+
+        for (id, mode) in fixtures {
+            let process =
+                krabb_core::plugin::Process::start_with("sh", ["-c", script, "sh", id, mode])
+                    .await
+                    .unwrap();
+
+            plugins.insert(crate::Live::new(process)).await;
+        }
+
+        plugins
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_backup_holds_calls_to_paused_plugins_and_copies_older_ones_live() {
+        let plugins = pausing_fixtures(&[("pausing", "pausing"), ("older", "older")]).await;
+        let pausing = plugins.get("pausing").await.unwrap();
+        let older = plugins.get("older").await.unwrap();
+        let handle = tokio::runtime::Handle::current();
+
+        let ids = vec!["pausing".into(), "older".into(), "absent".into()];
+
+        let (live, waiting, resumed, through) =
+            super::paused(&plugins, ids, 1, Duration::from_secs(5), move |live, copied| {
+                let write = |plugin: Arc<crate::Live>| {
+                    handle.spawn(async move {
+                        plugin.call(krabb_core::types::Request::call(9, "put", json!({}))).await
+                    })
+                };
+
+                let held = write(pausing);
+                let through = write(older);
+
+                // The older plugin answers while it is copied; the paused one is still waiting.
+                let through =
+                    handle.block_on(tokio::time::timeout(Duration::from_secs(5), through));
+
+                let waiting = !held.is_finished();
+
+                // Once the state is copied, the paused plugin answers while the copy goes on.
+                copied();
+
+                let resumed = handle.block_on(tokio::time::timeout(Duration::from_secs(5), held));
+
+                (live, waiting, resumed, through.is_ok())
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(live, ["older"]);
+        assert!(through, "an older plugin keeps answering while it is copied");
+        assert!(waiting, "a paused plugin's call waits until its state is copied");
+        assert!(resumed.unwrap().unwrap().unwrap().error.is_none());
+
+        crate::tests::stop_registry(&plugins).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_plugin_that_cannot_pause_in_time_is_copied_live_without_stalling_the_backup() {
+        let plugins = pausing_fixtures(&[("stuck", "stuck"), ("busy", "pausing")]).await;
+        let stuck = plugins.get("stuck").await.unwrap();
+        let busy = plugins.get("busy").await.unwrap();
+        let restarts = stuck.restart_generation();
+
+        // Another caller holds the slot, as a long request would.
+        let slot = Arc::clone(&busy.process).lock_owned().await;
+        let wait = Duration::from_millis(200);
+        let ids = vec!["stuck".into(), "busy".into()];
+
+        let started = std::time::Instant::now();
+        let live = super::paused(&plugins, ids, 1, wait, |live, _| live).await.unwrap();
+
+        assert_eq!(live, ["stuck", "busy"]);
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+        assert_eq!(stuck.restart_generation(), restarts + 1, "a late pause restarts the plugin");
+
+        drop(slot);
+        crate::tests::stop_registry(&plugins).await;
     }
 
     pub(super) fn state_at(label: &str) -> State {

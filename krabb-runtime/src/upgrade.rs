@@ -652,6 +652,7 @@ async fn install(
                 "version": version,
                 "refresh": refresh,
                 "unloaded": report.as_ref().map(|report| &report.unloaded),
+                "kept": report.as_ref().map(|report| &report.kept),
                 "service_definition": report.as_ref().map(definition_outcome),
             }))?
         );
