@@ -1,8 +1,11 @@
 # Contributing
 
-Thanks for helping make Krabb useful, safe, and easy to extend. Discuss
-substantial changes through an issue before opening a pull request. Use
-[SECURITY.md](SECURITY.md) for private vulnerability reports.
+Thanks for helping make Krabb useful, safe, and easy to extend. Pull requests are open to
+maintainers only. Everyone is welcome to help with bug reports, ideas, and discussions in
+[issues](https://github.com/krabblab/krabb/issues). Use [SECURITY.md](SECURITY.md) for private
+vulnerability reports.
+
+The rest of this guide is for maintainers.
 
 ## Table Of Contents
 

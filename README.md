@@ -6,8 +6,12 @@
 
 ![Krabb: a self-hostable, open-source agent OS and runtime](krabb-assets/brand/png/krabb-social-preview-coral-1280x640.png)
 
-Krabb is a self-hostable, open-source agent operating system for building,
-running, and orchestrating native and external AI agents.
+Krabb is a light, composable agent runtime and agent OS. It is free and open source,
+and you self-host it wherever you want, from a Raspberry Pi to a server. Compose the agents
+you need from plugins, and connect them to the models, apps, and agents you already use.
+
+For example, a scheduled task can have Krabb read the news sites you follow every morning
+and send you a short summary on Telegram, and you can answer it with a voice note.
 
 Krabb keeps its core provider-neutral and adds capabilities through isolated
 plugins. Native agents use the Krabb runtime. External agents connect through
@@ -23,6 +27,7 @@ ACP, agent collaboration uses A2A, and user interfaces connect through AG-UI.
 - [Resources](#resources)
 - [Documentation](#documentation)
 - [Development](#development)
+- [Acknowledgements](#acknowledgements)
 - [Support And License](#support-and-license)
 
 ## Get Started
@@ -87,9 +92,10 @@ such as Telegram, send your bot a direct message; groups first need an `allow`
 entry in the [channel policy](krabb-docs/configuration.md#channel-policy).
 
 Remote inference sends your conversation to a hosted provider and needs an account
-with a key or sign-in. Local inference runs a model on a server you control, such as
-Ollama, vLLM, llama.cpp, or LM Studio, keeps conversations off hosted services, and needs
-the memory and CPU described in the [resource guide](krabb-docs/resources.md).
+with a key or sign-in. Local inference runs a model on a server you control, with Ollama or
+any OpenAI-compatible engine, such as llama.cpp, vLLM, or LM Studio. It keeps conversations
+off hosted services and needs the memory and CPU described in the
+[resource guide](krabb-docs/resources.md).
 
 | Provider | Inference | What setup asks for |
 | --- | --- | --- |
@@ -106,6 +112,11 @@ Some plugins need software Krabb does not install: local inference needs Ollama 
 local server, Codex sign-in needs the Codex CLI, Signal needs `signal-cli`, and sandboxed
 shell tools need Docker or Podman.
 
+Krabb acts under host policy, not on the model's word: a security preset decides what each
+role may run unasked, everything else waits for your approval, file access stays inside the
+workspace, and shell commands can run in a Docker or Podman sandbox. The
+[safety guide](krabb-docs/safety.md) explains each limit.
+
 The [first-run guide](krabb-docs/workflows.md#first-run) covers provider choice,
 backups, and upgrades. To remove Krabb, run the
 [uninstall script](krabb-docs/workflows.md#uninstall); it keeps your data unless you
@@ -120,7 +131,7 @@ when a reply does not arrive.
 | Intelligence | Connects Krabb to the models it thinks with. | OpenAI, Anthropic, Gemini, OpenRouter, Codex, Ollama, Local Server |
 | Channels | Connects Krabb to chat channels for receiving and sending messages. | Telegram, Discord, WhatsApp, Signal, Slack |
 | Agent Interoperability | Connects external agents and local agent clients. | ACP, AG-UI, A2A |
-| Tools | Provides filesystem, Git, shell, browser, and desktop operations under host policy. | Tools, Browser, Computer |
+| Tools | Provides filesystem, Git, shell, browser, and desktop operations under [host policy](krabb-docs/safety.md). | Tools, Browser, Computer |
 | MCP | Connects MCP servers to the model, and serves named agents to MCP clients. | MCP |
 | Memory | Saves and searches scoped agent memories. | Memory |
 | Scheduling | Creates and runs scheduled agent tasks. | Scheduler |
@@ -171,9 +182,30 @@ lefthook install
 make precommit
 ```
 
-See [contributing](CONTRIBUTING.md) for repository conventions and
+Pull requests are open to maintainers only; bug reports, ideas, and discussions are
+welcome from everyone. See [contributing](CONTRIBUTING.md) for repository conventions and
 [development](krabb-handbook/development.md) for formatting, coverage, and CI. Tests use
 local fixtures and do not call paid provider APIs.
+
+## Acknowledgements
+
+Krabb exists thanks to the people and projects that shaped it.
+
+- [OpenClaw](https://openclaw.ai) and its creator, [Peter Steinberger](https://github.com/steipete),
+  for making me fall in love with agents. Krabb does not replace OpenClaw: it covers a
+  different piece, a light agent runtime and agent OS.
+- [Simona](https://github.com/pinnetta), my beloved wife, who gave up time together to believe
+  in me and in this project, stayed with me when I wasn't feeling good, and pushed me through
+  this dream. I love her.
+- [Gabriele Zigurella](https://github.com/gzigurella), a dear friend who believed in me and in
+  Krabb from day zero and always gave fantastic insights to improve the project: the first
+  stargazer, the first contributor, the first user of Krabb, and the first maintainer
+  alongside me.
+- [Mario Candela](https://github.com/mariocandela) and [Beelzebub Labs](https://github.com/beelzebub-labs),
+  for making me a better professional over the last year, which gave me the confidence to
+  build, and dream big, with Krabb.
+- My [sponsors](https://github.com/sponsors/airscripts), the best supporters out there. A huge
+  thanks to each of you.
 
 ## Support And License
 
