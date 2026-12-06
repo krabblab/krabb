@@ -515,8 +515,9 @@ impl Process {
             return None;
         }
 
+        // One slot stays free for the call that holds the process instead of a permit.
         Some(std::sync::Arc::clone(
-            self.calls.get_or_insert_with(|| std::sync::Arc::new(Semaphore::new(limit))),
+            self.calls.get_or_insert_with(|| std::sync::Arc::new(Semaphore::new(limit - 1))),
         ))
     }
 

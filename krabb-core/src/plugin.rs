@@ -548,8 +548,13 @@ where
                     };
 
                     // Handlers that already replied still count until collected, which would
-                    // refuse the next call to a plugin that takes one at a time.
+                    // refuse the next call to a plugin that takes one at a time, and a cancelled
+                    // one may still be stopping, so a full plugin waits a moment before refusing.
                     while workers.try_join_next().is_some() {}
+
+                    if workers.len() >= limit && !matches!(method, "hello" | "ping" | "shutdown") {
+                        let _ = timeout(Duration::from_secs(1), workers.join_next()).await;
+                    }
 
                     if workers.len() >= limit
                         && !matches!(method, "hello" | "ping" | "shutdown")
