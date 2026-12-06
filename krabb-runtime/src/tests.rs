@@ -10919,6 +10919,7 @@ async fn updates_plugins_offline_when_the_daemon_is_absent() {
 
 #[cfg(any(unix, windows))]
 /// A plugin source folder for ID at VERSION whose binary answers the handshake.
+#[cfg(unix)]
 pub(super) fn plugin_source(root: &Path, id: &str, capability: &str, version: &str) -> PathBuf {
     let source = root.join("sources").join(id);
 

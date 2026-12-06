@@ -207,6 +207,7 @@ fn lock_commit_failure_restores_installed_plugin_before_recovery() {
     assert_eq!(fs::read_dir(root.join("plugins")).unwrap().count(), 1);
 }
 
+#[cfg(unix)]
 fn install(root: &Path, source: &Path, id: &str) {
     link_at(
         Source {
@@ -222,6 +223,7 @@ fn install(root: &Path, source: &Path, id: &str) {
     .unwrap();
 }
 
+#[cfg(unix)]
 fn checks_left(root: &Path) -> Vec<String> {
     fs::read_dir(root.join("plugins"))
         .unwrap()

@@ -23,11 +23,16 @@ impl Scratch {
 
         let path = plugins.join(format!(".{id}.check-{}-{}", std::process::id(), now()));
 
-        let mut builder = std::fs::DirBuilder::new();
+        let builder = std::fs::DirBuilder::new();
 
         // Private from creation, so the plugin's first files are never readable by others.
         #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        let builder = {
+            let mut builder = builder;
+
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            builder
+        };
 
         builder.create(&path)?;
 
