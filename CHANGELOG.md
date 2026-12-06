@@ -3,6 +3,12 @@
 All notable Krabb changes are documented here using Keep a Changelog and
 Semantic Versioning.
 
+## [Unreleased]
+
+### Added
+
+- Allow or forbid the provider's own web search per channel or client with `search`.
+
 ## [0.1.0] - 2026-12-05
 
 ### Added

@@ -170,10 +170,14 @@ Model metadata and summary caches are bounded; metadata refreshes after five min
 
 ## Search
 
-Native web search is enabled by default for supported models. The model decides
-whether a request needs it; a link in an answer alone does not prove a search ran.
-Krabb preserves source links in replies and does not install or substitute a
-separate search service when native search is unavailable.
+Native web search runs only when the model declares it and the conversation's access
+allows it. Owners, admins, and every role on a `standard` preset or wider may search by
+default; narrower presets, such as the `hardened` and `restricted` defaults of members and
+guests, need `search = true` in the channel or client section, and `search = false` turns
+it off for everyone there. The model decides whether a request needs it; a link in an
+answer alone does not prove a search ran. Krabb preserves source links in replies and does
+not install or substitute a separate search service when native search is unavailable or
+not allowed; Krabb tells the model which, so it can say so.
 
 | Provider | Native search behavior |
 | --- | --- |

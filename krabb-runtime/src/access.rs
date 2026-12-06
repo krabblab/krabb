@@ -106,6 +106,31 @@ impl Grant {
     }
 }
 
+/// Whether the provider's own web search may run for SOURCE under GRANT. The section's
+/// `search` setting decides when set; otherwise every preset from `standard` up allows it, as
+/// does a home without presets.
+pub(crate) fn searches(
+    config: &Config,
+    source: Option<&crate::sharing::Principal>,
+    grant: Option<&Grant>,
+) -> bool {
+    let explicit = match source {
+        Some(crate::sharing::Principal::Channel(id)) => {
+            config.channels.get(id).and_then(|section| section.search)
+        }
+
+        Some(crate::sharing::Principal::Client(id)) => {
+            config.clients.get(id).and_then(|section| section.search)
+        }
+
+        _ => None,
+    };
+
+    explicit.unwrap_or_else(|| {
+        grant.is_none_or(|grant| grant.legacy || grant.preset >= Preset::Standard)
+    })
+}
+
 /// The highest list that names the sender, directly or through one of its platform roles.
 pub(crate) fn listed(policy: &ChannelConfig, sender: &str, roles: &[String]) -> Option<Role> {
     let named = |list: &[String]| list.iter().any(|value| value == sender || roles.contains(value));

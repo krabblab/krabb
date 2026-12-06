@@ -490,6 +490,7 @@ pub(crate) async fn answer_with_registry(
             scheduler,
             memory: memory_plugin.is_some() && tools_enabled,
             grants: grants(&plugins.config, source, tools_enabled, schedule_enabled),
+            search: access::searches(&plugins.config, Some(source), registry.grant.as_ref()),
             background: !registry.execution.interactive(),
             isolated,
             adjustable,
@@ -767,6 +768,8 @@ pub(crate) async fn answer_with_registry(
         }
 
         let profile = admission.profile.clone();
+        let searches =
+            access::searches(&plugins.config, registry.source.as_ref(), registry.grant.as_ref());
         let generation_started = tokio::time::Instant::now();
 
         let available = accounting::remaining(
@@ -795,6 +798,12 @@ pub(crate) async fn answer_with_registry(
                 "The request allowance expired before dispatch.".into(),
             )
             .into());
+        }
+
+        // A denial travels with the request, since compaction would otherwise turn search on
+        // for a model that offers it.
+        if profile.search && !searches {
+            inference::forbid_search(&mut request, &profile)?;
         }
 
         let limits = plugins

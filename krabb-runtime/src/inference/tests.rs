@@ -503,3 +503,34 @@ async fn legacy_success_history_migrates_and_failed_attempts_survive_reload() {
     drop((restored, again));
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn a_turn_denied_search_tells_the_provider_so_even_without_other_limits() {
+    let mut request = Request::call(1, "generate", json!({"model":"model","messages":[],"stream":false}));
+
+    let profile = krabb_core::context::Profile {
+        window: Some(krabb_core::context::Window { tokens: 8_000, output: 1_000 }),
+        search: true,
+        ..Default::default()
+    };
+
+    forbid_search(&mut request, &profile).unwrap();
+
+    let Request::Call { params, .. } = &request else { unreachable!() };
+
+    assert_eq!(params["generation"]["search"], false);
+    assert_eq!(params["generation"]["output"], 1_000);
+
+    // An existing generation keeps its bounds and only loses search.
+    let mut bounded = Request::call(
+        2,
+        "generate",
+        json!({"model":"model","messages":[],"stream":false,"generation":{"output":64,"search":true}}),
+    );
+
+    forbid_search(&mut bounded, &profile).unwrap();
+
+    let Request::Call { params, .. } = &bounded else { unreachable!() };
+
+    assert_eq!(params["generation"], json!({"output": 64, "summary": false, "search": false}));
+}
