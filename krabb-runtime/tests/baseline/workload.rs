@@ -305,7 +305,13 @@ async fn finished(daemon: &Daemon, tasks: &[String], limit: Duration) {
     })
     .await;
 
-    assert!(reached.is_ok(), "Background tasks did not finish: {:?}", daemon.ledger());
+    if reached.is_err() {
+        panic!(
+            "Background tasks did not finish: {:?}\n{}",
+            daemon.ledger(),
+            daemon.diagnosis().await
+        );
+    }
 }
 
 /// The LABELS whose tasks have not finished yet.
