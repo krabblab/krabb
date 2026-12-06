@@ -6,8 +6,8 @@
 
 ![Krabb: a self-hostable, open-source agent OS and runtime](krabb-assets/brand/png/krabb-social-preview-coral-1280x640.png)
 
-Krabb is a light, composable agent runtime and agent OS. It is free and open source,
-and you self-host it wherever you want, from a Raspberry Pi to a server. Compose the agents
+Krabb is a light, composable agent runtime and agent OS. It is free and open source, and
+you self-host it wherever you want, from a Raspberry Pi to a server. Compose the agents
 you need from plugins, and connect them to the models, apps, and agents you already use.
 
 For example, a scheduled task can have Krabb read the news sites you follow every morning
@@ -92,9 +92,9 @@ such as Telegram, send your bot a direct message; groups first need an `allow`
 entry in the [channel policy](krabb-docs/configuration.md#channel-policy).
 
 Remote inference sends your conversation to a hosted provider and needs an account
-with a key or sign-in. Local inference runs a model on a server you control, with Ollama or
-any OpenAI-compatible engine, such as llama.cpp, vLLM, or LM Studio. It keeps conversations
-off hosted services and needs the memory and CPU described in the
+with a key or sign-in. Local inference runs a model on a server you control, with Ollama
+or any OpenAI-compatible engine, such as llama.cpp, vLLM, or LM Studio. It keeps
+conversations off hosted services and needs the memory and CPU described in the
 [resource guide](krabb-docs/resources.md).
 
 | Provider | Inference | What setup asks for |
@@ -112,10 +112,11 @@ Some plugins need software Krabb does not install: local inference needs Ollama 
 local server, Codex sign-in needs the Codex CLI, Signal needs `signal-cli`, and sandboxed
 shell tools need Docker or Podman.
 
-Krabb acts under host policy, not on the model's word: a security preset decides what each
-role may run unasked, everything else waits for your approval, file access stays inside the
-workspace, and shell commands can run in a Docker or Podman sandbox. The
-[safety guide](krabb-docs/safety.md) explains each limit.
+Krabb acts under host policy, not on the model's word: shell commands are off by default,
+a security preset decides what each role may run unasked, and with the default presets
+anything else waits for your approval. File access stays inside the workspace, and shell
+commands can run in a Docker or Podman sandbox. The [safety guide](krabb-docs/safety.md)
+explains each limit.
 
 The [first-run guide](krabb-docs/workflows.md#first-run) covers provider choice,
 backups, and upgrades. To remove Krabb, run the
