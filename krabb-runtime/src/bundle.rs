@@ -38,8 +38,8 @@ pub(crate) async fn write(root: &Path, path: &Path) -> Result<Value, Error> {
 
     let runtime = crate::control_at("plugin.active", json!({}), root).await.ok().flatten();
 
-    // The home folder's path names the person, wherever in the bundle it appears.
-    let mut bundle = private(&collect(root, runtime.as_ref())?);
+    // Secrets and the home folder's path can appear anywhere, such as in a start failure.
+    let mut bundle = scrub(&collect(root, runtime.as_ref())?);
     let text = fit(&mut bundle)?;
 
     krabb_file::save(path, text.as_bytes())?;
@@ -256,25 +256,46 @@ fn redact(line: &str) -> String {
     private_text(&crate::redact_diagnostic(line))
 }
 
-/// VALUE with the person's home folder shown as `~`, since its path names them.
-fn private(value: &Value) -> Value {
+/// VALUE with every string redacted and the person's home folder shown as `~`.
+fn scrub(value: &Value) -> Value {
     match value {
-        Value::String(text) => json!(private_text(text)),
-        Value::Array(items) => items.iter().map(private).collect(),
+        Value::String(text) => json!(redact(text)),
+        Value::Array(items) => items.iter().map(scrub).collect(),
 
         Value::Object(map) => {
-            Value::Object(map.iter().map(|(key, value)| (key.clone(), private(value))).collect())
+            Value::Object(map.iter().map(|(key, value)| (key.clone(), scrub(value))).collect())
         }
 
         other => other.clone(),
     }
 }
 
+/// TEXT with the home folder shown as `~` where it is a whole path, not the start of a longer
+/// name such as `/rooted` for a home of `/root`.
 fn private_text(text: &str) -> String {
-    match std::env::home_dir().and_then(|home| home.to_str().map(str::to_owned)) {
-        Some(home) if home.len() > 1 => text.replace(&home, "~"),
-        _ => text.to_owned(),
+    let Some(home) = std::env::home_dir().and_then(|home| home.to_str().map(str::to_owned)) else {
+        return text.to_owned();
+    };
+
+    if home.len() <= 1 {
+        return text.to_owned();
     }
+
+    let mut shown = String::with_capacity(text.len());
+    let mut rest = text;
+
+    while let Some(at) = rest.find(&home) {
+        let after = &rest[at + home.len()..];
+        let whole = after.is_empty() || after.starts_with(['/', '\\', '"', ' ', '\'']);
+
+        shown.push_str(&rest[..at]);
+        shown.push_str(if whole { "~" } else { &home });
+
+        rest = after;
+    }
+
+    shown.push_str(rest);
+    shown
 }
 
 /// BUNDLE as text no larger than `LIMIT`, dropping the oldest log lines first.

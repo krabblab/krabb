@@ -114,10 +114,20 @@ fn lines_count() -> usize {
 }
 
 #[test]
-fn the_home_folder_is_shown_as_a_tilde() {
+fn the_home_folder_is_shown_as_a_tilde_only_as_a_whole_path() {
     let Some(home) = std::env::home_dir() else { return };
 
-    let shown = private(&json!({"data": home.join("krabb").to_string_lossy()}));
+    let home = home.to_string_lossy().into_owned();
 
-    assert_eq!(shown["data"], format!("~{}krabb", std::path::MAIN_SEPARATOR));
+    let shown = scrub(&json!({
+        "data": format!("{home}/krabb"),
+        "nested": [format!("failed at {home}")],
+        "longer": format!("{home}ed/x"),
+        "secret": "token=sk-abcdefghijklmnopqrstuvwxyz0123",
+    }));
+
+    assert_eq!(shown["data"], "~/krabb");
+    assert_eq!(shown["nested"][0], "failed at ~");
+    assert_eq!(shown["longer"], format!("{home}ed/x"));
+    assert!(!shown["secret"].as_str().unwrap().contains("sk-abcdefghijklmnopqrstuvwxyz0123"));
 }
