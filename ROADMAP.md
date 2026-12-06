@@ -506,9 +506,8 @@ and stopped with bounded resources, clear capture state, and no unintended actio
 
 ## v0.4 | Embedded
 
-Bring Krabb to small boards before v1.0, so the stable boundary covers small
-hardware. The release ships when the real-hardware verification under Devices
-passes.
+Bring Krabb to small boards with local models and speech sized for them before
+v1.0, so the stable boundary covers small hardware.
 
 ### Devices
 
