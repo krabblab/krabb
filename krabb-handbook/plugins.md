@@ -99,6 +99,20 @@ reinstalling an older release is refused the same way. Keep `[state]` in every
 later release, and keep older schemas in `from` for as long as installs may still
 hold them.
 
+### Backups
+
+While the daemon runs, `krabb backup create` asks each loaded plugin that declares
+`[state]` to pause with an optional `quiesce` request, and sends `resume` once the
+copy ends, also when it fails. Answer `quiesce` within 5 seconds once your saved
+state is complete on disk, such as a SQLite store after folding its WAL into the
+database file, and `resume` with any result. The host sends a paused plugin no
+other request until the copy ends: calls wait in the host, so nothing writes
+meanwhile and nothing is dropped, and they go through after the copy. If the host
+stops, the plugin exits with it. A plugin that answers `quiesce` with an error, or
+not in time, keeps working while its state is copied, and the backup names it as
+copied while running. Plugins built before this request reject it and are copied
+that way, as before. The official memory and SQLite plugins implement it.
+
 ## Credentials And Sign-In
 
 For simple tokens and API keys, list their environment-variable names in the

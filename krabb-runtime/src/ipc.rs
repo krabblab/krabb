@@ -2563,43 +2563,65 @@ async fn backup(request: &IpcRequest, state: &State) -> IpcResponse {
         })
         .unwrap_or_default();
 
-    let mut asked = Vec::new();
-    let mut live = Vec::new();
-
-    for id in stateful {
-        let Some(plugin) = state.plugins.get(&id).await else { continue };
-
-        let pause = plugin.call(Request::call(request.id, "quiesce", json!({})));
-        let paused = tokio::time::timeout(QUIESCE_WAIT, pause).await;
-
-        if !matches!(paused, Ok(Ok(response)) if response.error.is_none()) {
-            live.push(id);
-        }
-
-        asked.push(plugin);
-    }
-
     let home = state.home.clone();
     let sessions = Arc::clone(&state.sessions);
 
-    let created = tokio::task::spawn_blocking(move || {
+    let created = paused(&state.plugins, stateful, request.id, move |live| {
         let layout = krabb_file::Layout::of(&home);
 
         super::backup::create(&layout, &destination, &args, Some(&sessions), live)
     })
     .await;
 
-    // A plugin that paused after its wait ran out must resume too.
-    for plugin in asked {
-        let resume = plugin.call(Request::call(request.id, "resume", json!({})));
-        let _ = tokio::time::timeout(QUIESCE_WAIT, resume).await;
-    }
-
     match created {
         Ok(Ok(manifest)) => IpcResponse::ok(request.id, json!({"manifest": manifest})),
         Ok(Err(error)) => IpcResponse::fail(request.id, -32000, error.to_string()),
         Err(error) => IpcResponse::fail(request.id, -32000, error.to_string()),
     }
+}
+
+/// Asks the plugins IDS name to pause their writes, runs COPY with those that did not, then
+/// resumes every plugin it asked. Calls to a paused plugin wait in the host until COPY ends,
+/// so none writes while its state is copied and none is dropped.
+async fn paused<T: Send + 'static>(
+    plugins: &crate::Plugins,
+    ids: Vec<String>,
+    request: u64,
+    copy: impl FnOnce(Vec<String>) -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    let mut asked = Vec::new();
+    let mut held = Vec::new();
+    let mut live = Vec::new();
+
+    for id in ids {
+        let Some(plugin) = plugins.get(&id).await else { continue };
+
+        // A pause that runs out restarts the plugin, so its late answer is never read as the
+        // reply to a later call.
+        let pause = Request::call(request, "quiesce", json!({}));
+        let answer = plugin.call_within(pause, QUIESCE_WAIT).await;
+
+        if matches!(answer, Some(Ok(response)) if response.error.is_none()) {
+            held.push(Arc::clone(&plugin.process).lock_owned().await);
+        } else {
+            live.push(id);
+        }
+
+        asked.push(plugin);
+    }
+
+    let copied = tokio::task::spawn_blocking(move || copy(live)).await;
+
+    // Released however the copy ended, before resuming, which needs each plugin's slot.
+    drop(held);
+
+    // A plugin that paused after its wait ran out must resume too.
+    for plugin in asked {
+        let resume = Request::call(request, "resume", json!({}));
+        let _ = plugin.call_within(resume, QUIESCE_WAIT).await;
+    }
+
+    copied
 }
 
 /// The status screen `krabb status` prints, for clients that cannot read the host's state.
@@ -4160,6 +4182,78 @@ done
             };
 
         assert!(busy.contains(krabb_core::types::SESSION_BUSY), "{busy}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_backup_holds_calls_to_paused_plugins_and_copies_older_ones_live() {
+        let plugins = crate::Plugins::default();
+
+        // A plugin that pauses, and one from before the pause request, which rejects it.
+        let script = r#"
+id="$1"
+mode="$2"
+while IFS= read -r line; do
+    call=$(printf '%s' "$line" | sed -n 's/^{"jsonrpc":"2.0","id":\([0-9][0-9]*\).*/\1/p')
+
+    case "$line" in
+        *'"method":"hello"'*)
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"protocol":{"major":0,"minor":1},"id":"%s","version":"0.1.0","capabilities":["memory"]}}\n' "$call" "$id"
+            ;;
+        *'"method":"quiesce"'*)
+            if [ "$mode" = older ]; then
+                printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found."}}\n' "$call"
+            else
+                printf '{"jsonrpc":"2.0","id":%s,"result":{"ok":true}}\n' "$call"
+            fi
+            ;;
+        *'"method":"shutdown"'*) exit 0 ;;
+        *) printf '{"jsonrpc":"2.0","id":%s,"result":{"ok":true}}\n' "$call" ;;
+    esac
+done
+"#;
+
+        for (id, mode) in [("pausing", "pausing"), ("older", "older")] {
+            let process =
+                krabb_core::plugin::Process::start_with("sh", ["-c", script, "sh", id, mode])
+                    .await
+                    .unwrap();
+
+            plugins.insert(crate::Live::new(process)).await;
+        }
+
+        let pausing = plugins.get("pausing").await.unwrap();
+        let older = plugins.get("older").await.unwrap();
+        let handle = tokio::runtime::Handle::current();
+
+        let ids = vec!["pausing".into(), "older".into(), "absent".into()];
+
+        let (live, finished, held, through) = super::paused(&plugins, ids, 1, move |live| {
+            let write = |plugin: Arc<crate::Live>| {
+                handle.spawn(async move {
+                    plugin.call(krabb_core::types::Request::call(9, "put", json!({}))).await
+                })
+            };
+
+            let held = write(pausing);
+            let through = write(older);
+
+            std::thread::sleep(Duration::from_millis(300));
+
+            (live, held.is_finished(), held, through.is_finished())
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(live, ["older"]);
+        assert!(through, "an older plugin keeps answering while it is copied");
+        assert!(!finished, "a paused plugin's call waits for the copy");
+
+        let answer = tokio::time::timeout(Duration::from_secs(5), held).await.unwrap().unwrap();
+
+        assert!(answer.unwrap().error.is_none());
+
+        crate::tests::stop_registry(&plugins).await;
     }
 
     pub(super) fn state_at(label: &str) -> State {

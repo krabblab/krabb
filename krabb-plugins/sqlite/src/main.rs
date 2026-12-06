@@ -254,6 +254,18 @@ fn store(db: &Arc<Mutex<Connection>>, request: Request) -> krabb_core::Result<Op
         "retry" => retry(&db, &params)?,
         "seen" => seen(&db, &params)?,
         "data" => data(&mut db, &params)?,
+
+        // A backup copies the database file; folding the WAL into it first lets the file
+        // stand alone. The host holds later calls until `resume`, so nothing writes meanwhile.
+        "quiesce" => {
+            db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").map_err(|error| {
+                krabb_core::Error::Denied(format!("SQLite checkpoint failed: {error}."))
+            })?;
+
+            serde_json::json!({"paused": true})
+        }
+
+        "resume" => serde_json::json!({"resumed": true}),
         _ => return Ok(None),
     };
 
@@ -1955,6 +1967,52 @@ mod tests {
             let sidecar = std::path::PathBuf::from(format!("{}{suffix}", path.display()));
             let _ = std::fs::remove_file(sidecar);
         }
+    }
+
+    #[test]
+    fn a_paused_store_leaves_a_database_file_that_stands_alone() {
+        let folder =
+            std::env::temp_dir().join(format!("krabb-sqlite-quiesce-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+
+        std::fs::create_dir_all(&folder).unwrap();
+
+        let path = folder.join("krabb.db");
+        let connection = Connection::open(&path).unwrap();
+
+        migrate(&connection).unwrap();
+
+        let db = Arc::new(Mutex::new(connection));
+
+        store(&db, Request::call(1, "put", json!({"key": "kept", "value": "before the pause"})))
+            .unwrap();
+
+        let paused = store(&db, Request::call(2, "quiesce", json!({}))).unwrap().unwrap();
+
+        assert_eq!(paused.result.unwrap()["paused"], true);
+
+        // A copy of the database file alone, as a backup that misses the WAL would hold.
+        let copy = folder.join("copy.db");
+
+        std::fs::copy(&path, &copy).unwrap();
+
+        let copied = Connection::open(&copy).unwrap();
+        let check: String =
+            copied.query_row("PRAGMA integrity_check;", [], |row| row.get(0)).unwrap();
+
+        let value: String = copied
+            .query_row("SELECT value FROM item WHERE key = 'kept'", [], |row| row.get(0))
+            .unwrap();
+
+        assert_eq!(check, "ok");
+        assert_eq!(value, "\"before the pause\"");
+
+        let resumed = store(&db, Request::call(3, "resume", json!({}))).unwrap().unwrap();
+
+        assert_eq!(resumed.result.unwrap()["resumed"], true);
+
+        drop((copied, db));
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

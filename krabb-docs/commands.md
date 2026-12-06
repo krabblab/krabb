@@ -533,9 +533,10 @@ characters, typed twice or taken from `KRABB_BACKUP_PASSPHRASE`; restore asks fo
 reads the same variable.
 
 While the daemon runs, it makes the backup itself: conversations wait for the copy of
-their saved state instead of being torn by it, and plugins that keep saved state are
-asked to pause their writes. A plugin that does not pause is copied while it runs and
-named in the result.
+their saved state instead of being torn by it, and plugins that keep saved state, such
+as memory and SQLite, pause their writes; requests to them wait for the copy instead of
+being dropped. A plugin that does not pause is copied while it runs and named in the
+result.
 
 `krabb backup verify` checks that every file is present and unchanged. `krabb backup
 restore` verifies first, needs the daemon stopped, and previews what it replaces. A home
