@@ -26,7 +26,7 @@ vendor-specific fields inside the plugin process.
 | `gemini` | Gemini Developer API | `KRABB_GEMINI_KEY` or encrypted credentials |
 | `ollama` | Ollama local or cloud API | `KRABB_OLLAMA_HOST`, `KRABB_OLLAMA_API_KEY`, or encrypted credentials |
 | `openrouter` | OpenAI-compatible routed models | `KRABB_OPENROUTER_KEY`, `KRABB_OPENROUTER_MODEL`, or encrypted credentials |
-| `local` | vLLM, llama.cpp, LM Studio, and other OpenAI-compatible servers | `KRABB_LOCAL_URL` (`auto` finds a running server); optional `KRABB_LOCAL_KEY` |
+| `local` | Any OpenAI-compatible server, such as llama.cpp, vLLM, or LM Studio | `KRABB_LOCAL_URL` (`auto` finds a running server); optional `KRABB_LOCAL_KEY` |
 
 ### Default models
 

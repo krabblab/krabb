@@ -432,6 +432,7 @@ fn a_running_backup_reports_the_state_and_media_copied_before_the_workspace() {
     let _ = fs::remove_dir_all(root);
 }
 
+#[test]
 fn listing_shows_backups_newest_first_with_what_they_hold_and_whether_they_are_whole() {
     let (root, layout) = populated("catalog-list");
     let folder = root.join(FOLDER);
