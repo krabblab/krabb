@@ -128,6 +128,12 @@ pub(crate) enum Command {
     #[command(about = "Move a home kept in one folder into the folders your OS expects.")]
     Migrate(migrate::Args),
 
+    #[command(about = "Back up, verify, or restore the configuration and data.")]
+    Backup {
+        #[command(subcommand)]
+        command: backup::Command,
+    },
+
     #[command(about = "Export the local configuration and plugin lock.")]
     Export(KrabfileExport),
     #[command(about = "Validate a Krabfile without changing local state.")]

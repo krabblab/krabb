@@ -254,6 +254,7 @@ async fn handle(
         "approval.forget" => approval_forget(&request, &state).await,
 
         "session.cancel" => cancel(&request, &state).await,
+        "backup.create" => backup(&request, &state).await,
         _ => dispatch(&request, &state)
             .unwrap_or_else(|error| IpcResponse::fail(request.id, -32000, error.to_string())),
     };
@@ -2533,6 +2534,72 @@ async fn active(request: &IpcRequest, state: &State) -> IpcResponse {
         json!({"items": runtime.active, "detached": detached, "failures": runtime.failures,
             "missing": runtime.missing, "build": runtime.build}),
     )
+}
+
+/// How long a plugin gets to pause its writes for a backup before it is copied while it runs.
+const QUIESCE_WAIT: Duration = Duration::from_secs(5);
+
+/// Backs up the home while the daemon runs. Plugins that pause for it stay paused for the copy,
+/// and the session store stays locked while its own files are copied, so a turn's save waits
+/// instead of tearing the copy.
+async fn backup(request: &IpcRequest, state: &State) -> IpcResponse {
+    let args: super::backup::CreateArgs = match serde_json::from_value(request.params.clone()) {
+        Ok(args) => args,
+        Err(error) => return IpcResponse::fail(request.id, -32602, error.to_string()),
+    };
+
+    let Some(destination) = args.to.clone() else {
+        return IpcResponse::fail(request.id, -32602, "backup.create.to is required.");
+    };
+
+    // Only plugins that declare saved state have anything to pause.
+    let stateful = super::load_lock_at(&state.home)
+        .map(|lock| {
+            lock.plugins
+                .into_iter()
+                .filter(|(_, entry)| entry.state.is_some())
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    let mut asked = Vec::new();
+    let mut live = Vec::new();
+
+    for id in stateful {
+        let Some(plugin) = state.plugins.get(&id).await else { continue };
+
+        let pause = plugin.call(Request::call(request.id, "quiesce", json!({})));
+        let paused = tokio::time::timeout(QUIESCE_WAIT, pause).await;
+
+        if !matches!(paused, Ok(Ok(response)) if response.error.is_none()) {
+            live.push(id);
+        }
+
+        asked.push(plugin);
+    }
+
+    let home = state.home.clone();
+    let sessions = Arc::clone(&state.sessions);
+
+    let created = tokio::task::spawn_blocking(move || {
+        let layout = krabb_file::Layout::of(&home);
+
+        super::backup::create(&layout, &destination, &args, Some(&sessions), live)
+    })
+    .await;
+
+    // A plugin that paused after its wait ran out must resume too.
+    for plugin in asked {
+        let resume = plugin.call(Request::call(request.id, "resume", json!({})));
+        let _ = tokio::time::timeout(QUIESCE_WAIT, resume).await;
+    }
+
+    match created {
+        Ok(Ok(manifest)) => IpcResponse::ok(request.id, json!({"manifest": manifest})),
+        Ok(Err(error)) => IpcResponse::fail(request.id, -32000, error.to_string()),
+        Err(error) => IpcResponse::fail(request.id, -32000, error.to_string()),
+    }
 }
 
 /// The status screen `krabb status` prints, for clients that cannot read the host's state.

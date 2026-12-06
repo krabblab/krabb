@@ -264,17 +264,19 @@ point, so back up first.
 
 ## Backup And Restore
 
-Stop the service with `krabb service stop`, then copy the whole `KRABB_HOME`
-directory. It holds configuration, conversations, tasks, memories, plugins, and
-credentials; treat the copy as secret. Secrets saved in the OS keyring with
-`KRABB_KEYRING=1` are not in the directory, and on Windows a key file Krabb sealed for
-the machine cannot be read on another one; run `krabb plugin setup` again after restoring
-on another machine.
+Back up with `krabb backup create`, which works while Krabb runs, and check a backup
+with `krabb backup verify <folder>`. Add `--include-secrets` to carry credentials to
+another machine under a passphrase, and `--offline` to restore without downloading
+plugins. Treat a backup as private: it holds your conversations and settings. Without
+`--include-secrets`, run `krabb <plugin> setup` again after restoring on another machine:
+secrets kept in the OS keyring, and a key file Windows sealed for this machine, do not
+travel.
 
-To restore, stop the service, replace `KRABB_HOME` with the copy, and run
-`krabb doctor` and `krabb status` before starting the service again. A copy from an
-older release is migrated on first start; a copy from a newer release is refused
-without changes.
+To restore, stop the service with `krabb service stop`, run
+`krabb backup restore <folder>`, and start the service again. A backup from an older
+release is migrated on first start; one from a newer release is refused without
+changes. See [Backup And Restore](commands.md#backup-and-restore) for what a backup
+holds.
 
 ## Uninstall
 

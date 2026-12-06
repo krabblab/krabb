@@ -561,6 +561,14 @@ pub(super) fn line(heading: &str) -> Result<String, Error> {
     read(true)
 }
 
+/// Reads one hidden line after HEADING, such as a passphrase; Esc cancels with [`CANCELLED`].
+pub(super) fn secret(heading: &str) -> Result<String, Error> {
+    interactive()?;
+    eprint!("{heading}");
+
+    read(false)
+}
+
 /// Whether ERROR refused a pasted or typed answer as too long or multi-line.
 pub(super) fn rejected(error: &Error) -> bool {
     [PASTED, LONG].contains(&error.to_string().as_str())

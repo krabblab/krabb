@@ -29,6 +29,9 @@ krabb version [--json]
 krabb update [<version>|--stable|--unstable] [-y|--yes] [--json]
 krabb update --rollback [-y|--yes] [--json]
 krabb migrate [--finish [-y|--yes]] [--json]
+krabb backup create [--to <folder>] [--offline] [--include-secrets] [--exclude workspace,media] [--json]
+krabb backup verify <folder> [--json]
+krabb backup restore <folder> [-y|--yes] [--json]
 krabb completion <bash|fish|powershell|zsh>
 krabb plugin list [<page>] [--json]
 krabb plugin setup <id> [--no-activate] [--from-env] [--json]
@@ -73,6 +76,7 @@ krabb <plugin-command> [arguments...]
 - [Terminal User Interface](#terminal-user-interface)
 - [Conversation Commands](#conversation-commands)
 - [Updates](#updates)
+- [Backup And Restore](#backup-and-restore)
 - [Plugin Management](#plugin-management)
 - [Worktrees](#worktrees)
 - [Memory](#memory)
@@ -502,6 +506,42 @@ Plugins uninstalled since the update come back without their sharing grants or
 credentials, and the rollback prompt lists them. Downgrades to other versions
 are not supported. A daemon running outside the service must be stopped before
 an update.
+
+## Backup And Restore
+
+```sh
+krabb backup create [--to <folder>] [--offline] [--include-secrets] [--exclude workspace,media]
+krabb backup verify <folder>
+krabb backup restore <folder> [-y|--yes]
+```
+
+`krabb backup create` copies the configuration and data into a new folder, by default
+`backups/krabb-<time>` in the data folder, with a manifest that records every file's
+size and SHA-256. Logs, caches, update staging, and earlier backups are left out.
+`--exclude workspace,media` leaves out the workspace and `data/media` when you keep
+them elsewhere.
+
+Plugins are recorded by version, and restore installs them again from the plugin index;
+`--offline` copies their programs too, so restoring needs no download, on the same OS and
+architecture. Linked and custom-source plugins can only come back with `--offline`.
+
+Credentials stay out by default, since their key is kept in this machine's keyring.
+`--include-secrets` seals them into `secrets.json` with a passphrase of at least 8
+characters, typed twice or taken from `KRABB_BACKUP_PASSPHRASE`; restore asks for it, or
+reads the same variable.
+
+While the daemon runs, it makes the backup itself: conversations wait for the copy of
+their saved state instead of being torn by it, and plugins that keep saved state are
+asked to pause their writes. A plugin that does not pause is copied while it runs and
+named in the result.
+
+`krabb backup verify` checks that every file is present and unchanged. `krabb backup
+restore` verifies first, needs the daemon stopped, and previews what it replaces. A home
+in use is backed up to its backups folder before restore replaces its configuration and
+data. Restored credentials are added to the ones already on this machine. Plugins the
+backup recorded are installed again, then their saved settings and grants come back, and
+plugins the backup does not list are removed. Files are checked against the manifest again
+as they are copied, and restore never writes through a link.
 
 ## Plugin Management
 
