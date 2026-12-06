@@ -2483,6 +2483,13 @@ fn command_help(home: &str, has_model: bool, daemon: bool) -> String {
         conditional.extend(HATCH_COMMANDS);
     }
 
+    // The runtime's own rows, so the TUI describes these commands as every channel does.
+    if daemon {
+        for name in ["access", "task"] {
+            conditional.extend(krabb_core::slash::find(name).map_or(&[][..], |spec| spec.forms));
+        }
+    }
+
     if daemon && has_capability(home, "tool") {
         conditional.extend([
             ("/approval", "Show when Krabb asks before acting."),
@@ -6016,10 +6023,17 @@ where
     }
 }
 
-/// Whether LINE names a command the runtime shares with every conversation. Others stay
-/// local, because the TUI gives commands such as `/session` and `/help` its own meaning.
+/// Commands the runtime answers for every conversation, which the TUI shows as the channels do.
+/// Others stay local, because the TUI gives commands such as `/session` and `/help` its own
+/// meaning.
+const SHARED: [&str; 3] = ["hatch", "access", "task"];
+
+/// Whether LINE names a command the runtime shares with every conversation.
 fn shared(line: &str) -> bool {
-    line.split_whitespace().next() == Some("/hatch")
+    line.split_whitespace()
+        .next()
+        .and_then(|name| name.strip_prefix('/'))
+        .is_some_and(|name| SHARED.contains(&name))
 }
 
 fn unknown_command(line: &str) -> String {

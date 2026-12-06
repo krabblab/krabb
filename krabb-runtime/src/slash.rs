@@ -6,6 +6,7 @@
 
 use super::*;
 use krabb_core::slash::{Access, Invocation, Need, SPECS, Spec};
+use krabb_text::reply::Reply;
 use std::sync::atomic::{AtomicBool, Ordering as Memory};
 use std::time::Instant;
 
@@ -153,20 +154,30 @@ impl Intake {
         integration: &str,
         event: &Value,
         key: String,
-        reply: String,
+        reply: Reply,
     ) -> Result<(), PluginError> {
-        host.sessions.lock().map_err(|_| state::POISONED)?.queue_delivery(
-            key,
-            integration,
-            self.chat,
-            event["private"] == true,
-            self.thread,
-            reply,
-        )?;
+        let mut store = host.sessions.lock().map_err(|_| state::POISONED)?;
+
+        for (index, part) in reply.parts(PART).into_iter().enumerate() {
+            let key = if index == 0 { key.clone() } else { format!("{key}-{index}") };
+
+            store.queue_delivery(
+                key,
+                integration,
+                self.chat.clone(),
+                event["private"] == true,
+                self.thread.clone(),
+                part.markdown(),
+            )?;
+        }
 
         Ok(())
     }
 }
+
+/// The longest part of a command reply in one message, under Discord's 2,000 characters, the
+/// smallest limit of the channels, so no platform splits a reply inside a branch.
+const PART: usize = 1_900;
 
 /// What a channel event's slash command left for the bridge to do.
 pub(crate) enum Command {
@@ -342,7 +353,7 @@ pub(crate) async fn channel(
     let key = intake.key("slash");
 
     if let Some(reply) = receipt(host, &intake.session, &key)? {
-        intake.reply(host, integration, event, key, reply)?;
+        intake.reply(host, integration, event, key, reply.into())?;
 
         return Ok(Command::Handled);
     }
@@ -353,7 +364,7 @@ pub(crate) async fn channel(
     {
         match rewind(host, integration, &intake, &intake.key("again"), text)? {
             Ok(question) => return Ok(Command::Ask(question)),
-            Err(reply) => reply,
+            Err(reply) => reply.into(),
         }
     } else {
         run(host, &caller, invocation).await?
@@ -362,7 +373,7 @@ pub(crate) async fn channel(
     let mut store = host.sessions.lock().map_err(|_| state::POISONED)?;
 
     if store.sessions.contains_key(&intake.session) {
-        store.record_control(&intake.session, &key, intake.author(), text, &reply)?;
+        store.record_control(&intake.session, &key, intake.author(), text, &reply.markdown())?;
     }
 
     drop(store);
@@ -379,19 +390,20 @@ pub(crate) async fn run(
     host: &Host<'_>,
     caller: &Caller<'_>,
     invocation: Invocation<'_>,
-) -> Result<String, PluginError> {
+) -> Result<Reply, PluginError> {
     let spec = invocation.spec;
     let loaded = loaded(host).await;
 
     if !available(&loaded, caller, spec) {
-        return Ok(unavailable(spec));
+        return Ok(unavailable(spec).into());
     }
 
     if host.answering && spec.lengthy() {
         return Ok(format!(
             "Krabb is busy with another message on this channel, so send /{} once it finishes.",
             spec.name
-        ));
+        )
+        .into());
     }
 
     let arguments = invocation.arguments;
@@ -399,22 +411,22 @@ pub(crate) async fn run(
     match spec.name {
         "help" => Ok(help(&loaded, caller, arguments, invocation.unknown)),
         "status" => status(host, caller),
-        "model" => model(host, caller, arguments).await,
+        "model" => model(host, caller, arguments).await.map(Reply::from),
         "session" => session(host, caller, spec, arguments),
-        "compact" => compact(host, caller).await,
-        "hatch" => hatch(host, caller, spec, arguments).await,
+        "compact" => compact(host, caller).await.map(Reply::from),
+        "hatch" => hatch(host, caller, spec, arguments).await.map(Reply::from),
 
         "again" => Ok("Only the user can send /again, and it cannot redo a reply that used \
                        tools, like this one. Answer the question again yourself instead."
             .into()),
-        "workspace" => workspace(host, caller),
+        "workspace" => workspace(host, caller).map(Reply::from),
         "approvals" => approvals(host, caller).await,
         "access" => Ok(access(host, caller, spec, arguments)),
         "plugin" => Ok(plugin(host).await),
         "memory" => memory(host, caller, spec, arguments).await,
-        "data" => data(host, caller, arguments).await,
-        "task" => task(host, caller, arguments),
-        "schedule" => schedule(host).await,
+        "data" => data(host, caller, arguments).await.map(Reply::from),
+        "task" => task(host, caller, arguments).map(Reply::from),
+        "schedule" => schedule(host).await.map(Reply::from),
         _ => Ok(usage(spec)),
     }
 }
@@ -465,7 +477,10 @@ pub(crate) async fn call(
         return Err("Command arguments must be a single line of at most 512 bytes.".into());
     }
 
-    run(host, caller, Invocation { spec, arguments, unknown: None }).await
+    // The model reads the reply as text; structured data would only repeat it in its context.
+    let reply = run(host, caller, Invocation { spec, arguments, unknown: None }).await?;
+
+    Ok(reply.text())
 }
 
 /// Starts a fresh conversation for sessions whose reply asked for one through the model.
@@ -516,17 +531,15 @@ fn available(loaded: &[Capability], caller: &Caller<'_>, spec: &Spec) -> bool {
     present && granted
 }
 
-fn usage(spec: &Spec) -> String {
-    format!("Usage:\n{}", rows(spec))
+fn usage(spec: &Spec) -> Reply {
+    forms(Reply::new("Usage:"), spec)
 }
 
-/// One row per form of SPEC, each with what it does.
-fn rows(spec: &Spec) -> String {
+/// REPLY with one branch per form of SPEC, each with what it does.
+fn forms(reply: Reply, spec: &Spec) -> Reply {
     spec.forms
         .iter()
-        .map(|(form, description)| format!("{form} — {description}"))
-        .collect::<Vec<_>>()
-        .join("\n")
+        .fold(reply, |reply, (form, description)| reply.branch(*form, vec![(*description).into()]))
 }
 
 fn help(
@@ -534,7 +547,7 @@ fn help(
     caller: &Caller<'_>,
     arguments: &str,
     unknown: Option<&str>,
-) -> String {
+) -> Reply {
     let topic = arguments.trim_start_matches('/');
 
     if let Some(spec) = krabb_core::slash::find(topic)
@@ -543,27 +556,19 @@ fn help(
         return usage(spec);
     }
 
-    let mut rows = Vec::new();
-
-    for spec in SPECS {
-        if available(loaded, caller, spec) {
-            rows.push(self::rows(spec));
-        }
-    }
-
-    let mut text = match unknown {
-        Some(name) => format!("Unknown command {}.\n", clip(name.to_owned(), 32)),
-        None => String::new(),
+    let title = match unknown {
+        Some(name) => format!("Unknown command {}.\nCommands:", clip(name.to_owned(), 32)),
+        None => "Commands:".to_owned(),
     };
 
-    text.push_str("Commands:\n");
-    text.push_str(&rows.join("\n"));
-    text.push_str("\nYou can also ask in plain words, for example to start a new conversation.");
-
-    text
+    SPECS
+        .iter()
+        .filter(|spec| available(loaded, caller, spec))
+        .fold(Reply::new(title), forms)
+        .note("You can also ask in plain words, for example to start a new conversation.")
 }
 
-fn status(host: &Host<'_>, caller: &Caller<'_>) -> Result<String, PluginError> {
+fn status(host: &Host<'_>, caller: &Caller<'_>) -> Result<Reply, PluginError> {
     let store = host.sessions.lock().map_err(|_| state::POISONED)?;
     let session = store.sessions.get(caller.session);
     let model = session.map_or(host.model, |session| session.model.as_str());
@@ -587,27 +592,29 @@ fn status(host: &Host<'_>, caller: &Caller<'_>) -> Result<String, PluginError> {
         .filter(|task| task.origin.session == caller.session && !task.status.terminal())
         .count();
 
-    let mut text = format!(
-        "Krabb {VERSION}\nIntelligence: {} / {model}\nConversation: {activity}",
-        host.provider
-    );
+    let mut reply = Reply::new(format!("Krabb {VERSION}"))
+        .branch(format!("Intelligence: {} / {model}", host.provider), Vec::new())
+        .branch(format!("Conversation: {activity}"), Vec::new());
 
     if let Some(usage) = session.and_then(|session| session.context_usage.as_ref())
         && usage.limit > 0
     {
-        text.push_str(&format!(
-            "\nContext: {} of {} tokens ({}%)",
+        let context = format!(
+            "Context: {} of {} tokens ({}%)",
             tokens(usage.used),
             tokens(usage.limit),
             usage.used.saturating_mul(100) / usage.limit
-        ));
+        );
+
+        reply = reply.branch(context, Vec::new());
     }
 
     if tasks > 0 {
-        text.push_str(&format!("\nUnfinished tasks: {tasks} (send /task to list them)"));
+        reply = reply
+            .branch(format!("Unfinished tasks: {tasks}"), vec!["Send /task to list them".into()]);
     }
 
-    Ok(text)
+    Ok(reply)
 }
 
 /// Summarizes all but the latest exchanges into the model context; stored history stays intact.
@@ -1049,7 +1056,7 @@ fn session(
     caller: &Caller<'_>,
     spec: &Spec,
     arguments: &str,
-) -> Result<String, PluginError> {
+) -> Result<Reply, PluginError> {
     let (action, code) = arguments.split_once(char::is_whitespace).unwrap_or((arguments, ""));
     let code = code.trim();
     let mut store = host.sessions.lock().map_err(|_| state::POISONED)?;
@@ -1062,7 +1069,8 @@ fn session(
             "This conversation has {count} {}.\nSend /session new to start fresh, /session \
             cancel to stop the current reply, or /session clear to delete its history.",
             messages(count)
-        )),
+        )
+        .into()),
 
         "new" if count == 0 => Ok("This is already a new conversation.".into()),
 
@@ -1101,7 +1109,7 @@ fn session(
 
         "clear" if count == 0 => Ok("This conversation has no history to clear.".into()),
         "clear" if working => Ok(WORKING.into()),
-        "clear" => clear(&mut store, caller, code),
+        "clear" => clear(&mut store, caller, code).map(Reply::from),
 
         _ => Ok(usage(spec)),
     }
@@ -1175,7 +1183,7 @@ fn workspace(host: &Host<'_>, caller: &Caller<'_>) -> Result<String, PluginError
     })
 }
 
-async fn approvals(host: &Host<'_>, caller: &Caller<'_>) -> Result<String, PluginError> {
+async fn approvals(host: &Host<'_>, caller: &Caller<'_>) -> Result<Reply, PluginError> {
     let now = unix_seconds();
 
     let rows = host
@@ -1189,20 +1197,22 @@ async fn approvals(host: &Host<'_>, caller: &Caller<'_>) -> Result<String, Plugi
         .map(|view| {
             let minutes = view.expires.saturating_sub(now).div_ceil(60);
 
-            format!("{} (expires in {minutes} min)", view.target.tool)
+            (view.target.tool, format!("Expires in {minutes} min"))
         })
         .collect::<Vec<_>>();
 
     let roles = roles_here(host, caller);
 
-    Ok(if rows.is_empty() {
-        format!("Nothing is waiting for approval here.{roles}")
-    } else {
-        format!(
-            "Waiting for approval:\n{}\nAnswer with the buttons on each request.{roles}",
-            rows.join("\n")
-        )
-    })
+    if rows.is_empty() {
+        return Ok(format!("Nothing is waiting for approval here.{roles}").into());
+    }
+
+    let reply =
+        rows.into_iter().fold(Reply::new("Waiting for approval:"), |reply, (tool, expiry)| {
+            reply.branch(tool, vec![expiry])
+        });
+
+    Ok(reply.note(format!("Answer with the buttons on each request.{roles}")))
 }
 
 /// Each role's effective preset here, as a line to append, or nothing before presets.
@@ -1221,7 +1231,7 @@ fn roles_here(host: &Host<'_>, caller: &Caller<'_>) -> String {
 /// `/access` lists each role's access in this channel or client; with a role and a preset, the
 /// owner changes it there, for every chat of that channel. Access above a role's default states
 /// its risk and changes only once confirmed.
-fn access(host: &Host<'_>, caller: &Caller<'_>, spec: &Spec, arguments: &str) -> String {
+fn access(host: &Host<'_>, caller: &Caller<'_>, spec: &Spec, arguments: &str) -> Reply {
     use crate::access::command::{here, parse, risk, save, summary};
     use crate::access::{Elevation, Preset, Role};
 
@@ -1230,11 +1240,11 @@ fn access(host: &Host<'_>, caller: &Caller<'_>, spec: &Spec, arguments: &str) ->
     if words.is_empty() {
         let grants = here(&host.plugins.config, caller.integration);
 
-        return format!(
+        return Reply::from(format!(
             "Access in {}: {}.\nChange a role with /access <role> <preset> [<admin level>].",
             caller.integration,
             summary(&grants)
-        );
+        ));
     }
 
     if caller.origin == Origin::Tool {
@@ -1269,26 +1279,27 @@ fn access(host: &Host<'_>, caller: &Caller<'_>, spec: &Spec, arguments: &str) ->
 
     let (role, preset, level) = match parsed {
         Ok(parsed) => parsed,
-        Err(error) => return error.to_string(),
+        Err(error) => return error.to_string().into(),
     };
 
     if let Some(risk) = risk(role, preset, level)
         && !confirmed
     {
-        return format!("{risk} Send /access {} confirm to go ahead.", named.join(" "));
+        return format!("{risk} Send /access {} confirm to go ahead.", named.join(" ")).into();
     }
 
     match save(home, caller.integration, role, preset, level) {
         Ok(key) => format!(
             "Saved {key}. It applies after the daemon restarts, for example with `krabb service \
              restart`."
-        ),
+        )
+        .into(),
 
-        Err(error) => error.to_string(),
+        Err(error) => error.to_string().into(),
     }
 }
 
-async fn plugin(host: &Host<'_>) -> String {
+async fn plugin(host: &Host<'_>) -> Reply {
     let rows = host
         .plugins
         .all()
@@ -1304,11 +1315,13 @@ async fn plugin(host: &Host<'_>) -> String {
                 .collect::<Vec<_>>()
                 .join(", ");
 
-            format!("{id} ({capabilities})")
+            (id, capabilities)
         })
         .collect::<Vec<_>>();
 
-    format!("Active plugins:\n{}", rows.join("\n"))
+    rows.into_iter().fold(Reply::new("Active plugins:"), |reply, (id, capabilities)| {
+        reply.branch(id, vec![capabilities])
+    })
 }
 
 async fn memory(
@@ -1316,7 +1329,7 @@ async fn memory(
     caller: &Caller<'_>,
     spec: &Spec,
     arguments: &str,
-) -> Result<String, PluginError> {
+) -> Result<Reply, PluginError> {
     if arguments.is_empty() {
         return Ok(usage(spec));
     }
@@ -1337,7 +1350,7 @@ async fn memory(
         })
         .collect::<Vec<_>>();
 
-    Ok(if rows.is_empty() { "No matching memories.".into() } else { rows.join("\n") })
+    Ok(if rows.is_empty() { "No matching memories.".into() } else { rows.join("\n").into() })
 }
 
 async fn data(

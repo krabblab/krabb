@@ -86,7 +86,7 @@ fn caller<'a>(session: &'a str, origin: Origin) -> Caller<'a> {
 }
 
 async fn send(fixture: &Fixture, caller: &Caller<'_>, text: &str) -> String {
-    run(&fixture.host(), caller, krabb_core::slash::parse(text).unwrap()).await.unwrap()
+    run(&fixture.host(), caller, krabb_core::slash::parse(text).unwrap()).await.unwrap().text()
 }
 
 #[tokio::test]
@@ -105,8 +105,8 @@ async fn help_lists_only_commands_this_caller_can_use() {
 
     let usage = send(&fixture, &caller("telegram-7", Origin::Text), "/help session").await;
 
-    assert!(usage.starts_with("Usage:\n/session — "), "{usage}");
-    assert!(usage.contains("\n/session new — Start a new conversation."), "{usage}");
+    assert!(usage.starts_with("Usage:\n├─ /session\n│  └─ Show this conversation"), "{usage}");
+    assert!(usage.contains("\n├─ /session new\n│  └─ Start a new conversation."), "{usage}");
 
     let unknown = send(&fixture, &caller("telegram-7", Origin::Text), "/krabb nope").await;
 
@@ -263,9 +263,9 @@ async fn read_only_commands_describe_this_conversation() {
     assert!(send(&fixture, &text, "/session cancel").await.starts_with("Nothing is running"));
     assert!(send(&fixture, &text, "/workspace").await.contains("shared workspace"));
     assert!(send(&fixture, &text, "/approvals").await.starts_with("Nothing is waiting"));
-    assert_eq!(send(&fixture, &text, "/plugin").await, "Active plugins:\n");
+    assert_eq!(send(&fixture, &text, "/plugin").await, "Active plugins:");
     assert!(send(&fixture, &text, "/task").await.contains("no unfinished tasks"));
-    assert!(send(&fixture, &text, "/session bogus").await.starts_with("Usage:\n/session"));
+    assert!(send(&fixture, &text, "/session bogus").await.starts_with("Usage:\n├─ /session"));
 
     let tool = caller("telegram-5", Origin::Tool);
 
@@ -507,7 +507,9 @@ async fn compact_answers_failures_and_yields_to_shutdown() {
     let busy = Host { answering: true, ..fixture.host() };
     let compacting = krabb_core::slash::parse("/compact").unwrap();
 
-    assert!(run(&busy, &text, compacting).await.unwrap().contains("busy with another message"));
+    assert!(
+        run(&busy, &text, compacting).await.unwrap().text().contains("busy with another message")
+    );
 
     assert!(compact(&fixture.host(), &text).await.unwrap().starts_with("Summarizing failed"));
 

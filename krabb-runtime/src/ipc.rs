@@ -342,7 +342,11 @@ async fn command(request: &IpcRequest, state: &State) -> IpcResponse {
     };
 
     match super::slash::run(&host, &caller, invocation).await {
-        Ok(text) => IpcResponse::ok(request.id, json!({"handled": true, "text": text})),
+        // Text for clients that print it, and the same reply as data for those that draw it.
+        Ok(reply) => IpcResponse::ok(
+            request.id,
+            json!({"handled": true, "text": reply.text(), "reply": reply}),
+        ),
         Err(error) => IpcResponse::fail(request.id, -32000, error.to_string()),
     }
 }
