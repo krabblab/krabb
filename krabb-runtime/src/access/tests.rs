@@ -41,7 +41,7 @@ fn setting(
     files: Option<Files>,
     elevation: Option<Elevation>,
 ) -> RoleSetting {
-    RoleSetting { preset, visibility, files, elevation }
+    RoleSetting { preset, visibility, files, elevation, search: None }
 }
 
 #[test]
@@ -815,6 +815,7 @@ fn web_search_follows_the_section_setting_then_the_preset() {
         visibility: Visibility::Chat,
         files: None,
         elevation: Elevation::None,
+        search: None,
         legacy,
     };
 
@@ -832,8 +833,26 @@ fn web_search_follows_the_section_setting_then_the_preset() {
 
     assert!(searches(&granted, Some(&telegram), Some(&grant(Preset::Hardened, false))));
 
+    // A role's own setting decides before the section's.
+    let member = Grant { search: Some(true), ..grant(Preset::Hardened, false) };
+
+    assert!(searches(
+        &config("[channels.telegram]\nsearch = false\n"),
+        Some(&telegram),
+        Some(&member)
+    ));
+
+    let layered = config("[roles.member]\nsearch = true\n");
+    let resolved = layered_grant(&layered);
+
+    assert_eq!(resolved.search, Some(true));
+
     let refused = config("[clients.tui]\nsearch = false\n");
     let tui = Principal::Client("tui".into());
 
     assert!(!searches(&refused, Some(&tui), Some(&grant(Preset::Unrestricted, false))));
+}
+
+fn layered_grant(config: &Config) -> Grant {
+    layered(config, Role::Member, None)
 }

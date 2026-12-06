@@ -506,7 +506,8 @@ async fn legacy_success_history_migrates_and_failed_attempts_survive_reload() {
 
 #[test]
 fn a_turn_denied_search_tells_the_provider_so_even_without_other_limits() {
-    let mut request = Request::call(1, "generate", json!({"model":"model","messages":[],"stream":false}));
+    let mut request =
+        Request::call(1, "generate", json!({"model":"model","messages":[],"stream":false}));
 
     let profile = krabb_core::context::Profile {
         window: Some(krabb_core::context::Window { tokens: 8_000, output: 1_000 }),

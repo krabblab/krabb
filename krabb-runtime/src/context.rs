@@ -151,8 +151,8 @@ impl Setup<'_> {
     /// another service.
     fn search_note(&self, key: &str) -> String {
         if self.search {
-            "on when the model offers its provider's own search; Krabb never uses another \
-             search service."
+            "allowed; the model has it only when its provider offers native search, and Krabb \
+             never uses another search service."
                 .into()
         } else {
             format!("off. Fix: `krabb config set {key}.search=true --force`.")
@@ -468,7 +468,7 @@ mod tests {
              `krabb plugin install memory`."
         ));
 
-        assert!(text.contains("- Web search: on when the model offers its provider's own search"));
+        assert!(text.contains("- Web search: allowed; the model has it only when its provider"));
 
         let unsearched = render(&Setup { search: false, ..telegram_setup(&telegram, &plugins) });
 

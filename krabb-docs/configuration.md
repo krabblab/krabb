@@ -490,15 +490,16 @@ Group messages require an `allow` entry. `owner`, `admin`, and `member` match
 sender IDs; `topic` and `thread` match platform metadata; `mention` requires
 the configured marker in message text. A message must satisfy every configured
 policy filter. Set `tools = true` only for channels whose senders are trusted.
-Set `search = true` or `false` to allow or forbid the provider's own web search in a
-channel or client, whatever its preset; left unset, presets from `standard` up allow it.
-See [Search](providers.md#search).
-
 Set `shell = true` as well to allow authorized turns to run shell commands on
 the daemon's machine; it defaults to `false` and has no effect unless tools are
 enabled and the sender is authorized. Use `approval = "prompt"` or
 `approval = "auto"` to enable channel tools. Scheduled tasks capture these
 effective permissions when created and use them for their later runs.
+
+`search = true` or `false` allows or forbids the provider's own web search for everyone
+in a channel or client, and a role's own `search`, such as `[roles.member] search = true`,
+decides for that role. Left unset, presets from `standard` up allow it. See
+[Search](providers.md#search).
 
 `updates` sets how often long work reports progress: `quiet` (the default, at
 most 5 updates per turn or task step), `frequent` (half the quiet intervals,
