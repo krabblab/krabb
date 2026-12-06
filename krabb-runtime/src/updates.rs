@@ -216,7 +216,7 @@ async fn replace_with_commit(
         }
 
         // Nothing runs this plugin, so its replacement only has to pass the start check.
-        checked(&root, &id, &verified).await?;
+        trial::run(&root, &id, &verified).await?;
 
         let promoted = replacement.promote(&root, &id, &mut commit);
 
@@ -267,7 +267,7 @@ async fn replace_with_commit(
 
     // The real start follows only a check in a scratch home, so a version that cannot start
     // never reads or migrates the state the restored version keeps.
-    if let Err(error) = checked(&root, &id, &verified).await {
+    if let Err(error) = trial::run(&root, &id, &verified).await {
         return Err(restore(plugins, &mut slot, &live, &id, error).await);
     }
 
@@ -317,12 +317,6 @@ async fn replace_with_commit(
 
     info!(plugin = %id, version = %replacement.manifest.version, "Plugin switched over live.");
     Ok(updated(&id, &replacement.manifest.version))
-}
-
-async fn checked(root: &Path, id: &str, verified: &Verified) -> Result<(), PluginError> {
-    let scratch = trial::Scratch::new(root, id)?;
-
-    verified.check(&scratch.path).await
 }
 
 /// The longest a replacement waits for the request in flight, matching the turn limit.

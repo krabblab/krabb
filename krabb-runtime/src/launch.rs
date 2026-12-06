@@ -69,7 +69,7 @@ pub(crate) fn recover_plugins(root: &Path) -> std::io::Result<()> {
                     "Neither plugin {id} nor its backup matches the committed lock."
                 )));
             }
-        } else if name.starts_with('.') && name.contains(".stage-") {
+        } else if name.starts_with('.') && (name.contains(".stage-") || name.contains(".check-")) {
             std::fs::remove_dir_all(entry.path())?;
         }
     }

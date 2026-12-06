@@ -6,23 +6,30 @@ use super::*;
 /// The longest a start check may take, handshake and shutdown together.
 pub(crate) const LIMIT: Duration = Duration::from_secs(30);
 
-/// Variables that lead a plugin to the files it keeps, which a start check points elsewhere.
-const KEPT: &[&str] = &["KRABB_DB", "KRABB_MEMORY", "KRABB_MEDIA", "KRABB_ROOT", "KRABB_SYSTEM"];
+/// Variables that lead a plugin to the files Krabb keeps for it, which a check points elsewhere.
+const STATE: &[&str] =
+    &["KRABB_DB", "KRABB_MEMORY", "KRABB_MEDIA", "KRABB_TIMER", "KRABB_ROOT", "KRABB_SYSTEM"];
 
 /// A private folder beside the installed plugins, removed when the check ends.
-pub(crate) struct Scratch {
-    pub path: PathBuf,
+struct Scratch {
+    path: PathBuf,
 }
 
 impl Scratch {
-    pub fn new(root: &Path, id: &str) -> Result<Self, PluginError> {
+    fn new(root: &Path, id: &str) -> Result<Self, PluginError> {
         let plugins = root.join("plugins");
 
         std::fs::create_dir_all(&plugins)?;
 
         let path = plugins.join(format!(".{id}.check-{}-{}", std::process::id(), now()));
 
-        std::fs::create_dir(&path)?;
+        let mut builder = std::fs::DirBuilder::new();
+
+        // Private from creation, so the plugin's first files are never readable by others.
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+
+        builder.create(&path)?;
 
         let scratch = Self { path };
 
@@ -50,7 +57,7 @@ pub(crate) fn environment(env: &[(String, String)], scratch: &Path) -> Vec<(Stri
 fn redirected(name: &str) -> bool {
     let layout = krabb_file::Kind::ALL.iter().any(|kind| kind.variable() == name);
 
-    name == "KRABB_HOME" || name.starts_with("KRABB_UPDATE_") || layout || KEPT.contains(&name)
+    name == "KRABB_HOME" || name.starts_with("KRABB_UPDATE_") || layout || STATE.contains(&name)
 }
 
 /// Proves the plugin image at PATH starts and advertises ID's manifest, without touching the
@@ -70,14 +77,20 @@ pub(crate) fn health(
         let runtime = tokio::runtime::Runtime::new()?;
 
         runtime.block_on(async move {
-            let scratch = Scratch::new(&root, &id)?;
             let verified = launch::verify_unlocked(&root, path, &id, &config)?;
 
-            verified.check(&scratch.path).await
+            run(&root, &id, &verified).await
         })
     })
     .join()
     .map_err(|_| "Plugin start check panicked.")?
+}
+
+/// Runs the start check of a verified image in a scratch home that is removed afterwards.
+pub(crate) async fn run(root: &Path, id: &str, verified: &Verified) -> Result<(), PluginError> {
+    let scratch = Scratch::new(root, id)?;
+
+    verified.check(&scratch.path).await
 }
 
 #[cfg(test)]
@@ -94,6 +107,7 @@ mod tests {
             ("KRABB_CONFIG_DIR", "/config"),
             ("KRABB_DB", "/home/krabb.db"),
             ("KRABB_MEMORY", "/home/memory.json"),
+            ("KRABB_TIMER", "/home/timer.json"),
             ("KRABB_ROOT", "/home/workspace"),
             ("KRABB_SYSTEM", "1"),
             ("KRABB_UPDATE_BEGAN", "1"),

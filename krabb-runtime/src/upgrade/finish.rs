@@ -273,7 +273,8 @@ pub(super) fn plugins(
     Ok(kept)
 }
 
-/// Whether ID's installed version is intact and speaks a protocol this Krabb supports.
+/// Whether ID's installed version is intact and speaks a protocol this Krabb supports. The
+/// integrity check also refuses a folder that a failed install could only partly restore.
 fn loads(root: &Path, id: &str, entry: &Entry) -> bool {
     Protocol::CURRENT.compatible(entry.protocol)
         && binary_at(id, root)

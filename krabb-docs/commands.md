@@ -616,8 +616,8 @@ needed for these changes. `--yes` accepts
 the saved preview; stale or modified candidates are rejected. Running plugins keep
 serving during preparation and switch over between their requests. Each new version
 must start and complete its handshake in a scratch home before it is kept; one that
-fails is rolled back with its reason shown, and the other plugins still update. Installation
-activation errors print their cause and return a failure exit status.
+fails is rolled back with its reason shown, and the other plugins still update.
+Installation activation errors print their cause and return a failure exit status.
 Uninstall accepts multiple plugin IDs and confirms the batch once;
 the last model or channel plugin can require deleting dependent session or
 delivery state; `--force` with confirmation performs that purge. See

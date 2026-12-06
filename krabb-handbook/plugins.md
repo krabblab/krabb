@@ -798,7 +798,7 @@ turns already under way continue on it. As after a restart, state a plugin keeps
 memory does not carry over; the host keeps conversations, deliveries, and provider
 continuations. Before the new version starts for real, it starts once in a scratch home
 and completes its handshake within 30 seconds, so a version that cannot start never runs
-a tool or reads, writes, or migrates the state the installed version keeps. Installs and
+a tool or reads, writes, or migrates the state Krabb keeps for the installed version. Installs and
 offline updates run the same start check. A failed check, start, or commit restores the
 installed files and restarts the previous version from its running image; if it cannot
 restart, the plugin is unloaded and the update says to run `krabb service restart`.

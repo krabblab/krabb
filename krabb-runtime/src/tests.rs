@@ -5198,9 +5198,11 @@ fn recovers_locks_and_plugin_staging() {
     assert!(!root.join("plugins/.echo.stage-test").exists());
 
     fs::create_dir_all(root.join("plugins/.gone.backup-remove-test")).unwrap();
+    fs::create_dir_all(root.join("plugins/.echo.check-killed-test/data")).unwrap();
     recover_plugins(&root).unwrap();
 
     assert!(!root.join("plugins/.gone.backup-remove-test").exists());
+    assert!(!root.join("plugins/.echo.check-killed-test").exists());
 
     let destination = root.join("plugins/echo");
 

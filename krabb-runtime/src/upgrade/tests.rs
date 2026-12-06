@@ -1544,7 +1544,16 @@ fn a_service_for_another_home_that_runs_this_daemon_is_shared() {
 #[cfg(unix)]
 #[test]
 fn activation_keeps_a_plugin_whose_new_version_fails_only_while_the_old_one_still_loads() {
+    struct Cleanup(PathBuf);
+
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     let root = temp_root("finish-keep");
+    let _cleanup = Cleanup(root.clone());
     let dir = root.join("staged");
 
     init_at(&root).unwrap();
@@ -1594,13 +1603,23 @@ fn activation_keeps_a_plugin_whose_new_version_fails_only_while_the_old_one_stil
     assert_eq!(lock.plugins["memory"].version, "0.1.0");
     assert_eq!(lock.plugins["sqlite"].version, "0.2.0");
 
-    // An installed version this Krabb cannot load leaves nothing to keep, so the update fails.
+    // An installed version that was altered leaves nothing to keep, so the update fails.
+    let binary = root.join("plugins/memory/bin/krabb-plugin-memory");
+    let original = fs::read(&binary).unwrap();
+
+    crate::tests::prefix_test_plugin(&binary, "true");
+
+    let error = finish::plugins(&root, &dir, &plan).unwrap_err();
+
+    assert!(error.to_string().starts_with("Plugin memory failed:"), "{error}");
+
+    fs::write(&binary, original).unwrap();
+
+    // So does one this Krabb cannot load.
     lock.plugins.get_mut("memory").unwrap().protocol = Protocol { major: 9, minor: 0 };
     save_lock_at(&root, &lock).unwrap();
 
     let error = finish::plugins(&root, &dir, &plan).unwrap_err();
 
     assert!(error.to_string().starts_with("Plugin memory failed:"), "{error}");
-
-    let _ = fs::remove_dir_all(&root);
 }
