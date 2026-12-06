@@ -12,7 +12,8 @@ increments within each milestone. The first public release, v0.1, must be useful
 without a source checkout: install official binaries, configure a single Krabbling,
 and interact through a channel or client. Each later release bundles several
 related themes, as v0.1 did: operations, media, embedded devices, agents, and the
-ecosystem. v0.7 is the planned final release series before v1.0.
+ecosystem. A release ships when all its parts meet their acceptance; parts may land
+earlier as increments. v0.7 is the planned final release series before v1.0.
 
 ## Table Of Contents
 
@@ -294,8 +295,7 @@ Delegation and the draft integrations listed above are outside the v0.1 boundary
 
 Make the v0.1 Krabbling dependable to run, update, and recover for a broader
 audience: durable work with measured baselines, signed and scheduled upgrades
-with container options, and a refined everyday experience. Ship when every
-part below meets its acceptance.
+with container options, and a refined everyday experience.
 
 ### Durability
 
@@ -428,10 +428,10 @@ and upgrade a Krabbling without reading source code or editing internal state.
 ## v0.3 | Media
 
 Exchange text, files, images, audio, and video across supported interfaces,
-from recorded media to optional live sessions. Ship when every part below
-meets its acceptance.
+from recorded media to optional live sessions. Live sessions start on the TUI and
+channels; first-party apps adopt them in v0.6.
 
-### Recorded
+### Recorded Media
 
 Exchange text, files, images, audio, and recorded video across supported interfaces.
 Ship file exchange and images first, then voice and video as independently usable
@@ -506,9 +506,9 @@ and stopped with bounded resources, clear capture state, and no unintended actio
 
 ## v0.4 | Embedded
 
-Run Krabb well on small devices with local models and speech sized for them.
-This release comes before v1.0 so the stable boundary covers small hardware. Ship
-when every part below meets its acceptance.
+Bring Krabb to small boards before v1.0, so the stable boundary covers small
+hardware. The release ships when the real-hardware verification under Devices
+passes.
 
 ### Devices
 
@@ -544,7 +544,6 @@ server.
 
 Grow from one Orchestrator to teams and peers: per-agent identity and grants,
 Orchestrator-led delegation, and federation with native and external agents.
-Ship when every part below meets its acceptance.
 
 ### Identity
 
@@ -738,8 +737,7 @@ leaking authority, duplicating effects, or losing task identity.
 
 Reach people and builders beyond the TUI and channels: first-party web,
 desktop, and mobile clients, independently released components, and
-deployment topologies from one host to many. Ship when every part below
-meets its acceptance.
+deployment topologies from one host to many.
 
 ### Clients
 
