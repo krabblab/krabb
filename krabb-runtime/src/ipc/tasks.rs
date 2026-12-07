@@ -479,54 +479,15 @@ mod tests {
         let resume = json!({"session":"elsewhere", "client":krabb_core::client::TUI,
             "id":"from-elsewhere", "text":format!("/task resume {id}")});
 
-        message(&resume, &state).unwrap();
+        let refused = message(&resume, &state).unwrap();
 
+        assert_eq!(refused["handled"], true);
+        assert!(!refused["text"].as_str().unwrap().contains(&id));
+        assert_eq!(state.sessions.lock().unwrap().tasks[&id].revision, 1);
         assert_eq!(
             state.sessions.lock().unwrap().tasks[&id].status,
             crate::state::TaskStatus::Paused
         );
-    }
-
-    #[test]
-    fn controls_stay_responsive_while_deliveries_back_up_and_none_is_dropped() {
-        let (state, id) = fixture("task-backpressure");
-
-        // A channel that stopped taking messages leaves the outbox full.
-        {
-            let mut store = state.sessions.lock().unwrap();
-
-            for index in 0..crate::state::LIMIT {
-                store
-                    .queue_delivery(format!("stuck-{index}"), "telegram", "chat", true, None, "Hi")
-                    .unwrap();
-            }
-
-            let refused = store.queue_delivery("one-more", "telegram", "chat", true, None, "Hi");
-
-            assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::WouldBlock);
-            assert_eq!(store.outbox.len(), crate::state::LIMIT);
-        }
-
-        let started = std::time::Instant::now();
-
-        for (number, action) in [(0, "pause"), (1, "resume")] {
-            let command = json!({"id":format!("backed-up-{action}"), "action":action,
-                "revision":number});
-
-            control(&json!({"id":id, "command":command}), &state).unwrap();
-        }
-
-        assert!(started.elapsed() < std::time::Duration::from_secs(1));
-        assert_eq!(
-            state.sessions.lock().unwrap().tasks[&id].status,
-            crate::state::TaskStatus::Queued
-        );
-
-        let store = state.sessions.lock().unwrap();
-
-        assert!((0..crate::state::LIMIT).all(|index| {
-            store.outbox.iter().any(|delivery| delivery.id == format!("stuck-{index}"))
-        }));
     }
 
     #[test]

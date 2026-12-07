@@ -484,6 +484,53 @@ fn blocked_client_tasks_follow_session_renames_and_accept_clarification() {
 }
 
 #[test]
+fn a_notice_waits_for_room_while_deliveries_back_up_and_drops_nothing() {
+    let fixture = Fixture::new(Principal::Channel("telegram".into()));
+    let mut store = fixture.context.sessions.lock().unwrap();
+
+    store.claim_task(&fixture.id, unix_seconds()).unwrap();
+    store.retry_task(&fixture.id).unwrap();
+
+    // A channel that stopped taking messages leaves the outbox full.
+    for index in store.outbox.len()..state::LIMIT {
+        store.queue_delivery(format!("stuck-{index}"), "telegram", "7", true, None, "Hi").unwrap();
+    }
+
+    let queued: Vec<String> = store.outbox.iter().map(|delivery| delivery.id.clone()).collect();
+
+    assert!(store.publish_task_notice(&fixture.id).is_err());
+    assert!(store.tasks[&fixture.id].notice.is_some());
+    assert_eq!(store.outbox.iter().map(|delivery| delivery.id.clone()).collect::<Vec<_>>(), queued);
+
+    store.forget_delivery(&queued[0]).unwrap();
+    store.publish_task_notice(&fixture.id).unwrap();
+
+    assert!(store.tasks[&fixture.id].notice.is_none());
+    assert!(store.outbox.iter().any(|delivery| !queued.contains(&delivery.id)));
+    assert!(queued[1..].iter().all(|id| store.outbox.iter().any(|delivery| &delivery.id == id)));
+
+    // With the outbox full again, controls still answer and move no delivery.
+    let full: Vec<String> = store.outbox.iter().map(|delivery| delivery.id.clone()).collect();
+
+    assert_eq!(full.len(), state::LIMIT);
+
+    for action in ["pause", "resume"] {
+        control(
+            &mut store,
+            &json!({"action":action, "id":fixture.id}),
+            &fixture.origin,
+            Some("8"),
+            &fixture.context.plugins.tasks,
+            false,
+        )
+        .unwrap();
+    }
+
+    assert_eq!(store.tasks[&fixture.id].status, TaskStatus::Queued);
+    assert_eq!(store.outbox.iter().map(|delivery| delivery.id.clone()).collect::<Vec<_>>(), full);
+}
+
+#[test]
 fn host_notices_post_as_system_and_model_notices_as_the_task() {
     let fixture = Fixture::new(Principal::Client("desktop".into()));
     let mut store = fixture.context.sessions.lock().unwrap();
