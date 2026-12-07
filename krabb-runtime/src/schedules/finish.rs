@@ -36,7 +36,9 @@ pub(crate) async fn sweep(
         let Some(run) = &task.schedule else { continue };
 
         let Some(params) = params(&task) else {
-            if cancelled(owner.scheduler, run.id(), stop, call).await {
+            let stopping = task.status == TaskStatus::Cancelling;
+
+            if !stopping && cancelled(owner.scheduler, run.id(), stop, call).await {
                 cancel(plugins, sessions, &task.id);
             }
 
@@ -72,7 +74,8 @@ pub(crate) async fn sweep(
 }
 
 /// Ends the claimed run ITEM that could not become a task, pausing its schedule with REASON,
-/// so its owner sees why instead of the run silently doing something else.
+/// so its owner sees why instead of the run silently doing something else; false when the
+/// scheduler did not take it, so its recovery has to.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn refuse(
     plugins: &Plugins,
@@ -83,12 +86,13 @@ pub(crate) async fn refuse(
     reason: &str,
     stop: &Stop,
     call: &mut u64,
-) {
+) -> bool {
     let params = outcome(item, false, true, reason);
 
-    if let Some(finish) = hand_back(owner, params, stop, call).await {
-        deliver(plugins, sessions, home_root, owner, item, finish, stop, call).await;
-    }
+    let Some(finish) = hand_back(owner, params, stop, call).await else { return false };
+
+    deliver(plugins, sessions, home_root, owner, item, finish, stop, call).await;
+    true
 }
 
 /// Sends PARAMS to the scheduler once and returns its answer, with the outcome the report
@@ -147,7 +151,8 @@ async fn deliver(
     execution::deliver(plugins, sessions, home_root, &report, stop, call).await;
 }
 
-/// How many of SCHEDULER's runs take a slot: a paused one waits for its owner and does not.
+/// How many of SCHEDULER's runs take a slot: a paused one waits for its owner and does not,
+/// while a pausing one still holds a worker.
 pub(crate) fn running(sessions: &Arc<Mutex<state::Store>>, scheduler: &str) -> usize {
     let Ok(store) = sessions.lock() else { return 0 };
 
@@ -155,7 +160,7 @@ pub(crate) fn running(sessions: &Arc<Mutex<state::Store>>, scheduler: &str) -> u
         .tasks
         .values()
         .filter(|task| task.reporting() && owned(task, scheduler))
-        .filter(|task| !matches!(task.status, TaskStatus::Paused | TaskStatus::Pausing))
+        .filter(|task| task.status != TaskStatus::Paused)
         .count()
 }
 
@@ -185,7 +190,7 @@ fn params(task: &Task) -> Option<Value> {
 
     let (success, pause, fallback) = match task.status {
         TaskStatus::Completed => (true, false, "The scheduled task finished."),
-        TaskStatus::Cancelled => (false, true, "The run was cancelled, so the schedule paused."),
+        TaskStatus::Cancelled => (false, true, "The run was cancelled."),
         TaskStatus::Failed => (false, task.uncertain || run.review, "The scheduled task failed."),
         TaskStatus::Blocked => (false, true, "The scheduled task needs review."),
         _ => return None,

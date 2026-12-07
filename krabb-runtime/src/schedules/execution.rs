@@ -268,7 +268,7 @@ pub(crate) async fn run_scheduler(
                 Err(reason) => {
                     warn!(schedule = task_id, %reason, "A scheduled run cannot run as captured.");
 
-                    schedules::finish::refuse(
+                    let ended = schedules::finish::refuse(
                         &plugins,
                         &sessions,
                         &home_root,
@@ -279,6 +279,11 @@ pub(crate) async fn run_scheduler(
                         &mut scheduler_call_id,
                     )
                     .await;
+
+                    // Recovery pauses a claim no task holds, so it runs again on the next tick.
+                    if !ended {
+                        recovered_scheduler = None;
+                    }
                 }
             }
         }
