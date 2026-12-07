@@ -447,6 +447,50 @@ mod tests {
     }
 
     #[test]
+    fn a_task_keeps_its_identity_and_controls_after_a_restart_and_reconnect() {
+        let (mut state, id) = fixture("task-reconnect");
+
+        // A restart reloads the saved store, and the client comes back on a new connection.
+        let path = state.home.join("data/sessions/index.json");
+
+        state.sessions = Arc::new(Mutex::new(crate::state::Store::load(path).unwrap()));
+
+        let listed = list(&state).unwrap();
+
+        assert!(listed["items"].as_array().unwrap().iter().any(|task| task["id"] == id));
+
+        let pause = json!({"session":"conversation", "client":krabb_core::client::TUI,
+            "id":"after-reconnect", "text":format!("/task pause {id}")});
+
+        assert_eq!(message(&pause, &state).unwrap()["handled"], true);
+        assert_eq!(
+            state.sessions.lock().unwrap().tasks[&id].status,
+            crate::state::TaskStatus::Paused
+        );
+
+        // Another conversation of the same client still cannot reach the task.
+        {
+            let mut store = state.sessions.lock().unwrap();
+
+            store.ensure("elsewhere", "model").unwrap();
+            store.client("elsewhere", krabb_core::client::TUI).unwrap();
+        }
+
+        let resume = json!({"session":"elsewhere", "client":krabb_core::client::TUI,
+            "id":"from-elsewhere", "text":format!("/task resume {id}")});
+
+        let refused = message(&resume, &state).unwrap();
+
+        assert_eq!(refused["handled"], true);
+        assert!(!refused["text"].as_str().unwrap().contains(&id));
+        assert_eq!(state.sessions.lock().unwrap().tasks[&id].revision, 1);
+        assert_eq!(
+            state.sessions.lock().unwrap().tasks[&id].status,
+            crate::state::TaskStatus::Paused
+        );
+    }
+
+    #[test]
     fn task_commands_work_without_a_provider_and_reject_message_id_reuse() {
         let (state, id) = fixture("task-commands");
         let request = json!({"session":"conversation", "client":krabb_core::client::TUI,

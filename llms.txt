@@ -1,0 +1,35 @@
+# Krabb
+
+> Krabb is a free, open-source agent OS and runtime: self-host it anywhere, compose freely and plug into everything you already use. One small Rust daemon plus the plugins you choose runs your AI agents on Linux, macOS or Windows, from a small single-board computer to a large server. It works with OpenAI, Anthropic, Gemini, OpenRouter, Codex, Ollama and any OpenAI-compatible engine, reaches you on Telegram, Signal, Discord, Slack, WhatsApp or the terminal, and speaks MCP, ACP, A2A and AG-UI. Apache-2.0, no telemetry.
+
+Krabb is not an assistant app. It is the layer underneath: a runtime and agent operating system where every provider, channel and tool is an optional plugin that runs as its own process, with permissions enforced by the host. Inspired by OpenClaw, and complementary to it.
+
+Install with `curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh`, then run `krabb init`. The latest release is at https://github.com/krabblab/krabb/releases/latest.
+
+## Docs
+
+- [README](https://github.com/krabblab/krabb/blob/main/README.md): what Krabb is, capabilities and how to get started
+- [Concepts](https://github.com/krabblab/krabb/blob/main/krabb-docs/concepts.md): agents, plugins, channels, providers and tools
+- [Configuration](https://github.com/krabblab/krabb/blob/main/krabb-docs/configuration.md): settings and how to change them
+- [Commands](https://github.com/krabblab/krabb/blob/main/krabb-docs/commands.md): CLI, daemon, plugin and terminal command reference
+- [Providers](https://github.com/krabblab/krabb/blob/main/krabb-docs/providers.md): hosted models and local inference through any OpenAI-compatible engine
+- [Tools](https://github.com/krabblab/krabb/blob/main/krabb-docs/tools.md): files, Git, shell, browser and MCP tools
+- [Safety](https://github.com/krabblab/krabb/blob/main/krabb-docs/safety.md): approvals, path confinement and sandboxing
+- [Krabfile](https://github.com/krabblab/krabb/blob/main/krabb-docs/krabfile.md): the portable file for exporting, validating and importing a Krabb setup
+- [Workflows](https://github.com/krabblab/krabb/blob/main/krabb-docs/workflows.md): common setups step by step
+- [Resources](https://github.com/krabblab/krabb/blob/main/krabb-docs/resources.md): memory and CPU use
+- [Troubleshooting](https://github.com/krabblab/krabb/blob/main/krabb-docs/troubleshooting.md): fixing common problems
+
+## Project
+
+- [Compatibility](https://github.com/krabblab/krabb/blob/main/COMPATIBILITY.md): supported platforms and architectures
+- [Changelog](https://github.com/krabblab/krabb/blob/main/CHANGELOG.md): what changed in each release
+- [Roadmap](https://github.com/krabblab/krabb/blob/main/ROADMAP.md): what comes next
+- [Security](https://github.com/krabblab/krabb/blob/main/SECURITY.md): reporting vulnerabilities
+
+## Optional
+
+- [Architecture](https://github.com/krabblab/krabb/blob/main/krabb-handbook/architecture.md): how the daemon, runtime and plugins fit together
+- [Plugins](https://github.com/krabblab/krabb/blob/main/krabb-handbook/plugins.md): how official and community plugins are built
+- [IPC](https://github.com/krabblab/krabb/blob/main/krabb-handbook/ipc.md): daemon methods for request recovery and saved tasks
+- [Principles](https://github.com/krabblab/krabb/blob/main/krabb-handbook/principles.md): the rules the project is built on
