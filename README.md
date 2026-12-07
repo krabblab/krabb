@@ -195,17 +195,17 @@ local fixtures and do not call paid provider APIs.
 
 Krabb exists thanks to the people and projects that shaped it.
 
-- [OpenClaw](https://openclaw.ai) and its creator, [Peter Steinberger](https://github.com/steipete),
+- [OpenClaw](https://openclaw.ai) and its creator, [Peter](https://github.com/steipete),
   for making me fall in love with agents. Krabb does not replace OpenClaw: it covers a
   different piece, a light agent runtime and agent OS.
 - [Simona](https://github.com/pinnetta), my beloved wife, who gave up time together to believe
   in me and in this project, stayed with me when I wasn't feeling good, and pushed me through
   this dream. I love her.
-- [Gabriele Zigurella](https://github.com/gzigurella), a dear friend who believed in me and in
+- [Gabriele](https://github.com/gzigurella), a dear friend who believed in me and in
   Krabb from day zero and always gave fantastic insights to improve the project: the first
   stargazer, the first contributor, the first user of Krabb, and the first maintainer
   alongside me.
-- [Mario Candela](https://github.com/mariocandela) and [Beelzebub Labs](https://github.com/beelzebub-labs),
+- [Mario](https://github.com/mariocandela) and [Beelzebub](https://github.com/beelzebub-labs),
   for making me a better professional over the last year, which gave me the confidence to
   build, and dream big, with Krabb.
 - My [sponsors](https://github.com/sponsors/airscripts), the best supporters out there. A huge
