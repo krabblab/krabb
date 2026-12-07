@@ -18,6 +18,7 @@ Use these guides to install, configure, use, and secure Krabb. The
 13. [Security](security.md) — trust boundaries, approvals, and operational limits.
 14. [Storage](storage.md) — home layout, ownership, retention, and custom paths.
 15. [Resources](resources.md) — basic memory and CPU footprint for minimal setups.
-16. [Troubleshooting](troubleshooting.md) — diagnostics and common failures.
-17. [Compatibility](../COMPATIBILITY.md) — basic checklist per operating system and architecture.
-18. [License](license.md) — Apache-2.0 rationale and contribution terms.
+16. [Single-Board Computers](single-board-computers.md) — Raspberry Pi and other small boards.
+17. [Troubleshooting](troubleshooting.md) — diagnostics and common failures.
+18. [Compatibility](../COMPATIBILITY.md) — basic checklist per operating system and architecture.
+19. [License](license.md) — Apache-2.0 rationale and contribution terms.

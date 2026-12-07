@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Check that relative Markdown links and their anchors resolve.
+"""Check that Markdown links to repository files and their anchors resolve.
 
 links.py [ROOT]
-    Read every Markdown file under ROOT (default: the repository) and report each
-    relative link whose file or heading anchor is missing. External links are not
-    fetched. Exits 1 when a link is broken.
+    Read every Markdown file under ROOT (default: the repository), and llms.txt, and
+    report each relative link whose file or heading anchor is missing. Links to this
+    repository's main branch on GitHub are checked as local files; other external links
+    are not fetched. Exits 1 when a link is broken.
 """
 
 from pathlib import Path
@@ -18,11 +19,17 @@ LINK = re.compile(r'!?\[[^\]]*\]\(([^)\s]+)\)')
 HEADING = re.compile(r'#{1,6}\s+(.*)')
 SCHEME = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*:')
 
+# llms.txt is read by assistants outside the repository, so it links to main on GitHub.
+MAIN = 'https://github.com/krabblab/krabb/blob/main/'
+
 
 def documents(root):
     for path in sorted(root.rglob('*.md')):
         if not SKIPPED.intersection(path.relative_to(root).parts[:-1]):
             yield path
+
+    if (root / 'llms.txt').is_file():
+        yield root / 'llms.txt'
 
 
 def prose(path):
@@ -70,11 +77,14 @@ def broken(root):
     for path in documents(root):
         for number, line in prose(path):
             for target in LINK.findall(line):
-                if SCHEME.match(target):
+                upstream = target.startswith(MAIN)
+
+                if SCHEME.match(target) and not upstream:
                     continue
 
-                name, _, fragment = target.partition('#')
-                resolved = (path.parent / name).resolve() if name else path
+                name, _, fragment = target.removeprefix(MAIN).partition('#')
+                base = root if upstream else path.parent
+                resolved = (base / name).resolve() if name else path
                 place = f'{path.relative_to(root)}:{number}'
 
                 if not resolved.exists():

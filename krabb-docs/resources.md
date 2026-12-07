@@ -17,7 +17,8 @@ Lighter provider/client combinations can be closer to 50 MiB; for example, the
 daemon with OpenRouter and TUI totals approximately 56 MiB.
 
 Memory, scheduling, tools, additional providers, and additional channels are
-optional. Install only the capabilities you need.
+optional. Install only the capabilities you need. For a Raspberry Pi or another small
+board, see [Single-Board Computers](single-board-computers.md).
 
 These are approximate Linux aarch64 process-memory figures, not whole-machine
 RAM requirements or a guaranteed ceiling. Usage depends on configuration,
