@@ -21,6 +21,7 @@ Semantic Versioning.
 - Cap daily tokens with `inference.day_tokens`.
 - Pause, resume, and cancel scheduled runs with `/task`; they continue after a restart.
 - Let API clients granted `commands` run read-only commands such as `/status`.
+- Let remote clients granted `control` pause, resume, and steer their own tasks.
 
 ### Changed
 

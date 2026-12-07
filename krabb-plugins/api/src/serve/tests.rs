@@ -37,6 +37,12 @@ fn answers(method: &str, params: &Value) -> krabb_test::host::Answer {
         "task_approve" => Ok(json!({"task": arguments["task"], "state": "running",
             "approval": null})),
 
+        "task_pause" | "task_resume" => Ok(json!({"task": arguments["task"],
+            "state": if params["operation"] == "task_pause" { "paused" } else { "queued" }})),
+
+        "task_steer" => Ok(json!({"task": arguments["task"], "state": "pausing",
+            "echo": arguments["instruction"]})),
+
         "command_run" => Ok(json!({"handled": true, "text": "Status", "reply":
             {"title": "Status", "agent": arguments["agent"], "command": arguments["text"],
             "context": arguments["context"]}})),
@@ -368,6 +374,34 @@ async fn a_command_runs_as_command_run_and_answers_its_reply_as_data() {
     assert_eq!(reply["reply"]["context"], "trip");
 
     let (status, _) = exchange(&address, "POST", "/v1/commands", &bearer(), "{}").await;
+
+    assert_eq!(status, 400);
+}
+
+#[tokio::test]
+async fn task_controls_pass_through_with_the_steering_instruction() {
+    let address = server(100).await;
+
+    let (status, paused) =
+        exchange(&address, "POST", "/v1/tasks/task-1/pause", &bearer(), "").await;
+
+    assert_eq!(status, 200, "{paused}");
+    assert!(paused.contains("\"paused\""));
+
+    let (status, resumed) =
+        exchange(&address, "POST", "/v1/tasks/task-1/resume", &bearer(), "").await;
+
+    assert_eq!(status, 200, "{resumed}");
+
+    let body = json!({"instruction": "Only the first day."}).to_string();
+
+    let (status, steered) =
+        exchange(&address, "POST", "/v1/tasks/task-1/steer", &bearer(), &body).await;
+
+    assert_eq!(status, 200, "{steered}");
+    assert!(steered.contains("Only the first day."));
+
+    let (status, _) = exchange(&address, "POST", "/v1/tasks/task-1/steer", &bearer(), "{}").await;
 
     assert_eq!(status, 400);
 }

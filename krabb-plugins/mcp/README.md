@@ -57,7 +57,9 @@ krabb mcp serve --listen 127.0.0.1:8789
   `task_read` (`task`), `approvals_list`, `conversations_list`, and
   `conversation_read` (`conversation`) with `read`, and also `agent_send` (`agent`,
   `text`, optional `context`), `task_cancel`, `task_approve`, and `task_deny` (`task`)
-  with `create`. Krabb defines the tools, and
+  with `create`, `task_pause`, `task_resume`, and `task_steer` (`task`, `instruction`)
+  with `control`, and `command_run` (`agent`, `text`, `context`) with `commands`. Krabb
+  defines the tools, and
   marks the read-only ones. A message starts a durable task, and messages with the
   same `context` share one conversation. The daemon, not the plugin, matches the
   token to a client, so a caller reaches only the agents its client lists and only
