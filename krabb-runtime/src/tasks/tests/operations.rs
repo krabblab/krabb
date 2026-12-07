@@ -168,7 +168,20 @@ for line in sys.stdin:
             'code':-32602,'message':'The delegate arguments are invalid.'
                 + (root / 'refuse').read_text()}}), flush=True)
         continue
-    elif method in ['operation.start','operation.inspect','operation.cancel','operation.input']:
+    elif method == 'operation.recover' and not (root / 'repeatable').exists():
+        with (root / 'effects.jsonl').open('a') as output:
+            output.write(json.dumps(request) + '\n')
+        print(json.dumps({'jsonrpc':'2.0','id':request['id'],'error':{
+            'code':-32601,'message':'The remote agent offers no safe restart.'}}), flush=True)
+        continue
+    elif method in ['operation.pause','operation.resume'] and not (root / 'pausable').exists():
+        with (root / 'effects.jsonl').open('a') as output:
+            output.write(json.dumps(request) + '\n')
+        print(json.dumps({'jsonrpc':'2.0','id':request['id'],'error':{
+            'code':-32601,'message':'The remote agent offers no pause.'}}), flush=True)
+        continue
+    elif method in ['operation.start','operation.inspect','operation.cancel','operation.input',
+                    'operation.pause','operation.resume','operation.recover']:
         with (root / 'effects.jsonl').open('a') as output:
             output.write(json.dumps(request) + '\n')
         for refusal, code in [('refuse-input', -32601), ('fail-input', -32000)]:
@@ -235,6 +248,14 @@ fn a_lost_start_receipt_blocks_replay_and_accepts_a_late_fact_without_reviving_c
 
     assert_eq!(recovered.tasks[&run.id].status, TaskStatus::Blocked);
     assert!(recovered.tasks[&run.id].uncertain);
+
+    // The worker may take the task once to ask the runner to recover the start; after that
+    // attempt, whatever its answer, nothing claims it again.
+
+    assert!(recovered.tasks[&run.id].recovering());
+
+    recovered.recovered_operation(&run.id, &key, false).unwrap();
+
     assert!(recovered.claim_task(&run.id, u64::MAX).is_err());
     assert!(recovered.check_task_step(&run.id, run.generation).is_err());
 
@@ -1684,4 +1705,154 @@ fn a_cancelled_task_stops_following_an_operation_it_cannot_reach() {
     assert_eq!(task.status, TaskStatus::Cancelled);
     assert!(task.uncertain, "the remote effect stays flagged for review");
     assert!(task.notice.as_ref().is_some_and(|notice| notice.text().contains("may still run")));
+}
+
+#[tokio::test]
+async fn a_paused_task_pauses_and_resumes_its_remote_task_where_the_runner_can() {
+    for pausable in [true, false] {
+        let fixture = fixture();
+        let _adapter = backend(&fixture, true).await;
+        let (run, key) = prepare(&fixture, true);
+
+        if pausable {
+            fs::write(fixture.context.home.join("pausable"), "").unwrap();
+        }
+
+        fixture
+            .context
+            .sessions
+            .lock()
+            .unwrap()
+            .accept_operation(&run.id, &key, receipt(State::Running), None, unix_seconds())
+            .unwrap();
+
+        control(&fixture, Action::Pause);
+
+        for _ in 0..2 {
+            let task = due(&fixture);
+
+            crate::operations::monitor(&fixture.context, &task, &Cancellation::new())
+                .await
+                .unwrap();
+        }
+
+        // Sent once either way: a pausable remote is not asked again, nor one that cannot pause.
+
+        assert_eq!(effects(&fixture, "operation.pause"), 1, "pausable {pausable}");
+
+        let operation =
+            fixture.context.sessions.lock().unwrap().tasks[&run.id].operation.clone().unwrap();
+
+        assert_eq!((operation.paused, operation.unpausable), (pausable, !pausable));
+
+        fixture.context.sessions.lock().unwrap().tasks.get_mut(&run.id).unwrap().status =
+            TaskStatus::Paused;
+
+        control(&fixture, Action::Resume);
+
+        let task = due(&fixture);
+
+        crate::operations::monitor(&fixture.context, &task, &Cancellation::new()).await.unwrap();
+
+        assert_eq!(effects(&fixture, "operation.resume"), usize::from(pausable));
+
+        let operation =
+            fixture.context.sessions.lock().unwrap().tasks[&run.id].operation.clone().unwrap();
+
+        assert!(!operation.paused);
+    }
+}
+
+#[tokio::test]
+async fn a_lost_start_is_sent_again_once_only_where_the_runner_promises_the_same_task() {
+    for repeatable in [true, false] {
+        let fixture = fixture();
+        let _adapter = backend(&fixture, true).await;
+        let (run, _) = prepare(&fixture, true);
+
+        if repeatable {
+            fs::write(fixture.context.home.join("repeatable"), "").unwrap();
+        }
+
+        // A restart finds the start without its reply, as after a crash mid-dispatch.
+        let path = fixture.context.home.join("data/sessions/index.json");
+
+        *fixture.context.sessions.lock().unwrap() = state::Store::load(path).unwrap();
+
+        let task = fixture.context.sessions.lock().unwrap().tasks[&run.id].clone();
+
+        assert!(task.uncertain && task.recovering());
+
+        crate::operations::monitor(&fixture.context, &task, &Cancellation::new()).await.unwrap();
+
+        let task = fixture.context.sessions.lock().unwrap().tasks[&run.id].clone();
+
+        assert_eq!(effects(&fixture, "operation.recover"), 1);
+        assert_eq!(task.uncertain, !repeatable, "repeatable {repeatable}");
+
+        if repeatable {
+            assert_eq!(task.status, TaskStatus::Waiting);
+        } else {
+            assert_eq!(task.status, TaskStatus::Blocked);
+            assert!(!task.monitored(), "one refusal is enough to leave it for review");
+        }
+    }
+}
+
+#[test]
+fn a_lost_start_a_person_cancelled_or_paused_is_never_sent_again() {
+    for action in [Action::Cancel, Action::Pause] {
+        let fixture = fixture();
+        let (run, _) = prepare(&fixture, true);
+        let path = fixture.context.home.join("data/sessions/index.json");
+
+        *fixture.context.sessions.lock().unwrap() = state::Store::load(path).unwrap();
+
+        assert!(fixture.context.sessions.lock().unwrap().tasks[&run.id].recovering());
+
+        control(&fixture, action);
+
+        let task = fixture.context.sessions.lock().unwrap().tasks[&run.id].clone();
+
+        assert!(!task.recovering() && !task.monitored(), "{action:?}: {:?}", task.status);
+    }
+}
+
+#[tokio::test]
+async fn a_claimed_recovery_keeps_the_task_blocked_whatever_the_runner_answers() {
+    let fixture = fixture();
+    let _adapter = backend(&fixture, true).await;
+    let (run, _) = prepare(&fixture, true);
+    let path = fixture.context.home.join("data/sessions/index.json");
+
+    *fixture.context.sessions.lock().unwrap() = state::Store::load(path).unwrap();
+
+    let task = fixture.context.sessions.lock().unwrap().claim_task(&run.id, u64::MAX).unwrap();
+
+    assert_eq!(task.status, TaskStatus::Blocked);
+
+    crate::operations::monitor(&fixture.context, &task, &Cancellation::new()).await.unwrap();
+
+    let task = fixture.context.sessions.lock().unwrap().tasks[&run.id].clone();
+
+    assert_eq!(task.status, TaskStatus::Blocked);
+    assert!(task.uncertain && task.notice.is_some() && !task.monitored());
+}
+
+#[test]
+fn a_start_lost_after_a_person_stopped_its_task_is_never_sent_again() {
+    for action in [Action::Cancel, Action::Pause] {
+        let fixture = fixture();
+        let (run, _) = prepare(&fixture, true);
+
+        // The person acts while the start is still in flight, then the reply is lost.
+        control(&fixture, action);
+
+        let path = fixture.context.home.join("data/sessions/index.json");
+        let recovered = state::Store::load(path).unwrap();
+        let task = &recovered.tasks[&run.id];
+
+        assert!(task.uncertain, "{action:?}");
+        assert!(!task.recovering() && !task.monitored(), "{action:?}: {:?}", task.status);
+    }
 }

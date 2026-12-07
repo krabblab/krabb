@@ -260,7 +260,17 @@ impl Store {
 
             if let Some(operation) = &mut task.operation {
                 if operation.phase == OperationPhase::Dispatching {
+                    // Only a start nobody paused or stopped may be sent again later.
+                    let untouched = matches!(
+                        task.status,
+                        TaskStatus::Queued
+                            | TaskStatus::Running
+                            | TaskStatus::Waiting
+                            | TaskStatus::Blocked
+                    );
+
                     operation.phase = OperationPhase::Uncertain;
+                    operation.recovered = untouched.then_some(false);
                     task.uncertain = true;
                     task.deferred = None;
                     task.unsafe_step = false;
@@ -394,7 +404,7 @@ impl Store {
     pub fn claim_task(&mut self, id: &str, at: u64) -> std::io::Result<Task> {
         let task = self.task(id)?;
 
-        if !task.observing() && (self.conflicting_input(task) || self.missing_input(task)) {
+        if !task.monitored() && (self.conflicting_input(task) || self.missing_input(task)) {
             let error = if self.conflicting_input(task) {
                 krabb_core::task::ControlError::Identity
             } else {
@@ -408,20 +418,20 @@ impl Store {
         }
 
         if !(matches!(task.status, TaskStatus::Queued | TaskStatus::Waiting)
-            || task.observing()
+            || task.monitored()
                 && (task.status.stopping()
                     || matches!(
                         task.status,
                         TaskStatus::Paused | TaskStatus::Cancelled | TaskStatus::Blocked
                     )))
             || task.ready_at() > at
-            || task.notice.is_some() && !task.observing()
+            || task.notice.is_some() && !task.monitored()
         {
             return Err(std::io::Error::other("The background task is not ready."));
         }
 
         if task.foreground
-            && !task.observing()
+            && !task.monitored()
             && self
                 .sessions
                 .get(&task.origin.session)
@@ -434,11 +444,11 @@ impl Store {
         }
 
         if task.foreground
-            && !task.observing()
+            && !task.monitored()
             && self.tasks.values().any(|other| {
                 other.id != task.id
                     && other.foreground
-                    && !other.observing()
+                    && !other.monitored()
                     && other.origin.session == task.origin.session
                     && (other.status == TaskStatus::Running || other.status.stopping())
             })
@@ -455,7 +465,9 @@ impl Store {
         self.change(|store| {
             let task = store.tasks.get_mut(id).unwrap();
 
-            if !task.observing() {
+            // A recovering task stays blocked while its start is sent again, so a person's
+            // control still acts on a task waiting for review.
+            if !task.monitored() {
                 task.status = TaskStatus::Running;
                 task.revision = task.revision.saturating_add(1);
             }
