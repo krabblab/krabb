@@ -12,7 +12,11 @@ use std::{
     time::Duration,
 };
 
-use super::fixture::{LEDGER, PACE, Pace, now};
+use super::fixture::{LEDGER, Local, PACE, Pace, now};
+
+/// Tokens a local model may write per reply: enough for real work, short enough that a soak
+/// measures many replies.
+const TOKENS: u32 = 64;
 
 /// A model whose replies take fixed times, so waits measure the host rather than inference.
 /// It answers calls in parallel, as every provider plugin does.
@@ -68,6 +72,12 @@ async fn answer(home: &Path, pace: &Pace, request: &ModelRequest) -> krabb_core:
 
     record(home, &label, phase)?;
 
+    if let Some(local) = &pace.local
+        && matches!(phase, "answer" | "work")
+    {
+        infer(home, local, &label, &text).await?;
+    }
+
     match phase {
         "classify" => Ok(json!({"text":"", "stop":"tool", "events":[{"kind":"tool",
         "name":"task_classify", "args":{
@@ -77,13 +87,17 @@ async fn answer(home: &Path, pace: &Pace, request: &ModelRequest) -> krabb_core:
         }}]})),
 
         "answer" => {
-            tokio::time::sleep(Duration::from_millis(pace.answer)).await;
+            if pace.local.is_none() {
+                tokio::time::sleep(Duration::from_millis(pace.answer)).await;
+            }
 
             Ok(json!({"text":format!("Answered {label}."), "stop":"stop"}))
         }
 
         "work" => {
-            tokio::time::sleep(Duration::from_millis(pace.step)).await;
+            if pace.local.is_none() {
+                tokio::time::sleep(Duration::from_millis(pace.step)).await;
+            }
 
             Ok(json!({"text":"", "stop":"tool", "events":[{"kind":"tool",
             "name":"task_checkpoint", "args":{
@@ -111,8 +125,37 @@ fn label(text: &str) -> Option<String> {
     })
 }
 
+/// Asks the local model for a real reply and records how long it took; the workload keeps its
+/// scripted outcome, so only the time is real.
+async fn infer(home: &Path, local: &Local, label: &str, text: &str) -> krabb_core::Result<()> {
+    let started = std::time::Instant::now();
+
+    let response = reqwest::Client::new()
+        .post(format!("{}/chat/completions", local.url.trim_end_matches('/')))
+        .timeout(Duration::from_secs(600))
+        .json(&json!({"model":local.model, "max_tokens":TOKENS,
+            "messages":[{"role":"user", "content":text}]}))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|error| krabb_core::Error::Protocol(format!("Local model failed: {error}")))?;
+
+    // The whole body must arrive, since a streamed or partial reply would undercount.
+    response.bytes().await.map_err(|error| krabb_core::Error::Protocol(error.to_string()))?;
+
+    let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+
+    entry(home, json!({"at":now(), "label":label, "phase":"inferred", "took":took}))
+}
+
 fn record(home: &Path, label: &str, phase: &str) -> std::io::Result<()> {
+    entry(home, json!({"at":now(), "label":label, "phase":phase})).map_err(std::io::Error::other)
+}
+
+fn entry(home: &Path, line: Value) -> krabb_core::Result<()> {
     let mut ledger = fs::OpenOptions::new().create(true).append(true).open(home.join(LEDGER))?;
 
-    writeln!(ledger, "{}", json!({"at":now(), "label":label, "phase":phase}))
+    writeln!(ledger, "{line}")?;
+
+    Ok(())
 }

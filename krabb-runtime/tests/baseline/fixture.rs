@@ -21,19 +21,32 @@ pub const LEDGER: &str = "baseline.jsonl";
 /// Where the workload tells the model how long its replies take.
 pub const PACE: &str = "baseline-pace.json";
 
-/// How long the model takes for a foreground answer and for one background step.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+/// How long the model takes for a foreground answer and for one background step, or, with a
+/// local model, roughly how long its replies may take.
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Pace {
     pub answer: u64,
     pub step: u64,
+    #[serde(default)]
+    pub local: Option<Local>,
 }
 
-/// One model reply the ledger saw start.
+/// An OpenAI-compatible local model that answers and works instead of fixed waits.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Local {
+    pub url: String,
+    pub model: String,
+}
+
+/// One model reply the ledger saw start, or, with a local model, one inference that ended.
 #[derive(Debug, Deserialize)]
 pub struct Entry {
     pub at: u128,
     pub label: String,
     pub phase: String,
+    /// Milliseconds the local model spent on an `inferred` entry.
+    #[serde(default)]
+    pub took: u64,
 }
 
 pub fn now() -> u128 {
