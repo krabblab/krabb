@@ -1063,12 +1063,11 @@ pub(crate) fn scheduled_policy(
             "only when the instruction explicitly names an installed channel and recipient, or says ",
             "to use its originating conversation. The originating conversation metadata is {origin}. ",
             "Use that exact destination when the instruction says this conversation or channel; ",
-            "never infer a different recipient or send extra messages. Start your final response ",
-            "with DONE: only when the requested action is complete. If you cannot complete it, a ",
-            "required capability or detail is missing, or the outcome of a side effect is uncertain, ",
-            "begin with PAUSED: followed by the reason. If an attempt failed before any side effect ",
-            "may have happened and an automatic retry could help, begin with RETRYABLE: followed by ",
-            "the reason. Do not report success without DONE:."
+            "never infer a different recipient or send extra messages. When the requested action is ",
+            "complete, call checkpoint with state complete and the full result as its message. If ",
+            "you cannot complete it, a required capability or detail is missing, or the outcome of ",
+            "a side effect is uncertain, call checkpoint with state blocked and the reason. Do not ",
+            "report success without a complete checkpoint."
         ),
         workspace = workspace.display(),
         discovery = discovery,

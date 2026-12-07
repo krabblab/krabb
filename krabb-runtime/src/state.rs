@@ -6,8 +6,8 @@ mod runs;
 mod tasks;
 
 pub(crate) use tasks::{
-    CHECKPOINT_LIMIT as TASK_CHECKPOINT_LIMIT, Input, OperationPhase, Task, TaskStatus,
-    TokensExhausted,
+    CHECKPOINT_LIMIT as TASK_CHECKPOINT_LIMIT, Input, OperationPhase, ScheduleRun, Task,
+    TaskStatus, TokensExhausted,
 };
 
 pub(crate) use tasks::Approval;

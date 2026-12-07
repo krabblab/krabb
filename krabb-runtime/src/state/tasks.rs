@@ -39,6 +39,24 @@ impl Notice {
     }
 }
 
+/// The scheduled run a task carries out, so its outcome goes back to the scheduler that
+/// claimed it.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct ScheduleRun {
+    pub scheduler: String,
+    /// The scheduler's claim, with the schedule's ID, run, attempt and captured context.
+    pub item: serde_json::Value,
+    /// The scheduler's answer once it accepted the outcome.
+    #[serde(default)]
+    pub finish: Option<serde_json::Value>,
+}
+
+impl ScheduleRun {
+    pub fn id(&self) -> u64 {
+        self.item["id"].as_u64().unwrap_or_default()
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct Task {
     pub id: String,
@@ -89,6 +107,8 @@ pub(crate) struct Task {
     pub notice: Option<Notice>,
     pub last_notice: String,
     pub last_notified: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<ScheduleRun>,
 }
 
 impl Task {
@@ -103,6 +123,12 @@ impl Task {
             || self.uncertain
             || self.observing()
             || self.budget.as_ref().is_some_and(|budget| budget.pending.is_some())
+            || self.reporting()
+    }
+
+    /// A scheduled run whose outcome the scheduler has not accepted yet.
+    pub fn reporting(&self) -> bool {
+        self.schedule.as_ref().is_some_and(|run| run.finish.is_none())
     }
 
     pub fn destination(&self) -> Result<Destination, crate::PluginError> {
@@ -703,7 +729,8 @@ impl Store {
     pub fn post_task_update(&mut self, id: &str, text: &str, model: bool) -> std::io::Result<()> {
         let task = self.task(id)?;
 
-        if task.notice.is_some() || task.status != TaskStatus::Running {
+        // A scheduled run reports once, through its schedule's destinations.
+        if task.notice.is_some() || task.status != TaskStatus::Running || task.schedule.is_some() {
             return Ok(());
         }
 
@@ -736,6 +763,11 @@ impl Store {
     pub fn publish_task_notice(&mut self, id: &str) -> std::io::Result<()> {
         let task = self.task(id)?;
         let Some(notice) = task.notice.clone() else { return Ok(()) };
+
+        // A scheduled run reports once, through its schedule's destinations.
+        if task.schedule.is_some() {
+            return self.change_tasks(|tasks| tasks.get_mut(id).unwrap().notice = None);
+        }
 
         let destination = task.destination().map_err(std::io::Error::other)?;
         let origin = task.origin.session.clone();
