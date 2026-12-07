@@ -67,6 +67,9 @@ pub(crate) enum Grant {
 
     /// Run read-only conversation commands, such as `/status`, in its own conversations.
     Commands,
+
+    /// Pause, resume and steer the tasks it started.
+    Control,
 }
 
 impl Grant {

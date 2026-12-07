@@ -40,7 +40,7 @@ struct Caller {
     id: Option<String>,
 }
 
-const OPERATIONS: [Operation; 10] = [
+const OPERATIONS: [Operation; 13] = [
     Operation {
         name: "agents_list",
         description: "List the Krabb agents this client may reach.",
@@ -125,6 +125,36 @@ const OPERATIONS: [Operation; 10] = [
         mutates: false,
         input: || schema(json!({"conversation": {"type": "string"}}), &["conversation"]),
         run: conversation,
+    },
+    Operation {
+        name: "task_pause",
+        description: "Pause a task this client started; a running step stops safely first.",
+        grant: Grant::Control,
+        mutates: true,
+        input: task_input,
+        run: pause,
+    },
+    Operation {
+        name: "task_resume",
+        description: "Resume a paused task this client started.",
+        grant: Grant::Control,
+        mutates: true,
+        input: task_input,
+        run: resume,
+    },
+    Operation {
+        name: "task_steer",
+        description: "Give a task this client started a new instruction; it pauses safely and \
+                      continues with it.",
+        grant: Grant::Control,
+        mutates: true,
+        input: || {
+            schema(
+                json!({"task": {"type": "string"}, "instruction": {"type": "string"}}),
+                &["task", "instruction"],
+            )
+        },
+        run: steer,
     },
     Operation {
         name: "command_run",
@@ -271,6 +301,13 @@ struct Message {
 #[serde(deny_unknown_fields)]
 struct TaskQuery {
     task: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Steering {
+    task: String,
+    instruction: String,
 }
 
 #[derive(Deserialize)]
@@ -681,6 +718,62 @@ fn cancel(state: &State, caller: Caller) -> io::Result<Value> {
     })?;
 
     task(state, caller)
+}
+
+fn pause(state: &State, caller: Caller) -> io::Result<Value> {
+    let request: TaskQuery = arguments(&caller)?;
+
+    control(state, caller, &request.task, krabb_core::task::Action::Pause, String::new())
+}
+
+fn resume(state: &State, caller: Caller) -> io::Result<Value> {
+    let request: TaskQuery = arguments(&caller)?;
+
+    control(state, caller, &request.task, krabb_core::task::Action::Resume, String::new())
+}
+
+fn steer(state: &State, caller: Caller) -> io::Result<Value> {
+    let request: Steering = arguments(&caller)?;
+
+    if request.instruction.trim().is_empty()
+        || request.instruction.len() > krabb_core::task::INSTRUCTION_LIMIT
+    {
+        return Err(invalid("the instruction must be visible and within the instruction limit"));
+    }
+
+    control(state, caller, &request.task, krabb_core::task::Action::Steer, request.instruction)
+}
+
+/// Applies ACTION to a task the caller started, as its owner would with `/task`, and answers
+/// with the task's state.
+fn control(
+    state: &State,
+    caller: Caller,
+    id: &str,
+    action: krabb_core::task::Action,
+    instruction: String,
+) -> io::Result<Value> {
+    // The revision is read under the same lock that applies the control, so a busy task cannot
+    // make it stale.
+    tasks::apply(state, id, |store| {
+        let task = owned(store, &caller.client, id)?;
+
+        if task.status.terminal() || task.status == TaskStatus::Reporting {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, ENDED));
+        }
+
+        let command = krabb_core::task::Command {
+            id: format!("remote-{action:?}-{}", task.revision).to_lowercase(),
+            action,
+            revision: task.revision,
+            instruction,
+        };
+
+        store.control_task(id, &command)
+    })?;
+
+    // Read back by the task alone, since a steer's caller also carries its instruction.
+    task(state, Caller { arguments: json!({"task": id}), ..caller })
 }
 
 /// The task, only when CLIENT started it.
@@ -1216,5 +1309,69 @@ mod tests {
         assert!(result["text"].as_str().unwrap().contains("Plan the trip"), "{result}");
 
         let _ = std::fs::remove_dir_all(&state.home);
+    }
+
+    #[test]
+    fn a_client_granted_control_pauses_resumes_and_steers_only_its_own_tasks() {
+        let mut state = fixture("control");
+
+        state.config.clients.get_mut("alpha").unwrap().grants =
+            Some(vec![Grant::Create, Grant::Control]);
+        state.config.clients.get_mut("beta").unwrap().grants = Some(vec![Grant::Control]);
+
+        let id = start(&state, ALPHA, "request-1").unwrap()["task"].as_str().unwrap().to_owned();
+        let status = || state.sessions.lock().unwrap().tasks[&id].status;
+
+        assert_eq!(
+            run(&state, BETA, "task_pause", json!({"task": id})).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+
+        run(&state, ALPHA, "task_pause", json!({"task": id})).unwrap();
+
+        assert_eq!(status(), TaskStatus::Paused);
+
+        run(&state, ALPHA, "task_resume", json!({"task": id})).unwrap();
+
+        assert_eq!(status(), TaskStatus::Queued);
+
+        let steered = json!({"task": id, "instruction": "Only plan the first day."});
+
+        run(&state, ALPHA, "task_steer", steered).unwrap();
+
+        // Steering adds the instruction as a clarification, keeping the original goal.
+        let instruction = state.sessions.lock().unwrap().tasks[&id].instruction.clone();
+
+        assert!(
+            instruction.ends_with("User clarification:\nOnly plan the first day."),
+            "{instruction}"
+        );
+
+        let blank = run(&state, ALPHA, "task_steer", json!({"task": id, "instruction": " "}));
+
+        assert!(blank.unwrap_err().to_string().starts_with(INVALID));
+
+        state.sessions.lock().unwrap().tasks.get_mut(&id).unwrap().status = TaskStatus::Completed;
+
+        assert_eq!(
+            run(&state, ALPHA, "task_pause", json!({"task": id})).unwrap_err().to_string(),
+            ENDED
+        );
+    }
+
+    #[test]
+    fn controls_need_their_own_grant() {
+        let mut state = fixture("control-grant");
+        let id = start(&state, ALPHA, "request-1").unwrap()["task"].as_str().unwrap().to_owned();
+
+        for grants in [None, Some(vec![Grant::Create, Grant::Commands])] {
+            state.config.clients.get_mut("alpha").unwrap().grants = grants;
+
+            for operation in ["task_pause", "task_resume", "task_steer"] {
+                let refused = run(&state, ALPHA, operation, json!({"task": id}));
+
+                assert_eq!(refused.unwrap_err().to_string(), UNPERMITTED, "{operation}");
+            }
+        }
     }
 }

@@ -30,8 +30,8 @@ krabb api serve
 - A client gets no tools or shell unless you turn them on with
   `krabb config set clients.<id>.tools=true`, so by default it can only chat. Its
   [grants](../../krabb-docs/configuration.md#remote-agents) choose between `read`,
-  `create` and `commands`, and with presets configured, its `preset` decides as for any
-  client.
+  `create`, `control` and `commands`, and with presets configured, its `preset` decides as
+  for any client.
 - The server listens on `127.0.0.1:8790`. `--listen <address>` picks another, and an
   address other machines can reach also needs `--public`. Put a TLS reverse proxy in
   front of it then, because the plugin speaks plain HTTP.
@@ -46,6 +46,9 @@ krabb api serve
 | `DELETE /v1/tasks/<task>` | Cancel a task. |
 | `POST /v1/tasks/<task>/approve` | Approve the action a task waits on, sending its `approval` ID. |
 | `POST /v1/tasks/<task>/deny` | Deny it, the same way. |
+| `POST /v1/tasks/<task>/pause` | Pause a task, with the `control` grant; a running step stops safely first. |
+| `POST /v1/tasks/<task>/resume` | Resume a paused task, with the `control` grant. |
+| `POST /v1/tasks/<task>/steer` | Send a new `instruction` to a task, with the `control` grant. |
 | `POST /v1/commands` | Run a read-only command, such as `/status`, with the `commands` grant. |
 | `GET /v1/approvals` | List the actions this client's tasks wait on. |
 | `GET /v1/conversations` | List this client's conversations, newest first. |

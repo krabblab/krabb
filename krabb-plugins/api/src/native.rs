@@ -53,6 +53,28 @@ pub(crate) async fn command(
     pass(stream, context, token, "command_run", arguments).await
 }
 
+/// Gives a task a new instruction, sent as `instruction`, and answers with the task.
+pub(crate) async fn steer(
+    stream: &mut TcpStream,
+    context: &Context,
+    request: &Incoming,
+    token: &str,
+    task: &str,
+) -> std::io::Result<()> {
+    let body = match request.json() {
+        Ok(body) => body,
+        Err(fault) => return http::fault(stream, &fault).await,
+    };
+
+    let Some(instruction) = body["instruction"].as_str() else {
+        return http::fault(stream, &Fault::new(400, "Send the new instruction.")).await;
+    };
+
+    let arguments = json!({"task": task, "instruction": instruction});
+
+    pass(stream, context, token, "task_steer", arguments).await
+}
+
 /// Approves or denies the approval a task waits on, named by the ID the caller read, then
 /// answers with the task.
 pub(crate) async fn decide(

@@ -280,6 +280,18 @@ async fn route(
             native::decide(stream, context, request, token, task, false).await
         }
 
+        ("POST", ["v1", "tasks", task, "pause"]) => {
+            native::pass(stream, context, token, "task_pause", json!({"task": task})).await
+        }
+
+        ("POST", ["v1", "tasks", task, "resume"]) => {
+            native::pass(stream, context, token, "task_resume", json!({"task": task})).await
+        }
+
+        ("POST", ["v1", "tasks", task, "steer"]) => {
+            native::steer(stream, context, request, token, task).await
+        }
+
         ("POST", ["v1", "commands"]) => native::command(stream, context, request, token).await,
 
         ("GET", ["v1", "approvals"]) => {
@@ -311,7 +323,7 @@ fn known(path: &[&str]) -> bool {
         ["v1", "models" | "agents" | "messages" | "commands" | "approvals" | "conversations"]
             | ["v1", "chat", "completions"]
             | ["v1", "tasks" | "conversations", _]
-            | ["v1", "tasks", _, "approve" | "deny"]
+            | ["v1", "tasks", _, "approve" | "deny" | "pause" | "resume" | "steer"]
     )
 }
 
