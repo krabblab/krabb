@@ -49,6 +49,9 @@ pub(crate) struct ScheduleRun {
     /// The scheduler's answer once it accepted the outcome.
     #[serde(default)]
     pub finish: Option<serde_json::Value>,
+    /// Whether the run ended blocked, so its schedule pauses for review.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub review: bool,
 }
 
 impl ScheduleRun {
@@ -376,7 +379,10 @@ impl Store {
     }
 
     pub fn enqueue_task(&mut self, task: Task) -> std::io::Result<()> {
-        self.insert_task(task, true)
+        // A scheduled run starts from no turn, so there is no reply to hand off from.
+        let handoff = task.schedule.is_none();
+
+        self.insert_task(task, handoff)
     }
 
     pub(super) fn insert_task(&mut self, task: Task, handoff: bool) -> std::io::Result<()> {
@@ -688,9 +694,11 @@ impl Store {
             .tasks
             .values()
             .filter(|task| {
-                (task.origin.session == session || task.id == session)
-                    && !task.status.terminal()
-                    && task.status != TaskStatus::Reporting
+                // A scheduled run belongs to its schedule, not to the chat it reports to.
+                let reached = task.id == session
+                    || (task.origin.session == session && task.schedule.is_none());
+
+                reached && !task.status.terminal() && task.status != TaskStatus::Reporting
             })
             .map(|task| task.id.clone())
             .collect();
@@ -723,10 +731,29 @@ impl Store {
         Ok(ids)
     }
 
-    /// Delivers a short update from a running step through the task's notice path. An update
-    /// is dropped, not queued, while another notice is pending or when it cannot be published,
-    /// so a stale one never goes out late.
-    /// Saves the scheduler's answer for the scheduled run ID, which ends a blocked run.
+    /// Ends the blocked scheduled run ID before its outcome goes back, so nobody resumes it
+    /// once the schedule has moved on; false when it is no longer blocked.
+    pub fn end_blocked_schedule_run(&mut self, id: &str) -> std::io::Result<bool> {
+        if self.task(id)?.status != TaskStatus::Blocked {
+            return Ok(false);
+        }
+
+        self.change_tasks(|tasks| {
+            let task = tasks.get_mut(id).unwrap();
+
+            task.status = TaskStatus::Failed;
+            task.revision = task.revision.saturating_add(1);
+            task.updated = now();
+
+            if let Some(run) = &mut task.schedule {
+                run.review = true;
+            }
+        })?;
+
+        Ok(true)
+    }
+
+    /// Saves the scheduler's answer for the scheduled run ID.
     pub fn finish_schedule_run(
         &mut self,
         id: &str,
@@ -740,14 +767,12 @@ impl Store {
             if let Some(run) = &mut task.schedule {
                 run.finish = Some(finish);
             }
-
-            if task.status == TaskStatus::Blocked {
-                task.status = TaskStatus::Failed;
-                task.updated = now();
-            }
         })
     }
 
+    /// Delivers a short update from a running step through the task's notice path. An update
+    /// is dropped, not queued, while another notice is pending or when it cannot be published,
+    /// so a stale one never goes out late.
     pub fn post_task_update(&mut self, id: &str, text: &str, model: bool) -> std::io::Result<()> {
         let task = self.task(id)?;
 

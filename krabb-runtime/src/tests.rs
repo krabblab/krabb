@@ -3521,7 +3521,7 @@ done
 
 #[cfg(unix)]
 #[tokio::test]
-async fn scheduled_finish_retries_a_transient_save_failure_without_rerunning_work() {
+async fn a_refused_outcome_waits_for_the_next_sweep_without_rerunning_work() {
     let script = r#"
 finished=0
 while IFS= read -r line; do
@@ -3535,34 +3535,59 @@ while IFS= read -r line; do
             else
                 printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"finished":true,"status":"completed"}}'
             fi ;;
+        *'"method":"report"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"reported":true}}' ;;
         *'"method":"shutdown"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"ok":true}}'; exit 0 ;;
     esac
 done
 "#;
 
+    let root = test_root("schedule-finish-retry");
+    let home = root.join("home");
+
+    fs::create_dir_all(home.join("logs/schedules")).unwrap();
+
     let process = Process::start_with("sh", ["-c", script]).await.unwrap();
     let plugins = registry([process]).await;
+    let (id, scheduler) = plugins.find(super::Capability::Scheduler).await.unwrap();
+    let owner = super::schedules::finish::Owner { id: &id, scheduler: &scheduler };
+
+    let sessions = Arc::new(Mutex::new(
+        super::state::Store::load(home.join("data/sessions/index.json")).unwrap(),
+    ));
+
+    let item = serde_json::json!({"id":42, "run_id":7, "name":"backup", "text":"check the backup",
+        "context":{"origin":{"channel":"cli", "session":"cli-default"}}});
+
+    let workspace = std::env::temp_dir().canonicalize().unwrap();
+    let mut run = crate::tasks::scheduled(&id, item, 9001, workspace, "codex", "test").unwrap();
+    let task = run.id.clone();
+
+    run.status = super::state::TaskStatus::Completed;
+    run.result = Some("Backup verified.".into());
+    sessions.lock().unwrap().enqueue_task(run).unwrap();
+
     let stop = Stop::new();
     let mut call = 10;
 
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(4),
-        super::retry_schedule_finish(
-            &plugins,
-            42,
-            serde_json::json!({"id": 42, "run_id": 7, "success": true, "result": "done"}),
-            &stop,
-            &mut call,
-        ),
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    // The first hand-back is refused; the run waits, and nothing runs again.
+    super::schedules::finish::sweep(&plugins, &sessions, &home, &owner, &stop, &mut call).await;
 
-    assert_eq!(result.1.result.unwrap()["status"], "completed");
-    assert_eq!(call, 12);
+    assert!(sessions.lock().unwrap().tasks[&task].reporting());
+
+    super::schedules::finish::sweep(&plugins, &sessions, &home, &owner, &stop, &mut call).await;
+
+    {
+        let store = sessions.lock().unwrap();
+        let run = &store.tasks[&task];
+
+        assert!(!run.reporting());
+        assert_eq!(run.status, super::state::TaskStatus::Completed);
+        assert_eq!(run.schedule.as_ref().unwrap().finish.as_ref().unwrap()["status"], "completed");
+    }
 
     stop_registry(&plugins).await;
+
+    let _ = fs::remove_dir_all(root);
 }
 
 #[tokio::test]
@@ -3610,44 +3635,6 @@ done
     assert_eq!(live.restart_generation(), 1);
 
     live.stop().await.unwrap();
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn completed_schedule_waits_for_a_restarting_scheduler_plugin() {
-    let script = r#"
-while IFS= read -r line; do
-    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\),"method".*/\1/p')
-    case "$line" in
-        *'"method":"hello"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocol":{"major":0,"minor":1},"id":"scheduler","version":"0.1.0","capabilities":["scheduler"]}}' ;;
-        *'"method":"shutdown"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"ok":true}}'; exit 0 ;;
-    esac
-done
-"#;
-
-    let first = Process::start_with("sh", ["-c", script]).await.unwrap();
-    let plugins = registry([first]).await;
-    let stopped = plugins.remove("scheduler").await.unwrap();
-
-    stopped.stop().await.unwrap();
-
-    let waiting_plugins = plugins.clone();
-    let waiting_stop = super::Stop::new();
-
-    let waiting =
-        tokio::spawn(
-            async move { super::wait_for_scheduler(&waiting_plugins, &waiting_stop).await },
-        );
-
-    let restarted = Process::start_with("sh", ["-c", script]).await.unwrap();
-
-    plugins.insert(super::Live::new(restarted)).await;
-
-    let scheduler = tokio::time::timeout(PATIENCE, waiting).await.unwrap().unwrap().unwrap();
-
-    assert_eq!(scheduler.0, "scheduler");
-
-    stop_registry(&plugins).await;
 }
 
 #[cfg(unix)]

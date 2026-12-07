@@ -190,16 +190,19 @@ pub(crate) fn scheduled(
     };
 
     let context = serde_json::json!({
-        "provider":context["provider"].as_str().unwrap_or(provider),
-        "model":context["model"].as_str().unwrap_or(model),
-        "workspace":workspace, "tools":context["tools"] == true, "shell":context["shell"] == true,
-        "origin":origin,
+        "provider": context["provider"].as_str().unwrap_or(provider),
+        "model": context["model"].as_str().unwrap_or(model),
+        "workspace": workspace,
+        "tools": context["tools"] == true,
+        "shell": context["shell"] == true,
+        "origin": origin,
     });
 
     let mut task = record(&route, &context)?;
 
     task.id = format!("task-{lease}");
-    task.schedule = Some(state::ScheduleRun { scheduler: scheduler.into(), item, finish: None });
+    task.schedule =
+        Some(state::ScheduleRun { scheduler: scheduler.into(), item, finish: None, review: false });
 
     Ok(task)
 }

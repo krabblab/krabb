@@ -434,8 +434,15 @@ async fn execute(
     cancel: &Cancellation,
 ) -> Result<ModelReply, PluginError> {
     match &task.schedule {
-        // A schedule its owner can no longer run as captured waits for review, not a retry.
+        // A schedule its owner can no longer run as captured waits for review, not a retry,
+        // and never runs anywhere but the workspace it captured.
         Some(run) => {
+            if task.workspace.canonicalize().ok().as_ref() != Some(&task.workspace) {
+                return Err(crate::failure::blocked(
+                    "The schedule's workspace is no longer available.",
+                ));
+            }
+
             crate::schedules::policy(&context.config, &run.item["context"], &task.workspace)
                 .map_err(|error| {
                     crate::failure::blocked(error.to_string().trim_start_matches("PAUSED: "))

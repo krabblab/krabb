@@ -23,10 +23,27 @@ pub(crate) async fn run_scheduler(
         let mut changes = plugins.changes();
         let lifecycle = Arc::new(Arc::clone(&plugins.lifecycle).read_owned().await);
         let Some((scheduler_id, scheduler)) = claimable(&plugins).await else {
+            // A scheduler that stopped serving still takes back the runs it claimed.
+            if let Some((id, scheduler)) = plugins.find(Capability::Scheduler).await {
+                let owner = schedules::finish::Owner { id: &id, scheduler: &scheduler };
+
+                schedules::finish::sweep(
+                    &plugins,
+                    &sessions,
+                    &home_root,
+                    &owner,
+                    &stop,
+                    &mut scheduler_call_id,
+                )
+                .await;
+            }
+
             drop(lifecycle);
+
             tokio::select! {
                 _ = stop.notified() => return,
                 _ = changes.changed() => continue,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => continue,
             }
         };
 
@@ -121,7 +138,7 @@ pub(crate) async fn run_scheduler(
             &plugins,
             &sessions,
             &home_root,
-            (&scheduler_id, &scheduler),
+            &schedules::finish::Owner { id: &scheduler_id, scheduler: &scheduler },
             &stop,
             &mut scheduler_call_id,
         )
@@ -138,7 +155,7 @@ pub(crate) async fn run_scheduler(
 
         let mut claimed_work = false;
 
-        let mut live = schedules::finish::active(&sessions, &scheduler_id).len();
+        let mut live = schedules::finish::running(&sessions, &scheduler_id);
 
         while live < config.concurrency.schedules() {
             let Some((scheduler_id, scheduler)) = claimable(&plugins).await else {
@@ -233,18 +250,36 @@ pub(crate) async fn run_scheduler(
                 continue;
             }
 
-            if enqueue(
+            let owner = schedules::finish::Owner { id: &scheduler_id, scheduler: &scheduler };
+
+            match enqueue(
                 &sessions,
                 &scheduler_id,
-                task,
+                &task,
                 lease,
                 &configured_workspace,
                 (&default_provider, &default_model),
             ) {
-                live += 1;
-                plugins.tasks.wake.notify_one();
-            } else {
-                recovered_scheduler = None;
+                Ok(()) => {
+                    live += 1;
+                    plugins.tasks.wake.notify_one();
+                }
+
+                Err(reason) => {
+                    warn!(schedule = task_id, %reason, "A scheduled run cannot run as captured.");
+
+                    schedules::finish::refuse(
+                        &plugins,
+                        &sessions,
+                        &home_root,
+                        &owner,
+                        &task,
+                        &reason,
+                        &stop,
+                        &mut scheduler_call_id,
+                    )
+                    .await;
+                }
             }
         }
 
@@ -268,34 +303,25 @@ pub(crate) async fn run_scheduler(
     }
 }
 
-/// Saves the claimed run as a background task, which the worker then runs. A run that cannot
-/// be saved stays claimed, so the scheduler's recovery pauses it for review.
+/// Saves the claimed run as a background task, which the worker then runs, or says why it
+/// cannot run as captured, such as a workspace that is gone.
 fn enqueue(
     sessions: &Arc<Mutex<state::Store>>,
     scheduler: &str,
-    item: Value,
+    item: &Value,
     lease: u64,
     configured_workspace: &Path,
     (provider, model): (&str, &str),
-) -> bool {
-    let id = item["id"].as_u64().unwrap_or_default();
-
+) -> Result<(), String> {
     let workspace = scheduled_workspace(&item["context"], configured_workspace)
-        .unwrap_or_else(|_| configured_workspace.to_owned());
+        .map_err(|error| sentence(error.to_string()))?;
 
-    let saved = crate::tasks::scheduled(scheduler, item, lease, workspace, provider, model)
-        .and_then(|task| {
-            let mut store = sessions.lock().map_err(|_| state::POISONED)?;
+    let task = crate::tasks::scheduled(scheduler, item.clone(), lease, workspace, provider, model)
+        .map_err(|error| sentence(error.to_string().trim_start_matches("PAUSED: ").to_owned()))?;
 
-            store.enqueue_task(task)?;
-            Ok(())
-        });
+    let mut store = sessions.lock().map_err(|_| state::POISONED.to_owned())?;
 
-    if let Err(error) = &saved {
-        warn!(schedule = id, %error, "A scheduled run could not be saved as a task.");
-    }
-
-    saved.is_ok()
+    store.enqueue_task(task).map_err(|error| sentence(error.to_string()))
 }
 
 /// The scheduler this loop claims from: the primary, or for an owned loop its scheduler
@@ -356,65 +382,6 @@ pub(crate) async fn supervise(
     }
 
     while loops.join_next().await.is_some() {}
-}
-
-pub(crate) async fn retry_schedule_finish(
-    plugins: &Plugins,
-    task_id: u64,
-    params: serde_json::Value,
-    stop: &Stop,
-    call: &mut u64,
-) -> Option<(String, Response)> {
-    let mut retry_delay = std::time::Duration::from_secs(1);
-
-    loop {
-        let (scheduler_id, scheduler) = wait_for_scheduler(plugins, stop).await?;
-
-        // Taken once the scheduler is found, so the change that brought it back does not skip
-        // the next backoff.
-        let mut changes = plugins.changes();
-        let request_id = *call;
-        *call = call.saturating_add(1);
-
-        match scheduler_call(&scheduler, request_id, "finish", params.clone(), stop).await {
-            Some(Ok(response)) if response.error.is_none() && response.result.is_some() => {
-                return Some((scheduler_id, response));
-            }
-
-            Some(Ok(response)) => {
-                warn!(
-                    schedule = task_id,
-                    plugin = scheduler_id,
-                    error = %response.error.map_or_else(
-                        || "Scheduler returned no finish result.".into(),
-                        |error| error.message
-                    ),
-                    "Scheduled task result could not be saved, retrying the completion record."
-                );
-            }
-
-            Some(Err(error)) => {
-                warn!(
-                    schedule = task_id,
-                    plugin = scheduler_id,
-                    error = %diagnostic(sentence(error.to_string())),
-                    "Scheduled task result could not be saved, retrying the completion record."
-                );
-            }
-
-            None => return None,
-        }
-
-        tokio::select! {
-            _ = stop.notified() => return None,
-
-            _ = changes.changed() => {},
-
-            _ = tokio::time::sleep(retry_delay) => {
-                retry_delay = (retry_delay * 2).min(std::time::Duration::from_secs(30));
-            }
-        }
-    }
 }
 
 pub(crate) async fn process_pending_schedule_reports(
@@ -601,25 +568,6 @@ pub(crate) async fn acknowledge_schedule_report(
         && let Err(error) = store.report_run(task_id, run_id)
     {
         warn!(schedule = task_id, error = %error, "Schedule acknowledgement will be reconciled after restart.");
-    }
-}
-
-pub(crate) async fn wait_for_scheduler(
-    plugins: &Plugins,
-    stop: &Stop,
-) -> Option<(String, Arc<Live>)> {
-    loop {
-        let mut changes = plugins.changes();
-
-        if let Some(scheduler) = plugins.find(Capability::Scheduler).await {
-            return Some(scheduler);
-        }
-
-        tokio::select! {
-            _ = stop.notified() => return None,
-
-            _ = changes.changed() => {}
-        }
     }
 }
 
