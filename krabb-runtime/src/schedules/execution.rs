@@ -120,6 +120,7 @@ pub(crate) async fn run_scheduler(
         schedules::finish::sweep(
             &plugins,
             &sessions,
+            &home_root,
             (&scheduler_id, &scheduler),
             &stop,
             &mut scheduler_call_id,
@@ -473,55 +474,69 @@ pub(crate) async fn process_pending_schedule_reports(
 
         for mut report in reports {
             report["scheduler"] = scheduler_id.as_str().into();
-            let task_id = report["id"].as_u64().unwrap_or_default();
-            let run_id = report["run_id"].as_u64();
-            let finish = &report["finish"];
-            let success = finish["success"] == true;
-            let status = finish["status"].as_str().unwrap_or("paused");
-            let has_retry = finish["retry_at"].as_u64().is_some();
-            let status_text = if status == "active" && !success {
-                if has_retry { "retrying" } else { "continuing" }
-            } else {
-                status
-            };
 
-            let result = finish["result"].as_str().unwrap_or_default();
-            let report_text = if status_text == "cancelled" && success {
-                format!(
-                    "The task finished before cancellation took effect. Future runs were cancelled. Result: {result}"
-                )
-            } else if status_text == "retrying" {
-                format!(
-                    "{result}\nRetry scheduled for {}.",
-                    krabb_date::format_datetime(finish["retry_at"].as_u64().unwrap_or_default())
-                )
-            } else if status_text == "continuing" {
-                format!(
-                    "{result}\nThis occurrence was skipped after retries. The next run is scheduled for {}.",
-                    krabb_date::format_datetime(finish["due"].as_u64().unwrap_or_default())
-                )
-            } else {
-                result.to_owned()
-            };
-
-            scheduler_log(home_root, &report, status_text, &report_text, Some(finish));
-
-            if !matches!(
-                report_scheduled_result(
-                    home_root,
-                    &report,
-                    task_id,
-                    run_id,
-                    finish["finished_at"].as_u64(),
-                    status_text,
-                    &report_text,
-                    sessions,
-                ),
-                ScheduleReportOutcome::Retry
-            ) {
-                acknowledge_schedule_report(plugins, sessions, task_id, run_id, stop, call).await;
-            }
+            deliver(plugins, sessions, home_root, &report, stop, call).await;
         }
+    }
+}
+
+/// Delivers a finished run's REPORT, the claim with the scheduler's `finish` answer, and
+/// acknowledges it once delivered, so the scheduler stops keeping it pending.
+pub(crate) async fn deliver(
+    plugins: &Plugins,
+    sessions: &Arc<Mutex<state::Store>>,
+    home_root: &Path,
+    report: &Value,
+    stop: &Stop,
+    call: &mut u64,
+) {
+    let task_id = report["id"].as_u64().unwrap_or_default();
+    let run_id = report["run_id"].as_u64();
+    let finish = &report["finish"];
+    let success = finish["success"] == true;
+    let status = finish["status"].as_str().unwrap_or("paused");
+    let has_retry = finish["retry_at"].as_u64().is_some();
+    let status_text = if status == "active" && !success {
+        if has_retry { "retrying" } else { "continuing" }
+    } else {
+        status
+    };
+
+    let result = finish["result"].as_str().unwrap_or_default();
+    let report_text = if status_text == "cancelled" && success {
+        format!(
+            "The task finished before cancellation took effect. Future runs were cancelled. Result: {result}"
+        )
+    } else if status_text == "retrying" {
+        format!(
+            "{result}\nRetry scheduled for {}.",
+            krabb_date::format_datetime(finish["retry_at"].as_u64().unwrap_or_default())
+        )
+    } else if status_text == "continuing" {
+        format!(
+            "{result}\nThis occurrence was skipped after retries. The next run is scheduled for {}.",
+            krabb_date::format_datetime(finish["due"].as_u64().unwrap_or_default())
+        )
+    } else {
+        result.to_owned()
+    };
+
+    scheduler_log(home_root, report, status_text, &report_text, Some(finish));
+
+    if !matches!(
+        report_scheduled_result(
+            home_root,
+            report,
+            task_id,
+            run_id,
+            finish["finished_at"].as_u64(),
+            status_text,
+            &report_text,
+            sessions,
+        ),
+        ScheduleReportOutcome::Retry
+    ) {
+        acknowledge_schedule_report(plugins, sessions, task_id, run_id, stop, call).await;
     }
 }
 

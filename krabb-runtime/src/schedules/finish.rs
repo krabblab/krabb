@@ -10,6 +10,7 @@ use execution::{retry_schedule_finish, scheduler_call};
 pub(crate) async fn sweep(
     plugins: &Plugins,
     sessions: &Arc<Mutex<state::Store>>,
+    home_root: &Path,
     scheduler: (&str, &Arc<Live>),
     stop: &Stop,
     call: &mut u64,
@@ -36,19 +37,34 @@ pub(crate) async fn sweep(
             continue;
         };
 
-        let Some((_, response)) =
-            retry_schedule_finish(plugins, run.id(), params, stop, call).await
-        else {
+        let finished = retry_schedule_finish(plugins, run.id(), params.clone(), stop, call).await;
+
+        let Some((_, response)) = finished else {
             return;
         };
 
-        let saved = sessions.lock().map_err(|_| std::io::Error::other(state::POISONED)).and_then(
-            |mut store| store.finish_schedule_run(&task.id, response.result.unwrap_or_default()),
-        );
+        let mut finish = response.result.unwrap_or_default();
+
+        // The report reads the outcome as well as what the scheduler made of it.
+        finish["success"] = params["success"].clone();
+        finish["result"] = params["result"].clone();
+
+        let saved = sessions
+            .lock()
+            .map_err(|_| std::io::Error::other(state::POISONED))
+            .and_then(|mut store| store.finish_schedule_run(&task.id, finish.clone()));
 
         if let Err(error) = saved {
             warn!(task = %task.id, %error, "A scheduled run's outcome will be handed back again.");
+            continue;
         }
+
+        let mut report = run.item.clone();
+
+        report["scheduler"] = scheduler.0.into();
+        report["finish"] = finish;
+
+        execution::deliver(plugins, sessions, home_root, &report, stop, call).await;
     }
 }
 
