@@ -355,6 +355,7 @@ async fn traces_record_known_outcomes_and_preserve_unknown_usage_exactly_once() 
     drop(history.trace("fixture", "model", &legacy));
 
     // A provider without negotiated deadlines is timed too, so its allowance can grow.
+
     assert_eq!(history.samples().len(), 7);
     assert_eq!(history.samples().last().unwrap().outcome, Outcome::Interrupted);
 
@@ -366,7 +367,9 @@ async fn traces_record_known_outcomes_and_preserve_unknown_usage_exactly_once() 
     let samples = history.samples();
 
     // Samples of every model are listed together, so the bounded one is found, not taken last.
+
     assert_eq!(samples.len(), 8);
+
     assert!(samples.iter().any(|sample| sample.elapsed_millis == execution::MAX_MILLIS
         && sample.outcome == Outcome::Interrupted));
 }
@@ -545,6 +548,7 @@ fn allowances_start_fixed_then_grow_for_slow_models_within_the_ceiling() {
     let plain = krabb_core::context::Profile { execution: None, ..profile() };
     let fixed = Duration::from_secs(300);
     let ceiling = Duration::from_secs(3_600);
+
     let reply = ModelReply {
         text: String::new(),
         stop: "stop".into(),
@@ -560,6 +564,7 @@ fn allowances_start_fixed_then_grow_for_slow_models_within_the_ceiling() {
     history.observe("local", "slow", &plain, &reply, Duration::from_secs(20));
 
     // A fast model keeps the fixed allowance rather than a tighter one.
+
     assert_eq!(history.allowance("local", "slow", &plain, fixed, ceiling, false), fixed);
 
     history.observe("local", "slow", &plain, &reply, Duration::from_secs(400));
@@ -568,6 +573,7 @@ fn allowances_start_fixed_then_grow_for_slow_models_within_the_ceiling() {
         history.allowance("local", "slow", &plain, fixed, ceiling, false),
         Duration::from_secs(800)
     );
+
     assert_eq!(history.allowance("local", "other", &plain, fixed, ceiling, false), fixed);
 
     history.observe("local", "slow", &plain, &reply, Duration::from_secs(3_000));
@@ -586,6 +592,7 @@ fn the_daily_token_allowance_reserves_settles_and_renews_on_a_new_day() {
     let first = history.reserve(Some(1_000), 600).unwrap();
 
     // A second call admitted at once cannot pass the cap with the first one's reservation.
+
     assert!(history.reserve(Some(1_000), 600).unwrap_err().contains("raise inference.day_tokens"));
 
     history.settle(&first, 300);
@@ -632,5 +639,6 @@ fn unattended_work_grows_its_allowance_from_timeouts_but_chats_do_not() {
         history.allowance("local", "slow", &plain, fixed, ceiling, true),
         Duration::from_secs(900)
     );
+
     assert_eq!(history.allowance("local", "slow", &plain, fixed, ceiling, false), fixed);
 }

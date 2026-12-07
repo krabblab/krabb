@@ -411,6 +411,7 @@ impl History {
     /// day is already gone with that day, so only the usage counts then.
     pub fn settle(&self, reserved: &Reserved, used: u64) {
         let Ok(mut data) = self.data.lock() else { return };
+
         let day = today();
 
         if data.spent.day != day {
@@ -454,9 +455,11 @@ impl History {
                 .take(RECENT)
                 .filter_map(|sample| match sample.outcome {
                     Outcome::Complete => Some(sample.elapsed_millis.saturating_mul(2)),
+
                     Outcome::TimedOut if timeouts => {
                         Some(sample.elapsed_millis.saturating_mul(3) / 2)
                     }
+
                     _ => None,
                 })
                 .max()
