@@ -318,10 +318,10 @@ async fn pause_reaches_only_agents_whose_card_offers_the_extension() {
         }
 
         let metadata = metadata.to_string();
-        let mut responses = vec![("application/json".into(), metadata.clone())];
+        let mut responses = vec![("application/json".into(), metadata)];
 
+        // The card fetched to check the extension is the one the pause goes through.
         if offered {
-            responses.push(("application/json".into(), metadata));
             responses.push(("application/json".into(), response("TASK_STATE_WORKING")));
         }
 
@@ -384,12 +384,12 @@ async fn a_lost_start_is_sent_again_only_to_agents_that_promise_the_same_task() 
         }
 
         let (base, server) = mock_server(responses).await;
-        let config = A2aConfig { card: Some(base.clone()), ..Default::default() };
+        let config = A2aConfig::default();
 
         let start = Start {
             id: "host-task-1-operation-1".into(),
             name: "delegate".into(),
-            arguments: json!({"prompt": "Prepare the report."}),
+            arguments: json!({"prompt": "Prepare the report.", "card": base}),
         };
 
         let (output, _events) = tokio::sync::mpsc::channel(8);

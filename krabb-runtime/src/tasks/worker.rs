@@ -33,13 +33,13 @@ const TASK_PROMPT: &str = concat!(
 /// still needs inspecting while the task stops, pauses or blocks.
 fn runnable(task: &Task) -> bool {
     (matches!(task.status, TaskStatus::Queued | TaskStatus::Waiting)
-        || task.observing()
+        || task.monitored()
             && (task.status.stopping()
                 || matches!(
                     task.status,
                     TaskStatus::Paused | TaskStatus::Cancelled | TaskStatus::Blocked
                 )))
-        && (task.notice.is_none() || task.observing())
+        && (task.notice.is_none() || task.monitored())
 }
 
 #[derive(Clone)]
@@ -297,7 +297,7 @@ async fn step(context: &Context, task: Task) -> Result<(), PluginError> {
         .map_err(|_| "Task cancellation lock is poisoned.")?
         .insert(task.id.clone(), Arc::clone(&cancel));
 
-    let monitoring = task.observing();
+    let monitoring = task.monitored();
 
     let result = if monitoring {
         operations::monitor(context, &task, &cancel).await.map(|_| routing::reply(String::new()))

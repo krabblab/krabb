@@ -32,7 +32,6 @@ const CONNECTIONS: usize = 8;
 const BLOCKING_LIMIT: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
-/// A2A's error codes.
 /// The extension that pauses and resumes a task with `PauseTask` and `ResumeTask`.
 pub(crate) const PAUSE_EXTENSION: &str =
     "https://github.com/krabblab/krabb/blob/main/krabb-plugins/a2a/README.md#pause-and-resume";
@@ -42,6 +41,7 @@ pub(crate) const PAUSE_EXTENSION: &str =
 pub(crate) const START_EXTENSION: &str =
     "https://github.com/krabblab/krabb/blob/main/krabb-plugins/a2a/README.md#idempotent-start";
 
+/// A2A's error codes.
 const TASK_NOT_FOUND: i64 = -32001;
 const TASK_NOT_CANCELABLE: i64 = -32002;
 const UNSUPPORTED: i64 = -32004;

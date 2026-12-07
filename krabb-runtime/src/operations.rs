@@ -304,15 +304,16 @@ async fn recover(
         None => None,
     };
 
-    let mut store = context.sessions.lock().map_err(|_| crate::state::POISONED)?;
-
-    store.recovered_operation(&task.id, key)?;
-
     let receipt = result
         .filter(|response| response.error.is_none())
-        .map(|response| read_receipt(response, "Operation recovery"));
+        .map(|response| read_receipt(response, "Operation recovery"))
+        .and_then(Result::ok);
 
-    if let Some(Ok(receipt)) = receipt {
+    let mut store = context.sessions.lock().map_err(|_| crate::state::POISONED)?;
+
+    store.recovered_operation(&task.id, key, receipt.is_some())?;
+
+    if let Some(receipt) = receipt {
         store.accept_operation(&task.id, key, receipt, None, unix_seconds())?;
     }
 
@@ -336,7 +337,7 @@ pub(crate) async fn monitor(
         return Ok(());
     }
 
-    if operation.recoverable() {
+    if task.recovering() {
         return recover(context, task, cancel).await;
     }
 
@@ -394,8 +395,9 @@ pub(crate) async fn monitor(
 
     // A remote task follows its Krabb task's pause and resume where the runner can pass them.
     let held = matches!(task.status, TaskStatus::Paused | TaskStatus::Pausing);
-    let pausing = !cancelling && held && !operation.paused && !operation.unpausable;
-    let resuming = !cancelling && !held && !task.status.terminal() && operation.paused;
+    let settling = cancelling || task.status.terminal() || task.status == TaskStatus::Cancelling;
+    let pausing = !settling && held && !operation.paused && !operation.unpausable;
+    let resuming = !settling && !held && operation.paused;
 
     let answer = if stopped {
         None
@@ -483,13 +485,12 @@ pub(crate) async fn monitor(
         store.answered_operation(&task.id, key)?;
     }
 
-    // The runner or the remote agent cannot pause, so the task is followed as before.
-    if (pausing || resuming)
-        && result
-            .as_ref()
-            .is_ok_and(|response| response.error.as_ref().is_some_and(|error| error.code == -32601))
-    {
-        store.pause_operation(&task.id, key, false, false)?;
+    let controlling = answer.is_none() && (pausing || resuming);
+
+    // A runner or remote that refuses a pause or resume, whatever the reason, is followed as
+    // before: asking again would only hold up the inspections that show how it ends.
+    if controlling && !result.as_ref().is_ok_and(|response| response.error.is_none()) {
+        store.record_operation_pause(&task.id, key, false, false)?;
         return Ok(());
     }
 
@@ -499,8 +500,8 @@ pub(crate) async fn monitor(
         Ok(receipt) => {
             let terminal = receipt.state.terminal();
 
-            if pausing || resuming {
-                store.pause_operation(&task.id, key, pausing, true)?;
+            if controlling {
+                store.record_operation_pause(&task.id, key, pausing, true)?;
             }
 
             if let Err(error) = store.accept_operation(&task.id, key, receipt, None, unix_seconds())

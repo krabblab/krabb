@@ -68,7 +68,7 @@ pub(super) async fn call(
         operation::RECOVER => {
             let start: Start = serde_json::from_value(params)?;
 
-            if !repeatable(client, &start, config).await? {
+            if !repeatable(client, &start).await? {
                 return Ok(Response::fail(id, -32601, "The remote agent offers no safe restart."));
             }
 
@@ -220,22 +220,23 @@ async fn inspect(
     Ok(receipt)
 }
 
-/// Whether the agent START names promises the same task for a repeated message.
-async fn repeatable(
-    client: &reqwest::Client,
-    start: &Start,
-    config: &A2aConfig,
-) -> krabb_core::Result<bool> {
-    let card = start.arguments["card"].as_str().map(str::to_owned).or_else(|| config.card.clone());
+/// Whether the agent START named promises the same task for a repeated message. A start that
+/// named no card used the configured one, which may have changed since, so it is never sent
+/// again: it could reach an agent that never saw it.
+async fn repeatable(client: &reqwest::Client, start: &Start) -> krabb_core::Result<bool> {
+    let Some(card) = start.arguments["card"].as_str() else { return Ok(false) };
+    let card = discover(client, &validate_url(card)?).await?;
 
-    let Some(card) = card else { return Ok(false) };
-    let card = discover(client, &validate_url(&card)?).await?;
+    Ok(offers(&card, crate::server::START_EXTENSION))
+}
 
-    Ok(card["capabilities"]["extensions"]
+/// Whether CARD lists the extension URI.
+fn offers(card: &Value, uri: &str) -> bool {
+    card["capabilities"]["extensions"]
         .as_array()
         .into_iter()
         .flatten()
-        .any(|extension| extension["uri"] == crate::server::START_EXTENSION))
+        .any(|extension| extension["uri"] == uri)
 }
 
 /// Pauses or resumes the remote task, when its agent card offers the pause extension;
@@ -251,19 +252,14 @@ async fn pause(
     check_name(&query.name)?;
 
     let handle = Handle::read(&query.handle)?;
-    let card = discover(client, &validate_url(&handle.card)?).await?;
+    let card_url = validate_url(&handle.card)?;
+    let card = discover(client, &card_url).await?;
 
-    let offered = card["capabilities"]["extensions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|extension| extension["uri"] == crate::server::PAUSE_EXTENSION);
-
-    if !offered {
+    if !offers(&card, crate::server::PAUSE_EXTENSION) {
         return Ok(None);
     }
 
-    let result = execute_with(
+    let result = dispatch(
         client,
         A2aRequest {
             action: if method == operation::PAUSE { "pause" } else { "resume" }.into(),
@@ -276,6 +272,8 @@ async fn pause(
             message: None,
             endpoint: Some(handle.endpoint),
         },
+        &card_url,
+        &card,
         emitter,
         config,
     )

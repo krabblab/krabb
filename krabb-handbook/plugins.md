@@ -546,10 +546,11 @@ cancellation call that fails or is refused is sent again; one interrupted by a
 restart is reconciled by inspection instead.
 
 Pause fences further productive actions. A runner that can pause the backend task
-takes `operation.pause` once when the task pauses and `operation.resume` once when it
-runs again; one that cannot answers `-32601`, and is not asked again. Without backend
-pause support, running external work keeps the task pausing until it settles. A backend waiting for input
-also provides a pause boundary; minimal receipt inspection can continue while paused.
+takes `operation.pause` once when the task pauses and `operation.resume` once when
+it runs again; one that cannot answers `-32601`, and is not asked again. Without
+backend pause support, running external work keeps the task pausing until it
+settles. A backend waiting for input also provides a pause boundary; minimal receipt
+inspection can continue while paused.
 Cancellation requests are dispatched at most once, followed by inspection of the
 actual state; a running receipt does not mean effective cancellation. A lost start
 receipt goes to `operation.recover` once, with the original start; only a runner whose

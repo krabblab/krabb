@@ -261,6 +261,7 @@ impl Store {
             if let Some(operation) = &mut task.operation {
                 if operation.phase == OperationPhase::Dispatching {
                     operation.phase = OperationPhase::Uncertain;
+                    operation.recovered = Some(false);
                     task.uncertain = true;
                     task.deferred = None;
                     task.unsafe_step = false;
@@ -394,7 +395,7 @@ impl Store {
     pub fn claim_task(&mut self, id: &str, at: u64) -> std::io::Result<Task> {
         let task = self.task(id)?;
 
-        if !task.observing() && (self.conflicting_input(task) || self.missing_input(task)) {
+        if !task.monitored() && (self.conflicting_input(task) || self.missing_input(task)) {
             let error = if self.conflicting_input(task) {
                 krabb_core::task::ControlError::Identity
             } else {
@@ -408,14 +409,14 @@ impl Store {
         }
 
         if !(matches!(task.status, TaskStatus::Queued | TaskStatus::Waiting)
-            || task.observing()
+            || task.monitored()
                 && (task.status.stopping()
                     || matches!(
                         task.status,
                         TaskStatus::Paused | TaskStatus::Cancelled | TaskStatus::Blocked
                     )))
             || task.ready_at() > at
-            || task.notice.is_some() && !task.observing()
+            || task.notice.is_some() && !task.monitored()
         {
             return Err(std::io::Error::other("The background task is not ready."));
         }

@@ -251,7 +251,9 @@ fn a_lost_start_receipt_blocks_replay_and_accepts_a_late_fact_without_reviving_c
 
     // The worker may take the task once to ask the runner to recover the start; after that
     // attempt, whatever its answer, nothing claims it again.
-    recovered.recovered_operation(&run.id, &key).unwrap();
+    assert!(recovered.tasks[&run.id].recovering());
+
+    recovered.recovered_operation(&run.id, &key, false).unwrap();
 
     assert!(recovered.claim_task(&run.id, u64::MAX).is_err());
     assert!(recovered.check_task_step(&run.id, run.generation).is_err());
@@ -1776,7 +1778,7 @@ async fn a_lost_start_is_sent_again_once_only_where_the_runner_promises_the_same
 
         let task = fixture.context.sessions.lock().unwrap().tasks[&run.id].clone();
 
-        assert!(task.uncertain && task.observing());
+        assert!(task.uncertain && task.recovering());
 
         crate::operations::monitor(&fixture.context, &task, &Cancellation::new()).await.unwrap();
 
@@ -1789,7 +1791,26 @@ async fn a_lost_start_is_sent_again_once_only_where_the_runner_promises_the_same
             assert_eq!(task.status, TaskStatus::Waiting);
         } else {
             assert_eq!(task.status, TaskStatus::Blocked);
-            assert!(!task.observing(), "one refusal is enough to leave it for review");
+            assert!(!task.monitored(), "one refusal is enough to leave it for review");
         }
+    }
+}
+
+#[test]
+fn a_lost_start_a_person_cancelled_or_paused_is_never_sent_again() {
+    for action in [Action::Cancel, Action::Pause] {
+        let fixture = fixture();
+        let (run, _) = prepare(&fixture, true);
+        let path = fixture.context.home.join("data/sessions/index.json");
+
+        *fixture.context.sessions.lock().unwrap() = state::Store::load(path).unwrap();
+
+        assert!(fixture.context.sessions.lock().unwrap().tasks[&run.id].recovering());
+
+        control(&fixture, action);
+
+        let task = fixture.context.sessions.lock().unwrap().tasks[&run.id].clone();
+
+        assert!(!task.recovering() && !task.monitored(), "{action:?}: {:?}", task.status);
     }
 }
