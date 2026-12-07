@@ -47,6 +47,10 @@ krabb-plugin-runner = { path = "../krabb-plugins/runner" }
 tokio = { workspace = true, features = ["test-util"] }
 
 [[test]]
+name = "baseline"
+harness = false
+
+[[test]]
 name = "operations"
 harness = false
 

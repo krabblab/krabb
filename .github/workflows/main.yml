@@ -72,6 +72,13 @@ jobs:
     needs: test
     uses: ./.github/workflows/build.yml
 
+  # Main pushes record the reference load as a trend; pull requests skip it.
+  baseline:
+    name: Baseline
+    needs: test
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/baseline.yml
+
   integration:
     name: Integration
     needs: test
