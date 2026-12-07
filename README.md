@@ -158,7 +158,9 @@ client. Together they can use roughly **50-70 MiB of RAM** with remote inference
 with Codex and Telegram is around 70 MiB. CPU use is near zero while idle.
 Additional plugins and local model inference add their
 own resource needs. See the [resource guide](krabb-docs/resources.md) for basic
-sizing figures and what they include.
+sizing figures and what they include, and the
+[single-board computer guide](krabb-docs/single-board-computers.md) for a Raspberry Pi
+or another small board.
 
 ## Documentation
 
