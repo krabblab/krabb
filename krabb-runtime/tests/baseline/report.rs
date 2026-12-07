@@ -52,7 +52,7 @@ pub struct Recovery {
 pub struct Inference {
     /// The first reply, which loads the model.
     pub cold: u64,
-    pub warm: Spread,
+    pub warm: Option<Spread>,
 }
 
 #[derive(Debug, Serialize)]
@@ -72,7 +72,8 @@ pub struct Report {
     pub storage: Storage,
     pub recovery: Recovery,
     pub inference: Option<Inference>,
-    /// The least memory the system had available after any round, in KiB.
+    /// The least memory the system had available after any round, in KiB; sampled between
+    /// rounds, so a brief low while the model works can fall between samples.
     pub available: Option<u64>,
 }
 
@@ -136,7 +137,9 @@ impl Report {
 
         if let Some(inference) = &self.inference {
             text.push_str(&format!("{:<20} {} ms\n", "Cold inference", inference.cold));
-            text.push_str(&spread("Warm inference", &inference.warm));
+            if let Some(warm) = &inference.warm {
+                text.push_str(&spread("Warm inference", warm));
+            }
         }
 
         if let Some(available) = self.available {

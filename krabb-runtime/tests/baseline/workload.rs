@@ -23,7 +23,7 @@ pub struct Scale {
     pub rounds: usize,
     /// Seconds the host stays idle before and while idle use is sampled.
     pub idle: u64,
-    /// Minutes a soak keeps repeating the load after its rounds, or none.
+    /// Minutes a soak keeps repeating the load, its rounds included, or none.
     pub minutes: u64,
     pub pace: Pace,
 }
@@ -89,7 +89,7 @@ pub async fn run(scale: Scale) -> Report {
 
         load.add(round_of(&daemon, &scale, round * 1_000).await);
         rounds.push(process::sample(daemon.pid()));
-        available = available.min(process::available());
+        available = available.into_iter().chain(process::available()).min();
     }
 
     let peak = process::sample(daemon.pid());
@@ -128,8 +128,9 @@ fn inference(ledger: &[Entry]) -> Option<Inference> {
         .collect::<Vec<_>>();
 
     let cold = *took.first()?;
+    let warm = (took.len() > 1).then(|| Spread::of(took[1..].to_vec()));
 
-    Some(Inference { cold, warm: Spread::of(took[1..].to_vec()) })
+    Some(Inference { cold, warm })
 }
 
 async fn idle(daemon: &Daemon, seconds: u64) -> Idle {
@@ -275,13 +276,13 @@ async fn controls(daemon: &Daemon, scale: &Scale, base: usize) -> (Vec<u64>, Vec
         tokio::time::sleep(Duration::from_millis(scale.pace.step / 4)).await;
     }
 
-    resume_all(daemon).await;
+    resume_all(daemon, scale.limit()).await;
 
     (control, listing)
 }
 
-async fn resume_all(daemon: &Daemon) {
-    let deadline = Instant::now() + Duration::from_secs(30);
+async fn resume_all(daemon: &Daemon, limit: Duration) {
+    let deadline = Instant::now() + limit;
 
     // A pausing task becomes paused only once its step stops, so it is resumed after that.
     while Instant::now() < deadline {

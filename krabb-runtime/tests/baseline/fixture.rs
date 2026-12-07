@@ -93,9 +93,15 @@ impl Daemon {
 
         daemon.cli(&["init"]).await;
 
+        // A real model answers queued calls one at a time, so they may wait far longer than
+        // the default before the provider is free.
+        let queue = if pace.local.is_some() { "[inference]\nqueue_seconds=300\n" } else { "" };
+
         fs::write(
             daemon.home.join("config.toml"),
-            "provider='fixture'\nmodel='model'\napproval='auto'\n[clients.tui]\ntools=true\n",
+            format!(
+                "provider='fixture'\nmodel='model'\napproval='auto'\n{queue}[clients.tui]\ntools=true\n"
+            ),
         )
         .unwrap();
 
