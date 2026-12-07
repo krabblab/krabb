@@ -29,8 +29,9 @@ krabb api serve
   own.
 - A client gets no tools or shell unless you turn them on with
   `krabb config set clients.<id>.tools=true`, so by default it can only chat. Its
-  [grants](../../krabb-docs/configuration.md#remote-agents) choose between `read`
-  and `create`, and with presets configured, its `preset` decides as for any client.
+  [grants](../../krabb-docs/configuration.md#remote-agents) choose between `read`,
+  `create` and `commands`, and with presets configured, its `preset` decides as for any
+  client.
 - The server listens on `127.0.0.1:8790`. `--listen <address>` picks another, and an
   address other machines can reach also needs `--public`. Put a TLS reverse proxy in
   front of it then, because the plugin speaks plain HTTP.
@@ -45,6 +46,7 @@ krabb api serve
 | `DELETE /v1/tasks/<task>` | Cancel a task. |
 | `POST /v1/tasks/<task>/approve` | Approve the action a task waits on, sending its `approval` ID. |
 | `POST /v1/tasks/<task>/deny` | Deny it, the same way. |
+| `POST /v1/commands` | Run a read-only command, such as `/status`, with the `commands` grant. |
 | `GET /v1/approvals` | List the actions this client's tasks wait on. |
 | `GET /v1/conversations` | List this client's conversations, newest first. |
 | `GET /v1/conversations/<conversation>` | Read a conversation's messages. |
@@ -63,6 +65,18 @@ twice.
 curl -s http://127.0.0.1:8790/v1/messages \
   -H "Authorization: Bearer $KEY" \
   -d '{"agent": "assistant", "text": "Plan my Saturday.", "context": "weekend"}'
+```
+
+`POST /v1/commands` runs one read-only conversation command for a client granted
+`commands`: `/status`, `/help`, `/model` or `/model list`, `/plugin`, `/approvals`, and
+`/task` or `/task list`. It answers with the reply as `text` and as `reply` data
+(`title`, `branches`, `note`), the same reply channels show, so an app can draw it.
+Send the same `context` as your messages to ask about that conversation.
+
+```sh
+curl -s http://127.0.0.1:8790/v1/commands \
+  -H "Authorization: Bearer $KEY" \
+  -d '{"agent": "assistant", "text": "/status", "context": "weekend"}'
 ```
 
 ## OpenAI-Compatible Routes

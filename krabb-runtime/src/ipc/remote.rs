@@ -40,7 +40,7 @@ struct Caller {
     id: Option<String>,
 }
 
-const OPERATIONS: [Operation; 9] = [
+const OPERATIONS: [Operation; 10] = [
     Operation {
         name: "agents_list",
         description: "List the Krabb agents this client may reach.",
@@ -126,7 +126,100 @@ const OPERATIONS: [Operation; 9] = [
         input: || schema(json!({"conversation": {"type": "string"}}), &["conversation"]),
         run: conversation,
     },
+    Operation {
+        name: "command_run",
+        description: "Run a read-only conversation command, such as /status, /help, /model list, \
+                      /plugin, /approvals or /task list, in one of this client's conversations, \
+                      and read its reply as text and as data.",
+        grant: Grant::Commands,
+        mutates: false,
+        input: || {
+            schema(
+                json!({
+                    "agent": {"type": "string"},
+                    "text": {"type": "string"},
+                    "context": {"type": "string",
+                        "description": "The conversation, as agent_send names it."}
+                }),
+                &["agent", "text"],
+            )
+        },
+        run: deferred,
+    },
 ];
+
+/// Commands run asynchronously, so `command` serves `command_run` before this table is used.
+fn deferred(_: &State, _: Caller) -> io::Result<Value> {
+    Err(io::Error::other("command_run runs on the asynchronous path."))
+}
+
+/// Whether a remote caller may run the command TEXT names: only commands that read, never
+/// ones that change models, plugins, access or other people's work.
+fn readable(text: &str) -> bool {
+    let Some(invocation) = krabb_core::slash::parse(text) else { return false };
+    let arguments = invocation.arguments.trim();
+
+    invocation.unknown.is_none()
+        && match invocation.spec.name {
+            "help" => true,
+            "status" | "plugin" | "approvals" => arguments.is_empty(),
+            "model" | "task" => matches!(arguments, "" | "list"),
+            _ => false,
+        }
+}
+
+/// Runs a read-only conversation command for the caller, as `command.run` does for local
+/// clients, once its token, grant, agent and command allow it.
+pub(super) async fn command(request: &IpcRequest, state: &State) -> IpcResponse {
+    match prepared(&request.params, state) {
+        Ok(params) => {
+            let call = IpcRequest::call(request.id, "", "command.run", params);
+            let mut response = super::command(&call, state).await;
+
+            response.id = request.id;
+            response
+        }
+
+        Err(error) => IpcResponse::fail(
+            request.id,
+            crate::remote::code(&error.to_string()),
+            error.to_string(),
+        ),
+    }
+}
+
+/// The `command.run` parameters for a caller's `command_run`, or why it is refused.
+fn prepared(params: &Value, state: &State) -> io::Result<Value> {
+    let request: Call = serde_json::from_value(params.clone()).map_err(io::Error::other)?;
+    let client = client(state, &request.token)?;
+
+    if !crate::remote::holds(&state.config.clients[&client], Grant::Commands) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, UNPERMITTED));
+    }
+
+    let caller = Caller { client, arguments: request.arguments.unwrap_or_default(), id: None };
+    let request: Message = arguments(&caller)?;
+
+    if !state.config.clients[&caller.client].agents.contains(&request.agent)
+        || !state.config.agents.contains_key(&request.agent)
+    {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, UNGRANTED));
+    }
+
+    if !readable(&request.text) {
+        return Err(invalid("only read-only commands can run here"));
+    }
+
+    let context = request.context.unwrap_or_default();
+
+    if context.len() > CONTEXT_LIMIT {
+        return Err(invalid("the context must be at most 256 bytes"));
+    }
+
+    let session = self::session(&caller.client, &request.agent, &context);
+
+    Ok(json!({"client": caller.client, "session": session, "text": request.text}))
+}
 
 fn schema(properties: Value, required: &[&str]) -> Value {
     json!({"type": "object", "properties": properties, "required": required,
@@ -1006,5 +1099,104 @@ mod tests {
         assert_ne!(one, session("alpha", "writer", "context-1"));
         assert_ne!(one, session("alpha", "research", "context-2"));
         assert!(crate::valid(&session("alpha", "research", &"x".repeat(256))));
+    }
+
+    async fn command_run(state: &State, token: &str, text: &str) -> IpcResponse {
+        let params = json!({"token": token, "operation": "command_run",
+            "arguments": {"agent": "research", "context": "trip", "text": text}});
+
+        command(&IpcRequest::call(7, "", "remote.call", params), state).await
+    }
+
+    #[tokio::test]
+    async fn a_granted_client_runs_read_only_commands_and_reads_the_reply_as_data() {
+        let mut state = fixture("commands-granted");
+
+        state.config.clients.get_mut("alpha").unwrap().grants =
+            Some(vec![Grant::Read, Grant::Commands]);
+
+        let listed = catalog(&json!({"token": ALPHA}), &state).unwrap();
+
+        assert!(
+            listed["operations"].as_array().unwrap().iter().any(|op| op["name"] == "command_run")
+        );
+
+        let response = command_run(&state, ALPHA, "/help").await;
+        let result = response.result.unwrap_or_else(|| panic!("{:?}", response.error));
+
+        assert_eq!(response.id, 7);
+        assert_eq!(result["handled"], true);
+        assert!(!result["text"].as_str().unwrap().is_empty());
+        assert!(result["reply"]["title"].is_string(), "{result}");
+
+        let _ = std::fs::remove_dir_all(&state.home);
+    }
+
+    #[tokio::test]
+    async fn commands_need_their_own_grant_a_granted_agent_and_a_read_only_command() {
+        let mut state = fixture("commands-refused");
+
+        // A client from before grants existed keeps read and create, but not commands.
+        let legacy = command_run(&state, ALPHA, "/status").await.error.unwrap();
+
+        assert_eq!(legacy.message, UNPERMITTED);
+        assert!(
+            !catalog(&json!({"token": ALPHA}), &state).unwrap()["operations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|op| op["name"] == "command_run")
+        );
+
+        state.config.clients.get_mut("alpha").unwrap().grants = Some(vec![Grant::Commands]);
+        state.config.clients.get_mut("beta").unwrap().grants = Some(vec![Grant::Commands]);
+
+        for text in
+            ["/model other", "/access standard", "/plugin install x", "hello", "/task cancel 1"]
+        {
+            let refused = command_run(&state, ALPHA, text).await.error.unwrap();
+
+            assert!(refused.message.starts_with(INVALID), "{text}: {}", refused.message);
+        }
+
+        let ungranted = command_run(&state, BETA, "/status").await.error.unwrap();
+
+        assert_eq!(ungranted.message, UNGRANTED);
+        assert_eq!(
+            command_run(&state, "guess", "/status").await.error.unwrap().message,
+            UNAUTHORIZED
+        );
+
+        let _ = std::fs::remove_dir_all(&state.home);
+    }
+
+    #[test]
+    fn only_reading_forms_of_commands_are_readable() {
+        for text in [
+            "/help",
+            "/help model",
+            "/status",
+            "/model",
+            "/model list",
+            "/plugin",
+            "/approvals",
+            "/task",
+            "/task list",
+        ] {
+            assert!(readable(text), "{text}");
+        }
+
+        for text in [
+            "/model gpt",
+            "/task approve 1",
+            "/plugin remove x",
+            "/status now",
+            "/new",
+            "/access",
+            "/krabb nothing",
+            "plain text",
+        ] {
+            assert!(!readable(text), "{text}");
+        }
     }
 }
