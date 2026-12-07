@@ -21,19 +21,32 @@ pub const LEDGER: &str = "baseline.jsonl";
 /// Where the workload tells the model how long its replies take.
 pub const PACE: &str = "baseline-pace.json";
 
-/// How long the model takes for a foreground answer and for one background step.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+/// How long the model takes for a foreground answer and for one background step, or, with a
+/// local model, roughly how long its replies may take.
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Pace {
     pub answer: u64,
     pub step: u64,
+    #[serde(default)]
+    pub local: Option<Local>,
 }
 
-/// One model reply the ledger saw start.
+/// An OpenAI-compatible local model that answers and works instead of fixed waits.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Local {
+    pub url: String,
+    pub model: String,
+}
+
+/// One model reply the ledger saw start, or, with a local model, one inference that ended.
 #[derive(Debug, Deserialize)]
 pub struct Entry {
     pub at: u128,
     pub label: String,
     pub phase: String,
+    /// Milliseconds the local model spent on an `inferred` entry.
+    #[serde(default)]
+    pub took: u64,
 }
 
 pub fn now() -> u128 {
@@ -80,9 +93,15 @@ impl Daemon {
 
         daemon.cli(&["init"]).await;
 
+        // A real model answers queued calls one at a time, so they may wait far longer than
+        // the default before the provider is free.
+        let queue = if pace.local.is_some() { "[inference]\nqueue_seconds=300\n" } else { "" };
+
         fs::write(
             daemon.home.join("config.toml"),
-            "provider='fixture'\nmodel='model'\napproval='auto'\n[clients.tui]\ntools=true\n",
+            format!(
+                "provider='fixture'\nmodel='model'\napproval='auto'\n{queue}[clients.tui]\ntools=true\n"
+            ),
         )
         .unwrap();
 
@@ -196,6 +215,28 @@ impl Daemon {
         self.host.as_ref().and_then(Child::id).expect("The host is not running.")
     }
 
+    /// What a failed run needs to show: the tasks, the end of the daemon's log, and its stderr.
+    pub async fn diagnosis(&self) -> String {
+        let tasks = self.rpc("task.list", json!({})).await.map(|tasks| tasks.to_string());
+
+        let mut logs = fs::read_dir(self.home.join("logs"))
+            .map(|entries| entries.flatten().map(|entry| entry.path()).collect::<Vec<_>>())
+            .unwrap_or_default();
+
+        logs.sort();
+
+        let log = logs
+            .iter()
+            .filter(|path| path.is_file())
+            .filter_map(|path| fs::read_to_string(path).ok())
+            .collect::<String>();
+
+        let tail = log.lines().rev().take(80).collect::<Vec<_>>();
+        let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+
+        format!("Tasks: {tasks:?}\nDaemon log:\n{tail}\nStderr:\n{}", self.stderr())
+    }
+
     fn stderr(&self) -> String {
         fs::read_to_string(self.root.join("host.stderr")).unwrap_or_default()
     }
@@ -260,7 +301,11 @@ impl Daemon {
         .await;
 
         if reached.is_err() {
-            panic!("Timed out waiting for {label}: {:?}\n{}", self.ledger(), self.stderr());
+            panic!(
+                "Timed out waiting for {label}: {:?}\n{}",
+                self.ledger(),
+                self.diagnosis().await
+            );
         }
     }
 

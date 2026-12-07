@@ -19,6 +19,10 @@ const TEST: &str = "baseline::reference_load";
 /// harness instead.
 const OUTPUT: &str = "KRABB_BASELINE";
 
+/// The OpenAI-compatible base URL of a local model, such as `http://127.0.0.1:11434/v1`; set,
+/// the run is a soak against that model instead.
+const SOAK: &str = "KRABB_SOAK_MODEL";
+
 #[tokio::main(worker_threads = 2)]
 async fn main() -> ExitCode {
     let executable = std::env::current_exe().unwrap();
@@ -55,7 +59,12 @@ async fn main() -> ExitCode {
     print!("test {TEST} ... ");
 
     let output = std::env::var_os(OUTPUT);
-    let scale = if output.is_some() { workload::Scale::REFERENCE } else { workload::Scale::SMOKE };
+
+    let scale = match soak() {
+        Some(scale) => scale,
+        None if output.is_some() => workload::Scale::REFERENCE,
+        None => workload::Scale::SMOKE,
+    };
 
     let report = workload::run(scale).await;
 
@@ -67,6 +76,23 @@ async fn main() -> ExitCode {
     }
 
     ExitCode::SUCCESS
+}
+
+/// The soak the environment asks for, never on CI, where a local model would make the run slow
+/// and its numbers meaningless.
+fn soak() -> Option<workload::Scale> {
+    let url = std::env::var(SOAK).ok()?;
+
+    assert!(std::env::var_os("CI").is_none(), "The soak runs only outside CI.");
+
+    let model = std::env::var("KRABB_SOAK_MODEL_NAME")
+        .unwrap_or_else(|_| panic!("Set KRABB_SOAK_MODEL_NAME to the local model's name."));
+
+    let minutes = std::env::var("KRABB_SOAK_MINUTES").map_or(30, |minutes| {
+        minutes.parse().expect("KRABB_SOAK_MINUTES must be a whole number of minutes.")
+    });
+
+    Some(workload::Scale::soak(fixture::Local { url, model }, minutes))
 }
 
 /// Whether libtest-style ARGS select the test, so `cargo test <filter>` behaves as usual.

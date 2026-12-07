@@ -167,6 +167,18 @@ pub(crate) async fn answer(
 ) -> Result<tasks::Answer, PluginError> {
     let mut registry = tool_registry(plugins, tools_enabled, shell_enabled).await?;
 
+    if let (Some(workspace), Some(_)) = (workspace, &run) {
+        registry.workspace = Workspace::new(Arc::clone(&plugins.workspaces), workspace.into());
+
+        // A one-call provider holds its process while its tools run, so its steps take the
+        // workspace first, as they always have, and the two locks never meet in reverse order.
+        let parallel = provider.process.lock().await.as_ref().map_or(1, |process| process.parallel);
+
+        if parallel.min(plugins.config.concurrency.calls()) <= 1 {
+            registry.workspace.hold().await;
+        }
+    }
+
     let foreground = if let Some(workspace) = workspace.filter(|_| run.is_none()) {
         let mut store = sessions.lock().map_err(|_| state::POISONED)?;
 
@@ -208,6 +220,7 @@ pub(crate) async fn answer(
     let route = Arc::clone(&registry.route);
     let deferred = Arc::clone(&registry.deferred);
     let changed = Arc::clone(&registry.personality);
+    let held = registry.workspace.clone();
 
     let work = answer_with_registry(
         provider,
@@ -239,6 +252,9 @@ pub(crate) async fn answer(
     );
 
     let mut result = progress::pace(work, &route, &notices).await;
+
+    // Tool calls may keep registry copies, so the step's workspace lock ends here explicitly.
+    held.release().await;
 
     let finished: Result<bool, PluginError> = async {
         cleanup.finish().await?;
@@ -746,6 +762,10 @@ pub(crate) async fn answer_with_registry(
                 approved(&approval.tool, &approval.args)
             )
         } else {
+            if mutating(&approval.tool, &approval.args) {
+                registry.workspace.hold().await;
+            }
+
             sessions.lock().map_err(|_| state::POISONED)?.start_approval(&run, &approval.id)?;
 
             let output = execute_tool_with_registry(
@@ -874,6 +894,9 @@ pub(crate) async fn answer_with_registry(
                 *call,
                 queued,
                 deadline,
+                // A step holding its workspace never waits for a parallel slot that a step
+                // waiting for this workspace may hold.
+                if registry.workspace.holds() { 1 } else { plugins.config.concurrency.calls() },
             ) => result?,
         };
 
@@ -956,14 +979,29 @@ pub(crate) async fn answer_with_registry(
             deadline.min(generation_started + Duration::from_millis(limits.total_millis))
         });
 
-        let legacy_bound = if registry.execution == state::SessionKind::Task {
+        let fixed = if registry.execution == state::SessionKind::Task {
             routing::STEP_LIMIT
         } else {
             TURN_LIMIT
         };
 
+        // Tools and operations keep the fixed bound; only waiting on the model learns.
+        let legacy_bound = fixed;
+        let unattended = registry.execution == state::SessionKind::Task;
+        let ceiling = Duration::from_secs(plugins.config.inference.max_seconds);
+        let allowance = |fixed| {
+            plugins.inference.allowance(
+                &provider.hello.id,
+                model,
+                &profile,
+                fixed,
+                ceiling,
+                unattended,
+            )
+        };
+
         let reserved_millis = limits.map_or_else(
-            || remaining.min(legacy_bound.as_millis() as u64),
+            || remaining.min(allowance(fixed).as_millis() as u64),
             |limits| limits.total_millis,
         );
 
@@ -984,6 +1022,12 @@ pub(crate) async fn answer_with_registry(
             plugins.config.inference.task_policy(),
             (input_estimate, token_limit),
         )?;
+
+        // Reserved last, so a request refused above never holds part of the day's tokens.
+        let reserved_tokens = plugins
+            .inference
+            .reserve(plugins.config.inference.day_tokens, input_estimate)
+            .map_err(accounting::Blocked)?;
 
         let mut accounting_deadline = generation_started + Duration::from_millis(reserved_millis);
         let mut generation_deadline = generation_deadline.min(accounting_deadline);
@@ -1131,11 +1175,11 @@ pub(crate) async fn answer_with_registry(
         let mut receiver_closed = false;
 
         let reply = loop {
-            let legacy = if compaction && *kind.borrow() == routing::Kind::Fast {
+            let legacy = allowance(if compaction && *kind.borrow() == routing::Kind::Fast {
                 TURN_LIMIT
             } else {
                 kind.borrow().limit()
-            };
+            });
 
             let active_deadline = if adaptive {
                 generation_deadline
@@ -1263,6 +1307,8 @@ pub(crate) async fn answer_with_registry(
                         .map_err(|_| state::POISONED)?
                         .release_tokens(&run.id, input_estimate)?;
 
+                    plugins.inference.settle(&reserved_tokens, 0);
+
                     if let Some(account) = &mut account {
                         account.complete()?;
                     }
@@ -1286,14 +1332,23 @@ pub(crate) async fn answer_with_registry(
             account.complete()?;
         }
 
-        if let Some(run) = &registry.run {
-            let produced = parsed
-                .events
-                .iter()
-                .fold(krabb_core::context::text_tokens(&parsed.text), |sum, event| {
-                    sum.saturating_add(output_tokens(event))
-                });
+        let produced = parsed
+            .events
+            .iter()
+            .fold(krabb_core::context::text_tokens(&parsed.text), |sum, event| {
+                sum.saturating_add(output_tokens(event))
+            });
 
+        // Reported counts win; a provider that reports none is charged the host's estimates.
+        plugins.inference.settle(
+            &reserved_tokens,
+            parsed
+                .input
+                .unwrap_or(input_estimate)
+                .saturating_add(parsed.output.unwrap_or(produced)),
+        );
+
+        if let Some(run) = &registry.run {
             sessions.lock().map_err(|_| state::POISONED)?.settle_tokens(
                 &run.id,
                 (input_estimate, produced),
@@ -1468,6 +1523,11 @@ pub(crate) async fn answer_with_registry(
 
             if cancelled(sessions, session)? {
                 return Err("The turn was cancelled.".into());
+            }
+
+            // A change waits for its workspace before its time starts counting.
+            if mutating(name, args) && name != routing::NAME {
+                registry.workspace.hold().await;
             }
 
             let tool_deadline = operation_deadline.min(tokio::time::Instant::now() + legacy_bound);

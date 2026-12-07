@@ -28,6 +28,8 @@ const FAST_OUTPUT: u64 = 512;
 /// The default most `/task extend` may raise one task's inference allowance to: one day.
 const TASK_CEILING_SECONDS: u64 = 86_400;
 const OUTPUT: u64 = 1_024;
+/// Recent calls an allowance learns from, so a model that got faster sheds old slow calls.
+const RECENT: usize = 16;
 pub(crate) const WINDOW_OUTPUT: u64 = 2_048;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -38,6 +40,9 @@ pub(crate) struct Config {
     pub task_seconds: Option<u64>,
     pub task_ceiling_seconds: u64,
     pub task_tokens: Option<u64>,
+    /// Input and output tokens all calls may use in one local day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub day_tokens: Option<u64>,
 }
 
 impl Default for Config {
@@ -48,6 +53,7 @@ impl Default for Config {
             task_seconds: None,
             task_ceiling_seconds: TASK_CEILING_SECONDS,
             task_tokens: None,
+            day_tokens: None,
         }
     }
 }
@@ -64,8 +70,8 @@ impl Config {
             ));
         }
 
-        if self.task_tokens == Some(0) {
-            return Err("Task token allowance must be a positive number of tokens.".into());
+        if self.task_tokens == Some(0) || self.day_tokens == Some(0) {
+            return Err("Token allowances must be a positive number of tokens.".into());
         }
 
         if self.task_seconds.is_some_and(|seconds| seconds == 0 || seconds > u64::MAX / 1_000) {
@@ -110,12 +116,33 @@ impl Config {
 struct Snapshot {
     version: u64,
     entries: BTreeMap<String, Series>,
+    #[serde(default)]
+    spent: Spent,
+}
+
+/// Tokens a call reserved on one local day.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Reserved {
+    day: String,
+    tokens: u64,
+}
+
+/// The tokens calls used on one local day.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Spent {
+    day: String,
+    tokens: u64,
 }
 
 impl Default for Snapshot {
     fn default() -> Self {
-        Self { version: VERSION, entries: BTreeMap::new() }
+        Self { version: VERSION, entries: BTreeMap::new(), spent: Spent::default() }
     }
+}
+
+fn today() -> String {
+    jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::system()).date().to_string()
 }
 
 pub(crate) struct History {
@@ -338,11 +365,109 @@ impl History {
         Ok(Some(limits))
     }
 
+    /// The history key of PROVIDER's MODEL. A provider without negotiated execution still gets
+    /// one, so the host learns how long its calls take.
     fn key(provider: &str, model: &str, profile: &krabb_core::context::Profile) -> Option<String> {
-        let execution = profile.execution.as_ref()?;
-        let data =
-            serde_json::to_vec(&(provider, model, &execution.identity, profile.window)).ok()?;
+        let data = match profile.execution.as_ref() {
+            Some(execution) => {
+                serde_json::to_vec(&(provider, model, &execution.identity, profile.window)).ok()?
+            }
+
+            None => serde_json::to_vec(&("observed", provider, model)).ok()?,
+        };
+
         Some(crate::digest::sha256(data))
+    }
+
+    /// Reserves ESTIMATE tokens of today's CAP, the optional daily allowance, for a call,
+    /// refusing it when they do not fit. Reserving up front keeps calls that run at once from
+    /// passing the cap together; the call settles the reservation with what it used, and one
+    /// that fails stays charged its estimate.
+    pub fn reserve(&self, cap: Option<u64>, estimate: u64) -> Result<Reserved, String> {
+        let mut data = self.data.lock().map_err(|_| "The token account is unavailable.")?;
+        let day = today();
+
+        if data.spent.day != day {
+            data.spent = Spent { day, tokens: 0 };
+        }
+
+        let spent = data.spent.tokens;
+
+        if let Some(cap) = cap
+            && spent.saturating_add(estimate) > cap
+        {
+            return Err(format!(
+                "Today's calls used {spent} of the {cap} tokens inference.day_tokens allows, too \
+                 few for this request. Try again after midnight or raise inference.day_tokens."
+            ));
+        }
+
+        data.spent.tokens = spent.saturating_add(estimate);
+
+        Ok(Reserved { day: data.spent.day.clone(), tokens: estimate })
+    }
+
+    /// Replaces a call's RESERVED tokens with the tokens it USED. A reservation from an earlier
+    /// day is already gone with that day, so only the usage counts then.
+    pub fn settle(&self, reserved: &Reserved, used: u64) {
+        let Ok(mut data) = self.data.lock() else { return };
+
+        let day = today();
+
+        if data.spent.day != day {
+            data.spent = Spent { day, tokens: 0 };
+        }
+
+        let held = if data.spent.day == reserved.day { reserved.tokens } else { 0 };
+
+        data.spent.tokens = data.spent.tokens.saturating_sub(held).saturating_add(used);
+
+        drop(data);
+
+        if let Some(writer) = &self.writer {
+            let _ = writer.try_send(());
+        }
+    }
+
+    /// How long a call to PROVIDER's MODEL may run when its plugin negotiates no deadlines.
+    /// FIXED applies until the host has timed the model; then the allowance makes room for twice
+    /// the slowest recent call that finished, so a slow local model gets the time it needs. With
+    /// TIMEOUTS, for unattended work, a call that ran out also grows the next one by half, so a
+    /// model too slow to ever finish within FIXED still gets there. It never drops below FIXED
+    /// nor passes CEILING.
+    pub fn allowance(
+        &self,
+        provider: &str,
+        model: &str,
+        profile: &krabb_core::context::Profile,
+        fixed: Duration,
+        ceiling: Duration,
+        timeouts: bool,
+    ) -> Duration {
+        let learned = Self::key(provider, model, profile).and_then(|key| {
+            let data = self.data.lock().ok()?;
+
+            data.entries
+                .get(&key)?
+                .samples()
+                .iter()
+                .rev()
+                .take(RECENT)
+                .filter_map(|sample| match sample.outcome {
+                    Outcome::Complete => Some(sample.elapsed_millis.saturating_mul(2)),
+
+                    Outcome::TimedOut if timeouts => {
+                        Some(sample.elapsed_millis.saturating_mul(3) / 2)
+                    }
+
+                    _ => None,
+                })
+                .max()
+        });
+
+        let learned = Duration::from_millis(learned.unwrap_or(0));
+
+        learned.max(fixed).min(ceiling.max(fixed))
     }
 
     pub fn plan(

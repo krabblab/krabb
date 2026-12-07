@@ -1,12 +1,14 @@
 CARGO ?= cargo
 BASELINE ?= target/baseline.json
+SOAK ?= target/soak.json
+SOAK_MINUTES ?= 30
 JOBS ?= 2
 COVERAGE_PROFILE ?= full
 BASE ?= origin/main
 comma := ,
 .DEFAULT_GOAL := all
 .PHONY: all help install hooks precommit fmt spacing clippy check test coverage build release \
-        bump metrics baseline ci revloop secloop testloop contribloop loops gate
+        bump metrics baseline soak ci revloop secloop testloop contribloop loops gate
 
 all: build
 	$(MAKE) install
@@ -28,6 +30,7 @@ help:
 	@printf '%s\n' '  bump      Plan and apply release version bumps (BUMP_ARGS=--unstable,tools)'
 	@printf '%s\n' '  metrics   Report source and test counts'
 	@printf '%s\n' '  baseline  Measure the reference load in release mode (BASELINE=report path)'
+	@printf '%s\n' '  soak      Run the load against a local model (SOAK_URL, SOAK_MODEL, SOAK_MINUTES)'
 	@printf '%s\n' '  ci        Run local preflight, then the non-release CI pipeline with act'
 	@printf '%s\n' '  revloop   Run independent reviews until verified clean'
 	@printf '%s\n' '  secloop   Audit and remediate validated security weaknesses'
@@ -78,6 +81,13 @@ metrics:
 baseline:
 	CARGO_BUILD_JOBS=$(JOBS) KRABB_BASELINE="$(abspath $(BASELINE))" $(CARGO) test --release \
 		--locked -p krabb-runtime --test baseline
+
+soak:
+	@test -n "$(SOAK_URL)" && test -n "$(SOAK_MODEL)" \
+		|| { printf '%s\n' 'Set SOAK_URL and SOAK_MODEL, such as SOAK_URL=http://127.0.0.1:11434/v1.' >&2; exit 2; }
+	CARGO_BUILD_JOBS=$(JOBS) KRABB_BASELINE="$(abspath $(SOAK))" KRABB_SOAK_MODEL="$(SOAK_URL)" \
+		KRABB_SOAK_MODEL_NAME="$(SOAK_MODEL)" KRABB_SOAK_MINUTES="$(SOAK_MINUTES)" \
+		$(CARGO) test --release --locked -p krabb-runtime --test baseline
 
 ci:
 	bash krabb-ci/ci.sh

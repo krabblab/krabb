@@ -676,6 +676,7 @@ async fn compact(host: &Host<'_>, caller: &Caller<'_>) -> Result<String, PluginE
         host.call,
         &cleanup,
         host.plugins.config.inference.task_millis(),
+        (&host.plugins.inference, host.plugins.config.inference.day_tokens),
     );
 
     let summary = interruptible(host, &cleanup, summary).await;
@@ -879,6 +880,7 @@ async fn change(
             &cleanup,
             inference.task_millis(),
             std::time::Duration::from_secs(inference.queue_seconds),
+            host.plugins.config.concurrency.calls(),
         ));
 
         let text = match interruptible(host, &cleanup, reply).await {

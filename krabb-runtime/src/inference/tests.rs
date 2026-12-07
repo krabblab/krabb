@@ -354,7 +354,10 @@ async fn traces_record_known_outcomes_and_preserve_unknown_usage_exactly_once() 
     legacy.execution = None;
     drop(history.trace("fixture", "model", &legacy));
 
-    assert_eq!(history.samples().len(), 6);
+    // A provider without negotiated deadlines is timed too, so its allowance can grow.
+
+    assert_eq!(history.samples().len(), 7);
+    assert_eq!(history.samples().last().unwrap().outcome, Outcome::Interrupted);
 
     let trace = history.trace("fixture", "model", &profile());
 
@@ -363,9 +366,12 @@ async fn traces_record_known_outcomes_and_preserve_unknown_usage_exactly_once() 
 
     let samples = history.samples();
 
-    assert_eq!(samples.len(), 7);
-    assert_eq!(samples.last().unwrap().elapsed_millis, execution::MAX_MILLIS);
-    assert_eq!(samples.last().unwrap().outcome, Outcome::Interrupted);
+    // Samples of every model are listed together, so the bounded one is found, not taken last.
+
+    assert_eq!(samples.len(), 8);
+
+    assert!(samples.iter().any(|sample| sample.elapsed_millis == execution::MAX_MILLIS
+        && sample.outcome == Outcome::Interrupted));
 }
 
 #[tokio::test(start_paused = true)]
@@ -534,4 +540,105 @@ fn a_turn_denied_search_tells_the_provider_so_even_without_other_limits() {
     let Request::Call { params, .. } = &bounded else { unreachable!() };
 
     assert_eq!(params["generation"], json!({"output": 64, "summary": false, "search": false}));
+}
+
+#[test]
+fn allowances_start_fixed_then_grow_for_slow_models_within_the_ceiling() {
+    let history = History::default();
+    let plain = krabb_core::context::Profile { execution: None, ..profile() };
+    let fixed = Duration::from_secs(300);
+    let ceiling = Duration::from_secs(3_600);
+
+    let reply = ModelReply {
+        text: String::new(),
+        stop: "stop".into(),
+        input: None,
+        output: None,
+        context_usage: None,
+        events: Vec::new(),
+        timing: None,
+    };
+
+    assert_eq!(history.allowance("local", "slow", &plain, fixed, ceiling, false), fixed);
+
+    history.observe("local", "slow", &plain, &reply, Duration::from_secs(20));
+
+    // A fast model keeps the fixed allowance rather than a tighter one.
+
+    assert_eq!(history.allowance("local", "slow", &plain, fixed, ceiling, false), fixed);
+
+    history.observe("local", "slow", &plain, &reply, Duration::from_secs(400));
+
+    assert_eq!(
+        history.allowance("local", "slow", &plain, fixed, ceiling, false),
+        Duration::from_secs(800)
+    );
+
+    assert_eq!(history.allowance("local", "other", &plain, fixed, ceiling, false), fixed);
+
+    history.observe("local", "slow", &plain, &reply, Duration::from_secs(3_000));
+
+    assert_eq!(history.allowance("local", "slow", &plain, fixed, ceiling, false), ceiling);
+}
+
+#[test]
+fn the_daily_token_allowance_reserves_settles_and_renews_on_a_new_day() {
+    let history = History::default();
+
+    let unlimited = history.reserve(None, 5_000).unwrap();
+
+    history.settle(&unlimited, 0);
+
+    let first = history.reserve(Some(1_000), 600).unwrap();
+
+    // A second call admitted at once cannot pass the cap with the first one's reservation.
+
+    assert!(history.reserve(Some(1_000), 600).unwrap_err().contains("raise inference.day_tokens"));
+
+    history.settle(&first, 300);
+
+    assert!(history.reserve(Some(1_000), 700).is_ok());
+
+    let yesterday = history.reserve(Some(5_000), 100).unwrap();
+
+    history.data.lock().unwrap().spent.day = "2000-01-01".into();
+
+    let today = history.reserve(Some(1_000), 900).unwrap();
+
+    // A call reserved before midnight never cancels one reserved after it.
+    history.settle(&Reserved { day: "2000-01-01".into(), ..yesterday }, 50);
+
+    assert_eq!(history.data.lock().unwrap().spent.tokens, 950);
+
+    history.settle(&today, 900);
+
+    assert_eq!(history.data.lock().unwrap().spent.tokens, 950);
+}
+
+#[test]
+fn unattended_work_grows_its_allowance_from_timeouts_but_chats_do_not() {
+    let history = History::default();
+    let plain = krabb_core::context::Profile { execution: None, ..profile() };
+    let fixed = Duration::from_secs(600);
+    let ceiling = Duration::from_secs(3_600);
+    let key = History::key("local", "slow", &plain).unwrap();
+
+    history.record(
+        key,
+        policy::Sample {
+            outcome: Outcome::TimedOut,
+            at: unix_seconds(),
+            input: None,
+            output: None,
+            elapsed_millis: 600_000,
+            timing: None,
+        },
+    );
+
+    assert_eq!(
+        history.allowance("local", "slow", &plain, fixed, ceiling, true),
+        Duration::from_secs(900)
+    );
+
+    assert_eq!(history.allowance("local", "slow", &plain, fixed, ceiling, false), fixed);
 }

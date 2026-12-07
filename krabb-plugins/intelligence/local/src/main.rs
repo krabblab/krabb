@@ -6,7 +6,7 @@ use krabb_core::{
     Error,
     context::{Profile, Window},
     failure::Kind,
-    plugin::{Emitter, serve_events_concurrent},
+    plugin::{Emitter, serve_events_parallel},
     types::{Capability, CommandSpec, Hello, ModelRequest, Protocol, Request, Response},
 };
 
@@ -35,7 +35,8 @@ async fn plugin_main() -> krabb_core::Result<()> {
     let configured = std::env::var("KRABB_LOCAL_URL").unwrap_or_default();
     let server = std::sync::Arc::new(server::Server::new(&configured, server::KNOWN));
 
-    serve_events_concurrent(
+    // A local server usually runs one model in this machine's memory, so calls take turns.
+    serve_events_parallel(
         Hello {
             formats: vec![],
             protocol: Protocol::CURRENT,
@@ -48,6 +49,7 @@ async fn plugin_main() -> krabb_core::Result<()> {
                 interactive: false,
             }],
         },
+        1,
         move |request, emitter| {
             let client = client.clone();
             let server = std::sync::Arc::clone(&server);

@@ -85,6 +85,9 @@ queue_seconds = 60
 [operations]
 max_seconds = 86400
 
+[concurrency]
+preset = "standard"
+
 [scheduler]
 timezone = "Europe/Rome"
 missed = "skip"
@@ -96,6 +99,20 @@ keep = 7
 Channel IDs cannot reuse a built-in client name (`tui` or `cli`), and the CLI
 shares data under visibility rules only when `[clients.cli]` is configured.
 
+Optional `[concurrency]` settings bound how much work runs at once. Pick a `preset`:
+`minimal` runs one thing at a time for small boards, `standard` (the default) follows
+the machine's CPU cores, and `parallel` gives large machines more room. Any of these
+values set beside the preset overrides it, each from 1 to 64:
+
+- `workers`: steps that run at once for foreground requests, and as many again for
+  background tasks, so busy background work never holds back a question.
+- `schedules`: scheduled runs at once.
+- `calls`: model calls at once on each provider, up to the 4 a plugin accepts.
+  `local` and a local Ollama server accept one call at a time.
+
+Steps that only read and answer run side by side; a step that changes files or runs
+commands holds its workspace until it ends, so changes in one workspace never mix.
+
 Optional `operations.max_seconds` bounds how long an accepted external operation
 may stay active, independently of inference (unset by default). Past it, the host
 requests cancellation once where the backend supports it, keeps inspecting the
@@ -105,8 +122,11 @@ for a decision instead of continuing automatically.
 `inference.max_seconds` bounds a request's active envelope (1–86400 seconds,
 default 3600); `queue_seconds` bounds provider admission wait (1–300, default 60).
 The request also retains its caller deadline. These settings do not create a
-lifetime deadline for durable tasks. Providers without negotiated deadline support
-retain their legacy class limits.
+lifetime deadline for durable tasks. A provider without negotiated deadlines starts with
+fixed limits per request class; once Krabb has timed a model, the wait for it makes room
+for twice its slowest recent call, so a slow local model gets the time it needs. Background
+steps that ran out also grow the next wait by half. The wait stays within `max_seconds`
+unless that is below the fixed limit; tools keep their fixed limits.
 
 If the predicted inference cannot fit the admitted envelope, the saved task blocks
 before generation with a reason to split the request or change its authorized
@@ -125,6 +145,13 @@ limit, so the last admitted step's output can exceed the cap; the task then bloc
 before its next step. A request without a saved task keeps no account; it is refused
 only when its estimated input alone reaches the allowance. Currency cost is not
 estimated: provider prices are not reported.
+
+Optional `inference.day_tokens` caps the input and output tokens the daemon's calls use
+in one local day. Each call reserves its estimated input first, so a request that would
+exceed the cap is refused until midnight; its output is counted once it finishes, so the
+last call of the day can go over. Reported counts are used, and host estimates when a
+provider reports none; a call that fails stays charged its estimate. `krabb ask` runs
+outside the daemon and is not counted.
 
 Optional `inference.task_seconds` caps cumulative inference admission for each saved
 host task. It is unset by default. The task retains its captured allowance across
