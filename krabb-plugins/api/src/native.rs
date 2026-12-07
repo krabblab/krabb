@@ -72,7 +72,13 @@ pub(crate) async fn steer(
 
     let arguments = json!({"task": task, "instruction": instruction});
 
-    pass(stream, context, token, "task_steer", arguments).await
+    // An Idempotency-Key makes a retried steer add its instruction only once.
+    let id = request.idempotency.clone().unwrap_or_else(host::unique);
+
+    match host::operation(&context.emitter, token, "task_steer", arguments, Some(&id)).await {
+        Ok(value) => http::reply(stream, 200, &value).await,
+        Err(fault) => http::fault(stream, &fault).await,
+    }
 }
 
 /// Approves or denies the approval a task waits on, named by the ID the caller read, then

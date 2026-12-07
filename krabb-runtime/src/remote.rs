@@ -30,6 +30,10 @@ pub(crate) const ENDED: &str = "The task has already ended.";
 
 pub(crate) const IDLE: &str = "The task is not waiting on an approval.";
 
+/// The start of every refusal for a control the task's state does not allow now, such as
+/// resuming a task that is still pausing.
+pub(crate) const REFUSED: &str = "The task cannot take that now";
+
 /// Another client's conversation reads as missing, like its tasks.
 pub(crate) const UNSEEN: &str = "Conversation not found.";
 
@@ -47,6 +51,7 @@ pub(crate) fn code(message: &str) -> i64 {
         UNGRANTED => -32003,
         MISSING => -32004,
         ENDED | IDLE => -32002,
+        _ if message.starts_with(REFUSED) => -32002,
         UNSEEN => -32004,
         UNPERMITTED => -32005,
         UNKNOWN => -32602,

@@ -11,7 +11,8 @@ use super::*;
 
 use crate::{
     remote::{
-        ENDED, Grant, IDLE, INVALID, MISSING, UNAUTHORIZED, UNGRANTED, UNKNOWN, UNPERMITTED, UNSEEN,
+        ENDED, Grant, IDLE, INVALID, MISSING, REFUSED, UNAUTHORIZED, UNGRANTED, UNKNOWN,
+        UNPERMITTED, UNSEEN,
     },
     sharing::Principal,
     state::TaskStatus,
@@ -144,8 +145,9 @@ const OPERATIONS: [Operation; 13] = [
     },
     Operation {
         name: "task_steer",
-        description: "Give a task this client started a new instruction; it pauses safely and \
-                      continues with it.",
+        description: "Add an instruction to a task this client started. A running task pauses \
+                      safely and continues with it; a paused one keeps it until resumed. A \
+                      request ID makes a retry add it only once.",
         grant: Grant::Control,
         mutates: true,
         input: || {
@@ -762,14 +764,27 @@ fn control(
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, ENDED));
         }
 
+        // A caller's request ID names the control, so a retried steer is applied once.
+        let name = match &caller.id {
+            Some(request) => digest(&format!("{}\0{request}", caller.client), 12),
+            None => task.revision.to_string(),
+        };
+
         let command = krabb_core::task::Command {
-            id: format!("remote-{action:?}-{}", task.revision).to_lowercase(),
+            id: format!("remote-{action:?}-{name}").to_lowercase(),
             action,
             revision: task.revision,
             instruction,
         };
 
-        store.control_task(id, &command)
+        // A retry finds the control already applied, at the revision it had then.
+        if task.commands.iter().any(|receipt| receipt.command.id == command.id) {
+            return Ok(());
+        }
+
+        store.control_task(id, &command).map(|_| ()).map_err(|error| {
+            io::Error::new(io::ErrorKind::PermissionDenied, format!("{REFUSED}: {error}"))
+        })
     })?;
 
     // Read back by the task alone, since a steer's caller also carries its instruction.
@@ -1350,6 +1365,26 @@ mod tests {
         let blank = run(&state, ALPHA, "task_steer", json!({"task": id, "instruction": " "}));
 
         assert!(blank.unwrap_err().to_string().starts_with(INVALID));
+
+        let early = run(&state, ALPHA, "task_resume", json!({"task": id})).unwrap_err().to_string();
+
+        assert!(early.starts_with(REFUSED), "{early}");
+        assert_eq!(crate::remote::code(&early), -32002);
+
+        let retried = |instruction: &str| {
+            call(
+                &json!({"token": ALPHA, "operation": "task_steer", "id": "steer-1",
+                    "arguments": {"task": id, "instruction": instruction}}),
+                &state,
+            )
+        };
+
+        retried("Also book a hotel.").unwrap();
+        retried("Also book a hotel.").unwrap();
+
+        let instruction = state.sessions.lock().unwrap().tasks[&id].instruction.clone();
+
+        assert_eq!(instruction.matches("Also book a hotel.").count(), 1, "{instruction}");
 
         state.sessions.lock().unwrap().tasks.get_mut(&id).unwrap().status = TaskStatus::Completed;
 
