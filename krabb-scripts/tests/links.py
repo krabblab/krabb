@@ -34,6 +34,15 @@ class LinkTests(unittest.TestCase):
             'docs/b.md': '# B\n\n## Usage\n\n[back](../a.md)\n',
         }), [])
 
+    def test_llms_txt_links_to_main_are_checked_as_local_files(self):
+        main = 'https://github.com/krabblab/krabb/blob/main/'
+
+        self.assertEqual(self.check({
+            'llms.txt': f'# Krabb\n\n- [Docs]({main}docs/b.md): fine\n'
+                        f'- [Gone]({main}docs/gone.md): missing\n',
+            'docs/b.md': '# B\n',
+        }), [f'llms.txt:4: missing {main}docs/gone.md'])
+
     def test_missing_files_and_anchors_fail(self):
         self.assertEqual(self.check({
             'a.md': '# A\n\n[gone](gone.md)\n[anchor](b.md#nope)\n',

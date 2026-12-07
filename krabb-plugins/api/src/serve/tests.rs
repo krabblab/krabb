@@ -37,6 +37,10 @@ fn answers(method: &str, params: &Value) -> krabb_test::host::Answer {
         "task_approve" => Ok(json!({"task": arguments["task"], "state": "running",
             "approval": null})),
 
+        "command_run" => Ok(json!({"handled": true, "text": "Status", "reply":
+            {"title": "Status", "agent": arguments["agent"], "command": arguments["text"],
+            "context": arguments["context"]}})),
+
         _ => Err((-32602, "This operation does not exist.".into())),
     }
 }
@@ -345,6 +349,25 @@ async fn the_other_native_routes_pass_through_to_krabb() {
     let named = json!({"approval": "approval-1"}).to_string();
 
     let (status, _) = exchange(&address, "POST", "/v1/tasks/task-2/deny", &bearer(), &named).await;
+
+    assert_eq!(status, 400);
+}
+
+#[tokio::test]
+async fn a_command_runs_as_command_run_and_answers_its_reply_as_data() {
+    let address = server(100).await;
+    let body = json!({"agent": "research", "text": "/status", "context": "trip"}).to_string();
+
+    let (status, reply) = exchange(&address, "POST", "/v1/commands", &bearer(), &body).await;
+
+    assert_eq!(status, 200, "{reply}");
+
+    let reply: Value = serde_json::from_str(&reply).unwrap();
+
+    assert_eq!(reply["reply"]["command"], "/status");
+    assert_eq!(reply["reply"]["context"], "trip");
+
+    let (status, _) = exchange(&address, "POST", "/v1/commands", &bearer(), "{}").await;
 
     assert_eq!(status, 400);
 }

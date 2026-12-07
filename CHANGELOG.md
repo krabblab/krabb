@@ -20,6 +20,7 @@ Semantic Versioning.
 - Give slow local models the time they need.
 - Cap daily tokens with `inference.day_tokens`.
 - Pause, resume, and cancel scheduled runs with `/task`; they continue after a restart.
+- Let API clients granted `commands` run read-only commands such as `/status`.
 
 ### Changed
 
