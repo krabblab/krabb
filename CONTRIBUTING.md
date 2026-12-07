@@ -185,6 +185,8 @@ supports Bash, Fish, PowerShell, and Zsh through `clap_complete`.
 - Keep filesystem access confined, shell disabled by default, and secrets out
   of logs, manifests, issues, and planning files.
 - Never add telemetry or commit credentials.
+- Update [llms.txt](llms.txt) whenever the positioning, the docs map, or the supported
+  providers, channels, or protocols change, so AI assistants describe Krabb as it is.
 - Keep [Compatibility](COMPATIBILITY.md) as simple checkbox tables for basic
   functionality per operating system and architecture. Keep the
   [functional test matrix](FUNCTIONAL.md) as one tested checkbox per user-testable
@@ -237,7 +239,7 @@ with the issue forms:
   `release`, or `documentation`.
 
 Each [ROADMAP](ROADMAP.md) release has a milestone with the same name, such as
-`v0.3 | Media`. The roadmap stays the plan; its milestone tracks the work. When a
+`v0.3 | Keen Eyestalk`. The roadmap stays the plan; its milestone tracks the work. When a
 milestone closes, update the roadmap and changelog.
 
 ## Pull Requests
