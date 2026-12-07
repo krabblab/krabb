@@ -71,7 +71,9 @@ curl -s http://127.0.0.1:8790/v1/messages \
 `commands`: `/status`, `/help`, `/model` or `/model list`, `/plugin`, `/approvals`, and
 `/task` or `/task list`. It answers with the reply as `text` and as `reply` data
 (`title`, `branches`, `note`), the same reply channels show, so an app can draw it.
-Send the same `context` as your messages to ask about that conversation.
+Send the same `context` as your messages to ask about that conversation. `/plugin`
+and `/model list` show what this Krabb has installed, so grant `commands` only to
+clients you trust with that.
 
 ```sh
 curl -s http://127.0.0.1:8790/v1/commands \

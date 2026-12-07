@@ -141,15 +141,15 @@ const OPERATIONS: [Operation; 10] = [
                     "context": {"type": "string",
                         "description": "The conversation, as agent_send names it."}
                 }),
-                &["agent", "text"],
+                &["agent", "text", "context"],
             )
         },
-        run: deferred,
+        run: asynchronous,
     },
 ];
 
 /// Commands run asynchronously, so `command` serves `command_run` before this table is used.
-fn deferred(_: &State, _: Caller) -> io::Result<Value> {
+fn asynchronous(_: &State, _: Caller) -> io::Result<Value> {
     Err(io::Error::other("command_run runs on the asynchronous path."))
 }
 
@@ -174,10 +174,8 @@ pub(super) async fn command(request: &IpcRequest, state: &State) -> IpcResponse 
     match prepared(&request.params, state) {
         Ok(params) => {
             let call = IpcRequest::call(request.id, "", "command.run", params);
-            let mut response = super::command(&call, state).await;
 
-            response.id = request.id;
-            response
+            super::command(&call, state).await
         }
 
         Err(error) => IpcResponse::fail(
@@ -200,25 +198,25 @@ fn prepared(params: &Value, state: &State) -> io::Result<Value> {
     let caller = Caller { client, arguments: request.arguments.unwrap_or_default(), id: None };
     let request: Message = arguments(&caller)?;
 
-    if !state.config.clients[&caller.client].agents.contains(&request.agent)
-        || !state.config.agents.contains_key(&request.agent)
-    {
+    let granted = state.config.clients[&caller.client].agents.contains(&request.agent);
+
+    let Some(agent) = state.config.agents.get(&request.agent).filter(|_| granted) else {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, UNGRANTED));
-    }
+    };
 
     if !readable(&request.text) {
         return Err(invalid("only read-only commands can run here"));
     }
 
-    let context = request.context.unwrap_or_default();
-
-    if context.len() > CONTEXT_LIMIT {
-        return Err(invalid("the context must be at most 256 bytes"));
-    }
+    let context = match request.context {
+        Some(context) if !context.is_empty() && context.len() <= CONTEXT_LIMIT => context,
+        _ => return Err(invalid("the context must be 1 to 256 bytes, as agent_send names it")),
+    };
 
     let session = self::session(&caller.client, &request.agent, &context);
 
-    Ok(json!({"client": caller.client, "session": session, "text": request.text}))
+    Ok(json!({"client": caller.client, "session": session, "text": request.text,
+        "provider": agent.provider, "model": agent.model}))
 }
 
 fn schema(properties: Value, required: &[&str]) -> Value {
@@ -1198,5 +1196,23 @@ mod tests {
         ] {
             assert!(!readable(text), "{text}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_command_reads_the_conversation_agent_send_started() {
+        let mut state = fixture("commands-existing");
+
+        state.config.clients.get_mut("alpha").unwrap().grants =
+            Some(vec![Grant::Create, Grant::Commands]);
+
+        start(&state, ALPHA, "request-1").unwrap();
+
+        let response = command_run(&state, ALPHA, "/task list").await;
+        let result = response.result.unwrap_or_else(|| panic!("{:?}", response.error));
+
+        assert_eq!(result["handled"], true);
+        assert!(result["text"].as_str().unwrap().contains("Plan the trip"), "{result}");
+
+        let _ = std::fs::remove_dir_all(&state.home);
     }
 }
