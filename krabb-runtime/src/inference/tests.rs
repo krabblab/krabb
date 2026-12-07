@@ -555,43 +555,72 @@ fn allowances_start_fixed_then_grow_for_slow_models_within_the_ceiling() {
         timing: None,
     };
 
-    assert_eq!(history.allowance("local", "slow", &plain, fixed, ceiling), fixed);
+    assert_eq!(history.allowance("local", "slow", &plain, fixed, ceiling, false), fixed);
 
     history.observe("local", "slow", &plain, &reply, Duration::from_secs(20));
 
     // A fast model keeps the fixed allowance rather than a tighter one.
-    assert_eq!(history.allowance("local", "slow", &plain, fixed, ceiling), fixed);
+    assert_eq!(history.allowance("local", "slow", &plain, fixed, ceiling, false), fixed);
 
     history.observe("local", "slow", &plain, &reply, Duration::from_secs(400));
 
     assert_eq!(
-        history.allowance("local", "slow", &plain, fixed, ceiling),
+        history.allowance("local", "slow", &plain, fixed, ceiling, false),
         Duration::from_secs(800)
     );
-    assert_eq!(history.allowance("local", "other", &plain, fixed, ceiling), fixed);
+    assert_eq!(history.allowance("local", "other", &plain, fixed, ceiling, false), fixed);
 
     history.observe("local", "slow", &plain, &reply, Duration::from_secs(3_000));
 
-    assert_eq!(history.allowance("local", "slow", &plain, fixed, ceiling), ceiling);
+    assert_eq!(history.allowance("local", "slow", &plain, fixed, ceiling, false), ceiling);
 }
 
 #[test]
-fn the_daily_token_allowance_refuses_once_spent_and_renews_on_a_new_day() {
+fn the_daily_token_allowance_reserves_settles_and_renews_on_a_new_day() {
     let history = History::default();
 
-    assert!(history.spendable(None, u64::MAX).is_ok());
-    assert!(history.spendable(Some(1_000), 900).is_ok());
+    assert_eq!(history.reserve(None, 5_000), Ok(5_000));
 
-    history.spend(800);
+    history.settle(5_000, 0);
 
-    assert!(history.spendable(Some(1_000), 200).is_ok());
-    assert!(history.spendable(Some(1_000), 201).unwrap_err().contains("renews at midnight"));
+    let first = history.reserve(Some(1_000), 600).unwrap();
+
+    // A second call admitted at once cannot pass the cap with the first one's reservation.
+    assert!(history.reserve(Some(1_000), 600).unwrap_err().contains("raise inference.day_tokens"));
+
+    history.settle(first, 300);
+
+    assert!(history.reserve(Some(1_000), 700).is_ok());
 
     history.data.lock().unwrap().spent.day = "2000-01-01".into();
 
-    assert!(history.spendable(Some(1_000), 900).is_ok());
+    assert!(history.reserve(Some(1_000), 900).is_ok());
+    assert_eq!(history.data.lock().unwrap().spent.tokens, 900);
+}
 
-    history.spend(100);
+#[test]
+fn unattended_work_grows_its_allowance_from_timeouts_but_chats_do_not() {
+    let history = History::default();
+    let plain = krabb_core::context::Profile { execution: None, ..profile() };
+    let fixed = Duration::from_secs(600);
+    let ceiling = Duration::from_secs(3_600);
+    let key = History::key("local", "slow", &plain).unwrap();
 
-    assert_eq!(history.data.lock().unwrap().spent.tokens, 100);
+    history.record(
+        key,
+        policy::Sample {
+            outcome: Outcome::TimedOut,
+            at: unix_seconds(),
+            input: None,
+            output: None,
+            elapsed_millis: 600_000,
+            timing: None,
+        },
+    );
+
+    assert_eq!(
+        history.allowance("local", "slow", &plain, fixed, ceiling, true),
+        Duration::from_secs(900)
+    );
+    assert_eq!(history.allowance("local", "slow", &plain, fixed, ceiling, false), fixed);
 }

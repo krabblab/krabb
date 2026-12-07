@@ -372,33 +372,44 @@ impl History {
         Some(crate::digest::sha256(data))
     }
 
-    /// Refuses a call of about ESTIMATE input tokens once today's calls have used CAP, the
-    /// optional daily allowance.
-    pub fn spendable(&self, cap: Option<u64>, estimate: u64) -> Result<(), String> {
-        let Some(cap) = cap else { return Ok(()) };
-        let Ok(data) = self.data.lock() else { return Ok(()) };
-        let spent = if data.spent.day == today() { data.spent.tokens } else { 0 };
-
-        if spent.saturating_add(estimate) > cap {
-            return Err(format!(
-                "Today's {spent} of {cap} tokens leave no room for this request; the \
-                 inference.day_tokens allowance renews at midnight."
-            ));
-        }
-
-        Ok(())
-    }
-
-    /// Adds TOKENS a finished call used to today's total.
-    pub fn spend(&self, tokens: u64) {
-        let Ok(mut data) = self.data.lock() else { return };
+    /// Reserves ESTIMATE tokens of today's CAP, the optional daily allowance, for a call,
+    /// refusing it when they do not fit. Reserving up front keeps calls that run at once from
+    /// passing the cap together; the call settles the reservation with what it used, and one
+    /// that fails stays charged its estimate.
+    pub fn reserve(&self, cap: Option<u64>, estimate: u64) -> Result<u64, String> {
+        let mut data = self.data.lock().map_err(|_| "The token account is unavailable.")?;
         let day = today();
 
         if data.spent.day != day {
             data.spent = Spent { day, tokens: 0 };
         }
 
-        data.spent.tokens = data.spent.tokens.saturating_add(tokens);
+        let spent = data.spent.tokens;
+
+        if let Some(cap) = cap
+            && spent.saturating_add(estimate) > cap
+        {
+            return Err(format!(
+                "Today's calls used {spent} of the {cap} tokens inference.day_tokens allows, too \
+                 few for this request. Try again after midnight or raise inference.day_tokens."
+            ));
+        }
+
+        data.spent.tokens = spent.saturating_add(estimate);
+        Ok(estimate)
+    }
+
+    /// Replaces a call's RESERVED tokens with the tokens it USED.
+    pub fn settle(&self, reserved: u64, used: u64) {
+        let Ok(mut data) = self.data.lock() else { return };
+        let day = today();
+
+        if data.spent.day == day {
+            data.spent.tokens = data.spent.tokens.saturating_sub(reserved).saturating_add(used);
+        } else {
+            data.spent = Spent { day, tokens: used };
+        }
+
         drop(data);
 
         if let Some(writer) = &self.writer {
@@ -408,8 +419,10 @@ impl History {
 
     /// How long a call to PROVIDER's MODEL may run when its plugin negotiates no deadlines.
     /// FIXED applies until the host has timed the model; then the allowance makes room for twice
-    /// the slowest recent call, timed-out ones included, so a slow local model gets the time it
-    /// needs. It never drops below FIXED nor passes CEILING.
+    /// the slowest recent call that finished, so a slow local model gets the time it needs. With
+    /// TIMEOUTS, for unattended work, a call that ran out also grows the next one by half, so a
+    /// model too slow to ever finish within FIXED still gets there. It never drops below FIXED
+    /// nor passes CEILING.
     pub fn allowance(
         &self,
         provider: &str,
@@ -417,8 +430,9 @@ impl History {
         profile: &krabb_core::context::Profile,
         fixed: Duration,
         ceiling: Duration,
+        timeouts: bool,
     ) -> Duration {
-        let slowest = Self::key(provider, model, profile).and_then(|key| {
+        let learned = Self::key(provider, model, profile).and_then(|key| {
             let data = self.data.lock().ok()?;
 
             data.entries
@@ -427,12 +441,17 @@ impl History {
                 .iter()
                 .rev()
                 .take(RECENT)
-                .filter(|sample| matches!(sample.outcome, Outcome::Complete | Outcome::TimedOut))
-                .map(|sample| sample.elapsed_millis)
+                .filter_map(|sample| match sample.outcome {
+                    Outcome::Complete => Some(sample.elapsed_millis.saturating_mul(2)),
+                    Outcome::TimedOut if timeouts => {
+                        Some(sample.elapsed_millis.saturating_mul(3) / 2)
+                    }
+                    _ => None,
+                })
                 .max()
         });
 
-        let learned = Duration::from_millis(slowest.unwrap_or(0).saturating_mul(2));
+        let learned = Duration::from_millis(learned.unwrap_or(0));
 
         learned.max(fixed).min(ceiling.max(fixed))
     }

@@ -985,25 +985,32 @@ pub(crate) async fn answer_with_registry(
             TURN_LIMIT
         };
 
-        let legacy_bound = plugins.inference.allowance(
-            &provider.hello.id,
-            model,
-            &profile,
-            fixed,
-            Duration::from_secs(plugins.config.inference.max_seconds),
-        );
+        // Tools and operations keep the fixed bound; only waiting on the model learns.
+        let legacy_bound = fixed;
+        let unattended = registry.execution == state::SessionKind::Task;
+        let ceiling = Duration::from_secs(plugins.config.inference.max_seconds);
+        let allowance = |fixed| {
+            plugins.inference.allowance(
+                &provider.hello.id,
+                model,
+                &profile,
+                fixed,
+                ceiling,
+                unattended,
+            )
+        };
 
         let reserved_millis = limits.map_or_else(
-            || remaining.min(legacy_bound.as_millis() as u64),
+            || remaining.min(allowance(fixed).as_millis() as u64),
             |limits| limits.total_millis,
         );
 
         let token_limit = plugins.config.inference.task_tokens;
         let input_estimate = krabb_core::context::estimate(&messages, &specs);
 
-        plugins
+        let reserved_tokens = plugins
             .inference
-            .spendable(plugins.config.inference.day_tokens, input_estimate)
+            .reserve(plugins.config.inference.day_tokens, input_estimate)
             .map_err(accounting::Blocked)?;
 
         if registry.run.is_none() && token_limit.is_some_and(|limit| input_estimate >= limit) {
@@ -1167,11 +1174,11 @@ pub(crate) async fn answer_with_registry(
         let mut receiver_closed = false;
 
         let reply = loop {
-            let legacy = if compaction && *kind.borrow() == routing::Kind::Fast {
+            let legacy = allowance(if compaction && *kind.borrow() == routing::Kind::Fast {
                 TURN_LIMIT
             } else {
                 kind.borrow().limit()
-            };
+            });
 
             let active_deadline = if adaptive {
                 generation_deadline
@@ -1330,7 +1337,8 @@ pub(crate) async fn answer_with_registry(
             });
 
         // Reported counts win; a provider that reports none is charged the host's estimates.
-        plugins.inference.spend(
+        plugins.inference.settle(
+            reserved_tokens,
             parsed
                 .input
                 .unwrap_or(input_estimate)

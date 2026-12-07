@@ -123,9 +123,10 @@ for a decision instead of continuing automatically.
 default 3600); `queue_seconds` bounds provider admission wait (1–300, default 60).
 The request also retains its caller deadline. These settings do not create a
 lifetime deadline for durable tasks. A provider without negotiated deadlines starts with
-fixed limits per request class; once Krabb has timed a model, the limit makes room for
-twice its slowest recent call, so a slow local model gets the time it needs, never past
-`max_seconds`.
+fixed limits per request class; once Krabb has timed a model, the wait for it makes room
+for twice its slowest recent call, so a slow local model gets the time it needs. Background
+steps that ran out also grow the next wait by half. The wait stays within `max_seconds`
+unless that is below the fixed limit; tools keep their fixed limits.
 
 If the predicted inference cannot fit the admitted envelope, the saved task blocks
 before generation with a reason to split the request or change its authorized
@@ -145,9 +146,12 @@ before its next step. A request without a saved task keeps no account; it is ref
 only when its estimated input alone reaches the allowance. Currency cost is not
 estimated: provider prices are not reported.
 
-Optional `inference.day_tokens` caps the input and output tokens all calls use in one
-local day. A request that would pass it is refused with the time it renews, at
-midnight; reported counts are used, and host estimates when a provider reports none.
+Optional `inference.day_tokens` caps the input and output tokens the daemon's calls use
+in one local day. Each call reserves its estimated input first, so a request that would
+exceed the cap is refused until midnight; its output is counted once it finishes, so the
+last call of the day can go over. Reported counts are used, and host estimates when a
+provider reports none; a call that fails stays charged its estimate. `krabb ask` runs
+outside the daemon and is not counted.
 
 Optional `inference.task_seconds` caps cumulative inference admission for each saved
 host task. It is unset by default. The task retains its captured allowance across

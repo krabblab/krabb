@@ -676,6 +676,7 @@ async fn compact(host: &Host<'_>, caller: &Caller<'_>) -> Result<String, PluginE
         host.call,
         &cleanup,
         host.plugins.config.inference.task_millis(),
+        (&host.plugins.inference, host.plugins.config.inference.day_tokens),
     );
 
     let summary = interruptible(host, &cleanup, summary).await;
