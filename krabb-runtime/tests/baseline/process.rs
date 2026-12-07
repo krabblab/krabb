@@ -49,6 +49,7 @@ pub fn available() -> Option<u64> {
 
 fn usage(pid: u32) -> Option<Usage> {
     let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
 
     let field = |name: &str| {

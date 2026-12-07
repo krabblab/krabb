@@ -137,6 +137,7 @@ impl Report {
 
         if let Some(inference) = &self.inference {
             text.push_str(&format!("{:<20} {} ms\n", "Cold inference", inference.cold));
+
             if let Some(warm) = &inference.warm {
                 text.push_str(&spread("Warm inference", warm));
             }
