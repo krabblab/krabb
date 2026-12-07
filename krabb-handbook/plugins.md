@@ -516,6 +516,9 @@ discover this interface once per runner process before using it.
 | `operation.cancel` | `name`, `handle` | Backend state after the cancellation request |
 | `operation.result` | `name`, `handle` | Terminal receipt or an error while work continues |
 | `operation.input` | `name`, `handle`, `text` | Receipt after the backend took the person's answer |
+| `operation.pause` | `name`, `handle` | Receipt after the backend paused the task |
+| `operation.resume` | `name`, `handle` | Receipt after the backend resumed it |
+| `operation.recover` | `id`, `name`, `arguments` | Receipt of the task a repeated start returns |
 
 A receipt contains `state`, an optional opaque `handle`, an optional normalized
 tool `result`, and optional `detail`. Active states require a handle. Successful
@@ -542,12 +545,17 @@ cancellation request when supported and blocks for review once it settles. A
 cancellation call that fails or is refused is sent again; one interrupted by a
 restart is reconciled by inspection instead.
 
-Pause fences further productive actions. Without backend pause support, running
-external work keeps the task pausing until it settles. A backend waiting for input
+Pause fences further productive actions. A runner that can pause the backend task
+takes `operation.pause` once when the task pauses and `operation.resume` once when it
+runs again; one that cannot answers `-32601`, and is not asked again. Without backend
+pause support, running external work keeps the task pausing until it settles. A backend waiting for input
 also provides a pause boundary; minimal receipt inspection can continue while paused.
 Cancellation requests are dispatched at most once, followed by inspection of the
 actual state; a running receipt does not mean effective cancellation. A lost start
-receipt or unknown outcome blocks related work for review. Terminal receipts are
+receipt goes to `operation.recover` once, with the original start; only a runner whose
+backend returns the same task for a repeated start answers with its receipt, and any
+other answer, such as `-32601`, blocks related work for review, as does an unknown
+outcome. Terminal receipts are
 collected once and included as external data when inference resumes. The task has
 no lifetime deadline, although each inspection has a bounded transport allowance.
 Backend input requests are surfaced as blockers; sending additional input through

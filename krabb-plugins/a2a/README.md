@@ -141,3 +141,10 @@ An agent card that lists the extension
 returns the same task for a repeated `SendMessage` with the same `messageId`, instead
 of starting another. A caller that lost the reply to a start can send it again with
 the same `messageId` and get the task it already started.
+
+When Krabb itself delegates to an agent whose card offers these extensions, it uses
+them: a paused Krabb task pauses its remote task and resumes it with the task, and a
+start whose reply was lost, for example after a crash, is sent again once with the
+same `messageId` instead of waiting for review. With an agent that offers neither,
+Krabb keeps following the remote task while paused and blocks a lost start for review,
+as before.

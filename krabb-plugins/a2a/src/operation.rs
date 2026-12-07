@@ -65,6 +65,17 @@ pub(super) async fn call(
             answer(client, serde_json::from_value(params)?, emitter, config).await?
         }
 
+        operation::RECOVER => {
+            let start: Start = serde_json::from_value(params)?;
+
+            if !repeatable(client, &start, config).await? {
+                return Ok(Response::fail(id, -32601, "The remote agent offers no safe restart."));
+            }
+
+            // The same start sends the same messageId, which the agent answers with its task.
+            self::start(client, start, emitter, config).await?
+        }
+
         operation::PAUSE | operation::RESUME => {
             match pause(client, method, serde_json::from_value(params)?, emitter, config).await? {
                 Some(receipt) => receipt,
@@ -207,6 +218,24 @@ async fn inspect(
     }
 
     Ok(receipt)
+}
+
+/// Whether the agent START names promises the same task for a repeated message.
+async fn repeatable(
+    client: &reqwest::Client,
+    start: &Start,
+    config: &A2aConfig,
+) -> krabb_core::Result<bool> {
+    let card = start.arguments["card"].as_str().map(str::to_owned).or_else(|| config.card.clone());
+
+    let Some(card) = card else { return Ok(false) };
+    let card = discover(client, &validate_url(&card)?).await?;
+
+    Ok(card["capabilities"]["extensions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|extension| extension["uri"] == crate::server::START_EXTENSION))
 }
 
 /// Pauses or resumes the remote task, when its agent card offers the pause extension;

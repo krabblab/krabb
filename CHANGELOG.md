@@ -18,6 +18,7 @@ Semantic Versioning.
 - Save TUI replies after messages sent elsewhere while it reconnects, never over them.
 - Let API clients granted `commands` run read-only commands such as `/status`.
 - Let remote clients granted `control` pause, resume, and steer their own tasks.
+- Pause remote A2A tasks with their Krabb task, and resend lost starts safely.
 
 ### Changed
 

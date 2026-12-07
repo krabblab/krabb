@@ -57,11 +57,20 @@ pub(crate) struct Operation {
     /// Whether the runner or the remote agent cannot pause, so Krabb stops asking.
     #[serde(default)]
     pub unpausable: bool,
+    /// Whether a start whose reply was lost was sent again once, which happens only where the
+    /// backend returns the same task for it.
+    #[serde(default)]
+    pub recovered: bool,
 }
 
 impl Operation {
     pub fn active(&self) -> bool {
         matches!(self.phase, Phase::Dispatching | Phase::Observing)
+    }
+
+    /// Whether this start's reply was lost and Krabb has not yet asked to send it again.
+    pub fn recoverable(&self) -> bool {
+        self.phase == Phase::Uncertain && self.receipt.is_none() && !self.recovered
     }
 
     pub fn validate(&self) -> std::io::Result<()> {
@@ -88,7 +97,9 @@ impl Operation {
 
 impl Task {
     pub fn observing(&self) -> bool {
-        self.operation.as_ref().is_some_and(Operation::active)
+        self.operation
+            .as_ref()
+            .is_some_and(|operation| operation.active() || operation.recoverable())
     }
 }
 
@@ -184,6 +195,7 @@ impl Store {
             exceeded: false,
             paused: false,
             unpausable: false,
+            recovered: false,
         };
 
         operation.validate()?;
@@ -493,6 +505,19 @@ impl Store {
 
     /// Forgets the answered question, so the same question asked again shows again. Only a
     /// confirmed answer does this, so a warning about an unsent one is never replaced.
+    /// Records that a lost start was sent again once, whatever came of it.
+    pub fn recovered_operation(&mut self, id: &str, key: &str) -> std::io::Result<()> {
+        let task = self.task(id)?;
+
+        if task.operation.as_ref().is_none_or(|operation| operation.start.id != key) {
+            return Ok(());
+        }
+
+        self.change(|store| {
+            store.tasks.get_mut(id).unwrap().operation.as_mut().unwrap().recovered = true;
+        })
+    }
+
     /// Records that the remote task was paused, or resumed, with this task; with PAUSABLE
     /// false, that it cannot be, so the task keeps being followed as before.
     pub fn pause_operation(

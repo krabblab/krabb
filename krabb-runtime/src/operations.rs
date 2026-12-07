@@ -270,6 +270,55 @@ pub(crate) async fn start(
 const UNCONFIRMED: &str = "Krabb could not confirm that your answer reached the remote agent. \
     Check the remote task before you answer again.";
 
+/// Sends a start whose reply was lost again, once. A runner that promises the same task for a
+/// repeated start answers with its receipt and the task carries on; any other answer leaves it
+/// blocked for review, as an uncertain start always was.
+async fn recover(
+    context: &tasks::Context,
+    task: &state::Task,
+    cancel: &Cancellation,
+) -> Result<(), PluginError> {
+    let operation = task.operation.as_ref().ok_or("Operation not found.")?;
+    let key = &operation.start.id;
+    let plugin = context.plugins.get(&operation.plugin).await;
+
+    let result = match plugin {
+        Some(plugin) => {
+            let request = Request::call(
+                task.step.saturating_mul(1_000).saturating_add(950),
+                operation::RECOVER,
+                serde_json::to_value(&operation.start)?,
+            );
+
+            tokio::select! {
+                biased;
+                _ = context.stop.notified() => return Ok(()),
+                _ = cancel.cancelled() => return Ok(()),
+
+                result = tokio::time::timeout(Duration::from_secs(120), plugin.call(request)) => {
+                    result.ok().and_then(Result::ok)
+                }
+            }
+        }
+
+        None => None,
+    };
+
+    let mut store = context.sessions.lock().map_err(|_| crate::state::POISONED)?;
+
+    store.recovered_operation(&task.id, key)?;
+
+    let receipt = result
+        .filter(|response| response.error.is_none())
+        .map(|response| read_receipt(response, "Operation recovery"));
+
+    if let Some(Ok(receipt)) = receipt {
+        store.accept_operation(&task.id, key, receipt, None, unix_seconds())?;
+    }
+
+    Ok(())
+}
+
 pub(crate) async fn monitor(
     context: &tasks::Context,
     task: &state::Task,
@@ -285,6 +334,10 @@ pub(crate) async fn monitor(
             .map_err(|_| crate::state::POISONED)?
             .abandon_operation(&task.id, key)?;
         return Ok(());
+    }
+
+    if operation.recoverable() {
+        return recover(context, task, cancel).await;
     }
 
     let receipt = operation.receipt.as_ref().ok_or("Operation receipt not found.")?;
