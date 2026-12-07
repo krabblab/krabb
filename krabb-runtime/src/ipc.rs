@@ -253,9 +253,11 @@ async fn handle(
         "capability.call" => capability_call(&request, &state).await,
         "model.list" => model_list(&request, &state).await,
         "command.run" => command(&request, &state).await,
+
         "remote.call" if request.params["operation"] == "command_run" => {
             remote::command(&request, &state).await
         }
+
         "approval.list" => approval_list(&request, &state).await,
         "approval.resolve" => approval_resolve(&request, &state).await,
         "approval.allow" => approval_allow(&request, &state).await,

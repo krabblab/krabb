@@ -157,6 +157,7 @@ fn asynchronous(_: &State, _: Caller) -> io::Result<Value> {
 /// ones that change models, plugins, access or other people's work.
 fn readable(text: &str) -> bool {
     let Some(invocation) = krabb_core::slash::parse(text) else { return false };
+
     let arguments = invocation.arguments.trim();
 
     invocation.unknown.is_none()
@@ -189,6 +190,7 @@ pub(super) async fn command(request: &IpcRequest, state: &State) -> IpcResponse 
 /// The `command.run` parameters for a caller's `command_run`, or why it is refused.
 fn prepared(params: &Value, state: &State) -> io::Result<Value> {
     let request: Call = serde_json::from_value(params.clone()).map_err(io::Error::other)?;
+
     let client = client(state, &request.token)?;
 
     if !crate::remote::holds(&state.config.clients[&client], Grant::Commands) {
