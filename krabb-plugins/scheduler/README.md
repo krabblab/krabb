@@ -69,6 +69,12 @@ outcome. Up to 1,000 tasks are retained; new tasks are rejected at the limit.
 
 ## Inspect And Control Tasks
 
+Each due run is a background task: `/task list` shows it with its own ID,
+`/task pause`, `/task resume`, and `/task cancel` act on it, and after a restart
+it continues from its last checkpoint instead of starting over. Cancelling a run
+pauses its schedule; resume the schedule to run it again. A run that needs
+review, such as one whose provider is detached, pauses the schedule too.
+
 Use `krabb schedule help` for command syntax. The CLI and TUI support listing,
 history, run, retry, pause, resume, and remove operations. `run` starts a task
 now without shifting a recurring task's next scheduled time. Removing a

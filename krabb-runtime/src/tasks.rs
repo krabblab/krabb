@@ -144,7 +144,67 @@ pub(super) fn record(route: &routing::Route, context: &Value) -> Result<Task, Pl
         notice: None,
         last_notice: String::new(),
         last_notified: 0,
+        schedule: None,
     })
+}
+
+/// A background task for the scheduled run ITEM that SCHEDULER claimed under LEASE, so the
+/// worker runs it with every task control and resumes it after a restart.
+pub(crate) fn scheduled(
+    scheduler: &str,
+    item: Value,
+    lease: u64,
+    workspace: PathBuf,
+    provider: &str,
+    model: &str,
+) -> Result<Task, PluginError> {
+    let context = &item["context"];
+    let id = item["id"].as_u64().ok_or("The scheduled run has no schedule.")?;
+    let instruction = item["text"].as_str().ok_or("Scheduled instruction is missing.")?.to_owned();
+
+    // A schedule from the command line has no conversation, so it reports through its own
+    // session, as it did before it ran as a task.
+    let origin = match crate::schedules::origin(context)? {
+        Some(mut origin) => {
+            origin.source = Some(origin.source());
+            origin
+        }
+
+        None => origin::Origin {
+            source: Some(sharing::Principal::Client(krabb_core::client::CLI.into())),
+            integration: krabb_core::client::CLI.into(),
+            chat: format!("schedule-{id}"),
+            session: format!("schedule-{id}"),
+            thread: None,
+            private: None,
+            sender: None,
+            roles: Vec::new(),
+        },
+    };
+
+    let route = routing::Route {
+        kind: routing::Kind::Background,
+        message: String::new(),
+        instruction,
+        language: None,
+    };
+
+    let context = serde_json::json!({
+        "provider": context["provider"].as_str().unwrap_or(provider),
+        "model": context["model"].as_str().unwrap_or(model),
+        "workspace": workspace,
+        "tools": context["tools"] == true,
+        "shell": context["shell"] == true,
+        "origin": origin,
+    });
+
+    let mut task = record(&route, &context)?;
+
+    task.id = format!("task-{lease}");
+    task.schedule =
+        Some(state::ScheduleRun { scheduler: scheduler.into(), item, finish: None, review: false });
+
+    Ok(task)
 }
 
 pub(super) fn checkpoint_prompt(store: &state::Store, id: &str) -> Result<String, PluginError> {

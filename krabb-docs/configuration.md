@@ -106,7 +106,8 @@ values set beside the preset overrides it, each from 1 to 64:
 
 - `workers`: steps that run at once for foreground requests, and as many again for
   background tasks, so busy background work never holds back a question.
-- `schedules`: scheduled runs at once.
+- `schedules`: scheduled runs in flight at once. Each runs as a background task, so
+  `workers` also bounds how many take a step together.
 - `calls`: model calls at once on each provider, up to the 4 a plugin accepts.
   `local` and a local Ollama server accept one call at a time.
 
@@ -166,9 +167,9 @@ or charging daemon downtime as observed computation.
 
 Price and local CPU budgets are separate and remain in the execution plan. Existing tasks from older
 catalogs retain unknown earlier usage; they cannot claim a fresh finite allowance. Requests without
-durable task identity, such as a scheduled run or standalone compaction, are single attempts: each
-is bounded by `inference.task_seconds` but keeps no cumulative account. A schedule retry is a
-separately authorized run with its own bound. The `krabb code`, ACP, and AG-UI hosts run a private
+durable task identity, such as standalone compaction, are single attempts: each is bounded by
+`inference.task_seconds` but keeps no cumulative account. Each scheduled run is a task with its own
+account, and a schedule retry is a new run. The `krabb code`, ACP, and AG-UI hosts run a private
 provider process per session; each raw generation they request is stopped at `inference.max_seconds`
 or `inference.task_seconds`, whichever is lower, without a cumulative task account. Authenticated
 local administrators can grant a larger captured ceiling through `task.budget` while the task is

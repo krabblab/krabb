@@ -433,7 +433,24 @@ async fn execute(
     task: &Task,
     cancel: &Cancellation,
 ) -> Result<ModelReply, PluginError> {
-    super::policy::validate(task, &context.config, &context.plugins.clients)?;
+    match &task.schedule {
+        // A schedule its owner can no longer run as captured waits for review, not a retry,
+        // and never runs anywhere but the workspace it captured.
+        Some(run) => {
+            if task.workspace.canonicalize().ok().as_ref() != Some(&task.workspace) {
+                return Err(crate::failure::blocked(
+                    "The schedule's workspace is no longer available.",
+                ));
+            }
+
+            crate::schedules::policy(&context.config, &run.item["context"], &task.workspace)
+                .map_err(|error| {
+                    crate::failure::blocked(error.to_string().trim_start_matches("PAUSED: "))
+                })?
+        }
+
+        None => super::policy::validate(task, &context.config, &context.plugins.clients)?,
+    }
 
     if context.plugins.detached.read().await.contains(&task.provider) {
         return Err(crate::failure::blocked("The task's intelligence provider is detached."));
@@ -472,7 +489,8 @@ async fn execute(
             return Err("The turn was cancelled.".into());
         }
 
-        if !store.sessions.contains_key(&task.origin.session) {
+        // A schedule rechecks its own origin in its policy, and may have none.
+        if task.schedule.is_none() && !store.sessions.contains_key(&task.origin.session) {
             return Err(crate::failure::blocked("The original conversation no longer exists."));
         }
 
@@ -535,7 +553,30 @@ async fn execute(
         );
     }
 
-    if !task.foreground && !worktree::isolated(&task.workspace) {
+    if let Some(run) = &task.schedule {
+        for (index, text) in
+            schedule_prompts(run, &task.workspace, task.shell)?.into_iter().enumerate()
+        {
+            messages.insert(
+                1 + index,
+                Message {
+                    id: format!("krabb-schedule-{index}"),
+                    session: task.id.clone(),
+                    role: Role::System,
+                    sender: None,
+                    content: vec![Content::Text { text }],
+                },
+            );
+        }
+    }
+
+    // A schedule from the command line has no conversation to describe.
+    let conversation = match &task.schedule {
+        Some(run) => crate::schedules::origin(&run.item["context"])?.is_some(),
+        None => true,
+    };
+
+    if !task.foreground && !worktree::isolated(&task.workspace) && conversation {
         context::origin(
             &mut messages,
             &*context.sessions.lock().map_err(|_| crate::state::POISONED)?,
@@ -583,15 +624,33 @@ async fn execute(
     let mut failed = None;
     let failures = Arc::new(Mutex::new(Vec::new()));
 
+    // A schedule's tools act as the scheduler, toward the destination its owner approved.
+    let (integration, chat, thread, destination, run) = match &task.schedule {
+        Some(run) => (
+            "scheduler".to_owned(),
+            run.id().to_string(),
+            None,
+            crate::tools::authorized_destination(&run.item["context"]["message_destination"]),
+            run.item["run_id"].as_u64(),
+        ),
+        None => (
+            task.origin.integration.clone(),
+            task.origin.chat.clone(),
+            task.origin.thread.clone(),
+            None,
+            None,
+        ),
+    };
+
     let reply = answer(
         &provider,
         &context.plugins,
         &task.model,
         messages,
         &task.id,
-        &task.origin.integration,
-        &task.origin.chat,
-        task.origin.thread.as_deref(),
+        &integration,
+        &chat,
+        thread.as_deref(),
         &context.sessions,
         Some(&task.workspace),
         &if worktree::isolated(&task.workspace) {
@@ -619,8 +678,8 @@ async fn execute(
         &mut failed,
         Some(Arc::clone(&failures)),
         sender,
-        None,
-        None,
+        destination,
+        run,
         Some(krabb_core::task::Run { id: task.id.clone(), generation: task.step }),
     )
     .await;
@@ -634,6 +693,33 @@ async fn execute(
     }
 
     reply.map(|reply| reply.model)
+}
+
+/// The schedule's own instructions, and where its result goes when it names destinations.
+fn schedule_prompts(
+    run: &crate::state::ScheduleRun,
+    workspace: &std::path::Path,
+    shell: bool,
+) -> Result<Vec<String>, PluginError> {
+    let context = &run.item["context"];
+
+    let policy =
+        crate::schedules::execution::scheduled_policy(workspace, &context["origin"], shell);
+
+    let mut prompts = vec![policy];
+
+    if !crate::schedules::destinations(context)?.is_empty() {
+        prompts.push(
+            concat!(
+                "The host will deliver your final result to the approved destinations. Put the ",
+                "complete message in the complete checkpoint; do not call message_send or claim ",
+                "delivery has already completed."
+            )
+            .into(),
+        );
+    }
+
+    Ok(prompts)
 }
 
 /// Why a step stopped over the tool failure ERROR.

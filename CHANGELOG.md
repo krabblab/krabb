@@ -19,6 +19,7 @@ Semantic Versioning.
 - Answer questions while background work runs, sized by `[concurrency]` presets.
 - Give slow local models the time they need.
 - Cap daily tokens with `inference.day_tokens`.
+- Pause, resume, and cancel scheduled runs with `/task`; they continue after a restart.
 - Let API clients granted `commands` run read-only commands such as `/status`.
 - Let remote clients granted `control` pause, resume, and steer their own tasks.
 - Pause remote A2A tasks with their Krabb task, and resend lost starts safely.

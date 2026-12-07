@@ -185,10 +185,8 @@ pub(crate) async fn serve_inner(
         root.to_owned(),
         config.clone(),
         workspace_root_at(root),
-        media_root_at(root),
         model_id.to_owned(),
         model.to_owned(),
-        Arc::clone(&pending),
     ));
 
     let storage_task = tokio::spawn(storage::maintain(root.to_owned(), Arc::clone(&stop)));

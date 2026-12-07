@@ -10,19 +10,12 @@ pub(crate) async fn run_scheduler(
     home_root: PathBuf,
     config: Config,
     configured_workspace: PathBuf,
-    media_root: PathBuf,
     default_provider: String,
     default_model: String,
-    approvals: Arc<AsyncMutex<approval::Gate>>,
 ) {
     let mut scheduler_call_id = 1_u64 << 62;
-    let mut task_call_id = 1_u64 << 60;
     let started_at = unix_seconds();
     let mut recovered_scheduler: Option<(Arc<Live>, u64)> = None;
-    let mut workers = tokio::task::JoinSet::<u64>::new();
-    let mut active_tasks = BTreeSet::new();
-    let mut worker_tasks = HashMap::new();
-    let workspace_locks = Arc::clone(&plugins.workspaces);
     let mut recover_failures = 0_u32;
     let mut restarts = 0_u32;
 
@@ -30,36 +23,37 @@ pub(crate) async fn run_scheduler(
         let mut changes = plugins.changes();
         let lifecycle = Arc::new(Arc::clone(&plugins.lifecycle).read_owned().await);
         let Some((scheduler_id, scheduler)) = claimable(&plugins).await else {
+            // A scheduler that stopped serving still takes back the runs it claimed.
+            if let Some((id, scheduler)) = plugins.find(Capability::Scheduler).await {
+                let owner = schedules::finish::Owner { id: &id, scheduler: &scheduler };
+
+                schedules::finish::sweep(
+                    &plugins,
+                    &sessions,
+                    &home_root,
+                    &owner,
+                    &stop,
+                    &mut scheduler_call_id,
+                )
+                .await;
+
+                process_pending_schedule_reports(
+                    &plugins,
+                    &sessions,
+                    &home_root,
+                    &stop,
+                    &mut scheduler_call_id,
+                )
+                .await;
+            }
+
             drop(lifecycle);
+
             tokio::select! {
                 _ = stop.notified() => return,
                 _ = changes.changed() => continue,
-
-                result = workers.join_next_with_id(), if !workers.is_empty() => {
-                    match result {
-                        Some(Ok((worker_id, task_id))) => {
-                            worker_tasks.remove(&worker_id);
-                            active_tasks.remove(&task_id);
-                        }
-
-                        Some(Err(error)) => {
-                            let task_id = worker_tasks.remove(&error.id());
-
-                            if let Some(task_id) = task_id {
-                                active_tasks.remove(&task_id);
-                                recovered_scheduler = None;
-                                warn!(schedule = task_id, error = %error, "Scheduled task worker stopped unexpectedly.");
-                            } else {
-                                warn!(error = %error, "Scheduled task worker stopped unexpectedly.");
-                            }
-                        }
-
-                        None => {}
-                    }
-                }
+                _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => continue,
             }
-
-            continue;
         };
 
         // Taken before the generation is read, so a restart right after still wakes this loop.
@@ -75,7 +69,7 @@ pub(crate) async fn run_scheduler(
                 &scheduler,
                 scheduler_call_id,
                 "recover",
-                serde_json::json!({"active": active_tasks}),
+                serde_json::json!({"active": schedules::finish::active(&sessions, &scheduler_id)}),
                 &stop,
             )
             .await
@@ -149,6 +143,16 @@ pub(crate) async fn run_scheduler(
             scheduler_call_id = scheduler_call_id.saturating_add(1);
         }
 
+        schedules::finish::sweep(
+            &plugins,
+            &sessions,
+            &home_root,
+            &schedules::finish::Owner { id: &scheduler_id, scheduler: &scheduler },
+            &stop,
+            &mut scheduler_call_id,
+        )
+        .await;
+
         process_pending_schedule_reports(
             &plugins,
             &sessions,
@@ -160,7 +164,9 @@ pub(crate) async fn run_scheduler(
 
         let mut claimed_work = false;
 
-        while workers.len() < config.concurrency.schedules() {
+        let mut live = schedules::finish::running(&sessions, &scheduler_id);
+
+        while live < config.concurrency.schedules() {
             let Some((scheduler_id, scheduler)) = claimable(&plugins).await else {
                 break;
             };
@@ -253,47 +259,42 @@ pub(crate) async fn run_scheduler(
                 continue;
             }
 
-            let worker_call_id = task_call_id;
-            task_call_id = task_call_id.saturating_add(SCHEDULE_CALL_RANGE);
-            let worker_plugins = plugins.clone();
-            let worker_sessions = Arc::clone(&sessions);
-            let worker_stop = Arc::clone(&stop);
-            let worker_home = home_root.clone();
-            let worker_config = config.clone();
-            let worker_workspace = configured_workspace.clone();
-            let worker_media = media_root.clone();
-            let worker_provider = default_provider.clone();
-            let worker_model = default_model.clone();
-            let worker_approvals = Arc::clone(&approvals);
-            let worker_workspace_locks = Arc::clone(&workspace_locks);
-            active_tasks.insert(task_id);
+            let owner = schedules::finish::Owner { id: &scheduler_id, scheduler: &scheduler };
 
-            let worker_lifecycle = Arc::clone(&lifecycle);
-            let worker_id = workers
-                .spawn(async move {
-                    let _lifecycle = worker_lifecycle;
-                    run_scheduled_task(
-                        task_id,
+            match enqueue(
+                &sessions,
+                &scheduler_id,
+                &task,
+                lease,
+                &configured_workspace,
+                (&default_provider, &default_model),
+            ) {
+                Ok(()) => {
+                    live += 1;
+                    plugins.tasks.wake.notify_one();
+                }
+
+                Err(reason) => {
+                    warn!(schedule = task_id, %reason, "A scheduled run cannot run as captured.");
+
+                    let ended = schedules::finish::refuse(
+                        &plugins,
+                        &sessions,
+                        &home_root,
+                        &owner,
                         &task,
-                        &worker_plugins,
-                        &worker_sessions,
-                        &worker_stop,
-                        &worker_home,
-                        &worker_config,
-                        &worker_workspace,
-                        &worker_media,
-                        &worker_provider,
-                        &worker_model,
-                        worker_approvals,
-                        &worker_workspace_locks,
-                        worker_call_id,
+                        &reason,
+                        &stop,
+                        &mut scheduler_call_id,
                     )
                     .await;
 
-                    task_id
-                })
-                .id();
-            worker_tasks.insert(worker_id, task_id);
+                    // Recovery pauses a claim no task holds, so it runs again on the next tick.
+                    if !ended {
+                        recovered_scheduler = None;
+                    }
+                }
+            }
         }
 
         drop(lifecycle);
@@ -312,30 +313,29 @@ pub(crate) async fn run_scheduler(
 
             _ = restarted.changed() => {}
 
-            result = workers.join_next_with_id(), if !workers.is_empty() => {
-                match result {
-                    Some(Ok((worker_id, task_id))) => {
-                        worker_tasks.remove(&worker_id);
-                        active_tasks.remove(&task_id);
-                    }
-
-                    Some(Err(error)) => {
-                        let task_id = worker_tasks.remove(&error.id());
-
-                        if let Some(task_id) = task_id {
-                            active_tasks.remove(&task_id);
-                            recovered_scheduler = None;
-                            warn!(schedule = task_id, error = %error, "Scheduled task worker stopped unexpectedly.");
-                        } else {
-                            warn!(error = %error, "Scheduled task worker stopped unexpectedly.");
-                        }
-                    }
-
-                    None => {}
-                }
-            }
         }
     }
+}
+
+/// Saves the claimed run as a background task, which the worker then runs, or says why it
+/// cannot run as captured, such as a workspace that is gone.
+fn enqueue(
+    sessions: &Arc<Mutex<state::Store>>,
+    scheduler: &str,
+    item: &Value,
+    lease: u64,
+    configured_workspace: &Path,
+    (provider, model): (&str, &str),
+) -> Result<(), String> {
+    let workspace = scheduled_workspace(&item["context"], configured_workspace)
+        .map_err(|error| sentence(error.to_string()))?;
+
+    let task = crate::tasks::scheduled(scheduler, item.clone(), lease, workspace, provider, model)
+        .map_err(|error| sentence(error.to_string().trim_start_matches("PAUSED: ").to_owned()))?;
+
+    let mut store = sessions.lock().map_err(|_| state::POISONED.to_owned())?;
+
+    store.enqueue_task(task).map_err(|error| sentence(error.to_string()))
 }
 
 /// The scheduler this loop claims from: the primary, or for an owned loop its scheduler
@@ -360,10 +360,8 @@ pub(crate) async fn supervise(
     home_root: PathBuf,
     config: Config,
     configured_workspace: PathBuf,
-    media_root: PathBuf,
     default_provider: String,
     default_model: String,
-    approvals: Arc<AsyncMutex<approval::Gate>>,
 ) {
     let mut loops = tokio::task::JoinSet::new();
     let mut started = BTreeSet::new();
@@ -385,10 +383,8 @@ pub(crate) async fn supervise(
                 home_root.clone(),
                 config.clone(),
                 configured_workspace.clone(),
-                media_root.clone(),
                 default_provider.clone(),
                 default_model.clone(),
-                Arc::clone(&approvals),
             ));
         }
 
@@ -400,241 +396,6 @@ pub(crate) async fn supervise(
     }
 
     while loops.join_next().await.is_some() {}
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn run_scheduled_task(
-    task_id: u64,
-    task: &serde_json::Value,
-    plugins: &Plugins,
-    sessions: &Arc<Mutex<state::Store>>,
-    stop: &Arc<Stop>,
-    home_root: &Path,
-    config: &Config,
-    configured_workspace: &Path,
-    media_root: &Path,
-    default_provider: &str,
-    default_model: &str,
-    approvals: Arc<AsyncMutex<approval::Gate>>,
-    workspace_locks: &WorkspaceLocks,
-    mut call: u64,
-) {
-    let cancellation = Arc::new(Cancellation::new());
-    let cancellation_monitor = tokio::spawn(monitor_schedule_cancellation(
-        plugins.clone(),
-        task_id,
-        Arc::clone(&cancellation),
-        Arc::clone(stop),
-        (1_u64 << 61) | call,
-    ));
-
-    let workspace = scheduled_workspace(&task["context"], configured_workspace)
-        .unwrap_or_else(|_| configured_workspace.to_owned());
-    let _workspace_guard = lock_workspace(workspace_locks, workspace).await;
-
-    let result = execute_scheduled_task(
-        task_id,
-        task,
-        plugins,
-        sessions,
-        stop,
-        home_root,
-        configured_workspace,
-        media_root,
-        default_provider,
-        default_model,
-        cancellation,
-        approvals,
-        config,
-        task["run_id"].as_u64(),
-        &mut call,
-    )
-    .await;
-    cancellation_monitor.abort();
-
-    let (success, pause, cancelled, text) = match result {
-        Ok(text) => scheduled_outcome(text),
-
-        Err(error) => {
-            let may_have_mutated = sessions
-                .lock()
-                .ok()
-                .and_then(|store| {
-                    store
-                        .sessions
-                        .get(&format!("schedule-{task_id}"))
-                        .map(|item| item.phase == "unsafe")
-                })
-                .unwrap_or(true);
-            scheduled_error_outcome(&error.to_string(), stop.is_signaled(), may_have_mutated)
-        }
-    };
-
-    let finish_params = serde_json::json!({
-        "id": task_id,
-        "run_id": task["run_id"],
-        "success": success,
-        "pause": pause,
-        "result": text,
-        "manual": task["manual"] == true,
-        "retry": task["retry"],
-        "attempt": task["attempt"],
-        "missed": task["missed"],
-        "scheduled_for": task["scheduled_for"],
-        "cancelled": cancelled
-    });
-
-    let Some((_scheduler_id, finish)) =
-        retry_schedule_finish(plugins, task_id, finish_params, stop, &mut call).await
-    else {
-        warn!(schedule = task_id, "Daemon stopped before the task result could be saved.");
-        return;
-    };
-
-    match finish {
-        response if response.error.is_none() => {
-            let finish_result = response.result.unwrap_or_default();
-            let status = finish_result["status"].as_str().unwrap_or(if success {
-                "completed"
-            } else {
-                "paused"
-            });
-
-            let has_retry = finish_result["retry_at"].as_u64().is_some();
-            let status_text = if status == "active" && !success {
-                if has_retry { "retrying" } else { "continuing" }
-            } else {
-                status
-            };
-
-            let report_text = if status_text == "cancelled" && success {
-                format!(
-                    "The task finished before cancellation took effect. Future runs were cancelled. Result: {text}"
-                )
-            } else if status_text == "retrying" {
-                format!(
-                    "{text}\nRetry scheduled for {}.",
-                    krabb_date::format_datetime(
-                        finish_result["retry_at"].as_u64().unwrap_or_default()
-                    )
-                )
-            } else if status_text == "continuing" {
-                format!(
-                    "{text}\nThis occurrence was skipped after retries. The next run is scheduled for {}.",
-                    krabb_date::format_datetime(finish_result["due"].as_u64().unwrap_or_default())
-                )
-            } else {
-                text.clone()
-            };
-
-            scheduler_log(home_root, task, status_text, &report_text, Some(&finish_result));
-
-            if matches!(
-                report_scheduled_result(
-                    home_root,
-                    task,
-                    task_id,
-                    task["run_id"].as_u64(),
-                    finish_result["finished_at"].as_u64(),
-                    status_text,
-                    &report_text,
-                    sessions,
-                ),
-                ScheduleReportOutcome::Delivered
-            ) {
-                acknowledge_schedule_report(
-                    plugins,
-                    sessions,
-                    task_id,
-                    task["run_id"].as_u64(),
-                    stop,
-                    &mut call,
-                )
-                .await;
-            }
-
-            if status_text == "cancelled" {
-                info!(schedule = task_id, "Scheduled agent task was cancelled.");
-            } else if success {
-                info!(schedule = task_id, "Scheduled agent task completed.");
-            } else if status_text == "retrying" {
-                info!(
-                    schedule = task_id,
-                    retry_at = finish_result["retry_at"].as_u64().unwrap_or_default(),
-                    "Scheduled agent task failed, and a retry was queued."
-                );
-            } else if status_text == "continuing" {
-                info!(
-                    schedule = task_id,
-                    next_run = finish_result["due"].as_u64().unwrap_or_default(),
-                    "Scheduled agent task failed, so the occurrence was skipped, and the next run remains active."
-                );
-            } else {
-                warn!(schedule = task_id, error = %diagnostic(sentence(text)), "Scheduled agent task paused.");
-            }
-        }
-
-        _ => unreachable!("schedule finish retries return only successful responses"),
-    }
-}
-
-pub(crate) async fn retry_schedule_finish(
-    plugins: &Plugins,
-    task_id: u64,
-    params: serde_json::Value,
-    stop: &Stop,
-    call: &mut u64,
-) -> Option<(String, Response)> {
-    let mut retry_delay = std::time::Duration::from_secs(1);
-
-    loop {
-        let (scheduler_id, scheduler) = wait_for_scheduler(plugins, stop).await?;
-
-        // Taken once the scheduler is found, so the change that brought it back does not skip
-        // the next backoff.
-        let mut changes = plugins.changes();
-        let request_id = *call;
-        *call = call.saturating_add(1);
-
-        match scheduler_call(&scheduler, request_id, "finish", params.clone(), stop).await {
-            Some(Ok(response)) if response.error.is_none() && response.result.is_some() => {
-                return Some((scheduler_id, response));
-            }
-
-            Some(Ok(response)) => {
-                warn!(
-                    schedule = task_id,
-                    plugin = scheduler_id,
-                    error = %response.error.map_or_else(
-                        || "Scheduler returned no finish result.".into(),
-                        |error| error.message
-                    ),
-                    "Scheduled task result could not be saved, retrying the completion record."
-                );
-            }
-
-            Some(Err(error)) => {
-                warn!(
-                    schedule = task_id,
-                    plugin = scheduler_id,
-                    error = %diagnostic(sentence(error.to_string())),
-                    "Scheduled task result could not be saved, retrying the completion record."
-                );
-            }
-
-            None => return None,
-        }
-
-        tokio::select! {
-            _ = stop.notified() => return None,
-
-            _ = changes.changed() => {},
-
-            _ = tokio::time::sleep(retry_delay) => {
-                retry_delay = (retry_delay * 2).min(std::time::Duration::from_secs(30));
-            }
-        }
-    }
 }
 
 pub(crate) async fn process_pending_schedule_reports(
@@ -694,55 +455,69 @@ pub(crate) async fn process_pending_schedule_reports(
 
         for mut report in reports {
             report["scheduler"] = scheduler_id.as_str().into();
-            let task_id = report["id"].as_u64().unwrap_or_default();
-            let run_id = report["run_id"].as_u64();
-            let finish = &report["finish"];
-            let success = finish["success"] == true;
-            let status = finish["status"].as_str().unwrap_or("paused");
-            let has_retry = finish["retry_at"].as_u64().is_some();
-            let status_text = if status == "active" && !success {
-                if has_retry { "retrying" } else { "continuing" }
-            } else {
-                status
-            };
 
-            let result = finish["result"].as_str().unwrap_or_default();
-            let report_text = if status_text == "cancelled" && success {
-                format!(
-                    "The task finished before cancellation took effect. Future runs were cancelled. Result: {result}"
-                )
-            } else if status_text == "retrying" {
-                format!(
-                    "{result}\nRetry scheduled for {}.",
-                    krabb_date::format_datetime(finish["retry_at"].as_u64().unwrap_or_default())
-                )
-            } else if status_text == "continuing" {
-                format!(
-                    "{result}\nThis occurrence was skipped after retries. The next run is scheduled for {}.",
-                    krabb_date::format_datetime(finish["due"].as_u64().unwrap_or_default())
-                )
-            } else {
-                result.to_owned()
-            };
-
-            scheduler_log(home_root, &report, status_text, &report_text, Some(finish));
-
-            if !matches!(
-                report_scheduled_result(
-                    home_root,
-                    &report,
-                    task_id,
-                    run_id,
-                    finish["finished_at"].as_u64(),
-                    status_text,
-                    &report_text,
-                    sessions,
-                ),
-                ScheduleReportOutcome::Retry
-            ) {
-                acknowledge_schedule_report(plugins, sessions, task_id, run_id, stop, call).await;
-            }
+            deliver(plugins, sessions, home_root, &report, stop, call).await;
         }
+    }
+}
+
+/// Delivers a finished run's REPORT, the claim with the scheduler's `finish` answer, and
+/// acknowledges it once delivered, so the scheduler stops keeping it pending.
+pub(crate) async fn deliver(
+    plugins: &Plugins,
+    sessions: &Arc<Mutex<state::Store>>,
+    home_root: &Path,
+    report: &Value,
+    stop: &Stop,
+    call: &mut u64,
+) {
+    let task_id = report["id"].as_u64().unwrap_or_default();
+    let run_id = report["run_id"].as_u64();
+    let finish = &report["finish"];
+    let success = finish["success"] == true;
+    let status = finish["status"].as_str().unwrap_or("paused");
+    let has_retry = finish["retry_at"].as_u64().is_some();
+    let status_text = if status == "active" && !success {
+        if has_retry { "retrying" } else { "continuing" }
+    } else {
+        status
+    };
+
+    let result = finish["result"].as_str().unwrap_or_default();
+    let report_text = if status_text == "cancelled" && success {
+        format!(
+            "The task finished before cancellation took effect. Future runs were cancelled. Result: {result}"
+        )
+    } else if status_text == "retrying" {
+        format!(
+            "{result}\nRetry scheduled for {}.",
+            krabb_date::format_datetime(finish["retry_at"].as_u64().unwrap_or_default())
+        )
+    } else if status_text == "continuing" {
+        format!(
+            "{result}\nThis occurrence was skipped after retries. The next run is scheduled for {}.",
+            krabb_date::format_datetime(finish["due"].as_u64().unwrap_or_default())
+        )
+    } else {
+        result.to_owned()
+    };
+
+    scheduler_log(home_root, report, status_text, &report_text, Some(finish));
+
+    if !matches!(
+        report_scheduled_result(
+            home_root,
+            report,
+            task_id,
+            run_id,
+            finish["finished_at"].as_u64(),
+            status_text,
+            &report_text,
+            sessions,
+        ),
+        ScheduleReportOutcome::Retry
+    ) {
+        acknowledge_schedule_report(plugins, sessions, task_id, run_id, stop, call).await;
     }
 }
 
@@ -810,116 +585,6 @@ pub(crate) async fn acknowledge_schedule_report(
     }
 }
 
-pub(crate) async fn wait_for_scheduler(
-    plugins: &Plugins,
-    stop: &Stop,
-) -> Option<(String, Arc<Live>)> {
-    loop {
-        let mut changes = plugins.changes();
-
-        if let Some(scheduler) = plugins.find(Capability::Scheduler).await {
-            return Some(scheduler);
-        }
-
-        tokio::select! {
-            _ = stop.notified() => return None,
-
-            _ = changes.changed() => {}
-        }
-    }
-}
-
-pub(crate) fn scheduled_outcome(text: String) -> (bool, bool, bool, String) {
-    let text = text.trim_start();
-
-    if let Some(text) = text.strip_prefix("DONE:")
-        && !text.trim().is_empty()
-    {
-        return (true, false, false, sentence(text.trim()));
-    }
-
-    if let Some(text) = text.strip_prefix("CANCELLED:") {
-        return (false, false, true, text.trim().to_owned());
-    }
-
-    if let Some(text) = text.strip_prefix("PAUSED:") {
-        return (false, true, false, text.trim().to_owned());
-    }
-
-    if let Some(text) = text.strip_prefix("RETRYABLE:") {
-        return (false, false, false, text.trim().to_owned());
-    }
-
-    (
-        false,
-        true,
-        false,
-        format!(
-            "The agent did not confirm task completion, so review the response before retrying. {}",
-            sentence(text.trim())
-        ),
-    )
-}
-
-pub(crate) fn scheduled_visible_text(text: &str) -> &str {
-    let text = text.trim_start();
-
-    ["DONE:", "CANCELLED:", "PAUSED:", "RETRYABLE:"]
-        .into_iter()
-        .find_map(|prefix| text.strip_prefix(prefix).map(str::trim_start))
-        .unwrap_or(text)
-}
-
-pub(crate) fn scheduled_error_outcome(
-    error: &str,
-    interrupted: bool,
-    may_have_mutated: bool,
-) -> (bool, bool, bool, String) {
-    if interrupted {
-        return (
-            false,
-            false,
-            true,
-            "The scheduled action was interrupted. A side effect may already have happened.".into(),
-        );
-    }
-
-    if let Some(reason) = error.strip_prefix("CANCELLED:") {
-        return (false, false, true, sentence(reason.trim()));
-    }
-
-    if let Some(reason) = error.strip_prefix("PAUSED:") {
-        return (false, true, false, sentence(reason.trim()));
-    }
-
-    if may_have_mutated {
-        return (
-            false,
-            true,
-            false,
-            format!(
-                "A mutating action may have completed, so review it before retrying. {}",
-                sentence(error)
-            ),
-        );
-    }
-
-    let error = error.strip_prefix("RETRYABLE:").unwrap_or(error).trim();
-    (false, false, false, sentence(error))
-}
-
-pub(crate) fn scheduled_tool_failure(error: &str, may_have_mutated: bool) -> String {
-    let error = sentence(diagnostic(error));
-
-    if may_have_mutated {
-        format!(
-            "PAUSED: A scheduled tool failed after a mutating action may have completed, so review it before retrying. {error}"
-        )
-    } else {
-        format!("RETRYABLE: A scheduled tool failed. {error}")
-    }
-}
-
 pub(crate) fn scheduled_result_heading(status: &str) -> &'static str {
     match status {
         "completed" => "Scheduled task completed",
@@ -952,65 +617,22 @@ pub(crate) async fn scheduler_call(
     }
 }
 
-pub(crate) async fn monitor_schedule_cancellation(
-    plugins: Plugins,
-    task_id: u64,
-    cancellation: Arc<Cancellation>,
-    stop: Arc<Stop>,
-    mut call: u64,
-) {
-    loop {
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-
-        let Some((_, scheduler)) = plugins.find(Capability::Scheduler).await else {
-            continue;
-        };
-
-        let Some(response) = scheduler_call(
-            &scheduler,
-            call,
-            "cancelled",
-            serde_json::json!({"id": task_id}),
-            &stop,
-        )
-        .await
-        else {
-            return;
-        };
-
-        call = call.saturating_add(1);
-
-        if response.is_ok_and(|response| {
-            response.error.is_none()
-                && response.result.is_some_and(|value| value["cancelled"] == true)
-        }) {
-            cancellation.request();
-            return;
-        }
-    }
-}
-
 pub(crate) fn scheduled_workspace(
     context: &serde_json::Value,
     configured_workspace: &Path,
 ) -> std::result::Result<PathBuf, krabb_core::Error> {
-    if let Some(value) = context["workspace"].as_str() {
-        let workspace = std::fs::canonicalize(value).map_err(|error| {
-            krabb_core::Error::Denied(format!(
-                "The captured schedule workspace is unavailable: {error}."
-            ))
-        })?;
+    // Resolved either way, since each step checks that the path is still the resolved one.
+    let path = context["workspace"].as_str().map_or(configured_workspace, Path::new);
 
-        if !workspace.is_dir() {
-            return Err(krabb_core::Error::Denied(
-                "The captured schedule workspace is not a directory.".into(),
-            ));
-        }
+    let workspace = std::fs::canonicalize(path).map_err(|error| {
+        krabb_core::Error::Denied(format!("The schedule workspace is unavailable: {error}."))
+    })?;
 
-        Ok(workspace)
-    } else {
-        Ok(configured_workspace.to_owned())
+    if !workspace.is_dir() {
+        return Err(krabb_core::Error::Denied("The schedule workspace is not a directory.".into()));
     }
+
+    Ok(workspace)
 }
 
 pub(crate) fn current_schedule_workspace() -> Result<PathBuf, std::io::Error> {
@@ -1063,12 +685,11 @@ pub(crate) fn scheduled_policy(
             "only when the instruction explicitly names an installed channel and recipient, or says ",
             "to use its originating conversation. The originating conversation metadata is {origin}. ",
             "Use that exact destination when the instruction says this conversation or channel; ",
-            "never infer a different recipient or send extra messages. Start your final response ",
-            "with DONE: only when the requested action is complete. If you cannot complete it, a ",
-            "required capability or detail is missing, or the outcome of a side effect is uncertain, ",
-            "begin with PAUSED: followed by the reason. If an attempt failed before any side effect ",
-            "may have happened and an automatic retry could help, begin with RETRYABLE: followed by ",
-            "the reason. Do not report success without DONE:."
+            "never infer a different recipient or send extra messages. When the requested action is ",
+            "complete, call checkpoint with state complete and the full result as its message. If ",
+            "you cannot complete it, a required capability or detail is missing, or the outcome of ",
+            "a side effect is uncertain, call checkpoint with state blocked and the reason. Do not ",
+            "report success without a complete checkpoint."
         ),
         workspace = workspace.display(),
         discovery = discovery,
@@ -1088,249 +709,6 @@ pub(crate) async fn lock_workspace(
     };
 
     lock.lock_owned().await
-}
-
-pub(crate) fn scheduled_messages(
-    task_id: u64,
-    session: &str,
-    home_root: &Path,
-    instruction: Message,
-    workspace: &Path,
-    origin: &Value,
-    shell_enabled: bool,
-) -> Vec<Message> {
-    let mut messages = turn_messages(session, home_root, vec![instruction]);
-    messages.insert(
-        0,
-        Message {
-            id: format!("schedule-policy-{task_id}"),
-            session: session.into(),
-            role: Role::System,
-            sender: None,
-            content: vec![Content::Text {
-                text: scheduled_policy(workspace, origin, shell_enabled),
-            }],
-        },
-    );
-
-    messages
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn execute_scheduled_task(
-    task_id: u64,
-    task: &serde_json::Value,
-    plugins: &Plugins,
-    sessions: &Arc<Mutex<state::Store>>,
-    stop: &Stop,
-    home_root: &Path,
-    configured_workspace: &Path,
-    media_root: &Path,
-    default_provider: &str,
-    default_model: &str,
-    cancellation: Arc<Cancellation>,
-    approvals: Arc<AsyncMutex<approval::Gate>>,
-    config: &Config,
-    run_id: Option<u64>,
-    call: &mut u64,
-) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
-    let context = &task["context"];
-    let provider_id = context["provider"].as_str().unwrap_or(default_provider);
-    let model = context["model"].as_str().unwrap_or(default_model);
-
-    if plugins.detached.read().await.contains(provider_id) {
-        return Err(format!(
-            "PAUSED: Configured model provider {provider_id} is detached. Use `krabb plugin attach {provider_id}` to resume."
-        ).into());
-    }
-
-    let provider = match plugins.get(provider_id).await {
-        Some(provider) => provider,
-
-        None if binary_at(provider_id, home_root).is_some() => {
-            load_plugin(home_root, provider_id, Some(Capability::Model), false, config, plugins)
-                .await
-                .map_err(|error| {
-                    format!("PAUSED: Configured model provider {provider_id} could not be loaded: {error}")
-                })?;
-
-            plugins.get(provider_id).await.ok_or_else(|| {
-                format!("PAUSED: Configured model provider {provider_id} is not available.")
-            })?
-        }
-
-        None => {
-            return Err(format!(
-                "PAUSED: Configured model provider {provider_id} is not installed."
-            )
-            .into());
-        }
-    };
-
-    if !provider.supports(Capability::Model) {
-        return Err(
-            format!("PAUSED: Configured provider {provider_id} cannot run agent turns.").into()
-        );
-    }
-
-    let workspace = scheduled_workspace(context, configured_workspace)?;
-
-    schedules::policy(config, context, &workspace)?;
-    let origin = schedules::origin(context)?;
-
-    let tools_enabled = context["tools"].as_bool().unwrap_or(false);
-    let shell_enabled = context["shell"].as_bool().unwrap_or(false);
-
-    if tools_enabled && plugins.find(Capability::Tool).await.is_none() {
-        return Err("PAUSED: The tools plugin used by this schedule is unavailable.".into());
-    }
-
-    let session = format!("schedule-{task_id}");
-    let instruction = task["text"].as_str().ok_or("Scheduled instruction is missing.")?;
-    let user = Message {
-        id: format!("schedule-user-{}", unix_timestamp_millis()),
-        session: session.clone(),
-        role: Role::User,
-        sender: Some("scheduler".into()),
-        content: vec![Content::Text { text: instruction.to_owned() }],
-    };
-
-    {
-        let mut store = sessions.lock().map_err(|_| state::POISONED)?;
-        store.ensure_schedule(&session, model)?;
-        store.origin(&session, origin.clone())?;
-        store.begin_with_roles(&session, user.clone(), Vec::new())?;
-    }
-
-    let mut messages = scheduled_messages(
-        task_id,
-        &session,
-        home_root,
-        user,
-        &workspace,
-        &context["origin"],
-        shell_enabled,
-    );
-
-    if !schedules::destinations(context)?.is_empty() {
-        messages.insert(0, Message {
-            id: format!("schedule-destinations-{task_id}"), session: session.clone(),
-            role: Role::System, sender: None,
-            content: vec![Content::Text { text: "The host will deliver your final result to the approved destinations. Produce the complete message after DONE:; do not call message_send or claim delivery has already completed.".into() }],
-        });
-    }
-
-    if let Some(origin) = &origin {
-        context::origin(
-            &mut messages,
-            &*sessions.lock().map_err(|_| state::POISONED)?,
-            &session,
-            origin,
-            config,
-        );
-        append_conversation_memory(
-            plugins,
-            &mut messages,
-            &origin.scope(),
-            &origin.source(),
-            access::resolve(config, origin).reach(),
-            None,
-            call,
-        )
-        .await;
-    } else {
-        append_memory_context(plugins, &mut messages, "global", call).await;
-    }
-
-    let (notices, mut received) = tokio::sync::mpsc::channel(32);
-    let drain = tokio::spawn(async move { while received.recv().await.is_some() {} });
-
-    let deadline = tokio::time::Instant::now() + config.inference.envelope();
-    let mut failed_tool = None;
-    let tool_failures = Arc::new(Mutex::new(Vec::new()));
-    let reply = answer(
-        &provider,
-        plugins,
-        model,
-        messages,
-        &session,
-        "scheduler",
-        &task_id.to_string(),
-        None,
-        sessions,
-        Some(&workspace),
-        media_root,
-        tools_enabled,
-        false,
-        shell_enabled,
-        ApprovalMode::Auto,
-        approvals,
-        &cancellation,
-        stop,
-        deadline,
-        call,
-        &mut failed_tool,
-        Some(Arc::clone(&tool_failures)),
-        notices,
-        authorized_destination(&context["message_destination"]),
-        run_id,
-        None,
-    )
-    .await;
-    drain.abort();
-
-    let may_have_mutated = sessions
-        .lock()
-        .map_err(|_| state::POISONED)?
-        .sessions
-        .get(&session)
-        .is_some_and(|value| value.phase == "unsafe");
-
-    let tool_failure = tool_failures
-        .lock()
-        .map_err(|_| "Scheduled tool failure lock is poisoned.")?
-        .first()
-        .cloned();
-    let text = match (reply, tool_failure) {
-        (Ok(_), Some(error)) => scheduled_tool_failure(&error, may_have_mutated),
-
-        (Ok(reply), None)
-            if may_have_mutated && reply.text.trim_start().starts_with("RETRYABLE:") =>
-        {
-            format!(
-                "PAUSED: A mutating action may already have completed, so review it before retrying. {}",
-                scheduled_visible_text(&reply.text)
-            )
-        }
-
-        (Ok(reply), None) => reply.model.text,
-
-        (Err(_), _) if cancellation.requested() => {
-            "CANCELLED: The action was interrupted. A side effect may already have happened.".into()
-        }
-
-        (Err(error), _) if may_have_mutated => format!(
-            "PAUSED: A mutating action may already have completed, so review it before retrying. {}",
-            sentence(error.to_string())
-        ),
-
-        (Err(error), _) => format!("RETRYABLE: {}", sentence(error.to_string())),
-    };
-
-    let assistant = Message {
-        id: format!("schedule-assistant-{}", now()),
-        session: session.clone(),
-        role: Role::Assistant,
-        sender: None,
-        content: vec![Content::Text { text: scheduled_visible_text(&text).into() }],
-    };
-
-    let mut store = sessions.lock().map_err(|_| state::POISONED)?;
-    // Keep mutation evidence until the reply is durable, including on save rollback.
-    store.append(&session, assistant)?;
-    store.clear(&session, "idle")?;
-
-    Ok(text)
 }
 
 pub(crate) fn schedule_log_filename(name: &str, task_id: u64) -> String {

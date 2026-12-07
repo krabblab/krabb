@@ -6,8 +6,8 @@ mod runs;
 mod tasks;
 
 pub(crate) use tasks::{
-    CHECKPOINT_LIMIT as TASK_CHECKPOINT_LIMIT, Input, OperationPhase, Task, TaskStatus,
-    TokensExhausted,
+    CHECKPOINT_LIMIT as TASK_CHECKPOINT_LIMIT, Input, OperationPhase, ScheduleRun, Task,
+    TaskStatus, TokensExhausted,
 };
 
 pub(crate) use tasks::Approval;
@@ -883,6 +883,9 @@ impl Store {
         })
     }
 
+    /// Builds the session a schedule ran in before its runs became tasks, which saved stores
+    /// still hold.
+    #[cfg(test)]
     pub fn ensure_schedule(
         &mut self,
         id: impl Into<String>,

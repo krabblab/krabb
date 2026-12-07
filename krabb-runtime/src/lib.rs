@@ -284,7 +284,6 @@ const ABORT_WAIT: Duration = Duration::from_secs(1);
 /// may take, and before the 30 seconds a Windows logon task stop waits before it kills it.
 const SHUTDOWN_BACKSTOP: Duration = Duration::from_secs(24);
 const SCHEDULER_RESTART_FAILURES: u32 = 3;
-const SCHEDULE_CALL_RANGE: u64 = 1 << 20;
 type WorkspaceLocks = Arc<AsyncMutex<HashMap<PathBuf, Arc<AsyncMutex<()>>>>>;
 const COMMAND_OUTPUT: usize = 2 * 1024 * 1024;
 /// Tools the host owns; plugins may not register these names.
