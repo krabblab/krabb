@@ -44,6 +44,7 @@ rustix = { workspace = true, features = ["fs"] }
 [dev-dependencies]
 krabb-plugin-a2a = { path = "../krabb-plugins/a2a" }
 krabb-plugin-runner = { path = "../krabb-plugins/runner" }
+reqwest = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 
 [[test]]
