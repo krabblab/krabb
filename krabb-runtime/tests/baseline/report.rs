@@ -47,6 +47,14 @@ pub struct Recovery {
     pub resume: u64,
 }
 
+/// The local model's time per reply, which the host's waits include but do not cause.
+#[derive(Debug, Serialize)]
+pub struct Inference {
+    /// The first reply, which loads the model.
+    pub cold: u64,
+    pub warm: Option<Spread>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct Report {
     pub version: &'static str,
@@ -63,6 +71,10 @@ pub struct Report {
     pub peak: Option<Sample>,
     pub storage: Storage,
     pub recovery: Recovery,
+    pub inference: Option<Inference>,
+    /// The least memory the system had available after any round, in KiB; sampled between
+    /// rounds, so a brief low while the model works can fall between samples.
+    pub available: Option<u64>,
 }
 
 pub fn millis(duration: Duration) -> u64 {
@@ -122,6 +134,22 @@ impl Report {
             "{:<20} restart {} ms   tasks resumed {} ms\n",
             "Recovery", self.recovery.restart, self.recovery.resume
         ));
+
+        if let Some(inference) = &self.inference {
+            text.push_str(&format!("{:<20} {} ms\n", "Cold inference", inference.cold));
+
+            if let Some(warm) = &inference.warm {
+                text.push_str(&spread("Warm inference", warm));
+            }
+        }
+
+        if let Some(available) = self.available {
+            text.push_str(&format!(
+                "{:<20} {} MiB at the lowest\n",
+                "System available",
+                available / 1024
+            ));
+        }
 
         text
     }

@@ -42,6 +42,16 @@ and background waits, peak memory, storage growth, and recovery. Memory and CPU 
 read on Linux only. Every push to `main` records the report in CI as a trend;
 shared runners vary, so those runs are not resource claims.
 
+`make soak SOAK_URL=http://127.0.0.1:11434/v1 SOAK_MODEL=<name>` runs the same load
+against a real local model behind any OpenAI-compatible endpoint, repeating it for
+`SOAK_MINUTES` (30 by default), and writes `target/soak.json`. Each answer and step
+makes a real model call of up to 64 tokens, while the outcome stays scripted. The
+report adds the first (cold) inference, warm inference times, and the least memory
+the system had available between rounds. Each wait stops when the model call
+starts, so it never holds that call's own inference, but it does hold time queued
+behind other calls to the same model; compare the waits with the inference times
+to see how much is Krabb. It never runs in CI.
+
 Reference results, measured on a 4-core Arm Neoverse-N1 at 2.0 GHz with 8 GiB of RAM
 running Ubuntu 26.04 (Krabb 0.1.0):
 

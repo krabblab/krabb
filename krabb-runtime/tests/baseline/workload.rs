@@ -7,13 +7,13 @@ use std::{
 };
 
 use super::{
-    fixture::{Daemon, Entry, Pace, now, size},
+    fixture::{Daemon, Entry, Local, Pace, now, size},
     process,
-    report::{Idle, Recovery, Report, Spread, Storage, millis},
+    report::{Idle, Inference, Recovery, Report, Spread, Storage, millis},
 };
 
 /// The reference load: how much work runs and how long the model takes for it.
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Scale {
     pub background: usize,
     pub foreground: usize,
@@ -23,6 +23,8 @@ pub struct Scale {
     pub rounds: usize,
     /// Seconds the host stays idle before and while idle use is sampled.
     pub idle: u64,
+    /// Minutes a soak keeps repeating the load, its rounds included, or none.
+    pub minutes: u64,
     pub pace: Pace,
 }
 
@@ -35,7 +37,8 @@ impl Scale {
         interrupted: 2,
         rounds: 3,
         idle: 10,
-        pace: Pace { answer: 200, step: 2_000 },
+        minutes: 0,
+        pace: Pace { answer: 200, step: 2_000, local: None },
     };
 
     /// A short run that keeps the harness working in every test run.
@@ -46,8 +49,19 @@ impl Scale {
         interrupted: 1,
         rounds: 2,
         idle: 1,
-        pace: Pace { answer: 20, step: 300 },
+        minutes: 0,
+        pace: Pace { answer: 20, step: 300, local: None },
     };
+
+    /// The reference load against a real local model, repeated for MINUTES. The pace only
+    /// bounds waits and spaces requests, since the model sets its own times.
+    pub fn soak(local: Local, minutes: u64) -> Self {
+        Self {
+            minutes,
+            pace: Pace { answer: 5_000, step: 20_000, local: Some(local) },
+            ..Self::REFERENCE
+        }
+    }
 
     fn limit(&self) -> Duration {
         let steps = (self.background + self.interrupted) as u64 * self.pace.step;
@@ -57,7 +71,7 @@ impl Scale {
 }
 
 pub async fn run(scale: Scale) -> Report {
-    let mut daemon = Daemon::new(scale.pace).await;
+    let mut daemon = Daemon::new(scale.pace.clone()).await;
     let startup = millis(daemon.start().await);
 
     let idle = idle(&daemon, scale.idle).await;
@@ -65,14 +79,23 @@ pub async fn run(scale: Scale) -> Report {
     let mut load = Load::default();
     let mut rounds = Vec::new();
 
-    for round in 1..=scale.rounds {
+    let mut available = process::available();
+    let soak = Instant::now() + Duration::from_secs(scale.minutes * 60);
+    let mut round = 0;
+
+    // A soak keeps going past the rounds until its time is up, so slow growth shows.
+    while round < scale.rounds || Instant::now() < soak {
+        round += 1;
+
         load.add(round_of(&daemon, &scale, round * 1_000).await);
         rounds.push(process::sample(daemon.pid()));
+        available = available.into_iter().chain(process::available()).min();
     }
 
     let peak = process::sample(daemon.pid());
     let after = size(&daemon.home);
-    let recovery = recover(&mut daemon, &scale).await;
+    let recovery = recover(&mut daemon, &scale, round + 1).await;
+    let inference = inference(&daemon.ledger());
 
     daemon.finish().await;
 
@@ -90,7 +113,24 @@ pub async fn run(scale: Scale) -> Report {
         peak,
         storage: Storage { before, after },
         recovery,
+        inference,
+        available,
     }
+}
+
+/// The local model's own time per reply, the first one cold, so it can be told apart from
+/// the host's waits; none with the scripted model.
+fn inference(ledger: &[Entry]) -> Option<Inference> {
+    let took = ledger
+        .iter()
+        .filter(|entry| entry.phase == "inferred")
+        .map(|entry| entry.took)
+        .collect::<Vec<_>>();
+
+    let cold = *took.first()?;
+    let warm = (took.len() > 1).then(|| Spread::of(took[1..].to_vec()));
+
+    Some(Inference { cold, warm })
 }
 
 async fn idle(daemon: &Daemon, seconds: u64) -> Idle {
@@ -245,13 +285,13 @@ async fn controls(daemon: &Daemon, scale: &Scale, base: usize) -> (Vec<u64>, Vec
         tokio::time::sleep(Duration::from_millis(scale.pace.step / 4)).await;
     }
 
-    resume_all(daemon).await;
+    resume_all(daemon, scale.limit()).await;
 
     (control, listing)
 }
 
-async fn resume_all(daemon: &Daemon) {
-    let deadline = Instant::now() + Duration::from_secs(30);
+async fn resume_all(daemon: &Daemon, limit: Duration) {
+    let deadline = Instant::now() + limit;
 
     // A pausing task becomes paused only once its step stops, so it is resumed after that.
     while Instant::now() < deadline {
@@ -352,10 +392,10 @@ fn waits(ledger: &[Entry], phase: &str, start: impl Fn(&str) -> Option<u128>) ->
 }
 
 /// Kills the host while tasks run, then times its restart and the tasks' return to work.
-async fn recover(daemon: &mut Daemon, scale: &Scale) -> Recovery {
+async fn recover(daemon: &mut Daemon, scale: &Scale, round: usize) -> Recovery {
     let mut tasks = Vec::new();
 
-    let first = (scale.rounds + 1) * 1_000 + 1;
+    let first = round * 1_000 + 1;
     let labels = (first..first + scale.interrupted).map(|index| format!("background-{index}"));
     let labels = labels.collect::<Vec<_>>();
 
