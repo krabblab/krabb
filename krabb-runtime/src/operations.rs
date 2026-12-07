@@ -339,6 +339,11 @@ pub(crate) async fn monitor(
         || task.status.terminal()
         || task.status == TaskStatus::Paused;
 
+    // A remote task follows its Krabb task's pause and resume where the runner can pass them.
+    let held = matches!(task.status, TaskStatus::Paused | TaskStatus::Pausing);
+    let pausing = !cancelling && held && !operation.paused && !operation.unpausable;
+    let resuming = !cancelling && !held && !task.status.terminal() && operation.paused;
+
     let answer = if stopped {
         None
     } else {
@@ -362,6 +367,8 @@ pub(crate) async fn monitor(
         }
 
         None if cancelling => (operation::CANCEL, serde_json::to_value(query)?),
+        None if pausing => (operation::PAUSE, serde_json::to_value(query)?),
+        None if resuming => (operation::RESUME, serde_json::to_value(query)?),
         None => (operation::INSPECT, serde_json::to_value(query)?),
     };
 
@@ -423,11 +430,25 @@ pub(crate) async fn monitor(
         store.answered_operation(&task.id, key)?;
     }
 
+    // The runner or the remote agent cannot pause, so the task is followed as before.
+    if (pausing || resuming)
+        && result
+            .as_ref()
+            .is_ok_and(|response| response.error.as_ref().is_some_and(|error| error.code == -32601))
+    {
+        store.pause_operation(&task.id, key, false, false)?;
+        return Ok(());
+    }
+
     let label = if answer.is_some() { "Operation answer" } else { "Operation inspection" };
 
     match result.and_then(|response| read_receipt(response, label)) {
         Ok(receipt) => {
             let terminal = receipt.state.terminal();
+
+            if pausing || resuming {
+                store.pause_operation(&task.id, key, pausing, true)?;
+            }
 
             if let Err(error) = store.accept_operation(&task.id, key, receipt, None, unix_seconds())
             {

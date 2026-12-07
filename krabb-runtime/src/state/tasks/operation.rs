@@ -51,6 +51,12 @@ pub(crate) struct Operation {
     /// Failed checks since the task was cancelled, which end the following once they add up.
     #[serde(default)]
     pub cancelled_failures: u32,
+    /// Whether the remote task was paused with this task, so it is resumed with it.
+    #[serde(default)]
+    pub paused: bool,
+    /// Whether the runner or the remote agent cannot pause, so Krabb stops asking.
+    #[serde(default)]
+    pub unpausable: bool,
 }
 
 impl Operation {
@@ -176,6 +182,8 @@ impl Store {
             failures: 0,
             accepted: None,
             exceeded: false,
+            paused: false,
+            unpausable: false,
         };
 
         operation.validate()?;
@@ -485,6 +493,29 @@ impl Store {
 
     /// Forgets the answered question, so the same question asked again shows again. Only a
     /// confirmed answer does this, so a warning about an unsent one is never replaced.
+    /// Records that the remote task was paused, or resumed, with this task; with PAUSABLE
+    /// false, that it cannot be, so the task keeps being followed as before.
+    pub fn pause_operation(
+        &mut self,
+        id: &str,
+        key: &str,
+        paused: bool,
+        pausable: bool,
+    ) -> std::io::Result<()> {
+        let task = self.task(id)?;
+
+        if task.operation.as_ref().is_none_or(|operation| operation.start.id != key) {
+            return Ok(());
+        }
+
+        self.change(|store| {
+            let operation = store.tasks.get_mut(id).unwrap().operation.as_mut().unwrap();
+
+            operation.paused = paused && pausable;
+            operation.unpausable = !pausable;
+        })
+    }
+
     pub fn answered_operation(&mut self, id: &str, key: &str) -> std::io::Result<()> {
         let task = self.task(id)?;
 

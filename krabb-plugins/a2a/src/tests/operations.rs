@@ -306,3 +306,61 @@ async fn a_message_acknowledging_an_answer_does_not_end_the_operation() {
 
     server.await.unwrap();
 }
+
+#[tokio::test]
+async fn pause_reaches_only_agents_whose_card_offers_the_extension() {
+    for offered in [true, false] {
+        let mut metadata: Value = serde_json::from_str(&card("MOCK_ENDPOINT", false)).unwrap();
+
+        if offered {
+            metadata["capabilities"]["extensions"] =
+                json!([{"uri": crate::server::PAUSE_EXTENSION, "required": false}]);
+        }
+
+        let metadata = metadata.to_string();
+        let mut responses = vec![("application/json".into(), metadata.clone())];
+
+        if offered {
+            responses.push(("application/json".into(), metadata));
+            responses.push(("application/json".into(), response("TASK_STATE_WORKING")));
+        }
+
+        let (base, server) = mock_server(responses).await;
+
+        let query = Query {
+            name: "delegate".into(),
+            handle:
+                json!({"card": base, "endpoint": format!("{base}/rpc"), "task": "remote-task-1"})
+                    .to_string(),
+        };
+
+        let (output, _events) = tokio::sync::mpsc::channel(8);
+        let mut emitter = krabb_core::plugin::Emitter::new(output);
+
+        let response = crate::operation::call(
+            &client(),
+            1,
+            operation::PAUSE,
+            serde_json::to_value(query).unwrap(),
+            &mut emitter,
+            &A2aConfig::default(),
+        )
+        .await
+        .unwrap();
+
+        if offered {
+            let receipt: Receipt = serde_json::from_value(response.result.unwrap()).unwrap();
+
+            assert_eq!(receipt.state, State::Running);
+        } else {
+            assert_eq!(response.error.unwrap().code, -32601);
+        }
+
+        let requests = server.await.unwrap();
+
+        assert_eq!(
+            requests.iter().filter(|request| request.contains("PauseTask")).count(),
+            usize::from(offered)
+        );
+    }
+}

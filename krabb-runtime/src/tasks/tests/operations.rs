@@ -168,7 +168,14 @@ for line in sys.stdin:
             'code':-32602,'message':'The delegate arguments are invalid.'
                 + (root / 'refuse').read_text()}}), flush=True)
         continue
-    elif method in ['operation.start','operation.inspect','operation.cancel','operation.input']:
+    elif method in ['operation.pause','operation.resume'] and not (root / 'pausable').exists():
+        with (root / 'effects.jsonl').open('a') as output:
+            output.write(json.dumps(request) + '\n')
+        print(json.dumps({'jsonrpc':'2.0','id':request['id'],'error':{
+            'code':-32601,'message':'The remote agent offers no pause.'}}), flush=True)
+        continue
+    elif method in ['operation.start','operation.inspect','operation.cancel','operation.input',
+                    'operation.pause','operation.resume']:
         with (root / 'effects.jsonl').open('a') as output:
             output.write(json.dumps(request) + '\n')
         for refusal, code in [('refuse-input', -32601), ('fail-input', -32000)]:
@@ -1684,4 +1691,58 @@ fn a_cancelled_task_stops_following_an_operation_it_cannot_reach() {
     assert_eq!(task.status, TaskStatus::Cancelled);
     assert!(task.uncertain, "the remote effect stays flagged for review");
     assert!(task.notice.as_ref().is_some_and(|notice| notice.text().contains("may still run")));
+}
+
+#[tokio::test]
+async fn a_paused_task_pauses_and_resumes_its_remote_task_where_the_runner_can() {
+    for pausable in [true, false] {
+        let fixture = fixture();
+        let _adapter = backend(&fixture, true).await;
+        let (run, key) = prepare(&fixture, true);
+
+        if pausable {
+            fs::write(fixture.context.home.join("pausable"), "").unwrap();
+        }
+
+        fixture
+            .context
+            .sessions
+            .lock()
+            .unwrap()
+            .accept_operation(&run.id, &key, receipt(State::Running), None, unix_seconds())
+            .unwrap();
+
+        control(&fixture, Action::Pause);
+
+        for _ in 0..2 {
+            let task = due(&fixture);
+
+            crate::operations::monitor(&fixture.context, &task, &Cancellation::new())
+                .await
+                .unwrap();
+        }
+
+        // Sent once either way: a pausable remote is not asked again, nor one that cannot pause.
+        assert_eq!(effects(&fixture, "operation.pause"), 1, "pausable {pausable}");
+
+        let operation =
+            fixture.context.sessions.lock().unwrap().tasks[&run.id].operation.clone().unwrap();
+
+        assert_eq!((operation.paused, operation.unpausable), (pausable, !pausable));
+
+        fixture.context.sessions.lock().unwrap().tasks.get_mut(&run.id).unwrap().status =
+            TaskStatus::Paused;
+        control(&fixture, Action::Resume);
+
+        let task = due(&fixture);
+
+        crate::operations::monitor(&fixture.context, &task, &Cancellation::new()).await.unwrap();
+
+        assert_eq!(effects(&fixture, "operation.resume"), usize::from(pausable));
+
+        let operation =
+            fixture.context.sessions.lock().unwrap().tasks[&run.id].operation.clone().unwrap();
+
+        assert!(!operation.paused);
+    }
 }

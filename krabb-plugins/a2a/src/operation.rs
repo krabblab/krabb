@@ -65,6 +65,15 @@ pub(super) async fn call(
             answer(client, serde_json::from_value(params)?, emitter, config).await?
         }
 
+        operation::PAUSE | operation::RESUME => {
+            match pause(client, method, serde_json::from_value(params)?, emitter, config).await? {
+                Some(receipt) => receipt,
+                None => {
+                    return Ok(Response::fail(id, -32601, "The remote agent offers no pause."));
+                }
+            }
+        }
+
         _ => return Ok(Response::fail(id, -32601, "Unsupported operation method.")),
     };
 
@@ -198,6 +207,52 @@ async fn inspect(
     }
 
     Ok(receipt)
+}
+
+/// Pauses or resumes the remote task, when its agent card offers the pause extension;
+/// `None` when it does not, so the host keeps following the task without pausing it.
+async fn pause(
+    client: &reqwest::Client,
+    method: &str,
+    query: Query,
+    emitter: &mut Emitter,
+    config: &A2aConfig,
+) -> krabb_core::Result<Option<Receipt>> {
+    query.validate()?;
+    check_name(&query.name)?;
+
+    let handle = Handle::read(&query.handle)?;
+    let card = discover(client, &validate_url(&handle.card)?).await?;
+
+    let offered = card["capabilities"]["extensions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|extension| extension["uri"] == crate::server::PAUSE_EXTENSION);
+
+    if !offered {
+        return Ok(None);
+    }
+
+    let result = execute_with(
+        client,
+        A2aRequest {
+            action: if method == operation::PAUSE { "pause" } else { "resume" }.into(),
+            card: Some(handle.card),
+            context: None,
+            task: Some(handle.task),
+            prompt: String::new(),
+            stream: Some(false),
+            return_immediately: true,
+            message: None,
+            endpoint: Some(handle.endpoint),
+        },
+        emitter,
+        config,
+    )
+    .await?;
+
+    receipt(result, Some(query.handle)).map(Some)
 }
 
 /// Continues the waiting remote task with the person's answer, as A2A does: a message that
