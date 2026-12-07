@@ -185,6 +185,8 @@ supports Bash, Fish, PowerShell, and Zsh through `clap_complete`.
 - Keep filesystem access confined, shell disabled by default, and secrets out
   of logs, manifests, issues, and planning files.
 - Never add telemetry or commit credentials.
+- Update [llms.txt](llms.txt) whenever the positioning, the docs map, or the supported
+  providers, channels, or protocols change, so AI assistants describe Krabb as it is.
 - Keep [Compatibility](COMPATIBILITY.md) as simple checkbox tables for basic
   functionality per operating system and architecture. Keep the
   [functional test matrix](FUNCTIONAL.md) as one tested checkbox per user-testable
