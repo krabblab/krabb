@@ -1,5 +1,5 @@
 use super::*;
-use crate::server::{Server, serve};
+use crate::server::{PAUSE_EXTENSION, START_EXTENSION, Server, serve};
 
 use std::sync::{Arc, Mutex};
 
@@ -47,6 +47,13 @@ fn host(tasks: Arc<Mutex<Vec<String>>>) -> impl FnMut(&str, &Value) -> krabb_tes
             })),
 
             "task_read" => Err((-32004, "Task not found.".into())),
+
+            "task_pause" => Ok(json!({"task": arguments["task"], "state": "paused",
+                "context": "holiday"})),
+
+            "task_resume" => {
+                Err((-32002, "The task cannot take that now: it is not paused.".into()))
+            }
             "task_cancel" => Err((-32002, "The task has already ended.".into())),
             _ => Err((-32602, "This operation does not exist.".into())),
         }
@@ -208,4 +215,34 @@ async fn unreadable_requests_are_refused_without_reaching_the_host() {
 
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     assert_eq!(*tasks.lock().unwrap(), ["To Lyon?"]);
+}
+
+#[tokio::test]
+async fn the_card_offers_pause_and_idempotent_start_and_the_server_honours_them() {
+    let (address, _) = server().await;
+
+    let card = "GET /agents/travel/.well-known/agent-card.json HTTP/1.1\r\nHost: x\r\n\r\n";
+    let (_, card) = exchange(&address, card).await;
+
+    let offered = card["capabilities"]["extensions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|extension| extension["uri"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+
+    assert_eq!(offered, [PAUSE_EXTENSION, START_EXTENSION]);
+
+    let call = |method: &str| json!({"jsonrpc": "2.0", "id": 4, "method": method, "params": {"id": "task-1"}});
+
+    let (_, paused) = post(&address, "travel", Some(TOKEN), &call("PauseTask")).await;
+    let paused = &paused["result"];
+
+    assert_eq!(paused["status"]["state"], "TASK_STATE_WORKING", "{paused}");
+    assert_eq!(paused["metadata"][PAUSE_EXTENSION]["paused"], true);
+
+    let (_, refused) = post(&address, "travel", Some(TOKEN), &call("ResumeTask")).await;
+
+    assert_eq!(refused["error"]["code"], -32002);
+    assert!(refused["error"]["message"].as_str().unwrap().contains("not paused"), "{refused}");
 }

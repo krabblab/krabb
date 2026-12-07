@@ -104,6 +104,7 @@ krabb a2a serve --listen 127.0.0.1:8788
   tasks, and another caller's task reads as not found (`-32001`). A task that has
   ended cannot be cancelled (`-32002`). Each task names its `contextId`, also after
   the server restarts.
+- The card advertises two optional extensions, described below.
 - A task waiting on its owner, such as one blocked for review, reads as working,
   since the caller cannot act on it. Krabb tasks take no follow-up messages, so
   continue in the same context instead.
@@ -120,3 +121,23 @@ Linux, macOS, and Windows in CI:
 ```sh
 cargo test --locked -p krabb-runtime --test remote
 ```
+
+## Pause And Resume
+
+An agent card that lists the extension
+`https://github.com/krabblab/krabb/blob/main/krabb-plugins/a2a/README.md#pause-and-resume`
+takes `PauseTask` and `ResumeTask`, each with the task's `id`, like `CancelTask`.
+`PauseTask` stops a running step safely and keeps the task until `ResumeTask`
+continues it where it left off. A2A has no paused state, so a paused task reads as
+working with `{"paused": true}` under the extension's URI in its `metadata`. A Krabb
+server needs the caller's client to hold the `control` grant; a control the task
+cannot take now, such as resuming a task that is not paused, gets `-32002` with the
+reason.
+
+## Idempotent Start
+
+An agent card that lists the extension
+`https://github.com/krabblab/krabb/blob/main/krabb-plugins/a2a/README.md#idempotent-start`
+returns the same task for a repeated `SendMessage` with the same `messageId`, instead
+of starting another. A caller that lost the reply to a start can send it again with
+the same `messageId` and get the task it already started.

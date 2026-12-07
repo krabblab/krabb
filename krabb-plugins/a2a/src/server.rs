@@ -33,6 +33,15 @@ const BLOCKING_LIMIT: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 /// A2A's error codes.
+/// The extension that pauses and resumes a task with `PauseTask` and `ResumeTask`.
+pub(crate) const PAUSE_EXTENSION: &str =
+    "https://github.com/krabblab/krabb/blob/main/krabb-plugins/a2a/README.md#pause-and-resume";
+
+/// The extension that makes a repeated `SendMessage` with the same `messageId` return the same
+/// task, so a caller that lost a reply can safely send it again.
+pub(crate) const START_EXTENSION: &str =
+    "https://github.com/krabblab/krabb/blob/main/krabb-plugins/a2a/README.md#idempotent-start";
+
 const TASK_NOT_FOUND: i64 = -32001;
 const TASK_NOT_CANCELABLE: i64 = -32002;
 const UNSUPPORTED: i64 = -32004;
@@ -256,6 +265,8 @@ impl Server {
             "SendMessage" => self.send(agent, token, params).await,
             "GetTask" => self.task(token, identifier(&params["id"])?).await,
             "CancelTask" => self.cancel(token, identifier(&params["id"])?).await,
+            "PauseTask" => self.control(token, identifier(&params["id"])?, "task_pause").await,
+            "ResumeTask" => self.control(token, identifier(&params["id"])?, "task_resume").await,
             _ => Err(Refusal::rpc(-32601, "This A2A method is not supported.")),
         }
     }
@@ -321,7 +332,12 @@ impl Server {
     }
 
     async fn cancel(&self, token: &str, task: &str) -> Result<Value, Refusal> {
-        let current = self.host(token, "task_cancel", json!({"task": task}), None).await?;
+        self.control(token, task, "task_cancel").await
+    }
+
+    /// Runs one of Krabb's task controls, such as a pause, and answers with the task.
+    async fn control(&self, token: &str, task: &str, operation: &str) -> Result<Value, Refusal> {
+        let current = self.host(token, operation, json!({"task": task}), None).await?;
 
         Ok(a2a_task(&current))
     }
@@ -351,7 +367,7 @@ impl Server {
                 -32003 | -32005 => Refusal { status: 403, code: REFUSED, message: error.message },
                 -32004 => Refusal::rpc(TASK_NOT_FOUND, "Task not found."),
                 -32602 => Refusal::rpc(-32602, &error.message),
-                -32002 => Refusal::rpc(TASK_NOT_CANCELABLE, "The task has already ended."),
+                -32002 => Refusal::rpc(TASK_NOT_CANCELABLE, &error.message),
                 _ => Refusal::rpc(-32603, &error.message),
             });
         }
@@ -404,7 +420,12 @@ fn card(agent: &str, base: &str) -> Value {
         "version": env!("CARGO_PKG_VERSION"),
         "supportedInterfaces": [{"protocolBinding": "JSONRPC", "url": format!("{base}/agents/{agent}"),
             "protocolVersion": "1.0"}],
-        "capabilities": {"streaming": false},
+        "capabilities": {"streaming": false, "extensions": [
+            {"uri": PAUSE_EXTENSION, "required": false,
+                "description": "PauseTask and ResumeTask pause a task and continue it later."},
+            {"uri": START_EXTENSION, "required": false,
+                "description": "A repeated messageId returns the same task instead of a new one."}
+        ]},
         "defaultInputModes": ["text/plain"],
         "defaultOutputModes": ["text/plain"],
         "securitySchemes": {"bearer": {"httpAuthSecurityScheme": {"scheme": "Bearer"}}},
@@ -440,7 +461,15 @@ fn a2a_task(current: &Value) -> Value {
             "parts": [{"text": text}]});
     }
 
-    json!({"id": id, "contextId": current["context"], "status": status})
+    let mut task = json!({"id": id, "contextId": current["context"], "status": status});
+
+    // A2A has no paused state, so a paused task reads as working and says so under the
+    // extension that paused it.
+    if matches!(current["state"].as_str(), Some("paused" | "pausing")) {
+        task["metadata"] = json!({PAUSE_EXTENSION: {"paused": true}});
+    }
+
+    task
 }
 
 enum Unreadable {
