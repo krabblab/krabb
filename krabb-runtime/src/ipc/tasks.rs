@@ -447,6 +447,89 @@ mod tests {
     }
 
     #[test]
+    fn a_task_keeps_its_identity_and_controls_after_a_restart_and_reconnect() {
+        let (mut state, id) = fixture("task-reconnect");
+
+        // A restart reloads the saved store, and the client comes back on a new connection.
+        let path = state.home.join("data/sessions/index.json");
+
+        state.sessions = Arc::new(Mutex::new(crate::state::Store::load(path).unwrap()));
+
+        let listed = list(&state).unwrap();
+
+        assert!(listed["items"].as_array().unwrap().iter().any(|task| task["id"] == id));
+
+        let pause = json!({"session":"conversation", "client":krabb_core::client::TUI,
+            "id":"after-reconnect", "text":format!("/task pause {id}")});
+
+        assert_eq!(message(&pause, &state).unwrap()["handled"], true);
+        assert_eq!(
+            state.sessions.lock().unwrap().tasks[&id].status,
+            crate::state::TaskStatus::Paused
+        );
+
+        // Another conversation of the same client still cannot reach the task.
+        {
+            let mut store = state.sessions.lock().unwrap();
+
+            store.ensure("elsewhere", "model").unwrap();
+            store.client("elsewhere", krabb_core::client::TUI).unwrap();
+        }
+
+        let resume = json!({"session":"elsewhere", "client":krabb_core::client::TUI,
+            "id":"from-elsewhere", "text":format!("/task resume {id}")});
+
+        message(&resume, &state).unwrap();
+
+        assert_eq!(
+            state.sessions.lock().unwrap().tasks[&id].status,
+            crate::state::TaskStatus::Paused
+        );
+    }
+
+    #[test]
+    fn controls_stay_responsive_while_deliveries_back_up_and_none_is_dropped() {
+        let (state, id) = fixture("task-backpressure");
+
+        // A channel that stopped taking messages leaves the outbox full.
+        {
+            let mut store = state.sessions.lock().unwrap();
+
+            for index in 0..crate::state::LIMIT {
+                store
+                    .queue_delivery(format!("stuck-{index}"), "telegram", "chat", true, None, "Hi")
+                    .unwrap();
+            }
+
+            let refused = store.queue_delivery("one-more", "telegram", "chat", true, None, "Hi");
+
+            assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::WouldBlock);
+            assert_eq!(store.outbox.len(), crate::state::LIMIT);
+        }
+
+        let started = std::time::Instant::now();
+
+        for (number, action) in [(0, "pause"), (1, "resume")] {
+            let command = json!({"id":format!("backed-up-{action}"), "action":action,
+                "revision":number});
+
+            control(&json!({"id":id, "command":command}), &state).unwrap();
+        }
+
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(
+            state.sessions.lock().unwrap().tasks[&id].status,
+            crate::state::TaskStatus::Queued
+        );
+
+        let store = state.sessions.lock().unwrap();
+
+        assert!((0..crate::state::LIMIT).all(|index| {
+            store.outbox.iter().any(|delivery| delivery.id == format!("stuck-{index}"))
+        }));
+    }
+
+    #[test]
     fn task_commands_work_without_a_provider_and_reject_message_id_reuse() {
         let (state, id) = fixture("task-commands");
         let request = json!({"session":"conversation", "client":krabb_core::client::TUI,
