@@ -376,4 +376,33 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(root);
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_schedule_without_a_workspace_runs_in_the_resolved_default_one() {
+        let root = crate::tests::test_root("schedule-run-workspace");
+
+        std::fs::create_dir_all(&root).unwrap();
+
+        let root = root.canonicalize().unwrap();
+        let real = root.join("real");
+        let linked = root.join("linked");
+
+        std::fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &linked).unwrap();
+
+        let context = serde_json::json!({"workspace": null});
+        let workspace = execution::scheduled_workspace(&context, &linked).unwrap();
+
+        // The worker checks each step that the workspace is still this resolved path.
+
+        assert_eq!(workspace, real);
+        assert_eq!(workspace.canonicalize().unwrap(), workspace);
+
+        std::fs::remove_dir_all(&real).unwrap();
+
+        assert!(execution::scheduled_workspace(&context, &linked).is_err());
+
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

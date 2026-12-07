@@ -36,6 +36,15 @@ pub(crate) async fn run_scheduler(
                     &mut scheduler_call_id,
                 )
                 .await;
+
+                process_pending_schedule_reports(
+                    &plugins,
+                    &sessions,
+                    &home_root,
+                    &stop,
+                    &mut scheduler_call_id,
+                )
+                .await;
             }
 
             drop(lifecycle);
@@ -612,23 +621,18 @@ pub(crate) fn scheduled_workspace(
     context: &serde_json::Value,
     configured_workspace: &Path,
 ) -> std::result::Result<PathBuf, krabb_core::Error> {
-    if let Some(value) = context["workspace"].as_str() {
-        let workspace = std::fs::canonicalize(value).map_err(|error| {
-            krabb_core::Error::Denied(format!(
-                "The captured schedule workspace is unavailable: {error}."
-            ))
-        })?;
+    // Resolved either way, since each step checks that the path is still the resolved one.
+    let path = context["workspace"].as_str().map_or(configured_workspace, Path::new);
 
-        if !workspace.is_dir() {
-            return Err(krabb_core::Error::Denied(
-                "The captured schedule workspace is not a directory.".into(),
-            ));
-        }
+    let workspace = std::fs::canonicalize(path).map_err(|error| {
+        krabb_core::Error::Denied(format!("The schedule workspace is unavailable: {error}."))
+    })?;
 
-        Ok(workspace)
-    } else {
-        Ok(configured_workspace.to_owned())
+    if !workspace.is_dir() {
+        return Err(krabb_core::Error::Denied("The schedule workspace is not a directory.".into()));
     }
+
+    Ok(workspace)
 }
 
 pub(crate) fn current_schedule_workspace() -> Result<PathBuf, std::io::Error> {
