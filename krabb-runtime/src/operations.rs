@@ -282,6 +282,14 @@ async fn recover(
     let key = &operation.start.id;
     let plugin = context.plugins.get(&operation.plugin).await;
 
+    // A person may have paused or cancelled the task since the worker took it up.
+    let current =
+        context.sessions.lock().map_err(|_| crate::state::POISONED)?.task(&task.id)?.recovering();
+
+    if !current {
+        return Ok(());
+    }
+
     let result = match plugin {
         Some(plugin) => {
             let request = Request::call(
@@ -311,11 +319,12 @@ async fn recover(
 
     let mut store = context.sessions.lock().map_err(|_| crate::state::POISONED)?;
 
-    store.recovered_operation(&task.id, key, receipt.is_some())?;
+    // The review notice goes only once the receipt is saved.
+    let accepted = receipt.is_some_and(|receipt| {
+        store.accept_operation(&task.id, key, receipt, None, unix_seconds()).is_ok()
+    });
 
-    if let Some(receipt) = receipt {
-        store.accept_operation(&task.id, key, receipt, None, unix_seconds())?;
-    }
+    store.recovered_operation(&task.id, key, accepted)?;
 
     Ok(())
 }

@@ -128,8 +128,17 @@ impl Store {
             let task = store.tasks.get_mut(id).unwrap();
             let operation = task.operation.as_mut().unwrap();
 
+            // Only a start nobody paused or stopped may be sent again later.
+            let untouched = matches!(
+                task.status,
+                TaskStatus::Queued
+                    | TaskStatus::Running
+                    | TaskStatus::Waiting
+                    | TaskStatus::Blocked
+            );
+
             operation.phase = Phase::Uncertain;
-            operation.recovered = Some(false);
+            operation.recovered = untouched.then_some(false);
             task.uncertain = true;
             task.deferred = None;
             task.unsafe_step = false;

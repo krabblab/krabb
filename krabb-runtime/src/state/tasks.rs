@@ -260,8 +260,17 @@ impl Store {
 
             if let Some(operation) = &mut task.operation {
                 if operation.phase == OperationPhase::Dispatching {
+                    // Only a start nobody paused or stopped may be sent again later.
+                    let untouched = matches!(
+                        task.status,
+                        TaskStatus::Queued
+                            | TaskStatus::Running
+                            | TaskStatus::Waiting
+                            | TaskStatus::Blocked
+                    );
+
                     operation.phase = OperationPhase::Uncertain;
-                    operation.recovered = Some(false);
+                    operation.recovered = untouched.then_some(false);
                     task.uncertain = true;
                     task.deferred = None;
                     task.unsafe_step = false;

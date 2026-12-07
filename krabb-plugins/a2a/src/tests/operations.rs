@@ -415,10 +415,12 @@ async fn a_lost_start_is_sent_again_only_to_agents_that_promise_the_same_task() 
         }
 
         let requests = server.await.unwrap();
+
         let sent =
             requests.iter().filter(|request| request.contains("SendMessage")).collect::<Vec<_>>();
 
         // The repeated start carries the original start's ID as its messageId.
+
         assert_eq!(sent.len(), usize::from(offered));
         assert!(sent.iter().all(|request| request.contains("host-task-1-operation-1")));
     }

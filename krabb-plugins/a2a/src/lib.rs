@@ -500,6 +500,7 @@ async fn exchange(
 
         "pause" | "resume" => {
             let method = if request.action == "pause" { "PauseTask" } else { "ResumeTask" };
+
             let result = rpc(client, endpoint, method, json!({"id": request.task}), token).await?;
 
             Ok(task_summary(&result))

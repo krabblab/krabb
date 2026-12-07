@@ -251,6 +251,7 @@ fn a_lost_start_receipt_blocks_replay_and_accepts_a_late_fact_without_reviving_c
 
     // The worker may take the task once to ask the runner to recover the start; after that
     // attempt, whatever its answer, nothing claims it again.
+
     assert!(recovered.tasks[&run.id].recovering());
 
     recovered.recovered_operation(&run.id, &key, false).unwrap();
@@ -1736,6 +1737,7 @@ async fn a_paused_task_pauses_and_resumes_its_remote_task_where_the_runner_can()
         }
 
         // Sent once either way: a pausable remote is not asked again, nor one that cannot pause.
+
         assert_eq!(effects(&fixture, "operation.pause"), 1, "pausable {pausable}");
 
         let operation =
@@ -1745,6 +1747,7 @@ async fn a_paused_task_pauses_and_resumes_its_remote_task_where_the_runner_can()
 
         fixture.context.sessions.lock().unwrap().tasks.get_mut(&run.id).unwrap().status =
             TaskStatus::Paused;
+
         control(&fixture, Action::Resume);
 
         let task = due(&fixture);
@@ -1834,4 +1837,22 @@ async fn a_claimed_recovery_keeps_the_task_blocked_whatever_the_runner_answers()
 
     assert_eq!(task.status, TaskStatus::Blocked);
     assert!(task.uncertain && task.notice.is_some() && !task.monitored());
+}
+
+#[test]
+fn a_start_lost_after_a_person_stopped_its_task_is_never_sent_again() {
+    for action in [Action::Cancel, Action::Pause] {
+        let fixture = fixture();
+        let (run, _) = prepare(&fixture, true);
+
+        // The person acts while the start is still in flight, then the reply is lost.
+        control(&fixture, action);
+
+        let path = fixture.context.home.join("data/sessions/index.json");
+        let recovered = state::Store::load(path).unwrap();
+        let task = &recovered.tasks[&run.id];
+
+        assert!(task.uncertain, "{action:?}");
+        assert!(!task.recovering() && !task.monitored(), "{action:?}: {:?}", task.status);
+    }
 }

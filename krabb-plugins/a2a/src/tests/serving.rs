@@ -54,6 +54,7 @@ fn host(tasks: Arc<Mutex<Vec<String>>>) -> impl FnMut(&str, &Value) -> krabb_tes
             "task_resume" => {
                 Err((-32002, "The task cannot take that now: it is not paused.".into()))
             }
+
             "task_cancel" => Err((-32002, "The task has already ended.".into())),
             _ => Err((-32602, "This operation does not exist.".into())),
         }

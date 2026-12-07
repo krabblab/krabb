@@ -79,6 +79,7 @@ pub(super) async fn call(
         operation::PAUSE | operation::RESUME => {
             match pause(client, method, serde_json::from_value(params)?, emitter, config).await? {
                 Some(receipt) => receipt,
+
                 None => {
                     return Ok(Response::fail(id, -32601, "The remote agent offers no pause."));
                 }
@@ -225,6 +226,7 @@ async fn inspect(
 /// again: it could reach an agent that never saw it.
 async fn repeatable(client: &reqwest::Client, start: &Start) -> krabb_core::Result<bool> {
     let Some(card) = start.arguments["card"].as_str() else { return Ok(false) };
+
     let card = discover(client, &validate_url(card)?).await?;
 
     Ok(offers(&card, crate::server::START_EXTENSION))
@@ -239,8 +241,8 @@ fn offers(card: &Value, uri: &str) -> bool {
         .any(|extension| extension["uri"] == uri)
 }
 
-/// Pauses or resumes the remote task, when its agent card offers the pause extension;
-/// `None` when it does not, so the host keeps following the task without pausing it.
+/// Pauses or resumes the remote task when its agent card offers the pause extension, or
+/// gives `None` so the host keeps following the task without pausing it.
 async fn pause(
     client: &reqwest::Client,
     method: &str,
@@ -249,6 +251,7 @@ async fn pause(
     config: &A2aConfig,
 ) -> krabb_core::Result<Option<Receipt>> {
     query.validate()?;
+
     check_name(&query.name)?;
 
     let handle = Handle::read(&query.handle)?;
