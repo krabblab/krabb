@@ -64,6 +64,9 @@ pub(crate) enum Grant {
 
     /// Start tasks and cancel them; it includes `read`, so a client can follow its own tasks.
     Create,
+
+    /// Run read-only conversation commands, such as `/status`, in its own conversations.
+    Commands,
 }
 
 impl Grant {
@@ -74,11 +77,11 @@ impl Grant {
     }
 }
 
-/// Whether CLIENT holds GRANT. A client that names no grants keeps both, as before grants
-/// existed.
+/// Whether CLIENT holds GRANT. A client that names no grants keeps `read` and `create`, as
+/// before grants existed, but nothing added since.
 pub(crate) fn holds(client: &ClientConfig, grant: Grant) -> bool {
     let Some(grants) = &client.grants else {
-        return true;
+        return matches!(grant, Grant::Read | Grant::Create);
     };
 
     grants.iter().any(|held| held.includes(grant))

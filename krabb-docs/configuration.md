@@ -692,9 +692,11 @@ or over the [API plugin](../krabb-plugins/api/README.md#approvals); with `auto`,
 runs. A2A callers cannot answer approvals, so give an A2A client `off` or `auto`.
 `grants` sets what a remote client may do with its agents: `read` lists them and
 reads the tasks, approvals, and conversations the client started, and `create` also
-starts and cancels tasks and answers their approvals. A
-client without `grants` has both, as in `grants = ["create"]`; an empty list is
-refused, and only remote clients take grants.
+starts and cancels tasks and answers their approvals. `commands` runs read-only
+conversation commands, such as `/status` or `/task list`, in the client's own
+conversations, and answers with the same reply channels show. A client without
+`grants` has `read` and `create`, as in `grants = ["create"]`, but never `commands`,
+which must be named; an empty list is refused, and only remote clients take grants.
 [The MCP plugin](../krabb-plugins/mcp/README.md#serving-krabb-agents) and
 [the API plugin](../krabb-plugins/api/README.md) serve these agents too. A remote
 client's ID cannot be a built-in client's, and it takes no
