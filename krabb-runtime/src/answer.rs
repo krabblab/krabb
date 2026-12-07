@@ -167,6 +167,18 @@ pub(crate) async fn answer(
 ) -> Result<tasks::Answer, PluginError> {
     let mut registry = tool_registry(plugins, tools_enabled, shell_enabled).await?;
 
+    if let (Some(workspace), Some(_)) = (workspace, &run) {
+        registry.workspace = Workspace::new(Arc::clone(&plugins.workspaces), workspace.into());
+
+        // A one-call provider holds its process while its tools run, so its steps take the
+        // workspace first, as they always have, and the two locks never meet in reverse order.
+        let parallel = provider.process.lock().await.as_ref().map_or(1, |process| process.parallel);
+
+        if parallel.min(plugins.config.concurrency.calls()) <= 1 {
+            registry.workspace.hold().await;
+        }
+    }
+
     let foreground = if let Some(workspace) = workspace.filter(|_| run.is_none()) {
         let mut store = sessions.lock().map_err(|_| state::POISONED)?;
 
@@ -208,6 +220,7 @@ pub(crate) async fn answer(
     let route = Arc::clone(&registry.route);
     let deferred = Arc::clone(&registry.deferred);
     let changed = Arc::clone(&registry.personality);
+    let held = registry.workspace.clone();
 
     let work = answer_with_registry(
         provider,
@@ -239,6 +252,9 @@ pub(crate) async fn answer(
     );
 
     let mut result = progress::pace(work, &route, &notices).await;
+
+    // Tool calls may keep registry copies, so the step's workspace lock ends here explicitly.
+    held.release().await;
 
     let finished: Result<bool, PluginError> = async {
         cleanup.finish().await?;
@@ -746,6 +762,10 @@ pub(crate) async fn answer_with_registry(
                 approved(&approval.tool, &approval.args)
             )
         } else {
+            if mutating(&approval.tool, &approval.args) {
+                registry.workspace.hold().await;
+            }
+
             sessions.lock().map_err(|_| state::POISONED)?.start_approval(&run, &approval.id)?;
 
             let output = execute_tool_with_registry(
@@ -874,6 +894,9 @@ pub(crate) async fn answer_with_registry(
                 *call,
                 queued,
                 deadline,
+                // A step holding its workspace never waits for a parallel slot that a step
+                // waiting for this workspace may hold.
+                if registry.workspace.holds() { 1 } else { plugins.config.concurrency.calls() },
             ) => result?,
         };
 
@@ -1468,6 +1491,11 @@ pub(crate) async fn answer_with_registry(
 
             if cancelled(sessions, session)? {
                 return Err("The turn was cancelled.".into());
+            }
+
+            // A change waits for its workspace before its time starts counting.
+            if mutating(name, args) && name != routing::NAME {
+                registry.workspace.hold().await;
             }
 
             let tool_deadline = operation_deadline.min(tokio::time::Instant::now() + legacy_bound);

@@ -1,6 +1,5 @@
 use super::*;
 
-const CONCURRENCY: usize = 2;
 const POLL_SECONDS: u64 = 60;
 /// How long a stopping daemon waits for running steps before abandoning them.
 const STOP_GRACE: Duration = Duration::from_secs(10);
@@ -52,10 +51,33 @@ pub(crate) struct Context {
     pub approvals: Arc<AsyncMutex<approval::Gate>>,
 }
 
+/// Steps running in the class of FOREGROUND requests.
+fn running(active: &BTreeMap<String, bool>, foreground: bool) -> usize {
+    active.values().filter(|running| **running == foreground).count()
+}
+
+/// The READY tasks, as IDs marked true for foreground requests, to start now. Foreground
+/// requests and background steps each get up to LIMIT steps, so long background work never
+/// keeps a waiting person from an answer.
+fn admit(ready: Vec<(String, bool)>, active: &BTreeMap<String, bool>, limit: usize) -> Vec<String> {
+    let (foreground, background): (Vec<_>, Vec<_>) =
+        ready.into_iter().partition(|(_, foreground)| *foreground);
+
+    let open = |class| limit.saturating_sub(running(active, class));
+
+    foreground
+        .into_iter()
+        .take(open(true))
+        .chain(background.into_iter().take(open(false)))
+        .map(|(id, _)| id)
+        .collect()
+}
+
 pub(crate) async fn run(context: Context) {
     let mut workers = tokio::task::JoinSet::new();
 
-    let mut active = BTreeSet::new();
+    // Running steps by task, marked true for foreground requests.
+    let mut active = BTreeMap::new();
     let mut handles = HashMap::new();
 
     loop {
@@ -94,7 +116,7 @@ pub(crate) async fn run(context: Context) {
                         || task.operation.as_ref().is_some_and(|operation| {
                             operation.phase == state::OperationPhase::Dispatching
                         }))
-                        && !active.contains(&task.id)
+                        && !active.contains_key(&task.id)
                         && !attached.contains(&task.id)
                 })
                 .map(|task| task.id.clone())
@@ -131,12 +153,13 @@ pub(crate) async fn run(context: Context) {
                             || !store.sessions.get(&task.origin.session).is_some_and(|session| {
                                 session.status == "working" || session.inflight.is_some()
                             }))
-                        && !active.contains(&task.id)
+                        && !active.contains_key(&task.id)
                         && !attached.contains(&task.id)
                 })
-                .take(CONCURRENCY.saturating_sub(workers.len()))
-                .map(|task| task.id.clone())
+                .map(|task| (task.id.clone(), task.foreground))
                 .collect::<Vec<_>>();
+
+            let ready = admit(ready, &active, context.config.concurrency.workers());
 
             (ready, attached)
         };
@@ -152,7 +175,7 @@ pub(crate) async fn run(context: Context) {
                 if let Some(task) = claimed {
                     let worker = context.clone();
 
-                    active.insert(id.clone());
+                    active.insert(id.clone(), task.foreground);
 
                     let worker_id = id.clone();
 
@@ -179,7 +202,8 @@ pub(crate) async fn run(context: Context) {
             return;
         }
 
-        let full = workers.len() >= CONCURRENCY;
+        let limit = context.config.concurrency.workers();
+        let full = |foreground| running(&active, foreground) >= limit;
         let now = unix_seconds();
 
         let wait = context
@@ -191,10 +215,10 @@ pub(crate) async fn run(context: Context) {
                     .values()
                     .filter(|task| {
                         let idle = runnable(task)
-                            && !active.contains(&task.id)
+                            && !active.contains_key(&task.id)
                             && !attached.contains(&task.id);
 
-                        let pending = !full || task.ready_at() > now;
+                        let pending = !full(task.foreground) || task.ready_at() > now;
 
                         idle && pending
                             || task.status == TaskStatus::Paused
@@ -426,13 +450,6 @@ async fn execute(
         })?;
 
     let _boundary = context.plugins.lifecycle.read().await;
-
-    let _workspace = tokio::select! {
-        biased;
-        _ = context.stop.notified() => return Err("The turn was interrupted.".into()),
-        _ = cancel.cancelled() => return Err("The turn was cancelled.".into()),
-        guard = lock_workspace(&context.plugins.workspaces, task.workspace.clone()) => guard,
-    };
 
     let user = Message {
         id: format!("{}-step-{}", task.id, task.step),
@@ -673,5 +690,30 @@ mod tests {
         let paused = Task { status: TaskStatus::Paused, ..task() };
 
         assert!(!runnable(&paused));
+    }
+}
+
+#[cfg(test)]
+mod admission {
+    use super::*;
+
+    fn ids(ready: &[(&str, bool)]) -> Vec<(String, bool)> {
+        ready.iter().map(|(id, foreground)| ((*id).to_owned(), *foreground)).collect()
+    }
+
+    #[test]
+    fn busy_background_workers_leave_room_for_foreground_requests() {
+        let active = BTreeMap::from([("step-1".to_owned(), false), ("step-2".to_owned(), false)]);
+        let ready = ids(&[("step-3", false), ("question", true)]);
+
+        assert_eq!(admit(ready, &active, 2), ["question"]);
+    }
+
+    #[test]
+    fn each_class_is_limited_separately() {
+        let active = BTreeMap::from([("question-1".to_owned(), true)]);
+        let ready = ids(&[("question-2", true), ("question-3", true), ("step-1", false)]);
+
+        assert_eq!(admit(ready, &active, 2), ["question-2", "step-1"]);
     }
 }

@@ -32,10 +32,10 @@ figures.
 `make baseline` measures Krabb itself under a fixed reference load and writes a
 JSON report to `target/baseline.json` (set `BASELINE=` for another path). A
 scripted model replies after fixed delays, so the numbers measure the host and not
-inference. The reference load queues 8 background tasks of 2-second steps on the
-default 2 workers, sends 6 foreground questions with 200 ms answers, and sends 40
-pause or resume controls to running tasks, all repeated over 3 rounds; then it
-kills the daemon mid-task and restarts it.
+inference. The reference load queues 8 background tasks of 2-second steps under the
+standard concurrency preset, sends 6 foreground questions with 200 ms answers, and
+pauses and resumes each running background task once, all repeated over 3 rounds;
+then it kills the daemon mid-task and restarts it.
 
 The report covers startup, idle memory and CPU, control acknowledgement, foreground
 and background waits, peak memory, storage growth, and recovery. Memory and CPU are
@@ -47,14 +47,10 @@ running Ubuntu 26.04 (Krabb 0.1.0):
 
 | Measurement                                      |         Result |
 | ------------------------------------------------ | -------------: |
-| Startup until the daemon answers                 |         107 ms |
+| Startup until the daemon answers                 |          90 ms |
 | Idle memory: daemon, scripted model plugin       | 22 MiB, 15 MiB |
-| Control acknowledgement, p50 and p95             |   12 ms, 46 ms |
-| Background wait before a step, p50 and p95       |  0.6 s, 10.8 s |
-| Foreground wait under that load, p50 and p95     |  1.9 s, 19.7 s |
-| Daemon memory after each of the 3 rounds         | 23, 23, 23 MiB |
-| Restart after a crash; interrupted tasks running |  136 ms; 2.4 s |
-
-The long waits have one cause: Krabb sends one model call at a time to each
-provider, so a question waits behind background steps on the same provider.
-Parallel calls per provider are planned.
+| Control acknowledgement, p50 and p95             |   12 ms, 87 ms |
+| Background wait before a step, p50 and p95       |  894 ms, 4.8 s |
+| Foreground wait under that load, p50 and p95     |  986 ms, 1.9 s |
+| Daemon memory after each of the 3 rounds         | 24, 24, 24 MiB |
+| Restart after a crash; interrupted tasks running | 113 ms; 239 ms |

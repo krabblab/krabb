@@ -15,7 +15,7 @@ use krabb_core::{
 
 #[cfg(not(test))]
 use krabb_core::{
-    plugin::serve_events_concurrent,
+    plugin::serve_events_parallel,
     types::{Capability, CommandSpec, Hello, Protocol},
 };
 
@@ -40,7 +40,11 @@ async fn plugin_main() -> krabb_core::Result<()> {
         .build()
         .map_err(|error| krabb_core::Error::Denied(format!("Ollama client failed: {error}.")))?;
 
-    serve_events_concurrent(
+    // A machine running its own Ollama answers one request at a time without queueing others
+    // behind it in memory; Ollama's cloud takes several at once.
+    let parallel = if cloud(&host()) { 4 } else { 1 };
+
+    serve_events_parallel(
         Hello {
             formats: vec![],
             protocol: Protocol::CURRENT,
@@ -53,6 +57,7 @@ async fn plugin_main() -> krabb_core::Result<()> {
                 interactive: false,
             }],
         },
+        parallel,
         move |request, emitter| {
             let client = client.clone();
             async move { generate(&client, request, emitter).await }

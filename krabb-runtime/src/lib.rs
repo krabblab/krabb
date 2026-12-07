@@ -55,6 +55,7 @@ mod cli;
 mod clients;
 mod compaction;
 mod composition;
+mod concurrency;
 mod context;
 #[cfg(test)]
 mod context_tests;
@@ -283,7 +284,6 @@ const ABORT_WAIT: Duration = Duration::from_secs(1);
 /// may take, and before the 30 seconds a Windows logon task stop waits before it kills it.
 const SHUTDOWN_BACKSTOP: Duration = Duration::from_secs(24);
 const SCHEDULER_RESTART_FAILURES: u32 = 3;
-const SCHEDULE_CONCURRENCY: usize = 4;
 const SCHEDULE_CALL_RANGE: u64 = 1 << 20;
 type WorkspaceLocks = Arc<AsyncMutex<HashMap<PathBuf, Arc<AsyncMutex<()>>>>>;
 const COMMAND_OUTPUT: usize = 2 * 1024 * 1024;
@@ -399,6 +399,41 @@ struct ToolRegistry {
     held: bool,
     /// The personality change asked for while the provider was held, made once its call returns.
     deferred: Arc<Mutex<Option<personality::Deferred>>>,
+    /// The workspace a task step locks at its first mutating tool.
+    workspace: Workspace,
+}
+
+/// The lock a task step takes on its workspace at its first mutating tool and keeps until the
+/// step ends. Steps that only read and answer never wait for each other, while steps that change
+/// files still run one at a time in each workspace.
+#[derive(Clone, Debug, Default)]
+struct Workspace {
+    target: Option<(WorkspaceLocks, PathBuf)>,
+    held: Arc<AsyncMutex<Option<tokio::sync::OwnedMutexGuard<()>>>>,
+}
+
+impl Workspace {
+    fn new(locks: WorkspaceLocks, path: PathBuf) -> Self {
+        Self { target: Some((locks, path)), held: Arc::default() }
+    }
+
+    async fn hold(&self) {
+        let Some((locks, path)) = &self.target else { return };
+
+        let mut held = self.held.lock().await;
+
+        if held.is_none() {
+            *held = Some(lock_workspace(locks, path.clone()).await);
+        }
+    }
+
+    fn holds(&self) -> bool {
+        self.held.try_lock().map_or(true, |held| held.is_some())
+    }
+
+    async fn release(&self) {
+        *self.held.lock().await = None;
+    }
 }
 
 impl ToolRegistry {
@@ -475,59 +510,15 @@ pub(crate) struct Live {
     restart_generation: Arc<watch::Sender<u64>>,
 }
 
-struct CancelPluginCall {
-    process: Arc<AsyncMutex<Option<Process>>>,
-    id: u64,
-    armed: bool,
-}
-
-impl CancelPluginCall {
-    fn new(process: Arc<AsyncMutex<Option<Process>>>, id: u64) -> Self {
-        Self { process, id, armed: true }
-    }
-
-    fn disarm(&mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for CancelPluginCall {
-    fn drop(&mut self) {
-        if !self.armed {
-            return;
-        }
-
-        let process = Arc::clone(&self.process);
-        let id = self.id;
-
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                if let Some(plugin) = process.lock().await.as_mut() {
-                    let request = Request::Note {
-                        jsonrpc: "2.0".into(),
-                        method: "cancel".into(),
-                        params: serde_json::json!({"id": id}),
-                    };
-
-                    let _ = plugin.notify(request).await;
-                }
-            });
-        }
-    }
-}
-
 impl Live {
     /// Calls the plugin within LIMIT, counted from when the call is sent rather than while it
-    /// waits behind another caller. A call that runs out restarts the plugin under the lock it
-    /// already holds, so its late answer is never read as the reply to a later call.
+    /// waits behind another caller. A call that runs out on a one-call plugin restarts it under
+    /// the lock it already holds, so its late answer is never read as the reply to a later call.
     pub(crate) async fn call_within(
         &self,
         request: Request,
         limit: std::time::Duration,
     ) -> Option<krabb_core::Result<Response>> {
-        let mut cancel =
-            request.id().map(|id| CancelPluginCall::new(Arc::clone(&self.process), id));
-
         let mut slot = self.process.lock().await;
 
         let Some(process) = slot.as_mut() else {
@@ -537,16 +528,13 @@ impl Live {
         let request = messaging::prepare(request, &process.hello.formats);
         let outcome = tokio::time::timeout(limit, process.call(request)).await;
 
-        // A restart drops whatever the call left behind, so a cancel note would be moot.
-        if let Some(cancel) = cancel.as_mut() {
-            cancel.disarm();
-        }
-
         match outcome {
             Ok(result) => Some(result),
 
+            // A plugin running calls in parallel keeps late replies apart by call, and others
+            // may be running, so only a one-call plugin restarts to drop the late answer.
             Err(_) => {
-                if process.restart().await.is_ok() {
+                if process.parallel <= 1 && process.restart().await.is_ok() {
                     self.restarted();
                 }
 
@@ -599,25 +587,15 @@ impl Live {
     }
 
     async fn call(&self, request: Request) -> krabb_core::Result<Response> {
-        let cancel = request.id().map(|id| CancelPluginCall::new(Arc::clone(&self.process), id));
+        let mut slot = self.process.lock().await;
+        let process = slot
+            .as_mut()
+            .ok_or_else(|| krabb_core::Error::Protocol("Plugin is stopped.".into()))?;
 
-        let result = {
-            let mut slot = self.process.lock().await;
-            let process = slot
-                .as_mut()
-                .ok_or_else(|| krabb_core::Error::Protocol("Plugin is stopped.".into()))?;
+        // The running version's formats apply, since an update may have replaced it.
+        let request = messaging::prepare(request, &process.hello.formats);
 
-            // The running version's formats apply, since an update may have replaced it.
-            let request = messaging::prepare(request, &process.hello.formats);
-
-            process.call(request).await
-        };
-
-        if let Some(mut cancel) = cancel {
-            cancel.disarm();
-        }
-
-        result
+        process.call(request).await
     }
 
     async fn restart(&self) -> krabb_core::Result<()> {
@@ -1255,6 +1233,8 @@ pub(crate) struct Config {
     inference: inference::Config,
     #[serde(default)]
     operations: operations::Config,
+    #[serde(default, skip_serializing_if = "concurrency::Config::is_default")]
+    concurrency: concurrency::Config,
     #[serde(default)]
     channels: BTreeMap<String, ChannelConfig>,
     #[serde(default)]
@@ -1286,6 +1266,7 @@ impl Default for Config {
             scheduler: SchedulerConfig::default(),
             inference: inference::Config::default(),
             operations: operations::Config::default(),
+            concurrency: concurrency::Config::default(),
             channels: BTreeMap::new(),
             visibility: Vec::new(),
             clients: BTreeMap::new(),
@@ -1422,6 +1403,7 @@ impl Config {
         context::validate(self)?;
         self.inference.validate()?;
         self.operations.validate()?;
+        self.concurrency.validate()?;
         selection::validate(self.provider.as_deref(), self.model.as_deref())?;
         composition::validate(&self.plugins)?;
 

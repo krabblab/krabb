@@ -85,6 +85,9 @@ queue_seconds = 60
 [operations]
 max_seconds = 86400
 
+[concurrency]
+preset = "standard"
+
 [scheduler]
 timezone = "Europe/Rome"
 missed = "skip"
@@ -95,6 +98,20 @@ keep = 7
 
 Channel IDs cannot reuse a built-in client name (`tui` or `cli`), and the CLI
 shares data under visibility rules only when `[clients.cli]` is configured.
+
+Optional `[concurrency]` settings bound how much work runs at once. Pick a `preset`:
+`minimal` runs one thing at a time for small boards, `standard` (the default) follows
+the machine's CPU cores, and `parallel` gives large machines more room. Any of these
+values set beside the preset overrides it, each from 1 to 64:
+
+- `workers`: steps that run at once for foreground requests, and as many again for
+  background tasks, so busy background work never holds back a question.
+- `schedules`: scheduled runs at once.
+- `calls`: model calls at once on each provider, up to the 4 a plugin accepts.
+  `local` and a local Ollama server accept one call at a time.
+
+Steps that only read and answer run side by side; a step that changes files or runs
+commands holds its workspace until it ends, so changes in one workspace never mix.
 
 Optional `operations.max_seconds` bounds how long an accepted external operation
 may stay active, independently of inference (unset by default). Past it, the host
