@@ -1049,6 +1049,7 @@ async fn compact_reserved(
                 request_id,
                 &cleanup,
                 state.config.inference.task_millis(),
+                (&state.plugins.inference, state.config.inference.day_tokens),
             ),
         ) => result
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Compaction timed out."))
@@ -1121,6 +1122,7 @@ fn request_limit(ceiling: Option<u64>) -> Duration {
 }
 
 /// Summarizes MESSAGES for compaction, without streaming or tools.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn summarize(
     provider: &super::Live,
     model: &str,
@@ -1129,10 +1131,14 @@ pub(crate) async fn summarize(
     request_id: u64,
     cleanup: &super::process::Cleanup,
     ceiling: Option<u64>,
+    tokens: (&super::inference::History, Option<u64>),
 ) -> io::Result<String> {
     let limit = request_limit(ceiling);
+    let (account, cap) = tokens;
+    let estimate = krabb_core::context::estimate(messages, &[]);
+    let reserved = account.reserve(cap, estimate).map_err(io::Error::other)?;
 
-    cleanup
+    let summary = cleanup
         .compact(
             Arc::clone(&provider.process),
             &provider.turns,
@@ -1148,7 +1154,11 @@ pub(crate) async fn summarize(
             tokio::time::Instant::now() + limit,
         )
         .await
-        .map_err(io::Error::other)
+        .map_err(io::Error::other)?;
+
+    account.settle(&reserved, estimate.saturating_add(krabb_core::context::text_tokens(&summary)));
+
+    Ok(summary)
 }
 
 /// Asks PROVIDER for one reply to MESSAGES without tools, for host requests such as hatching

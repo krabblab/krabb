@@ -17,6 +17,8 @@ Semantic Versioning.
 - Conversation commands answer with the same tree layout in every channel and client.
 - Save TUI replies after messages sent elsewhere while it reconnects, never over them.
 - Answer questions while background work runs, sized by `[concurrency]` presets.
+- Give slow local models the time they need.
+- Cap daily tokens with `inference.day_tokens`.
 - Let API clients granted `commands` run read-only commands such as `/status`.
 
 ### Changed

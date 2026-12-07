@@ -979,14 +979,29 @@ pub(crate) async fn answer_with_registry(
             deadline.min(generation_started + Duration::from_millis(limits.total_millis))
         });
 
-        let legacy_bound = if registry.execution == state::SessionKind::Task {
+        let fixed = if registry.execution == state::SessionKind::Task {
             routing::STEP_LIMIT
         } else {
             TURN_LIMIT
         };
 
+        // Tools and operations keep the fixed bound; only waiting on the model learns.
+        let legacy_bound = fixed;
+        let unattended = registry.execution == state::SessionKind::Task;
+        let ceiling = Duration::from_secs(plugins.config.inference.max_seconds);
+        let allowance = |fixed| {
+            plugins.inference.allowance(
+                &provider.hello.id,
+                model,
+                &profile,
+                fixed,
+                ceiling,
+                unattended,
+            )
+        };
+
         let reserved_millis = limits.map_or_else(
-            || remaining.min(legacy_bound.as_millis() as u64),
+            || remaining.min(allowance(fixed).as_millis() as u64),
             |limits| limits.total_millis,
         );
 
@@ -1007,6 +1022,12 @@ pub(crate) async fn answer_with_registry(
             plugins.config.inference.task_policy(),
             (input_estimate, token_limit),
         )?;
+
+        // Reserved last, so a request refused above never holds part of the day's tokens.
+        let reserved_tokens = plugins
+            .inference
+            .reserve(plugins.config.inference.day_tokens, input_estimate)
+            .map_err(accounting::Blocked)?;
 
         let mut accounting_deadline = generation_started + Duration::from_millis(reserved_millis);
         let mut generation_deadline = generation_deadline.min(accounting_deadline);
@@ -1154,11 +1175,11 @@ pub(crate) async fn answer_with_registry(
         let mut receiver_closed = false;
 
         let reply = loop {
-            let legacy = if compaction && *kind.borrow() == routing::Kind::Fast {
+            let legacy = allowance(if compaction && *kind.borrow() == routing::Kind::Fast {
                 TURN_LIMIT
             } else {
                 kind.borrow().limit()
-            };
+            });
 
             let active_deadline = if adaptive {
                 generation_deadline
@@ -1286,6 +1307,8 @@ pub(crate) async fn answer_with_registry(
                         .map_err(|_| state::POISONED)?
                         .release_tokens(&run.id, input_estimate)?;
 
+                    plugins.inference.settle(&reserved_tokens, 0);
+
                     if let Some(account) = &mut account {
                         account.complete()?;
                     }
@@ -1309,14 +1332,23 @@ pub(crate) async fn answer_with_registry(
             account.complete()?;
         }
 
-        if let Some(run) = &registry.run {
-            let produced = parsed
-                .events
-                .iter()
-                .fold(krabb_core::context::text_tokens(&parsed.text), |sum, event| {
-                    sum.saturating_add(output_tokens(event))
-                });
+        let produced = parsed
+            .events
+            .iter()
+            .fold(krabb_core::context::text_tokens(&parsed.text), |sum, event| {
+                sum.saturating_add(output_tokens(event))
+            });
 
+        // Reported counts win; a provider that reports none is charged the host's estimates.
+        plugins.inference.settle(
+            &reserved_tokens,
+            parsed
+                .input
+                .unwrap_or(input_estimate)
+                .saturating_add(parsed.output.unwrap_or(produced)),
+        );
+
+        if let Some(run) = &registry.run {
             sessions.lock().map_err(|_| state::POISONED)?.settle_tokens(
                 &run.id,
                 (input_estimate, produced),
