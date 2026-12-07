@@ -3955,6 +3955,7 @@ while IFS= read -r line; do
                 printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"item":null}}'
             fi ;;
         *'"method":"finish"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"finished":true,"status":"completed"}}' ;;
+        *'"method":"cancelled"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"cancelled":false}}' ;;
         *'"method":"shutdown"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"ok":true}}'; exit 0 ;;
     esac
 done
@@ -3968,16 +3969,16 @@ done
 while IFS= read -r line; do
     id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\),"method".*/\1/p')
     case "$line" in
-        *'"method":"hello"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocol":{"major":0,"minor":1},"id":"codex","version":"0.1.0","capabilities":["model"]}}' ;;
+        *'"method":"hello"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocol":{"major":0,"minor":1},"id":"codex","version":"0.1.0","capabilities":["model"],"parallel":4}}' ;;
         *'"method":"generate"'*)
             case "$line" in
-                *'"text":"slow task"'*)
+                *'Goal:\nslow task'*)
                     touch "SLOW_STARTED"
-                    (sleep 2; printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"text":"DONE: slow task completed","stop":"stop"}}') &
+                    (sleep 2; printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"text":"","stop":"tool","events":[{"kind":"tool","name":"task_checkpoint","args":{"state":"complete","summary":"Slow task completed.","message":"Slow task completed."}}]}}') &
                     ;;
-                *'"text":"fast task"'*)
+                *'Goal:\nfast task'*)
                     if [ -e "SLOW_STARTED" ]; then touch "OVERLAP"; fi
-                    printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"text":"DONE: fast task completed","stop":"stop"}}'
+                    printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"text":"","stop":"tool","events":[{"kind":"tool","name":"task_checkpoint","args":{"state":"complete","summary":"Fast task completed.","message":"Fast task completed."}}]}}'
                     ;;
             esac ;;
         *'"method":"shutdown"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"ok":true}}'; exit 0 ;;
@@ -4021,12 +4022,19 @@ done
         assert!(completed, "both due tasks should run while the slow task is in flight");
     });
 
+    let config: super::Config =
+        toml::from_str("approval='auto'\n[clients.tui]\ntools=true\nshell=true\n").unwrap();
+
+    // Scheduled runs share the task worker, which runs background steps side by side, and the
+    // provider answers calls in parallel, as the bundled ones do.
+    let worker = tasks_worker(&plugins, &sessions, &stop, &home, &config);
+
     super::run_scheduler(
         plugins.clone(),
         sessions,
         Arc::clone(&stop),
         home.clone(),
-        toml::from_str("approval='auto'\n[clients.tui]\ntools=true\nshell=true\n").unwrap(),
+        config,
         root.join("workspace"),
         "codex".into(),
         "test".into(),
@@ -4034,6 +4042,7 @@ done
     .await;
 
     notifier.await.unwrap();
+    worker.abort();
 
     assert!(overlap.is_file(), "the fast task should start before the slow task finishes");
 
@@ -4052,6 +4061,24 @@ done
     stop_registry(&plugins).await;
 
     let _ = fs::remove_dir_all(root);
+}
+
+/// The task worker, which runs the scheduled runs a schedule loop claims.
+fn tasks_worker(
+    plugins: &Plugins,
+    sessions: &Arc<Mutex<super::state::Store>>,
+    stop: &Arc<Stop>,
+    home: &Path,
+    config: &super::Config,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(crate::tasks::run(crate::tasks::Context {
+        plugins: plugins.clone(),
+        sessions: Arc::clone(sessions),
+        stop: Arc::clone(stop),
+        home: home.to_owned(),
+        config: config.clone(),
+        approvals: Arc::new(super::AsyncMutex::new(super::approval::Gate::new().unwrap())),
+    }))
 }
 
 #[cfg(unix)]
@@ -4084,6 +4111,7 @@ while IFS= read -r line; do
                 printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"item":null}}'
             fi ;;
         *'"method":"finish"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"finished":true}}' ;;
+        *'"method":"cancelled"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"cancelled":false}}' ;;
         *'"method":"shutdown"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"ok":true}}'; exit 0 ;;
     esac
 done
@@ -4094,7 +4122,7 @@ while IFS= read -r line; do
     id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\),"method".*/\1/p')
     case "$line" in
         *'"method":"hello"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocol":{"major":0,"minor":1},"id":"codex","version":"0.1.0","capabilities":["model"]}}' ;;
-        *'"method":"generate"'*) case "$line" in *'"name":"shell_run"'*) case "$line" in *'originating conversation metadata is'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"text":"DONE: Shell tool available.","stop":"stop"}}' ;; *) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"text":"Origin route was not provided.","stop":"stop"}}' ;; esac ;; *) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"text":"Shell tool missing.","stop":"stop"}}' ;; esac ;;
+        *'"method":"generate"'*) case "$line" in *'"name":"shell_run"'*) case "$line" in *'originating conversation metadata is'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"text":"","stop":"tool","events":[{"kind":"tool","name":"task_checkpoint","args":{"state":"complete","summary":"Shell tool available.","message":"Shell tool available."}}]}}' ;; *) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"text":"Origin route was not provided.","stop":"stop"}}' ;; esac ;; *) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"text":"Shell tool missing.","stop":"stop"}}' ;; esac ;;
         *'"method":"shutdown"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"ok":true}}'; exit 0 ;;
     esac
 done
@@ -4152,15 +4180,23 @@ done
             .is_ok();
         signal.signal();
 
-        assert!(completed, "scheduled turn should finish and report to its origin");
+        let tasks = format!("{:?}", observed_sessions.lock().unwrap().tasks);
+
+        assert!(completed, "scheduled turn should finish and report to its origin: {tasks}");
     });
+
+    let config: super::Config =
+        toml::from_str("approval='auto'\n[clients.tui]\ntools=true\nshell=true\n").unwrap();
+
+    // The scheduler only claims; the task worker runs what it claimed.
+    let worker = tasks_worker(&plugins, &sessions, &stop, &home, &config);
 
     super::run_scheduler(
         plugins.clone(),
         Arc::clone(&sessions),
         Arc::clone(&stop),
         home.clone(),
-        toml::from_str("approval='auto'\n[clients.tui]\ntools=true\nshell=true\n").unwrap(),
+        config,
         workspace,
         "codex".into(),
         "test".into(),
@@ -4168,16 +4204,22 @@ done
     .await;
 
     notifier.await.unwrap();
+    worker.abort();
 
     let history = fs::read_to_string(home.join("logs/schedules/say-hello-42.jsonl")).unwrap();
 
     assert!(history.contains("Shell tool available."));
 
-    assert!(sessions.lock().unwrap().sessions["schedule-42"].messages.iter().any(|message| {
-        message.content.iter().any(
-            |content| matches!(content, Content::Text { text } if text == "Shell tool available."),
-        )
-    }));
+    // The run is an ordinary task with its own ID, which the scheduler has accepted.
+    {
+        let store = sessions.lock().unwrap();
+        let run = store.tasks.values().find(|task| task.schedule.is_some()).unwrap();
+
+        assert!(krabb_core::task::id(&run.id));
+        assert_eq!(run.status, super::state::TaskStatus::Completed);
+        assert_eq!(run.result.as_deref(), Some("Shell tool available."));
+        assert!(!run.reporting());
+    }
 
     stop_registry(&plugins).await;
 

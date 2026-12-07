@@ -49,6 +49,11 @@ pub(crate) async fn sweep(
         finish["success"] = params["success"].clone();
         finish["result"] = params["result"].clone();
 
+        if finish["status"].is_null() {
+            finish["status"] =
+                if params["success"] == true { "completed" } else { "paused" }.into();
+        }
+
         let saved = sessions
             .lock()
             .map_err(|_| std::io::Error::other(state::POISONED))
@@ -145,5 +150,104 @@ fn cancel(plugins: &Plugins, sessions: &Arc<Mutex<state::Store>>, id: &str) {
     match cancelled {
         Ok(_) => plugins.tasks.cancel(id),
         Err(error) => warn!(task = %id, %error, "A cancelled schedule's run could not be stopped."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(status: TaskStatus) -> Task {
+        let item = serde_json::json!({"id":42, "run_id":7, "text":"check the backup",
+            "attempt":1, "context":{"origin":{"channel":"cli", "session":"cli-default"}}});
+
+        let workspace = std::env::temp_dir().canonicalize().unwrap();
+        let mut task =
+            crate::tasks::scheduled("scheduler", item, 9001, workspace, "codex", "test").unwrap();
+
+        task.status = status;
+        task
+    }
+
+    #[test]
+    fn each_stopped_run_hands_the_scheduler_its_outcome() {
+        let mut completed = run(TaskStatus::Completed);
+
+        completed.result = Some("Backup verified.".into());
+
+        let finish = params(&completed).unwrap();
+
+        assert_eq!((finish["id"].as_u64(), finish["run_id"].as_u64()), (Some(42), Some(7)));
+        assert_eq!((finish["success"] == true, finish["pause"] == true), (true, false));
+        assert_eq!(finish["result"], "Backup verified.");
+
+        // A person's cancel pauses the schedule instead of ending every later run.
+        let cancelled = params(&run(TaskStatus::Cancelled)).unwrap();
+
+        assert_eq!((cancelled["success"] == true, cancelled["pause"] == true), (false, true));
+        assert_eq!(cancelled["cancelled"], false);
+
+        // A failure retries by the schedule's rules unless it may have changed something.
+        let mut failed = run(TaskStatus::Failed);
+
+        assert_eq!(params(&failed).unwrap()["pause"], false);
+
+        failed.uncertain = true;
+
+        assert_eq!(params(&failed).unwrap()["pause"], true);
+
+        let mut blocked = run(TaskStatus::Blocked);
+
+        blocked.last_notice = "The provider is detached.".into();
+
+        let review = params(&blocked).unwrap();
+
+        assert_eq!(
+            (review["pause"] == true, review["result"].as_str()),
+            (true, Some("The provider is detached."))
+        );
+
+        for status in [TaskStatus::Queued, TaskStatus::Running, TaskStatus::Paused] {
+            assert!(params(&run(status)).is_none(), "{status:?}");
+        }
+    }
+
+    #[test]
+    fn a_run_in_flight_survives_a_restart_and_stays_out_of_recovery() {
+        let root = crate::tests::test_root("schedule-run-restart");
+        let path = root.join("data/sessions/index.json");
+
+        std::fs::create_dir_all(&root).unwrap();
+
+        let mut store = state::Store::load(&path).unwrap();
+        let task = run(TaskStatus::Queued);
+        let id = task.id.clone();
+
+        store.enqueue_task(task).unwrap();
+        drop(store);
+
+        let sessions = Arc::new(Mutex::new(state::Store::load(&path).unwrap()));
+
+        {
+            let store = sessions.lock().unwrap();
+            let task = &store.tasks[&id];
+
+            assert!(krabb_core::task::id(&id));
+            assert!(task.reporting() && task.protected());
+            assert_eq!(task.schedule.as_ref().map(state::ScheduleRun::id), Some(42));
+        }
+
+        assert_eq!(active(&sessions, "scheduler"), vec![42]);
+        assert!(active(&sessions, "another").is_empty());
+
+        sessions
+            .lock()
+            .unwrap()
+            .finish_schedule_run(&id, serde_json::json!({"status":"active"}))
+            .unwrap();
+
+        assert!(active(&sessions, "scheduler").is_empty());
+
+        let _ = std::fs::remove_dir_all(root);
     }
 }

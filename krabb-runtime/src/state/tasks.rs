@@ -794,6 +794,11 @@ impl Store {
 
                 task.last_notice = crate::clip(notice.text, 2_000);
                 task.notice = None;
+
+                if task.status == TaskStatus::Reporting {
+                    task.status = TaskStatus::Completed;
+                    task.revision = task.revision.saturating_add(1);
+                }
             });
         }
 

@@ -695,8 +695,10 @@ fn schedule_prompts(
     shell: bool,
 ) -> Result<Vec<String>, PluginError> {
     let context = &run.item["context"];
+
     let policy =
         crate::schedules::execution::scheduled_policy(workspace, &context["origin"], shell);
+
     let mut prompts = vec![policy];
 
     if !crate::schedules::destinations(context)?.is_empty() {
