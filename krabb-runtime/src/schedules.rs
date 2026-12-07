@@ -1,6 +1,7 @@
 pub(crate) mod command;
 mod destinations;
 pub(crate) mod execution;
+pub(crate) mod finish;
 pub(crate) mod owners;
 mod runs;
 pub(super) use destinations::{destination, parse, schema, update};

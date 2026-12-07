@@ -883,6 +883,9 @@ impl Store {
         })
     }
 
+    /// Builds the session a schedule ran in before its runs became tasks, which saved stores
+    /// still hold.
+    #[cfg(test)]
     pub fn ensure_schedule(
         &mut self,
         id: impl Into<String>,

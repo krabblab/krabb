@@ -434,9 +434,14 @@ async fn execute(
     cancel: &Cancellation,
 ) -> Result<ModelReply, PluginError> {
     match &task.schedule {
+        // A schedule its owner can no longer run as captured waits for review, not a retry.
         Some(run) => {
-            crate::schedules::policy(&context.config, &run.item["context"], &task.workspace)?
+            crate::schedules::policy(&context.config, &run.item["context"], &task.workspace)
+                .map_err(|error| {
+                    crate::failure::blocked(error.to_string().trim_start_matches("PAUSED: "))
+                })?
         }
+
         None => super::policy::validate(task, &context.config, &context.plugins.clients)?,
     }
 

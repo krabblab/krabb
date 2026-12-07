@@ -726,6 +726,28 @@ impl Store {
     /// Delivers a short update from a running step through the task's notice path. An update
     /// is dropped, not queued, while another notice is pending or when it cannot be published,
     /// so a stale one never goes out late.
+    /// Saves the scheduler's answer for the scheduled run ID, which ends a blocked run.
+    pub fn finish_schedule_run(
+        &mut self,
+        id: &str,
+        finish: serde_json::Value,
+    ) -> std::io::Result<()> {
+        self.task(id)?;
+
+        self.change_tasks(|tasks| {
+            let task = tasks.get_mut(id).unwrap();
+
+            if let Some(run) = &mut task.schedule {
+                run.finish = Some(finish);
+            }
+
+            if task.status == TaskStatus::Blocked {
+                task.status = TaskStatus::Failed;
+                task.updated = now();
+            }
+        })
+    }
+
     pub fn post_task_update(&mut self, id: &str, text: &str, model: bool) -> std::io::Result<()> {
         let task = self.task(id)?;
 
@@ -764,9 +786,15 @@ impl Store {
         let task = self.task(id)?;
         let Some(notice) = task.notice.clone() else { return Ok(()) };
 
-        // A scheduled run reports once, through its schedule's destinations.
+        // A scheduled run reports once, through its schedule's destinations, and keeps the
+        // notice only as the reason it hands back.
         if task.schedule.is_some() {
-            return self.change_tasks(|tasks| tasks.get_mut(id).unwrap().notice = None);
+            return self.change_tasks(|tasks| {
+                let task = tasks.get_mut(id).unwrap();
+
+                task.last_notice = crate::clip(notice.text, 2_000);
+                task.notice = None;
+            });
         }
 
         let destination = task.destination().map_err(std::io::Error::other)?;

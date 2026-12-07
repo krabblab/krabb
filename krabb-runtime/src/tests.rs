@@ -18,8 +18,6 @@ mod commits;
 mod updates;
 
 #[cfg(unix)]
-mod schedules;
-
 #[cfg(unix)]
 mod approvals;
 
@@ -2413,67 +2411,6 @@ fn schedule_list_shows_continue_after_retries_policy() {
 }
 
 #[test]
-fn scheduled_outcomes_distinguish_retryable_uncertain_and_cancelled_runs() {
-    assert_eq!(
-        super::scheduled_outcome("RETRYABLE: Provider is temporarily unavailable.".into()),
-        (false, false, false, "Provider is temporarily unavailable.".into())
-    );
-
-    assert_eq!(
-        super::scheduled_outcome("PAUSED: A message may already have been sent.".into()),
-        (false, true, false, "A message may already have been sent.".into())
-    );
-
-    assert_eq!(
-        super::scheduled_outcome("CANCELLED: The action was interrupted.".into()),
-        (false, false, true, "The action was interrupted.".into())
-    );
-
-    assert_eq!(
-        super::scheduled_outcome(" DONE: Backup completed.".into()),
-        (true, false, false, "Backup completed.".into())
-    );
-
-    assert_eq!(
-            super::scheduled_outcome("Backup completed.".into()),
-            (
-                false,
-                true,
-                false,
-                "The agent did not confirm task completion, so review the response before retrying. Backup completed.".into()
-            )
-        );
-
-    assert!(super::scheduled_outcome("DONE:".into()).1);
-    assert_eq!(super::scheduled_visible_text("DONE: Finished."), "Finished.");
-    assert_eq!(super::scheduled_visible_text("A normal response."), "A normal response.");
-}
-
-#[test]
-fn scheduled_setup_errors_preserve_pause_and_retry_classification() {
-    assert_eq!(
-        super::scheduled_error_outcome(
-            "PAUSED: Configured model provider codex is not available.",
-            false,
-            false
-        ),
-        (false, true, false, "Configured model provider codex is not available.".into())
-    );
-
-    assert_eq!(
-        super::scheduled_error_outcome(
-            "RETRYABLE: Provider is temporarily unavailable.",
-            false,
-            false
-        ),
-        (false, false, false, "Provider is temporarily unavailable.".into())
-    );
-
-    assert!(super::scheduled_error_outcome("Tool failed.", false, true).1);
-    assert!(super::scheduled_error_outcome("Tool failed.", true, false).2);
-}
-
-#[test]
 fn scheduled_turn_tracks_tool_errors_even_when_the_model_can_continue() {
     let failures = Arc::new(Mutex::new(Vec::new()));
 
@@ -2490,18 +2427,6 @@ fn scheduled_turn_tracks_tool_errors_even_when_the_model_can_continue() {
     assert_eq!(failed.error.unwrap().message, "The file operation failed.");
     assert!(succeeded.error.is_none());
     assert_eq!(failures.lock().unwrap().as_slice(), ["The file operation failed."]);
-}
-
-#[test]
-fn scheduled_tool_failures_retry_only_before_possible_mutation() {
-    assert!(
-        super::scheduled_tool_failure("Tool temporarily unavailable", false)
-            .starts_with("RETRYABLE:")
-    );
-
-    assert!(
-        super::scheduled_tool_failure("Tool temporarily unavailable", true).starts_with("PAUSED:")
-    );
 }
 
 #[test]
@@ -2714,105 +2639,6 @@ fn scheduled_tui_results_remain_non_system_in_later_turns() {
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn scheduled_model_tool_errors_are_retained_after_a_normal_final_reply() {
-    let provider_script = r#"
-while IFS= read -r line; do
-    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\),"method".*/\1/p')
-    case "$line" in
-        *'"method":"hello"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocol":{"major":0,"minor":1},"id":"codex","version":"0.1.0","capabilities":["model"]}}' ;;
-        *'"method":"generate"'*)
-            printf '%s\n' '{"jsonrpc":"2.0","id":77,"method":"host/tool","params":{"name":"file_read","args":{"path":"missing.txt"}}}'
-            IFS= read -r tool_reply
-            printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"text":"I could not read the file.","stop":"stop"}}'
-            ;;
-        *'"method":"shutdown"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"ok":true}}'; exit 0 ;;
-    esac
-done
-"#;
-
-    let tools_script = r#"
-while IFS= read -r line; do
-    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\),"method".*/\1/p')
-    case "$line" in
-        *'"method":"hello"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocol":{"major":0,"minor":1},"id":"tools","version":"0.1.0","capabilities":["tool"]}}' ;;
-        *'"method":"file_read"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"error":{"code":-32000,"message":"The requested file is missing."}}' ;;
-        *'"method":"shutdown"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"ok":true}}'; exit 0 ;;
-    esac
-done
-"#;
-
-    let provider = Process::start_with("sh", ["-c", provider_script]).await.unwrap();
-    let tools = Process::start_with("sh", ["-c", tools_script]).await.unwrap();
-    let plugins = registry([provider, tools]).await;
-    let provider = plugins.get("codex").await.unwrap();
-    let root = test_root("scheduled-tool-error");
-
-    fs::create_dir_all(&root).unwrap();
-
-    let sessions =
-        Arc::new(Mutex::new(super::state::Store::load(root.join("sessions.json")).unwrap()));
-
-    sessions.lock().unwrap().ensure_schedule("schedule-71", "test").unwrap();
-
-    let stop = Stop::new();
-    let mut call = 1;
-    let mut failed_tool = None;
-    let tool_failures = Arc::new(Mutex::new(Vec::new()));
-    let (notices, mut events) = tokio::sync::mpsc::channel(32);
-    let drain = tokio::spawn(async move { while events.recv().await.is_some() {} });
-
-    let reply = answer(
-        &provider,
-        &plugins,
-        "test",
-        vec![Message {
-            id: "scheduled-user".into(),
-            session: "schedule-71".into(),
-            role: Role::User,
-            sender: Some("scheduler".into()),
-            content: vec![Content::Text { text: "Read the file.".into() }],
-        }],
-        "schedule-71",
-        "scheduler",
-        "71",
-        None,
-        &sessions,
-        Some(&root),
-        &root,
-        true,
-        false,
-        false,
-        super::ApprovalMode::Auto,
-        Arc::new(super::AsyncMutex::new(super::approval::Gate::new().unwrap())),
-        &Cancellation::new(),
-        &stop,
-        tokio::time::Instant::now() + super::TURN_LIMIT,
-        &mut call,
-        &mut failed_tool,
-        Some(Arc::clone(&tool_failures)),
-        notices,
-        None,
-        Some(1),
-        None,
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(reply.text, "I could not read the file.");
-    assert_eq!(tool_failures.lock().unwrap().as_slice(), ["The requested file is missing."]);
-
-    assert!(
-        super::scheduled_tool_failure(&tool_failures.lock().unwrap()[0], false)
-            .starts_with("RETRYABLE:")
-    );
-
-    drain.abort();
-    stop_registry(&plugins).await;
-
-    let _ = fs::remove_dir_all(root);
-}
-
 /// Runs one conversation turn against a provider whose `generate` prints GENERATE, and
 /// returns the reply with the notices the turn sent.
 #[cfg(unix)]
@@ -3360,42 +3186,6 @@ fn scheduled_policy_explores_the_machine_only_with_enabled_shell_access() {
 }
 
 #[test]
-fn scheduled_turn_starts_with_only_the_current_instruction() {
-    let root = test_root("scheduled-fresh-context");
-
-    fs::create_dir_all(&root).unwrap();
-
-    let instruction = Message {
-        id: "schedule-user-current".into(),
-        session: "schedule-7".into(),
-        role: Role::User,
-        sender: Some("scheduler".into()),
-        content: vec![Content::Text { text: "Recreate the deleted report.".into() }],
-    };
-
-    let messages = super::scheduled_messages(
-        7,
-        "schedule-7",
-        &root,
-        instruction,
-        Path::new("/workspace"),
-        &serde_json::json!({"channel": "cli"}),
-        false,
-    );
-
-    let user_messages =
-        messages.iter().filter(|message| message.role == Role::User).collect::<Vec<_>>();
-
-    assert_eq!(user_messages.len(), 1);
-
-    assert!(user_messages[0].content.iter().any(
-            |content| matches!(content, Content::Text { text } if text == "Recreate the deleted report.")
-        ));
-
-    let _ = fs::remove_dir_all(root);
-}
-
-#[test]
 fn cli_schedule_workspace_is_canonical_current_directory() {
     let current_directory = std::env::current_dir().unwrap().canonicalize().unwrap();
 
@@ -3909,10 +3699,8 @@ done
             scheduler_home,
             super::Config::default(),
             scheduler_root.join("workspace"),
-            scheduler_root.join("media"),
             "codex".into(),
             "test".into(),
-            Arc::new(super::AsyncMutex::new(super::approval::Gate::new().unwrap())),
         )
         .await;
     });
@@ -4030,10 +3818,8 @@ done
             scheduler_home,
             super::Config::default(),
             scheduler_root.join("workspace"),
-            scheduler_root.join("media"),
             "codex".into(),
             "test".into(),
-            Arc::new(super::AsyncMutex::new(super::approval::Gate::new().unwrap())),
         )
         .await;
     });
@@ -4064,161 +3850,7 @@ done
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn scheduled_cancellation_reaps_event_and_host_tool_commands() {
-    let script = r#"
-import json, os, subprocess, sys
-role, root, mode = sys.argv[1:]
-for line in sys.stdin:
-    request = json.loads(line)
-    if 'id' not in request:
-        continue
-    method = request['method']
-    if method == 'hello':
-        result = {'protocol': {'major': 0, 'minor': 1}, 'id': role,
-                  'version': '0.1.0', 'capabilities': ['model' if role == 'fixture' else 'tool']}
-    elif method == 'generate':
-        args = {'command': 'touch started; sleep 2; touch leaked'}
-        if mode == 'host':
-            print(json.dumps({'jsonrpc': '2.0', 'id': 77, 'method': 'host/tool',
-                              'params': {'name': 'shell', 'args': args}}), flush=True)
-            continue
-        result = {'text': '', 'stop': 'tool', 'events': [
-            {'kind': 'tool', 'name': 'shell', 'args': args, 'approve': True}]}
-    elif method == 'tools/list':
-        result = {'tools': [{'name': 'shell', 'description': 'Run a fixture command.',
-                  'schema': {'type': 'object', 'properties': {'command': {'type': 'string'}},
-                             'required': ['command'], 'additionalProperties': False}}]}
-    elif method == 'shell':
-        assert request['params']['approve'] is True
-        subprocess.run(request['params']['command'], shell=True, cwd=root, preexec_fn=os.setpgrp)
-        result = {'text': 'finished'}
-    elif method == 'shutdown':
-        break
-    else:
-        result = {}
-    print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}), flush=True)
-"#;
-
-    for mode in ["event", "host"] {
-        let root = test_root(&format!("schedule-cancel-{mode}"));
-
-        fs::create_dir_all(&root).unwrap();
-
-        let plugins = Plugins::default();
-
-        for role in ["fixture", "tools"] {
-            let process = Process::start_with(
-                "python3",
-                ["-u", "-c", script, role, root.to_str().unwrap(), mode],
-            )
-            .await
-            .unwrap();
-
-            plugins.insert(Live::new(process)).await;
-        }
-
-        let sessions =
-            Arc::new(Mutex::new(super::state::Store::load(root.join("sessions.json")).unwrap()));
-
-        let cancellation = Arc::new(Cancellation::new());
-
-        let task = serde_json::json!({
-            "text": "Run the command.",
-            "context": {"tools": true, "shell": true}
-        });
-
-        let stop = Stop::new();
-        let config = super::Config { shell: true, ..super::Config::default() };
-        let mut call = 10;
-
-        let result = super::execute_scheduled_task(
-            71,
-            &task,
-            &plugins,
-            &sessions,
-            &stop,
-            &root,
-            &root,
-            &root,
-            "fixture",
-            "test",
-            Arc::clone(&cancellation),
-            Arc::new(super::AsyncMutex::new(super::approval::Gate::new().unwrap())),
-            &config,
-            Some(1),
-            &mut call,
-        );
-
-        tokio::pin!(result);
-
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            loop {
-                tokio::select! {
-                    result = &mut result => panic!("schedule finished early: {result:?}"),
-
-                    _ = tokio::time::sleep(std::time::Duration::from_millis(10)) => {
-                        if root.join("started").exists() { break; }
-                    }
-                }
-            }
-        })
-        .await
-        .unwrap();
-
-        cancellation.request();
-
-        let result =
-            tokio::time::timeout(std::time::Duration::from_secs(5), result).await.unwrap().unwrap();
-
-        assert!(result.starts_with("CANCELLED:"), "{result}");
-        assert!(sessions.lock().unwrap().sessions["schedule-71"].inflight.is_none());
-
-        tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
-
-        assert!(!root.join("leaked").exists(), "{mode} command survived cancellation");
-
-        stop_registry(&plugins).await;
-        fs::remove_dir_all(&root).unwrap();
-    }
-}
-
 #[cfg(unix)]
-#[tokio::test]
-async fn running_schedule_observes_a_persisted_cancellation_request() {
-    let script = r#"
-while IFS= read -r line; do
-    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\),"method".*/\1/p')
-    case "$line" in
-        *'"method":"hello"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocol":{"major":0,"minor":1},"id":"scheduler","version":"0.1.0","capabilities":["scheduler"]}}' ;;
-        *'"method":"cancelled"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"cancelled":true}}' ;;
-        *'"method":"shutdown"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"ok":true}}'; exit 0 ;;
-    esac
-done
-"#;
-
-    let process = Process::start_with("sh", ["-c", script]).await.unwrap();
-    let plugins = registry([process]).await;
-    let cancellation = Arc::new(Cancellation::new());
-    let stop = Arc::new(Stop::new());
-
-    let monitor = tokio::spawn(super::monitor_schedule_cancellation(
-        plugins.clone(),
-        42,
-        Arc::clone(&cancellation),
-        stop,
-        1,
-    ));
-
-    tokio::time::timeout(std::time::Duration::from_secs(3), cancellation.cancelled())
-        .await
-        .unwrap();
-
-    monitor.await.unwrap();
-
-    stop_registry(&plugins).await;
-}
-
 #[tokio::test]
 async fn scheduled_workspace_locks_serialize_shared_paths_only() {
     let root = test_root("scheduled-workspace-locks");
@@ -4396,10 +4028,8 @@ done
         home.clone(),
         toml::from_str("approval='auto'\n[clients.tui]\ntools=true\nshell=true\n").unwrap(),
         root.join("workspace"),
-        home.join("media"),
         "codex".into(),
         "test".into(),
-        Arc::new(super::AsyncMutex::new(super::approval::Gate::new().unwrap())),
     )
     .await;
 
@@ -4532,10 +4162,8 @@ done
         home.clone(),
         toml::from_str("approval='auto'\n[clients.tui]\ntools=true\nshell=true\n").unwrap(),
         workspace,
-        home.join("media"),
         "codex".into(),
         "test".into(),
-        Arc::new(super::AsyncMutex::new(super::approval::Gate::new().unwrap())),
     )
     .await;
 

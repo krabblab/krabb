@@ -508,47 +508,6 @@ async fn control_timeouts_preserve_state() {
     assert_eq!(state.sessions.lock().unwrap().outbox.len(), 1);
 }
 
-#[tokio::test]
-async fn schedules_cannot_reattach_an_explicitly_detached_provider() {
-    let state = super::tests::state_at("detached-provider");
-
-    install(&state.home, "fixture", "model");
-
-    let request = IpcRequest::call(1, "secret", "plugin.detach", json!({"id": "fixture"}));
-
-    assert!(unload(&request, &state).await.error.is_none());
-
-    let result = crate::execute_scheduled_task(
-        1,
-        &json!({}),
-        &state.plugins,
-        &state.sessions,
-        &state.stop,
-        &state.home,
-        &state.root,
-        &state.root,
-        "fixture",
-        "default",
-        Arc::new(crate::Cancellation::new()),
-        Arc::clone(&state.pending),
-        &state.config,
-        None,
-        &mut 1,
-    )
-    .await;
-
-    assert!(result.unwrap_err().to_string().contains("is detached"));
-    assert!(state.plugins.get("fixture").await.is_none());
-
-    let request = IpcRequest::call(2, "secret", "plugin.attach", json!({"id": "fixture"}));
-
-    assert!(attach(&request, &state).await.error.is_none());
-    assert!(!state.plugins.detached.read().await.contains("fixture"));
-
-    state.plugins.get("fixture").await.unwrap().stop().await.unwrap();
-    std::fs::remove_dir_all(&state.home).unwrap();
-}
-
 #[test]
 fn bulk_drop_rolls_back_if_catalog_cannot_be_saved() {
     let state = super::tests::state_at("bulk-rollback");
