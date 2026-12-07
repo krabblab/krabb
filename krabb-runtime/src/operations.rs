@@ -270,6 +270,65 @@ pub(crate) async fn start(
 const UNCONFIRMED: &str = "Krabb could not confirm that your answer reached the remote agent. \
     Check the remote task before you answer again.";
 
+/// Sends a start whose reply was lost again, once. A runner that promises the same task for a
+/// repeated start answers with its receipt and the task carries on; any other answer leaves it
+/// blocked for review, as an uncertain start always was.
+async fn recover(
+    context: &tasks::Context,
+    task: &state::Task,
+    cancel: &Cancellation,
+) -> Result<(), PluginError> {
+    let operation = task.operation.as_ref().ok_or("Operation not found.")?;
+    let key = &operation.start.id;
+    let plugin = context.plugins.get(&operation.plugin).await;
+
+    // A person may have paused or cancelled the task since the worker took it up.
+    let current =
+        context.sessions.lock().map_err(|_| crate::state::POISONED)?.task(&task.id)?.recovering();
+
+    if !current {
+        return Ok(());
+    }
+
+    let result = match plugin {
+        Some(plugin) => {
+            let request = Request::call(
+                task.step.saturating_mul(1_000).saturating_add(950),
+                operation::RECOVER,
+                serde_json::to_value(&operation.start)?,
+            );
+
+            tokio::select! {
+                biased;
+                _ = context.stop.notified() => return Ok(()),
+                _ = cancel.cancelled() => return Ok(()),
+
+                result = tokio::time::timeout(Duration::from_secs(120), plugin.call(request)) => {
+                    result.ok().and_then(Result::ok)
+                }
+            }
+        }
+
+        None => None,
+    };
+
+    let receipt = result
+        .filter(|response| response.error.is_none())
+        .map(|response| read_receipt(response, "Operation recovery"))
+        .and_then(Result::ok);
+
+    let mut store = context.sessions.lock().map_err(|_| crate::state::POISONED)?;
+
+    // The review notice goes only once the receipt is saved.
+    let accepted = receipt.is_some_and(|receipt| {
+        store.accept_operation(&task.id, key, receipt, None, unix_seconds()).is_ok()
+    });
+
+    store.recovered_operation(&task.id, key, accepted)?;
+
+    Ok(())
+}
+
 pub(crate) async fn monitor(
     context: &tasks::Context,
     task: &state::Task,
@@ -285,6 +344,10 @@ pub(crate) async fn monitor(
             .map_err(|_| crate::state::POISONED)?
             .abandon_operation(&task.id, key)?;
         return Ok(());
+    }
+
+    if task.recovering() {
+        return recover(context, task, cancel).await;
     }
 
     let receipt = operation.receipt.as_ref().ok_or("Operation receipt not found.")?;
@@ -339,6 +402,12 @@ pub(crate) async fn monitor(
         || task.status.terminal()
         || task.status == TaskStatus::Paused;
 
+    // A remote task follows its Krabb task's pause and resume where the runner can pass them.
+    let held = matches!(task.status, TaskStatus::Paused | TaskStatus::Pausing);
+    let settling = cancelling || task.status.terminal() || task.status == TaskStatus::Cancelling;
+    let pausing = !settling && held && !operation.paused && !operation.unpausable;
+    let resuming = !settling && !held && operation.paused;
+
     let answer = if stopped {
         None
     } else {
@@ -362,6 +431,8 @@ pub(crate) async fn monitor(
         }
 
         None if cancelling => (operation::CANCEL, serde_json::to_value(query)?),
+        None if pausing => (operation::PAUSE, serde_json::to_value(query)?),
+        None if resuming => (operation::RESUME, serde_json::to_value(query)?),
         None => (operation::INSPECT, serde_json::to_value(query)?),
     };
 
@@ -423,11 +494,24 @@ pub(crate) async fn monitor(
         store.answered_operation(&task.id, key)?;
     }
 
+    let controlling = answer.is_none() && (pausing || resuming);
+
+    // A runner or remote that refuses a pause or resume, whatever the reason, is followed as
+    // before: asking again would only hold up the inspections that show how it ends.
+    if controlling && !result.as_ref().is_ok_and(|response| response.error.is_none()) {
+        store.record_operation_pause(&task.id, key, false, false)?;
+        return Ok(());
+    }
+
     let label = if answer.is_some() { "Operation answer" } else { "Operation inspection" };
 
     match result.and_then(|response| read_receipt(response, label)) {
         Ok(receipt) => {
             let terminal = receipt.state.terminal();
+
+            if controlling {
+                store.record_operation_pause(&task.id, key, pausing, true)?;
+            }
 
             if let Err(error) = store.accept_operation(&task.id, key, receipt, None, unix_seconds())
             {

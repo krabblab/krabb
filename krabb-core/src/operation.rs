@@ -12,6 +12,17 @@ pub const RESULT: &str = "operation.result";
 /// Sends a person's answer to an operation that waits for input. A runner without it answers
 /// `-32601`, so hosts must not treat it as part of every runner.
 pub const INPUT: &str = "operation.input";
+
+/// Pauses and resumes a remote task with the Krabb task it serves. Optional like `INPUT`: a
+/// runner, or a remote agent, that cannot pause answers `-32601`, and the host keeps following
+/// the task as before.
+pub const PAUSE: &str = "operation.pause";
+pub const RESUME: &str = "operation.resume";
+
+/// Sends a start again whose reply was lost, with the same `Start`, only where the backend
+/// promises that a repeated start returns the same task. Optional like `INPUT`: a runner that
+/// cannot promise it answers `-32601`, and the host keeps the task blocked for review.
+pub const RECOVER: &str = "operation.recover";
 pub const LIMIT: usize = 256 * 1024;
 const PAYLOAD_LIMIT: usize = 64 * 1024;
 pub const HANDLE_LIMIT: usize = 4_096;

@@ -498,6 +498,14 @@ async fn exchange(
             Ok(task_summary(&result))
         }
 
+        "pause" | "resume" => {
+            let method = if request.action == "pause" { "PauseTask" } else { "ResumeTask" };
+
+            let result = rpc(client, endpoint, method, json!({"id": request.task}), token).await?;
+
+            Ok(task_summary(&result))
+        }
+
         _ => Err(krabb_core::Error::Denied("Unsupported A2A operation.".into())),
     }
 }

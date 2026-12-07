@@ -51,11 +51,27 @@ pub(crate) struct Operation {
     /// Failed checks since the task was cancelled, which end the following once they add up.
     #[serde(default)]
     pub cancelled_failures: u32,
+    /// Whether the remote task was paused with this task, so it is resumed with it.
+    #[serde(default)]
+    pub paused: bool,
+    /// Whether the runner or the remote agent cannot pause, so Krabb stops asking.
+    #[serde(default)]
+    pub unpausable: bool,
+    /// For a start whose reply was lost: `Some(false)` until it was sent again once, which
+    /// happens only where the backend returns the same task for it. Starts lost before Krabb
+    /// could recover them have none, so an upgrade never resends old work.
+    #[serde(default)]
+    pub recovered: Option<bool>,
 }
 
 impl Operation {
     pub fn active(&self) -> bool {
         matches!(self.phase, Phase::Dispatching | Phase::Observing)
+    }
+
+    /// Whether this start's reply was lost and Krabb has not yet asked to send it again.
+    pub fn recoverable(&self) -> bool {
+        self.phase == Phase::Uncertain && self.receipt.is_none() && self.recovered == Some(false)
     }
 
     pub fn validate(&self) -> std::io::Result<()> {
@@ -84,6 +100,18 @@ impl Task {
     pub fn observing(&self) -> bool {
         self.operation.as_ref().is_some_and(Operation::active)
     }
+
+    /// Whether the worker should ask the runner, once, to recover this task's lost start: only
+    /// while it waits for review, never after a person paused, stopped or cancelled it.
+    pub fn recovering(&self) -> bool {
+        self.status == TaskStatus::Blocked
+            && self.operation.as_ref().is_some_and(Operation::recoverable)
+    }
+
+    /// Whether the worker takes this task up for its operation rather than for inference.
+    pub fn monitored(&self) -> bool {
+        self.observing() || self.recovering()
+    }
 }
 
 impl Store {
@@ -98,7 +126,19 @@ impl Store {
 
         self.change(|store| {
             let task = store.tasks.get_mut(id).unwrap();
-            task.operation.as_mut().unwrap().phase = Phase::Uncertain;
+            let operation = task.operation.as_mut().unwrap();
+
+            // Only a start nobody paused or stopped may be sent again later.
+            let untouched = matches!(
+                task.status,
+                TaskStatus::Queued
+                    | TaskStatus::Running
+                    | TaskStatus::Waiting
+                    | TaskStatus::Blocked
+            );
+
+            operation.phase = Phase::Uncertain;
+            operation.recovered = untouched.then_some(false);
             task.uncertain = true;
             task.deferred = None;
             task.unsafe_step = false;
@@ -176,6 +216,9 @@ impl Store {
             failures: 0,
             accepted: None,
             exceeded: false,
+            paused: false,
+            unpausable: false,
+            recovered: None,
         };
 
         operation.validate()?;
@@ -481,6 +524,54 @@ impl Store {
         )?;
 
         Ok(None)
+    }
+
+    /// Records that a lost start was sent again once, whatever came of it; a RECOVERED one no
+    /// longer needs the review its notice asked for.
+    pub fn recovered_operation(
+        &mut self,
+        id: &str,
+        key: &str,
+        recovered: bool,
+    ) -> std::io::Result<()> {
+        let task = self.task(id)?;
+
+        if task.operation.as_ref().is_none_or(|operation| operation.start.id != key) {
+            return Ok(());
+        }
+
+        self.change(|store| {
+            let task = store.tasks.get_mut(id).unwrap();
+
+            task.operation.as_mut().unwrap().recovered = Some(true);
+
+            if recovered {
+                task.notice = None;
+            }
+        })
+    }
+
+    /// Records that the remote task was paused, or resumed, with this task; with PAUSABLE
+    /// false, that it cannot be, so the task keeps being followed as before.
+    pub fn record_operation_pause(
+        &mut self,
+        id: &str,
+        key: &str,
+        paused: bool,
+        pausable: bool,
+    ) -> std::io::Result<()> {
+        let task = self.task(id)?;
+
+        if task.operation.as_ref().is_none_or(|operation| operation.start.id != key) {
+            return Ok(());
+        }
+
+        self.change(|store| {
+            let operation = store.tasks.get_mut(id).unwrap().operation.as_mut().unwrap();
+
+            operation.paused = paused && pausable;
+            operation.unpausable = !pausable;
+        })
     }
 
     /// Forgets the answered question, so the same question asked again shows again. Only a
