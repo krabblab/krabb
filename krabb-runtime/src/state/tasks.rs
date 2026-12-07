@@ -422,7 +422,7 @@ impl Store {
         }
 
         if task.foreground
-            && !task.observing()
+            && !task.monitored()
             && self
                 .sessions
                 .get(&task.origin.session)
@@ -435,11 +435,11 @@ impl Store {
         }
 
         if task.foreground
-            && !task.observing()
+            && !task.monitored()
             && self.tasks.values().any(|other| {
                 other.id != task.id
                     && other.foreground
-                    && !other.observing()
+                    && !other.monitored()
                     && other.origin.session == task.origin.session
                     && (other.status == TaskStatus::Running || other.status.stopping())
             })
@@ -456,7 +456,9 @@ impl Store {
         self.change(|store| {
             let task = store.tasks.get_mut(id).unwrap();
 
-            if !task.observing() {
+            // A recovering task stays blocked while its start is sent again, so a person's
+            // control still acts on a task waiting for review.
+            if !task.monitored() {
                 task.status = TaskStatus::Running;
                 task.revision = task.revision.saturating_add(1);
             }

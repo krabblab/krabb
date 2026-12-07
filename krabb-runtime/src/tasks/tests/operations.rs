@@ -1814,3 +1814,24 @@ fn a_lost_start_a_person_cancelled_or_paused_is_never_sent_again() {
         assert!(!task.recovering() && !task.monitored(), "{action:?}: {:?}", task.status);
     }
 }
+
+#[tokio::test]
+async fn a_claimed_recovery_keeps_the_task_blocked_whatever_the_runner_answers() {
+    let fixture = fixture();
+    let _adapter = backend(&fixture, true).await;
+    let (run, _) = prepare(&fixture, true);
+    let path = fixture.context.home.join("data/sessions/index.json");
+
+    *fixture.context.sessions.lock().unwrap() = state::Store::load(path).unwrap();
+
+    let task = fixture.context.sessions.lock().unwrap().claim_task(&run.id, u64::MAX).unwrap();
+
+    assert_eq!(task.status, TaskStatus::Blocked);
+
+    crate::operations::monitor(&fixture.context, &task, &Cancellation::new()).await.unwrap();
+
+    let task = fixture.context.sessions.lock().unwrap().tasks[&run.id].clone();
+
+    assert_eq!(task.status, TaskStatus::Blocked);
+    assert!(task.uncertain && task.notice.is_some() && !task.monitored());
+}

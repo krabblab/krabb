@@ -127,7 +127,7 @@ pub(crate) async fn run(context: Context) {
                     runnable(task)
                         && task.ready_at() <= unix_seconds()
                         && (!task.foreground
-                            || task.observing()
+                            || task.monitored()
                             || !store.sessions.get(&task.origin.session).is_some_and(|session| {
                                 session.status == "working" || session.inflight.is_some()
                             }))
