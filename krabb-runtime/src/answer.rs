@@ -1008,11 +1008,6 @@ pub(crate) async fn answer_with_registry(
         let token_limit = plugins.config.inference.task_tokens;
         let input_estimate = krabb_core::context::estimate(&messages, &specs);
 
-        let reserved_tokens = plugins
-            .inference
-            .reserve(plugins.config.inference.day_tokens, input_estimate)
-            .map_err(accounting::Blocked)?;
-
         if registry.run.is_none() && token_limit.is_some_and(|limit| input_estimate >= limit) {
             return Err(accounting::Blocked(
                 "This request exceeds the configured inference.task_tokens allowance.".into(),
@@ -1027,6 +1022,12 @@ pub(crate) async fn answer_with_registry(
             plugins.config.inference.task_policy(),
             (input_estimate, token_limit),
         )?;
+
+        // Reserved last, so a request refused above never holds part of the day's tokens.
+        let reserved_tokens = plugins
+            .inference
+            .reserve(plugins.config.inference.day_tokens, input_estimate)
+            .map_err(accounting::Blocked)?;
 
         let mut accounting_deadline = generation_started + Duration::from_millis(reserved_millis);
         let mut generation_deadline = generation_deadline.min(accounting_deadline);
@@ -1306,6 +1307,8 @@ pub(crate) async fn answer_with_registry(
                         .map_err(|_| state::POISONED)?
                         .release_tokens(&run.id, input_estimate)?;
 
+                    plugins.inference.settle(&reserved_tokens, 0);
+
                     if let Some(account) = &mut account {
                         account.complete()?;
                     }
@@ -1338,7 +1341,7 @@ pub(crate) async fn answer_with_registry(
 
         // Reported counts win; a provider that reports none is charged the host's estimates.
         plugins.inference.settle(
-            reserved_tokens,
+            &reserved_tokens,
             parsed
                 .input
                 .unwrap_or(input_estimate)

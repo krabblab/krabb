@@ -120,6 +120,13 @@ struct Snapshot {
     spent: Spent,
 }
 
+/// Tokens a call reserved on one local day.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Reserved {
+    day: String,
+    tokens: u64,
+}
+
 /// The tokens calls used on one local day.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -376,7 +383,7 @@ impl History {
     /// refusing it when they do not fit. Reserving up front keeps calls that run at once from
     /// passing the cap together; the call settles the reservation with what it used, and one
     /// that fails stays charged its estimate.
-    pub fn reserve(&self, cap: Option<u64>, estimate: u64) -> Result<u64, String> {
+    pub fn reserve(&self, cap: Option<u64>, estimate: u64) -> Result<Reserved, String> {
         let mut data = self.data.lock().map_err(|_| "The token account is unavailable.")?;
         let day = today();
 
@@ -396,19 +403,23 @@ impl History {
         }
 
         data.spent.tokens = spent.saturating_add(estimate);
-        Ok(estimate)
+
+        Ok(Reserved { day: data.spent.day.clone(), tokens: estimate })
     }
 
-    /// Replaces a call's RESERVED tokens with the tokens it USED.
-    pub fn settle(&self, reserved: u64, used: u64) {
+    /// Replaces a call's RESERVED tokens with the tokens it USED. A reservation from an earlier
+    /// day is already gone with that day, so only the usage counts then.
+    pub fn settle(&self, reserved: &Reserved, used: u64) {
         let Ok(mut data) = self.data.lock() else { return };
         let day = today();
 
-        if data.spent.day == day {
-            data.spent.tokens = data.spent.tokens.saturating_sub(reserved).saturating_add(used);
-        } else {
-            data.spent = Spent { day, tokens: used };
+        if data.spent.day != day {
+            data.spent = Spent { day, tokens: 0 };
         }
+
+        let held = if data.spent.day == reserved.day { reserved.tokens } else { 0 };
+
+        data.spent.tokens = data.spent.tokens.saturating_sub(held).saturating_add(used);
 
         drop(data);
 

@@ -579,23 +579,33 @@ fn allowances_start_fixed_then_grow_for_slow_models_within_the_ceiling() {
 fn the_daily_token_allowance_reserves_settles_and_renews_on_a_new_day() {
     let history = History::default();
 
-    assert_eq!(history.reserve(None, 5_000), Ok(5_000));
+    let unlimited = history.reserve(None, 5_000).unwrap();
 
-    history.settle(5_000, 0);
+    history.settle(&unlimited, 0);
 
     let first = history.reserve(Some(1_000), 600).unwrap();
 
     // A second call admitted at once cannot pass the cap with the first one's reservation.
     assert!(history.reserve(Some(1_000), 600).unwrap_err().contains("raise inference.day_tokens"));
 
-    history.settle(first, 300);
+    history.settle(&first, 300);
 
     assert!(history.reserve(Some(1_000), 700).is_ok());
 
+    let yesterday = history.reserve(Some(5_000), 100).unwrap();
+
     history.data.lock().unwrap().spent.day = "2000-01-01".into();
 
-    assert!(history.reserve(Some(1_000), 900).is_ok());
-    assert_eq!(history.data.lock().unwrap().spent.tokens, 900);
+    let today = history.reserve(Some(1_000), 900).unwrap();
+
+    // A call reserved before midnight never cancels one reserved after it.
+    history.settle(&Reserved { day: "2000-01-01".into(), ..yesterday }, 50);
+
+    assert_eq!(history.data.lock().unwrap().spent.tokens, 950);
+
+    history.settle(&today, 900);
+
+    assert_eq!(history.data.lock().unwrap().spent.tokens, 950);
 }
 
 #[test]

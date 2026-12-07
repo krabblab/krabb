@@ -1144,7 +1144,7 @@ pub(crate) async fn summarize(
         .await
         .map_err(io::Error::other)?;
 
-    account.settle(reserved, estimate.saturating_add(krabb_core::context::text_tokens(&summary)));
+    account.settle(&reserved, estimate.saturating_add(krabb_core::context::text_tokens(&summary)));
 
     Ok(summary)
 }
