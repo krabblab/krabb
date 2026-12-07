@@ -183,7 +183,12 @@ async fn handle(
         return Ok(());
     }
 
-    let _work = if control_method(&request.method) {
+    // A remote command does real work, such as asking a provider for its models, so it takes a
+    // work slot and waits out plugin updates like any local command.
+    let control = control_method(&request.method)
+        && !(request.method == "remote.call" && request.params["operation"] == "command_run");
+
+    let _work = if control {
         None
     } else {
         let Ok(slot) = Arc::clone(&state.slots).try_acquire_owned() else {
@@ -203,7 +208,7 @@ async fn handle(
 
     // Existing turns must be able to record approval replies while uninstall
     // waits for their lifecycle guards to be released.
-    let _lifecycle = if control_method(&request.method)
+    let _lifecycle = if control
         || matches!(
             request.method.as_str(),
             "plugin.uninstall"
@@ -248,6 +253,11 @@ async fn handle(
         "capability.call" => capability_call(&request, &state).await,
         "model.list" => model_list(&request, &state).await,
         "command.run" => command(&request, &state).await,
+
+        "remote.call" if request.params["operation"] == "command_run" => {
+            remote::command(&request, &state).await
+        }
+
         "approval.list" => approval_list(&request, &state).await,
         "approval.resolve" => approval_resolve(&request, &state).await,
         "approval.allow" => approval_allow(&request, &state).await,
@@ -300,7 +310,9 @@ async fn command(request: &IpcRequest, state: &State) -> IpcResponse {
         return IpcResponse::ok(request.id, json!({"handled": false}));
     };
 
-    let (provider, model) = super::selection::current(&state.config, (None, None), (None, None));
+    // A remote agent answers with its own provider and model rather than the host's default.
+    let agent = (request.params["provider"].as_str(), request.params["model"].as_str());
+    let (provider, model) = super::selection::current(&state.config, agent, (None, None));
 
     let host = super::slash::Host {
         plugins: &state.plugins,

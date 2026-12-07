@@ -280,6 +280,8 @@ async fn route(
             native::decide(stream, context, request, token, task, false).await
         }
 
+        ("POST", ["v1", "commands"]) => native::command(stream, context, request, token).await,
+
         ("GET", ["v1", "approvals"]) => {
             native::pass(stream, context, token, "approvals_list", json!({})).await
         }
@@ -306,7 +308,7 @@ async fn route(
 fn known(path: &[&str]) -> bool {
     matches!(
         path,
-        ["v1", "models" | "agents" | "messages" | "approvals" | "conversations"]
+        ["v1", "models" | "agents" | "messages" | "commands" | "approvals" | "conversations"]
             | ["v1", "chat", "completions"]
             | ["v1", "tasks" | "conversations", _]
             | ["v1", "tasks", _, "approve" | "deny"]

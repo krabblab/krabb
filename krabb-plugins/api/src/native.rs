@@ -27,6 +27,32 @@ pub(crate) async fn pass(
     }
 }
 
+/// Runs a read-only conversation command, such as `/status`, and answers with its reply as
+/// text and as data, so an app can draw it the way channels show it.
+pub(crate) async fn command(
+    stream: &mut TcpStream,
+    context: &Context,
+    request: &Incoming,
+    token: &str,
+) -> std::io::Result<()> {
+    let body = match request.json() {
+        Ok(body) => body,
+        Err(fault) => return http::fault(stream, &fault).await,
+    };
+
+    let (Some(agent), Some(text)) = (body["agent"].as_str(), body["text"].as_str()) else {
+        return http::fault(stream, &Fault::new(400, "Send an agent and a command text.")).await;
+    };
+
+    let mut arguments = json!({"agent": agent, "text": text});
+
+    if let Some(conversation) = body["context"].as_str() {
+        arguments["context"] = json!(conversation);
+    }
+
+    pass(stream, context, token, "command_run", arguments).await
+}
+
 /// Approves or denies the approval a task waits on, named by the ID the caller read, then
 /// answers with the task.
 pub(crate) async fn decide(

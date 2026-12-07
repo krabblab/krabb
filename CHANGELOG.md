@@ -19,6 +19,7 @@ Semantic Versioning.
 - Answer questions while background work runs, sized by `[concurrency]` presets.
 - Give slow local models the time they need.
 - Cap daily tokens with `inference.day_tokens`.
+- Let API clients granted `commands` run read-only commands such as `/status`.
 
 ### Changed
 
