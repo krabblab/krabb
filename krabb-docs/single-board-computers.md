@@ -28,7 +28,7 @@ channel, such as Telegram, for the lightest setup.
 
 Numbers measured on real boards, with one remote provider and one channel, using the
 script under [Contribute Your Board](#contribute-your-board). None has been recorded
-yet; the first, from a Raspberry Pi 3B, will appear here.
+yet.
 
 ## Estimated For Common Boards
 
@@ -44,9 +44,9 @@ about one billion parameters, which needs roughly 1 GB of RAM of its own.
 | Raspberry Pi 4B | 4× Cortex-A72, 1.5–1.8 GHz | 1–8 GB | Yes | With 4 GB or more |
 | Raspberry Pi 5 | 4× Cortex-A76, 2.4 GHz | 1–16 GB | Yes | With 4 GB or more |
 | Orange Pi 5 | Rockchip RK3588S, 8 cores | 4–32 GB | Yes | Yes |
-| Radxa ROCK 5B | Rockchip RK3588, 8 cores | 4–32 GB | Yes | Yes |
+| Radxa ROCK 5B | Rockchip RK3588, 8 cores | 4–16 GB | Yes | Yes |
 | NVIDIA Jetson Orin Nano | 6× Cortex-A78AE | 4–8 GB | Yes | Yes |
-| Raspberry Pi 2, Zero, 1 | 32-bit ARM | 512 MB–1 GB | Not yet | No |
+| Raspberry Pi 2, Zero, 1 | ARM with a 32-bit OS | 256 MB–1 GB | Not yet | No |
 
 ## Contribute Your Board
 
@@ -57,8 +57,8 @@ from the repository:
 curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/krabb-scripts/footprint.sh | bash
 ```
 
-It only reads `/proc` and `krabb version`, waits a minute to measure idle CPU, and
-prints a table with the board, RAM, OS, Krabb version, and the memory and idle CPU of
+Add `-s -- --seconds 30` after `bash` for a shorter window. It only reads system files
+and `krabb version`, waits a minute to measure idle CPU, and prints a table with the board, RAM, OS, Krabb version, and the memory and idle CPU of
 the daemon and its plugins. Paste it into a
 [new issue](https://github.com/krabblab/krabb/issues/new) to add your board to
 [Measured](#measured).

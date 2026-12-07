@@ -35,18 +35,21 @@ done
 
 [[ -r /proc/meminfo ]] || die "This script reads /proc, so it runs on Linux only."
 
-for command in awk getconf pgrep ps uname; do
+for command in awk getconf id pgrep uname; do
     command -v "$command" >/dev/null 2>&1 || die "The $command command is required."
 done
 
-daemon=$(pgrep -x krabb-daemon | head -n 1 || true)
+daemon=$(pgrep -x -u "$(id -u)" krabb-daemon | head -n 1 || true)
 [[ -n "$daemon" ]] || die "Krabb is not running. Start it, let it settle, then run this again."
 
-# Plugins run as the daemon's children; only Krabb's own processes are counted.
-plugins=$(ps -o pid=,comm= --ppid "$daemon" | awk '$2 ~ /^krabb-plugin-/ { print $1 }')
+# Plugins run as the daemon's children; only Krabb's own processes are counted, and a daemon
+# without plugins is fine.
+plugins=$(pgrep -P "$daemon" '^krabb-plugin-' || true)
 
 resident_kib() {
-    awk '/^VmRSS:/ { print $2 }' "/proc/$1/status" 2>/dev/null || printf '0\n'
+    # A process that just ended has no resident size, which counts as none.
+    awk '/^VmRSS:/ { size = $2 } END { print size + 0 }' "/proc/$1/status" 2>/dev/null \
+        || printf '0\n'
 }
 
 cpu_ticks() {
@@ -54,7 +57,6 @@ cpu_ticks() {
     awk '{ sub(/^.*\) /, ""); print $12 + $13 }' "/proc/$1/stat" 2>/dev/null || printf '0\n'
 }
 
-# Adds up MEASURE, a function of one process ID, over the remaining arguments.
 sum() {
     local measure=$1 total=0 pid
 
@@ -83,7 +85,6 @@ plugins_kib=$(sum resident_kib $plugins)
 
 ticks=$(getconf CLK_TCK)
 
-# CPU time used over the window, as a share of one core.
 cpu_share() {
     awk -v used="$1" -v ticks="$ticks" -v seconds="$seconds" \
         'BEGIN { printf "%.2f%%", used / ticks / seconds * 100 }'
@@ -97,7 +98,8 @@ else
 fi
 memory=$(awk '/^MemTotal:/ { printf "%d MiB", $2 / 1024 }' /proc/meminfo)
 system=$(. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-unknown}" || printf 'unknown')
-version=$(krabb version 2>/dev/null | head -n 1 || printf 'unknown')
+# Run through `curl | bash`, a command that read stdin would swallow the rest of this script.
+version=$(krabb version </dev/null 2>/dev/null | head -n 1 || printf 'unknown')
 plugin_count=$(printf '%s\n' "$plugins" | awk 'NF { count++ } END { print count + 0 }')
 
 printf '%s\n' '### Krabb Footprint'
@@ -111,4 +113,4 @@ printf '| %s | %s | %s | %s | %s | %d MiB | %d MiB (%d) | %s and %s |\n' \
     "$(cpu_share $((after_plugins - before_plugins)))"
 printf '\n'
 printf 'Memory is resident (RSS) after the run; idle CPU is the daemon, then its plugins, as a\n'
-printf 'share of one core over %s seconds.\n' "$seconds"
+printf 'share of one core over a %ss window.\n' "$seconds"
