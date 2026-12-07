@@ -394,6 +394,7 @@ async fn task_controls_pass_through_with_the_steering_instruction() {
     assert_eq!(status, 200, "{resumed}");
 
     let body = json!({"instruction": "Only the first day."}).to_string();
+
     let (status, steered) =
         exchange(&address, "POST", "/v1/tasks/task-1/steer", &bearer(), &body).await;
 
