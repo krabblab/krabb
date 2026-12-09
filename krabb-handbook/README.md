@@ -1,17 +1,43 @@
 # Technical Handbook
 
-Use these guides to understand, extend, and release Krabb. The
-[product guides](../krabb-docs/README.md) cover installing and using it.
+How Krabb is built, extended, and released. The [product guides](../krabb-docs/README.md)
+cover installing and using it.
 
-1. [Architecture](architecture.md) — process boundaries, turn flow, and JSON-RPC.
-2. [Runtime](runtime.md) — events, inference admission, delivery, leases, recovery, and limits.
-3. [Task IPC](ipc.md) — local daemon methods for request recovery and task control.
-4. [Plugin Development](plugins.md) — manifests, sources, permissions, and authoring.
-5. [Home Migrations](migrations.md) — schema steps, the migration journal, and recovery.
-6. [Engineering Principles](principles.md) — architecture, delivery, and verification rules.
-7. [Development](development.md) — formatting, coverage, CI, and repository scripts.
-8. [Engineering Loops](loops.md) — independent review, security hardening, test gaps and flakiness.
-9. [Release](release.md) — packaging, checksums, and publication gates.
-10. [Unattended Provisioning](provisioning.md) — set Krabb up from a script, from install to service.
-11. [Functional Test Matrix](../FUNCTIONAL.md) — tested crates and plugins across platforms.
-12. [Deprecations](../DEPRECATIONS.md) — how old interfaces and saved data retire, and what is pending.
+## Table Of Contents
+
+- [How It Works](#how-it-works)
+- [Extend It](#extend-it)
+- [Contribute](#contribute)
+- [Release And Operate](#release-and-operate)
+
+## How It Works
+
+| Page | Read It To |
+| --- | --- |
+| [Architecture](architecture.md) | Learn the process boundaries, the turn flow, and the JSON-RPC protocol. |
+| [Runtime](runtime.md) | Follow events, inference admission, delivery, leases, recovery, and limits. |
+| [Task IPC](ipc.md) | Use the local daemon methods for request recovery and task control. |
+| [Home Migrations](migrations.md) | Understand schema steps, the migration journal, and recovery. |
+
+## Extend It
+
+| Page | Read It To |
+| --- | --- |
+| [Plugin Development](plugins.md) | Write a plugin: manifests, sources, permissions, requests, and composition. |
+
+## Contribute
+
+| Page | Read It To |
+| --- | --- |
+| [Engineering Principles](principles.md) | Learn the architecture, delivery, and verification rules. |
+| [Development](development.md) | Run formatting, coverage, CI, and the repository scripts. |
+| [Engineering Loops](loops.md) | Use independent review, security hardening, and test-gap loops. |
+
+## Release And Operate
+
+| Page | Read It To |
+| --- | --- |
+| [Release](release.md) | Package, check, and publish Krabb and its plugins. |
+| [Unattended Provisioning](provisioning.md) | Set Krabb up from a script, from install to service. |
+| [Functional Test Matrix](../FUNCTIONAL.md) | See the tested crates and plugins across platforms. |
+| [Deprecations](../DEPRECATIONS.md) | See how old interfaces and saved data retire, and what is pending. |
