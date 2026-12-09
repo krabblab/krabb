@@ -469,7 +469,7 @@ privilege.
 | Path | Grant |
 | --- | --- |
 | Configured external workspace and media folders, memory and SQLite parent folders | Additive, inheritable modify grants that keep existing user permissions. |
-| Missing persistence folders | Created, with the same access. |
+| Missing persistence folders | Created. |
 | Existing records, locks, and database sidecars | The same access. |
 | Existing external memory files and their writer locks | Private ACLs granting the service full access, so memory privacy checks can update their DACLs. Parent permissions stay additive. |
 | Configured Playwright packages (sibling dependencies included), Chromium folders, and explicit Node.js executable paths | Additive read and execute grants. |

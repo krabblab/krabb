@@ -125,7 +125,7 @@ optional plugin, and its command can depend on that plugin being installed.
 
 | Area | Covers |
 | --- | --- |
-| Core | Framing, schema compatibility, compaction, policy, path confinement, cron and DST behavior, migrations, redaction, malformed plugins, hangs, crashes, backpressure, cancellation, and protocol mismatch. |
+| General | Framing, schema compatibility, compaction, policy, path confinement, cron and DST behavior, migrations, redaction, malformed plugins, hangs, crashes, backpressure, cancellation, and protocol mismatch. |
 | Providers | Deterministic fixtures, and no live paid accounts. |
 | Channels | Deduplication, groups, threads, attachments, streams, roles, callback expiry, and approval spoofing. |
 | Storage and updates | Crash recovery, outbox idempotency, checksum failure, rollback, permission expansion, and interrupted turns. |

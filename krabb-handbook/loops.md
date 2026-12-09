@@ -236,7 +236,7 @@ CLI flags override environment settings. Otherwise `KRABB_REVLOOP_*`, `KRABB_SEC
 | `MAX_CYCLES` | `0`, unlimited. Positive values set an explicit budget. |
 | `CLEAN_PASSES` | `3` |
 | `OUTPUT` | `clean`. `verbose` prints transcripts. |
-| `FAST` | `false`. Only Codex enables it. |
+| `FAST` | `false`. Applies only to Codex. |
 | `TIMEOUT` | `60m` per agent invocation. |
 | `VERIFICATION_TIMEOUT` | `30m` per verification phase. |
 

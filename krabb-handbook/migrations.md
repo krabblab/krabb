@@ -47,7 +47,7 @@ An offline migration must:
 5. Publish newly hashed immutable records before the catalog references them.
 
 > [!WARNING]
-> Never edit hash-named records in place.
+> An offline migration must never edit hash-named records in place.
 
 - An interrupted migration leaves `.migration.json`, and the next exclusive owner restores the
   recovery point before opening state.

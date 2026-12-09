@@ -1047,7 +1047,8 @@ host.
 - `plugin list` reports binary presence, not authentication or running health, and shows the
   credential setup command where available.
 - Its JSON `health` field keeps `ready` and `missing` for binary presence.
-- Use `krabb doctor` for health checks, and `krabb status` for runtime availability.
+- `krabb doctor` checks local installation integrity, and `krabb status` checks runtime
+  availability.
 - Update checks report unavailable local sources directly. Restore the source, or reinstall from
   its new location, before updating.
 

@@ -31,7 +31,7 @@ cover installing and using it.
 | --- | --- |
 | [Engineering Principles](principles.md) | Learn the architecture, delivery, and verification rules. |
 | [Development](development.md) | Run formatting, coverage, CI, and the repository scripts. |
-| [Engineering Loops](loops.md) | Use independent review, security hardening, and test-gap loops. |
+| [Engineering Loops](loops.md) | Use independent review, security hardening, test-gap, and flaky-test loops. |
 
 ## Release And Operate
 

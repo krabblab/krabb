@@ -121,11 +121,10 @@ Inspect `task.list`, then grant a larger cumulative inference ceiling with `task
 
 If the proposed total exceeds `inference.task_seconds`:
 
-1. An administrator raises the host ceiling.
+1. An administrator must first raise the host ceiling.
 2. They restart the daemon, to load that policy. This alone does not raise the saved task's
    ceiling.
-3. They grant the new total.
-4. They resume the saved task separately, after reviewing the grant receipt.
+3. They resume the saved task separately, after reviewing the grant receipt.
 
 > [!NOTE]
 > This API uses local daemon administrative authority and bypasses occupied work slots. Model

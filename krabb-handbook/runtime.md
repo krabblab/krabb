@@ -17,15 +17,11 @@ and [Safety](../krabb-docs/safety.md) covers defaults and confinement.
 
 Channel plugins convert provider payloads into stable events before the host sees them.
 
-| Field | Holds |
-| --- | --- |
-| ID | Used for deduplication. |
-| Channel, chat, sender | Where the event came from. |
-| Privacy scope | Who may see it. |
-| Text, attachments | The content. |
-| Topic, thread | Optional platform metadata. |
+An event carries an ID, the channel, chat, and sender, a privacy scope, text, attachments, and
+optional topic or thread metadata.
 
-The host advances the channel cursor only after durable admission.
+- The host uses the event ID for deduplication.
+- It advances the channel cursor only after durable admission.
 
 ## Inference And Background Work
 
@@ -89,7 +85,8 @@ An active turn holds a durable lease.
 | --- | --- |
 | Safe | Can be restored. |
 | May have reached a mutating tool | Recorded as interrupted, never replayed. |
-| Cancelled | Cleared, and the cancelled message is not retried. |
+
+Cancellation clears the lease, and does not retry the cancelled message.
 
 The cancel command reports success only after the active turn has stopped and acknowledged
 the request.
