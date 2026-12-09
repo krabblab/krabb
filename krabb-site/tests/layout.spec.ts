@@ -60,3 +60,13 @@ test('even grids end on whole rows at every width', async ({ page }) => {
         }
     }
 });
+
+test('capability descriptions sit on their card, not on a block of their own', async ({ page }) => {
+    await page.goto('/');
+
+    // A selector list that loses one member can glue its neighbour onto another rule's background.
+    const backgrounds = await page.locator('.cap-desc').evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).backgroundColor));
+
+    expect(backgrounds.length).toBeGreaterThan(0);
+    expect(new Set(backgrounds)).toEqual(new Set(['rgba(0, 0, 0, 0)']));
+});
