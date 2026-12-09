@@ -77,6 +77,12 @@ const { version, id = 'search', palette = false } = Astro.props;
         outline: none;
     }
 
+    /* The browser's blue clear button clashes with the palette; Backspace clears the field. */
+    input::-webkit-search-cancel-button {
+        -webkit-appearance: none;
+        appearance: none;
+    }
+
     input::placeholder {
         color: var(--muted);
         opacity: 1;
@@ -186,6 +192,22 @@ const { version, id = 'search', palette = false } = Astro.props;
         min-height: 52px;
         border-radius: 12px;
         font-size: 16px;
+    }
+
+    /* In the palette, Pinch searches in the middle, above the placeholder lines. */
+    .palette .loading {
+        flex-direction: column;
+        gap: 18px;
+        padding: 28px 8px 20px;
+    }
+
+    .palette .loading :global(.pinch) {
+        width: 120px !important;
+    }
+
+    .palette .skeleton {
+        width: min(100%, 420px);
+        align-items: center;
     }
 
     .palette .results {

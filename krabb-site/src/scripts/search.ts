@@ -18,6 +18,9 @@ interface Pagefind {
 const limit = 8;
 const delay = 150;
 
+// Pinch searches for at least this long, so a fast answer doesn't flash it away unseen.
+const searching = 700;
+
 let loading: Promise<Pagefind> | undefined;
 
 function pagefind(): Promise<Pagefind> {
@@ -84,6 +87,8 @@ async function run(box: HTMLElement, query: string): Promise<void> {
 
     show(box, 'loading');
 
+    const started = performance.now();
+
     try {
         const engine = await pagefind();
         const version = box.dataset['version'] ?? '';
@@ -96,6 +101,12 @@ async function run(box: HTMLElement, query: string): Promise<void> {
         }
 
         const hits = await Promise.all(found.results.slice(0, limit).map((result) => result.data()));
+
+        await new Promise((resolve) => setTimeout(resolve, searching - (performance.now() - started)));
+
+        if (part<HTMLInputElement>(box, 'input').value !== query) {
+            return;
+        }
 
         if (hits.length === 0) {
             part(box, 'none-text').textContent = fill(part(box, 'none-text').dataset['template'], { query });

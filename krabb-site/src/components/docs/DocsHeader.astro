@@ -21,12 +21,13 @@ const { version } = Astro.props;
             <a href="/docs/" class="mono tag">docs</a>
         </div>
         <nav aria-label="Main" class="nav">
-            <button type="button" class="js-only palette-open" data-palette-open aria-label="Search the docs, Ctrl K" aria-keyshortcuts="Control+K Meta+K">
+            <button type="button" class="js-only palette-open" data-palette-open aria-keyshortcuts="Control+K Meta+K">
                 <Icon name="search" size={16} stroke={2.2} />
-                <kbd class="keys" data-shortcut><kbd data-modifier>Ctrl</kbd> <kbd>K</kbd></kbd>
+                <span class="palette-label">Search<span class="sr-only"> the docs</span></span>
+                <kbd class="keys" aria-hidden="true"><kbd data-modifier>Ctrl</kbd> <kbd>K</kbd></kbd>
             </button>
             {/* Runs while the page parses, so Mac readers see ⌘ K from the first paint. */}
-            <script is:inline>(()=>{const b=document.currentScript.previousElementSibling;const p=navigator.userAgentData?.platform||navigator.platform||'';if(!/mac|iphone|ipad/i.test(p))return;b.querySelector('[data-modifier]').textContent='⌘';b.setAttribute('aria-label','Search the docs, ⌘ K')})()</script>
+            <script is:inline>(()=>{const b=document.currentScript.previousElementSibling;const p=navigator.userAgentData?.platform||navigator.platform||'';if(/mac|iphone|ipad/i.test(p))b.querySelector('[data-modifier]').textContent='⌘'})()</script>
             <a href="/blog/" class="nlink hide-sm">Blog</a>
             <ThemeToggle />
             <a href={site.repo} class="btn btn-ghost hide-sm gh">GitHub</a>
@@ -121,9 +122,12 @@ const { version } = Astro.props;
     .palette-open {
         display: inline-flex;
         align-items: center;
-        gap: 10px;
+        gap: 8px;
         min-height: 44px;
         padding: 0 8px 0 12px;
+        font: inherit;
+        font-size: 14.5px;
+        font-weight: 500;
         border: 1px solid var(--line);
         border-radius: 12px;
         background: var(--bg2);
@@ -135,6 +139,10 @@ const { version } = Astro.props;
     .palette-open:hover {
         border-color: var(--coral);
         color: var(--ink);
+    }
+
+    .palette-label {
+        margin-right: 14px;
     }
 
     .keys {
@@ -216,9 +224,19 @@ const { version } = Astro.props;
             justify-content: center;
         }
 
-        /* Touch screens have no shortcut to show. */
+        /* Touch screens have no shortcut to show, and the icon alone saves room. */
         .keys {
             display: none;
+        }
+
+        .palette-label {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip-path: inset(50%);
+            white-space: nowrap;
+            margin: 0;
         }
 
         .palette {
