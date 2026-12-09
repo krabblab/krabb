@@ -314,8 +314,8 @@ pub(super) fn missing(attached: &[String], active: &[String]) -> Vec<String> {
 fn install(root: &Path, dir: &Path, artifact: &stage::Artifact) -> Result<(), PluginError> {
     let staged = dir.join(&artifact.file);
 
-    let (source, recorded) = if artifact.edge {
-        (staged.display().to_string(), crate::edge::source(&artifact.id))
+    let (source, recorded) = if artifact.built {
+        (staged.display().to_string(), crate::branch::source(&artifact.id))
     } else {
         (
             format!("{}#sha256={}", staged.display(), artifact.sha256),

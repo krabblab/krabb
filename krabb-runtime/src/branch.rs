@@ -1,21 +1,25 @@
-//! Edge: Krabb built on this machine from a branch of its repository, never published.
+//! Mainline and next: Krabb built on this machine from the `main` or `next` branch, never
+//! published.
 //!
-//! An edge installation keeps a clone of the repository in its cache folder and builds Krabb and
+//! Such an installation keeps a clone of the repository in its cache folder and builds Krabb and
 //! the official plugins from the same commit, so they always match. It only moves forward along
-//! the branch it recorded, and it never mixes with the published channels.
+//! its branch, and it never mixes with the published channels.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::*;
 
-/// The repository edge builds from; other repositories come later.
+/// The repository branch builds come from; other repositories come later.
 const REPOSITORY: &str = "https://github.com/krabblab/krabb";
 
-/// How an installed plugin records that edge builds it.
-const SCHEME: &str = "edge:";
+/// How an installed plugin records that a branch build makes it.
+const SCHEME: &str = "branch:";
 
-/// A commit built into Krabb and the plugins edge needs, ready to stage.
+/// How the retired edge channel recorded the same, still read from older locks.
+const EDGE_SCHEME: &str = "edge:";
+
+/// A commit built into Krabb and the plugins it needs, ready to stage.
 pub(crate) struct Build {
     /// The full commit the build came from.
     pub commit: String,
@@ -30,107 +34,121 @@ pub(crate) struct Build {
     pub missing: Vec<String>,
 }
 
-/// Where edge keeps its clone and its build output.
+/// Where branch builds keep their clone and their build output.
 struct Folders {
     clone: PathBuf,
     target: PathBuf,
 }
 
 fn folders(root: &Path) -> Folders {
-    let edge = krabb_file::Layout::of(root).cache().join("edge");
+    let layout = krabb_file::Layout::of(root);
+    let folder = layout.cache().join("branch");
+    let retired = layout.cache().join("edge");
 
-    Folders { clone: edge.join("source"), target: edge.join("target") }
+    // The retired edge channel kept its clone here; taking it over saves a fresh clone and build.
+    if !folder.exists() && retired.is_dir() {
+        let _ = std::fs::rename(&retired, &folder);
+    }
+
+    Folders { clone: folder.join("source"), target: folder.join("target") }
 }
 
-/// Whether this installation follows edge.
+/// Whether this installation builds a branch: mainline or next.
 pub(crate) fn current() -> bool {
-    crate::channel::current().is_ok_and(|record| record.channel == crate::channel::Channel::Edge)
+    crate::channel::current().is_ok_and(|record| record.channel.local())
 }
 
-/// The source an edge installation records for the official plugin ID.
+/// The source a branch installation records for the official plugin ID.
 pub(crate) fn source(id: &str) -> String {
     format!("{SCHEME}{id}")
 }
 
-/// The plugin an edge source names.
+/// The plugin a branch source names, in its current or retired edge form.
 pub(crate) fn plugin(source: &str) -> Option<&str> {
-    source.strip_prefix(SCHEME).filter(|id| valid(id))
+    source.strip_prefix(SCHEME).or_else(|| source.strip_prefix(EDGE_SCHEME)).filter(|id| valid(id))
 }
 
-/// Why an edge installation cannot switch, with the commands that reinstall it.
+/// Why a branch installation cannot switch, with the commands that reinstall it.
 pub(crate) fn leaving(record: &crate::channel::Record) -> String {
-    let branch = record.branch.as_deref().unwrap_or("main");
+    let channel = record.channel.as_str();
 
     format!(
-        "Krabb follows the edge channel on {branch}, and edge never moves to the stable or \
-         unstable channel or to another branch.\nTo leave edge, reinstall Krabb from the channel \
-         you want, with KRABB_CHANNEL=unstable, or KRABB_CHANNEL=edge and KRABB_REF=<branch>.\n{}",
+        "Krabb follows the {channel} channel, which builds from source, and it never moves to \
+         another channel by itself.\nTo leave it, reinstall Krabb with KRABB_CHANNEL set to \
+         stable, unstable, mainline, or next.\n{}",
         crate::channel::reinstall(&[("KRABB_CHANNEL", "stable")])
     )
 }
 
-/// The diverged-branch refusal, with the commands that reinstall from the branch.
-pub(crate) fn diverged(branch: &str) -> String {
+/// The diverged-branch refusal, with the commands that reinstall from the same channel.
+pub(crate) fn diverged(channel: crate::channel::Channel) -> String {
+    let branch = channel.branch().unwrap_or("main");
+
     format!(
         "The newest commit on {branch} does not build on the installed one, as after a rebase or \
-         a force push, and edge only moves forward.\nReinstall Krabb from {branch} to follow it \
+         a force push, and {} only moves forward.\nReinstall Krabb from {branch} to follow it \
          again.\n{}",
-        crate::channel::reinstall(&[("KRABB_CHANNEL", "edge"), ("KRABB_REF", branch)])
+        channel.as_str(),
+        crate::channel::reinstall(&[("KRABB_CHANNEL", channel.as_str())])
     )
 }
 
-/// Refuses edge on a system install, whose cache folder belongs to the service account: root
-/// would run Git and Cargo inside a tree that account controls.
+/// Refuses branch builds on a system install, whose cache folder belongs to the service account:
+/// root would run Git and Cargo inside a tree that account controls.
 fn allowed() -> Result<(), PluginError> {
     if krabb_file::system() {
-        return Err("Edge builds as the person who runs it, so it is not available for a system \
-                    install; install Krabb for yourself to use edge."
+        return Err("Mainline and next build as the person who runs them, so they are not \
+                    available for a system install; install Krabb for yourself to use them."
             .into());
     }
 
     Ok(())
 }
 
-/// Records the channel an installer installed. An edge installer also hands over the clone it
-/// built from, which Krabb keeps for its updates and plugins.
+/// Records the channel an installer installed. A mainline or next installer also hands over the
+/// clone it built from, which Krabb keeps for its updates and plugins.
 pub(crate) fn adopt(
     root: &Path,
     channel: crate::channel::Channel,
-    branch: Option<String>,
     clone: Option<&Path>,
 ) -> Result<(), PluginError> {
-    use crate::channel::{Channel, Record};
+    use crate::channel::Record;
 
     // An installer records the channel of a fresh installation, so the hidden command never
-    // moves an existing one across the edge boundary.
+    // moves an existing one between published releases and source builds.
     let recorded = crate::channel::path()?.is_file().then(crate::channel::current).transpose()?;
-    let was_edge = recorded.as_ref().map(|record| record.channel == Channel::Edge);
+    let was_source = recorded.as_ref().map(|record| record.channel.local());
 
-    if channel != Channel::Edge {
-        if branch.is_some() || clone.is_some() {
-            return Err("Only edge records a branch and a clone.".into());
+    if !channel.local() {
+        if clone.is_some() {
+            return Err("Only mainline and next keep a clone.".into());
         }
 
-        if let Some(record) = recorded.filter(|record| record.channel == Channel::Edge) {
+        if let Some(record) = recorded.filter(|record| record.channel.local()) {
             return Err(leaving(&record).into());
         }
 
-        return crate::channel::save(&Record { channel, branch: None });
+        return crate::channel::save(&Record { channel });
     }
 
-    if was_edge == Some(false) {
-        return Err("Edge installs only where Krabb is not, so uninstall Krabb first.".into());
+    if was_source == Some(false) {
+        return Err(format!(
+            "{} installs only where Krabb is not, so uninstall Krabb first.",
+            channel.as_str()
+        )
+        .into());
+    }
+
+    // A source build stays on its branch: main and next are different release lines.
+    if let Some(record) = recorded.filter(|record| record.channel != channel) {
+        return Err(leaving(&record).into());
     }
 
     allowed()?;
 
-    let (Some(branch), Some(clone)) = (branch, clone) else {
-        return Err("Edge needs the branch it follows and the clone it was built from.".into());
+    let Some(clone) = clone else {
+        return Err(format!("{} needs the clone it was built from.", channel.as_str()).into());
     };
-
-    if !crate::channel::valid_branch(&branch) {
-        return Err(format!("{branch} is not a branch edge can follow.").into());
-    }
 
     let Folders { clone: kept, target } = folders(root);
 
@@ -144,7 +162,7 @@ pub(crate) fn adopt(
         keep(&clone, &kept)?;
     }
 
-    // The installer built inside its clone; edge builds beside it, so later builds reuse that.
+    // The installer built inside its clone; Krabb builds beside it, so later builds reuse that.
     let built = kept.join("target");
 
     if built.is_dir() {
@@ -155,7 +173,7 @@ pub(crate) fn adopt(
         }
     }
 
-    crate::channel::save(&Record { channel: Channel::Edge, branch: Some(branch) })
+    crate::channel::save(&Record { channel })
 }
 
 /// Moves the installer's clone to KEPT, replacing an older one; build output stays behind when
@@ -193,7 +211,7 @@ fn keep(clone: &Path, kept: &Path) -> Result<(), PluginError> {
     Ok(())
 }
 
-/// Says what edge needs that this machine lacks.
+/// Says what a branch build needs that this machine lacks.
 pub(crate) fn tools() -> Result<(), PluginError> {
     let present = |program: &str| {
         Command::new(program)
@@ -215,7 +233,8 @@ pub(crate) fn tools() -> Result<(), PluginError> {
     }
 
     Err(format!(
-        "Edge builds Krabb on this machine, which needs {}.\nInstall it, then try again.",
+        "Mainline and next build Krabb on this machine, which needs {}.\nInstall it, then try \
+         again.",
         missing.join(" and ")
     )
     .into())
@@ -345,20 +364,23 @@ pub(crate) fn build(root: &Path, commit: &str, ids: &[String]) -> Result<Build, 
 pub(crate) fn resolve_plugin(root: &Path, id: &str) -> Result<SourceRoot, PluginError> {
     allowed()?;
 
-    let record = crate::channel::current()?;
+    let channel = crate::channel::current()?.channel;
 
-    let Some(branch) = record.branch.filter(|_| record.channel == crate::channel::Channel::Edge)
-    else {
-        return Err("Only an edge installation builds plugins from its clone.".into());
+    let Some(branch) = channel.branch() else {
+        return Err("Only a mainline or next installation builds plugins from its clone.".into());
     };
 
     let Some(commit) = crate::commit() else {
-        return Err("This edge build records no commit, so reinstall Krabb from edge.".into());
+        return Err(format!(
+            "This build records no commit, so reinstall Krabb from {}.",
+            channel.as_str()
+        )
+        .into());
     };
 
     tools()?;
 
-    // An edge update checks out and builds in the same clone, so the two never overlap.
+    // An update checks out and builds in the same clone, so the two never overlap.
     let _update = lock_at(root, ".update.lock").map_err(|error| -> PluginError {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             "A Krabb update is running, so try again when it finishes.".into()
@@ -371,7 +393,7 @@ pub(crate) fn resolve_plugin(root: &Path, id: &str) -> Result<SourceRoot, Plugin
 
     // A cache cleared since the installation lost the clone, which fetching makes again.
     if !clone.join(".git").is_dir() {
-        fetch(root, &branch)?;
+        fetch(root, branch)?;
     }
 
     let commit = resolve(&clone, commit)?;
@@ -538,10 +560,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_edge_source_names_its_plugin() {
+    fn a_branch_source_names_its_plugin_in_either_form() {
+        assert_eq!(source("tools"), "branch:tools");
         assert_eq!(plugin(&source("tools")), Some("tools"));
+        assert_eq!(plugin("edge:tools"), Some("tools"));
         assert_eq!(plugin("index:tools"), None);
         assert_eq!(plugin("edge:../tools"), None);
+        assert_eq!(plugin("branch:../tools"), None);
     }
 
     #[test]
@@ -555,17 +580,18 @@ mod tests {
     }
 
     #[test]
-    fn leaving_edge_gives_the_reinstall_commands() {
-        let record = crate::channel::Record {
-            channel: crate::channel::Channel::Edge,
-            branch: Some("feature/approvals".into()),
-        };
+    fn leaving_a_branch_build_gives_the_reinstall_commands() {
+        let record = crate::channel::Record { channel: crate::channel::Channel::Next };
 
         let text = leaving(&record);
 
-        assert!(text.contains("feature/approvals"));
+        assert!(text.contains("the next channel"));
         assert!(text.contains("KRABB_CHANNEL"));
         assert!(text.contains("keeps your home"));
-        assert!(diverged("main").contains("KRABB_REF"));
+
+        let diverged = diverged(crate::channel::Channel::Mainline);
+
+        assert!(diverged.contains("on main"));
+        assert!(diverged.contains("mainline"));
     }
 }

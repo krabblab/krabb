@@ -69,9 +69,10 @@ default is hard-coded beyond the fixed rules below.
 
 ## Releases
 
-- Three channels: **stable** follows stable releases, **unstable** the newest release of
-  either kind, and **edge** local builds of a branch. The channel is recorded at install;
-  an install from before channels follows the one its version implies.
+- Four channels: **stable** follows stable releases, **unstable** the newest release of
+  either kind, **mainline** local builds of `main`, the current release line, and **next**
+  local builds of `next`, the coming release. The channel is recorded at install, and an
+  install from before channels follows the one its version implies.
 - Updates only move forward. `krabb update --stable` and `--unstable` switch the recorded
   channel and move only when it has something newer. Going back is a reinstall, or
   `krabb update --rollback` to the kept recovery point.

@@ -204,7 +204,7 @@ fn swaps_replace_binaries_and_sweeps_remove_leftovers() {
 }
 
 #[test]
-fn an_edge_update_refuses_a_plugin_it_did_not_build_that_the_new_host_cannot_load() {
+fn a_branch_update_refuses_a_plugin_it_did_not_build_that_the_new_host_cannot_load() {
     let root = temp_root("stage-unbuilt");
     let home = root.join("home");
     let base = format!("file://{}", release(&root, "0.2.0").display());
@@ -232,8 +232,8 @@ fn an_edge_update_refuses_a_plugin_it_did_not_build_that_the_new_host_cannot_loa
 }
 
 #[test]
-fn a_release_update_replaces_a_plugin_edge_built() {
-    let root = temp_root("stage-edge");
+fn a_release_update_replaces_a_plugin_a_branch_build_made() {
+    let root = temp_root("stage-branch");
     let home = root.join("home");
     let base = format!("file://{}", release(&root, "0.2.0").display());
     let location = publish(&root, ECHO, "0.2.0");
@@ -242,7 +242,8 @@ fn a_release_update_replaces_a_plugin_edge_built() {
 
     fs::create_dir_all(&home).unwrap();
 
-    // The edge build has the published version, which would otherwise count as current.
+    // The branch build has the published version, which would otherwise count as current. The
+    // lock still names it in the retired edge form, which reads the same.
     lock.plugins.insert("echo".into(), entry("0.2.0", "edge:echo", false));
 
     assert_eq!(index::official(&lock.plugins["echo"]), Some(("echo", None)));
@@ -254,7 +255,7 @@ fn a_release_update_replaces_a_plugin_edge_built() {
     let plan = stage::plan(&staged.dir).unwrap();
 
     assert_eq!(plan.plugins.len(), 1);
-    assert!(!plan.plugins[0].edge);
+    assert!(!plan.plugins[0].built);
 
     drop(staged);
 
@@ -1584,7 +1585,7 @@ fn activation_keeps_a_plugin_whose_new_version_fails_only_while_the_old_one_stil
         file: format!("sources/{id}"),
         sha256: String::new(),
         pin: None,
-        edge: true,
+        built: true,
     };
 
     let plan = stage::Plan {

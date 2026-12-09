@@ -46,6 +46,7 @@ mod answer;
 pub(crate) mod approval;
 mod archive;
 mod backup;
+mod branch;
 mod bridge;
 mod bundle;
 mod channel;
@@ -68,7 +69,6 @@ mod deprecation;
 mod digest;
 mod dispatch;
 mod doctor;
-mod edge;
 mod external;
 mod failure;
 mod frame;
@@ -3384,7 +3384,8 @@ fn version(json: bool) {
     // A broken channel record still shows the version; `krabb update` explains the record.
     let record = channel::current().ok();
     let name = record.as_ref().map(|record| record.channel.as_str());
-    let branch = record.as_ref().and_then(|record| record.branch.as_deref());
+    // Scripts read the branch a source build follows, as before the channels were renamed.
+    let branch = record.as_ref().and_then(|record| record.channel.branch());
 
     if json {
         println!(
@@ -3405,7 +3406,7 @@ fn version(json: bool) {
     let label = version_label();
 
     match name {
-        Some(name) => println!("{NAME} {label} {}", channel::described(name, branch)),
+        Some(name) => println!("{NAME} {label} {}", channel::described(name)),
         None => println!("{NAME} {label}"),
     }
 }
