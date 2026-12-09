@@ -136,8 +136,28 @@ Chat with it in the terminal with `krabb tui`.
 
 ## Docs
 
-- Headings use Title Case. Each guide opens with one paragraph saying what it covers.
-- Wrap prose at 100 columns. Prefer lists and tables to long paragraphs.
+Guides are read by people scanning for one answer and by agents parsing every line, so
+they are built from structure rather than prose.
+
+- **Shape.** Each guide opens with an H1, one lead paragraph saying what it covers, and a
+  Table Of Contents of its H2 sections. Headings use Title Case.
+- **Short paragraphs.** At most three sentences, one idea each. When a paragraph grows,
+  turn it into a list, a table, or steps.
+- **Steps** are numbered lists, one action per item, each starting with a verb. Put the
+  command an item runs in a code block right under it.
+- **Options and facts** with the same parts (setting, default, effect; platform, path)
+  go in a table, not in a run of sentences.
+- **Lists** hold parallel items: each starts the same way and ends with a period when it is
+  a sentence.
+- **Callouts** mark what a reader must not miss, as GitHub alerts: `> [!NOTE]` for useful
+  context, `> [!TIP]` for a better way, `> [!IMPORTANT]` for what a step needs, and
+  `> [!WARNING]` for data loss or security risk. Use them sparingly, at most a few a page.
+- **Code.** Every command, path, setting, and value is in `code`. Show Linux and macOS
+  commands in a `sh` block followed directly by the Windows `powershell` block, which the
+  site shows as platform tabs.
+- **Bold** the one phrase a reader scans for in a list item, never whole sentences.
+- **No em dashes** and no semicolons in prose. Use a period, a colon, or a list instead.
+- Wrap prose at 100 columns.
 - Describe what ships. Planned work belongs in [ROADMAP.md](ROADMAP.md), never in a guide.
 - Link to the one place that explains a topic instead of repeating it.
 
