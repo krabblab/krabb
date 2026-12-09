@@ -26,9 +26,9 @@ export function absolute(path: string): string {
     return new URL(path, `${origin}/`).href;
 }
 
-/** Page titles end with the site name, unless they are the site name. */
+/** The brand leads every title, once: "Krabb | Workflows", and as is when it already does. */
 export function pageTitle(title: string): string {
-    return title === site.title ? title : `${title} · ${site.name}`;
+    return title.startsWith(site.name) ? title : `${site.name} | ${title}`;
 }
 
 /** Meta descriptions stay under 160 characters, cut at a word with an ellipsis. */

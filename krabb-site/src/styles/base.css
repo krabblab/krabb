@@ -10,7 +10,6 @@
 
 html {
     --sticky-top: 96px;
-    scroll-timeline: --page block;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
 }
@@ -44,7 +43,6 @@ html:hover,
         --sticky-top: 24px;
         height: 100%;
         overflow: hidden;
-        scroll-timeline: none;
     }
 
     body {
@@ -52,7 +50,6 @@ html:hover,
         min-height: 0;
         display: flex;
         flex-direction: column;
-        timeline-scope: --page;
     }
 
     body > :not(.scroller) {
@@ -65,7 +62,25 @@ html:hover,
         overflow-y: auto;
         overflow-x: clip;
         scroll-padding-top: 24px;
-        scroll-timeline: --page block;
+    }
+
+    /* Content fades as it slides under the header, the scrolling box's take on a glass bar. */
+    .scroller::before {
+        content: "";
+        position: sticky;
+        top: 0;
+        z-index: 9;
+        display: block;
+        height: 28px;
+        margin-bottom: -28px;
+        background: linear-gradient(var(--bg), transparent);
+        opacity: 0;
+        transition: opacity .3s ease;
+        pointer-events: none;
+    }
+
+    :root[data-moved] .scroller::before {
+        opacity: 1;
     }
 }
 

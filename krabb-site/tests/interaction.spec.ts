@@ -188,7 +188,7 @@ test.describe('theme', () => {
         await page.goto('/');
 
         expect(await page.evaluate(() => (window as unknown as { early: string }).early)).toContain('k-dark');
-        await expect(page.locator('[data-theme="dark"]')).toHaveAttribute('aria-pressed', 'true');
+        await expect(page.locator('[data-theme="dark"]').first()).toHaveAttribute('aria-pressed', 'true');
     });
 
     test('follows the system in System mode', async ({ page }) => {
@@ -205,7 +205,7 @@ test.describe('theme', () => {
     test('switches and remembers a theme', async ({ page }) => {
         await page.emulateMedia({ colorScheme: 'dark' });
         await page.goto('/');
-        await page.locator('[data-theme="light"]').click();
+        await page.locator('[data-theme="light"]').first().click();
 
         await expect(page.locator('html')).toHaveClass(/k-light/);
         await page.reload();

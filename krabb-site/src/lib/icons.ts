@@ -9,6 +9,23 @@ export function brandSvg(name: string): string {
     return readFileSync(resolve(brand, `${name}.svg`), 'utf8');
 }
 
+/** The box the wordmark's path fills in the logo file, measured with getBBox. */
+export const wordmarkBox = '216.2 42.4 415.94 115.2';
+
+/**
+ * The wordmark alone, as the logo file draws it, painted with currentColor. A drawn shape
+ * rather than text: it is the brand name as a picture, which text contrast rules leave be.
+ */
+export function wordmarkPath(): string {
+    const path = /<path transform="[^"]+" d="[^"]+"[^>]*\/>/.exec(brandSvg('krabb-logo-on-light'))?.[0];
+
+    if (!path) {
+        throw new Error('icons: the logo file has no wordmark path.');
+    }
+
+    return path.replace(/fill="[^"]*"/, 'fill="currentColor"');
+}
+
 /** The mark's own shapes, read from the brand file so the icons never drift from it. */
 function markShapes(): string {
     const svg = brandSvg('krabb-mark-coral');

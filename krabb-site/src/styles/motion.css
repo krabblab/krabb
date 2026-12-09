@@ -147,7 +147,6 @@
 @keyframes slide { to { transform: translateX(-50%); } }
 @keyframes growx { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes loadbar { 0% { transform: scaleX(0); opacity: 1; } 55% { transform: scaleX(.82); opacity: 1; } 85% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }
-@keyframes totop { from { opacity: 0; transform: translateY(16px) scale(.9); visibility: hidden; } to { opacity: 1; transform: none; visibility: visible; } }
 @keyframes slidein { from { transform: translateX(-100%); } to { transform: none; } }
 
 @media (prefers-reduced-motion: reduce) {

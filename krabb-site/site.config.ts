@@ -38,10 +38,10 @@ const repo = 'https://github.com/krabblab/krabb';
 
 export const site = {
     name: 'Krabb',
-    title: 'Krabb: the light agent runtime you own',
+    title: 'Krabb: Own Your Agents',
     description:
-        'Krabb is a light agent runtime and agent OS, written in Rust. Self-host it anywhere, '
-        + 'plug in the models and channels you choose, and keep every key at home.',
+        'Krabb is a light agent runtime in Rust. From a single-board computer to a big server: '
+        + 'your models, your channels, your keys.',
     url: 'https://[DOMAIN]',
     locale: 'en_US',
     repo,

@@ -2,8 +2,10 @@
 import GitHubLink from '../GitHubLink.astro';
 import Icon from '../Icon.astro';
 import Logo from '../Logo.astro';
+import MobileMenu from '../MobileMenu.astro';
 import Search from '../Search.astro';
 import ThemeToggle from '../ThemeToggle.astro';
+import { site } from '../../../site.config.ts';
 
 interface Props {
     version: string;
@@ -31,6 +33,7 @@ const { version } = Astro.props;
             <a href="/blog/" class="nlink hide-sm">Blog</a>
             <ThemeToggle />
             <GitHubLink />
+            <MobileMenu id="docs-menu" links={site.header} current="/docs/" />
         </nav>
     </div>
     <dialog class="palette" data-palette aria-label="Search the docs">
@@ -214,6 +217,15 @@ const { version } = Astro.props;
     /* The ring stays inside the button, clear of the field just below it. */
     .palette-close:focus-visible {
         outline-offset: -2px;
+    }
+
+    /* Small screens keep search and the menu button; the rest lives in the menu. */
+    @media (max-width: 720px) {
+        .nav .nlink,
+        .nav > :global(.seg),
+        .nav > :global(.github) {
+            display: none;
+        }
     }
 
     @media (max-width: 720px) {

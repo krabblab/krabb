@@ -51,12 +51,13 @@ function takeDescription(tree: Root, matter: Frontmatter): void {
 /** The page actions sit right after the lead paragraph, as on the docs board. */
 function addActions(tree: Root, entry: Version, from: string, slug: string): void {
     const lead = tree.children.findIndex((node) => node.type === 'paragraph');
-    const source = `${site.repo}/blob/${entry.ref}/${from}`;
+    // Edits always land on the default branch, whichever version the reader is on.
+    const edit = `${site.repo}/edit/${site.branch}/${from}`;
 
     const html = '<div class="doc-actions">'
         + `<button type="button" class="btn btn-ghost js-only" data-copy data-copy-url="${rawUrl(entry, slug)}" `
         + 'data-copied="Copied" data-fallback="Copy failed. Open the Markdown and copy it from there.">Copy Markdown</button>'
-        + `<a href="${source}" class="btn btn-ghost">Open on GitHub</a>`
+        + `<a href="${edit}" class="btn btn-ghost">Edit on GitHub</a>`
         + '</div>';
 
     tree.children.splice(lead + 1, 0, { type: 'html', value: html });

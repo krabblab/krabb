@@ -166,7 +166,7 @@ test.describe('external links', () => {
         await expect(github).toHaveAttribute('target', '_blank');
         await expect(github).toHaveAttribute('rel', /noopener/);
         await expect(github).toHaveAccessibleDescription('Opens in a new tab');
-        await expect(page.locator('header a[href="/blog/"]')).not.toHaveAttribute('target', /.*/);
+        await expect(page.locator('header a[href="/blog/"]').first()).not.toHaveAttribute('target', /.*/);
     });
 });
 

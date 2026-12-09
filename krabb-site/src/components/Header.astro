@@ -1,6 +1,7 @@
 ---
 import GitHubLink from './GitHubLink.astro';
 import Logo from './Logo.astro';
+import MobileMenu from './MobileMenu.astro';
 import ThemeToggle from './ThemeToggle.astro';
 import { site } from '../../site.config.ts';
 
@@ -8,6 +9,8 @@ const path = Astro.url.pathname;
 
 const current = (href: string): 'page' | undefined =>
     href.startsWith('/') && href !== '/' && !href.includes('#') && path.startsWith(href) ? 'page' : undefined;
+
+const currentHref = site.header.find((link) => current(link.href))?.href;
 ---
 <header class="site-header">
     <div class="wrap bar">
@@ -21,6 +24,7 @@ const current = (href: string): 'page' | undefined =>
             ))}
             <ThemeToggle />
             <GitHubLink />
+            <MobileMenu id="site-menu" links={site.header} current={currentHref} />
         </nav>
     </div>
 </header>
@@ -72,18 +76,11 @@ const current = (href: string): 'page' | undefined =>
         background-position: 0 calc(100% - 10px);
     }
 
+    /* Small screens keep the logo and the menu button; the rest lives in the menu. */
     @media (max-width: 720px) {
-        .bar {
-            gap: 10px;
-        }
-
-        .nav {
-            gap: 14px;
-        }
-    }
-
-    @media (max-width: 359px) {
-        .word {
+        .nav .nlink,
+        .nav > :global(.seg),
+        .nav > :global(.github) {
             display: none;
         }
     }

@@ -2,6 +2,7 @@
 import Logo from './Logo.astro';
 import Pinch from './pinch/Pinch.astro';
 import { codename, site } from '../../site.config.ts';
+import { wordmarkBox, wordmarkPath } from '../lib/icons.ts';
 import { releaseLabel } from '../lib/versions.ts';
 
 interface Props {
@@ -48,8 +49,11 @@ const name = codename(release);
             </div>
         </>
     )}
-    <div class="wrap mark">
-        <Pinch pose="celebrating" size="fluid" class="peek" />
+    <div class="wrap mark" aria-hidden="true">
+        <div class="swap">
+            <svg class="giant turn" viewBox={wordmarkBox} aria-hidden="true" set:html={wordmarkPath()}></svg>
+            <div class="turn peek"><Pinch pose="celebrating" size="fluid" /></div>
+        </div>
     </div>
 </footer>
 
@@ -154,15 +158,51 @@ const name = codename(release);
         gap: 24px;
     }
 
-    .mark {
-        display: flex;
-        justify-content: center;
+    /*
+     * The wordmark and Pinch take turns peeking over the footer's edge, which cuts each in
+     * half: the one on show rises away as the other rises in from below.
+     */
+    .swap {
+        --size: clamp(96px, 24vw, 340px);
+        position: relative;
+        height: calc(var(--size) * .37);
+        overflow: hidden;
     }
 
-    /* Pinch peeks over the footer's edge, which cuts the drawing in half. */
-    .mark :global(.peek) {
-        --size: min(80vw, 520px);
+    /* The turns run on wrappers: Pinch pauses its own motion offscreen, which would desync them. */
+    .turn {
+        position: absolute;
+        left: 50%;
+        translate: -50% 0;
+        animation: swap 9s var(--ease-out) infinite;
+    }
+
+    .giant {
+        bottom: calc(var(--size) * -.36);
+        height: calc(var(--size) * .72);
+        width: auto;
+        max-width: none;
+        color: var(--coral);
+    }
+
+    .peek {
+        bottom: calc(var(--size) * -154 / 210 / 2);
         width: var(--size);
-        margin-bottom: calc(var(--size) * -154 / 210 / 2);
+        line-height: 0;
+        animation-delay: -4.5s;
+    }
+
+    @keyframes swap {
+        0%, 42% { transform: none; opacity: 1; }
+        50% { transform: translateY(-110%); opacity: 0; }
+        50.01%, 92% { transform: translateY(110%); opacity: 0; }
+        100% { transform: none; opacity: 1; }
+    }
+
+    /* Without motion, the wordmark stays on its own. */
+    @media (prefers-reduced-motion: reduce) {
+        .peek {
+            display: none;
+        }
     }
 </style>
