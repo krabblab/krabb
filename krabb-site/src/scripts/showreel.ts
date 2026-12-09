@@ -50,6 +50,16 @@ for (const reel of document.querySelectorAll<HTMLElement>('[data-reel]')) {
 
     tabs.forEach((tab, index) => tab.addEventListener('click', () => show(index)));
 
+    // The reader can stop the reel for good, and start it again.
+    const pause = reel.querySelector<HTMLButtonElement>('[data-reel-pause]');
+
+    pause?.addEventListener('click', () => {
+        const paused = !reel.hasAttribute('data-paused');
+
+        reel.toggleAttribute('data-paused', paused);
+        pause.setAttribute('aria-label', paused ? 'Play the showcase' : 'Pause the showcase');
+    });
+
     // Arrow keys, Home and End move between cases, as the WAI-ARIA tabs pattern describes.
     reel.querySelector('[role="tablist"]')?.addEventListener('keydown', (event) => {
         const key = (event as KeyboardEvent).key;

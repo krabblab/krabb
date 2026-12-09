@@ -574,7 +574,13 @@ a:hover .arrow-back {
     color: var(--ink);
 }
 
-.seg button[aria-pressed="true"] {
+/*
+ * The chosen theme shows from the html class the head script sets before the first paint, so
+ * a new page never flashes System first; theme.ts keeps aria-pressed in step for assistive tech.
+ */
+:root:not(.k-light, .k-dark) .seg [data-theme="system"],
+:root.k-light .seg [data-theme="light"],
+:root.k-dark .seg [data-theme="dark"] {
     background: var(--coral);
     color: var(--slate);
 }

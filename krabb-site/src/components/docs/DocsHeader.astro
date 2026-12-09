@@ -21,8 +21,6 @@ const { version } = Astro.props;
                 <span class="display word">krabb</span>
             </a>
             <a href="/docs/" class="section-tag">Docs</a>
-        </div>
-        <nav aria-label="Main" class="nav">
             <button type="button" class="js-only palette-open" data-palette-open aria-keyshortcuts="Control+K Meta+K">
                 <Icon name="search" size={16} stroke={2.2} />
                 <span class="palette-label">Search<span class="sr-only"> the docs</span></span>
@@ -30,7 +28,12 @@ const { version } = Astro.props;
             </button>
             {/* Runs while the page parses, so Mac readers see ⌘ K from the first paint. */}
             <script is:inline>(()=>{const b=document.currentScript.previousElementSibling;const p=navigator.userAgentData?.platform||navigator.platform||'';if(/mac|iphone|ipad/i.test(p))b.querySelector('[data-modifier]').textContent='⌘'})()</script>
-            <a href="/blog/" class="nav-link hide-sm">Blog</a>
+        </div>
+        {/* The same links as the site header, so moving between the site and the docs keeps them in place. */}
+        <nav aria-label="Main" class="nav">
+            {site.header.map((link) => (
+                <a href={link.href} class:list={['nav-link', { wide: link.wide }]} aria-current={link.href === '/docs/' ? 'page' : undefined}>{link.label}</a>
+            ))}
             <ThemeToggle />
             <GitHubLink />
             <MobileMenu id="docs-menu" links={site.header} current="/docs/" />
@@ -89,7 +92,7 @@ const { version } = Astro.props;
     .nav {
         display: flex;
         align-items: center;
-        gap: 1rem;
+        gap: 1.5rem;
         font-size: .9375rem;
         font-weight: 500;
     }
@@ -209,6 +212,23 @@ const { version } = Astro.props;
     /* The ring stays inside the button, clear of the field just below it. */
     .palette-close:focus-visible {
         outline-offset: -2px;
+    }
+
+    /* Mid-size screens drop the secondary links and the search label first, so the bar fits. */
+    @media (max-width: 60rem) {
+        .nav .wide {
+            display: none;
+        }
+
+        .palette-label {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip-path: inset(50%);
+            white-space: nowrap;
+            margin: 0;
+        }
     }
 
     /* Small screens keep search and the menu button; the rest lives in the menu. */

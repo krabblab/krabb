@@ -26,8 +26,8 @@ const stable = latest();
     </div>
     <VersionSelect current={version} options={options} />
     <p class="version-note">
-        {shown.status === 'edge' ? 'Edge follows main, ahead of any release.' : `These docs follow the latest ${stable.label} release.`}
-        For one release's docs, open <a href={`${site.repo}/tags`}>its tag on GitHub</a>.
+        {shown.status === 'edge' ? 'Unreleased docs from main.' : `Latest ${stable.label} docs.`}
+        Older releases: <a href={`${site.repo}/tags`}>GitHub</a>.
     </p>
     <nav aria-label="Guides">
         <ul class="home-link">

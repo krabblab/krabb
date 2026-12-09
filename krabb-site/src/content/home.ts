@@ -77,9 +77,9 @@ export const showreel: { key: string; tab: string; title: string; text: string; 
     {
         key: 'briefing',
         tab: 'Briefing',
-        title: 'Your Morning Briefing, on Telegram.',
-        text: 'One scheduled task reads the sites you follow and sends you a summary. Reply with a voice note, and a local Whisper plugin transcribes it.',
-        uses: ['Scheduler', 'Browser', 'Telegram', 'Ollama'],
+        title: 'A Morning Briefing, or Anything Else.',
+        text: 'One job out of endless ones, on whichever channel you live in: Telegram, Discord, Slack, WhatsApp, Signal, or the terminal. Here, a scheduled task reads the sites you follow and sends a summary, and a voice reply is transcribed locally.',
+        uses: ['Any channel', 'Scheduler', 'Browser', 'Whisper'],
         steps: [
             { kind: 'head', text: 'Task' },
             { kind: 'line', text: 'Morning briefing, every day at 07:30' },

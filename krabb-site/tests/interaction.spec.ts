@@ -175,6 +175,14 @@ test.describe('keyboard', () => {
         await page.keyboard.press('ArrowRight');
         await expect(reel.getByRole('tab', { name: 'Updates' })).toBeFocused();
         await expect(reel.getByRole('tab', { name: 'Updates' })).toHaveAttribute('aria-selected', 'true');
+
+        // Paused, it stays on its case even with the pointer and focus elsewhere.
+        await reel.getByRole('button', { name: 'Pause the showcase' }).click();
+        await expect(reel.getByRole('button', { name: 'Play the showcase' })).toBeVisible();
+        await page.mouse.move(1, 1);
+        await page.locator('body').focus();
+        await page.waitForTimeout(12_000);
+        await expect(reel.getByRole('tab', { name: 'Updates' })).toHaveAttribute('aria-selected', 'true');
     });
 
     test('platform tabs follow the WAI-ARIA tabs pattern', async ({ page }) => {

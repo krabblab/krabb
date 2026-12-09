@@ -3,7 +3,7 @@ import Icon from './Icon.astro';
 import { showreel, type ReelStep } from '../content/home.ts';
 
 // Each step lands a beat after the last; chat bubbles get a longer beat, as replies take one.
-const beat = (step: ReelStep): number => (['krabb', 'you', 'voice'].includes(step.kind) ? .6 : .38);
+const beat = (step: ReelStep): number => (['krabb', 'you', 'voice'].includes(step.kind) ? .8 : .5);
 
 const cases = showreel.map((entry) => {
     let at = .15;
@@ -16,8 +16,8 @@ const cases = showreel.map((entry) => {
         return timed;
     });
 
-    // The case stays on screen a while after its last line before the next one starts.
-    return { ...entry, steps, length: at + 3.5 };
+    // The case stays on screen long enough to read in full before the next one starts.
+    return { ...entry, steps, length: at + 6 };
 });
 ---
 <section aria-labelledby="practice" class="reel" data-reel data-animate>
@@ -25,21 +25,27 @@ const cases = showreel.map((entry) => {
         <div class="reveal reel-head">
             <p class="eyebrow">In Practice</p>
             <h2 id="practice" class="display h2">One Runtime, Many Agents.</h2>
-            <div class="reel-tabs js-only" role="tablist" aria-label="Use cases">
-                {cases.map((entry, index) => (
-                    <button
-                        type="button"
-                        role="tab"
-                        id={`reel-${entry.key}`}
-                        aria-controls={`reel-${entry.key}-panel`}
-                        aria-selected={index === 0 ? 'true' : 'false'}
-                        tabindex={index === 0 ? 0 : -1}
-                        style={`--reel-time:${entry.length.toFixed(2)}s`}
-                    >
-                        {entry.tab}
-                        <span class="reel-progress" aria-hidden="true"></span>
-                    </button>
-                ))}
+            <div class="reel-controls js-only">
+                <div class="reel-tabs" role="tablist" aria-label="Use cases">
+                    {cases.map((entry, index) => (
+                        <button
+                            type="button"
+                            role="tab"
+                            id={`reel-${entry.key}`}
+                            aria-controls={`reel-${entry.key}-panel`}
+                            aria-selected={index === 0 ? 'true' : 'false'}
+                            tabindex={index === 0 ? 0 : -1}
+                            style={`--reel-time:${entry.length.toFixed(2)}s`}
+                        >
+                            {entry.tab}
+                            <span class="reel-progress" aria-hidden="true"></span>
+                        </button>
+                    ))}
+                </div>
+                <button type="button" class="reel-pause" data-reel-pause aria-label="Pause the showcase">
+                    <span class="reel-pause-icon"><Icon name="pause" size={16} stroke={2.4} /></span>
+                    <span class="reel-play-icon"><Icon name="play" size={16} stroke={2} /></span>
+                </button>
             </div>
         </div>
 
@@ -102,19 +108,27 @@ const cases = showreel.map((entry) => {
         gap: var(--space-s);
     }
 
+    .reel-controls {
+        display: flex;
+        align-items: center;
+        gap: var(--space-2xs);
+        margin-top: var(--space-xs);
+    }
+
     .reel-tabs {
         display: flex;
         flex-wrap: wrap;
         gap: var(--space-2xs);
-        margin-top: var(--space-xs);
+        min-width: 0;
     }
 
     /* On small screens the cases stay on one line that scrolls sideways, as tab rows do. */
     @media (max-width: 45rem) {
         .reel-tabs {
+            flex: 1;
             flex-wrap: nowrap;
-            margin-inline: calc(var(--gutter) * -1);
-            padding-inline: var(--gutter);
+            margin-inline-start: calc(var(--gutter) * -1);
+            padding-inline-start: var(--gutter);
             padding-block: 2px;
             overflow-x: auto;
             scrollbar-width: none;
@@ -166,11 +180,53 @@ const cases = showreel.map((entry) => {
 
     .reel:global(.on) [aria-selected="true"] .reel-progress {
         animation: reel-progress var(--reel-time) linear forwards;
+        animation-play-state: var(--reel-state, running);
     }
 
-    /* Reading, pointing, or scrolled away: the reel holds still. */
-    .reel:is(:hover, :focus-within) .reel-progress {
-        animation-play-state: paused;
+    /*
+     * Reading, pointing, paused, or scrolled away: the reel holds still. A variable, because
+     * the rule that starts the bar is more specific than any state selector could be.
+     */
+    .reel:is(:hover, :focus-within, [data-paused], [data-offscreen]) {
+        --reel-state: paused;
+    }
+
+    .reel-pause {
+        display: grid;
+        place-items: center;
+        width: var(--tap);
+        height: var(--tap);
+        flex: none;
+        border: 1px solid var(--line2);
+        border-radius: 999px;
+        background: transparent;
+        color: var(--muted);
+        cursor: pointer;
+    }
+
+    .reel-pause:hover {
+        color: var(--ink);
+        border-color: var(--coral);
+    }
+
+    .reel-pause span {
+        display: flex;
+    }
+
+    .reel-play-icon,
+    .reel:global([data-paused]) .reel-pause-icon {
+        display: none !important;
+    }
+
+    .reel:global([data-paused]) .reel-play-icon {
+        display: flex !important;
+    }
+
+    /* Without motion the reel never turns, so it needs no pause. */
+    @media (prefers-reduced-motion: reduce) {
+        .reel-pause {
+            display: none;
+        }
     }
 
     @keyframes reel-progress {
