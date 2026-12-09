@@ -57,29 +57,6 @@
     animation: ping 2s ease-out infinite;
 }
 
-/* Terminal lines fade in one under another once the reader reaches them; without JavaScript they show. */
-:root.js [data-typing]:not(.on) :is(.type, .bubble) {
-    opacity: 0;
-    animation: none;
-}
-
-[data-typing] .type {
-    opacity: 0;
-    animation: fadeline .5s var(--ease-out) var(--d, 0s) forwards;
-}
-
-[data-typing] .bubble {
-    opacity: 0;
-    transform: translateY(.625rem) scale(.97);
-    animation: rise .5s var(--ease-out) var(--d, 0s) forwards;
-}
-
-:root:not(.js) [data-typing] :is(.type, .bubble) {
-    opacity: 1;
-    transform: none;
-    animation: none;
-}
-
 .t1 { animation-delay: .6s !important; }
 .t2 { animation-delay: 1.3s !important; }
 .t3 { animation-delay: 2s !important; }
@@ -160,8 +137,7 @@
     .enter,
     .reveal,
     .grow,
-    [data-typing] .type,
-    [data-typing] .bubble {
+    .rl {
         opacity: 1 !important;
         transform: none !important;
     }

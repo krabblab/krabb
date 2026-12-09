@@ -3,6 +3,7 @@ import Arrow from '../components/Arrow.astro';
 import Icon from '../components/Icon.astro';
 import InitDemo from '../components/InitDemo.astro';
 import InstallTabs from '../components/InstallTabs.astro';
+import Showreel from '../components/Showreel.astro';
 import { capabilities, plugins, protocols, safety, stats, thanks } from '../content/home.ts';
 import Page from '../layouts/Page.astro';
 import { codename, origin, site } from '../../site.config.ts';
@@ -74,25 +75,7 @@ const seo = {
         </div>
     </section>
 
-    <section aria-labelledby="practice">
-        <div class="wrap split">
-            <div class="reveal stack">
-                <p class="eyebrow">In Practice</p>
-                <h2 id="practice" class="display h2">Your Morning Briefing, on Telegram.</h2>
-                <p class="body">One scheduled task reads the sites you follow and sends you a summary. Reply with a voice note, and a local Whisper plugin transcribes it.</p>
-            </div>
-            <div class="card term-card briefing" data-typing>
-                <p class="type prompt" style="--d:.15s">▌ Task</p>
-                <p class="type" style="--d:.5s">Morning briefing, every day at 07:30</p>
-                <p class="type faint" style="--d:.85s">Channel: Telegram · Intelligence: Ollama</p>
-                <p class="type prompt done" style="--d:1.7s">✓ Sent the summary to Telegram.</p>
-                <div class="chat">
-                    <p class="bubble from" style="--d:2.4s">Good morning. Three stories from your sites today, starting with the one you starred.</p>
-                    <p class="bubble to" style="--d:3.2s"><Icon name="mic" stroke={2.2} />Voice note · 0:12</p>
-                </div>
-            </div>
-        </div>
-    </section>
+    <Showreel />
 
     <section id="capabilities" class="band" aria-labelledby="plugins">
         <div class="plugins">
@@ -197,7 +180,6 @@ const seo = {
 </Page>
 
 <script>
-    import '../scripts/typing.ts';
     import '../scripts/offscreen.ts';
     import '../scripts/marquee.ts';
     import '../scripts/hero.ts';
@@ -393,13 +375,8 @@ const seo = {
         gap: 1rem;
     }
 
-    .h2 {
-        font-size: clamp(2.25rem, 3.62vw, 3.25rem);
-        line-height: 1;
-    }
-
     .h2.big {
-        font-size: clamp(2.25rem, 5vw, 4.5rem);
+        font-size: var(--step-5);
         line-height: .95;
     }
 
@@ -414,62 +391,6 @@ const seo = {
 
     .narrower {
         max-width: 40rem;
-    }
-
-    .term-card {
-        background: var(--term);
-        border-color: var(--term-line);
-        font-family: var(--font-mono);
-        font-size: .875rem;
-        line-height: 1.8;
-        color: var(--term-ink);
-    }
-
-    .term-card .faint {
-        color: var(--term-muted);
-    }
-
-    .term-card .plain {
-        font-weight: 400;
-    }
-
-    .briefing {
-        padding: 1.5rem;
-        min-height: 20.625rem;
-    }
-
-    .done {
-        margin-top: .75rem;
-    }
-
-    .chat {
-        margin-top: 1.125rem;
-        display: flex;
-        flex-direction: column;
-        gap: .625rem;
-        font-family: var(--font-body);
-        font-size: .9375rem;
-        line-height: 1.5;
-    }
-
-    .from {
-        align-self: flex-start;
-        max-width: 85%;
-        background: #2A3237;
-        border-radius: 1rem 1rem 1rem .25rem;
-        padding: .75rem 1rem;
-    }
-
-    .to {
-        align-self: flex-end;
-        display: flex;
-        align-items: center;
-        gap: .625rem;
-        background: var(--coral);
-        color: var(--slate);
-        border-radius: 1rem 1rem .25rem 1rem;
-        padding: .75rem 1rem;
-        font-weight: 600;
     }
 
     .plugins {

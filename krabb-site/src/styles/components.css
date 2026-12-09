@@ -651,3 +651,9 @@ a:hover .arrow-back {
         display: none;
     }
 }
+
+/* The section heading size, shared by every page and component that opens a section. */
+.h2 {
+    font-size: clamp(2.25rem, 1.75rem + 1.6vw, 3.25rem);
+    line-height: 1;
+}

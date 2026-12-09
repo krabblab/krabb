@@ -157,6 +157,26 @@ test.describe('keyboard', () => {
         await expect(log.locator('.opt')).toHaveCount(5);
     });
 
+    test('the showreel plays its cases and lets the reader pick one', async ({ page }) => {
+        await page.goto('/');
+
+        const reel = page.locator('[data-reel]');
+
+        await reel.scrollIntoViewIfNeeded();
+        await page.mouse.move(1, 1);
+        await expect(reel.getByRole('tab', { name: 'Briefing' })).toHaveAttribute('aria-selected', 'true');
+
+        // Left alone, it moves on to the next case by itself.
+        await expect(reel.getByRole('tab', { name: 'Approvals' })).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
+
+        await reel.getByRole('tab', { name: 'Memory' }).click();
+        await expect(reel.getByRole('tabpanel', { name: 'Memory' })).toContainText('Saved to memory.');
+
+        await page.keyboard.press('ArrowRight');
+        await expect(reel.getByRole('tab', { name: 'Hand-off' })).toBeFocused();
+        await expect(reel.getByRole('tab', { name: 'Hand-off' })).toHaveAttribute('aria-selected', 'true');
+    });
+
     test('platform tabs follow the WAI-ARIA tabs pattern', async ({ page }) => {
         await page.goto('/');
 

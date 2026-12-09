@@ -185,14 +185,14 @@ const name = codename(release);
     }
 
     /*
-     * The wordmark and Pinch take turns at the foot of the page: the one on show rises away
-     * as the other rises in from below.
+     * The wordmark and Pinch take turns at the foot of the page, standing on its bottom edge:
+     * the one on show rises away as the other rises in from below.
      */
     .swap {
         --size: clamp(6rem, 24vw, 21.25rem);
         position: relative;
         height: calc(var(--size) * .76);
-        margin-block: var(--space-l);
+        margin-top: var(--space-l);
         overflow: hidden;
     }
 
@@ -205,7 +205,7 @@ const name = codename(release);
     }
 
     .giant {
-        bottom: calc(var(--size) * .02);
+        bottom: 0;
         height: calc(var(--size) * .72);
         width: auto;
         max-width: none;

@@ -59,3 +59,91 @@ export const thanks = [
     { initials: 'MB', name: 'Mario and Beelzebub', role: 'A year that built the craft and the confidence.', url: 'https://github.com/beelzebub-labs' },
     { initials: '♥', name: 'Our Sponsors', role: 'The best supporters out there. Thank you.', url: 'https://github.com/sponsors/airscripts' },
 ];
+
+/**
+ * One step of a showreel case: a terminal line (head, line, code, meta, done) or a chat
+ * bubble (`krabb` speaks, `you` reply, `voice` is a voice note of the given length).
+ */
+export type ReelStep =
+    | { kind: 'head' | 'line' | 'code' | 'meta' | 'done'; text: string }
+    | { kind: 'krabb' | 'you'; text: string }
+    | { kind: 'voice'; text: string };
+
+/** The "In Practice" showreel: real jobs, each on a different channel and plugin set. */
+export const showreel: { key: string; tab: string; title: string; text: string; uses: string[]; steps: ReelStep[] }[] = [
+    {
+        key: 'briefing',
+        tab: 'Briefing',
+        title: 'Your Morning Briefing, on Telegram.',
+        text: 'One scheduled task reads the sites you follow and sends you a summary. Reply with a voice note, and a local Whisper plugin transcribes it.',
+        uses: ['Scheduler', 'Browser', 'Telegram', 'Ollama'],
+        steps: [
+            { kind: 'head', text: 'Task' },
+            { kind: 'line', text: 'Morning briefing, every day at 07:30' },
+            { kind: 'meta', text: 'Channel: Telegram · Intelligence: Ollama' },
+            { kind: 'done', text: 'Sent the summary to Telegram.' },
+            { kind: 'krabb', text: 'Good morning. Three stories from your sites today, starting with the one you starred.' },
+            { kind: 'voice', text: '0:12' },
+        ],
+    },
+    {
+        key: 'approvals',
+        tab: 'Approvals',
+        title: 'It Asks Before It Acts.',
+        text: 'Krabb can run commands, but anything outside its preset waits for you. Allow once, always, or deny, right in the chat you are in.',
+        uses: ['Tools', 'Discord', 'Standard preset'],
+        steps: [
+            { kind: 'you', text: 'Ship the release branch.' },
+            { kind: 'head', text: 'Approval' },
+            { kind: 'line', text: 'Run a shell command?' },
+            { kind: 'code', text: 'git push origin main' },
+            { kind: 'meta', text: 'Reason: Publish the release branch.' },
+            { kind: 'you', text: 'Allow once' },
+            { kind: 'done', text: 'Pushed main to origin.' },
+        ],
+    },
+    {
+        key: 'voice',
+        tab: 'Voice',
+        title: 'Say It, and It Is Scheduled.',
+        text: 'Send a voice note from WhatsApp. Whisper transcribes it on your machine, and Krabb turns it into a reminder that comes back on time.',
+        uses: ['Whisper', 'Scheduler', 'WhatsApp'],
+        steps: [
+            { kind: 'voice', text: '0:07' },
+            { kind: 'meta', text: 'Transcribed locally with Whisper' },
+            { kind: 'line', text: '“Remind me to call the vet tomorrow at nine.”' },
+            { kind: 'head', text: 'Task' },
+            { kind: 'done', text: 'Reminder set for tomorrow at 09:00.' },
+            { kind: 'krabb', text: 'Done. I will ping you here at nine.' },
+        ],
+    },
+    {
+        key: 'memory',
+        tab: 'Memory',
+        title: 'It Remembers What Matters.',
+        text: 'Tell Krabb once, and it saves a scoped memory it can search later, on any channel. Ask days after, and the answer is there.',
+        uses: ['Memory', 'Signal'],
+        steps: [
+            { kind: 'you', text: 'Remember: Anna’s birthday is March 14.' },
+            { kind: 'done', text: 'Saved to memory.' },
+            { kind: 'meta', text: 'Scope: you · Channel: Signal' },
+            { kind: 'you', text: 'When is Anna’s birthday?' },
+            { kind: 'krabb', text: 'March 14. That is in nine days.' },
+        ],
+    },
+    {
+        key: 'handoff',
+        tab: 'Hand-off',
+        title: 'Big Jobs Run in the Background.',
+        text: 'Long work goes to an external agent through the Runner, while you keep chatting. Krabb reports back when it is done.',
+        uses: ['Runner', 'Codex', 'Slack'],
+        steps: [
+            { kind: 'you', text: 'The checkout test keeps failing. Can you fix it?' },
+            { kind: 'head', text: 'Hand-off' },
+            { kind: 'line', text: 'Runner: Codex, in ~/code/shop' },
+            { kind: 'meta', text: 'Running in the background · Channel: Slack' },
+            { kind: 'done', text: 'Codex finished: 1 test fixed, 2 files changed.' },
+            { kind: 'krabb', text: 'Fixed. The test waited on a timer it never advanced. The diff is in your workspace.' },
+        ],
+    },
+];
