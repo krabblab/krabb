@@ -1,7 +1,7 @@
 {
     "pages": {
         "home": "/",
-        "audited": ["/", "/blog/", "/blog/soft-shell/", "/docs/workflows/", "/docs/safety/"]
+        "audited": ["/", "/blog/", "/blog/welcome-krabb/", "/docs/workflows/", "/docs/safety/"]
     },
     "javascript": {
         "home": 8192,

@@ -17,7 +17,7 @@ Name each folder `<date>-<slug>`. The post is `index.md` inside it, and its imag
 beside it. The URL is `/blog/<slug>/`.
 
 ```text
-krabb-blog/2026-12-05-welcome-krabb/
+krabb-blog/2026-12-17-welcome-krabb/
   index.md        the post
   diagram.webp    optional images, referenced as ./diagram.webp
 ```

@@ -92,7 +92,7 @@ export const site = {
     ],
 
     authors: {
-        airscripts: { name: 'airscripts', role: 'Creator and maintainer', github: 'airscripts' },
+        airscripts: { name: 'Francesco Sardone aka Airscript', role: 'Creator and Maintainer', github: 'airscripts' },
     },
 
     tags: ['release', 'engineering', 'guide', 'roadmap', 'security', 'community'],
