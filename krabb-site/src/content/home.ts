@@ -152,22 +152,6 @@ export const showreel: { key: string; tab: string; title: string; text: string; 
         ],
     },
     {
-        key: 'computer',
-        tab: 'Computer',
-        title: 'It Browses and Uses Apps, Out of Sight.',
-        text: 'Krabb drives an isolated Chromium with a clean profile, limited to the sites you allow, and works real desktop apps on a hidden desktop of its own: Linux, macOS, and Windows alike. It sees through screenshots, and every click and keystroke follows your approvals.',
-        uses: ['Browser', 'Computer use', 'Hidden desktop', 'Approvals'],
-        steps: [
-            { kind: 'you', text: 'Export last month’s invoices from the billing app.' },
-            { kind: 'head', text: 'Computer' },
-            { kind: 'line', text: 'Hidden desktop · screenshot sent to the model' },
-            { kind: 'meta', text: 'Click Export · approved' },
-            { kind: 'head', text: 'Browser' },
-            { kind: 'line', text: 'Chromium · clean profile · allowed: billing.example' },
-            { kind: 'done', text: 'Saved 14 invoices to your workspace.' },
-        ],
-    },
-    {
         key: 'roles',
         tab: 'Roles',
         title: 'Many People, Each in Their Own Box.',

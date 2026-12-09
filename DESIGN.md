@@ -108,7 +108,38 @@ line wherever a tagline fits. The site's Pinch component is the source, and
 
 ### Size
 
-Pinch reads from 32 px up; never use it smaller.
+Pinch reads from 32 px up. Never use it smaller.
+
+### Outfits
+
+On blog covers Pinch dresses for the topic, in the same flat palette. Headwear sits behind
+the eyes, on the shell, and eyewear sits in front of them.
+
+| Outfit | Look |
+| --- | --- |
+| Party | An Ivory cone with Coral stripes and a Coral pom. |
+| Hard Hat | An Ivory dome with a brim. |
+| Shades | Two dark lenses over the eyes. |
+| Scholar | A Slate grey mortarboard with a Coral tassel, and round glasses. |
+| Explorer | A Slate grey pith helmet with a Coral band. |
+| Beanie | A Slate beanie with a Coral pom. |
+
+### Blog Covers
+
+Each blog tag has a scene, 1200 × 630, which is also the post's social preview. A cover
+holds a tag chip, a title of four words at most, and the blog's name, so it reads in a feed.
+
+| Scene | Ground | Pinch |
+| --- | --- | --- |
+| Release | Coral with dots | Celebrating, Party |
+| Engineering | Slate blueprint grid | Working, Hard Hat |
+| Security | Deep slate with stripes and a Coral glow | Guarding, Shades |
+| Guide | Ivory ruled paper | Reading, Scholar |
+| Roadmap | Slate with a dotted route | Searching, Explorer |
+| Community | Coral Deep with rings | Hello, Beanie |
+
+A post picks its scene and may set a shorter cover title, another mood, or another outfit.
+Docs pages share the coral brand card instead, after the GitHub social preview.
 
 ### Do
 

@@ -31,13 +31,15 @@ krabb-blog/2026-12-17-welcome-krabb/
 | `summary` | string | Required, under 200 characters; used for cards, RSS and the meta description. |
 | `author` | string | Required; a key of `authors` in `krabb-site/site.config.ts`. |
 | `tags` | string[] | Optional; lowercase, from `tags` in `krabb-site/site.config.ts`. |
-| `cover.variant` | enum | Required: `release`, `engineering`, `guide`, `roadmap`, `security`, `community`, `mascot`, `announcement`, or `milestone`. |
-| `cover.kicker` | string | Optional; defaults from the variant, for example `RELEASE`. |
-| `cover.pinch` | enum | Optional; a Pinch pose or `none`. Each variant has a default. |
+| `cover.variant` | enum | Required: the scene, `release`, `engineering`, `guide`, `roadmap`, `security`, or `community`. |
+| `cover.title` | string | Optional: a shorter title for the cover, at most 24 characters. Defaults to the post's title. |
+| `cover.kicker` | string | Optional: the chip text. Defaults from the scene, for example `RELEASE`. |
+| `cover.pinch` | enum | Optional: another Pinch pose. Each scene has a default. |
+| `cover.outfit` | enum | Optional: another outfit, `party`, `hardhat`, `shades`, `scholar`, `explorer`, `beanie`, or `none`. |
 | `draft` | boolean | Optional; drafts build in pull request previews and `pnpm dev`, never in production. |
 
-The cover doubles as the post's 1200 × 630 social preview image. The `/covers/` page of a
-local build shows every variant.
+The cover doubles as the post's 1200 × 630 social preview image, so keep its title to four
+words or so. The `/covers/` page of a local build shows every scene.
 
 ## Example
 
@@ -50,6 +52,7 @@ author: airscripts
 tags: [security]
 cover:
   variant: security
+  title: Approvals, Held in Code
 ---
 
 Krabb never runs an action that needs approval until someone with the right to decide

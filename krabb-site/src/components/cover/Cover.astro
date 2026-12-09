@@ -1,53 +1,32 @@
 ---
-import Logo from '../Logo.astro';
-import { drawPinch } from '../pinch/draw.ts';
-import { variants, type VariantName } from './variants.ts';
+import { coverMark, sceneArt, scenes, titleSize, type SceneName } from './scenes.ts';
 
+import type { OutfitName } from '../pinch/outfits.ts';
 import type { PoseName } from '../pinch/poses.ts';
-import type { CoverText } from './types.ts';
-
-import '../pinch/pinch.css';
 
 interface Props {
-    variant: VariantName;
+    variant: SceneName;
     title: string;
-    summary: string;
     kicker?: string | undefined;
-    foot?: string | undefined;
-    pinch?: PoseName | 'none' | undefined;
+    pinch?: PoseName | undefined;
+    outfit?: OutfitName | undefined;
 }
 
-const { variant: name, title, summary } = Astro.props;
-const variant = variants[name];
+const { variant, title } = Astro.props;
+const scene = scenes[variant];
+const kicker = Astro.props.kicker ?? scene.kicker;
 
-const text: CoverText = {
-    kicker: Astro.props.kicker ?? variant.kicker,
-    title,
-    summary,
-    foot: Astro.props.foot ?? 'krabblab/krabb',
-    pinch: Astro.props.pinch ?? variant.pinch,
-};
-
-const lead = name === 'mascot' || name === 'announcement' || name === 'milestone';
-const slot = !lead && text.pinch !== 'none' ? drawPinch(text.pinch).replace('<svg ', '<svg aria-hidden="true" ') : '';
-const bubble = variant.copy === 'bubble';
+// Sizes are in container units of a 1200-pixel cover, so the page matches the Open Graph image.
+const size = `font-size:${(titleSize(title) / 12).toFixed(3)}cqw`;
+const colors = `--cover-ink:${scene.ink};--cover-chip:${scene.chip};--cover-chip-ink:${scene.chipInk}`;
 ---
-<div class:list={['cover', `cover-${name}`, { 'with-pinch': slot !== '' }]} role="img" aria-label={`Cover: ${title}`} data-animate>
-    <div class="cover-dots" aria-hidden="true"></div>
-    <Fragment set:html={variant.art(text)} />
-    {slot && <div class="cover-slot pinch" set:html={slot}></div>}
+<div class="cover" style={colors} role="img" aria-label={`Cover: ${title}`}>
+    <Fragment set:html={sceneArt(variant, Astro.props.pinch, Astro.props.outfit).replace('<svg ', '<svg class="cover-art" aria-hidden="true" ')} />
     <div class="cover-copy" aria-hidden="true">
-        <div>
-            <p class="cover-kick">{text.kicker}</p>
-            {!bubble && <p class="cover-title">{text.title}</p>}
-            {!bubble && <p class="cover-sub">{text.summary}</p>}
-        </div>
-        <div class="cover-foot">
-            <Logo size={22} />
-            <span>{text.foot}</span>
-        </div>
+        <p class="cover-chip">{kicker}</p>
+        <p class="cover-title" style={size}>{title}</p>
+        <p class="cover-foot"><Fragment set:html={coverMark(scene.chip)} />Krabb Blog</p>
     </div>
-    {bubble && <p class="cover-speech" aria-hidden="true">{text.title}</p>}
 </div>
 
 <style is:global>
@@ -57,367 +36,64 @@ const bubble = variant.copy === 'bubble';
         overflow: hidden;
         width: 100%;
         aspect-ratio: 1200 / 630;
-        background: #1E2327;
-        color: #F4F1EC;
-        font-family: var(--font-body);
+        color: var(--cover-ink);
         isolation: isolate;
     }
 
-    .cover-dots {
+    .cover-art {
         position: absolute;
         inset: 0;
-        background-image: radial-gradient(#323A40 1.3px, transparent 1.4px);
-        background-size: 2.2cqw 2.2cqw;
-        -webkit-mask-image: linear-gradient(90deg, transparent 15%, #000 70%);
-        mask-image: linear-gradient(90deg, transparent 15%, #000 70%);
+        width: 100%;
+        height: 100%;
         z-index: -1;
     }
 
     .cover-copy {
         position: absolute;
         left: 6cqw;
-        top: 6.5cqw;
-        bottom: 6.5cqw;
-        width: 50cqw;
+        top: 6cqw;
+        bottom: 6cqw;
+        width: 45cqw;
         display: flex;
         flex-direction: column;
         justify-content: space-between;
     }
 
-    .cover-kick {
+    .cover-copy p {
         margin: 0;
+    }
+
+    .cover-chip {
+        align-self: flex-start;
+        padding: .83cqw 1.67cqw;
+        border: .21cqw solid var(--cover-chip);
+        border-radius: 999px;
+        color: var(--cover-chip-ink);
         font-family: var(--font-mono);
-        font-size: 1.55cqw;
         font-weight: 600;
-        letter-spacing: .12em;
-        color: #FF6F2C;
+        font-size: 1.83cqw;
+        letter-spacing: .14em;
+        line-height: 1.2;
     }
 
     .cover-title {
-        margin: 1.6cqw 0 0;
         font-family: var(--font-display);
         font-weight: 700;
+        line-height: .93;
         letter-spacing: -0.045em;
-        line-height: .9;
-        font-size: 8.6cqw;
-        color: #F4F1EC;
-    }
-
-    .cover-sub {
-        margin: 1.8cqw 0 0;
-        font-size: 1.9cqw;
-        line-height: 1.45;
-        color: #C9C4BC;
-        max-width: 40cqw;
     }
 
     .cover-foot {
         display: flex;
         align-items: center;
-        gap: 1.2cqw;
-        font-family: var(--font-mono);
-        font-size: 1.4cqw;
-        color: #9A958E;
+        gap: 1.17cqw;
+        font-family: var(--font-display);
+        font-weight: 700;
+        font-size: 2.33cqw;
     }
 
     .cover-foot svg {
-        width: 1.8cqw;
+        width: 2.5cqw;
         height: auto;
     }
-
-    .cover-art {
-        position: absolute;
-        left: 73cqw;
-        top: 50%;
-        width: 0;
-        height: 0;
-    }
-
-    .cover .ring {
-        position: absolute;
-        left: 0;
-        top: 0;
-        border: .18cqw solid #FF6F2C;
-        border-radius: 24%;
-        transform: translate(-50%, -50%);
-        animation: molt 7s ease-in-out infinite;
-    }
-
-    .cover:hover .ring {
-        animation-duration: 3s;
-    }
-
-    .cover-art svg {
-        max-width: none;
-    }
-
-    .cover-k {
-        position: absolute;
-        left: 0;
-        top: 0;
-        transform: translate(-50%, -50%);
-        height: auto;
-    }
-
-    .cover .orbit {
-        position: absolute;
-        left: 0;
-        top: 0;
-        border: .15cqw dashed #4A535A;
-        border-radius: 50%;
-        transform: translate(-50%, -50%);
-        animation: spin 40s linear infinite;
-    }
-
-    .cover .orbit.rev {
-        animation-duration: 60s;
-        animation-direction: reverse;
-    }
-
-    .cover .orbit i {
-        position: absolute;
-        left: 50%;
-        top: -.7cqw;
-        width: 1.4cqw;
-        height: 1.4cqw;
-        margin-left: -.7cqw;
-        border-radius: 50%;
-        background: #FF6F2C;
-        box-shadow: 0 0 2cqw rgba(255, 111, 44, .6);
-    }
-
-    .cover .chip {
-        position: absolute;
-        transform: translate(-50%, -50%);
-        white-space: nowrap;
-        padding: .7cqw 1.3cqw;
-        border: .12cqw solid #3A4249;
-        border-radius: 6.1875rem;
-        background: #232A2F;
-        font-family: var(--font-mono);
-        font-size: 1.3cqw;
-        color: #F4F1EC;
-        animation: bob 5s ease-in-out infinite;
-    }
-
-    .cover-term {
-        position: absolute;
-        left: 55cqw;
-        top: 12cqw;
-        width: 39cqw;
-        border-radius: 1.4cqw;
-        background: #171B1E;
-        border: .12cqw solid #343B41;
-        box-shadow: 0 3cqw 6cqw -2cqw rgba(0, 0, 0, .6), 0 0 0 .12cqw rgba(255, 111, 44, .15);
-        transform: rotate(-3deg);
-        font-family: var(--font-mono);
-        font-size: 1.5cqw;
-        line-height: 1.85;
-        overflow: hidden;
-        white-space: nowrap;
-    }
-
-    .cover-term .bar {
-        display: flex;
-        gap: .7cqw;
-        padding: 1.2cqw 1.6cqw;
-        border-bottom: .12cqw solid #2C3338;
-    }
-
-    .cover-term .bar span {
-        width: 1cqw;
-        height: 1cqw;
-        border-radius: 50%;
-        background: #3A4249;
-    }
-
-    .cover-term .body {
-        padding: 1.6cqw 2cqw;
-    }
-
-    .cover-term .type {
-        opacity: 0;
-        animation: typein .01s forwards;
-    }
-
-    .cover .tl {
-        position: absolute;
-        left: 57cqw;
-        top: 6.5cqw;
-        bottom: 6.5cqw;
-        width: 22cqw;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        border-left: .15cqw solid #3A4249;
-        padding-left: 3cqw;
-    }
-
-    .cover .tl-row {
-        position: relative;
-        display: flex;
-        justify-content: space-between;
-        gap: 2cqw;
-        font-family: var(--font-mono);
-        font-size: 1.45cqw;
-        color: #9A958E;
-    }
-
-    .cover .tl-row::before {
-        content: "";
-        position: absolute;
-        left: -3.75cqw;
-        top: 50%;
-        width: 1.3cqw;
-        height: 1.3cqw;
-        margin-top: -.65cqw;
-        border-radius: 50%;
-        background: #1E2327;
-        border: .15cqw solid #4A535A;
-    }
-
-    .cover .tl-row.on {
-        color: #F4F1EC;
-        font-weight: 600;
-    }
-
-    .cover .tl-row.on::before {
-        background: #FF6F2C;
-        border-color: #FF6F2C;
-        box-shadow: 0 0 0 .6cqw rgba(255, 111, 44, .2);
-        animation: ppop 2s ease-in-out infinite;
-    }
-
-    .cover .net {
-        position: absolute;
-        left: 50cqw;
-        top: 0;
-        width: 40cqw;
-        height: 100%;
-    }
-
-    .cover .net line {
-        stroke: #3A4249;
-        stroke-width: .25;
-        stroke-dasharray: 60;
-        stroke-dashoffset: 60;
-        animation: draw 2.4s ease forwards;
-    }
-
-    .cover .p-dot {
-        animation: pdot 1.4s ease-in-out infinite;
-    }
-
-    .cover .p-dot2 {
-        animation-delay: .2s;
-    }
-
-    .cover-pinch {
-        position: absolute;
-        left: 54cqw;
-        top: 11cqw;
-        width: 40cqw;
-    }
-
-    .cover-pinch-lead {
-        left: 58cqw;
-        top: 16cqw;
-        width: 38cqw;
-    }
-
-    .cover-pinch-top {
-        left: 63cqw;
-        top: 3cqw;
-        width: 24cqw;
-    }
-
-    .cover-number {
-        position: absolute;
-        left: 56cqw;
-        top: 23cqw;
-        width: 38cqw;
-        margin: 0;
-        text-align: center;
-        font-family: var(--font-display);
-        font-weight: 700;
-        font-size: 20cqw;
-        letter-spacing: -0.06em;
-        line-height: 1;
-        color: #FF6F2C;
-    }
-
-    .cover-bubble {
-        position: absolute;
-        left: 74cqw;
-        top: 4cqw;
-        padding: 1cqw 1.8cqw;
-        border-radius: 2cqw 2cqw 2cqw .4cqw;
-        background: #F4F1EC;
-        color: #1E2327;
-        font-family: var(--font-display);
-        font-weight: 700;
-        font-size: 2.2cqw;
-        animation: bob 4s ease-in-out infinite;
-    }
-
-    .cover-speech {
-        position: absolute;
-        left: 6cqw;
-        top: 13cqw;
-        width: 54cqw;
-        margin: 0;
-        padding: 2.4cqw 3cqw;
-        border-radius: 3cqw 3cqw .6cqw 3cqw;
-        background: #F4F1EC;
-        color: #1E2327;
-        font-family: var(--font-display);
-        font-weight: 700;
-        font-size: 6cqw;
-        line-height: .98;
-        letter-spacing: -0.04em;
-    }
-
-    .cover-slot {
-        position: absolute;
-        right: 2.5cqw;
-        bottom: 2.5cqw;
-        width: 15cqw;
-    }
-
-    @container (max-width: 40rem) {
-        .cover-sub {
-            display: none;
-        }
-
-        .cover-kick {
-            font-size: 2.6cqw;
-        }
-
-        .cover-foot {
-            font-size: 2.4cqw;
-        }
-
-        .cover-title {
-            font-size: 10cqw;
-        }
-    }
-
-    /* Reduced motion shows every cover in its final state. */
-    @media (prefers-reduced-motion: reduce) {
-        .cover-term .type {
-            opacity: 1;
-        }
-
-        .cover .net line {
-            stroke-dashoffset: 0;
-        }
-    }
-
-    @keyframes molt { 0%, 100% { transform: translate(-50%, -50%) scale(.94) rotate(0); } 50% { transform: translate(-50%, -50%) scale(1.05) rotate(3deg); } }
-    @keyframes spin { from { transform: translate(-50%, -50%) rotate(0); } to { transform: translate(-50%, -50%) rotate(360deg); } }
-    @keyframes bob { 0%, 100% { translate: 0 0; } 50% { translate: 0 -.8cqw; } }
 </style>
-
-<script>
-    import '../../scripts/offscreen.ts';
-</script>

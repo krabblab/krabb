@@ -60,8 +60,9 @@ Chromium you already have, set `CHROME_PATH` to its binary.
 - The latest stable guides live at `/docs/<slug>/`, older releases at
   `/docs/<version>/<slug>/`, and `main` at `/docs/main/<slug>/`, which is not indexed. Every
   guide is also served as its original Markdown at its `.md` URL.
-- Pinch is one SVG drawn from `src/components/pinch/poses.ts`; covers are drawn from
-  `src/components/cover/variants/`. Both render live on pages and as static 1200 × 630
+- Pinch is one SVG drawn from `src/components/pinch/poses.ts`, dressed by
+  `src/components/pinch/outfits.ts`; covers are scenes in `src/components/cover/scenes.ts`.
+  Both render live on pages and as static 1200 × 630
   social images, cached by input in `.cache/og/`.
 
 ## Extension Points
@@ -72,7 +73,8 @@ Chromium you already have, set `CHROME_PATH` to its binary.
 | A blog post | One folder in `krabb-blog/`; see its [README](../krabb-blog/README.md). |
 | A docs guide | One `.md` in `krabb-docs/` plus its slug in `docs.nav.ts`. The build fails and names the file if `main` has a guide the nav does not list. |
 | A docs version | Push a `v*` tag; nothing else. `site.config.ts` decides whether pre-releases count and whether only the newest patch of each minor stays. |
-| A cover variant | One file in `src/components/cover/variants/` plus one line in `src/components/cover/variants.ts`. Each variant exports its live art and its static social image art. |
+| A cover scene | One entry in `src/components/cover/scenes.ts`: ground, pattern, porthole, and Pinch's default pose and outfit. One SVG serves the page and the social image. |
+| An outfit | One entry in `src/components/pinch/outfits.ts`: what sits behind the eyes and what sits in front. |
 | A mascot pose | One entry in `src/components/pinch/poses.ts`: eyes, mouth, claws, props, and motion. |
 | A content type | A collection in `src/content.config.ts` and one page. `CHANGELOG.md` and `ROADMAP.md` already load as pages behind `features` in `site.config.ts`, set to off. |
 | A language | Astro i18n routing is off. User-facing strings live in components and content, never in scripts, so turning it on needs no rewrite. |
@@ -97,7 +99,7 @@ Styles are plain CSS: global sheets in `src/styles/` and scoped `<style>` blocks
 - **Names.** Global utilities are short and generic (`.wrap`, `.display`, `.eyebrow`,
   `.mono`, `.sr-only`, `.js-only`, `.hide-sm`). Shared components use a block name with
   hyphenated variants and parts (`.btn`, `.btn-primary`, `.nav-link`, `.tab-list`). Scoped
-  classes name the part inside their block (`.hero-title`, `.cover-kick`). Motion utilities
+  classes name the part inside their block (`.hero-title`, `.cover-chip`). Motion utilities
   say what moves: `.enter` with `.enter-1` to `.enter-5` for staggered entrances, `.reveal`
   and `.grow` once a block is reached, `.lift`, `.float`, `.glow`. State lives in attributes
   (`aria-*`, `data-*`), not in classes.

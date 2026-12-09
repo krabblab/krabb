@@ -5,6 +5,7 @@ import InitDemo from '../components/InitDemo.astro';
 import InstallTabs from '../components/InstallTabs.astro';
 import Showreel from '../components/Showreel.astro';
 import Cosmos from '../components/Cosmos.astro';
+import ComputerUse from '../components/ComputerUse.astro';
 import { capabilities, plugins, protocols, safety, stats, thanks } from '../content/home.ts';
 import Page from '../layouts/Page.astro';
 import { codename, origin, site } from '../../site.config.ts';
@@ -78,7 +79,7 @@ const seo = {
 
     <Showreel />
 
-    <section id="capabilities" class="band" aria-labelledby="plugins">
+    <section id="capabilities" class="band later" aria-labelledby="plugins">
         <div class="plugins">
             <div class="wrap reveal stack">
                 <p class="eyebrow">Plugins</p>
@@ -107,7 +108,7 @@ const seo = {
         </div>
     </section>
 
-    <section aria-labelledby="protocols">
+    <section class="later" aria-labelledby="protocols">
         <div class="wrap split">
             <div class="reveal stack">
                 <p class="eyebrow">Interoperability</p>
@@ -126,7 +127,9 @@ const seo = {
         </div>
     </section>
 
-    <section id="safety" class="safety" aria-labelledby="safety-title">
+    <ComputerUse />
+
+    <section id="safety" class="safety later" aria-labelledby="safety-title">
         <div class="wrap safety-inner">
             <div class="reveal stack">
                 <p class="eyebrow safety-eyebrow">Safety</p>
@@ -146,7 +149,7 @@ const seo = {
         </div>
     </section>
 
-    <section aria-labelledby="start">
+    <section class="later" aria-labelledby="start">
         <div class="wrap split">
             <div class="reveal stack start">
                 <p class="eyebrow">Get Started</p>
@@ -158,7 +161,7 @@ const seo = {
         </div>
     </section>
 
-    <section class="band" aria-labelledby="thanks">
+    <section class="band later" aria-labelledby="thanks">
         <div class="wrap thanks">
             <div class="reveal thanks-head">
                 <div class="stack small">
@@ -360,20 +363,6 @@ const seo = {
         margin-top: .375rem;
         font-size: .9375rem;
         line-height: 1.5;
-    }
-
-    .split {
-        padding-block: var(--space-section);
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 26.25rem), 1fr));
-        gap: 4rem;
-        align-items: center;
-    }
-
-    .stack {
-        display: flex;
-        flex-direction: column;
-        gap: 1.125rem;
     }
 
     .start {

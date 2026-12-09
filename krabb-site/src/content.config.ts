@@ -3,7 +3,8 @@ import { glob } from 'astro/loaders';
 import { z } from 'astro/zod';
 
 import { site } from '../site.config.ts';
-import { variantNames } from './components/cover/variants.ts';
+import { sceneNames } from './components/cover/scenes.ts';
+import { outfitNames } from './components/pinch/outfits.ts';
 import { poseNames } from './components/pinch/poses.ts';
 import { docsLoader } from './lib/docs-loader.ts';
 import { documentLoader } from './lib/document-loader.ts';
@@ -39,9 +40,11 @@ const blog = defineCollection({
         author: z.enum(authors),
         tags: z.array(z.enum(tags)).optional(),
         cover: z.object({
-            variant: z.enum(variantNames),
+            variant: z.enum(sceneNames),
+            title: z.string().max(24).optional(),
             kicker: z.string().optional(),
-            pinch: z.enum([...poseNames, 'none']).optional(),
+            pinch: z.enum(poseNames).optional(),
+            outfit: z.enum(outfitNames).optional(),
         }),
         draft: z.boolean().optional(),
     }),

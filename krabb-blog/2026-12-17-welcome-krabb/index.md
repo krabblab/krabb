@@ -6,8 +6,7 @@ author: airscripts
 tags: [release, community]
 cover:
   variant: release
-  kicker: HELLO · v0.1.0
-  pinch: celebrating
+  kicker: RELEASE · v0.1
 ---
 
 Every agent needs somewhere to live. Most of them rent. They run on someone else's cloud,

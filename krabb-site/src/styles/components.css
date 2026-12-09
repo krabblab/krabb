@@ -669,3 +669,28 @@ a:hover .arrow-back {
     font-size: clamp(2.25rem, 1.75rem + 1.6vw, 3.25rem);
     line-height: 1;
 }
+
+/* A two-column section: copy beside its picture, stacking on narrow screens. */
+.split {
+    padding-block: var(--space-section);
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 26.25rem), 1fr));
+    gap: 4rem;
+    align-items: center;
+}
+
+.stack {
+    display: flex;
+    flex-direction: column;
+    gap: 1.125rem;
+}
+
+/*
+ * A section below the fold: the browser skips its style, layout, and paint until the reader
+ * nears it, which keeps the first load's main thread free. The size is a placeholder until the
+ * section has been rendered once, after which the browser remembers the real one.
+ */
+.later {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 50rem;
+}

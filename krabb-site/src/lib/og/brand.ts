@@ -1,7 +1,12 @@
-import { slate } from '../../components/cover/art.ts';
 import { h, svgImage, type OgNode } from './node.ts';
 
-import type { CoverText } from '../../components/cover/types.ts';
+/** What the brand card says. */
+export interface BrandText {
+    kicker: string;
+    title: string;
+    summary: string;
+    foot: string;
+}
 
 /*
  * The brand card, after the coral social preview in krabb-assets: coral reads well in both
@@ -12,6 +17,7 @@ import type { CoverText } from '../../components/cover/types.ts';
 const width = 1200;
 const height = 630;
 const coral = '#FF6F2C';
+const slate = '#1E2327';
 const shade = '#F2621F';
 const left = 90;
 
@@ -70,7 +76,7 @@ function lead(summary: string, limit = 76): string {
     return `${cut.slice(0, cut.lastIndexOf(' ')).replace(/[,.:;]$/, '')}…`;
 }
 
-export function brandTree(text: CoverText): OgNode {
+export function brandTree(text: BrandText): OgNode {
     return h('div', {
         width,
         height,

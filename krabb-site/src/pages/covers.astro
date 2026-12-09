@@ -1,28 +1,25 @@
 ---
 import Cover from '../components/cover/Cover.astro';
-import { variantNames, variants } from '../components/cover/variants.ts';
+import { sceneNames, scenes } from '../components/cover/scenes.ts';
 import Page from '../layouts/Page.astro';
 
 const seo = {
     title: 'Blog Covers',
-    description: 'One cover, nine variants. Each is 1200 × 630, so it doubles as the social preview image.',
+    description: 'One scene per blog tag, with Pinch dressed for the topic. Each cover is 1200 × 630, so it doubles as the social preview image.',
     path: '/covers/',
     image: '/og/covers.png',
-    imageAlt: 'The release cover with Pinch celebrating',
+    imageAlt: 'The release cover with Pinch celebrating in a party hat',
     noindex: true,
 };
 
-/** Sample copy per variant; real posts set their own title and summary. */
-const samples: Record<string, { title: string; summary: string }> = {
-    release: { title: 'Soft Shell.', summary: 'The first public release of a light agent runtime you own.' },
-    engineering: { title: 'How Plugins Talk.', summary: 'Posts that explain how Krabb is built.' },
-    guide: { title: 'Your First Krabb.', summary: 'Posts that walk a reader through a setup.' },
-    roadmap: { title: 'Steady Claw.', summary: 'Posts about the next milestone.' },
-    security: { title: 'Approvals Hold.', summary: 'Posts about safety and trust.' },
-    community: { title: 'Thank You.', summary: 'Posts about the people and projects around Krabb.' },
-    mascot: { title: 'Meet Pinch.', summary: 'Krabb\'s sly sidekick. Ask first, snap after.' },
-    announcement: { title: 'Krabb Is Public.', summary: 'News in one line, said by Pinch.' },
-    milestone: { title: 'One Year.', summary: 'Pinch on top of a number worth marking.' },
+/** Sample titles per scene; a post sets its own, with an optional short cover title. */
+const samples: Record<string, string> = {
+    release: 'Welcome Krabb',
+    engineering: 'Approvals, Held in Code',
+    security: 'Inside the Sandbox',
+    guide: 'Your First Channel',
+    roadmap: 'Next Stop: Steady Claw',
+    community: 'Built in the Open',
 };
 ---
 <Page seo={seo}>
@@ -30,15 +27,15 @@ const samples: Record<string, { title: string; summary: string }> = {
         <div class="wrap inner">
             <div class="intro">
                 <p class="eyebrow mono">Blog Covers · 1200 × 630</p>
-                <h1 class="display title">One Cover, {variantNames.length === 9 ? 'Nine' : variantNames.length} Variants.</h1>
-                <p class="lead">Pick a variant per post. Each is 1200 × 630, so it doubles as the post's social preview image. Pinch takes the slot beside the art in its default pose for the variant, and leads the mascot, announcement, and milestone covers.</p>
+                <h1 class="display title">One Pinch, Six Scenes.</h1>
+                <p class="lead">Each blog tag has a scene: a ground, a pattern, and Pinch in a mood and outfit that say what the post is about. A post picks its scene and may set a short cover title, a pose, or an outfit. Each cover is 1200 × 630, so it doubles as the post's social preview image.</p>
             </div>
             <ul class="grid grid-3">
-                {variantNames.map((name) => (
+                {sceneNames.map((name) => (
                     <li class="item">
-                        <p class="mono label">variant="{name}" · pinch="{variants[name].pinch}"</p>
+                        <p class="mono label">variant="{name}" · pinch="{scenes[name].pose}" · outfit="{scenes[name].outfit}"</p>
                         <div class="frame">
-                            <Cover variant={name} title={samples[name]?.title ?? name} summary={samples[name]?.summary ?? ''} kicker={name === 'release' ? 'RELEASE · v0.1.0' : undefined} />
+                            <Cover variant={name} title={samples[name] ?? name} />
                         </div>
                     </li>
                 ))}
@@ -85,7 +82,7 @@ const samples: Record<string, { title: string; summary: string }> = {
         max-width: 51.25rem;
     }
 
-    /* Nine variants: three across where a cover stays readable, one at a time below that. */
+    /* Six scenes: three across where a cover stays readable, one at a time below that. */
     .grid {
         --grid-gap: var(--space-xl) var(--space-m);
         margin: 0;
