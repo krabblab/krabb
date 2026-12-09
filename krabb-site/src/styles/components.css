@@ -461,11 +461,13 @@
     color: var(--ink);
 }
 
+/* The ring sits on the button's border, so it overrides the global SVG max-width. */
 .totop .ring {
     position: absolute;
     inset: -1px;
     width: 54px;
     height: 54px;
+    max-width: none;
     transform: rotate(-90deg);
 }
 
