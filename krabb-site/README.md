@@ -52,7 +52,8 @@ Chromium you already have, set `CHROME_PATH` to its binary.
 - `site.config.ts` holds the name, URL, navigation, footer, authors, tags, and flags.
 - `docs.nav.ts` groups the guides; their labels come from each guide's title.
 - `scripts/docs-versions.ts` extracts `krabb-docs/` at each release tag into `.cache/docs/`
-  and writes `versions.json`, which everything else reads.
+  and writes `versions.json`, which everything else reads. Set `DOCS_EDGE_DIR` to build Edge
+  from another `krabb-docs/` folder, such as a docs pull request's worktree, for a preview.
 - `src/lib/` holds the docs loader, the remark and rehype plugins, and the Open Graph
   renderer. `src/scripts/` holds one small module per behaviour, such as the theme switch,
   copy buttons, or search.

@@ -70,39 +70,69 @@ export type ReelStep =
     | { kind: 'voice'; text: string };
 
 /**
- * The "In Practice" showreel: one everyday job, then what a runtime adds on top of an agent.
- * Every case describes shipped behaviour; keep it that way when adding one.
+ * The "In Practice" showreel: what a runtime adds on top of a single agent, one capability per
+ * case. Every case describes shipped behaviour; keep it that way when adding one.
  */
 export const showreel: { key: string; tab: string; title: string; text: string; uses: string[]; steps: ReelStep[] }[] = [
     {
-        key: 'briefing',
-        tab: 'Briefing',
-        title: 'A Morning Briefing, or Anything Else.',
-        text: 'One job out of endless ones, on whichever channel you live in: Telegram, Discord, Slack, WhatsApp, Signal, or the terminal. Here, a scheduled task reads the sites you follow and sends a summary, and a voice reply is transcribed locally.',
-        uses: ['Any channel', 'Scheduler', 'Browser', 'Whisper'],
+        key: 'channels',
+        tab: 'Channels',
+        title: 'One Krabb on Every Channel.',
+        text: 'Telegram, Discord, Slack, WhatsApp, Signal, and the terminal run side by side. Each keeps its own conversations until you grant another one a view, in one direction, of exactly the data you name.',
+        uses: ['Visibility grants', 'Five channels', 'Terminal'],
         steps: [
-            { kind: 'head', text: 'Task' },
-            { kind: 'line', text: 'Morning briefing, every day at 07:30' },
-            { kind: 'meta', text: 'Channel: Telegram · Intelligence: Ollama' },
-            { kind: 'done', text: 'Sent the summary to Telegram.' },
-            { kind: 'krabb', text: 'Good morning. Three stories from your sites today, starting with the one you starred.' },
-            { kind: 'voice', text: '0:12' },
+            { kind: 'head', text: 'config.toml' },
+            { kind: 'code', text: '[[channels.telegram.visibility]]' },
+            { kind: 'code', text: 'data = ["context", "files"]' },
+            { kind: 'code', text: 'resources = ["channels.discord"]' },
+            { kind: 'meta', text: 'Discord can read Telegram. Not the other way round.' },
+            { kind: 'you', text: 'On Discord: what did I send you on Telegram this morning?' },
+            { kind: 'krabb', text: 'The Q3 budget sheet. It’s in your files, want a summary?' },
+        ],
+    },
+    {
+        key: 'memory',
+        tab: 'Memory',
+        title: 'Memories Your Agents Share.',
+        text: 'Krabb remembers facts and preferences per conversation, and a grant shares them with another channel or client. Every memory keeps the conversation it came from, so sharing never merges or overwrites.',
+        uses: ['Memory plugin', 'Scoped records', 'Grants'],
+        steps: [
+            { kind: 'you', text: 'On Slack: I prefer metric units, remember that.' },
+            { kind: 'done', text: 'Saved to memory, source: Slack.' },
+            { kind: 'head', text: 'Grant' },
+            { kind: 'line', text: 'Slack shares memory with the terminal' },
+            { kind: 'code', text: '/memory units' },
+            { kind: 'line', text: 'Prefers metric units · from Slack' },
+        ],
+    },
+    {
+        key: 'data',
+        tab: 'Data',
+        title: 'Structured Data You Both Use.',
+        text: 'Agents keep real databases and tables, not just notes. You read and edit the same records from the terminal, and other channels see them only through a grant, read-only.',
+        uses: ['SQLite store', '/data', 'Read-only sources'],
+        steps: [
+            { kind: 'you', text: 'Track my runs: date, distance, time.' },
+            { kind: 'done', text: 'Created table runs in database training.' },
+            { kind: 'code', text: '/data training' },
+            { kind: 'line', text: 'runs · 3 columns · 12 records' },
+            { kind: 'meta', text: 'Telegram reads it through a grant. Changing it there is refused.' },
         ],
     },
     {
         key: 'agents',
         tab: 'Agents',
-        title: 'Agents Call Your Agents.',
-        text: 'Name agents on one Krabb and let other agents and editors reach them over A2A or MCP. Each client gets its own token and grants, and every call runs under the same policy.',
-        uses: ['A2A', 'MCP', 'Named agents', 'Per-client grants'],
+        title: 'Outside Agents, Under Your Rules.',
+        text: 'Hand work to a coding agent over ACP, use any MCP server’s tools, and serve your own named agents to other agents and services over A2A, MCP, or an HTTP API. Every file, command, and tool still goes through your approvals.',
+        uses: ['ACP', 'MCP', 'A2A', 'HTTP API'],
         steps: [
-            { kind: 'head', text: 'A2A' },
-            { kind: 'line', text: 'research-bot → ops: “Is the staging disk healthy?”' },
-            { kind: 'meta', text: 'Client: research-bot · Grants: read' },
-            { kind: 'done', text: 'ops answered over A2A.' },
-            { kind: 'head', text: 'MCP' },
-            { kind: 'line', text: 'Your editor calls the docs agent as a tool' },
-            { kind: 'done', text: 'Returned the four guides that match.' },
+            { kind: 'code', text: 'krabb acp --workspace ~/shop "Fix the test"' },
+            { kind: 'meta', text: 'Its file edits go through Krabb’s tools and approvals' },
+            { kind: 'done', text: 'Patch approved and applied.' },
+            { kind: 'code', text: 'krabb mcp add tickets --url …' },
+            { kind: 'line', text: 'Tool mcp_tickets_search, asks before each call' },
+            { kind: 'head', text: 'Served' },
+            { kind: 'line', text: 'research-bot → ops over A2A · grants: read' },
         ],
     },
     {
@@ -125,8 +155,8 @@ export const showreel: { key: string; tab: string; title: string; text: string; 
         key: 'durable',
         tab: 'Durable',
         title: 'Work That Survives a Restart.',
-        text: 'Saved tasks are durable. An approval still waits after a reboot, interrupted requests recover, and a token cap keeps background work from running away.',
-        uses: ['Saved tasks', 'Recovery', 'Token caps'],
+        text: 'Saved tasks are durable. A scheduled run, an approval, or a paused job still waits after a reboot, interrupted requests recover without running twice, and a token cap keeps background work from running away.',
+        uses: ['Saved tasks', 'Scheduler', 'Recovery', 'Token caps'],
         steps: [
             { kind: 'head', text: 'Task' },
             { kind: 'line', text: 'Weekly backup report, waiting for your approval' },
@@ -135,34 +165,6 @@ export const showreel: { key: string; tab: string; title: string; text: string; 
             { kind: 'done', text: 'Task resumed, its approval still pending.' },
             { kind: 'you', text: 'Approve' },
             { kind: 'done', text: 'Report delivered to Slack.' },
-        ],
-    },
-    {
-        key: 'updates',
-        tab: 'Updates',
-        title: 'Updates Without Downtime.',
-        text: 'krabb update hands each busy plugin over live while other channels keep talking, previews state migrations first, and rolls back by itself if a step fails.',
-        uses: ['krabb update', 'Live handover', 'Rollback'],
-        steps: [
-            { kind: 'code', text: 'krabb update' },
-            { kind: 'line', text: 'telegram: handed over live, no pause' },
-            { kind: 'line', text: 'memory: state migration previewed' },
-            { kind: 'meta', text: 'Discord and Slack kept answering meanwhile' },
-            { kind: 'done', text: 'Updated Krabb and 2 plugins. Recovery point kept.' },
-        ],
-    },
-    {
-        key: 'api',
-        tab: 'API',
-        title: 'Your Agents, Behind One API.',
-        text: 'Call named agents from any service or device over HTTP, natively or through OpenAI-compatible routes. Approvals, pauses, and steering are calls too.',
-        uses: ['HTTP API', 'OpenAI-compatible', 'Task control'],
-        steps: [
-            { kind: 'code', text: 'POST /v1/messages  agent: support' },
-            { kind: 'meta', text: 'Client: shop-backend · Preset: restricted' },
-            { kind: 'line', text: '“Where is order 4417?”' },
-            { kind: 'done', text: 'Task done, reply ready.' },
-            { kind: 'krabb', text: 'It shipped on Tuesday and arrives on Thursday.' },
         ],
     },
 ];

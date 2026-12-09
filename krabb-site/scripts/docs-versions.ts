@@ -135,7 +135,10 @@ function main(): void {
         });
     }
 
-    // Edge is the default branch: the docs for changes no release carries yet.
+    // Edge is the default branch: the docs for changes no release carries yet. A preview can
+    // point it at another checkout's krabb-docs, such as a docs pull request's worktree.
+    const edgeDir = process.env['DOCS_EDGE_DIR'] ? resolve(process.env['DOCS_EDGE_DIR']) : join(root, 'krabb-docs');
+
     versions.push({
         id: 'edge',
         label: 'Edge',
@@ -143,7 +146,7 @@ function main(): void {
         commit: git('rev-parse', 'HEAD'),
         status: 'edge',
         latest: versions.length === 0,
-        dir: join(root, 'krabb-docs'),
+        dir: edgeDir,
     });
 
     writeFileSync(join(cache, 'versions.json'), `${JSON.stringify(versions, null, 4)}\n`);
