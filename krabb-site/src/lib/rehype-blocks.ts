@@ -69,6 +69,7 @@ function platformTabs(unix: Element, windows: Element, id: number): Element {
             type: 'button',
             role: 'tab',
             id: `tabs-${id}-${tab.key}`,
+            dataOs: tab.key,
             ariaSelected: index === 0 ? 'true' : 'false',
             ariaControls: [`tabs-${id}-${tab.key}-panel`],
             tabIndex: index === 0 ? 0 : -1,

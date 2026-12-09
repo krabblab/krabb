@@ -87,7 +87,7 @@ const seo = {
 <style>
     .intro {
         padding-top: 6rem;
-        padding-bottom: 4rem;
+        padding-bottom: 3rem;
         display: flex;
         flex-wrap: wrap;
         justify-content: space-between;
@@ -112,7 +112,12 @@ const seo = {
         line-height: 1.55;
     }
 
+    /*
+     * Room above the cards: the section skips offscreen painting, which clips anything
+     * outside it, and a hovered card lifts a little.
+     */
     .posts {
+        padding-top: 1rem;
         padding-bottom: 6rem;
         display: flex;
         flex-direction: column;
@@ -173,7 +178,7 @@ const seo = {
     @media (max-width: 45rem) {
         .intro {
             padding-top: 3.5rem;
-            padding-bottom: 2.5rem;
+            padding-bottom: 1.5rem;
         }
 
         .molting {

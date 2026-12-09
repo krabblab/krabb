@@ -52,7 +52,7 @@ const seo = {
 <style>
     .intro {
         padding-top: 4.5rem;
-        padding-bottom: 3rem;
+        padding-bottom: 2rem;
         display: flex;
         flex-direction: column;
         gap: 1rem;
@@ -71,7 +71,9 @@ const seo = {
         line-height: .95;
     }
 
+    /* Room above the cards, so a hovered card's lift stays inside its section's paint. */
     .grid {
+        padding-top: 1rem;
         padding-bottom: 6rem;
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(min(100%, 21.25rem), 1fr));

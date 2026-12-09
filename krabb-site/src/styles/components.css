@@ -5,8 +5,14 @@
     transition: translate .35s var(--ease-out), border-color .35s ease, box-shadow .35s ease;
 }
 
+/* A lifted card rises above its neighbours too, so nothing painted later covers its edge. */
+.lift {
+    position: relative;
+}
+
 .lift:hover,
 .lift:focus-visible {
+    z-index: 1;
     translate: 0 -.25rem;
     border-color: var(--coral);
     box-shadow: 0 18px 40px -24px rgba(255, 111, 44, .55);

@@ -212,8 +212,9 @@ const name = codename(release);
         color: var(--coral);
     }
 
+    /* Pinch sinks a little below the edge, its legs cut, while the wordmark stands on it whole. */
     .peek {
-        bottom: 0;
+        bottom: calc(var(--size) * -.14);
         width: var(--size);
         line-height: 0;
         animation-delay: -4.5s;
