@@ -207,7 +207,12 @@ const filter = `version:${version.id}`;
         display: flex;
         flex-wrap: wrap;
         gap: .625rem;
-        margin: .25rem 0 .5rem;
+        margin-block: var(--space-l);
+    }
+
+    /* Whatever follows the actions, a paragraph or a heading, sits the same distance below them. */
+    .body :global(.doc-actions + *) {
+        margin-top: 0;
     }
 
     .body :global(.doc-actions .btn) {

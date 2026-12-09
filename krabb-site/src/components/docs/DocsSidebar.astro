@@ -2,7 +2,7 @@
 import Icon from '../Icon.astro';
 import VersionSelect from './VersionSelect.astro';
 import { site } from '../../../site.config.ts';
-import { guideUrl, latest, version as versionOf } from '../../lib/versions.ts';
+import { guideUrl, version as versionOf } from '../../lib/versions.ts';
 
 import type { NavGroup, VersionOption } from '../../lib/docs.ts';
 
@@ -16,7 +16,6 @@ interface Props {
 const { groups, current, version, options } = Astro.props;
 
 const shown = versionOf(version);
-const stable = latest();
 ---
 <div class="scrim js-only" data-drawer-scrim hidden></div>
 <aside id="docs-nav" class="side docs-side" aria-label="Docs navigation" data-drawer>
@@ -26,8 +25,7 @@ const stable = latest();
     </div>
     <VersionSelect current={version} options={options} />
     <p class="version-note">
-        {shown.status === 'edge' ? 'Unreleased docs from main.' : `Latest ${stable.label} docs.`}
-        Older releases: <a href={`${site.repo}/tags`}>GitHub</a>.
+        For older releases: <a href={`${site.repo}/tags`}>GitHub</a>
     </p>
     <nav aria-label="Guides">
         <ul class="home-link">

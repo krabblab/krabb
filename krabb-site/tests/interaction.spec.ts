@@ -158,6 +158,7 @@ test.describe('keyboard', () => {
     });
 
     test('the showreel plays its cases and lets the reader pick one', async ({ page }) => {
+        test.setTimeout(60_000);
         await page.goto('/');
 
         const reel = page.locator('[data-reel]');
@@ -169,9 +170,13 @@ test.describe('keyboard', () => {
         // Left alone, it moves on to the next case by itself.
         await expect(reel.getByRole('tab', { name: 'Agents' })).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
 
-        await reel.getByRole('tab', { name: 'Durable' }).click();
+        // A clicked tab and a pointer resting on the stage do not stop it: only the pause does.
+        await reel.getByRole('tab', { name: 'Roles' }).click();
+        await reel.getByRole('tabpanel', { name: 'Roles' }).hover();
+        await expect(reel.getByRole('tab', { name: 'Durable' })).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
         await expect(reel.getByRole('tabpanel', { name: 'Durable' })).toContainText('Task resumed');
 
+        await reel.getByRole('tab', { name: 'Durable' }).focus();
         await page.keyboard.press('ArrowRight');
         await expect(reel.getByRole('tab', { name: 'Updates' })).toBeFocused();
         await expect(reel.getByRole('tab', { name: 'Updates' })).toHaveAttribute('aria-selected', 'true');

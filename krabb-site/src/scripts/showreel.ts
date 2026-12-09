@@ -2,8 +2,8 @@ import { onSeen } from './seen.ts';
 
 /*
  * The "In Practice" showreel. It starts once the reader reaches it; each case plays its lines,
- * and the progress bar on its tab turns the reel when it ends, so pausing the bar (hover,
- * focus, offscreen through offscreen.ts, reduced motion) pauses the reel with no timers.
+ * and the progress bar on its tab turns the reel when it ends, so pausing the bar (the pause
+ * button, keyboard focus, offscreen through offscreen.ts, reduced motion) pauses the reel with no timers.
  */
 for (const reel of document.querySelectorAll<HTMLElement>('[data-reel]')) {
     const tabs = [...reel.querySelectorAll<HTMLButtonElement>('[role="tab"]')];

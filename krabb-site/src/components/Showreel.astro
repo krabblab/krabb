@@ -184,10 +184,11 @@ const cases = showreel.map((entry) => {
     }
 
     /*
-     * Reading, pointing, paused, or scrolled away: the reel holds still. A variable, because
-     * the rule that starts the bar is more specific than any state selector could be.
+     * Paused, scrolled away, or a keyboard user moving through it: the reel holds still. Not on
+     * hover or a clicked tab, which stopped it whenever a pointer rested on the section. A
+     * variable, because the rule that starts the bar is more specific than any state selector.
      */
-    .reel:is(:hover, :focus-within, [data-paused], [data-offscreen]) {
+    .reel:is(:has(:focus-visible), [data-paused], [data-offscreen]) {
         --reel-state: paused;
     }
 
