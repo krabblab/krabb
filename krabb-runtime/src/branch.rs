@@ -47,23 +47,22 @@ fn folders(root: &Path) -> Folders {
 }
 
 /// Takes over the folder the retired edge channel kept its clone in, which saves a fresh clone
-/// and build. When it cannot move, such as with a file open in it on Windows, it goes instead,
-/// since a fresh clone takes its place and its build output alone can be gigabytes.
-fn take_over(root: &Path) -> Result<(), PluginError> {
+/// and build. When it cannot move, it goes instead, since a fresh clone takes its place and its
+/// build output alone can be gigabytes. Both only save time or space, so a folder still locked,
+/// such as by a scan on Windows, never stops the update; a later one tries again.
+fn take_over(root: &Path) {
     let cache = krabb_file::Layout::of(root).cache().to_path_buf();
     let retired = cache.join("edge");
 
     if !retired.is_dir() {
-        return Ok(());
+        return;
     }
 
     if !cache.join("branch").exists() && std::fs::rename(&retired, cache.join("branch")).is_ok() {
-        return Ok(());
+        return;
     }
 
-    std::fs::remove_dir_all(&retired)?;
-
-    Ok(())
+    let _ = std::fs::remove_dir_all(&retired);
 }
 
 /// Whether this installation builds a branch: mainline or next.
@@ -165,7 +164,7 @@ pub(crate) fn adopt(
     }
 
     allowed()?;
-    take_over(root)?;
+    take_over(root);
 
     let Some(clone) = clone else {
         return Err(format!("{} needs the clone it was built from.", channel.as_str()).into());
@@ -265,7 +264,7 @@ pub(crate) fn tools() -> Result<(), PluginError> {
 /// branch's newest commit.
 pub(crate) fn fetch(root: &Path, branch: &str) -> Result<String, PluginError> {
     allowed()?;
-    take_over(root)?;
+    take_over(root);
 
     let clone = folders(root).clone;
 
@@ -614,14 +613,14 @@ mod tests {
         let cache = krabb_file::Layout::of(&root).cache().to_path_buf();
 
         std::fs::create_dir_all(cache.join("edge/source/.git")).unwrap();
-        take_over(&root).unwrap();
+        take_over(&root);
 
         assert!(cache.join("branch/source/.git").is_dir());
         assert!(!cache.join("edge").exists());
 
         // With the new folder already in use, the old one only takes space, so it goes.
         std::fs::create_dir_all(cache.join("edge/target")).unwrap();
-        take_over(&root).unwrap();
+        take_over(&root);
 
         assert!(cache.join("branch/source/.git").is_dir());
         assert!(!cache.join("edge").exists());

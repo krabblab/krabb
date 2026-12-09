@@ -210,7 +210,9 @@ function Install-FromSource([string] $Tmp) {
     # whole instead and judged by its exit code.
     $ErrorActionPreference = "Continue"
     try {
-        $answer = & $krabb update --adopt $channel --source $source 2>&1 | Out-String
+        # Each line is taken as text, so Windows PowerShell adds no error record around it.
+        $answer = (& $krabb update --adopt $channel --source $source 2>&1 |
+            ForEach-Object { "$_" }) -join "`n"
         $status = $LASTEXITCODE
 
         # A commit from before mainline and next rejects their names as a usage error, exit 2,
