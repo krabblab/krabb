@@ -80,7 +80,7 @@ Chromium you already have, set `CHROME_PATH` to its binary.
 
 `budgets.json` holds every limit in one place: compressed JavaScript per page (8 KB on the
 home page, 6 KB elsewhere before search opens), CSS per page, home page HTML, the fonts
-preloaded before first paint, the 3D model and renderer, and the Lighthouse thresholds.
+preloaded before first paint, the 3D renderer, and the Lighthouse thresholds.
 `pnpm budgets` checks the build against it, and `lighthouserc.json` asserts the Lighthouse
 numbers. Tighten a limit there and CI enforces it.
 

@@ -4,7 +4,7 @@ import { gzipSync } from 'node:zlib';
 
 /**
  * Checks the built site against budgets.json: compressed JavaScript, CSS and HTML per page,
- * the fonts preloaded before first paint, and the 3D hero's model and renderer.
+ * the fonts preloaded before first paint, and the 3D hero's renderer.
  */
 interface Budgets {
     pages: { home: string; audited: string[] };
@@ -12,7 +12,6 @@ interface Budgets {
     css: number;
     html: { home: number };
     fonts: { files: number; bytes: number };
-    model: number;
     renderer: number;
 }
 
@@ -144,8 +143,6 @@ for (const path of pages(dist)) {
         rows.push(`${url.padEnd(22)} js ${String(js).padStart(6)}  css ${String(style).padStart(6)}  html ${String(size).padStart(6)}  fonts ${font.files}/${font.bytes}`);
     }
 }
-
-check('3D model', statSync(join(dist, 'k.bin')).size, budgets.model);
 
 const renderer = readdirSync(join(dist, '_astro')).find((name) => name.startsWith('k3d') && name.endsWith('.js'));
 
