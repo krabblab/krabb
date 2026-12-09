@@ -28,6 +28,8 @@ planned work is in [ROADMAP.md](ROADMAP.md).
   permissions. Prompts and skills guide the model; they are never the only guard.
 - **Bounded.** Every request, file, history, and wait has a limit, and every limit is
   documented with its value.
+- **Docs are part of the product.** Guides are structured, scannable, and fast to act on,
+  for people and agents alike. See [COPYWRITING.md](COPYWRITING.md#docs).
 
 ## Access
 

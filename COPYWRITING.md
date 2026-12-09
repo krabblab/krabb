@@ -136,8 +136,10 @@ Chat with it in the terminal with `krabb tui`.
 
 ## Docs
 
-Guides are read by people scanning for one answer and by agents parsing every line, so
-they are built from structure rather than prose.
+Guides in `krabb-docs/` and handbook pages in `krabb-handbook/` are read by people scanning
+for one answer and by agents parsing every line, so they are built from structure rather
+than prose. No walls of text: a reader gets the value of a section at a glance, and an agent
+loads only the section it needs.
 
 - **Shape.** Each guide opens with an H1, one lead paragraph saying what it covers, and a
   Table Of Contents of its H2 sections. Headings use Title Case.
@@ -160,6 +162,10 @@ they are built from structure rather than prose.
 - Wrap prose at 100 columns.
 - Describe what ships. Planned work belongs in [ROADMAP.md](ROADMAP.md), never in a guide.
 - Link to the one place that explains a topic instead of repeating it.
+- **Indexes.** Each docs folder has a `README.md` index that links every page with a
+  one-line summary, grouped by what a reader wants to do.
+- **Navigation.** Section links use the heading's anchor, and anchors other pages link to
+  stay stable when a section is rewritten.
 
 ## Project Text
 
