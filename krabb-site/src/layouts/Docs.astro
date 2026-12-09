@@ -91,12 +91,6 @@ const filter = `version:${version.id}`;
                         <a href={toLatest} class="btn btn-primary small">Switch to {stable.label}</a>
                     </div>
                 )}
-                {version.status === 'stable' && !version.latest && (
-                    <div class="card banner enter">
-                        <p>You are reading the docs for {version.label}, an older release.</p>
-                        <a href={toLatest} class="btn btn-primary small">Switch to {stable.label}</a>
-                    </div>
-                )}
                 <div class:list={['title-row', { 'with-pinch': home }]}>
                     <h1 class="display enter enter-1 title">{home ? 'Documentation' : data.title}</h1>
                     {home && <div class="pinch" style="width:8rem" role="img" aria-label="Pinch, the Krabb mascot, waving hello" set:html={drawPinch('hello')}></div>}

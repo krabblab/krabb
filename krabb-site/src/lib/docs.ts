@@ -105,7 +105,7 @@ export async function versionOptions(slug: string): Promise<VersionOption[]> {
 
     for (const version of versions()) {
         const has = (await guidesOf(version)).some((guide) => guide.data.slug === slug);
-        const note = version.status === 'next' ? 'Unreleased Changes' : version.latest ? 'Latest Stable' : 'Older Release';
+        const note = version.status === 'next' ? 'Unreleased Changes' : 'Latest Stable';
         const home = guideUrl(version, 'index');
 
         options.push({

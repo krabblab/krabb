@@ -63,19 +63,9 @@ function releaseTags(): Tag[] {
         .filter((tag) => tag.pre === '')
         .sort(compare);
 
-    // One version per minor release, its newest patch: the docs follow vX.Y, not every vX.Y.Z.
-    const seen = new Set<string>();
-
-    return tags.filter((tag) => {
-        const minor = `${tag.major}.${tag.minor}`;
-
-        if (seen.has(minor)) {
-            return false;
-        }
-
-        seen.add(minor);
-        return true;
-    });
+    // Only the current release is supported, so only its newest patch is a docs version:
+    // older releases are read on GitHub, at their tags.
+    return tags.slice(0, 1);
 }
 
 /** Extracts a ref's guides once per commit: a commit is immutable, so it is the cache key. */
