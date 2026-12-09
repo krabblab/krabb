@@ -57,10 +57,8 @@ document.addEventListener('keydown', (event) => {
     select(tabs[next]!, true);
 });
 
-// Windows readers start on the Windows side of every platform pair, as the install box does.
-const platform = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || '';
-
-if (/^win/i.test(platform)) {
+// Windows readers start on the Windows side of every platform pair; the head script marks them.
+if (document.documentElement.dataset['os'] === 'win') {
     for (const tab of document.querySelectorAll<HTMLElement>('[data-tabs] [role="tab"][data-os="win"]')) {
         select(tab, false);
     }

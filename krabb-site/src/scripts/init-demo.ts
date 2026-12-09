@@ -57,7 +57,7 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', 
     return node;
 }
 
-function demo(card: HTMLElement): void {
+export function demo(card: HTMLElement): void {
     const log = card.querySelector<HTMLElement>('.init-log');
     const buttons = [...card.querySelectorAll<HTMLButtonElement>('[data-os]')];
 
@@ -380,9 +380,3 @@ function demo(card: HTMLElement): void {
 
     onSeen([card], start);
 }
-
-for (const card of document.querySelectorAll<HTMLElement>('[data-init-demo]')) {
-    demo(card);
-}
-
-export {};

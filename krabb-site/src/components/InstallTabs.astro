@@ -43,7 +43,7 @@ const { id = 'install' } = Astro.props;
     ))}
 </div>
 {/* Runs while the page parses, right after the box, so Windows visitors never see the other tab first. */}
-<script is:inline>(()=>{const box=document.currentScript.previousElementSibling;const platform=navigator.userAgentData?.platform||navigator.platform||'';if(!box||!/^win/i.test(platform))return;for(const tab of box.querySelectorAll('[role=tab]')){const on=tab.dataset.os==='win';tab.setAttribute('aria-selected',String(on));tab.tabIndex=on?0:-1;document.getElementById(tab.getAttribute('aria-controls'))?.classList.toggle('on',on)}})()</script>
+<script is:inline>(()=>{const box=document.currentScript.previousElementSibling;if(!box||document.documentElement.dataset.os!=='win')return;for(const tab of box.querySelectorAll('[role=tab]')){const on=tab.dataset.os==='win';tab.setAttribute('aria-selected',String(on));tab.tabIndex=on?0:-1;document.getElementById(tab.getAttribute('aria-controls'))?.classList.toggle('on',on)}})()</script>
 
 <style>
     .install {

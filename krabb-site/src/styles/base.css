@@ -8,6 +8,11 @@
     box-sizing: border-box;
 }
 
+/* hidden always hides, whatever display a class sets. */
+[hidden] {
+    display: none !important;
+}
+
 html {
     --sticky-top: 6rem;
     scrollbar-width: thin;

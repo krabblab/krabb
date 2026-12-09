@@ -1,12 +1,10 @@
 ---
 import Pinch from '../components/pinch/Pinch.astro';
-import Search from '../components/Search.astro';
 import Page from '../layouts/Page.astro';
-import { latest } from '../lib/versions.ts';
 
 const seo = {
     title: 'Page Not Found',
-    description: 'The page you asked for is not here. Search the docs or go back home.',
+    description: 'The page you asked for is not here. Go back, or start from home.',
     path: '/404/',
     image: '/og/404.png',
     imageAlt: 'Pinch, lost, with question marks around it',
@@ -17,16 +15,23 @@ const seo = {
     <section class="wrap lost">
         <Pinch pose="lost" size={256} meaningful />
         <h1 class="display enter title">This Page Is Not Here.</h1>
-        <p class="enter enter-1 line">The link may be old, or the page moved. Search the docs, or start from home.</p>
-        <div class="enter enter-2 find">
-            <Search version={latest().id} id="lost-search" />
-        </div>
-        <div class="enter enter-3 actions">
+        <p class="enter enter-1 line">The link may be old, or the page moved.</p>
+        <div class="enter enter-2 actions">
             <a href="/" class="btn btn-primary">Go Home</a>
-            <a href="/docs/" class="btn btn-ghost">Open the Docs</a>
+            <button type="button" class="btn btn-ghost js-only" data-back hidden>Go Back</button>
         </div>
     </section>
 </Page>
+
+<script>
+    // Back shows only when there is a page to go back to, such as a link that led here.
+    const back = document.querySelector<HTMLButtonElement>('[data-back]');
+
+    if (back && history.length > 1) {
+        back.hidden = false;
+        back.addEventListener('click', () => history.back());
+    }
+</script>
 
 <style>
     .lost {
@@ -47,15 +52,6 @@ const seo = {
         font-size: 1.1875rem;
         line-height: 1.6;
         max-width: 35rem;
-    }
-
-    .find {
-        width: min(100%, 28.75rem);
-        text-align: left;
-    }
-
-    .find :global(.search) {
-        max-width: none;
     }
 
     .actions {

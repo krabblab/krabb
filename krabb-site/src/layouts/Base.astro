@@ -76,7 +76,7 @@ const inlineJson = (data: unknown): string => JSON.stringify(data).replaceAll('<
 {seo.noindex && <meta name="robots" content="noindex">}
 <meta name="theme-color" content="#F4F1EC" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1E2327" media="(prefers-color-scheme: dark)">
-<script is:inline>(()=>{const d=document.documentElement;d.classList.add('js');try{const t=localStorage.getItem('krabb-theme');if(t==='light'||t==='dark'){d.classList.add('k-'+t);for(const m of document.querySelectorAll('meta[name=theme-color]'))m.content=t==='dark'?'#1E2327':'#F4F1EC'}}catch(e){}})()</script>
+<script is:inline>(()=>{const d=document.documentElement;d.classList.add('js');if(/^win/i.test(navigator.userAgentData?.platform||navigator.platform||''))d.dataset.os='win';try{const t=localStorage.getItem('krabb-theme');if(t==='light'||t==='dark'){d.classList.add('k-'+t);for(const m of document.querySelectorAll('meta[name=theme-color]'))m.content=t==='dark'?'#1E2327':'#F4F1EC'}}catch(e){}})()</script>
 <link rel="preload" href={inter} as="font" type="font/woff2" crossorigin>
 <link rel="preload" href={groteskBold} as="font" type="font/woff2" crossorigin>
 <style is:inline set:html={fonts}></style>

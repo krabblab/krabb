@@ -192,5 +192,15 @@
 </style>
 
 <script>
-    import '../scripts/init-demo.ts';
+    // The demo's script loads as the section comes near, so the page's first load skips it.
+    const cards = document.querySelectorAll<HTMLElement>('[data-init-demo]');
+
+    const near = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+            near.disconnect();
+            void import('../scripts/init-demo.ts').then(({ demo }) => cards.forEach(demo));
+        }
+    }, { rootMargin: '600px 0px' });
+
+    cards.forEach((card) => near.observe(card));
 </script>
