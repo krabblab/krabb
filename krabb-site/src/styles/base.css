@@ -195,4 +195,10 @@ main > section + section,
         animation: none !important;
         transition: none !important;
     }
+
+    .reveal,
+    .grow {
+        opacity: 1 !important;
+        transform: none !important;
+    }
 }

@@ -1,5 +1,6 @@
 ---
 import Logo from './Logo.astro';
+import Pinch from './pinch/Pinch.astro';
 import { codename, site } from '../../site.config.ts';
 import { releaseLabel } from '../lib/versions.ts';
 
@@ -47,8 +48,8 @@ const name = codename(release);
             </div>
         </>
     )}
-    <div class="wrap mark" aria-hidden="true">
-        <p class="giant parallax">krabb</p>
+    <div class="wrap mark">
+        <Pinch pose="celebrating" size="fluid" class="peek" />
     </div>
 </footer>
 
@@ -154,6 +155,14 @@ const name = codename(release);
     }
 
     .mark {
-        margin-bottom: -0.12em;
+        display: flex;
+        justify-content: center;
+    }
+
+    /* Pinch peeks over the footer's edge, which cuts the drawing in half. */
+    .mark :global(.peek) {
+        --size: min(80vw, 520px);
+        width: var(--size);
+        margin-bottom: calc(var(--size) * -154 / 210 / 2);
     }
 </style>

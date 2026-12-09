@@ -18,7 +18,8 @@ export const mascot: Variant = {
     },
 
     og: (text) => [
-        ogPinch(text.pinch === 'none' ? 'hello' : text.pinch, 54 * cq, 11 * cq, 40 * cq),
+        // A still image can't wave, so the static render of the greeting is Pinch resting.
+        ogPinch(text.pinch === 'none' || text.pinch === 'hello' ? 'resting' : text.pinch, 54 * cq, 11 * cq, 40 * cq),
         ...(text.pinch !== 'none' && text.pinch !== 'hello' ? [] : [h('div', {
             position: 'absolute',
             left: 74 * cq,

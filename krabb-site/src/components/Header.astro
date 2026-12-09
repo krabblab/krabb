@@ -3,8 +3,11 @@ import Icon from './Icon.astro';
 import Logo from './Logo.astro';
 import ThemeToggle from './ThemeToggle.astro';
 import { site } from '../../site.config.ts';
+import { compact, stars } from '../lib/stars.ts';
 
 const path = Astro.url.pathname;
+const count = await stars();
+const label = count === undefined ? undefined : `GitHub, ${count} ${count === 1 ? 'star' : 'stars'}`;
 
 const current = (href: string): 'page' | undefined =>
     href.startsWith('/') && href !== '/' && !href.includes('#') && path.startsWith(href) ? 'page' : undefined;
@@ -20,12 +23,26 @@ const current = (href: string): 'page' | undefined =>
                 <a href={link.href} class:list={['nlink', { 'hide-sm': link.wide }]} aria-current={current(link.href)}>{link.label}</a>
             ))}
             <ThemeToggle />
-            <a href={site.repo} class="btn btn-ghost btn-sm hide-sm"><Icon name="github" size={18} />GitHub</a>
+            <a href={site.repo} class="btn btn-ghost btn-sm hide-sm" aria-label={label}>
+                <Icon name="github" size={18} />GitHub
+                {count !== undefined && <span class="stars" aria-hidden="true"><Icon name="star" size={14} />{compact(count)}</span>}
+            </a>
         </nav>
     </div>
 </header>
 
 <style>
+    .stars {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        margin-left: 2px;
+        padding-left: 10px;
+        border-left: 1px solid var(--line2);
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+    }
+
     .site-header {
         position: sticky;
         top: 0;

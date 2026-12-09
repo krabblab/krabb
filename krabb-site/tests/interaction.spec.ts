@@ -65,13 +65,15 @@ test.describe('keyboard', () => {
     test('copies the install command and announces it', async ({ page, context }) => {
         await context.grantPermissions(['clipboard-read', 'clipboard-write']);
         await page.goto('/');
+        await page.locator('#hero-install-unix').click();
 
         const copy = page.locator('#hero-install-unix-panel button[data-copy]');
 
         await copy.focus();
         await page.keyboard.press('Enter');
 
-        await expect(copy).toHaveText('Copied');
+        await expect(copy).toHaveAttribute('data-done');
+        await expect(copy.locator('.icon-done')).toBeVisible();
         await expect(page.locator('#announcer')).toHaveText('Copied');
         expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('install.sh | sh');
     });
@@ -95,6 +97,64 @@ test.describe('keyboard', () => {
         await tabs.locator('button[data-copy]').click();
 
         await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('irm ');
+    });
+
+    test('Windows visitors land on the Windows tab', async ({ page }) => {
+        await page.addInitScript(() => {
+            Object.defineProperty(navigator, 'platform', { get: () => 'Win32' });
+            Object.defineProperty(navigator, 'userAgentData', { get: () => ({ platform: 'Windows' }) });
+        });
+        await page.goto('/');
+
+        await expect(page.locator('#hero-install-win')).toHaveAttribute('aria-selected', 'true');
+        await expect(page.locator('#hero-install-win-panel')).toBeVisible();
+        await expect(page.locator('#hero-install-unix-panel')).toBeHidden();
+    });
+
+    test('macOS and Linux visitors land on the Linux and macOS tab', async ({ page }) => {
+        await page.addInitScript(() => {
+            Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
+            Object.defineProperty(navigator, 'userAgentData', { get: () => ({ platform: 'macOS' }) });
+        });
+        await page.goto('/');
+
+        await expect(page.locator('#hero-install-unix')).toHaveAttribute('aria-selected', 'true');
+        await expect(page.locator('#hero-install-unix-panel')).toBeVisible();
+    });
+
+    test('install commands wrap instead of scrolling sideways', async ({ page }) => {
+        for (const width of [320, 1440]) {
+            await page.setViewportSize({ width, height: 900 });
+            await page.goto('/');
+
+            const command = page.locator('#hero-install-unix-panel .cmd');
+            const overflow = await command.evaluate((node) => node.scrollWidth - node.clientWidth);
+
+            expect(overflow).toBeLessThanOrEqual(0);
+        }
+    });
+
+    test('the init demo plays once reached and hands the choices to the reader', async ({ page }) => {
+        await page.goto('/');
+
+        const demo = page.locator('[data-init-demo]');
+        const log = demo.locator('.init-log');
+
+        await demo.scrollIntoViewIfNeeded();
+        await expect(log.locator('.opt').first()).toBeVisible({ timeout: 10_000 });
+
+        await log.click({ position: { x: 5, y: 5 } });
+        await page.keyboard.press('ArrowDown');
+        await page.keyboard.press('ArrowDown');
+        await page.keyboard.press('Enter');
+
+        await expect(log).toContainText('› Gemini');
+        await expect(log).toContainText('Installed gemini provider.');
+        await expect(log).toContainText('How much may Krabb do without asking?', { timeout: 10_000 });
+
+        // Taken over, it waits for the reader instead of choosing for them.
+        await page.waitForTimeout(3000);
+        await expect(log.locator('.opt')).toHaveCount(5);
     });
 
     test('platform tabs follow the WAI-ARIA tabs pattern', async ({ page }) => {

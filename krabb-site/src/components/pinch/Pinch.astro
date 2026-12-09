@@ -13,7 +13,7 @@ interface Props {
     class?: string;
 }
 
-const { pose = 'hello', size = 128, meaningful = false, class: extra } = Astro.props;
+const { pose = 'resting', size = 128, meaningful = false, class: extra } = Astro.props;
 
 const label = `Pinch, the Krabb mascot, ${poses[pose].label}`;
 const attributes = meaningful ? `role="img" aria-label="${label}"` : 'aria-hidden="true"';

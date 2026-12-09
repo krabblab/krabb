@@ -1,15 +1,6 @@
-/** Starts a terminal's typing animation the first time it scrolls into view. */
-const observer = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-        if (entry.isIntersecting) {
-            entry.target.classList.add('on');
-            observer.unobserve(entry.target);
-        }
-    }
-}, { threshold: 0.35 });
+import { onSeen } from './seen.ts';
 
-for (const node of document.querySelectorAll('[data-typing]')) {
-    observer.observe(node);
-}
+/** Starts a terminal's line-by-line animation once the reader reaches it. */
+onSeen(document.querySelectorAll('[data-typing]'), (node) => node.classList.add('on'));
 
 export {};

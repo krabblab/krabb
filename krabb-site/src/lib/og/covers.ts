@@ -44,7 +44,7 @@ export async function ogImages(): Promise<OgImage[]> {
     images.push(cover('home', 'release', `${name}.`, 'The first public release of a light agent runtime you own.', `RELEASE · ${release}`));
     images.push(cover('blog', 'engineering', 'Notes From the Lab.', 'Releases, design decisions, and what we learn building a light agent runtime in the open.', 'BLOG'));
     images.push(cover('404', 'mascot', 'Page Not Found.', 'The page you asked for is not here.', 'NOT FOUND', 'lost'));
-    images.push(cover('mascot', 'mascot', 'Meet Pinch.', 'Krabb\'s curious little sidekick. Ask first, snap after.', 'HELLO'));
+    images.push(cover('mascot', 'mascot', 'Meet Pinch.', 'Krabb\'s sly sidekick. Ask first, snap after.', 'HELLO'));
     images.push(cover('covers', 'release', 'Covers.', 'One cover system, every variant.', 'STYLE GUIDE'));
 
     const all = await posts();

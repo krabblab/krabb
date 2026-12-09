@@ -1,17 +1,18 @@
 # Krabb Assets
 
 Brand assets for Krabb and Krabblab. `brand/svg/` holds the sources and `brand/png/` the
-raster exports. `mascot/` holds Pinch, the Krabb mascot, in each of its eleven moods. See
+raster exports. `mascot/` holds Pinch, the Krabb mascot, in each of its twelve moods. See
 [DESIGN.md](../DESIGN.md) for when to use each file and for the brand and mascot rules.
 
 ## Mascot
 
 The site's Pinch component draws these files; regenerate them with `pnpm mascot` in
 `krabb-site/` after changing it, never by hand. [DESIGN.md](../DESIGN.md#mascot) says when
-each mood fits.
+each mood fits; Resting, the official still, is `pinch.svg`.
 
 | Mood | File |
 | --- | --- |
+| Resting | `mascot/pinch.svg` |
 | Hello | `mascot/pinch-hello.svg` |
 | Happy | `mascot/pinch-happy.svg` |
 | Celebrating | `mascot/pinch-celebrating.svg` |

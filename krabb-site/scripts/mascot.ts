@@ -11,7 +11,11 @@ const target = resolve(import.meta.dirname, '..', '..', 'krabb-assets', 'mascot'
 
 mkdirSync(target, { recursive: true });
 
-const exports = poseNames.map((pose) => ({ name: `pinch-${pose}.svg`, svg: drawPinch(pose) }));
+// Resting is the official still, so it gets the plain name.
+const exports = poseNames.map((pose) => ({
+    name: pose === 'resting' ? 'pinch.svg' : `pinch-${pose}.svg`,
+    svg: drawPinch(pose),
+}));
 
 for (const { name, svg } of exports) {
     // Static files drop the animation classes; each pose keeps its resting transform.

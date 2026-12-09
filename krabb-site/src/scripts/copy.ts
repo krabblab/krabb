@@ -48,6 +48,14 @@ function select(node: Element | undefined): void {
 }
 
 function flash(button: HTMLElement, label: string): void {
+    // Icon buttons swap to a check instead of changing their text; the label stays announced.
+    if (button.dataset['copyIcon'] !== undefined) {
+        button.dataset['done'] = '';
+        window.setTimeout(() => delete button.dataset['done'], resetAfter);
+
+        return;
+    }
+
     const original = button.dataset['label'] ?? button.textContent ?? '';
 
     button.dataset['label'] = original;

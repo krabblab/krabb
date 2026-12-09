@@ -57,7 +57,9 @@
     color: var(--accent);
 }
 
+/* An SVG arrow, since the text arrow sits off-centre in Inter. */
 .btn .arrow {
+    display: inline-flex;
     transition: transform .25s ease;
 }
 
@@ -469,7 +471,7 @@
 
 .totop .ring circle {
     stroke-dasharray: 157.08;
-    stroke-dashoffset: 0;
+    stroke-dashoffset: calc(157.08px * (1 - var(--progress, 1)));
 }
 
 .totop .arrowup {
@@ -485,11 +487,6 @@
         animation: totop linear both;
         animation-timeline: scroll(root);
         animation-range: 380px 480px;
-    }
-
-    .totop .ring circle {
-        animation: ring linear both;
-        animation-timeline: scroll(root);
     }
 }
 
@@ -528,24 +525,6 @@
 }
 
 /* Footer wordmark. */
-.giant {
-    font-family: var(--font-display);
-    font-weight: 700;
-    letter-spacing: -0.06em;
-    line-height: .8;
-    font-size: clamp(96px, 24vw, 360px);
-    color: transparent;
-    -webkit-text-stroke: 1.5px var(--line2);
-    transition: -webkit-text-stroke-color .5s ease, color .5s ease;
-    user-select: none;
-    margin: 0;
-}
-
-.giant:hover {
-    color: var(--coral);
-    -webkit-text-stroke-color: var(--coral);
-}
-
 /* Theme switch. */
 .seg {
     display: inline-flex;

@@ -120,5 +120,8 @@ const inlineJson = (data: unknown): string => JSON.stringify(data).replaceAll('<
 <div class={bar === 'read' ? 'readbar' : 'loadbar'} aria-hidden="true"></div>
 <slot />
 <BackToTop />
+<script>
+    import '../scripts/reveal.ts';
+</script>
 </body>
 </html>

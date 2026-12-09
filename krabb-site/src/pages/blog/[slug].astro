@@ -2,6 +2,7 @@
 import { render } from 'astro:content';
 
 import Cover from '../../components/cover/Cover.astro';
+import Icon from '../../components/Icon.astro';
 import Page from '../../layouts/Page.astro';
 import { site } from '../../../site.config.ts';
 import { formatDate, posts, readingTime, type Post } from '../../lib/blog.ts';
@@ -88,7 +89,7 @@ const seo = {
                 <p class="display hatch-title">Hatch Your Krabb.</p>
                 <p class="hatch-copy">Install it, run <code class="mono">krabb init</code>, and tell us what breaks.</p>
                 <div class="hatch-actions">
-                    <a href="/docs/workflows/" class="btn btn-primary">Get Started <span class="arrow" aria-hidden="true">→</span></a>
+                    <a href="/docs/workflows/" class="btn btn-primary">Get Started <span class="arrow" aria-hidden="true"><Icon name="arrow" size={18} stroke={2.2} /></span></a>
                     <a href={`${site.repo}/discussions`} class="btn btn-ghost">Join the Discussion</a>
                 </div>
             </div>

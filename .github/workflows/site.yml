@@ -99,8 +99,11 @@ jobs:
       - name: Check Types
         run: pnpm check
 
+      # The token lifts the API rate limit for the header's star count.
       - name: Build
         run: pnpm build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
       - name: Check Budgets
         run: pnpm budgets

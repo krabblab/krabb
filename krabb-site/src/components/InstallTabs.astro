@@ -1,6 +1,8 @@
 ---
 import { install } from '../content/home.ts';
 
+import Icon from './Icon.astro';
+
 interface Props {
     id?: string;
 }
@@ -15,6 +17,7 @@ const { id = 'install' } = Astro.props;
                 role="tab"
                 id={`${id}-${entry.key}`}
                 aria-controls={`${id}-${entry.key}-panel`}
+                data-os={entry.key}
                 aria-selected={index === 0 ? 'true' : 'false'}
                 tabindex={index === 0 ? 0 : -1}
             >{entry.label}</button>
@@ -30,12 +33,17 @@ const { id = 'install' } = Astro.props;
             <p class="tab-label">{entry.label}</p>
             <div class="install-row">
                 <span class="prompt" aria-hidden="true">›</span>
-                <code class="cmd" tabindex="0">{entry.command}</code>
-                <button type="button" class="copy install-copy" data-copy data-copied="Copied" data-fallback="Press Ctrl+C to copy" aria-label={`Copy the ${entry.label} install command`}>Copy</button>
+                <code class="cmd">{entry.command}</code>
+                <button type="button" class="copy install-copy" data-copy data-copy-icon data-copied="Copied" data-fallback="Press Ctrl+C to copy" aria-label={`Copy the ${entry.label} install command`}>
+                    <span class="icon-copy"><Icon name="copy" size={18} /></span>
+                    <span class="icon-done"><Icon name="check" size={18} /></span>
+                </button>
             </div>
         </div>
     ))}
 </div>
+{/* Runs while the page parses, right after the box, so Windows visitors never see the other tab first. */}
+<script is:inline>(()=>{const box=document.currentScript.previousElementSibling;const platform=navigator.userAgentData?.platform||navigator.platform||'';if(!box||!/^win/i.test(platform))return;for(const tab of box.querySelectorAll('[role=tab]')){const on=tab.dataset.os==='win';tab.setAttribute('aria-selected',String(on));tab.tabIndex=on?0:-1;document.getElementById(tab.getAttribute('aria-controls'))?.classList.toggle('on',on)}})()</script>
 
 <style>
     .install {
@@ -71,6 +79,7 @@ const { id = 'install' } = Astro.props;
     .install-row {
         display: flex;
         align-items: center;
+        line-height: 1.6;
         gap: 14px;
         padding: 16px 16px 16px 20px;
         font-family: var(--font-mono);
@@ -78,25 +87,40 @@ const { id = 'install' } = Astro.props;
         color: var(--term-ink);
     }
 
+    .prompt {
+        align-self: flex-start;
+    }
+
+    /* Long commands wrap, filling each line, instead of scrolling sideways. */
     .cmd {
         flex: 1;
         min-width: 0;
-        overflow-x: auto;
-        white-space: nowrap;
+        white-space: pre-wrap;
+        word-break: break-all;
         font-family: inherit;
     }
 
     .install-copy {
+        display: grid;
+        place-items: center;
+        width: 44px;
         min-height: 44px;
+        padding: 0;
         border-radius: 10px;
     }
 
-    @media (max-width: 720px) {
-        .cmd {
-            white-space: normal;
-            word-break: break-all;
-            overflow-x: visible;
-        }
+    .icon-copy,
+    .icon-done {
+        display: flex;
+    }
+
+    .install-copy .icon-done,
+    .install-copy[data-done] .icon-copy {
+        display: none;
+    }
+
+    .install-copy[data-done] .icon-done {
+        display: flex;
     }
 </style>
 

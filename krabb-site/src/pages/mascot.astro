@@ -6,20 +6,21 @@ import Page from '../layouts/Page.astro';
 
 const seo = {
     title: 'Meet Pinch',
-    description: 'Pinch is Krabb\'s sidekick: a round little crab with curious eyes on stalks. Ask first. Snap after.',
+    description: 'Pinch is Krabb\'s sidekick: a wide, steady crab with eyes that peek over its shell and a K-shaped scar. Ask first. Snap after.',
     path: '/mascot/',
     image: '/og/mascot.png',
-    imageAlt: 'Pinch, the Krabb mascot, waving hello',
+    imageAlt: 'Pinch, the Krabb mascot, resting',
     noindex: true,
 };
 
 const sizes = [150, 96, 48, 32] as const;
 
 const swatches = [
-    { name: 'Coral', hex: '#FF6F2C', edge: false },
-    { name: 'Pinch Peach', hex: '#FFD2B5', edge: true },
-    { name: 'Slate', hex: '#1E2327', edge: false },
-    { name: 'Ivory', hex: '#F4F1EC', edge: true },
+    { name: 'Coral', hex: '#FF6F2C', edge: false, note: '' },
+    { name: 'Pinch Peach', hex: '#FFD2B5', edge: true, note: '' },
+    { name: 'Coral Deep', hex: '#B8480B', edge: false, note: '(scar)' },
+    { name: 'Slate', hex: '#1E2327', edge: false, note: '' },
+    { name: 'Ivory', hex: '#F4F1EC', edge: true, note: '' },
 ];
 ---
 <Page seo={seo}>
@@ -29,7 +30,7 @@ const swatches = [
                 <div class="intro-copy">
                     <p class="eyebrow mono">Mascot</p>
                     <h1 class="display title">Meet Pinch.</h1>
-                    <p class="lead">Krabb's sidekick. A round little crab with curious eyes on stalks, a soft peach belly and one claw that's always up to say hello. Curious, careful, a little cheeky.</p>
+                    <p class="lead">Krabb's sidekick. A wide, steady crab with eyes that peek over its shell, a sly smile and a K-shaped scar on its cheek. Curious, careful, a little cheeky.</p>
                 </div>
                 <div class="rule">
                     <p class="display motto">Ask first.<br><span class="accent">Snap after.</span></p>
@@ -39,8 +40,8 @@ const swatches = [
 
             <div class="pair">
                 <div class="stage dark">
-                    <Pinch pose="hello" size="fluid" meaningful class="hero-pinch" />
-                    <p class="mono caption">On Slate · Hello</p>
+                    <Pinch pose="resting" size="fluid" meaningful class="hero-pinch" />
+                    <p class="mono caption">On Slate · Resting</p>
                 </div>
                 <div class="stage light">
                     <Pinch pose="celebrating" size="fluid" meaningful class="hero-pinch" />
@@ -52,40 +53,48 @@ const swatches = [
                 <h2 id="traits" class="display h2">What Makes It Pinch.</h2>
                 <div class="traits">
                     <div class="trait">
-                        <svg viewBox="60 22 80 44" width="120" height="66" aria-hidden="true">
-                            <path d="M88 80 L82 54 M112 78 L118 52" stroke="#FF6F2C" stroke-width="7" stroke-linecap="round" fill="none"></path>
-                            <circle cx="80" cy="44" r="16" fill="#F4F1EC" stroke="#FF6F2C" stroke-width="2.6"></circle>
-                            <circle cx="120" cy="42" r="16" fill="#F4F1EC" stroke="#FF6F2C" stroke-width="2.6"></circle>
-                            <circle cx="85" cy="46" r="8" fill="#1E2327"></circle>
-                            <circle cx="125" cy="44" r="8" fill="#1E2327"></circle>
-                            <circle cx="87.5" cy="42.5" r="3" fill="#FFFFFF"></circle>
-                            <circle cx="127.5" cy="40.5" r="3" fill="#FFFFFF"></circle>
+                        <svg viewBox="58 50 84 38" width="132" height="60" aria-hidden="true">
+                            <path d="M60 92 Q60 74 100 72 Q140 74 140 92 Z" fill="#FF6F2C"></path>
+                            <circle cx="80" cy="70" r="16" fill="#F4F1EC" stroke="#FF6F2C" stroke-width="2.6"></circle>
+                            <circle cx="120" cy="70" r="16" fill="#F4F1EC" stroke="#FF6F2C" stroke-width="2.6"></circle>
+                            <circle cx="80" cy="71" r="8" fill="#1E2327"></circle>
+                            <circle cx="120" cy="71" r="8" fill="#1E2327"></circle>
+                            <circle cx="82.4" cy="67.6" r="2.8" fill="#FFFFFF"></circle>
+                            <circle cx="122.4" cy="67.6" r="2.8" fill="#FFFFFF"></circle>
                         </svg>
-                        <h3 class="display trait-name">Curious Eyes</h3>
-                        <p>Big eyes on stalks, glancing to the side and following your pointer. A thin Coral rim, where the stalk wraps the eye, keeps them crisp on white.</p>
+                        <h3 class="display trait-name">Peeking Eyes</h3>
+                        <p>Big eyes that pop up from the top of the shell and follow your pointer. A thin Coral rim keeps them crisp on white.</p>
                     </div>
                     <div class="trait">
-                        <svg viewBox="40 70 120 92" width="120" height="92" aria-hidden="true">
-                            <ellipse cx="100" cy="116" rx="58" ry="45" fill="#FF6F2C"></ellipse>
-                            <path d="M61.82 149.87 A40 34 0 0 1 138.18 149.87 A58 45 0 0 1 61.82 149.87 Z" fill="#FFD2B5"></path>
-                            <path d="M89 106 Q100 115 111 106" fill="none" stroke="#1E2327" stroke-width="4.5" stroke-linecap="round"></path>
+                        <svg viewBox="30 70 140 98" width="128" height="90" aria-hidden="true">
+                            <path d="M36 128 Q36 72 100 72 Q164 72 164 128 Q164 154 100 154 Q36 154 36 128 Z" fill="#FF6F2C"></path>
+                            <path d="M44.28 143.34 A62 38 0 0 1 155.72 143.34 Q140.98 154 100 154 Q59.02 154 44.28 143.34 Z" fill="#FFD2B5"></path>
+                            <path d="M40 132 Q34 160 54 162" fill="none" stroke="#FF6F2C" stroke-width="11" stroke-linecap="round"></path>
+                            <path d="M70.0 154.3 L80.4 149.6 A15.0 15.0 0 1 1 68.0 143.0 Z" fill="#FF6F2C"></path>
+                            <path d="M160 132 Q166 160 146 162" fill="none" stroke="#FF6F2C" stroke-width="11" stroke-linecap="round"></path>
+                            <path d="M130.0 154.3 L132.0 143.0 A15.0 15.0 0 1 1 119.6 149.6 Z" fill="#FF6F2C"></path>
                         </svg>
                         <h3 class="display trait-name">The Peach Belly</h3>
-                        <p>Pinch Peach (#FFD2B5) runs to the bottom edge, with Coral above it so it never touches the mouth. It belongs to Pinch only, never to the UI.</p>
+                        <p>Pinch Peach (#FFD2B5) fills the lower shell, so the claws always sit on peach, never on Coral. It belongs to Pinch only, never to the UI.</p>
                     </div>
                     <div class="trait">
-                        <svg viewBox="10 58 52 56" width="92" height="99" aria-hidden="true">
-                            <path d="M56 108 L40 94" stroke="#FF6F2C" stroke-width="12" stroke-linecap="round"></path>
-                            <path d="M31.0 80.3 L32.5 69.0 A15.0 15.0 0 1 1 20.9 75.2 Z" fill="#FF6F2C" stroke="#FF6F2C" stroke-width="3" stroke-linejoin="round"></path>
+                        <svg viewBox="40 84 70 34" width="140" height="68" aria-hidden="true">
+                            <path d="M40 118 Q40 84 110 84 L110 118 Z" fill="#FF6F2C"></path>
+                            <g transform="translate(64 108) rotate(-12) scale(0.085) translate(-105 -100)">
+                                <rect x="40" y="28" width="30" height="144" rx="15" fill="#B8480B"></rect>
+                                <path d="M78 100 L136 42 L160 70" fill="none" stroke="#B8480B" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"></path>
+                                <path d="M78 100 L136 158 L160 130" fill="none" stroke="#B8480B" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"></path>
+                            </g>
+                            <path d="M95 106 Q104 110 113 101" fill="none" stroke="#1E2327" stroke-width="4.5" stroke-linecap="round"></path>
                         </svg>
-                        <h3 class="display trait-name">The Waving Pincer</h3>
-                        <p>Two round pincers with a clear notch. The left one is always up: Pinch says hello first, then waits for your answer.</p>
+                        <h3 class="display trait-name">The K Scar</h3>
+                        <p>The Krabb K, in Coral Deep, as a small scar on its left cheek. Pinch has been through a few releases, and it shows.</p>
                     </div>
                 </div>
             </section>
 
             <section aria-labelledby="moods" class="section">
-                <h2 id="moods" class="display h2">Eleven Moods, One Character.</h2>
+                <h2 id="moods" class="display h2">Twelve Moods, One Character.</h2>
                 <ul class="moods">
                     {poseNames.map((pose) => (
                         <li class="mood">
@@ -101,13 +110,13 @@ const swatches = [
                 <section aria-labelledby="sizes" class="sizes-card">
                     <h2 id="sizes" class="display h3 on-ivory">Recognisable at Any Size.</h2>
                     <div class="sizes">
-                        {sizes.map((size) => <Pinch pose="hello" size={size} meaningful />)}
+                        {sizes.map((size) => <Pinch pose="resting" size={size} meaningful />)}
                     </div>
                     <ul class="swatches">
                         {swatches.map((swatch) => (
                             <li class="mono swatch">
                                 <span class:list={['chip', { edge: swatch.edge }]} style={`background:${swatch.hex}`}></span>
-                                {swatch.name} {swatch.hex}
+                                {swatch.name} {swatch.hex}{swatch.note && ` ${swatch.note}`}
                             </li>
                         ))}
                     </ul>
@@ -118,12 +127,13 @@ const swatches = [
                         <p>Put Pinch on covers, empty states, stickers and release posts.</p>
                         <p>Pick the mood that matches the moment.</p>
                         <p>Keep it flat: no shading, gloss or gradients.</p>
-                        <p>Use it at 32 px or larger.</p>
+                        <p>Use Resting wherever Pinch cannot move.</p>
                     </div>
                     <div class="do">
                         <h2 class="display h3">Don't</h2>
                         <p>Use Pinch in place of the logo.</p>
                         <p>Recolor it or use Pinch Peach anywhere else.</p>
+                        <p>Move or remove the K scar.</p>
                         <p>Outline it in black. Edges stay Coral.</p>
                         <p>Put it next to error text. Errors stay plain.</p>
                     </div>

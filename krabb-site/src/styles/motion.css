@@ -57,7 +57,7 @@
     animation: ping 2s ease-out infinite;
 }
 
-/* Terminal typing starts when the terminal scrolls into view; without JavaScript it shows. */
+/* Terminal lines fade in one under another once the reader reaches them; without JavaScript they show. */
 :root.js [data-typing]:not(.on) :is(.type, .bubble) {
     opacity: 0;
     animation: none;
@@ -65,13 +65,13 @@
 
 [data-typing] .type {
     opacity: 0;
-    animation: typein .01s forwards;
+    animation: fadeline .5s var(--ease-out) var(--d, 0s) forwards;
 }
 
 [data-typing] .bubble {
     opacity: 0;
     transform: translateY(10px) scale(.97);
-    animation: rise .5s var(--ease-out) forwards;
+    animation: rise .5s var(--ease-out) var(--d, 0s) forwards;
 }
 
 :root:not(.js) [data-typing] :is(.type, .bubble) {
@@ -106,26 +106,28 @@
     animation-play-state: paused;
 }
 
-@supports (animation-timeline: view()) {
-    .reveal {
-        animation: rise linear both;
-        animation-timeline: view();
-        animation-range: entry 0% entry 60%;
-    }
-
-    .grow {
-        transform-origin: left;
-        animation: growx linear both;
-        animation-timeline: view();
-        animation-range: entry 10% cover 40%;
-    }
-
-    .parallax {
-        animation: drift linear both;
-        animation-timeline: view();
-        animation-range: cover;
-    }
+/*
+ * Blocks rise in once the reader reaches them (reveal.ts adds .seen), and their lines draw
+ * after them. A scroll-linked timeline finished before anyone looked and Firefox lacks it.
+ */
+:root.js .reveal:not(.seen) {
+    opacity: 0;
+    transform: translateY(28px);
 }
+
+.reveal.seen {
+    animation: rise .7s var(--ease-out) var(--d, 0s) both;
+}
+
+:root.js .grow {
+    transform-origin: left;
+    transform: scaleX(0);
+}
+
+.seen .grow {
+    animation: growx .8s var(--ease-out) calc(var(--d, 0s) + .25s) both;
+}
+
 
 /* Offscreen infinite animations pause, so idle CPU stays near zero. */
 [data-offscreen],
@@ -140,13 +142,12 @@
 @keyframes swipe { to { background-size: 100% 10%; } }
 @keyframes ping { from { transform: scale(1); opacity: .6; } to { transform: scale(2.6); opacity: 0; } }
 @keyframes typein { to { opacity: 1; } }
+@keyframes fadeline { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes blink { 50% { opacity: 0; } }
 @keyframes slide { to { transform: translateX(-50%); } }
 @keyframes growx { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-@keyframes drift { from { transform: translateY(60px); } to { transform: translateY(-60px); } }
 @keyframes loadbar { 0% { transform: scaleX(0); opacity: 1; } 55% { transform: scaleX(.82); opacity: 1; } 85% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }
 @keyframes totop { from { opacity: 0; transform: translateY(16px) scale(.9); visibility: hidden; } to { opacity: 1; transform: none; visibility: visible; } }
-@keyframes ring { from { stroke-dashoffset: 157.08; } to { stroke-dashoffset: 0; } }
 @keyframes slidein { from { transform: translateX(-100%); } to { transform: none; } }
 
 @media (prefers-reduced-motion: reduce) {
@@ -160,7 +161,6 @@
     .in,
     .reveal,
     .grow,
-    .parallax,
     [data-typing] .type,
     [data-typing] .bubble {
         opacity: 1 !important;

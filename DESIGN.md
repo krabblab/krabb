@@ -19,7 +19,7 @@ covers the brand.
 | Name | Hex | Use |
 | --- | --- | --- |
 | Coral | `#FF6F2C` (255, 111, 44) | Brand color: the logo on any background, accents and text on dark, large fills in either mode. |
-| Coral Deep | `#B8480B` | Only small text, links, icons, and thin lines on light backgrounds. Never on dark. |
+| Coral Deep | `#B8480B` | Only small text, links, icons, and thin lines on light backgrounds. Never on dark. On Pinch, only for its K scar. |
 | Slate | `#1E2327` | Ink and dark backgrounds, instead of pure black. |
 | Ivory | `#F4F1EC` | Light backgrounds and text on dark. |
 | Pinch Peach | `#FFD2B5` | Reserved for Pinch, the mascot: its belly and the props it holds. Never in the UI. |
@@ -66,7 +66,7 @@ exports losslessly before adding them.
 
 ## Mascot
 
-Pinch is Krabb's sidekick: a round little crab, curious, careful, and a little cheeky. Its
+Pinch is Krabb's sidekick: a wide, steady crab, curious, careful, and a little cheeky. Its
 one rule is **"Ask first. Snap after."**, which mirrors Krabb's approvals; use it as Pinch's
 line wherever a tagline fits. The site's Pinch component is the source, and
 `krabb-assets/mascot/` holds a static SVG of every mood.
@@ -74,33 +74,37 @@ line wherever a tagline fits. The site's Pinch component is the source, and
 ### Look
 
 - Flat vector: no shading, gloss, gradients, or black outlines. Edges stay Coral.
-- A round Coral body with soft Ivory blush.
-- Big Ivory eyes on two short Coral stalks, glancing to the side, each with a thin Coral rim
-  where the stalk wraps the eye, so they hold up on white.
-- A Pinch Peach belly that runs flush to the bottom edge, with a band of Coral above it so
-  it never touches the mouth.
-- Two round pincers with a clear notch; the left one is always raised. Pinch says hello
-  first, then waits for your answer.
-- Two short, bent Coral legs on each side.
-- Props are held, not floating: the magnifier's handle, the book's corner, and the shield's
-  edge sit in a pincer's notch. They use the same flat palette: Slate grey `#3A4249`, Ivory,
-  and Pinch Peach with a Coral rim.
+- A wide, low Coral dome.
+- Two big Ivory eyes that peek out over the top of the shell, with no stalks or antennae,
+  each with a thin Coral rim so they hold up on white. They follow the pointer.
+- A sly smile pushed to one side with a small dimple.
+- A K-shaped scar on the cheek to the viewer's left: the logo's K in Coral Deep, slightly
+  rotated. It is part of the character: never move, mirror, or remove it.
+- A wide Pinch Peach belly that fills the lower shell, flush to the bottom edge and never
+  touching the mouth.
+- Two front claws resting on the belly, round pincers with a clear notch, so they always
+  sit on peach and never merge with the shell. A raised claw lifts off the belly.
+- Three short, bent Coral legs on each side.
+- Props are held, not floating: the laptop, book, and shield are held in front between the
+  claws, and the magnifier sits in the raised right claw. They use the same flat palette:
+  Slate grey `#3A4249`, Ivory, and Pinch Peach with a Coral rim.
 
 ### Moods
 
 | Mood | Change | Use for |
 | --- | --- | --- |
-| Hello | The left pincer waves. | Home, docs home, and welcome screens. |
-| Happy | Closed smiling eyes, open mouth, sparkles. | Finished setups and success messages. |
-| Celebrating | Both pincers up, confetti, a hop. | Releases and milestones. |
-| Thinking | Eyes up, thought dots, right pincer lifted. | Loading and long-running tasks. |
-| Working | Eyes down, a tiny laptop, pincers tapping. | Engineering posts and the terminal demo. |
-| Reading | Eyes on an open book. | Docs covers and guides. |
-| Searching | A magnifier in the raised pincer. | Search loading and no-results states. |
+| Resting | Still: sly smile, eyes forward, claws on the belly, no motion. | The official still image: avatars, stickers, social cards, Open Graph, print. |
+| Hello | The right claw raised and waving. | Home, docs home, and welcome screens. |
+| Happy | Closed smiling eyes, open mouth, claws snapping, sparkles. | Finished setups and success messages. |
+| Celebrating | Both claws up, confetti, a hop. | Releases and milestones. |
+| Thinking | Eyes up, thought dots. | Loading and long-running tasks. |
+| Working | Eyes down, a laptop held in front, claws tapping. | Engineering posts and the terminal demo. |
+| Reading | Eyes down, an open book held in front. | Docs covers and guides. |
+| Searching | A magnifier in the raised right claw, sweeping. | Search loading and no-results states. |
 | Asking | Round mouth, a question bubble. | Approvals: it waits for your answer. |
-| Guarding | A Peach shield with the Coral K. | Security posts and safety pages. |
+| Guarding | Firm mouth, a Peach shield with the Coral K held in front. | Security posts and safety pages. |
 | Lost | Pupils apart, wavy mouth, question marks, a tilt. | The 404 page. |
-| Idle | Eyes closed, a floating z. | Empty states. |
+| Idle | Eyes closed, a floating z. | Empty states: near-zero CPU, fast asleep. |
 
 ### Size
 
@@ -111,12 +115,13 @@ Pinch reads from 32 px up; never use it smaller.
 - Put Pinch on covers, empty states, stickers, and release posts.
 - Pick the mood that matches the moment.
 - Keep it flat: no shading, gloss, or gradients.
-- Use it at 32 px or larger.
+- Use Resting wherever Pinch cannot move.
 
 ### Don't
 
 - Use Pinch in place of the logo.
 - Recolor it or use Pinch Peach anywhere else.
+- Move or remove the K scar.
 - Outline it in black. Edges stay Coral.
 - Put it next to error text. Errors stay plain.
 

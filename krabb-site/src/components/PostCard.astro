@@ -1,5 +1,6 @@
 ---
 import Cover from './cover/Cover.astro';
+import Icon from './Icon.astro';
 import { formatDate, headline, readingTime, type Post } from '../lib/blog.ts';
 
 interface Props {
@@ -28,7 +29,7 @@ const label = (data.tags?.[0] ?? data.cover.variant).toUpperCase();
         </div>
         <div class="post-foot">
             <p class="post-summary">{data.summary}</p>
-            <span class="btn btn-link read">Read the Post <span class="arrow" aria-hidden="true">→</span></span>
+            <span class="btn btn-link read">Read the Post <span class="arrow" aria-hidden="true"><Icon name="arrow" size={18} stroke={2.2} /></span></span>
         </div>
     </div>
 </a>

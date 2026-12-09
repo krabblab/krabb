@@ -1,5 +1,6 @@
 ---
 import Icon from '../components/Icon.astro';
+import InitDemo from '../components/InitDemo.astro';
 import InstallTabs from '../components/InstallTabs.astro';
 import { capabilities, plugins, protocols, safety, stats, thanks } from '../content/home.ts';
 import Page from '../layouts/Page.astro';
@@ -44,7 +45,7 @@ const seo = {
                 <p class="in d2 hero-lead">Krabb is a light agent runtime and agent OS, written in Rust. Run it on a Raspberry Pi or a big server, plug in the models and channels you choose, and keep every key at home.</p>
                 <div class="in d3"><InstallTabs id="hero-install" /></div>
                 <div class="in d4 actions">
-                    <a href="/docs/workflows/" class="btn btn-primary">Get Started <span class="arrow" aria-hidden="true">→</span></a>
+                    <a href="/docs/workflows/" class="btn btn-primary">Get Started <span class="arrow" aria-hidden="true"><Icon name="arrow" size={18} stroke={2.2} /></span></a>
                     <a href={site.repo} class="btn btn-ghost">Star on GitHub</a>
                     <span class="mono note">Apache-2.0 · No telemetry</span>
                 </div>
@@ -78,13 +79,13 @@ const seo = {
                 <p class="body">One scheduled task reads the sites you follow and sends you a summary. Reply with a voice note, and a local Whisper plugin transcribes it.</p>
             </div>
             <div class="card term-card briefing" data-typing>
-                <p class="type t1 prompt">▌ Task</p>
-                <p class="type t2">Morning briefing, every day at 07:30</p>
-                <p class="type t3 faint">Channel: Telegram · Intelligence: Ollama</p>
-                <p class="type t4 prompt done">✓ Sent the summary to Telegram.</p>
+                <p class="type prompt" style="--d:.15s">▌ Task</p>
+                <p class="type" style="--d:.5s">Morning briefing, every day at 07:30</p>
+                <p class="type faint" style="--d:.85s">Channel: Telegram · Intelligence: Ollama</p>
+                <p class="type prompt done" style="--d:1.7s">✓ Sent the summary to Telegram.</p>
                 <div class="chat">
-                    <p class="bubble from">Good morning. Three stories from your sites today, starting with the one you starred.</p>
-                    <p class="bubble to"><Icon name="mic" stroke={2.2} />Voice note · 0:12</p>
+                    <p class="bubble from" style="--d:2.4s">Good morning. Three stories from your sites today, starting with the one you starred.</p>
+                    <p class="bubble to" style="--d:3.2s"><Icon name="mic" stroke={2.2} />Voice note · 0:12</p>
                 </div>
             </div>
         </div>
@@ -154,7 +155,7 @@ const seo = {
                     </div>
                 ))}
             </div>
-            <a href="/docs/safety/" class="btn btn-link safety-link">Read the Safety Guide <span class="arrow" aria-hidden="true">→</span></a>
+            <a href="/docs/safety/" class="btn btn-link safety-link">Read the Safety Guide <span class="arrow" aria-hidden="true"><Icon name="arrow" size={18} stroke={2.2} /></span></a>
         </div>
     </section>
 
@@ -163,22 +164,10 @@ const seo = {
             <div class="reveal stack start">
                 <p class="eyebrow">Get Started</p>
                 <h2 id="start" class="display h2 big">Hatch Your Krabb.</h2>
-                <p class="body">Five guided steps: home, provider, personality, channel, and service. Rerun any of them, any time.</p>
-                <div><a href="/docs/workflows/#first-run" class="btn btn-primary">Read the First-Run Guide <span class="arrow" aria-hidden="true">→</span></a></div>
+                <p class="body">Six guided steps: home, provider, security, personality, channel, and service. Rerun any of them, any time. Try it here: pick your answers, or let it play.</p>
+                <div><a href="/docs/workflows/#first-run" class="btn btn-primary">Read the First-Run Guide <span class="arrow" aria-hidden="true"><Icon name="arrow" size={18} stroke={2.2} /></span></a></div>
             </div>
-            <div class="card reveal term-card init">
-                <p class="faint gap">$ krabb init</p>
-                <p class="prompt">▌ Identity</p>
-                <p>What should your Krabb be called?</p>
-                <p class="faint"><em>Up to 40 characters, for example: Pinch</em></p>
-                <p><span class="prompt">›</span> Pinch</p>
-                <p class="prompt step">▌ Intelligence <span class="faint plain">(2/6)</span></p>
-                <p>Which provider should your Krabb think with?</p>
-                <p><span class="prompt">›</span> <strong>OpenAI</strong></p>
-                <p>&#160; Anthropic</p>
-                <p>&#160; Ollama Local</p>
-                <p class="caret prompt step">✓ Installed openai provider.</p>
-            </div>
+            <div class="reveal"><InitDemo /></div>
         </div>
     </section>
 
@@ -415,7 +404,6 @@ const seo = {
     }
 
     .from {
-        animation-delay: 3.6s;
         align-self: flex-start;
         max-width: 85%;
         background: #2A3237;
@@ -424,7 +412,6 @@ const seo = {
     }
 
     .to {
-        animation-delay: 4.6s;
         align-self: flex-end;
         display: flex;
         align-items: center;
@@ -598,23 +585,6 @@ const seo = {
     .safety-link {
         align-self: flex-start;
         color: var(--inv-accent);
-    }
-
-    .init {
-        padding: 24px 28px;
-        line-height: 1.75;
-    }
-
-    .init em {
-        font-style: italic;
-    }
-
-    .gap {
-        margin-bottom: 14px;
-    }
-
-    .step {
-        margin-top: 16px;
     }
 
     .thanks {
