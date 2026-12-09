@@ -9,20 +9,63 @@
 }
 
 html {
-    scrollbar-width: thin;
-    scrollbar-color: var(--scroll) transparent;
-    scroll-padding-top: 88px;
+    --sticky-top: 96px;
+    scroll-timeline: --page block;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
 }
 
-html:hover {
+html,
+.scroller {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll) transparent;
+    scroll-padding-top: 88px;
+}
+
+html:hover,
+.scroller:hover {
     scrollbar-color: var(--coral) transparent;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-    html {
+    html,
+    .scroller {
         scroll-behavior: smooth;
+    }
+}
+
+/*
+ * With a mouse, the header stays out of the scrolling area, so the scrollbar starts below it
+ * instead of running past it. Touch screens keep the page scroll: their scrollbars overlay the
+ * page, and the address bar can still slide away. scroller.ts keeps keys and scripts working.
+ */
+@media (hover: hover) and (pointer: fine) {
+    html {
+        --sticky-top: 24px;
+        height: 100%;
+        overflow: hidden;
+        scroll-timeline: none;
+    }
+
+    body {
+        height: 100%;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        timeline-scope: --page;
+    }
+
+    body > :not(.scroller) {
+        flex: none;
+    }
+
+    .scroller {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-x: clip;
+        scroll-padding-top: 24px;
+        scroll-timeline: --page block;
     }
 }
 
@@ -187,7 +230,15 @@ main > section + section,
         display: none !important;
     }
 
+    html,
+    body,
+    .scroller {
+        height: auto;
+        overflow: visible;
+    }
+
     body {
+        display: block;
         background: #fff;
         color: #000;
     }

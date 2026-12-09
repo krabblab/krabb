@@ -138,10 +138,6 @@ for (const box of document.querySelectorAll<HTMLElement>('[data-search]')) {
 
     clearButton.addEventListener('click', clear);
 
-    input.addEventListener('focus', () => {
-        void pagefind().catch(() => show(box, 'error'));
-    }, { once: true });
-
     input.addEventListener('input', () => {
         clearButton.hidden = input.value === '';
         window.clearTimeout(timer);
@@ -169,6 +165,10 @@ for (const box of document.querySelectorAll<HTMLElement>('[data-search]')) {
             show(box, 'closed');
         }
     });
+
+    input.addEventListener('focus', () => {
+        void pagefind().catch(() => show(box, 'error'));
+    }, { once: true });
 }
 
 const palette = document.querySelector<HTMLDialogElement>('[data-palette]');
@@ -185,10 +185,10 @@ function openSearch(): void {
         palette.showModal();
     }
 
-    const input = part<HTMLInputElement>(box, 'input');
+    const input = box.querySelector<HTMLInputElement>('[data-search-input]');
 
-    input.focus();
-    input.select();
+    input?.focus();
+    input?.select();
 }
 
 // ⌘K on a Mac and Ctrl K elsewhere; both work everywhere, so a habit from either carries over.

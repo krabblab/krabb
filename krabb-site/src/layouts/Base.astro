@@ -115,7 +115,7 @@ const inlineJson = (data: unknown): string => JSON.stringify(data).replaceAll('<
 <script type="speculationrules" is:inline set:html={inlineJson(speculation)}></script>
 <slot name="head" />
 </head>
-<body id="top">
+<body>
 <a class="skip" href="#content">Skip to content</a>
 <div id="announcer" class="sr-only" aria-live="polite"></div>
 <span id={newTabNote} hidden>Opens in a new tab</span>
@@ -123,6 +123,7 @@ const inlineJson = (data: unknown): string => JSON.stringify(data).replaceAll('<
 <slot />
 <BackToTop />
 <script>
+    import '../scripts/scroller.ts';
     import '../scripts/reveal.ts';
 </script>
 </body>

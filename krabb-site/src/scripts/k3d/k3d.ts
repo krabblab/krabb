@@ -5,6 +5,8 @@
  * it matches the flat SVG pixel for pixel, so the swap from the drawn mark is invisible.
  */
 
+import { page } from '../scroller.ts';
+
 const vertexShader = `#version 300 es
 void main() {
     vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 4.0 - 1.0;
@@ -258,7 +260,7 @@ export async function mount(host: HTMLElement): Promise<void> {
         // While it grows, the K turns to show its new depth, then settles where the pointer is.
         const reveal = Math.sin(grown * Math.PI) * 0.45;
         const sway = Math.sin(time / 2600) * 0.12 * grown;
-        const scroll = Math.min(1, window.scrollY / 600) * 0.35 * grown;
+        const scroll = Math.min(1, page.scrollTop / 600) * 0.35 * grown;
 
         yaw += (targetYaw * grown + sway - yaw) * 0.08;
         pitch += (targetPitch * grown + scroll - pitch) * 0.08;

@@ -1,9 +1,11 @@
 ---
 import Icon from './Icon.astro';
-import Pinch from './pinch/Pinch.astro';
+import { drawPinch } from './pinch/draw.ts';
+
+import './pinch/pinch.css';
 
 interface Props {
-    /** The docs version results come from, besides blog posts. */
+    /** The docs version results come from. */
     version: string;
     id?: string;
     /** Inside the docs command palette, results list under the field instead of dropping down. */
@@ -32,12 +34,12 @@ const { version, id = 'search', palette = false } = Astro.props;
     </div>
     <div id={`${id}-results`} class="results" data-search-results hidden>
         <div class="loading" data-search-loading hidden>
-            <Pinch pose="searching" size={64} />
+            <div class="pinch" style="width:64px" aria-hidden="true" set:html={drawPinch('searching')}></div>
             <div class="skeleton" aria-hidden="true"><span></span><span></span><span></span></div>
         </div>
         <ol class="hits" data-search-hits></ol>
         <div class="none" data-search-none hidden>
-            <Pinch pose="lost" size={64} class="none-pinch" />
+            <div class="pinch none-pinch" style="width:64px" aria-hidden="true" set:html={drawPinch('lost')}></div>
             <p data-search-none-text data-template="No results for “{query}”."></p>
             <p>Try the <a href="/docs/">docs home</a> or <a href="/docs/troubleshooting/">Troubleshooting</a>.</p>
         </div>

@@ -31,8 +31,8 @@ const shown = headings.filter((heading) => heading.depth === 2 || heading.depth 
 
     .sticky {
         position: sticky;
-        top: 96px;
-        max-height: calc(100vh - 120px);
+        top: var(--sticky-top);
+        max-height: calc(100vh - var(--sticky-top) - 96px);
         overflow-y: auto;
     }
 

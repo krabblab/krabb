@@ -484,10 +484,10 @@
     transform: translateY(-2px);
 }
 
-@supports (animation-timeline: scroll()) {
+@supports (animation-timeline: --page) {
     .totop {
         animation: totop linear both;
-        animation-timeline: scroll(root);
+        animation-timeline: --page;
         animation-range: 380px 480px;
     }
 }
@@ -519,10 +519,10 @@
     animation: loadbar 1.1s var(--ease-out) forwards;
 }
 
-@supports (animation-timeline: scroll()) {
+@supports (animation-timeline: --page) {
     .readbar {
         animation: growx linear both;
-        animation-timeline: scroll(root);
+        animation-timeline: --page;
     }
 }
 
