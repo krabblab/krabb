@@ -133,6 +133,10 @@ const cases = showreel.map((entry) => {
             overflow-x: auto;
             scrollbar-width: none;
             scroll-padding-inline: var(--gutter);
+
+            /* Fades at both ends show the row scrolls; the left one covers only the gutter. */
+            -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--gutter), #000 calc(100% - 2.5rem), transparent);
+            mask-image: linear-gradient(90deg, transparent, #000 var(--gutter), #000 calc(100% - 2.5rem), transparent);
         }
 
         .reel-tabs::-webkit-scrollbar {

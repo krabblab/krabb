@@ -13,8 +13,8 @@ for (const width of widths) {
                 const root = document.documentElement;
                 const limit = root.clientWidth;
 
-                // Code blocks, tables and the marquee scroll inside their own boxes; nothing else may stick out.
-                const contained = 'pre, .table, .marquee, .cmd';
+                // Code blocks, tables, the marquee and the showreel tabs scroll inside their own boxes; nothing else may stick out.
+                const contained = 'pre, .table, .marquee, .cmd, .reel-tabs';
 
                 const offenders = [...document.querySelectorAll<HTMLElement>('body *')]
                     .filter((node) => !node.closest(contained) && node.getClientRects().length > 0)
