@@ -10,6 +10,7 @@ import { coral, ivory, markPaths, muted, ogPinch } from '../../components/cover/
 import { cq, type CoverText } from '../../components/cover/types.ts';
 import { pinchAspect } from '../../components/pinch/draw.ts';
 import { variants, type VariantName } from '../../components/cover/variants.ts';
+import { brandTree } from './brand.ts';
 import { h, svgImage, type OgNode } from './node.ts';
 
 const width = 1200;
@@ -19,13 +20,14 @@ const require = createRequire(import.meta.url);
 
 // Satori reads WOFF but not WOFF2, so the renders use the same Fontsource families as WOFF.
 const fontFiles = [
+    { name: 'Space Grotesk', weight: 500, file: '@fontsource/space-grotesk/files/space-grotesk-latin-500-normal.woff' },
     { name: 'Space Grotesk', weight: 700, file: '@fontsource/space-grotesk/files/space-grotesk-latin-700-normal.woff' },
     { name: 'Inter', weight: 400, file: '@fontsource/inter/files/inter-latin-400-normal.woff' },
     { name: 'JetBrains Mono', weight: 400, file: '@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff' },
     { name: 'JetBrains Mono', weight: 600, file: '@fontsource/jetbrains-mono/files/jetbrains-mono-latin-600-normal.woff' },
 ] as const;
 
-let fonts: { name: string; weight: 400 | 600 | 700; data: Buffer; style: 'normal' }[] | undefined;
+let fonts: { name: string; weight: 400 | 500 | 600 | 700; data: Buffer; style: 'normal' }[] | undefined;
 
 function loadFonts() {
     fonts ??= fontFiles.map((font) => ({
@@ -208,8 +210,11 @@ function sourceDigest(): string {
 
 let digest: string | undefined;
 
+/** A cover variant, or the coral brand card that docs pages share. */
+export type CardName = VariantName | 'brand';
+
 /** Renders a cover to PNG once per distinct input; unchanged covers come from the cache. */
-export async function renderCover(name: VariantName, text: CoverText): Promise<Buffer> {
+export async function renderCover(name: CardName, text: CoverText): Promise<Buffer> {
     const key = createHash('sha256')
         .update(JSON.stringify({ name, text }))
         .update(digest ??= sourceDigest())
@@ -222,7 +227,8 @@ export async function renderCover(name: VariantName, text: CoverText): Promise<B
         return readFileSync(file);
     }
 
-    const svg = await satori(tree(name, text) as unknown as Parameters<typeof satori>[0], {
+    const layout = name === 'brand' ? brandTree(text) : tree(name, text);
+    const svg = await satori(layout as unknown as Parameters<typeof satori>[0], {
         width,
         height,
         fonts: loadFonts(),

@@ -1,22 +1,33 @@
-import { codename, site } from '../../../site.config.ts';
-import { variants, type VariantName } from '../../components/cover/variants.ts';
+import { codename, domainSet, origin, site } from '../../../site.config.ts';
+import { variants } from '../../components/cover/variants.ts';
 import { posts } from '../blog.ts';
 import { groupOf, guides } from '../docs.ts';
 import { releaseLabel, version as versionOf } from '../versions.ts';
 
 import type { CoverText } from '../../components/cover/types.ts';
+import type { CardName } from './render.ts';
 import type { PoseName } from '../../components/pinch/poses.ts';
 
 export interface OgImage {
     /** Path below /og/, without the .png extension. */
     path: string;
-    variant: VariantName;
+    variant: CardName;
     text: CoverText;
+}
+
+/** Where a page lives, as a card shows it: the site address once the domain is set. */
+function address(page: string): string {
+    return domainSet ? `${origin.replace(/^https?:\/\//, '')}${page}` : site.repo.replace(/^https:\/\//, '');
+}
+
+/** The coral brand card, as on the GitHub preview, filled in with one page. */
+function brand(path: string, kicker: string, title: string, summary: string, page: string): OgImage {
+    return { path, variant: 'brand', text: { kicker, title, summary, foot: address(page), pinch: 'none' } };
 }
 
 function cover(
     path: string,
-    variant: VariantName,
+    variant: Exclude<CardName, 'brand'>,
     title: string,
     summary: string,
     kicker?: string,
@@ -65,11 +76,17 @@ export async function ogImages(): Promise<OgImage[]> {
         const version = versionOf(guide.data.version);
         const group = await groupOf(version, guide.data.slug);
         const home = guide.data.slug === 'index';
-        const title = home ? 'Documentation.' : guide.data.title;
-        const kicker = `DOCS · ${(group ?? version.label).toUpperCase()}`;
-        const path = `docs/${version.latest ? '' : `${version.id}/`}${guide.data.slug}`;
+        const title = home ? 'Documentation' : guide.data.title;
 
-        images.push(cover(path, 'guide', title, guide.data.description, kicker));
+        // Edge cards say so, since a shared link to unreleased docs should not pass for stable.
+        const kicker = ['DOCS', version.latest ? undefined : version.label, group ?? (version.latest ? version.label : undefined)]
+            .filter(Boolean)
+            .join(' · ')
+            .toUpperCase();
+        const path = `docs/${version.latest ? '' : `${version.id}/`}${guide.data.slug}`;
+        const page = `/${path.replace(/\/?index$/, '')}/`;
+
+        images.push(brand(path, kicker, title, guide.data.description, page));
     }
 
     for (const page of ['changelog', 'roadmap'] as const) {
