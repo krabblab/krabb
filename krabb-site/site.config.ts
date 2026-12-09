@@ -39,7 +39,7 @@ export const site = {
     name: 'Krabb',
     title: 'Krabb: Own Your Agents',
     description:
-        'Krabb is a light agent runtime in Rust. From a single-board computer to a big server: '
+        'Krabb is a light agent runtime and OS in Rust. From a single-board computer to a big server: '
         + 'your models, your channels, your keys.',
     url: 'https://[DOMAIN]',
     locale: 'en_US',
@@ -122,7 +122,7 @@ export const origin = placeholder ? 'https://domain.invalid' : site.url.replace(
 
 export const domainSet = !placeholder;
 
-/** The codename of a release, such as Soft Shell for v0.1.0. */
+/** The codename of a release, such as Soft Shell for v0.1. */
 export function codename(version: string): string | undefined {
     const minor = /^v\d+\.\d+/.exec(version)?.[0];
 

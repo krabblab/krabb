@@ -30,7 +30,7 @@ const name = codename(release);
                         <Logo size={30} />
                         <span class="display word">krabb</span>
                     </div>
-                    <p class="lead">The light agent runtime you own. Open source, self-hosted, and built in the open by Krabblab.</p>
+                    <p class="lead">The light agent runtime and OS you own. Open source, self-hosted, and built in the open by Krabblab.</p>
                     <p class="status">
                         <span class="pulse dot" aria-hidden="true"></span>
                         <span class="mono">{name ? `${release} · ${name}` : release}</span>
@@ -52,7 +52,7 @@ const name = codename(release);
     <div class="wrap mark" aria-hidden="true">
         <div class="swap">
             <svg class="giant turn" viewBox={wordmarkBox} aria-hidden="true" set:html={wordmarkPath()}></svg>
-            <div class="turn peek"><Pinch pose="celebrating" size="fluid" /></div>
+            <a class="turn peek" href="/mascot/" tabindex="-1"><Pinch pose="celebrating" size="fluid" /></a>
         </div>
     </div>
 </footer>
@@ -212,19 +212,25 @@ const name = codename(release);
         color: var(--coral);
     }
 
-    /* Pinch sinks a little below the edge, its legs cut, while the wordmark stands on it whole. */
+    /*
+     * Pinch sinks a little below the edge, its legs cut, while the wordmark stands on it whole.
+     * Caught on show, it is a secret way to its own page, for the pointer only.
+     */
     .peek {
+        display: block;
+        cursor: var(--cursor-pointer);
         bottom: calc(var(--size) * -.14);
         width: var(--size);
         line-height: 0;
         animation-delay: -4.5s;
     }
 
+    /* Hidden while away, so only the one on show takes a click. */
     @keyframes swap {
-        0%, 42% { transform: none; opacity: 1; }
-        50% { transform: translateY(-110%); opacity: 0; }
-        50.01%, 92% { transform: translateY(110%); opacity: 0; }
-        100% { transform: none; opacity: 1; }
+        0%, 42% { transform: none; opacity: 1; visibility: visible; }
+        50% { transform: translateY(-110%); opacity: 0; visibility: hidden; }
+        50.01%, 92% { transform: translateY(110%); opacity: 0; visibility: hidden; }
+        100% { transform: none; opacity: 1; visibility: visible; }
     }
 
     /* Without motion, the wordmark stays on its own. */

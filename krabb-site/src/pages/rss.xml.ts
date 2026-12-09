@@ -32,7 +32,7 @@ export const GET: APIRoute = async () => {
 
     return rss({
         title: 'Krabb Blog',
-        description: 'Releases, design decisions, and what we learn building a light agent runtime in the open.',
+        description: 'Releases, design decisions, and what we learn building a light agent runtime and OS in the open.',
         site: absolute('/'),
         items,
         customData: '<language>en</language>',

@@ -68,9 +68,14 @@ export function rawUrl(entry: Version, slug: string): string {
     return `${prefix(entry).replace(/\/$/, '')}/${slug}.md`;
 }
 
-/** The full release name shown on the home page and footer, such as v0.1.0. */
-export function releaseLabel(): string {
+/** The latest stable release in full, such as v0.1.0, for machine-readable metadata. */
+export function releaseFull(): string {
     const stable = versions().find((entry) => entry.status === 'stable' && entry.latest);
 
     return stable?.release ?? 'Edge';
+}
+
+/** The release as people read it on the site, such as v0.1: patch numbers stay on GitHub. */
+export function releaseLabel(): string {
+    return releaseFull().replace(/^(v\d+\.\d+)\.\d+.*$/, '$1');
 }

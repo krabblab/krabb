@@ -32,7 +32,7 @@ const path = first ? '/blog/' : `/blog/${page?.currentPage}/`;
 
 const seo = {
     title: first ? 'Blog' : `Blog, Page ${page?.currentPage}`,
-    description: 'Releases, design decisions, and what we learn building a light agent runtime in the open.',
+    description: 'Releases, design decisions, and what we learn building a light agent runtime and OS in the open.',
     path,
     image: '/og/blog.png',
     imageAlt: 'Krabb blog cover: Notes From the Lab',
@@ -44,7 +44,7 @@ const seo = {
             <div class="intro-copy">
                 <p class="eyebrow enter">Blog</p>
                 <h1 class="display enter enter-1 title">Notes From <span class="swipe">the Lab</span>.</h1>
-                <p class="enter enter-2 lead">Releases, design decisions, and what we learn building a light agent runtime in the open.</p>
+                <p class="enter enter-2 lead">Releases, design decisions, and what we learn building a light agent runtime and OS in the open.</p>
             </div>
             <a href="/rss.xml" class="btn btn-ghost enter enter-3"><Icon name="rss" size={18} />RSS Feed</a>
         </div>

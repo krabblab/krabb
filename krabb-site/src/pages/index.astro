@@ -11,13 +11,13 @@ import { capabilities, plugins, safety, stats, thanks } from '../content/home.ts
 import Page from '../layouts/Page.astro';
 import { codename, origin, site } from '../../site.config.ts';
 import { posts } from '../lib/blog.ts';
-import { releaseLabel } from '../lib/versions.ts';
+import { releaseFull, releaseLabel } from '../lib/versions.ts';
 
 const release = releaseLabel();
 const name = codename(release);
 const newest = (await posts())[0];
 const announcement = newest ? `/blog/${newest.slug}/` : '/blog/';
-const releaseLine = name ? `${release.replace(/\.0$/, '')} ${name} is out.` : `${release} is out.`;
+const releaseLine = name ? `${release} ${name} is out.` : `${release} is out.`;
 
 const seo = {
     title: site.title,
@@ -30,7 +30,7 @@ const seo = {
         name: 'Krabb',
         applicationCategory: 'DeveloperApplication',
         operatingSystem: 'Linux, macOS, Windows',
-        softwareVersion: release.replace(/^v/, ''),
+        softwareVersion: releaseFull().replace(/^v/, ''),
         license: 'https://www.apache.org/licenses/LICENSE-2.0',
         url: `${origin}/`,
         downloadUrl: `${site.repo}/releases/latest`,
@@ -47,7 +47,7 @@ const seo = {
                     <strong>{releaseLine}</strong> <span class="news-more">Read the post <Arrow /></span>
                 </a>
                 <h1 class="display enter enter-1 hero-title">Own Your <span class="swipe">Agents</span>.</h1>
-                <p class="enter enter-2 hero-lead">A light agent runtime in Rust. From a single-board computer to a big server: your models, your channels, your keys.</p>
+                <p class="enter enter-2 hero-lead">A light agent runtime and OS in Rust. From a single-board computer to a big server: your models, your channels, your keys.</p>
                 <div class="enter enter-3"><InstallTabs id="hero-install" /></div>
                 <div class="enter enter-4 actions">
                     <div class="actions-buttons">

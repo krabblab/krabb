@@ -1,7 +1,7 @@
 ---
 title: Welcome Krabb
 date: 2026-12-17
-summary: Three months ago Krabb was an idea. Today it is an agent runtime you can install in one line. Here is what it is, how it got here, and why a crab.
+summary: Three months ago Krabb was an idea. Today it is an agent runtime and OS you can install in one line. Here is what it is, how it got here, and why a crab.
 author: airscripts
 tags: [release, community]
 cover:
@@ -33,9 +33,10 @@ This is the story so far.
 
 ## What Krabb Is
 
-Krabb is a self-hosted agent runtime. Think of it as a small operating system for your
-agents: you install it on a laptop, a server, or a single-board computer, and your agents
-live there, on your terms.
+Krabb is a self-hosted agent runtime and OS. The runtime hosts your agents, and the OS
+governs them: what they may touch, what they share, and what waits for your approval. You
+install it on a laptop, a server, or a single-board computer, and your agents live there, on
+your terms.
 
 It is built in three layers:
 
@@ -45,8 +46,8 @@ It is built in three layers:
 | Plugins | Everything else. Models, chat channels, tools, memory, and the scheduler are plugins, each in its own process, each declaring what it may do. |
 | Runtime | The daemon that holds it together: conversations, saved tasks, approvals, roles, and who may see what, all of it surviving a restart. |
 
-That last layer is the point. One agent can answer a question. A runtime lets agents live
-with you: on five chat channels at once, sharing memory and data only where you allow it,
+That last layer is the point. One agent can answer a question. A runtime and OS lets agents
+live with you: on five chat channels at once, sharing memory and data only where you allow it,
 calling other agents, and picking up their work after a reboot.
 
 ## Why We Built It
@@ -73,8 +74,8 @@ We wanted the opposite, so we wrote the rules down before writing much code:
 | Date | Milestone |
 | --- | --- |
 | September 17, 2026 | The idea, and the first commit on the same day. |
-| November 21, 2026 | The first release candidate, `v0.1.0-rc.1`. |
-| December 17, 2026 | The first release, `v0.1.0`, codename Soft Shell. |
+| November 21, 2026 | The first release candidate of v0.1. |
+| December 17, 2026 | The first release, v0.1, codename Soft Shell. |
 
 In between came the core, the plugin protocol, the providers and channels, the terminal
 client, the scheduler, memory, and the sandboxes. Then fourteen release candidates, each one
