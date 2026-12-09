@@ -1,13 +1,13 @@
 .card {
     border: 1px solid var(--line);
-    border-radius: 16px;
+    border-radius: 1rem;
     background: var(--card);
     transition: translate .35s var(--ease-out), border-color .35s ease, box-shadow .35s ease;
 }
 
 .lift:hover,
 .lift:focus-visible {
-    translate: 0 -4px;
+    translate: 0 -.25rem;
     border-color: var(--coral);
     box-shadow: 0 18px 40px -24px rgba(255, 111, 44, .55);
 }
@@ -15,12 +15,12 @@
 .btn {
     display: inline-flex;
     align-items: center;
-    gap: 10px;
-    min-height: 48px;
-    padding: 0 22px;
-    border-radius: 12px;
+    gap: .625rem;
+    min-height: 3rem;
+    padding: 0 1.375rem;
+    border-radius: .75rem;
     font-weight: 600;
-    font-size: 16px;
+    font-size: 1rem;
     border: 0;
     background: transparent;
     cursor: pointer;
@@ -47,9 +47,9 @@
 }
 
 .btn-sm {
-    min-height: 44px;
-    padding: 0 16px;
-    font-size: 15px;
+    min-height: 2.75rem;
+    padding: 0 1rem;
+    font-size: .9375rem;
 }
 
 .btn-link {
@@ -58,22 +58,28 @@
 }
 
 /* An SVG arrow, since the text arrow sits off-centre in Inter. */
-.btn .arrow {
+/* Arrow.astro: it sits on the text's middle and nudges the way it points on hover. */
+.arrow {
     display: inline-flex;
+    vertical-align: -.15em;
     transition: transform .25s ease;
 }
 
-.btn:hover .arrow {
-    transform: translateX(4px);
+a:hover .arrow-back {
+    transform: translateX(-.25rem);
+}
+
+:is(a, .btn):hover .arrow:not(.arrow-back) {
+    transform: translateX(.25rem);
 }
 
 .pill {
-    padding: 4px 10px;
+    padding: .25rem .625rem;
     border-radius: 999px;
     border: 1px solid var(--coral);
     color: var(--accent);
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: .75rem;
     font-weight: 600;
 }
 
@@ -81,36 +87,36 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
-    font-size: 14px;
+    gap: .75rem;
+    font-size: .875rem;
     color: var(--muted);
 }
 
-.nlink {
+.nav-link {
     background: linear-gradient(var(--coral), var(--coral)) 0 100% / 0 2px no-repeat;
-    padding-bottom: 3px;
+    padding-bottom: .1875rem;
     color: var(--body);
     transition: background-size .3s ease, color .2s ease;
 }
 
-.nlink:hover,
-.nlink[aria-current="page"] {
+.nav-link:hover,
+.nav-link[aria-current="page"] {
     background-size: 100% 2px;
     color: var(--ink);
 }
 
-.nlink[aria-current="page"] {
+.nav-link[aria-current="page"] {
     font-weight: 600;
 }
 
 /* Terminal surfaces stay dark in both themes, as in the design. */
 .term {
     border: 1px solid var(--term-line);
-    border-radius: 16px;
+    border-radius: 1rem;
     background: var(--term);
     color: var(--term-ink);
     font-family: var(--font-mono);
-    font-size: 14px;
+    font-size: .875rem;
     line-height: 1.8;
 }
 
@@ -130,10 +136,10 @@
 .caret::after {
     content: "";
     display: inline-block;
-    width: 8px;
+    width: .5rem;
     height: 1.1em;
-    margin-left: 4px;
-    vertical-align: -3px;
+    margin-left: .25rem;
+    vertical-align: -.1875rem;
     background: var(--coral);
     animation: blink 1s steps(1) infinite;
 }
@@ -141,15 +147,15 @@
 /* Copy buttons and the shared copy feedback. */
 .copy {
     flex: none;
-    min-width: 44px;
-    min-height: 36px;
-    padding: 0 12px;
+    min-width: 2.75rem;
+    min-height: 2.25rem;
+    padding: 0 .75rem;
     border: 1px solid var(--term-line);
-    border-radius: 8px;
+    border-radius: .5rem;
     background: transparent;
     color: var(--coral);
     font-family: var(--font-body);
-    font-size: 13px;
+    font-size: .8125rem;
     font-weight: 600;
     cursor: pointer;
 }
@@ -165,9 +171,9 @@
 /* Code blocks from Markdown. */
 .code,
 .term-box {
-    margin: 0 0 18px;
+    margin: 0 0 1.125rem;
     border: 1px solid var(--term-line);
-    border-radius: 14px;
+    border-radius: .875rem;
     background: var(--term);
     overflow: hidden;
 }
@@ -176,14 +182,14 @@
 .tabs-bar {
     display: flex;
     align-items: center;
-    gap: 8px;
-    min-height: 44px;
-    padding-inline: 16px 8px;
+    gap: .5rem;
+    min-height: 2.75rem;
+    padding-inline: 1rem .5rem;
     border-bottom: 1px solid var(--term-line);
 }
 
 .code-lang {
-    font-size: 12px;
+    font-size: .75rem;
     color: var(--term-muted);
     letter-spacing: .04em;
 }
@@ -196,11 +202,11 @@
 .code pre,
 .term-box pre {
     margin: 0;
-    padding: 18px 20px;
+    padding: 1.125rem 1.25rem;
     overflow-x: auto;
     background: transparent !important;
     font-family: var(--font-mono);
-    font-size: 13.5px;
+    font-size: .8438rem;
     line-height: 1.7;
     color: var(--term-ink);
 }
@@ -223,13 +229,14 @@
 }
 
 .tab-list [role="tab"] {
-    min-height: 44px;
-    padding: 0 18px;
+    min-height: var(--tap);
+    padding: 0 clamp(.625rem, .3rem + 1.6vw, 1.125rem);
+    white-space: nowrap;
     border: 0;
     background: transparent;
     color: var(--term-muted);
     font-family: var(--font-body);
-    font-size: 13.5px;
+    font-size: .8438rem;
     font-weight: 600;
     cursor: pointer;
     transition: color .2s ease, box-shadow .25s ease;
@@ -242,9 +249,9 @@
 
 .tab-label {
     margin: 0;
-    padding: 12px 20px 0;
+    padding: .75rem 1.25rem 0;
     font-family: var(--font-body);
-    font-size: 12.5px;
+    font-size: .7812rem;
     font-weight: 600;
     color: var(--term-muted);
 }
@@ -268,18 +275,18 @@
 /* Callouts: the design's info box, also used for GitHub alerts. */
 .callout {
     display: flex;
-    gap: 14px;
+    gap: .875rem;
     align-items: flex-start;
-    margin: 0 0 18px;
-    padding: 18px 20px;
+    margin: 0 0 1.125rem;
+    padding: 1.125rem 1.25rem;
     border: 1px solid var(--line);
-    border-radius: 16px;
+    border-radius: 1rem;
     background: var(--card);
 }
 
 .callout > svg {
     flex: none;
-    margin-top: 3px;
+    margin-top: .1875rem;
     color: var(--accent);
 }
 
@@ -293,7 +300,7 @@
 }
 
 .prose .callout-body p {
-    font-size: 15.5px;
+    font-size: .9688rem;
     line-height: 1.65;
 }
 
@@ -303,26 +310,26 @@
 }
 
 .prose .callout-title {
-    margin-bottom: 4px;
+    margin-bottom: .25rem;
 }
 
 /* Tables scroll inside their own box. */
 .table {
     overflow-x: auto;
-    margin: 0 0 18px;
+    margin: 0 0 1.125rem;
     border: 1px solid var(--line);
-    border-radius: 12px;
+    border-radius: .75rem;
 }
 
 .table table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 15px;
+    font-size: .9375rem;
 }
 
 .table th,
 .table td {
-    padding: 12px 14px;
+    padding: .75rem .875rem;
     border-bottom: 1px solid var(--line);
     text-align: left;
     vertical-align: top;
@@ -352,8 +359,8 @@
 }
 
 .prose p {
-    margin: 0 0 18px;
-    font-size: 16.5px;
+    margin: 0 0 1.125rem;
+    font-size: 1.0312rem;
     line-height: 1.75;
 }
 
@@ -361,24 +368,24 @@
     font-family: var(--font-display);
     letter-spacing: -0.02em;
     color: var(--ink);
-    font-size: 28px;
+    font-size: 1.75rem;
     line-height: 1.2;
-    margin: 48px 0 14px;
+    margin: 3rem 0 .875rem;
 }
 
 .prose h3 {
     font-family: var(--font-display);
     letter-spacing: -0.015em;
     color: var(--ink);
-    font-size: 21px;
+    font-size: 1.3125rem;
     line-height: 1.3;
-    margin: 36px 0 12px;
+    margin: 2.25rem 0 .75rem;
 }
 
 .prose h4 {
     color: var(--ink);
-    font-size: 17px;
-    margin: 28px 0 10px;
+    font-size: 1.0625rem;
+    margin: 1.75rem 0 .625rem;
 }
 
 .prose :is(h2, h3, h4) a {
@@ -389,7 +396,7 @@
 .prose :is(p, li, td) a {
     text-decoration: underline;
     text-decoration-thickness: 1px;
-    text-underline-offset: 3px;
+    text-underline-offset: .1875rem;
     text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
 }
 
@@ -400,16 +407,16 @@
 .prose :not(pre) > code {
     font-family: var(--font-mono);
     font-size: .9em;
-    padding: 2px 6px;
-    border-radius: 6px;
+    padding: 2px .375rem;
+    border-radius: .375rem;
     background: var(--bg2);
     color: var(--ink);
 }
 
 .prose :is(ul, ol) {
-    margin: 0 0 18px;
-    padding-left: 22px;
-    font-size: 16.5px;
+    margin: 0 0 1.125rem;
+    padding-left: 1.375rem;
+    font-size: 1.0312rem;
     line-height: 1.75;
 }
 
@@ -418,21 +425,21 @@
 }
 
 .prose li > p {
-    margin-bottom: 8px;
+    margin-bottom: .5rem;
 }
 
 .prose blockquote {
-    margin: 0 0 18px;
-    padding-left: 18px;
+    margin: 0 0 1.125rem;
+    padding-left: 1.125rem;
     border-left: 2px solid var(--line2);
 }
 
 .prose img {
-    border-radius: 12px;
+    border-radius: .75rem;
 }
 
 .prose hr {
-    margin: 40px 0;
+    margin: 2.5rem 0;
     border: 0;
     border-top: 1px solid var(--line);
 }
@@ -440,11 +447,11 @@
 /* Back to top: scroller.ts shows it and fills its ring with the reading progress. */
 .totop {
     position: fixed;
-    right: max(28px, env(safe-area-inset-right));
-    bottom: max(28px, env(safe-area-inset-bottom));
+    right: max(1.75rem, env(safe-area-inset-right));
+    bottom: max(1.75rem, env(safe-area-inset-bottom));
     z-index: 30;
-    width: 52px;
-    height: 52px;
+    width: 3.25rem;
+    height: 3.25rem;
     border-radius: 50%;
     border: 1px solid var(--line2);
     background: var(--card);
@@ -457,7 +464,7 @@
 
 .totop:hover {
     border-color: var(--coral);
-    translate: 0 -3px;
+    translate: 0 -.1875rem;
     color: var(--ink);
 }
 
@@ -465,15 +472,15 @@
 .totop .ring {
     position: absolute;
     inset: -1px;
-    width: 54px;
-    height: 54px;
+    width: 3.375rem;
+    height: 3.375rem;
     max-width: none;
     transform: rotate(-90deg);
 }
 
 .totop .ring circle {
     stroke-dasharray: 157.08;
-    stroke-dashoffset: calc(157.08px * (1 - var(--progress, 0)));
+    stroke-dashoffset: calc(9.8175rem * (1 - var(--progress, 0)));
 }
 
 .totop .arrowup {
@@ -488,7 +495,7 @@
 :root.js .totop {
     opacity: 0;
     visibility: hidden;
-    transform: translateY(16px) scale(.9);
+    transform: translateY(1rem) scale(.9);
     transition: opacity .25s ease, transform .3s var(--ease-out), visibility .3s, border-color .2s ease, translate .3s var(--ease-out);
 }
 
@@ -498,10 +505,10 @@
     transform: none;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 45rem) {
     .totop {
-        right: max(16px, env(safe-area-inset-right));
-        bottom: max(16px, env(safe-area-inset-bottom));
+        right: max(1rem, env(safe-area-inset-right));
+        bottom: max(1rem, env(safe-area-inset-bottom));
     }
 }
 
@@ -512,7 +519,7 @@
     top: 0;
     left: 0;
     right: 0;
-    height: 3px;
+    height: .1875rem;
     z-index: 60;
     background: var(--coral);
     transform-origin: left;
@@ -532,15 +539,15 @@
 /* Theme switch. */
 .seg {
     display: inline-flex;
-    padding: 3px;
+    padding: .1875rem;
     border: 1px solid var(--line2);
     border-radius: 999px;
     gap: 2px;
 }
 
 .seg button {
-    width: 36px;
-    height: 36px;
+    width: 2.25rem;
+    height: 2.25rem;
     border: 0;
     border-radius: 999px;
     background: transparent;
@@ -566,18 +573,14 @@
     color: var(--slate);
 }
 
-@media (max-width: 720px) {
+@media (max-width: 45rem) {
     .seg button {
-        width: 32px;
-        height: 32px;
+        width: 2rem;
+        height: 2rem;
     }
 }
 
-/*
- * Once the page moves, the sticky headers turn to frosted glass: content shows through,
- * blurred, as it scrolls underneath. With a mouse nothing passes under them, so there the
- * shadow and the fade at the top of the scrolling box carry the effect.
- */
+/* Once the page moves, the sticky headers turn to frosted glass over the content below. */
 .site-header,
 .docs-header {
     transition: background-color .3s ease, box-shadow .3s ease;
@@ -588,4 +591,63 @@
     -webkit-backdrop-filter: blur(14px) saturate(1.6);
     backdrop-filter: blur(14px) saturate(1.6);
     box-shadow: 0 12px 30px -24px rgba(0, 0, 0, .6);
+}
+
+/*
+ * Even grids: whole rows only, so no card is ever left alone on a last row. Four items go
+ * four, two, or one across; three (or nine) go three or one across.
+ */
+.grid-4,
+.grid-3 {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--grid-gap, var(--space-m));
+}
+
+@media (min-width: 30rem) {
+    .grid-4 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (min-width: 48rem) {
+    .grid-3 {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@media (min-width: 64rem) {
+    .grid-4 {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
+
+/* A separator travels with the item after it, so a wrapped line never ends on a dot. */
+.meta-item {
+    white-space: nowrap;
+}
+
+/* The section a page belongs to, named beside the logo: Docs, Blog. */
+.section-tag {
+    display: inline-flex;
+    align-items: center;
+    min-height: 1.75rem;
+    padding: 0 .625rem;
+    border: 1px solid var(--line2);
+    border-radius: 999px;
+    font-size: var(--step--2);
+    font-weight: 600;
+    color: var(--muted);
+    transition: color .2s ease, border-color .2s ease;
+}
+
+.section-tag:hover {
+    border-color: var(--coral);
+    color: var(--ink);
+}
+
+@media (max-width: 25rem) {
+    .section-tag {
+        display: none;
+    }
 }

@@ -16,11 +16,9 @@ const { seo, bar, compactFooter = false } = Astro.props;
 <Base seo={seo} bar={bar}>
     <slot name="head" slot="head" />
     <Header />
-    <div class="scroller" data-scroller>
-        <span id="top"></span>
-        <main id="content" tabindex="-1">
-            <slot />
-        </main>
-        <Footer compact={compactFooter} />
-    </div>
+    <span id="top"></span>
+    <main id="content" tabindex="-1">
+        <slot />
+    </main>
+    <Footer compact={compactFooter} />
 </Base>

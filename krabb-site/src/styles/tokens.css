@@ -51,7 +51,43 @@
     --font-mono: 'JetBrains Mono', 'JetBrains Mono Fallback', 'JetBrains Mono Fallback DejaVu', ui-monospace, monospace;
 
     --ease-out: cubic-bezier(.2, .8, .2, 1);
-    --wrap: 1200px;
+
+    /*
+     * Fluid scales: each step grows linearly between a 20rem (320 px) and a 90rem (1440 px)
+     * viewport, so type and space follow the screen without breakpoints. Everything is in rem,
+     * so the larger root size on ultra-wide screens (base.css) scales the whole page with it.
+     */
+    --step--2: clamp(.75rem, .7321rem + .0893vw, .8125rem);
+    --step--1: clamp(.8125rem, .7857rem + .1339vw, .90625rem);
+    --step-0: clamp(.9375rem, .9018rem + .1786vw, 1.0625rem);
+    --step-1: clamp(1.0625rem, .9911rem + .3571vw, 1.3125rem);
+    --step-2: clamp(1.25rem, 1.1429rem + .5357vw, 1.625rem);
+    --step-3: clamp(1.5rem, 1.2857rem + 1.0714vw, 2.25rem);
+    --step-4: clamp(1.875rem, 1.5179rem + 1.7857vw, 3.125rem);
+    --step-5: clamp(2.25rem, 1.6071rem + 3.2143vw, 4.5rem);
+    --step-6: clamp(3.25rem, 2.1786rem + 5.3571vw, 7rem);
+
+    --space-3xs: .25rem;
+    --space-2xs: .5rem;
+    --space-xs: .75rem;
+    --space-s: 1rem;
+    --space-m: clamp(1.25rem, 1.1786rem + .3571vw, 1.5rem);
+    --space-l: clamp(1.5rem, 1.3571rem + .7143vw, 2rem);
+    --space-xl: clamp(2rem, 1.7143rem + 1.4286vw, 3rem);
+    --space-2xl: clamp(2.5rem, 2.0714rem + 2.1429vw, 4rem);
+    --space-section: clamp(4.5rem, 3.5rem + 5vw, 8rem);
+
+    --radius-s: .5rem;
+    --radius-m: .75rem;
+    --radius-l: 1rem;
+    --radius-xl: 1.5rem;
+    --radius-pill: 999px;
+
+    /* The smallest target a finger or pointer gets, from WCAG 2.5.5. */
+    --tap: 2.75rem;
+
+    --wrap: 75rem;
+    --gutter: clamp(1.25rem, .9286rem + 1.6071vw, 2rem);
 }
 
 :root.k-light {

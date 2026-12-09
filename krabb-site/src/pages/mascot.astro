@@ -51,7 +51,7 @@ const swatches = [
 
             <section aria-labelledby="traits" class="section">
                 <h2 id="traits" class="display h2">What Makes It Pinch.</h2>
-                <div class="traits">
+                <div class="traits grid-3">
                     <div class="trait">
                         <svg viewBox="58 50 84 38" width="132" height="60" aria-hidden="true">
                             <path d="M60 92 Q60 74 100 72 Q140 74 140 92 Z" fill="#FF6F2C"></path>
@@ -95,7 +95,7 @@ const swatches = [
 
             <section aria-labelledby="moods" class="section">
                 <h2 id="moods" class="display h2">Twelve Moods, One Character.</h2>
-                <ul class="moods">
+                <ul class="moods grid-4">
                     {poseNames.map((pose) => (
                         <li class="mood">
                             <div class="mood-art"><Pinch pose={pose} size="fluid" meaningful class="mood-pinch" /></div>
@@ -151,10 +151,10 @@ const swatches = [
     }
 
     .inner {
-        padding-block: 72px;
+        padding-block: 4.5rem;
         display: flex;
         flex-direction: column;
-        gap: 56px;
+        gap: 3.5rem;
     }
 
     .intro {
@@ -162,14 +162,14 @@ const swatches = [
         flex-wrap: wrap;
         justify-content: space-between;
         align-items: flex-end;
-        gap: 32px 48px;
+        gap: 2rem 3rem;
     }
 
     .intro-copy {
         display: flex;
         flex-direction: column;
-        gap: 18px;
-        max-width: 820px;
+        gap: 1.125rem;
+        max-width: 51.25rem;
     }
 
     .eyebrow,
@@ -178,14 +178,14 @@ const swatches = [
     }
 
     .title {
-        font-size: clamp(56px, 6.67vw, 96px);
+        font-size: clamp(3.5rem, 6.67vw, 6rem);
         line-height: .92;
         letter-spacing: -0.04em;
         color: #F4F1EC;
     }
 
     .lead {
-        font-size: 20px;
+        font-size: 1.25rem;
         line-height: 1.6;
     }
 
@@ -193,11 +193,11 @@ const swatches = [
         display: flex;
         flex-direction: column;
         align-items: flex-end;
-        gap: 10px;
+        gap: .625rem;
     }
 
     .motto {
-        font-size: 30px;
+        font-size: 1.875rem;
         letter-spacing: -0.02em;
         line-height: 1.1;
         text-align: right;
@@ -205,27 +205,27 @@ const swatches = [
     }
 
     .note {
-        font-size: 12px;
+        font-size: .75rem;
         color: #9A958E;
     }
 
     .pair {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
-        gap: 24px;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 26.25rem), 1fr));
+        gap: 1.5rem;
     }
 
     .stage {
         position: relative;
-        min-height: 400px;
-        border-radius: 24px;
+        min-height: 25rem;
+        border-radius: 1.5rem;
         display: grid;
         place-items: center;
-        padding: 40px 24px 64px;
+        padding: 2.5rem 1.5rem 4rem;
     }
 
     .stage :global(.hero-pinch) {
-        width: min(100%, 400px);
+        width: min(100%, 25rem);
     }
 
     .dark {
@@ -239,9 +239,9 @@ const swatches = [
 
     .caption {
         position: absolute;
-        left: 24px;
-        bottom: 20px;
-        font-size: 13px;
+        left: 1.5rem;
+        bottom: 1.25rem;
+        font-size: .8125rem;
         color: #9A958E;
     }
 
@@ -252,90 +252,86 @@ const swatches = [
     .section {
         display: flex;
         flex-direction: column;
-        gap: 24px;
+        gap: 1.5rem;
     }
 
     .h2 {
-        font-size: clamp(32px, 2.8vw, 40px);
+        font-size: clamp(2rem, 2.8vw, 2.5rem);
         letter-spacing: -0.03em;
         color: #F4F1EC;
     }
 
     .traits {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
-        gap: 16px;
+        --grid-gap: var(--space-s);
     }
 
     .trait {
-        border-radius: 18px;
+        border-radius: 1.125rem;
         background: #232A2F;
         border: 1px solid #2C3338;
-        padding: 28px;
+        padding: 1.75rem;
         display: flex;
         flex-direction: column;
-        gap: 14px;
-        font-size: 15px;
+        gap: .875rem;
+        font-size: .9375rem;
         line-height: 1.6;
     }
 
     .trait-name {
-        font-size: 23px;
+        font-size: 1.4375rem;
         color: #F4F1EC;
     }
 
     .moods {
+        --grid-gap: var(--space-s);
         margin: 0;
         padding: 0;
         list-style: none;
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
-        gap: 16px;
     }
 
     .mood {
-        border-radius: 18px;
+        border-radius: 1.125rem;
         background: #232A2F;
         border: 1px solid #2C3338;
-        padding: 20px;
+        padding: 1.25rem;
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: .5rem;
     }
 
     .mood-art {
-        height: 210px;
+        height: 13.125rem;
         display: grid;
         place-items: center;
     }
 
     .mood-art :global(.mood-pinch) {
-        width: min(100%, 240px);
+        width: min(100%, 15rem);
     }
 
     .mood-name {
-        font-size: 21px;
+        font-size: 1.3125rem;
         color: #F4F1EC;
     }
 
     .mood-use {
-        font-size: 14.5px;
+        font-size: .9062rem;
         line-height: 1.55;
     }
 
     .rules {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
-        gap: 24px;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 26.25rem), 1fr));
+        gap: 1.5rem;
     }
 
     .sizes-card {
-        border-radius: 24px;
+        border-radius: 1.5rem;
         background: #F4F1EC;
-        padding: 36px;
+        padding: 2.25rem;
         display: flex;
         flex-direction: column;
-        gap: 20px;
+        gap: 1.25rem;
     }
 
     .on-ivory {
@@ -346,7 +342,7 @@ const swatches = [
         display: flex;
         flex-wrap: wrap;
         align-items: flex-end;
-        gap: 36px;
+        gap: 2.25rem;
     }
 
     .swatches {
@@ -355,23 +351,23 @@ const swatches = [
         list-style: none;
         display: flex;
         flex-wrap: wrap;
-        gap: 10px;
+        gap: .625rem;
     }
 
     .swatch {
         display: inline-flex;
         align-items: center;
-        gap: 8px;
-        padding: 6px 12px;
+        gap: .5rem;
+        padding: .375rem .75rem;
         border-radius: 999px;
         background: #FFFFFF;
-        font-size: 12px;
+        font-size: .75rem;
         color: #3F454B;
     }
 
     .chip {
-        width: 14px;
-        height: 14px;
+        width: .875rem;
+        height: .875rem;
         border-radius: 50%;
     }
 
@@ -380,24 +376,24 @@ const swatches = [
     }
 
     .dos {
-        border-radius: 24px;
+        border-radius: 1.5rem;
         border: 1px solid #2C3338;
-        padding: 36px;
+        padding: 2.25rem;
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 28px;
+        gap: 1.75rem;
     }
 
     .do {
         display: flex;
         flex-direction: column;
-        gap: 12px;
-        font-size: 15px;
+        gap: .75rem;
+        font-size: .9375rem;
         line-height: 1.55;
     }
 
     .h3 {
-        font-size: clamp(22px, 2.2vw, 30px);
+        font-size: clamp(1.375rem, 2.2vw, 1.875rem);
         letter-spacing: -0.03em;
         color: #F4F1EC;
     }
@@ -410,9 +406,9 @@ const swatches = [
         color: #FF6F2C;
     }
 
-    @media (max-width: 720px) {
+    @media (max-width: 45rem) {
         .inner {
-            padding-block: 48px;
+            padding-block: 3rem;
         }
 
         .rule {
@@ -425,7 +421,7 @@ const swatches = [
 
         .sizes-card,
         .dos {
-            padding: 24px 20px;
+            padding: 1.5rem 1.25rem;
         }
 
         .dos {

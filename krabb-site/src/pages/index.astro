@@ -1,4 +1,5 @@
 ---
+import Arrow from '../components/Arrow.astro';
 import Icon from '../components/Icon.astro';
 import InitDemo from '../components/InitDemo.astro';
 import InstallTabs from '../components/InstallTabs.astro';
@@ -37,17 +38,19 @@ const seo = {
     <section class="hero">
         <div class="wrap hero-grid">
             <div class="hero-copy">
-                <a href={announcement} class="news in">
+                <a href={announcement} class="news enter">
                     <span class="pulse dot" aria-hidden="true"></span>
-                    <strong>{releaseLine}</strong> Read the post <span aria-hidden="true">→</span>
+                    <strong>{releaseLine}</strong> <span class="news-more">Read the post <Arrow /></span>
                 </a>
-                <h1 class="display in d1 hero-title">Own Your <span class="swipe">Agents</span>.</h1>
-                <p class="in d2 hero-lead">A light agent runtime in Rust. From a single-board computer to a big server: your models, your channels, your keys.</p>
-                <div class="in d3"><InstallTabs id="hero-install" /></div>
-                <div class="in d4 actions">
-                    <a href="/docs/workflows/" class="btn btn-primary">Get Started <span class="arrow" aria-hidden="true"><Icon name="arrow" size={18} stroke={2.2} /></span></a>
-                    <a href={site.repo} class="btn btn-ghost">Star on GitHub</a>
-                    <span class="mono note">Apache-2.0 · No telemetry</span>
+                <h1 class="display enter enter-1 hero-title">Own Your <span class="swipe">Agents</span>.</h1>
+                <p class="enter enter-2 hero-lead">A light agent runtime in Rust. From a single-board computer to a big server: your models, your channels, your keys.</p>
+                <div class="enter enter-3"><InstallTabs id="hero-install" /></div>
+                <div class="enter enter-4 actions">
+                    <div class="actions-buttons">
+                        <a href="/docs/workflows/" class="btn btn-primary">Get Started <Arrow size={18} /></a>
+                        <a href={site.repo} class="btn btn-ghost">Star on GitHub</a>
+                    </div>
+                    <p class="mono note">Apache-2.0 · No telemetry</p>
                 </div>
             </div>
             <div class="hero-art float glow" data-hero>
@@ -61,7 +64,7 @@ const seo = {
     </section>
 
     <section class="band" aria-label="Krabb in numbers">
-        <div class="wrap stats">
+        <div class="wrap stats grid-4">
             {stats.map((stat) => (
                 <div class="reveal stat">
                     <p class="display stat-big">{stat.big}</p>
@@ -108,7 +111,7 @@ const seo = {
                     <button type="button" class="pause" data-marquee-toggle aria-controls="marquee" aria-pressed="false" data-paused="Plugin list paused." data-playing="Plugin list moving."><Icon name="pause" size={14} />Pause the plugin list</button>
                 </div>
             </div>
-            <div class="wrap cards">
+            <div class="wrap cards grid-3">
                 {capabilities.map((cap) => (
                     <div class="card lift reveal cap">
                         <p class="mono cap-n">{cap.n}</p>
@@ -145,7 +148,7 @@ const seo = {
                 <p class="eyebrow safety-eyebrow">Safety</p>
                 <h2 id="safety-title" class="display safety-title">The Model Asks. Your Policy Decides.</h2>
             </div>
-            <div class="points">
+            <div class="points grid-4">
                 {safety.map((point) => (
                     <div class="reveal point">
                         <div class="grow point-line" aria-hidden="true"></div>
@@ -155,7 +158,7 @@ const seo = {
                     </div>
                 ))}
             </div>
-            <a href="/docs/safety/" class="btn btn-link safety-link">Read the Safety Guide <span class="arrow" aria-hidden="true"><Icon name="arrow" size={18} stroke={2.2} /></span></a>
+            <a href="/docs/safety/" class="btn btn-link safety-link">Read the Safety Guide <Arrow size={18} /></a>
         </div>
     </section>
 
@@ -165,7 +168,7 @@ const seo = {
                 <p class="eyebrow">Get Started</p>
                 <h2 id="start" class="display h2 big">Hatch Your Krabb.</h2>
                 <p class="body">Six guided steps: home, provider, security, personality, channel, and service. Rerun any of them, any time. Try it here: pick your answers, or let it play.</p>
-                <div><a href="/docs/workflows/#first-run" class="btn btn-primary">Read the First-Run Guide <span class="arrow" aria-hidden="true"><Icon name="arrow" size={18} stroke={2.2} /></span></a></div>
+                <div><a href="/docs/workflows/#first-run" class="btn btn-primary">Read the First-Run Guide <Arrow size={18} /></a></div>
             </div>
             <div class="reveal"><InitDemo /></div>
         </div>
@@ -206,18 +209,17 @@ const seo = {
     }
 
     .hero-grid {
-        padding-top: 96px;
-        padding-bottom: 104px;
+        padding-block: var(--space-2xl) var(--space-section);
         display: grid;
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-        gap: 48px;
+        gap: var(--space-xl);
         align-items: center;
     }
 
     .hero-copy {
         display: flex;
         flex-direction: column;
-        gap: 28px;
+        gap: var(--space-l);
         min-width: 0;
     }
 
@@ -227,12 +229,12 @@ const seo = {
         display: inline-flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 4px 10px;
-        min-height: 36px;
-        padding: 6px 14px;
+        gap: .25rem .625rem;
+        min-height: 2.25rem;
+        padding: .375rem .875rem;
         border: 1px solid var(--line2);
         border-radius: 999px;
-        font-size: 14px;
+        font-size: .875rem;
         color: var(--body);
     }
 
@@ -241,32 +243,40 @@ const seo = {
     }
 
     .dot {
-        width: 8px;
-        height: 8px;
+        width: .5rem;
+        height: .5rem;
         border-radius: 50%;
         background: var(--coral);
     }
 
     .hero-title {
-        font-size: clamp(52px, 7.78vw, 112px);
+        font-size: clamp(3.25rem, 7.78vw, 7rem);
         line-height: .92;
     }
 
     .hero-lead {
-        font-size: 21px;
+        font-size: var(--step-1);
         line-height: 1.55;
-        max-width: 560px;
+        max-width: 35rem;
     }
 
+    /* The buttons share a row; the licence line sits under them on purpose, not by wrapping. */
     .actions {
         display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: var(--space-s);
+    }
+
+    .actions-buttons {
+        display: flex;
         flex-wrap: wrap;
-        align-items: center;
-        gap: 12px;
+        gap: var(--space-xs);
     }
 
     .note {
-        font-size: 13px;
+        margin: 0;
+        font-size: var(--step--2);
         color: var(--muted);
     }
 
@@ -278,14 +288,14 @@ const seo = {
 
     .hero-mark {
         grid-area: 1 / 1;
-        width: min(100%, 440px);
+        width: min(100%, 27.5rem);
         height: auto;
     }
 
     /* The canvas shares the SVG's grid cell and size and starts as its exact copy, so the swap shows nothing. */
     .hero-art :global(.hero-3d) {
         grid-area: 1 / 1;
-        width: min(100%, 440px);
+        width: min(100%, 27.5rem);
         aspect-ratio: 170 / 184;
         opacity: 0;
     }
@@ -298,12 +308,39 @@ const seo = {
      * Stacked under the copy, the mark only pushes the numbers below the fold; the header
      * already shows the logo, so one-column heroes leave it out.
      */
-    @media (max-width: 1023px) {
+    @media (max-width: 63.9375rem) {
         .hero-grid {
             grid-template-columns: minmax(0, 1fr);
         }
 
         .hero-art {
+            display: none;
+        }
+
+        /* Alone in its row, the copy centres, so both sides of the screen stay even. */
+        .hero-copy,
+        .actions {
+            align-items: center;
+            text-align: center;
+        }
+
+        .news {
+            align-self: center;
+        }
+
+        .hero-copy :global(.install) {
+            width: 100%;
+            margin-inline: auto;
+            text-align: start;
+        }
+
+        .actions-buttons {
+            justify-content: center;
+        }
+    }
+
+    @media (max-width: 22.5rem) {
+        .news-more {
             display: none;
         }
     }
@@ -315,75 +352,75 @@ const seo = {
     }
 
     .stats {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        --grid-gap: 0;
     }
 
     .stat {
-        padding: 36px 24px 36px 0;
+        padding: 2.25rem 1.5rem 2.25rem 0;
     }
 
     .stat-big {
-        font-size: 44px;
+        font-size: clamp(2rem, 1.2rem + 1.8vw, 2.75rem);
+        white-space: nowrap;
         color: var(--accent);
     }
 
     .stat-small {
-        margin-top: 6px;
-        font-size: 15px;
+        margin-top: .375rem;
+        font-size: .9375rem;
         line-height: 1.5;
     }
 
     .split {
-        padding-block: 128px;
+        padding-block: var(--space-section);
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
-        gap: 64px;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 26.25rem), 1fr));
+        gap: 4rem;
         align-items: center;
     }
 
     .stack {
         display: flex;
         flex-direction: column;
-        gap: 18px;
+        gap: 1.125rem;
     }
 
     .start {
-        gap: 22px;
+        gap: 1.375rem;
     }
 
     .stack.small {
-        gap: 16px;
+        gap: 1rem;
     }
 
     .h2 {
-        font-size: clamp(36px, 3.62vw, 52px);
+        font-size: clamp(2.25rem, 3.62vw, 3.25rem);
         line-height: 1;
     }
 
     .h2.big {
-        font-size: clamp(36px, 5vw, 72px);
+        font-size: clamp(2.25rem, 5vw, 4.5rem);
         line-height: .95;
     }
 
     .narrow {
-        max-width: 760px;
+        max-width: 47.5rem;
     }
 
     .body {
-        font-size: 19px;
+        font-size: 1.1875rem;
         line-height: 1.6;
     }
 
     .narrower {
-        max-width: 640px;
+        max-width: 40rem;
     }
 
     .term-card {
         background: var(--term);
         border-color: var(--term-line);
         font-family: var(--font-mono);
-        font-size: 14px;
+        font-size: .875rem;
         line-height: 1.8;
         color: var(--term-ink);
     }
@@ -397,21 +434,21 @@ const seo = {
     }
 
     .briefing {
-        padding: 24px;
-        min-height: 330px;
+        padding: 1.5rem;
+        min-height: 20.625rem;
     }
 
     .done {
-        margin-top: 12px;
+        margin-top: .75rem;
     }
 
     .chat {
-        margin-top: 18px;
+        margin-top: 1.125rem;
         display: flex;
         flex-direction: column;
-        gap: 10px;
+        gap: .625rem;
         font-family: var(--font-body);
-        font-size: 15px;
+        font-size: .9375rem;
         line-height: 1.5;
     }
 
@@ -419,41 +456,41 @@ const seo = {
         align-self: flex-start;
         max-width: 85%;
         background: #2A3237;
-        border-radius: 16px 16px 16px 4px;
-        padding: 12px 16px;
+        border-radius: 1rem 1rem 1rem .25rem;
+        padding: .75rem 1rem;
     }
 
     .to {
         align-self: flex-end;
         display: flex;
         align-items: center;
-        gap: 10px;
+        gap: .625rem;
         background: var(--coral);
         color: var(--slate);
-        border-radius: 16px 16px 4px 16px;
-        padding: 12px 16px;
+        border-radius: 1rem 1rem .25rem 1rem;
+        padding: .75rem 1rem;
         font-weight: 600;
     }
 
     .plugins {
-        padding-block: 120px;
+        padding-block: var(--space-section);
         display: flex;
         flex-direction: column;
-        gap: 56px;
+        gap: 3.5rem;
     }
 
     .marquee-box {
         display: flex;
         flex-direction: column;
-        gap: 12px;
+        gap: .75rem;
     }
 
     .chip {
         white-space: nowrap;
-        padding: 10px 18px;
+        padding: .625rem 1.125rem;
         border: 1px solid var(--line2);
         border-radius: 999px;
-        font-size: 14px;
+        font-size: .875rem;
         color: var(--ink);
         background: var(--card);
     }
@@ -466,13 +503,13 @@ const seo = {
     .pause {
         display: inline-flex;
         align-items: center;
-        gap: 8px;
-        min-height: 44px;
-        padding: 0 12px;
+        gap: .5rem;
+        min-height: 2.75rem;
+        padding: 0 .75rem;
         border: 0;
         background: transparent;
         color: var(--muted);
-        font-size: 13px;
+        font-size: .8125rem;
         cursor: pointer;
     }
 
@@ -481,57 +518,55 @@ const seo = {
     }
 
     .cards {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
-        gap: 16px;
+        --grid-gap: var(--space-s);
     }
 
     .cap {
-        padding: 24px;
+        padding: 1.5rem;
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: .5rem;
     }
 
     .cap-n {
-        font-size: 12px;
+        font-size: .75rem;
         color: var(--muted);
     }
 
     .cap-name {
-        font-size: 21px;
+        font-size: 1.3125rem;
         letter-spacing: -0.02em;
     }
 
     .cap-desc,
     .proto-desc {
-        font-size: 15px;
+        font-size: .9375rem;
         line-height: 1.55;
     }
 
     .protos {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 16px;
+        gap: 1rem;
     }
 
     .proto {
-        padding: 24px;
+        padding: 1.5rem;
         display: flex;
         flex-direction: column;
-        gap: 10px;
+        gap: .625rem;
     }
 
     .proto-name {
         margin: 0;
         font-weight: 600;
-        font-size: 26px;
+        font-size: 1.625rem;
         color: var(--accent);
     }
 
     .proto-line {
         height: 2px;
-        width: 40px;
+        width: 2.5rem;
         background: var(--coral);
     }
 
@@ -542,10 +577,10 @@ const seo = {
     }
 
     .safety-inner {
-        padding-block: 120px;
+        padding-block: var(--space-section);
         display: flex;
         flex-direction: column;
-        gap: 56px;
+        gap: 3.5rem;
     }
 
     .safety-eyebrow,
@@ -554,43 +589,41 @@ const seo = {
     }
 
     .safety-title {
-        font-size: clamp(40px, 4.44vw, 64px);
+        font-size: clamp(2.5rem, 4.44vw, 4rem);
         line-height: .98;
         color: var(--inv-ink);
-        max-width: 820px;
+        max-width: 51.25rem;
     }
 
     .points {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
-        gap: 40px;
+        --grid-gap: var(--space-xl);
     }
 
     .point {
         display: flex;
         flex-direction: column;
-        gap: 12px;
+        gap: .75rem;
     }
 
     .point-line {
-        height: 3px;
+        height: .1875rem;
         background: var(--coral);
     }
 
     .point-n {
-        margin-top: 8px;
-        font-size: 13px;
+        margin-top: .5rem;
+        font-size: .8125rem;
         font-weight: 600;
     }
 
     .point-title {
-        font-size: 22px;
+        font-size: 1.375rem;
         letter-spacing: -0.02em;
         color: var(--inv-ink);
     }
 
     .point-desc {
-        font-size: 15.5px;
+        font-size: .9688rem;
         line-height: 1.6;
     }
 
@@ -600,10 +633,10 @@ const seo = {
     }
 
     .thanks {
-        padding-block: 112px;
+        padding-block: var(--space-section);
         display: flex;
         flex-direction: column;
-        gap: 48px;
+        gap: 3rem;
     }
 
     .thanks-head {
@@ -611,26 +644,55 @@ const seo = {
         flex-wrap: wrap;
         justify-content: space-between;
         align-items: flex-end;
-        gap: 24px;
+        gap: 1.5rem;
     }
 
     .thanks-lead {
-        font-size: 17px;
+        font-size: 1.0625rem;
         line-height: 1.6;
-        max-width: 420px;
+        max-width: 26.25rem;
     }
 
+    /*
+     * Five people never fill even rows, so the rows centre and every card keeps one width:
+     * five across, then three and two, two, two and one, or one at a time.
+     */
     .people {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
-        gap: 16px;
+        --per-row: 1;
+        --gap: var(--space-s);
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: var(--gap);
     }
 
     .person {
-        padding: 24px;
+        flex: 0 0 calc((100% - (var(--per-row) - 1) * var(--gap)) / var(--per-row));
+    }
+
+    @media (min-width: 30rem) {
+        .people {
+            --per-row: 2;
+        }
+    }
+
+    @media (min-width: 48rem) {
+        .people {
+            --per-row: 3;
+        }
+    }
+
+    @media (min-width: 75rem) {
+        .people {
+            --per-row: 5;
+        }
+    }
+
+    .person {
+        padding: 1.5rem;
         display: flex;
         flex-direction: column;
-        gap: 14px;
+        gap: .875rem;
         color: var(--body);
     }
 
@@ -639,38 +701,24 @@ const seo = {
     }
 
     .initials {
-        width: 52px;
-        height: 52px;
+        width: 3.25rem;
+        height: 3.25rem;
         border-radius: 50%;
         border: 2px solid var(--coral);
         display: grid;
         place-items: center;
-        font-size: 19px;
+        font-size: 1.1875rem;
         color: var(--accent);
     }
 
     .person-name {
-        font-size: 19px;
+        font-size: 1.1875rem;
         letter-spacing: -0.02em;
     }
 
     .person-role {
-        font-size: 14.5px;
+        font-size: .9062rem;
         line-height: 1.55;
     }
 
-    @media (max-width: 720px) {
-        .hero-grid {
-            padding-top: 40px;
-            padding-bottom: 56px;
-            gap: 32px;
-        }
-
-        .split,
-        .plugins,
-        .safety-inner,
-        .thanks {
-            padding-block: 72px;
-        }
-    }
 </style>

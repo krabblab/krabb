@@ -73,48 +73,46 @@ const filter = `version:${version.id}`;
 ---
 <Base seo={seo}>
     <DocsHeader version={version.id} />
-    <div class="scroller" data-scroller>
-        <span id="top"></span>
-        <div class="docs">
-            <DocsSidebar groups={groups} current={data.slug} version={version.id} options={options} />
-            <main id="content" class="docs-main" tabindex="-1">
-                <div class="menu-row js-only">
-                    <button type="button" class="btn btn-ghost menu" data-drawer-open aria-controls="docs-nav" aria-expanded="false">
-                        <Icon name="menu" size={18} />Menu · <span class="mono menu-version">{version.label}</span>
-                    </button>
-                </div>
-                <div class="article">
-                    <Breadcrumbs items={crumbs} />
-                    <p class="card notice" role="status" data-missing-notice hidden>That guide is not in {version.label}, so its home opened instead.</p>
-                    {version.status === 'main' && (
-                        <div class="card banner in">
-                            <p>You are reading the docs for <code class="mono">main</code>, which include unreleased changes.</p>
-                            <a href={toLatest} class="btn btn-primary small">Switch to {stable.label}</a>
-                        </div>
-                    )}
-                    {version.status === 'stable' && !version.latest && (
-                        <div class="card banner in">
-                            <p>You are reading the docs for {version.label}, an older release.</p>
-                            <a href={toLatest} class="btn btn-primary small">Switch to {stable.label}</a>
-                        </div>
-                    )}
-                    <div class:list={['title-row', { 'with-pinch': home }]}>
-                        <h1 class="display in d1 title">{home ? 'Documentation' : data.title}</h1>
-                        {home && <div class="pinch" style="width:128px" role="img" aria-label="Pinch, the Krabb mascot, waving hello" set:html={drawPinch('hello')}></div>}
+    <span id="top"></span>
+    <div class="docs">
+        <DocsSidebar groups={groups} current={data.slug} version={version.id} options={options} />
+        <main id="content" class="docs-main" tabindex="-1">
+            <div class="menu-row js-only">
+                <button type="button" class="btn btn-ghost menu" data-drawer-open aria-controls="docs-nav" aria-expanded="false">
+                    <Icon name="menu" size={18} />Menu · <span class="mono menu-version">{version.label}</span>
+                </button>
+            </div>
+            <div class="article">
+                <Breadcrumbs items={crumbs} />
+                <p class="card notice" role="status" data-missing-notice hidden>That guide is not in {version.label}, so its home opened instead.</p>
+                {version.status === 'main' && (
+                    <div class="card banner enter">
+                        <p>You are reading the docs for <code class="mono">main</code>, which include unreleased changes.</p>
+                        <a href={toLatest} class="btn btn-primary small">Switch to {stable.label}</a>
                     </div>
-                    <div class="prose body" data-pagefind-body data-pagefind-filter={filter} data-pagefind-meta={`title:${home ? 'Documentation' : data.title}`}>
-                        <slot />
+                )}
+                {version.status === 'stable' && !version.latest && (
+                    <div class="card banner enter">
+                        <p>You are reading the docs for {version.label}, an older release.</p>
+                        <a href={toLatest} class="btn btn-primary small">Switch to {stable.label}</a>
                     </div>
-                    <PrevNext prev={prev} next={next} />
-                    <p class="edit">
-                        {version.status === 'main'
-                            ? <a href={editUrl(data.path)}>Edit this page on GitHub</a>
-                            : <a href={sourceUrl(version, data.path)}>View source at {version.label}</a>}
-                    </p>
+                )}
+                <div class:list={['title-row', { 'with-pinch': home }]}>
+                    <h1 class="display enter enter-1 title">{home ? 'Documentation' : data.title}</h1>
+                    {home && <div class="pinch" style="width:8rem" role="img" aria-label="Pinch, the Krabb mascot, waving hello" set:html={drawPinch('hello')}></div>}
                 </div>
-            </main>
-            <DocsToc headings={headings} />
-        </div>
+                <div class="prose body" data-pagefind-body data-pagefind-filter={filter} data-pagefind-meta={`title:${home ? 'Documentation' : data.title}`}>
+                    <slot />
+                </div>
+                <PrevNext prev={prev} next={next} />
+                <p class="edit">
+                    {version.status === 'main'
+                        ? <a href={editUrl(data.path)}>Edit this page on GitHub</a>
+                        : <a href={sourceUrl(version, data.path)}>View source at {version.label}</a>}
+                </p>
+            </div>
+        </main>
+        <DocsToc headings={headings} />
     </div>
 </Base>
 
@@ -127,14 +125,14 @@ const filter = `version:${version.id}`;
     .docs {
         display: flex;
         flex-wrap: wrap;
-        max-width: 1440px;
+        max-width: 90rem;
         margin: 0 auto;
     }
 
     .docs-main {
-        flex: 999 1 560px;
+        flex: 999 1 35rem;
         min-width: 0;
-        padding: 40px 56px 80px;
+        padding: 2.5rem 3.5rem 5rem;
     }
 
     .docs-main:focus {
@@ -142,38 +140,38 @@ const filter = `version:${version.id}`;
     }
 
     .article {
-        max-width: 760px;
+        max-width: 47.5rem;
     }
 
     .menu-row {
         display: none;
-        margin-bottom: 20px;
+        margin-bottom: 1.25rem;
     }
 
     .menu {
         flex: 1;
-        min-height: 44px;
-        padding: 0 14px;
-        font-size: 14.5px;
+        min-height: 2.75rem;
+        padding: 0 .875rem;
+        font-size: .9062rem;
         justify-content: flex-start;
     }
 
     .menu-version {
-        font-size: 13px;
+        font-size: .8125rem;
         color: var(--muted);
     }
 
     .banner,
     .notice {
-        margin-top: 18px;
-        padding: 14px 18px;
+        margin-top: 1.125rem;
+        padding: .875rem 1.125rem;
         border-color: var(--coral);
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
-        gap: 12px;
-        font-size: 15px;
+        gap: .75rem;
+        font-size: .9375rem;
         line-height: 1.5;
         color: var(--ink);
     }
@@ -187,60 +185,60 @@ const filter = `version:${version.id}`;
     }
 
     .small {
-        min-height: 44px;
-        padding: 0 14px;
-        font-size: 14px;
+        min-height: 2.75rem;
+        padding: 0 .875rem;
+        font-size: .875rem;
     }
 
     .title-row {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 24px;
-        margin-top: 16px;
+        gap: 1.5rem;
+        margin-top: 1rem;
     }
 
     .title {
-        font-size: clamp(36px, 3.6vw, 52px);
+        font-size: clamp(2.25rem, 3.6vw, 3.25rem);
         line-height: 1;
     }
 
     .body :global(.doc-actions) {
         display: flex;
         flex-wrap: wrap;
-        gap: 10px;
-        margin: 4px 0 8px;
+        gap: .625rem;
+        margin: .25rem 0 .5rem;
     }
 
     .body :global(.doc-actions .btn) {
-        min-height: 44px;
-        padding: 0 14px;
-        font-size: 14px;
+        min-height: 2.75rem;
+        padding: 0 .875rem;
+        font-size: .875rem;
     }
 
     .body {
-        margin-top: 14px;
+        margin-top: .875rem;
     }
 
     .body :global(> p:first-of-type) {
-        font-size: 19px;
+        font-size: 1.1875rem;
         line-height: 1.6;
-        margin-bottom: 22px;
+        margin-bottom: 1.375rem;
     }
 
     .edit {
-        margin-top: 28px;
-        font-size: 14px;
+        margin-top: 1.75rem;
+        font-size: .875rem;
         color: var(--muted);
     }
 
-    @media (max-width: 960px) {
+    @media (max-width: 60rem) {
         :global(.js) .menu-row {
             display: flex;
         }
 
         .docs-main {
-            padding: 24px 20px 64px;
+            padding: 1.5rem 1.25rem 4rem;
         }
     }
 </style>

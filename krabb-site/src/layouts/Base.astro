@@ -122,6 +122,7 @@ const inlineJson = (data: unknown): string => JSON.stringify(data).replaceAll('<
 <div class={bar === 'read' ? 'readbar' : 'loadbar'} aria-hidden="true"></div>
 <slot />
 <BackToTop />
+<div class="scrollbar" aria-hidden="true" hidden><div class="scrollbar-thumb"></div></div>
 <script>
     import '../scripts/scroller.ts';
     import '../scripts/reveal.ts';

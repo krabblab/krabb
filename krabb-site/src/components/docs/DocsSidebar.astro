@@ -38,19 +38,19 @@ const { groups, current, version, options } = Astro.props;
 
 <style>
     .side {
-        flex: 1 1 260px;
-        max-width: 300px;
-        padding: 28px 20px;
+        flex: 1 1 16.25rem;
+        max-width: 18.75rem;
+        padding: 1.75rem 1.25rem;
         border-right: 1px solid var(--line);
     }
 
     .group {
-        margin-bottom: 22px;
+        margin-bottom: 1.375rem;
     }
 
     .group-title {
-        margin: 0 0 8px 12px;
-        font-size: 12px;
+        margin: 0 0 .5rem .75rem;
+        font-size: .75rem;
         letter-spacing: .08em;
         text-transform: uppercase;
         color: var(--muted);
@@ -64,10 +64,10 @@ const { groups, current, version, options } = Astro.props;
 
     .side a {
         display: block;
-        padding: 7px 12px;
-        border-radius: 8px;
+        padding: .4375rem .75rem;
+        border-radius: .5rem;
         color: var(--body);
-        font-size: 14.5px;
+        font-size: .9062rem;
     }
 
     /* Inside the link, the ring stays clear of the guides above and below. */
@@ -90,19 +90,19 @@ const { groups, current, version, options } = Astro.props;
         display: none;
         justify-content: space-between;
         align-items: center;
-        margin: -8px 0 20px;
+        margin: -.5rem 0 1.25rem;
     }
 
     .drawer-title {
-        font-size: 20px;
+        font-size: 1.25rem;
         letter-spacing: -0.02em;
     }
 
     .close {
-        width: 44px;
-        height: 44px;
+        width: 2.75rem;
+        height: 2.75rem;
         border: 1px solid var(--line2);
-        border-radius: 10px;
+        border-radius: .625rem;
         background: transparent;
         color: var(--ink);
         cursor: pointer;
@@ -121,7 +121,7 @@ const { groups, current, version, options } = Astro.props;
         display: none;
     }
 
-    @media (max-width: 960px) {
+    @media (max-width: 60rem) {
         .side {
             flex-basis: 100%;
             max-width: none;
@@ -139,9 +139,9 @@ const { groups, current, version, options } = Astro.props;
             top: 0;
             bottom: 0;
             left: 0;
-            width: min(86vw, 320px);
+            width: min(86vw, 20rem);
             z-index: 40;
-            padding-top: max(28px, env(safe-area-inset-top));
+            padding-top: max(1.75rem, env(safe-area-inset-top));
             background: var(--bg);
             overflow-y: auto;
             border-right: 1px solid var(--line);

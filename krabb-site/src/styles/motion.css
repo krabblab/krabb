@@ -27,17 +27,17 @@
     animation: float 9s ease-in-out infinite, glow 4s ease-in-out infinite;
 }
 
-.in {
+.enter {
     opacity: 0;
-    transform: translateY(18px);
+    transform: translateY(1.125rem);
     animation: rise .8s var(--ease-out) forwards;
 }
 
-.d1 { animation-delay: .1s; }
-.d2 { animation-delay: .22s; }
-.d3 { animation-delay: .34s; }
-.d4 { animation-delay: .46s; }
-.d5 { animation-delay: .58s; }
+.enter-1 { animation-delay: .1s; }
+.enter-2 { animation-delay: .22s; }
+.enter-3 { animation-delay: .34s; }
+.enter-4 { animation-delay: .46s; }
+.enter-5 { animation-delay: .58s; }
 
 .swipe {
     background: linear-gradient(var(--coral), var(--coral)) 0 92% / 0% 10% no-repeat;
@@ -70,7 +70,7 @@
 
 [data-typing] .bubble {
     opacity: 0;
-    transform: translateY(10px) scale(.97);
+    transform: translateY(.625rem) scale(.97);
     animation: rise .5s var(--ease-out) var(--d, 0s) forwards;
 }
 
@@ -95,7 +95,7 @@
 
 .marquee-track {
     display: flex;
-    gap: 12px;
+    gap: .75rem;
     width: max-content;
     animation: slide 48s linear infinite;
 }
@@ -112,7 +112,7 @@
  */
 :root.js .reveal:not(.seen) {
     opacity: 0;
-    transform: translateY(28px);
+    transform: translateY(1.75rem);
 }
 
 .reveal.seen {
@@ -136,13 +136,13 @@
 }
 
 @keyframes draw { to { stroke-dashoffset: 0; } }
-@keyframes float { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-18px) rotate(-2deg); } }
+@keyframes float { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-1.125rem) rotate(-2deg); } }
 @keyframes glow { 0%, 100% { filter: drop-shadow(0 0 0 rgba(255, 111, 44, 0)); } 50% { filter: drop-shadow(0 0 28px rgba(255, 130, 70, .45)); } }
-@keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+@keyframes rise { from { opacity: 0; transform: translateY(1.125rem); } to { opacity: 1; transform: none; } }
 @keyframes swipe { to { background-size: 100% 10%; } }
 @keyframes ping { from { transform: scale(1); opacity: .6; } to { transform: scale(2.6); opacity: 0; } }
 @keyframes typein { to { opacity: 1; } }
-@keyframes fadeline { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes fadeline { from { opacity: 0; transform: translateY(.375rem); } to { opacity: 1; transform: none; } }
 @keyframes blink { 50% { opacity: 0; } }
 @keyframes slide { to { transform: translateX(-50%); } }
 @keyframes growx { from { transform: scaleX(0); } to { transform: scaleX(1); } }
@@ -157,7 +157,7 @@
         transition: none !important;
     }
 
-    .in,
+    .enter,
     .reveal,
     .grow,
     [data-typing] .type,

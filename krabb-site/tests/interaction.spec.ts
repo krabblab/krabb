@@ -244,7 +244,7 @@ test.describe('without JavaScript', () => {
         await page.goto('/blog/soft-shell/');
 
         await expect(page.getByRole('heading', { name: 'What Ships' })).toBeVisible();
-        await expect(page.getByRole('link', { name: '← All Posts' })).toBeVisible();
+        await expect(page.getByRole('link', { name: 'All Posts' })).toBeVisible();
     });
 
     test('a docs page keeps its sidebar visible on a phone', async ({ page }) => {

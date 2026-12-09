@@ -33,3 +33,30 @@ for (const width of widths) {
         });
     }
 }
+
+test('even grids end on whole rows at every width', async ({ page }) => {
+    for (const path of ['/', '/mascot/', '/covers/']) {
+        await page.goto(path);
+
+        for (let width = 320; width <= 1600; width += 40) {
+            await page.setViewportSize({ width, height: 900 });
+
+            const uneven = await page.evaluate(() => [...document.querySelectorAll('.grid-4, .grid-3')].flatMap((grid) => {
+                const rows = new Map<number, number>();
+
+                // offsetTop ignores the entrance transforms that move items while they animate.
+                for (const item of grid.children as HTMLCollectionOf<HTMLElement>) {
+                    const top = item.offsetTop;
+
+                    rows.set(top, (rows.get(top) ?? 0) + 1);
+                }
+
+                const counts = [...rows.values()];
+
+                return counts.at(-1) === counts[0] ? [] : [`${grid.className}: ${counts.join('+')}`];
+            }));
+
+            expect(uneven, `${path} at ${width}px`).toEqual([]);
+        }
+    }
+});

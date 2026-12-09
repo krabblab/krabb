@@ -25,20 +25,20 @@ const shown = headings.filter((heading) => heading.depth === 2 || heading.depth 
 
 <style>
     .toc {
-        flex: 0 0 220px;
-        padding: 40px 24px 0 0;
+        flex: 0 0 13.75rem;
+        padding: 2.5rem 1.5rem 0 0;
     }
 
     .sticky {
         position: sticky;
         top: var(--sticky-top);
-        max-height: calc(100vh - var(--sticky-top) - 96px);
+        max-height: calc(100vh - var(--sticky-top) - 6rem);
         overflow-y: auto;
     }
 
     .title {
-        margin: 0 0 12px;
-        font-size: 13px;
+        margin: 0 0 .75rem;
+        font-size: .8125rem;
         font-weight: 600;
         color: var(--ink);
     }
@@ -51,10 +51,10 @@ const shown = headings.filter((heading) => heading.depth === 2 || heading.depth 
 
     a {
         display: block;
-        padding: 5px 0 5px 14px;
+        padding: .3125rem 0 .3125rem .875rem;
         border-left: 1px solid var(--line);
         color: var(--muted);
-        font-size: 13.5px;
+        font-size: .8438rem;
         line-height: 1.4;
     }
 
@@ -63,21 +63,21 @@ const shown = headings.filter((heading) => heading.depth === 2 || heading.depth 
     }
 
     a.sub {
-        padding-left: 26px;
+        padding-left: 1.625rem;
     }
 
     a.on {
         border-left: 2px solid var(--coral);
-        padding-left: 13px;
+        padding-left: .8125rem;
         color: var(--accent);
         font-weight: 600;
     }
 
     a.sub.on {
-        padding-left: 25px;
+        padding-left: 1.5625rem;
     }
 
-    @media (max-width: 1180px) {
+    @media (max-width: 73.75rem) {
         .toc {
             display: none;
         }

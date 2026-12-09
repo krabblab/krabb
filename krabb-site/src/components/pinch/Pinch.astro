@@ -18,7 +18,8 @@ const { pose = 'resting', size = 128, meaningful = false, class: extra } = Astro
 const label = `Pinch, the Krabb mascot, ${poses[pose].label}`;
 const attributes = meaningful ? `role="img" aria-label="${label}"` : 'aria-hidden="true"';
 const svg = drawPinch(pose).replace('<svg ', `<svg ${attributes} `);
-const width = size === 'fluid' ? undefined : `width:${size}px`;
+// In rem, so Pinch grows with the root size on ultra-wide screens.
+const width = size === 'fluid' ? undefined : `width:${size / 16}rem`;
 ---
 <div class:list={['pinch', `pinch-${pose}`, extra]} style={width} data-animate set:html={svg}></div>
 

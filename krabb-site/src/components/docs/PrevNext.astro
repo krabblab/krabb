@@ -1,4 +1,5 @@
 ---
+import Arrow from '../Arrow.astro';
 import type { NavItem } from '../../lib/docs.ts';
 
 interface Props {
@@ -12,13 +13,13 @@ const { prev, next } = Astro.props;
     <nav aria-label="Previous and next guides" class="prevnext">
         {prev ? (
             <a href={prev.href} rel="prev" class="card lift link">
-                <span class="dir">← Previous</span>
+                <span class="dir"><Arrow back /> Previous</span>
                 <span class="name">{prev.label}</span>
             </a>
         ) : <span></span>}
         {next && (
             <a href={next.href} rel="next" class="card lift link next">
-                <span class="dir">Next →</span>
+                <span class="dir">Next <Arrow /></span>
                 <span class="name">{next.label}</span>
             </a>
         )}
@@ -28,16 +29,16 @@ const { prev, next } = Astro.props;
 <style>
     .prevnext {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
-        gap: 14px;
-        margin-top: 48px;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+        gap: .875rem;
+        margin-top: 3rem;
     }
 
     .link {
-        padding: 18px 20px;
+        padding: 1.125rem 1.25rem;
         display: flex;
         flex-direction: column;
-        gap: 4px;
+        gap: .25rem;
         color: var(--body);
     }
 
@@ -47,13 +48,13 @@ const { prev, next } = Astro.props;
     }
 
     .dir {
-        font-size: 13px;
+        font-size: .8125rem;
         color: var(--muted);
     }
 
     .name {
         font-weight: 600;
         color: var(--ink);
-        font-size: 16px;
+        font-size: 1rem;
     }
 </style>

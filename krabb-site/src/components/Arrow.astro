@@ -1,0 +1,13 @@
+---
+import Icon from './Icon.astro';
+
+interface Props {
+    /** Points back, for links to a previous or parent page. */
+    back?: boolean;
+    size?: number;
+}
+
+const { back = false, size = 16 } = Astro.props;
+---
+{/* The one arrow the site uses, so every "go there" link points the same way. */}
+<span class:list={['arrow', { 'arrow-back': back }]} aria-hidden="true"><Icon name={back ? 'back' : 'arrow'} size={size} stroke={2.2} /></span>

@@ -11,6 +11,7 @@ Rust contributors never need them.
 - [Build And Check](#build-and-check)
 - [How It Fits Together](#how-it-fits-together)
 - [Extension Points](#extension-points)
+- [Styling](#styling)
 - [Budgets](#budgets)
 - [Deploy](#deploy)
 
@@ -75,6 +76,30 @@ Chromium you already have, set `CHROME_PATH` to its binary.
 | A content type | A collection in `src/content.config.ts` and one page. `CHANGELOG.md` and `ROADMAP.md` already load as pages behind `features` in `site.config.ts`, set to off. |
 | A language | Astro i18n routing is off. User-facing strings live in components and content, never in scripts, so turning it on needs no rewrite. |
 | Another host | Change only the Deploy job in `.github/workflows/site.yml`; `dist/` is plain static files. |
+
+## Styling
+
+Styles are plain CSS: global sheets in `src/styles/` and scoped `<style>` blocks in components.
+
+- **Tokens.** `tokens.css` holds the palette and fluid scales: type steps `--step--2` to
+  `--step-6`, spacing `--space-3xs` to `--space-section`, radii `--radius-*`, `--tap` (the
+  smallest target), `--wrap`, and `--gutter`. Steps grow with the viewport through `clamp()`,
+  so sizes need no breakpoints. Reach for a token before a raw value.
+- **Units.** Sizes are in `rem`, so they follow the reader's font size. Only hairlines (1 to
+  2 px), shadows, and `999px` pill radii stay in `px`; Pinch's `pinch.css` uses SVG units.
+  Breakpoints are in `rem` too: `30rem` (480 px), `45rem` (720 px), `48rem` (768 px), `64rem`
+  (1024 px), `75rem` (1200 px).
+- **Ultra-wide.** From `120rem` (1920 px) the root size grows to 18 px, and to 20 px from
+  `160rem` (2560 px), so the whole page scales with it.
+- **Layout.** `.wrap` centres a page-wide column. `.grid-4` (four, two, or one across) and
+  `.grid-3` (three or one) keep grids in whole rows; set `--grid-gap` for their gap.
+- **Names.** Global utilities are short and generic (`.wrap`, `.display`, `.eyebrow`,
+  `.mono`, `.sr-only`, `.js-only`, `.hide-sm`). Shared components use a block name with
+  hyphenated variants and parts (`.btn`, `.btn-primary`, `.nav-link`, `.tab-list`). Scoped
+  classes name the part inside their block (`.hero-title`, `.cover-kick`). Motion utilities
+  say what moves: `.enter` with `.enter-1` to `.enter-5` for staggered entrances, `.reveal`
+  and `.grow` once a block is reached, `.lift`, `.float`, `.glow`. State lives in attributes
+  (`aria-*`, `data-*`), not in classes.
 
 ## Budgets
 

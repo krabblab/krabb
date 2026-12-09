@@ -19,7 +19,7 @@ const name = codename(release);
         <div class="wrap row">
             <span>© 2026 Krabblab. Code under Apache-2.0.</span>
             <nav aria-label="Footer" class="row-links">
-                {site.compactFooter.map((link) => <a href={link.href} class="nlink">{link.label}</a>)}
+                {site.compactFooter.map((link) => <a href={link.href} class="nav-link">{link.label}</a>)}
             </nav>
         </div>
     ) : (
@@ -39,7 +39,7 @@ const name = codename(release);
                 {site.footer.map((column) => (
                     <nav aria-label={column.title} class="column">
                         <p class="eyebrow heading">{column.title}</p>
-                        {column.links.map((link) => <a href={link.href} class="nlink">{link.label}</a>)}
+                        {column.links.map((link) => <a href={link.href} class="nav-link">{link.label}</a>)}
                     </nav>
                 ))}
             </div>
@@ -63,50 +63,67 @@ const name = codename(release);
         overflow: hidden;
     }
 
+    /* The about block leads; the three link columns share a row under it, or beside it when wide. */
     .columns {
-        padding-top: 80px;
-        display: flex;
-        flex-wrap: wrap;
-        gap: 48px;
+        padding-top: var(--space-2xl);
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: var(--space-xl) var(--space-l);
     }
 
     .about {
+        grid-column: 1 / -1;
         display: flex;
         flex-direction: column;
-        gap: 18px;
-        flex: 2 1 320px;
+        gap: 1.125rem;
         min-width: 0;
+    }
+
+    @media (min-width: 64rem) {
+        .columns {
+            grid-template-columns: 2fr repeat(3, minmax(0, 1fr));
+        }
+
+        .about {
+            grid-column: auto;
+        }
+    }
+
+    @media (max-width: 27rem) {
+        .columns {
+            grid-template-columns: minmax(0, 1fr);
+        }
     }
 
     .brand {
         display: flex;
         align-items: center;
-        gap: 12px;
+        gap: .75rem;
     }
 
     .word {
-        font-size: 28px;
+        font-size: 1.75rem;
         letter-spacing: -0.03em;
     }
 
     .lead {
-        font-size: 16px;
+        font-size: 1rem;
         line-height: 1.6;
-        max-width: 340px;
+        max-width: 21.25rem;
     }
 
     .status {
         display: flex;
         align-items: center;
-        gap: 10px;
-        margin-top: 6px;
-        font-size: 13px;
+        gap: .625rem;
+        margin-top: .375rem;
+        font-size: .8125rem;
         color: var(--muted);
     }
 
     .dot {
-        width: 8px;
-        height: 8px;
+        width: .5rem;
+        height: .5rem;
         border-radius: 50%;
         background: var(--coral);
     }
@@ -114,58 +131,68 @@ const name = codename(release);
     .column {
         display: flex;
         flex-direction: column;
-        gap: 12px;
-        font-size: 15px;
-        flex: 1 1 160px;
+        gap: .75rem;
+        font-size: var(--step--1);
+        min-width: 0;
     }
 
-    .column .nlink {
+    .column .nav-link {
         align-self: flex-start;
     }
 
     .heading {
         color: var(--muted);
-        margin-bottom: 6px;
+        margin-bottom: .375rem;
     }
 
     .bottom {
-        margin-top: 64px;
-        padding-block: 24px;
+        margin-top: 4rem;
+        padding-block: 1.5rem;
         border-top: 1px solid var(--line);
         display: flex;
         flex-wrap: wrap;
         justify-content: space-between;
-        gap: 16px;
-        font-size: 13.5px;
+        gap: 1rem;
+        font-size: .8438rem;
         color: var(--muted);
     }
 
     .row {
-        padding-top: 40px;
-        padding-bottom: 24px;
+        padding-top: 2.5rem;
+        padding-bottom: 1.5rem;
         display: flex;
         flex-wrap: wrap;
         justify-content: space-between;
         align-items: center;
-        gap: 24px;
-        font-size: 14px;
+        gap: 1.5rem;
+        font-size: .875rem;
         color: var(--muted);
     }
 
     .row-links {
         display: flex;
         flex-wrap: wrap;
-        gap: 24px;
+        gap: var(--space-xs) var(--space-l);
+    }
+
+    /* On narrow screens the row centres, so a short last line still looks deliberate. */
+    @media (max-width: 45rem) {
+        .row,
+        .row-links {
+            justify-content: center;
+            text-align: center;
+        }
     }
 
     /*
-     * The wordmark and Pinch take turns peeking over the footer's edge, which cuts each in
-     * half: the one on show rises away as the other rises in from below.
+     * The wordmark and Pinch take turns at the foot of the page: the one on show rises away
+     * as the other rises in from below.
      */
     .swap {
-        --size: clamp(96px, 24vw, 340px);
+        --size: clamp(6rem, 24vw, 21.25rem);
         position: relative;
-        height: calc(var(--size) * .37);
+        height: calc(var(--size) * .76);
+        margin-block: var(--space-l);
         overflow: hidden;
     }
 
@@ -178,7 +205,7 @@ const name = codename(release);
     }
 
     .giant {
-        bottom: calc(var(--size) * -.36);
+        bottom: calc(var(--size) * .02);
         height: calc(var(--size) * .72);
         width: auto;
         max-width: none;
@@ -186,7 +213,7 @@ const name = codename(release);
     }
 
     .peek {
-        bottom: calc(var(--size) * -154 / 210 / 2);
+        bottom: 0;
         width: var(--size);
         line-height: 0;
         animation-delay: -4.5s;

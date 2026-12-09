@@ -20,7 +20,7 @@ const { version } = Astro.props;
                 <Logo size={22} />
                 <span class="display word">krabb</span>
             </a>
-            <a href="/docs/" class="mono tag">docs</a>
+            <a href="/docs/" class="section-tag">Docs</a>
         </div>
         <nav aria-label="Main" class="nav">
             <button type="button" class="js-only palette-open" data-palette-open aria-keyshortcuts="Control+K Meta+K">
@@ -30,7 +30,7 @@ const { version } = Astro.props;
             </button>
             {/* Runs while the page parses, so Mac readers see ⌘ K from the first paint. */}
             <script is:inline>(()=>{const b=document.currentScript.previousElementSibling;const p=navigator.userAgentData?.platform||navigator.platform||'';if(/mac|iphone|ipad/i.test(p))b.querySelector('[data-modifier]').textContent='⌘'})()</script>
-            <a href="/blog/" class="nlink hide-sm">Blog</a>
+            <a href="/blog/" class="nav-link hide-sm">Blog</a>
             <ThemeToggle />
             <GitHubLink />
             <MobileMenu id="docs-menu" links={site.header} current="/docs/" />
@@ -58,60 +58,52 @@ const { version } = Astro.props;
 
     .bar {
         position: relative;
-        max-width: 1440px;
+        max-width: 90rem;
         margin: 0 auto;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 16px;
-        padding: 12px max(20px, env(safe-area-inset-left));
+        gap: 1rem;
+        padding: .75rem max(1.25rem, env(safe-area-inset-left));
     }
 
     .brand-row {
         display: flex;
         align-items: center;
-        gap: 14px;
+        gap: .875rem;
         flex: none;
     }
 
     .brand {
         display: flex;
         align-items: center;
-        gap: 10px;
-        min-height: 44px;
+        gap: .625rem;
+        min-height: 2.75rem;
     }
 
     .word {
-        font-size: 22px;
+        font-size: 1.375rem;
         letter-spacing: -0.03em;
-    }
-
-    .tag {
-        padding: 3px 9px;
-        border-radius: 999px;
-        border: 1px solid var(--line2);
-        font-size: 12px;
-        color: var(--muted);
     }
 
     .nav {
         display: flex;
         align-items: center;
-        gap: 16px;
-        font-size: 15px;
+        gap: 1rem;
+        font-size: .9375rem;
         font-weight: 500;
     }
 
-    .nav .nlink {
-        min-height: 44px;
+    .nav .nav-link {
+        min-height: 2.75rem;
         display: inline-flex;
         align-items: center;
-        background-position: 0 calc(100% - 10px);
+        background-position: 0 calc(100% - .625rem);
     }
 
     .icon-btn {
-        width: 44px;
-        min-height: 44px;
+        width: 2.75rem;
+        min-height: 2.75rem;
         padding: 0;
         justify-content: center;
     }
@@ -119,14 +111,14 @@ const { version } = Astro.props;
     .palette-open {
         display: inline-flex;
         align-items: center;
-        gap: 8px;
-        min-height: 44px;
-        padding: 0 8px 0 12px;
+        gap: .5rem;
+        min-height: 2.75rem;
+        padding: 0 .5rem 0 .75rem;
         font: inherit;
-        font-size: 14.5px;
+        font-size: .9062rem;
         font-weight: 500;
         border: 1px solid var(--line);
-        border-radius: 12px;
+        border-radius: .75rem;
         background: var(--bg2);
         color: var(--muted);
         cursor: pointer;
@@ -139,12 +131,12 @@ const { version } = Astro.props;
     }
 
     .palette-label {
-        margin-right: 14px;
+        margin-right: .875rem;
     }
 
     .keys {
         display: inline-flex;
-        gap: 3px;
+        gap: .1875rem;
         font: inherit;
     }
 
@@ -152,26 +144,26 @@ const { version } = Astro.props;
     .keys kbd {
         display: grid;
         place-items: center;
-        min-width: 22px;
-        height: 22px;
-        padding: 0 5px;
+        min-width: 1.375rem;
+        height: 1.375rem;
+        padding: 0 .3125rem;
         border: 1px solid var(--line2);
         border-bottom-width: 2px;
-        border-radius: 6px;
+        border-radius: .375rem;
         background: var(--card);
         color: var(--body);
         font-family: var(--font-body);
-        font-size: 11.5px;
+        font-size: .7188rem;
         font-weight: 600;
         line-height: 1;
     }
 
     .palette {
-        width: min(640px, calc(100vw - 24px));
+        width: min(40rem, calc(100vw - 1.5rem));
         margin: 12vh auto auto;
-        padding: 16px;
+        padding: 1rem;
         border: 1px solid var(--line2);
-        border-radius: 16px;
+        border-radius: 1rem;
         background: var(--card);
         color: var(--body);
         box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .6);
@@ -186,12 +178,12 @@ const { version } = Astro.props;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        margin-bottom: 12px;
+        margin-bottom: .75rem;
     }
 
     .palette-title {
         margin: 0;
-        font-size: 12px;
+        font-size: .75rem;
         letter-spacing: .08em;
         text-transform: uppercase;
         color: var(--muted);
@@ -200,11 +192,11 @@ const { version } = Astro.props;
     .palette-close {
         display: grid;
         place-items: center;
-        width: 40px;
-        height: 40px;
-        margin: -8px -8px -8px 0;
+        width: 2.5rem;
+        height: 2.5rem;
+        margin: -.5rem -.5rem -.5rem 0;
         border: 0;
-        border-radius: 10px;
+        border-radius: .625rem;
         background: transparent;
         color: var(--muted);
         cursor: pointer;
@@ -220,17 +212,17 @@ const { version } = Astro.props;
     }
 
     /* Small screens keep search and the menu button; the rest lives in the menu. */
-    @media (max-width: 720px) {
-        .nav .nlink,
+    @media (max-width: 45rem) {
+        .nav .nav-link,
         .nav > :global(.seg),
         .nav > :global(.github) {
             display: none;
         }
     }
 
-    @media (max-width: 720px) {
+    @media (max-width: 45rem) {
         .palette-open {
-            width: 44px;
+            width: 2.75rem;
             padding: 0;
             justify-content: center;
         }
@@ -251,23 +243,18 @@ const { version } = Astro.props;
         }
 
         .palette {
-            margin-top: 12px;
+            margin-top: .75rem;
         }
     }
 
-    @media (max-width: 400px) {
-        .tag {
-            display: none;
-        }
-    }
 
-    @media (max-width: 720px) {
+    @media (max-width: 45rem) {
         .nav {
-            gap: 10px;
+            gap: .625rem;
         }
 
         .bar {
-            gap: 10px;
+            gap: .625rem;
         }
     }
 </style>

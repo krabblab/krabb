@@ -9,78 +9,66 @@
 }
 
 html {
-    --sticky-top: 96px;
+    --sticky-top: 6rem;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll) transparent;
+    scroll-padding-top: 5.5rem;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
 }
 
-html,
-.scroller {
-    scrollbar-width: thin;
-    scrollbar-color: var(--scroll) transparent;
-    scroll-padding-top: 88px;
-}
-
-html:hover,
-.scroller:hover {
+html:hover {
     scrollbar-color: var(--coral) transparent;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-    html,
-    .scroller {
+    html {
         scroll-behavior: smooth;
     }
 }
 
 /*
- * With a mouse, the header stays out of the scrolling area, so the scrollbar starts below it
- * instead of running past it. Touch screens keep the page scroll: their scrollbars overlay the
- * page, and the address bar can still slide away. scroller.ts keeps keys and scripts working.
+ * With a mouse, the page draws its own scrollbar, so it can start under the sticky header
+ * while content still scrolls beneath the header's glass. scroller.ts sizes and drags it;
+ * without JavaScript the browser's own scrollbar stays.
  */
+.scrollbar {
+    display: none;
+}
+
 @media (hover: hover) and (pointer: fine) {
-    html {
-        --sticky-top: 24px;
-        height: 100%;
-        overflow: hidden;
+    :root.js {
+        scrollbar-width: none;
     }
 
-    body {
-        height: 100%;
-        min-height: 0;
-        display: flex;
-        flex-direction: column;
+    :root.js::-webkit-scrollbar {
+        display: none;
     }
 
-    body > :not(.scroller) {
-        flex: none;
-    }
-
-    .scroller {
-        flex: 1;
-        min-height: 0;
-        overflow-y: auto;
-        overflow-x: clip;
-        scroll-padding-top: 24px;
-    }
-
-    /* Content fades as it slides under the header, the scrolling box's take on a glass bar. */
-    .scroller::before {
-        content: "";
-        position: sticky;
-        top: 0;
-        z-index: 9;
+    :root.js .scrollbar:not([hidden]) {
+        position: fixed;
+        z-index: 40;
+        top: var(--track-top, 4.5rem);
+        right: 0;
+        bottom: 2px;
         display: block;
-        height: 28px;
-        margin-bottom: -28px;
-        background: linear-gradient(var(--bg), transparent);
-        opacity: 0;
-        transition: opacity .3s ease;
-        pointer-events: none;
+        width: .75rem;
     }
 
-    :root[data-moved] .scroller::before {
-        opacity: 1;
+    .scrollbar-thumb {
+        position: absolute;
+        top: 0;
+        right: 2px;
+        width: .375rem;
+        border-radius: 999px;
+        background: var(--scroll);
+        transition: width .15s ease, background-color .15s ease;
+    }
+
+    .scrollbar:hover .scrollbar-thumb,
+    .scrollbar[data-dragging] .scrollbar-thumb {
+        width: .5rem;
+        background: var(--coral);
     }
 }
 
@@ -89,7 +77,20 @@ html:hover,
  * sideways instead of squeezing the page apart.
  */
 html {
-    min-width: 320px;
+    min-width: 20rem;
+}
+
+/* Ultra-wide screens are read from further away: a larger root size scales every rem. */
+@media (min-width: 120rem) {
+    html {
+        font-size: 112.5%;
+    }
+}
+
+@media (min-width: 160rem) {
+    html {
+        font-size: 125%;
+    }
 }
 
 body {
@@ -129,7 +130,7 @@ a:hover {
 :focus-visible {
     outline: 2px solid var(--coral);
     outline-offset: 2px;
-    border-radius: 4px;
+    border-radius: .25rem;
 }
 
 h1,
@@ -137,6 +138,18 @@ h2,
 h3,
 p {
     margin: 0;
+}
+
+/* Headings break into even lines; paragraphs avoid a lone word on their last line. */
+h1,
+h2,
+h3 {
+    text-wrap: balance;
+}
+
+p,
+li {
+    text-wrap: pretty;
 }
 
 button {
@@ -155,14 +168,14 @@ code {
 main > section + section,
 .site-footer {
     content-visibility: auto;
-    contain-intrinsic-size: auto 900px;
+    contain-intrinsic-size: auto 56.25rem;
 }
 
 .wrap {
     width: 100%;
     max-width: var(--wrap);
     margin-inline: auto;
-    padding-inline: max(32px, env(safe-area-inset-left));
+    padding-inline: max(var(--gutter), env(safe-area-inset-left), env(safe-area-inset-right));
 }
 
 .display {
@@ -175,7 +188,7 @@ main > section + section,
 
 .eyebrow {
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: .8125rem;
     letter-spacing: .08em;
     text-transform: uppercase;
     color: var(--accent);
@@ -197,11 +210,11 @@ main > section + section,
 
 .skip {
     position: fixed;
-    top: 8px;
-    left: 8px;
+    top: .5rem;
+    left: .5rem;
     z-index: 100;
-    padding: 10px 16px;
-    border-radius: 10px;
+    padding: .625rem 1rem;
+    border-radius: .625rem;
     background: var(--coral);
     color: var(--slate);
     font-weight: 600;
@@ -222,11 +235,7 @@ main > section + section,
     display: none !important;
 }
 
-@media (max-width: 720px) {
-    .wrap {
-        padding-inline: max(20px, env(safe-area-inset-left));
-    }
-
+@media (max-width: 45rem) {
     .hide-sm {
         display: none !important;
     }
@@ -245,15 +254,7 @@ main > section + section,
         display: none !important;
     }
 
-    html,
-    body,
-    .scroller {
-        height: auto;
-        overflow: visible;
-    }
-
     body {
-        display: block;
         background: #fff;
         color: #000;
     }

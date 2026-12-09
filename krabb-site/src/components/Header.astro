@@ -11,16 +11,22 @@ const current = (href: string): 'page' | undefined =>
     href.startsWith('/') && href !== '/' && !href.includes('#') && path.startsWith(href) ? 'page' : undefined;
 
 const currentHref = site.header.find((link) => current(link.href))?.href;
+
+// The blog names itself beside the logo, as the docs do.
+const section = path.startsWith('/blog/') ? { label: 'Blog', href: '/blog/' } : undefined;
 ---
 <header class="site-header">
     <div class="wrap bar">
-        <a href="/" class="brand" aria-label="Krabb home">
-            <Logo />
-            <span class="display word">krabb</span>
-        </a>
+        <div class="brand-row">
+            <a href="/" class="brand" aria-label="Krabb home">
+                <Logo />
+                <span class="display word">krabb</span>
+            </a>
+            {section && <a href={section.href} class="section-tag">{section.label}</a>}
+        </div>
         <nav aria-label="Main" class="nav">
             {site.header.map((link) => (
-                <a href={link.href} class:list={['nlink', { 'hide-sm': link.wide }]} aria-current={current(link.href)}>{link.label}</a>
+                <a href={link.href} class:list={['nav-link', { wide: link.wide }]} aria-current={current(link.href)}>{link.label}</a>
             ))}
             <ThemeToggle />
             <GitHubLink />
@@ -44,41 +50,54 @@ const currentHref = site.header.find((link) => current(link.href))?.href;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 16px;
-        padding-block: 14px;
+        gap: 1rem;
+        padding-block: .875rem;
+    }
+
+    .brand-row {
+        display: flex;
+        align-items: center;
+        gap: .875rem;
+        flex: none;
     }
 
     .brand {
         display: flex;
         align-items: center;
-        gap: 12px;
-        min-height: 44px;
-        flex: none;
+        gap: .75rem;
+        min-height: 2.75rem;
     }
 
     .word {
-        font-size: 25px;
+        font-size: 1.5625rem;
         letter-spacing: -0.03em;
     }
 
     .nav {
         display: flex;
         align-items: center;
-        gap: 24px;
-        font-size: 15px;
+        gap: 1.5rem;
+        font-size: .9375rem;
         font-weight: 500;
     }
 
-    .nav .nlink {
-        min-height: 44px;
+    .nav .nav-link {
+        min-height: 2.75rem;
         display: inline-flex;
         align-items: center;
-        background-position: 0 calc(100% - 10px);
+        background-position: 0 calc(100% - .625rem);
+    }
+
+    /* Mid-size screens drop the secondary links first, so the bar never runs out of room. */
+    @media (max-width: 60rem) {
+        .nav .wide {
+            display: none;
+        }
     }
 
     /* Small screens keep the logo and the menu button; the rest lives in the menu. */
-    @media (max-width: 720px) {
-        .nav .nlink,
+    @media (max-width: 45rem) {
+        .nav .nav-link,
         .nav > :global(.seg),
         .nav > :global(.github) {
             display: none;
