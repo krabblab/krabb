@@ -3406,7 +3406,7 @@ fn version(json: bool) {
     let label = version_label();
 
     match name {
-        Some(name) => println!("{NAME} {label} {}", channel::described(name)),
+        Some(name) => println!("{NAME} {label} on {name}"),
         None => println!("{NAME} {label}"),
     }
 }

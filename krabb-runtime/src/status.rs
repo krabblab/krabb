@@ -486,7 +486,7 @@ pub(crate) fn status_text(value: &serde_json::Value, installed: usize) -> String
     let mut version = krabb_text::commit::labeled(version, value["commit"].as_str());
 
     if let Some(channel) = value["channel"].as_str() {
-        version = format!("{version} {}", crate::channel::described(channel));
+        version = format!("{version} on {channel}");
     }
 
     let mut output = format!("Krabb {version} {headline}\n{}", format_tree(&parts));

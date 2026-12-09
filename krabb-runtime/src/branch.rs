@@ -41,16 +41,29 @@ struct Folders {
 }
 
 fn folders(root: &Path) -> Folders {
-    let layout = krabb_file::Layout::of(root);
-    let folder = layout.cache().join("branch");
-    let retired = layout.cache().join("edge");
-
-    // The retired edge channel kept its clone here; taking it over saves a fresh clone and build.
-    if !folder.exists() && retired.is_dir() {
-        let _ = std::fs::rename(&retired, &folder);
-    }
+    let folder = krabb_file::Layout::of(root).cache().join("branch");
 
     Folders { clone: folder.join("source"), target: folder.join("target") }
+}
+
+/// Takes over the folder the retired edge channel kept its clone in, which saves a fresh clone
+/// and build. When it cannot move, such as with a file open in it on Windows, it goes instead,
+/// since a fresh clone takes its place and its build output alone can be gigabytes.
+fn take_over(root: &Path) -> Result<(), PluginError> {
+    let cache = krabb_file::Layout::of(root).cache().to_path_buf();
+    let retired = cache.join("edge");
+
+    if !retired.is_dir() {
+        return Ok(());
+    }
+
+    if !cache.join("branch").exists() && std::fs::rename(&retired, cache.join("branch")).is_ok() {
+        return Ok(());
+    }
+
+    std::fs::remove_dir_all(&retired)?;
+
+    Ok(())
 }
 
 /// Whether this installation builds a branch: mainline or next.
@@ -80,10 +93,37 @@ pub(crate) fn leaving(record: &crate::channel::Record) -> String {
     )
 }
 
-/// The diverged-branch refusal, with the commands that reinstall from the same channel.
-pub(crate) fn diverged(channel: crate::channel::Channel) -> String {
-    let branch = channel.branch().unwrap_or("main");
+/// Why adopting CHANNEL over the RECORDED one is refused, if it is. An installer records the
+/// channel of a fresh installation, so the hidden command never moves an existing one between
+/// published releases and source builds, nor a source build between main and next, which are
+/// different release lines.
+fn refusal(
+    recorded: Option<&crate::channel::Record>,
+    channel: crate::channel::Channel,
+    clone: bool,
+) -> Option<String> {
+    if !channel.local() && clone {
+        return Some("Only mainline and next keep a clone.".to_string());
+    }
 
+    let recorded = recorded?;
+
+    if !channel.local() {
+        return recorded.channel.local().then(|| leaving(recorded));
+    }
+
+    if !recorded.channel.local() {
+        return Some(format!(
+            "{} installs only where Krabb is not, so uninstall Krabb first.",
+            channel.as_str()
+        ));
+    }
+
+    (recorded.channel != channel).then(|| leaving(recorded))
+}
+
+/// The diverged-branch refusal for CHANNEL's BRANCH, with the commands that reinstall from it.
+pub(crate) fn diverged(channel: crate::channel::Channel, branch: &str) -> String {
     format!(
         "The newest commit on {branch} does not build on the installed one, as after a rebase or \
          a force push, and {} only moves forward.\nReinstall Krabb from {branch} to follow it \
@@ -114,37 +154,18 @@ pub(crate) fn adopt(
 ) -> Result<(), PluginError> {
     use crate::channel::Record;
 
-    // An installer records the channel of a fresh installation, so the hidden command never
-    // moves an existing one between published releases and source builds.
     let recorded = crate::channel::path()?.is_file().then(crate::channel::current).transpose()?;
-    let was_source = recorded.as_ref().map(|record| record.channel.local());
+
+    if let Some(reason) = refusal(recorded.as_ref(), channel, clone.is_some()) {
+        return Err(reason.into());
+    }
 
     if !channel.local() {
-        if clone.is_some() {
-            return Err("Only mainline and next keep a clone.".into());
-        }
-
-        if let Some(record) = recorded.filter(|record| record.channel.local()) {
-            return Err(leaving(&record).into());
-        }
-
         return crate::channel::save(&Record { channel });
     }
 
-    if was_source == Some(false) {
-        return Err(format!(
-            "{} installs only where Krabb is not, so uninstall Krabb first.",
-            channel.as_str()
-        )
-        .into());
-    }
-
-    // A source build stays on its branch: main and next are different release lines.
-    if let Some(record) = recorded.filter(|record| record.channel != channel) {
-        return Err(leaving(&record).into());
-    }
-
     allowed()?;
+    take_over(root)?;
 
     let Some(clone) = clone else {
         return Err(format!("{} needs the clone it was built from.", channel.as_str()).into());
@@ -244,6 +265,7 @@ pub(crate) fn tools() -> Result<(), PluginError> {
 /// branch's newest commit.
 pub(crate) fn fetch(root: &Path, branch: &str) -> Result<String, PluginError> {
     allowed()?;
+    take_over(root)?;
 
     let clone = folders(root).clone;
 
@@ -570,6 +592,44 @@ mod tests {
     }
 
     #[test]
+    fn adopting_never_moves_an_installation_between_release_lines() {
+        use crate::channel::{Channel, Record};
+
+        let mainline = Record { channel: Channel::Mainline };
+        let stable = Record { channel: Channel::Stable };
+
+        assert_eq!(refusal(None, Channel::Next, true), None);
+        assert_eq!(refusal(Some(&mainline), Channel::Mainline, true), None);
+        assert_eq!(refusal(Some(&stable), Channel::Unstable, false), None);
+
+        assert!(refusal(None, Channel::Stable, true).unwrap().contains("keep a clone"));
+        assert!(refusal(Some(&mainline), Channel::Next, true).is_some());
+        assert!(refusal(Some(&mainline), Channel::Stable, false).is_some());
+        assert!(refusal(Some(&stable), Channel::Mainline, true).unwrap().contains("uninstall"));
+    }
+
+    #[test]
+    fn the_retired_edge_folder_is_taken_over_or_removed() {
+        let root = crate::archive::temp("krabb-branch").unwrap();
+        let cache = krabb_file::Layout::of(&root).cache().to_path_buf();
+
+        std::fs::create_dir_all(cache.join("edge/source/.git")).unwrap();
+        take_over(&root).unwrap();
+
+        assert!(cache.join("branch/source/.git").is_dir());
+        assert!(!cache.join("edge").exists());
+
+        // With the new folder already in use, the old one only takes space, so it goes.
+        std::fs::create_dir_all(cache.join("edge/target")).unwrap();
+        take_over(&root).unwrap();
+
+        assert!(cache.join("branch/source/.git").is_dir());
+        assert!(!cache.join("edge").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_built_plugin_records_its_commit_at_the_top_of_its_manifest() {
         let manifest = "id = \"tools\"\nversion = \"0.1.0\"\n\n[protocol]\nmajor = 0\nminor = 3\n";
         let stamped = stamped(manifest, "1a2b3c4d").unwrap();
@@ -589,7 +649,7 @@ mod tests {
         assert!(text.contains("KRABB_CHANNEL"));
         assert!(text.contains("keeps your home"));
 
-        let diverged = diverged(crate::channel::Channel::Mainline);
+        let diverged = diverged(crate::channel::Channel::Mainline, "main");
 
         assert!(diverged.contains("on main"));
         assert!(diverged.contains("mainline"));

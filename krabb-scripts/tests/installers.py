@@ -306,6 +306,8 @@ class Installers(unittest.TestCase):
             ({'KRABB_CHANNEL': 'mainline'}, 'leave KRABB_VERSION unset'),
             ({'KRABB_CHANNEL': 'next'}, 'leave KRABB_VERSION unset'),
             ({'KRABB_CHANNEL': 'edge'}, 'The edge channel is now mainline'),
+            ({'KRABB_CHANNEL': 'mainline', 'KRABB_VERSION': '', 'KRABB_REF': 'main'},
+             "'main' is not a commit"),
         ]
 
         for env, message in cases:

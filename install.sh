@@ -173,7 +173,7 @@ if [ -n "$branch" ]; then
 
     if [ -n "$commit" ]; then
         case "$commit" in
-            *[!0-9a-f]*) die "'$commit' is not a commit; use its hexadecimal digits." ;;
+            *[!0-9a-f]*) die "'$commit' is not a commit; use 7 to 40 of its hexadecimal digits." ;;
         esac
 
         [ "${#commit}" -ge 7 ] && [ "${#commit}" -le 40 ] || \
@@ -208,10 +208,21 @@ if [ -n "$branch" ]; then
     daemon="$source/target/release/krabb-daemon"
     place
 
-    # Without its record the build would follow a published channel, so it does not stay. A
-    # commit from before mainline and next knows them as the edge channel on their branch.
-    if ! "$prefix/bin/krabb" update --adopt "$channel" --source "$source" 2>/dev/null &&
-        ! "$prefix/bin/krabb" update --adopt edge --branch "$branch" --source "$source"; then
+    status=0
+    "$prefix/bin/krabb" update --adopt "$channel" --source "$source" 2>"$tmp/adopt" || status=$?
+
+    # A commit from before mainline and next rejects their names as a usage error, exit 2, and
+    # knows them as the edge channel on their branch; any other answer is shown as it is.
+    if [ "$status" -eq 2 ]; then
+        status=0
+        "$prefix/bin/krabb" update --adopt edge --branch "$branch" --source "$source" ||
+            status=$?
+    else
+        cat "$tmp/adopt" >&2
+    fi
+
+    # Without its record the build would follow a published channel, so it does not stay.
+    if [ "$status" -ne 0 ]; then
         rm -f "$prefix/bin/krabb" "$prefix/bin/krabb-daemon"
         die 'Krabb could not keep the clone it was built from, so it was removed again; try again.'
     fi

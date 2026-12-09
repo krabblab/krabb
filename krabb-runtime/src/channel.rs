@@ -107,11 +107,6 @@ impl Record {
     }
 }
 
-/// How Krabb names the channel after its version.
-pub(crate) fn described(channel: &str) -> String {
-    format!("on {channel}")
-}
-
 /// Where the installation whose binaries are in FOLDER records its channel.
 pub(crate) fn path_in(folder: &Path) -> PathBuf {
     folder.join(FILE)
@@ -309,9 +304,12 @@ mod tests {
     }
 
     #[test]
-    fn the_channel_follows_the_version() {
-        assert_eq!(described("unstable"), "on unstable");
-        assert_eq!(described("mainline"), "on mainline");
+    fn the_edge_channel_names_only_main_and_next() {
+        assert_eq!(Channel::named("edge", Some("main")), Some(Channel::Mainline));
+        assert_eq!(Channel::named("edge", Some("next")), Some(Channel::Next));
+        assert_eq!(Channel::named("edge", Some("feature")), None);
+        assert_eq!(Channel::named("edge", None), None);
+        assert_eq!(Channel::named("mainline", Some("main")), None);
     }
 
     #[test]

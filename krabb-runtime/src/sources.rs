@@ -98,11 +98,10 @@ pub(crate) fn link_recorded(
 
     // A branch build lays a plugin out where its next build replaces it, so a link would break.
     if linked && crate::branch::plugin(&origin).is_some() {
-        return Err(
-            "Mainline and next build official plugins themselves, so install them without \
-                    --link."
-                .into(),
-        );
+        let reason = "Mainline and next build official plugins themselves, so install them \
+                      without --link.";
+
+        return Err(reason.into());
     }
 
     let root = resolve_at(home_root, &origin, source.revision.as_deref())?;

@@ -34,8 +34,9 @@ pub(super) struct Artifact {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
     /// Whether a branch build made the plugin, so `file` is its unpacked folder and the plugin
-    /// records that a branch build makes it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// records that a branch build makes it. The plan passes between releases, and those from
+    /// the edge channel's time name this `edge`.
+    #[serde(default, alias = "edge", skip_serializing_if = "std::ops::Not::not")]
     pub built: bool,
 }
 
@@ -132,7 +133,8 @@ pub(super) fn prepare(
     Ok(staged)
 }
 
-/// Stages what a branch build made: Krabb laid out as a release archive unpacks, and each plugin's folder.
+/// Stages what a branch build made: Krabb laid out as a release archive unpacks, and each
+/// plugin's folder.
 pub(super) fn built(root: &Path, build: &crate::branch::Build) -> Result<Staged, PluginError> {
     let dir = state(root).join(format!("v{}", build.version));
 
@@ -351,7 +353,8 @@ pub(super) fn readable(root: &Path, staged: &mut Staged, lock: &Lock) -> Result<
     Ok(())
 }
 
-/// Rejects installed plugins that the branch build did not make and the new host cannot load, before
+/// Rejects installed plugins that the branch build did not make and the new host cannot load,
+/// before
 /// anything is replaced.
 pub(super) fn loadable(
     staged: &Staged,

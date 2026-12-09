@@ -203,19 +203,29 @@ function Install-FromSource([string] $Tmp) {
     Install-Binaries (Join-Path $release "krabb.exe") (Join-Path $release "krabb-daemon.exe") `
         (Join-Path $release "krabb-launcher.exe")
 
-    # A commit from before mainline and next knows them as the edge channel on their branch.
     $krabb = Join-Path $bin "krabb.exe"
-    $adopted = $false
+    $preference = $ErrorActionPreference
 
-    foreach ($arguments in @(@("--adopt", $channel), @("--adopt", "edge", "--branch", $branch))) {
-        try {
-            & $krabb update @arguments --source $source 2>$null
-            $adopted = $LASTEXITCODE -eq 0
-        } catch {
-            $adopted = $false
+    # Windows PowerShell stops on a native command's stderr under Stop, so the answer is read
+    # whole instead and judged by its exit code.
+    $ErrorActionPreference = "Continue"
+    try {
+        $answer = & $krabb update --adopt $channel --source $source 2>&1 | Out-String
+        $status = $LASTEXITCODE
+
+        # A commit from before mainline and next rejects their names as a usage error, exit 2,
+        # and knows them as the edge channel on their branch; any other answer is shown.
+        if ($status -eq 2) {
+            & $krabb update --adopt edge --branch $branch --source $source
+            $status = $LASTEXITCODE
+        } elseif ($answer.Trim()) {
+            Write-Host $answer.Trim()
         }
-        if ($adopted) { break }
+    } finally {
+        $ErrorActionPreference = $preference
     }
+    $adopted = $status -eq 0
+
     # Without its record the build would follow a published channel, so it does not stay.
     if (-not $adopted) {
         $built = "krabb.exe", "krabb-daemon.exe", "krabb-launcher.exe" |

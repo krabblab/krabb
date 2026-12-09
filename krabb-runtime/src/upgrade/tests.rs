@@ -1624,3 +1624,16 @@ fn activation_keeps_a_plugin_whose_new_version_fails_only_while_the_old_one_stil
 
     assert!(error.to_string().starts_with("Plugin memory failed:"), "{error}");
 }
+
+#[test]
+fn a_plan_from_the_edge_channel_still_marks_built_plugins() {
+    let written = serde_json::json!({"id": "memory", "file": "memory", "sha256": "", "edge": true});
+    let artifact: stage::Artifact = serde_json::from_value(written).unwrap();
+
+    assert!(artifact.built);
+
+    let saved = serde_json::to_value(&artifact).unwrap();
+
+    assert_eq!(saved["built"], true);
+    assert!(saved.get("edge").is_none());
+}

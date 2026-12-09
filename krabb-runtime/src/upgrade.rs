@@ -229,12 +229,12 @@ async fn update(
 
     let record = crate::channel::current()?;
 
-    if record.channel.local() {
+    if let Some(branch) = record.channel.branch() {
         if switch.is_some() || requested.is_some() {
             return Err(crate::branch::leaving(&record).into());
         }
 
-        return update_from_source(root, record.channel, yes, json).await;
+        return update_from_source(root, record.channel, branch, yes, json).await;
     }
 
     // The switch holds even when nothing newer is out yet, so the next update follows it.
@@ -322,13 +322,12 @@ async fn update(
 async fn update_from_source(
     root: &Path,
     channel: crate::channel::Channel,
+    branch: &str,
     yes: bool,
     json: bool,
 ) -> Result<(), PluginError> {
-    let branch = channel.branch().ok_or("This channel builds no branch.")?;
-
     let Some(installed) = crate::commit() else {
-        return Err(crate::branch::diverged(channel).into());
+        return Err(crate::branch::diverged(channel, branch).into());
     };
 
     crate::branch::tools()?;
@@ -344,7 +343,7 @@ async fn update_from_source(
     }
 
     if !crate::branch::forward(root, installed, &target).map_err(|error| unchanged(error, None))? {
-        return Err(crate::branch::diverged(channel).into());
+        return Err(crate::branch::diverged(channel, branch).into());
     }
 
     let ids = load_lock_at(root)?
@@ -376,8 +375,8 @@ async fn update_from_source(
     install(root, version, Some(build), yes, json).await
 }
 
-/// Stages VERSION, downloaded or built from a branch, previews it, and applies it in one transaction
-/// with a recovery point.
+/// Stages VERSION, downloaded or built from a branch, previews it, and applies it in one
+/// transaction with a recovery point.
 async fn install(
     root: &Path,
     version: String,
