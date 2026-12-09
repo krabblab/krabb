@@ -6,13 +6,13 @@ interface Props {
     /** The docs version results come from, besides blog posts. */
     version: string;
     id?: string;
-    /** Inside the docs header, the field hides on small screens behind the search button. */
-    compact?: boolean;
+    /** Inside the docs command palette, results list under the field instead of dropping down. */
+    palette?: boolean;
 }
 
-const { version, id = 'search', compact = false } = Astro.props;
+const { version, id = 'search', palette = false } = Astro.props;
 ---
-<div class:list={['search', { compact }]} data-search data-version={version}>
+<div class:list={['search', { palette }]} data-search data-version={version}>
     <label class="field">
         <Icon name="search" />
         <span class="sr-only">Search the docs</span>
@@ -26,7 +26,6 @@ const { version, id = 'search', compact = false } = Astro.props;
             aria-describedby={`${id}-status`}
             data-search-input
         >
-        <kbd class="mono hint" aria-hidden="true">⌘K</kbd>
     </label>
     <div id={`${id}-results`} class="results" data-search-results hidden>
         <div class="loading" data-search-loading hidden>
@@ -81,13 +80,6 @@ const { version, id = 'search', compact = false } = Astro.props;
     input::placeholder {
         color: var(--muted);
         opacity: 1;
-    }
-
-    .hint {
-        font-size: 12px;
-        padding: 2px 6px;
-        border: 1px solid var(--line2);
-        border-radius: 6px;
     }
 
     .results {
@@ -186,23 +178,23 @@ const { version, id = 'search', compact = false } = Astro.props;
         color: var(--ink);
     }
 
-    @media (max-width: 960px) {
-        .compact {
-            display: none;
-        }
+    .palette {
+        max-width: none;
+    }
 
-        .compact:global(.open) {
-            display: block;
-            position: absolute;
-            left: 12px;
-            right: 12px;
-            top: calc(100% + 8px);
-            max-width: none;
-        }
+    .palette .field {
+        min-height: 52px;
+        border-radius: 12px;
+        font-size: 16px;
+    }
 
-        .compact :global(.hint) {
-            display: none;
-        }
+    .palette .results {
+        position: static;
+        margin-top: 8px;
+        max-height: min(60vh, 480px);
+        border: 0;
+        box-shadow: none;
+        padding: 0;
     }
 </style>
 

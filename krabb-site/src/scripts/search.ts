@@ -1,4 +1,4 @@
-/** Pagefind search, loaded on first focus or ⌘K so pages that never search load nothing. */
+/** Pagefind search, loaded on first focus or ⌘K / Ctrl K so pages that never search load nothing. */
 interface Hit {
     url: string;
     excerpt: string;
@@ -125,9 +125,9 @@ for (const box of document.querySelectorAll<HTMLElement>('[data-search]')) {
     });
 
     box.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape') {
+        // Inside the palette, Escape closes the dialog itself.
+        if (event.key === 'Escape' && !box.closest('dialog')) {
             show(box, 'closed');
-            box.classList.remove('open');
             input.focus();
         }
 
@@ -138,40 +138,57 @@ for (const box of document.querySelectorAll<HTMLElement>('[data-search]')) {
     });
 
     document.addEventListener('click', (event) => {
-        if (!box.contains(event.target as Node)) {
+        if (!box.contains(event.target as Node) && !box.closest('dialog')) {
             show(box, 'closed');
         }
     });
 }
 
-document.addEventListener('keydown', (event) => {
-    if (event.key.toLowerCase() !== 'k' || !(event.metaKey || event.ctrlKey)) {
-        return;
-    }
+const palette = document.querySelector<HTMLDialogElement>('[data-palette]');
 
-    const box = document.querySelector<HTMLElement>('[data-search]');
+/** Opens the docs command palette, or focuses the page's own search box where there is none. */
+function openSearch(): void {
+    const box = (palette ?? document).querySelector<HTMLElement>('[data-search]');
 
     if (!box) {
         return;
     }
 
-    event.preventDefault();
-    box.classList.add('open');
-    part<HTMLInputElement>(box, 'input').focus();
+    if (palette && !palette.open) {
+        palette.showModal();
+    }
+
+    const input = part<HTMLInputElement>(box, 'input');
+
+    input.focus();
+    input.select();
+}
+
+// ⌘K on a Mac and Ctrl K elsewhere; both work everywhere, so a habit from either carries over.
+document.addEventListener('keydown', (event) => {
+    if (event.key.toLowerCase() === 'k' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
+        event.preventDefault();
+        openSearch();
+    }
 });
 
 document.addEventListener('click', (event) => {
-    const opener = (event.target as Element | null)?.closest('[data-search-open]');
-    const box = document.querySelector<HTMLElement>('[data-search]');
+    if ((event.target as Element | null)?.closest('[data-palette-open]')) {
+        openSearch();
+    }
+});
 
-    if (!opener || !box) {
-        return;
+palette?.addEventListener('click', (event) => {
+    // A click on the backdrop lands on the dialog itself, outside its padding box.
+    const box = palette.getBoundingClientRect();
+    const outside = event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+
+    if (event.target === palette && outside) {
+        palette.close();
     }
 
-    box.classList.toggle('open');
-
-    if (box.classList.contains('open')) {
-        part<HTMLInputElement>(box, 'input').focus();
+    if ((event.target as Element | null)?.closest('[data-palette-close]')) {
+        palette.close();
     }
 });
 

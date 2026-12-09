@@ -209,7 +209,7 @@ const seo = {
         padding-top: 96px;
         padding-bottom: 104px;
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
         gap: 48px;
         align-items: center;
     }
@@ -294,6 +294,20 @@ const seo = {
 
     .hero-art :global(.hero-3d.on) {
         opacity: 1;
+    }
+
+    /*
+     * Stacked under the copy, the mark only pushes the numbers below the fold; the header
+     * already shows the logo, so one-column heroes leave it out.
+     */
+    @media (max-width: 1023px) {
+        .hero-grid {
+            grid-template-columns: minmax(0, 1fr);
+        }
+
+        .hero-art {
+            display: none;
+        }
     }
 
     .band {
@@ -652,10 +666,6 @@ const seo = {
             padding-top: 40px;
             padding-bottom: 56px;
             gap: 32px;
-        }
-
-        .hero-mark {
-            width: 180px;
         }
 
         .split,

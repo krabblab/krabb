@@ -15,7 +15,7 @@ function affordable(): boolean {
     const device = navigator as Navigator & Device;
     const memory = device.deviceMemory ?? 4;
 
-    return window.innerWidth > 720
+    return window.innerWidth >= 1024
         && !matchMedia('(prefers-reduced-motion: reduce)').matches
         && device.connection?.saveData !== true
         && memory >= 4

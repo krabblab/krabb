@@ -42,8 +42,9 @@ test.describe('docs', () => {
 test.describe('search', () => {
     test('finds a phrase from a guide', async ({ page }) => {
         await page.goto('/docs/workflows/');
+        await page.keyboard.press('Control+K');
 
-        const input = page.locator('[data-search-input]').first();
+        const input = page.locator('[data-palette] [data-search-input]');
 
         await input.fill('checksum');
         await expect(page.locator('[data-search-hits] a').first()).toBeVisible();
@@ -52,14 +53,16 @@ test.describe('search', () => {
 
     test('finds a phrase from the post', async ({ page }) => {
         await page.goto('/docs/workflows/');
-        await page.locator('[data-search-input]').first().fill('Steady Claw');
+        await page.keyboard.press('Control+K');
+        await page.locator('[data-palette] [data-search-input]').fill('Steady Claw');
 
         await expect(page.locator('[data-search-hits] a[href="/blog/soft-shell/"]')).toBeVisible();
     });
 
     test('keeps results to the page version', async ({ page }) => {
         await page.goto('/docs/main/workflows/');
-        await page.locator('[data-search-input]').first().fill('checksum');
+        await page.keyboard.press('Control+K');
+        await page.locator('[data-palette] [data-search-input]').fill('checksum');
         await expect(page.locator('[data-search-hits] a').first()).toBeVisible();
 
         const hrefs = await page.locator('[data-search-hits] a').evaluateAll((links) =>
@@ -71,7 +74,8 @@ test.describe('search', () => {
 
     test('shows the empty state', async ({ page }) => {
         await page.goto('/docs/');
-        await page.locator('[data-search-input]').first().fill('zzqxjv');
+        await page.keyboard.press('Control+K');
+        await page.locator('[data-palette] [data-search-input]').fill('zzqxjv');
 
         await expect(page.getByText('No results for “zzqxjv”.')).toBeVisible();
     });
@@ -79,9 +83,40 @@ test.describe('search', () => {
     test('shows an error when the index cannot load', async ({ page }) => {
         await page.route('**/pagefind/**', (route) => route.abort());
         await page.goto('/docs/');
-        await page.locator('[data-search-input]').first().fill('krabb');
+        await page.keyboard.press('Control+K');
+        await page.locator('[data-palette] [data-search-input]').fill('krabb');
 
         await expect(page.getByText('Search could not load.')).toBeVisible();
+    });
+
+    test('the docs open search as a palette with the platform shortcut', async ({ page }) => {
+        await page.addInitScript(() => Object.defineProperty(navigator, 'userAgentData', { get: () => ({ platform: 'macOS' }) }));
+        await page.goto('/docs/');
+
+        const opener = page.locator('[data-palette-open]');
+        const palette = page.locator('[data-palette]');
+
+        await expect(opener.locator('[data-modifier]')).toHaveText('⌘');
+        await expect(palette).toBeHidden();
+
+        await page.keyboard.press('Meta+K');
+        await expect(palette).toBeVisible();
+        await expect(palette.locator('[data-search-input]')).toBeFocused();
+
+        await page.keyboard.press('Escape');
+        await expect(palette).toBeHidden();
+
+        await opener.click();
+        await expect(palette).toBeVisible();
+        await palette.locator('[data-palette-close]').click();
+        await expect(palette).toBeHidden();
+    });
+
+    test('shows Ctrl K outside the Mac', async ({ page }) => {
+        await page.addInitScript(() => Object.defineProperty(navigator, 'userAgentData', { get: () => ({ platform: 'Windows' }) }));
+        await page.goto('/docs/');
+
+        await expect(page.locator('[data-palette-open] [data-modifier]')).toHaveText('Ctrl');
     });
 
     test('loads nothing until someone searches', async ({ page }) => {
@@ -94,9 +129,33 @@ test.describe('search', () => {
     });
 });
 
+test.describe('external links', () => {
+    test('open other sites in a new tab and keep this site in the same tab', async ({ page }) => {
+        await page.goto('/');
+
+        const github = page.locator('header a[href^="https://github.com/"]').first();
+
+        await expect(github).toHaveAttribute('target', '_blank');
+        await expect(github).toHaveAttribute('rel', /noopener/);
+        await expect(github).toHaveAccessibleDescription('Opens in a new tab');
+        await expect(page.locator('header a[href="/blog/"]')).not.toHaveAttribute('target', /.*/);
+    });
+});
+
 test.describe('hero mark', () => {
-    test('stays flat on phones, with reduced motion, or without WebGL', async ({ page }) => {
-        await page.setViewportSize({ width: 390, height: 800 });
+    test('leaves the mark out of one-column heroes and loads no 3D there', async ({ page }) => {
+        for (const width of [390, 800]) {
+            await page.setViewportSize({ width, height: 800 });
+            await page.goto('/');
+            await page.waitForTimeout(1500);
+
+            await expect(page.locator('canvas.hero-3d')).toHaveCount(0);
+            await expect(page.locator('.hero-mark')).toBeHidden();
+        }
+    });
+
+    test('stays flat with reduced motion', async ({ page }) => {
+        await page.emulateMedia({ reducedMotion: 'reduce' });
         await page.goto('/');
         await page.waitForTimeout(1500);
 

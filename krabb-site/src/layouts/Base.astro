@@ -12,6 +12,7 @@ import '../styles/tokens.css';
 import '../styles/base.css';
 import '../styles/components.css';
 import '../styles/motion.css';
+import { newTabNote } from '../lib/external.ts';
 
 interface Props {
     seo: Seo;
@@ -117,6 +118,7 @@ const inlineJson = (data: unknown): string => JSON.stringify(data).replaceAll('<
 <body id="top">
 <a class="skip" href="#content">Skip to content</a>
 <div id="announcer" class="sr-only" aria-live="polite"></div>
+<span id={newTabNote} hidden>Opens in a new tab</span>
 <div class={bar === 'read' ? 'readbar' : 'loadbar'} aria-hidden="true"></div>
 <slot />
 <BackToTop />
