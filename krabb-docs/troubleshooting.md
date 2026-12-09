@@ -14,92 +14,142 @@ Use these checks to diagnose installation, channel, tool, and provider problems.
 
 ## Check The Installation
 
-```sh
-krabb --version
-krabb plugin list
-krabb doctor
-```
+1. Check the version, plugins, and health.
 
-Confirm that the daemon and CLI use the same `KRABB_HOME`. If a plugin is
-missing, build or install it, then run `krabb doctor` again.
+   ```sh
+   krabb --version
+   krabb plugin list
+   krabb doctor
+   ```
 
-`krabb doctor` does not change local state by default. If the home directory,
-default configuration, plugins directory, workspace, or instruction files are
-missing, use `krabb doctor --fix` to create those safe defaults without
-overwriting existing configuration or instructions. Invalid configuration and
-plugin integrity failures require manual correction or plugin reinstall/update.
-`krabb init --force`
-resets all Krabb home data and requires confirmation; use it only when
-intentionally erasing configuration, plugins, sessions, and workspace data.
+2. Confirm that the daemon and the CLI use the same `KRABB_HOME`.
+3. If a plugin is missing, build or install it, then run `krabb doctor` again.
+
+`krabb doctor` changes nothing by default. What to do with what it finds:
+
+| Finding | Fix |
+| --- | --- |
+| A missing home, default configuration, plugins folder, workspace, or instruction file | `krabb doctor --fix` creates the safe defaults, without overwriting existing configuration or instructions. |
+| Invalid configuration | Correct it by hand. |
+| A plugin integrity failure | Reinstall or update the plugin. |
+
+> [!WARNING]
+> `krabb init --force` erases all Krabb home data: configuration, plugins, sessions, and
+> workspace. It asks for confirmation. Use it only when you mean to start over.
 
 ## No Channel Replies
 
-Check the channel token, plugin status, and configured `allow` list. For group
-messages, verify the chat ID, mention filter, topic or thread filter, and the
-sender role. A channel may poll successfully while policy intentionally drops
-an unauthorized event.
+Check, in order:
 
-If the bot reports that it could not create an isolated workspace, check the
-daemon log for `Conversation workspace isolation failed.` Worktrees are explicitly enabled
-for this integration; the failure also applies to DMs. Run `krabb worktree setup discord --force` to check and prepare the
-workspace, or `krabb worktree disable discord --force` to use the shared
-conversation storage again. Replace `discord` with the affected channel. Both commands
-restart the running daemon when `--force` is supplied. For a client such as TUI, add `--client`.
+1. The channel token and the plugin's status.
+2. The configured `allow` list.
+3. For group messages: the chat ID, the mention filter, the topic or thread filter, and the
+   sender's role.
 
-If the bot replies “I couldn't finish your request,” try sending the request again.
-If it keeps happening, run `krabb doctor` and check the daemon log for the model failure.
-A response-limit notice means you can ask the agent to continue the answer. Codex personal sign-in uses its configured
-default when no model is selected. Explicit provider rejections end the turn
-without automatic replay; correct the model or account settings before retrying.
+> [!NOTE]
+> A channel may poll successfully while policy intentionally drops an unauthorized event.
 
-Long Discord replies are split into messages. Short rate-limit rejections retry
-only the rejected chunk. Longer delays or failed transports leave delivery uncertain;
-check the channel before retrying a delivery to avoid duplicate messages.
+### The Bot Could Not Create An Isolated Workspace
+
+The daemon log says `Conversation workspace isolation failed.` Worktrees are explicitly
+enabled for this integration, and the failure applies to direct messages too. Replace
+`discord` with the affected channel:
+
+| To | Run |
+| --- | --- |
+| Check and prepare the workspace | `krabb worktree setup discord --force` |
+| Go back to shared conversation storage | `krabb worktree disable discord --force` |
+
+With `--force`, both commands restart the running daemon. For a client such as the TUI, add
+`--client`.
+
+### The Bot Says “I couldn't finish your request”
+
+1. Send the request again.
+2. If it keeps happening, run `krabb doctor` and check the daemon log for the model failure.
+
+Related cases:
+
+- **A response-limit notice** means you can ask the agent to continue the answer.
+- **Codex personal sign-in** uses its configured default when no model is selected.
+- **An explicit provider rejection** ends the turn without an automatic replay. Correct the
+  model or account settings before you retry.
+
+### Long Discord Replies
+
+Long Discord replies are split into messages, and a short rate-limit rejection retries only
+the rejected chunk.
+
+> [!WARNING]
+> A longer delay or a failed transport leaves delivery uncertain. Check the channel before
+> you retry a delivery, so you do not send duplicate messages.
 
 ## Tools Are Unavailable
 
-The default tool workspace is `KRABB_HOME/workspace`; set `KRABB_ROOT` to
-TUI has `[clients.tui] tools = true`, or that the channel has
-`tools = true`. Mutating tools also require `approval = "prompt"` for inline
-confirmation or `approval = "auto"` for unattended approval. Shell execution
-requires `clients.tui.shell = true` and the configured approval mode.
+The default tool workspace is `KRABB_HOME/workspace`. Set `KRABB_ROOT` to use another
+folder.
+
+| Tools need | Setting |
+| --- | --- |
+| Tools on, in the TUI | `[clients.tui] tools = true` |
+| Tools on, in a channel | `tools = true` in that channel's policy |
+| Mutating tools | `approval = "prompt"` for inline confirmation, or `approval = "auto"` for unattended approval |
+| Shell | `clients.tui.shell = true` and the configured approval mode |
 
 ## Provider Errors
 
-For Codex, check `command -v codex` and `krabb codex status`. The background
-service records the absolute Codex executable path when it is installed. If
-Codex was installed or moved later, run `krabb service install --force` from a
-shell where `codex` is on `PATH`, then restart the service. You can set
-`KRABB_CODEX_BINARY` to choose a specific executable.
+### Codex
 
-For other providers, verify the plugin's declared credential name and inspect
-the redacted daemon diagnostic. Do not paste provider responses or
-authorization headers into an issue. Use a local fixture when reproducing a
-provider parsing problem.
+1. Check that Codex is found: `command -v codex` and `krabb codex status`.
+2. The background service records Codex's absolute path when it is installed. If Codex was
+   installed or moved later, run `krabb service install --force` from a shell where `codex`
+   is on `PATH`, then restart the service.
+3. To choose a specific executable, set `KRABB_CODEX_BINARY`.
+
+### Other Providers
+
+- Verify the plugin's declared credential name.
+- Inspect the redacted daemon diagnostic.
+- Reproduce a provider parsing problem with a local fixture.
+
+> [!WARNING]
+> Never paste provider responses or authorization headers into an issue.
 
 ## Stale State
 
-Run `krabb service status` and stop a duplicate daemon before using offline
-session commands. Stale IPC marker files do not prove ownership; the advisory
-lock is authoritative. Interrupted sessions and pending worktree cleanup are
-reported by `krabb doctor` and retried during the next daemon start.
+- Run `krabb service status` and stop any duplicate daemon before you use offline session
+  commands.
+- Stale IPC marker files do not prove ownership. The advisory lock is authoritative.
+- `krabb doctor` reports interrupted sessions and pending worktree cleanup, and the next
+  daemon start retries them.
 
 ## A Failed Update
 
-Before an update changes your saved data, Krabb copies what it will change into a
-recovery point, `.migration` in the home folder. If the disk fills up or the update is
-stopped, Krabb puts that copy back before the daemon starts, so the next `krabb update`
-starts from your old data.
+Before an update changes your saved data, Krabb copies what it will change into a recovery
+point, `.migration` in the home folder. If the disk fills up or the update is stopped, Krabb
+puts that copy back before the daemon starts, so the next `krabb update` starts from your
+old data.
 
-- "The recovery point could not be saved, so nothing was migrated" means your data is
-  untouched. Free some disk space and run the update again.
-- "The home could not be put back from its recovery point" means Krabb keeps the
-  recovery point, and the daemon does not start until it is restored. Free some disk
-  space if the disk is full, then run `krabb update` again. Do not delete `.migration`.
+| Message | What it means | What to do |
+| --- | --- | --- |
+| "The recovery point could not be saved, so nothing was migrated" | Your data is untouched. | Free some disk space and run the update again. |
+| "The home could not be put back from its recovery point" | Krabb keeps the recovery point, and the daemon does not start until it is restored. | Free disk space if it is full, then run `krabb update` again. |
+
+> [!WARNING]
+> Do not delete `.migration`.
 
 ## Report A Bug
 
-Include the version, operating system, command, expected result, actual result,
-and redacted logs; `krabb doctor --bundle krabb-bundle.json` collects most of it in one
-file, without conversations or credentials. Never include tokens, credential files, private message
-content, or a full workspace transcript.
+Include:
+
+- The version and operating system
+- The command you ran
+- The expected and the actual result
+- Redacted logs
+
+`krabb doctor --bundle krabb-bundle.json` collects most of it in one file, without
+conversations or credentials.
+
+> [!WARNING]
+> Never include tokens, credential files, private message content, or a full workspace
+> transcript.
