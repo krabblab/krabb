@@ -39,7 +39,7 @@ Use these checks to diagnose installation, channel, tool, and provider problems.
 
 ## No Channel Replies
 
-Check, in order:
+Check:
 
 1. The channel token and the plugin's status.
 2. The configured `allow` list.
@@ -51,7 +51,7 @@ Check, in order:
 
 ### The Bot Could Not Create An Isolated Workspace
 
-The daemon log says `Conversation workspace isolation failed.` Worktrees are explicitly
+Check the daemon log for `Conversation workspace isolation failed.` Worktrees are explicitly
 enabled for this integration, and the failure applies to direct messages too. Replace
 `discord` with the affected channel:
 

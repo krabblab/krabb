@@ -64,7 +64,6 @@ A security preset decides which tool calls run without asking. Choose one during
   `KRABB_ROOT` when no workspace is selected.
 - Symlinked instructions, traversal, dangling write links, and worktree paths outside the
   active workspace are rejected.
-- Output and execution time are bounded.
 
 | Unix file writes | Permissions |
 | --- | --- |
@@ -76,6 +75,7 @@ A security preset decides which tool calls run without asking. Choose one during
 
 - Shell tools in TUI turns need `clients.tui.shell = true` and approval.
 - Typed `!` commands need the same setting, and count as explicit user actions.
+- Tool and shell output and execution time are bounded.
 
 ### Changing Its Own Settings
 

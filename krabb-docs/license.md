@@ -17,7 +17,7 @@ individuals and organizations alike. Apache-2.0 fits that best.
 | License | Why not, or why |
 | --- | --- |
 | MIT | Permits broad reuse too, but has no express patent license. |
-| Copyleft | Requires stronger reciprocity downstream and makes proprietary integrations impractical. |
+| Copyleft | Requires stronger reciprocity downstream and makes proprietary integrations less practical. |
 | Apache-2.0 | Permissive, with a patent grant: the better default for interoperability. |
 
 The repository includes:
@@ -58,10 +58,10 @@ Apache-2.0 covers the code and grants no trademark rights. It does not cover:
 
 The [trademark policy](../TRADEMARK.md) says how they may be used.
 
-| You may | You must |
-| --- | --- |
-| Fork Krabb and change it. | Give the fork a name of its own. |
-| Ship a modified version. | Keep Krabb's license text and notices, so its origin stays visible. |
+Anyone may fork Krabb or ship a modified version. Either one must:
+
+- Have a name of its own.
+- Keep Krabb's license text and notices, so its origin stays visible.
 
 Official Krabb comes only from the krabblab/krabb repository, its releases, and its
 installers.

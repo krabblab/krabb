@@ -92,9 +92,12 @@ the TUI are all process plugins you install independently.
 - Telegram uses long polling by default, and Discord uses the Gateway.
 - Both support direct messages, allowlisted Telegram topics, Discord channels and threads,
   mention-only groups, owner, admin, and member roles, and signed expiring approvals.
-- Progress shows separately for tool work and slow turns, typing shows in bursts like a
-  person writing, and final answers arrive as fresh channel-safe chunks with completion
-  notifications.
+
+### Progress And Replies
+
+In every channel, progress shows separately for tool work and slow turns, typing shows in
+bursts like a person writing, and final answers arrive as fresh channel-safe chunks with
+completion notifications.
 
 ## Models
 
@@ -282,11 +285,10 @@ Whisper downloads its local models separately and is CPU-first.
 
 | Provider or protocol | How it works |
 | --- | --- |
-| Codex | Signs in with a personal ChatGPT account through its installed runtime, owner-only by default. Uses the installed Codex CLI app-server, with runtime protocol validation. |
+| Codex | Signs in with a personal ChatGPT account through its installed runtime, owner-only by default. Uses the installed Codex CLI app-server, with runtime protocol validation. The MCP servers Codex inherits are each disabled before model threads, which leaves Krabb's dynamic tools under host approval. |
 | Shared deployments | Can use provider API keys, without tying in a Codex account. |
 | Anthropic | API keys only, with no Claude OAuth or Claude Code delegation. |
 | Ollama | Local unauthenticated use, and Cloud with `KRABB_OLLAMA_API_KEY`. |
-| MCP | Inherited MCP servers are each disabled before model threads, which leaves Krabb's dynamic tools under host approval. |
 | A2A | Discovery cannot redirect task content or bearer credentials to an unrelated RPC origin. Separate discovery and RPC origins need explicit configuration. |
 
 ## Privacy

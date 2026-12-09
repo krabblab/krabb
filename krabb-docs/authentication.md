@@ -201,7 +201,8 @@ readiness checks.
 > environment values override saved values, so remove stale service overrides if you want
 > setup to control those settings.
 
-For a WhatsApp listener that is already running, release its port first:
+For a WhatsApp listener that is already running, save without activating, then restart the
+service, so the old process releases its port before the replacement starts:
 
 ```sh
 krabb whatsapp setup --no-activate
