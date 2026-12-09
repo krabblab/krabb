@@ -13,9 +13,9 @@ interface Props {
 const { version, id = 'search', palette = false } = Astro.props;
 ---
 <div class:list={['search', { palette }]} data-search data-version={version}>
-    <label class="field">
+    <div class="field">
         <Icon name="search" />
-        <span class="sr-only">Search the docs</span>
+        <label for={`${id}-input`} class="sr-only">Search the docs</label>
         <input
             id={`${id}-input`}
             type="search"
@@ -26,7 +26,10 @@ const { version, id = 'search', palette = false } = Astro.props;
             aria-describedby={`${id}-status`}
             data-search-input
         >
-    </label>
+        <button type="button" class="clear" data-search-clear aria-label="Clear the search" title="Clear (Esc)" hidden>
+            <Icon name="close" size={16} />
+        </button>
+    </div>
     <div id={`${id}-results`} class="results" data-search-results hidden>
         <div class="loading" data-search-loading hidden>
             <Pinch pose="searching" size={64} />
@@ -65,6 +68,28 @@ const { version, id = 'search', palette = false } = Astro.props;
 
     .field:focus-within {
         border-color: var(--coral);
+    }
+
+    .clear {
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        margin-right: -6px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--muted);
+        cursor: pointer;
+    }
+
+    .clear:hover {
+        color: var(--ink);
+        background: var(--card);
+    }
+
+    .clear:focus-visible {
+        outline-offset: -2px;
     }
 
     input {
@@ -137,7 +162,11 @@ const { version, id = 'search', palette = false } = Astro.props;
         width: 55%;
     }
 
+    /* Results sit apart, each with room around its text, so a focus ring never crowds it. */
     .hits {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
         margin: 0;
         padding: 0;
         list-style: none;
@@ -145,8 +174,8 @@ const { version, id = 'search', palette = false } = Astro.props;
 
     .hits :global(a) {
         display: block;
-        padding: 10px 12px;
-        border-radius: 8px;
+        padding: 12px 14px;
+        border-radius: 10px;
         color: var(--body);
     }
 
@@ -238,11 +267,12 @@ const { version, id = 'search', palette = false } = Astro.props;
 
     .palette .results {
         position: static;
-        margin-top: 8px;
+        margin-top: 12px;
         max-height: min(60vh, 480px);
         border: 0;
         box-shadow: none;
-        padding: 0;
+        padding: 4px 6px 4px 0;
+        scrollbar-gutter: stable;
     }
 </style>
 

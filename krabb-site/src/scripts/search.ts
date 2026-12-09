@@ -92,8 +92,8 @@ async function run(box: HTMLElement, query: string): Promise<void> {
     try {
         const engine = await pagefind();
         const version = box.dataset['version'] ?? '';
-        const filters = { any: [{ version }, { type: 'post' }] };
-        const found = await engine.search(query, { filters });
+        // Only the docs are indexed, so the page's version is the one filter needed.
+        const found = await engine.search(query, { filters: { version } });
 
         // A newer query replaced this one while it ran.
         if (found === null || part<HTMLInputElement>(box, 'input').value !== query) {
@@ -124,22 +124,38 @@ async function run(box: HTMLElement, query: string): Promise<void> {
 
 for (const box of document.querySelectorAll<HTMLElement>('[data-search]')) {
     const input = part<HTMLInputElement>(box, 'input');
+    const clearButton = part<HTMLButtonElement>(box, 'clear');
     let timer = 0;
+
+    const clear = (): void => {
+        window.clearTimeout(timer);
+        input.value = '';
+        clearButton.hidden = true;
+        part(box, 'status').textContent = '';
+        show(box, 'closed');
+        input.focus();
+    };
+
+    clearButton.addEventListener('click', clear);
 
     input.addEventListener('focus', () => {
         void pagefind().catch(() => show(box, 'error'));
     }, { once: true });
 
     input.addEventListener('input', () => {
+        clearButton.hidden = input.value === '';
         window.clearTimeout(timer);
         timer = window.setTimeout(() => void run(box, input.value), delay);
     });
 
     box.addEventListener('keydown', (event) => {
-        // Inside the palette, Escape closes the dialog itself.
-        if (event.key === 'Escape' && !box.closest('dialog')) {
+        // As on GitHub: Escape clears the search first, and closes the palette once it is empty.
+        if (event.key === 'Escape' && input.value !== '') {
+            event.preventDefault();
+            event.stopPropagation();
+            clear();
+        } else if (event.key === 'Escape' && !box.closest('dialog')) {
             show(box, 'closed');
-            input.focus();
         }
 
         if (event.key === 'ArrowDown' && document.activeElement === input) {

@@ -1,0 +1,26 @@
+---
+import Icon from './Icon.astro';
+import { site } from '../../site.config.ts';
+import { compact, stars } from '../lib/stars.ts';
+
+/** The repository link with its star count, shared by the site and docs headers. */
+const count = await stars();
+const label = count === undefined ? undefined : `GitHub, ${count} ${count === 1 ? 'star' : 'stars'}`;
+---
+<a href={site.repo} class="btn btn-ghost btn-sm hide-sm github" aria-label={label}>
+    <Icon name="github" size={18} />GitHub
+    {count !== undefined && <span class="stars" aria-hidden="true"><Icon name="star" size={14} />{compact(count)}</span>}
+</a>
+
+<style>
+    .stars {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        margin-left: 2px;
+        padding-left: 10px;
+        border-left: 1px solid var(--line2);
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+    }
+</style>

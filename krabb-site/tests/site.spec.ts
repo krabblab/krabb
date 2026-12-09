@@ -48,15 +48,43 @@ test.describe('search', () => {
 
         await input.fill('checksum');
         await expect(page.locator('[data-search-hits] a').first()).toBeVisible();
-        expect(await page.locator('[data-search-hits] a').first().getAttribute('href')).toMatch(/^\/(docs|blog)\//);
+        expect(await page.locator('[data-search-hits] a').first().getAttribute('href')).toMatch(/^\/docs\//);
     });
 
-    test('finds a phrase from the post', async ({ page }) => {
+    test('searches the docs only, never the blog', async ({ page }) => {
         await page.goto('/docs/workflows/');
         await page.keyboard.press('Control+K');
-        await page.locator('[data-palette] [data-search-input]').fill('Steady Claw');
+        await page.locator('[data-palette] [data-search-input]').fill('Soft Shell');
+        await expect(page.locator('[data-palette] [data-search-hits] a, [data-palette] [data-search-none-text]').first()).toBeVisible();
 
-        await expect(page.locator('[data-search-hits] a[href="/blog/soft-shell/"]')).toBeVisible();
+        const hrefs = await page.locator('[data-palette] [data-search-hits] a').evaluateAll((links) =>
+            links.map((link) => link.getAttribute('href') ?? ''));
+
+        expect(hrefs.filter((href) => !href.startsWith('/docs/'))).toEqual([]);
+    });
+
+    test('clears the search with its button, then Escape clears and closes', async ({ page }) => {
+        await page.goto('/docs/');
+        await page.keyboard.press('Control+K');
+
+        const palette = page.locator('[data-palette]');
+        const input = palette.locator('[data-search-input]');
+        const clear = palette.locator('[data-search-clear]');
+
+        await expect(clear).toBeHidden();
+        await input.fill('checksum');
+        await clear.click();
+        await expect(input).toHaveValue('');
+        await expect(input).toBeFocused();
+        await expect(clear).toBeHidden();
+
+        await input.fill('checksum');
+        await page.keyboard.press('Escape');
+        await expect(input).toHaveValue('');
+        await expect(palette).toBeVisible();
+
+        await page.keyboard.press('Escape');
+        await expect(palette).toBeHidden();
     });
 
     test('keeps results to the page version', async ({ page }) => {

@@ -79,7 +79,7 @@ const filter = `version:${version.id}`;
                     <Icon name="menu" size={18} />Menu · <span class="mono menu-version">{version.label}</span>
                 </button>
             </div>
-            <div class="article" data-pagefind-filter="type:docs">
+            <div class="article">
                 <Breadcrumbs items={crumbs} />
                 <p class="card notice" role="status" data-missing-notice hidden>That guide is not in {version.label}, so its home opened instead.</p>
                 {version.status === 'main' && (
