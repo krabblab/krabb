@@ -65,7 +65,7 @@ A security preset decides which tool calls run without asking. Choose one during
 - Symlinked instructions, traversal, dangling write links, and worktree paths outside the
   active workspace are rejected.
 
-| Unix file writes | Permissions |
+| Unix File Writes | Permissions |
 | --- | --- |
 | An existing regular file | Keeps its ordinary permission bits, executable bits included. |
 | A new file | Mode `0600`. |
@@ -129,7 +129,7 @@ shells run in the first place available on the machine:
 
 ### Windows
 
-| Level | How commands run |
+| Level | How Commands Run |
 | --- | --- |
 | `folder`, `workspace` | In an AppContainer that reads and writes only the granted folder and the temporary folder, plus what Windows opens to every app, such as its system folders. |
 | `home`, `system` | At low integrity: they read what the user can, and write only the granted folder and the temporary folder. On Windows, `home` also reads outside the profile, as `system` does. |

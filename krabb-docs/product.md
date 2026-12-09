@@ -72,7 +72,7 @@ the TUI are all process plugins you install independently.
 
 ### A Shared Platform
 
-| Separate per conversation | Shared on purpose |
+| Separate per Conversation | Shared on Purpose |
 | --- | --- |
 | Conversation history and delivery state. | Global memories, instructions, and workspace resources. |
 
@@ -283,7 +283,7 @@ Whisper downloads its local models separately and is CPU-first.
 
 ## Providers And Protocols
 
-| Provider or protocol | How it works |
+| Provider or Protocol | How It Works |
 | --- | --- |
 | Codex | Signs in with a personal ChatGPT account through its installed runtime, owner-only by default. Uses the installed Codex CLI app-server, with runtime protocol validation. The MCP servers Codex inherits are each disabled before model threads, which leaves Krabb's dynamic tools under host approval. |
 | Shared deployments | Can use provider API keys, without tying in a Codex account. |

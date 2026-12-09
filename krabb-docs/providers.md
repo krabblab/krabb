@@ -18,7 +18,7 @@ inside its own process.
 
 ## Models
 
-| Plugin | Service | Credential route |
+| Plugin | Service | Credential Route |
 | --- | --- | --- |
 | `codex` | Codex app-server | ChatGPT sign-in through the Codex CLI, with `krabb codex login`. |
 | `openai` | OpenAI API | `KRABB_OPENAI_KEY`. Optional: `KRABB_OPENAI_MODEL`, `KRABB_OPENAI_BASE_URL`. |
@@ -40,7 +40,7 @@ An omitted model first inherits the host's
 
 These small, efficient defaults were verified against official catalogs on **2026-11-05**:
 
-| Plugin or route | Default | Official source |
+| Plugin or Route | Default | Official Source |
 | --- | --- | --- |
 | OpenAI | `gpt-6-luna` | [Model documentation](https://developers.openai.com/api/docs/models/gpt-6-luna) |
 | Codex | `gpt-6-luna` | [Codex models](https://learn.chatgpt.com/docs/models) |
@@ -148,7 +148,7 @@ also apply to explicit model choices.
 
 #### Images
 
-| Route | Image format |
+| Route | Image Format |
 | --- | --- |
 | Codex-compatible chat completions | Image URL content parts. |
 | Anthropic | Base64 or HTTPS image blocks. |
@@ -192,7 +192,7 @@ turn off unused tools, or increase the context.
 - Summaries keep useful continuity but can leave out details. They are also refreshed before
   the kept history fills up.
 
-| Provider | Context budget | Compaction |
+| Provider | Context Budget | Compaction |
 | --- | --- | --- |
 | Anthropic | Model metadata. | Native when advertised, portable as fallback. |
 | Gemini | Model metadata. | Portable summary. |
@@ -246,7 +246,7 @@ turn off unused tools, or increase the context.
 Native web search runs only when the model declares it and the conversation's access allows
 it.
 
-| Who | Search by default |
+| Who | Search by Default |
 | --- | --- |
 | Owners, admins, and every role on `standard` or wider | Yes. |
 | Narrower presets, such as the `hardened` and `restricted` defaults of members and guests | Only with `search = true`. |
@@ -262,7 +262,7 @@ it.
 > Krabb never installs or substitutes a separate search service when native search is
 > unavailable or not allowed.
 
-| Provider | Native search |
+| Provider | Native Search |
 | --- | --- |
 | OpenAI | Responses `web_search`, for supported model families. |
 | Codex sign-in | Live web search through the Codex app-server. |
@@ -296,7 +296,7 @@ and [OpenRouter server tools](https://openrouter.ai/docs/guides/features/server-
 
 ## Channels
 
-| Plugin | Transport | Required secret |
+| Plugin | Transport | Required Secret |
 | --- | --- | --- |
 | `telegram` | Bot API long polling | `KRABB_TELEGRAM_TOKEN` |
 | `discord` | Gateway receive and REST send | `KRABB_DISCORD_TOKEN` |
@@ -335,7 +335,7 @@ in their handshake, and render supported formatting at the platform boundary.
 Each channel guide covers installation and Krabb setup, and links to the platform's own
 documentation for accounts, apps, permissions, and tokens.
 
-| Channel | Krabb guide | External setup |
+| Channel | Krabb Guide | External Setup |
 | --- | --- | --- |
 | Telegram | [Setup](../krabb-plugins/channels/telegram/README.md#setup) | [Telegram bot tutorial](https://core.telegram.org/bots/tutorial) |
 | Discord | [Setup](../krabb-plugins/channels/discord/README.md#setup) | [Discord getting started](https://docs.discord.com/developers/quick-start/getting-started) |
@@ -418,7 +418,7 @@ Before enabling an integration for regular use:
 
 ## Other Capabilities
 
-| Capability | Plugins | What it provides |
+| Capability | Plugins | What It Provides |
 | --- | --- | --- |
 | `tool` | Tools, Browser, Computer | Filesystem and Git operations, approved shell access, browser automation, and desktop control. |
 | `mcp`, `resource`, `tool` | MCP | Tools of connected MCP servers, offered to the model under Krabb's approvals. |

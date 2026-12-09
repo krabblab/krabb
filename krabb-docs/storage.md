@@ -15,7 +15,7 @@ dotfile syncs, and cleanups treat each kind the right way.
 
 ## Folders
 
-| Kind | Holds | Linux | macOS | Windows |
+| Kind | Holds | Linux | MacOS | Windows |
 | --- | --- | --- | --- | --- |
 | config | `config.toml`, `plugins.lock` | `$XDG_CONFIG_HOME/krabb`, or `~/.config/krabb` | `~/Library/Application Support/Krabb` | `%APPDATA%\Krabb` |
 | data | Sessions, memory, credentials, plugins, the workspace | `$XDG_DATA_HOME/krabb`, or `~/.local/share/krabb` | `~/Library/Application Support/Krabb` | `%LOCALAPPDATA%\Krabb` |
@@ -50,7 +50,7 @@ The first of these that is set decides each folder:
 `sudo krabb service install --system` installs Krabb for a whole machine: a service run by
 its own account, `krabb` (`_krabb` on macOS), with the system folders.
 
-| Kind | Linux | macOS | Windows |
+| Kind | Linux | MacOS | Windows |
 | --- | --- | --- | --- |
 | config | `/etc/krabb` | `/Library/Application Support/Krabb` | `%ProgramData%\Krabb` |
 | data | `/var/lib/krabb` | `/Library/Application Support/Krabb` | `%ProgramData%\Krabb` |
@@ -94,7 +94,7 @@ keyring needs a person to unlock it.
 Updates keep their staged release, recovery point, and intent in a folder only root can
 change, so root never runs or restores a file the service account could have swapped:
 
-| Platform | Update folder |
+| Platform | Update Folder |
 | --- | --- |
 | Linux | `/var/lib/krabb-updates` |
 | macOS | `/Library/Application Support/Krabb Updates` |
@@ -124,7 +124,7 @@ change, so root never runs or restores a file the service account could have swa
 Homes from before 0.1.0-rc.7 kept every kind in `~/.config/krabb`. Moving one into the
 folders above is a required step of the update to this layout.
 
-| How it moves | If the move fails |
+| How It Moves | If the Move Fails |
 | --- | --- |
 | `krabb update` moves it while the daemon is stopped. | The update fails, and the previous version comes back with its home. |
 | A Krabb installed over an older home without `krabb update` moves it at its first command other than `krabb service` and `krabb version`. | That command stops. |

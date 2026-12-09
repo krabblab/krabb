@@ -57,7 +57,7 @@ were not measured on the boards themselves.
 A small local model here means a quantized model of about one billion parameters, which
 needs roughly 1 GB of RAM of its own.
 
-| Board | Processor | RAM | Krabb With A Remote Model | Small Local Model |
+| Board | Processor | RAM | Krabb with a Remote Model | Small Local Model |
 | --- | --- | --- | --- | --- |
 | Raspberry Pi Zero 2 W | 4× Cortex-A53, 1 GHz | 512 MB | Yes, with little to spare | No |
 | Raspberry Pi 3B, 3B+ | 4× Cortex-A53, 1.2–1.4 GHz | 1 GB | Yes | No |

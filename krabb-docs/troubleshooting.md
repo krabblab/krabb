@@ -89,7 +89,7 @@ the rejected chunk.
 The default tool workspace is `KRABB_HOME/workspace`. Set `KRABB_ROOT` to use another
 folder.
 
-| Tools need | Setting |
+| Tools Need | Setting |
 | --- | --- |
 | Tools on, in the TUI | `[clients.tui] tools = true` |
 | Tools on, in a channel | `tools = true` in that channel's policy |
@@ -130,7 +130,7 @@ point, `.migration` in the home folder. If the disk fills up or the update is st
 puts that copy back before the daemon starts, so the next `krabb update` starts from your
 old data.
 
-| Message | What it means | What to do |
+| Message | What It Means | What to Do |
 | --- | --- | --- |
 | "The recovery point could not be saved, so nothing was migrated" | Your data is untouched. | Free some disk space and run the update again. |
 | "The home could not be put back from its recovery point" | Krabb keeps the recovery point, and the daemon does not start until it is restored. | Free disk space if it is full, then run `krabb update` again. |

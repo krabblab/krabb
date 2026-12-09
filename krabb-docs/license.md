@@ -14,7 +14,7 @@ clear redistribution terms, and explicit protection for contributors.
 Krabb is a Rust runtime meant to be embedded, extended with plugins, and shipped by
 individuals and organizations alike. Apache-2.0 fits that best.
 
-| License | Why not, or why |
+| License | Why Not, or Why |
 | --- | --- |
 | MIT | Permits broad reuse too, but has no express patent license. |
 | Copyleft | Requires stronger reciprocity downstream and makes proprietary integrations less practical. |

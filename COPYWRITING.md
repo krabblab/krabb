@@ -147,8 +147,8 @@ loads only the section it needs.
   turn it into a list, a table, or steps.
 - **Steps** are numbered lists, one action per item, each starting with a verb. Put the
   command an item runs in a code block right under it.
-- **Options and facts** with the same parts (setting, default, effect; platform, path)
-  go in a table, not in a run of sentences.
+- **Options and facts** with the same parts (setting, default, effect, or platform and path)
+  go in a table, not in a run of sentences. Table headers use Title Case, like headings.
 - **Lists** hold parallel items: each starts the same way and ends with a period when it is
   a sentence.
 - **Callouts** mark what a reader must not miss, as GitHub alerts: `> [!NOTE]` for useful

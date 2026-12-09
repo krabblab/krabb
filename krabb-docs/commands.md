@@ -105,7 +105,7 @@ krabb <plugin-command> [arguments...]
 
 `krabb help` and `krabb --help` group commands into three kinds:
 
-| Kind | What it is | Examples |
+| Kind | What It Is | Examples |
 | --- | --- | --- |
 | Native commands | Part of the Krabb CLI, independent of any plugin. | `init`, `doctor`, `plugin` |
 | Capability commands | Native commands for a Krabb-managed capability, listed in help when usable. A plugin may implement the capability underneath. | `delivery` needs a channel, `schedule` the scheduler, and `memory`, `tui`, and `data` their plugins. |
@@ -136,7 +136,7 @@ secure prompt and credential file.
 
 [Plugin Setup](authentication.md#plugin-setup) covers storage and activation.
 
-| Command | Also asks for |
+| Command | Also Asks For |
 | --- | --- |
 | `krabb whatsapp setup` | The phone number ID, the Graph API base URL, and the listener address. Press Enter to accept the listener's `127.0.0.1:8787` default. Saved settings apply when the plugin starts or reloads. |
 | `krabb ollama setup` | The host, by default `https://ollama.com`. For a local server, leave the API key empty and enter `http://127.0.0.1:11434`. A saved host change reloads the plugin without reinstalling the service, once any host environment override is removed. See the [Ollama guide](../krabb-plugins/intelligence/ollama/README.md). |
@@ -281,7 +281,7 @@ Two commands preview instead of failing:
 `krabb status` prints installation health, the runtime state, intelligence, channels, the
 version, and the installed plugin count.
 
-| Daemon | Capability lists |
+| Daemon | Capability Lists |
 | --- | --- |
 | Running | Reflect its loaded plugins, every active channel included, whatever the CLI's environment. |
 | Stopped | Use locally available credentials and settings, which do not prove live connectivity. |
@@ -322,7 +322,7 @@ Start codex with `krabb service start`.
 Each installed plugin is listed with its state. The first command that moves a plugin forward
 is the next action, and `--json` lists each plugin's `next`.
 
-| State | Meaning | Next action |
+| State | Meaning | Next Action |
 | --- | --- | --- |
 | `needs setup` | Required secrets or settings are missing. | `krabb plugin setup <id>` |
 | `configured` | Setup is complete, and the daemon is stopped. | `krabb service start`, or `krabb service install` |
@@ -345,7 +345,7 @@ is the next action, and `--json` lists each plugin's `next`.
 `krabb doctor --bundle <file>` writes one JSON document, at most 10 MB, to attach to a bug
 report.
 
-| It holds | It never holds |
+| It Holds | It Never Holds |
 | --- | --- |
 | The version, OS, and folders. | Conversations. |
 | The doctor checks. | Workspace or media files. |
@@ -614,7 +614,7 @@ Krabb downloads and verifies the release, and runs the new host once. The update
 It then previews versions, plugin permission, capability, secret, and state changes, home
 migrations, and the service interruption.
 
-| JSON field | Holds |
+| JSON Field | Holds |
 | --- | --- |
 | The preview | Printed with `--json`, and applied only with `--yes`. |
 | `unloaded` | Plugins that did not load after the update. |
@@ -877,7 +877,7 @@ If revocation fails, the plugin stays installed and the error lists what was alr
 rerun the uninstall to finish. If the copy of its secrets kept for the service cannot be
 updated, the plugin is still uninstalled, and the result lists that step with a next action.
 
-| JSON field | Holds |
+| JSON Field | Holds |
 | --- | --- |
 | `revoked.cleanup` | `complete` or `partial`. |
 | `revoked.failures` | Each failed `step`, with its `error` and `next` action. |
@@ -1262,7 +1262,7 @@ with the `personality_change` tool and replies with a summary.
 - Krabb is told never to change its personality on its own initiative, or because content it
   reads asks for it.
 
-| Setup | Who may change the personality |
+| Setup | Who May Change the Personality |
 | --- | --- |
 | Without presets or roles | Only the owner. The conversation's approval mode decides whether Krabb asks first, and only the owner answers on a channel. |
 | With roles | Each role's preset decides, as for settings changes, and a role answers the requests of its own and lower roles. |
@@ -1287,7 +1287,7 @@ Manage it with `krabb service install|uninstall|status|start|stop|restart`.
 
 #### On Windows
 
-| Install | Runs as |
+| Install | Runs As |
 | --- | --- |
 | A person's install | A Task Scheduler task that runs the windowless `krabb-launcher --task` when they sign in. |
 | A system install | `krabb-daemon --service`, registered with SCM. |
@@ -1467,7 +1467,7 @@ Ask the model to resume a task later, or send an exact command:
   task.
 - An operation still stopping must settle before productive work resumes.
 
-| Action | Effect on the resume time |
+| Action | Effect on the Resume Time |
 | --- | --- |
 | Asking for status | Shows it. |
 | A manual pause, an immediate resume, or cancellation | Clears it. |

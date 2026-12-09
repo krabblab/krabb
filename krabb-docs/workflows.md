@@ -123,7 +123,7 @@ irm https://github.com/krabblab/krabb/releases/download/v0.1.0/install.ps1 | iex
 Krabb follows one of three channels. `krabb version` shows it after the version and the
 commit it was built from, such as `krabb 0.1.0-rc.9 (1a2b3c4) on unstable`.
 
-| Channel | Follows | Install with |
+| Channel | Follows | Install With |
 | --- | --- | --- |
 | stable | Stable releases only. | The default. |
 | unstable | The newest release, release candidate or stable. | `KRABB_CHANNEL=unstable` |
@@ -383,7 +383,7 @@ backup holds.
 
 Remove Krabb with the uninstall script for your system.
 
-| Removed by default | Kept |
+| Removed by Default | Kept |
 | --- | --- |
 | The background service, the `krabb` and `krabb-daemon` binaries, downloaded updates, and on Windows the `PATH` entry. | `KRABB_HOME`, with your plugins, settings, credentials, conversations, and recovery points, so installing again picks up where you left off. |
 
@@ -417,7 +417,7 @@ curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.sh | 
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.ps1))) -Purge
 ```
 
-| Purge also deletes | Purge lists but never deletes |
+| Purge Also Deletes | Purge Lists but Never Deletes |
 | --- | --- |
 | Every folder of the Krabb home, in the standard system folders [Storage](storage.md) lists or in `KRABB_HOME`. | Folders Krabb did not create, such as a project used as `KRABB_ROOT`. |
 | The key Krabb saved in the OS keyring for its credentials. | A `KRABB_MEDIA` folder, and a Codex profile. |
@@ -434,7 +434,7 @@ curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.sh | 
 
 ### What Uninstall Cannot Reach
 
-| Access | What to do |
+| Access | What to Do |
 | --- | --- |
 | **Environment variables** | A secret you set yourself, such as `KRABB_TELEGRAM_TOKEN` in a shell profile, stays set. Remove it there. `krabb service install` also copies such variables into an encrypted `.credentials.json` next to the service definition: uninstalling a plugin removes its values from that copy, and `krabb service uninstall` deletes it. |
 | **Keys at the provider** | Deleting a saved key does not disable it. Revoke or rotate it where it was issued, such as the provider's API key settings or Telegram's BotFather. |

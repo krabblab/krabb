@@ -21,7 +21,7 @@ such as `KRABB_TELEGRAM_TOKEN`, always overrides the stored value.
 Krabb encrypts credentials in `credentials.json` in its data folder (see
 [Storage](storage.md#folders)). A new store gets a cryptographically random 256-bit key:
 
-| Where the key lives | When |
+| Where the Key Lives | When |
 | --- | --- |
 | The OS keyring | By default, when one is available. |
 | A separate, protected `credentials.key` file | Otherwise. |
@@ -80,7 +80,7 @@ No passphrase needs to be invented, typed, or saved in shell history.
 Use `setup` for a token or API key you already have, and the plugin's own command for an
 interactive account sign-in.
 
-| You want to… | Run after installing the plugin | What happens |
+| You Want To… | Run After Installing the Plugin | What Happens |
 | --- | --- | --- |
 | Configure a channel | `krabb <id> setup` | Follow the [channel guide](providers.md#platform-setup) for required values and external setup. |
 | Enter a Telegram bot token | `krabb telegram setup` | Krabb asks for it and saves it securely. |
@@ -102,7 +102,7 @@ is required, what it is for, where to get it, and an example when the plugin pro
 - Prompts never show stored values.
 - Multiline and oversized values are rejected.
 
-| At a question | Effect |
+| At a Question | Effect |
 | --- | --- |
 | Type a value | Saves it, after checking its type, such as a URL, number, or `host:port`. |
 | Enter, with a saved value | Keeps the saved value. |
@@ -146,7 +146,7 @@ Telegram, Discord, Slack, WhatsApp, Signal, OpenAI, Anthropic, Gemini, OpenRoute
 and Codex then test the connection with the saved values, and report
 `Connection test passed.`
 
-| Plugin | What the test checks |
+| Plugin | What the Test Checks |
 | --- | --- |
 | Ollama | Its host answers, and for Ollama Cloud, its API key works. |
 | Codex | The Codex CLI is signed in. |
@@ -165,7 +165,7 @@ writes the usual error document to standard error.
 
 ### Plugin-Specific Questions
 
-| Plugin | Also asks for |
+| Plugin | Also Asks For |
 | --- | --- |
 | WhatsApp | The phone number ID, the versioned Graph API URL, and the listener address (default `127.0.0.1:8787`). |
 | Ollama | The API key and host (default `https://ollama.com`, or `http://127.0.0.1:11434` for a local server), then thinking mode (default `false`) and context length (default `auto`). |

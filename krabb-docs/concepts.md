@@ -180,14 +180,14 @@ cannot grant itself approval.
 
 While long work runs, Krabb sends short updates.
 
-| Source | What it sends |
+| Source | What It Sends |
 | --- | --- |
 | The model | A real milestone, through the `progress` tool: one line of at most 200 bytes that never needs approval, offered only on thoughtful turns and task steps. |
 | The host, after a silence | A factual line from tool activity, such as "Still working: 4 pages read, 2 commands run", in the conversation's language when the model named it, otherwise English. |
 
 ### When Updates Come
 
-| Work | First update | Then |
+| Work | First Update | Then |
 | --- | --- | --- |
 | A thoughtful turn | The routing progress message counts as the first. | After about 30 seconds of silence, then about every minute, longer as work runs past its estimate, or twice as often with `frequent`. |
 | A background task step | After a few minutes. | About a tenth of the expected duration, never more often than every 2 minutes, with the gap growing as work runs past its estimate. |

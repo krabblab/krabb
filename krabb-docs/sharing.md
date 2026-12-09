@@ -15,7 +15,7 @@ conversation from every grant. Ordinary chat needs no Git setup.
 
 ## How It Fits Together
 
-| Mechanism | Default | What it does |
+| Mechanism | Default | What It Does |
 | --- | --- | --- |
 | Visibility grants | No grants | Let one integration read another's content. |
 | Role visibility | `chat` | Caps what a role sees under a [security preset](access.md). |
@@ -23,7 +23,7 @@ conversation from every grant. Ordinary chat needs no Git setup.
 
 A role's `visibility` setting decides how the grants apply to it:
 
-| Role visibility | Effect |
+| Role Visibility | Effect |
 | --- | --- |
 | `chat` (default) | A turn sees only its own conversation, even when grants exist. |
 | `integration` | Adds the other conversations of the same channel or client, and the sources whose grants below reach it. |
@@ -65,7 +65,7 @@ visibility = []
 Here every configured ordinary integration exports context and memory, except Telegram,
 which still receives the others' grants. How lists combine:
 
-| A channel or client's `visibility` | Result |
+| A Channel or Client's `visibility` | Result |
 | --- | --- |
 | Omitted | Inherits the top-level list. |
 | An explicit list | Replaces the whole inherited list, including categories it leaves out. |
@@ -98,7 +98,7 @@ resources = ["global"]
 
 ## Data Categories
 
-| `data` value | What becomes visible |
+| `data` Value | What Becomes Visible |
 | --- | --- |
 | `files` | Owned workspace content, including retained attachments. |
 | `context` | User messages and assistant replies. |
@@ -172,7 +172,7 @@ krabb workspace reference.pdf --owner global
 
 ### Attachments
 
-| Where | What lives there |
+| Where | What Lives There |
 | --- | --- |
 | `workspace/attachments/<integration>/` | Incoming attachments in the plain workspace. |
 | `worktrees/<conversation>/attachments/` | Incoming attachments in a worktree. |
@@ -240,7 +240,7 @@ On first use, only existing memory and records of that exact conversation are im
 
 ### What The Agent Gets
 
-| Available | Not available |
+| Available | Not Available |
 | --- | --- |
 | Confined `file_read`, `file_write`, `file_list`, and `file_search`. | Shell, Git and patch tools. |
 | Private memory. | Third-party tools. |

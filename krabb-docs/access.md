@@ -19,7 +19,7 @@ keys.
 
 Every turn runs with the role of the person who started it.
 
-| Role | Who | Default preset |
+| Role | Who | Default Preset |
 | --- | --- | --- |
 | `owner` | The local TUI and CLI, and the sender whose ID is a channel's `owner`. | `standard` |
 | `admin` | Senders listed in a channel's `admin`. | `standard` |
@@ -45,7 +45,7 @@ Every turn runs with the role of the person who started it.
 
 A preset decides, for each kind of tool call, whether it runs, asks first, or is denied.
 
-| Tool call | `restricted` | `hardened` | `standard` | `loose` | `unrestricted` |
+| Tool Call | `restricted` | `hardened` | `standard` | `loose` | `unrestricted` |
 | --- | --- | --- | --- | --- | --- |
 | Read files, search memory | Deny | Run | Run | Run | Run |
 | Fetch web pages | Deny | Run | Run | Run | Run |
@@ -185,7 +185,7 @@ Other plugins cannot use admin rights themselves:
 
 Rules come from **Always allow** on an approval prompt, or `krabb approval allow`.
 
-| A rule covers | Scope |
+| A Rule Covers | Scope |
 | --- | --- |
 | `shell_run` | The exact command. |
 | `file_write` | The exact file path, or every file below a folder for a path ending in `/**`. |

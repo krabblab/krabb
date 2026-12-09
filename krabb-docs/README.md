@@ -21,7 +21,7 @@ Use these guides to install, configure, use, and secure Krabb. The
 
 ## Getting Started
 
-| Guide | Read it to |
+| Guide | Read It To |
 | --- | --- |
 | [Product](product.md) | Learn what Krabb does and where its boundaries are. |
 | [Workflows](workflows.md) | Install, build from source, update, back up, and uninstall. |
@@ -30,7 +30,7 @@ Use these guides to install, configure, use, and secure Krabb. The
 
 ## Using Krabb
 
-| Guide | Read it to |
+| Guide | Read It To |
 | --- | --- |
 | [Providers](providers.md) | Set up intelligence providers and channels. |
 | [Commands](commands.md) | Find every CLI, daemon, session, service, and plugin command. |
@@ -40,7 +40,7 @@ Use these guides to install, configure, use, and secure Krabb. The
 
 ## Security
 
-| Guide | Read it to |
+| Guide | Read It To |
 | --- | --- |
 | [Safety](safety.md) | Learn the defaults, confinement, and the container sandbox. |
 | [Access](access.md) | Choose what each role, channel, and client may do. |
@@ -50,7 +50,7 @@ Use these guides to install, configure, use, and secure Krabb. The
 
 ## Operations
 
-| Guide | Read it to |
+| Guide | Read It To |
 | --- | --- |
 | [Storage](storage.md) | Find the home layout, ownership, retention, and custom paths. |
 | [Resources](resources.md) | Size memory and CPU for a minimal setup. |
@@ -59,7 +59,7 @@ Use these guides to install, configure, use, and secure Krabb. The
 
 ## Reference
 
-| Guide | Read it to |
+| Guide | Read It To |
 | --- | --- |
 | [Compatibility](../COMPATIBILITY.md) | Check support per operating system and architecture. |
 | [License](license.md) | Read why Krabb uses Apache-2.0 and how contributions are licensed. |

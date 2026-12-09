@@ -175,7 +175,7 @@ holds its workspace until it ends, so changes in one workspace never mix.
 
 ### Time Limits
 
-| Setting | Bounds | Range and default |
+| Setting | Bounds | Range and Default |
 | --- | --- | --- |
 | `inference.max_seconds` | A request's active envelope. | 1 to 86400 seconds, default 3600. |
 | `inference.queue_seconds` | The wait for provider admission. | 1 to 300 seconds, default 60. |
@@ -932,7 +932,7 @@ agents = ["travel"]
 A remote client gets tools and the shell only when its entry sets `tools = true` or
 `shell = true`, whatever the preset.
 
-| Approval | Tools that change anything |
+| Approval | Tools That Change Anything |
 | --- | --- |
 | `off` (default) | Are refused, and the turn continues. |
 | `prompt` | Wait in the client's task until whoever holds the client's token approves or denies them, as `task_approve` and `task_deny` with the approval's ID, or over the [API plugin](../krabb-plugins/api/README.md#approvals). |
