@@ -26,6 +26,14 @@ html:hover {
     }
 }
 
+/*
+ * The layouts reflow down to 320 px, the width WCAG asks for; narrower screens scroll
+ * sideways instead of squeezing the page apart.
+ */
+html {
+    min-width: 320px;
+}
+
 body {
     margin: 0;
     min-height: 100vh;
