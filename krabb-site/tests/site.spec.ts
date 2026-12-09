@@ -1,0 +1,133 @@
+import { expect, test } from '@playwright/test';
+
+test.describe('docs', () => {
+    test('the docs home shows the latest stable guides', async ({ page }) => {
+        await page.goto('/docs/');
+
+        await expect(page.getByRole('heading', { level: 1 })).toHaveText('Documentation');
+        await expect(page.locator('#version-current')).toHaveText(/^v\d+\.\d+\.\d+$/);
+        await expect(page.getByText('You are reading the docs for')).toHaveCount(0);
+    });
+
+    test('main shows its banner, is not indexed, and switches back to the latest', async ({ page }) => {
+        await page.goto('/docs/main/workflows/');
+
+        await expect(page.getByText('which include unreleased changes')).toBeVisible();
+        await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex');
+        await page.getByRole('link', { name: /^Switch to v/ }).click();
+        await expect(page).toHaveURL(/\/docs\/workflows\/$/);
+    });
+
+    test('the latest version also answers at its own prefix', async ({ page }) => {
+        const response = await page.goto('/docs/v0.1.0/workflows/');
+
+        expect(response?.ok()).toBe(true);
+        await expect(page).toHaveURL(/\/docs\/workflows\/$/);
+    });
+
+    test('every guide builds as its original Markdown too', async ({ request }) => {
+        const response = await request.get('/docs/workflows.md');
+
+        expect(response.ok()).toBe(true);
+        expect(await response.text()).toMatch(/^# Workflows/);
+    });
+
+    test('a version without the guide opens its home and says so', async ({ page }) => {
+        await page.goto('/docs/?missing=nothing');
+
+        await expect(page.locator('[data-missing-notice]')).toBeVisible();
+    });
+});
+
+test.describe('search', () => {
+    test('finds a phrase from a guide', async ({ page }) => {
+        await page.goto('/docs/workflows/');
+
+        const input = page.locator('[data-search-input]').first();
+
+        await input.fill('checksum');
+        await expect(page.locator('[data-search-hits] a').first()).toBeVisible();
+        expect(await page.locator('[data-search-hits] a').first().getAttribute('href')).toMatch(/^\/(docs|blog)\//);
+    });
+
+    test('finds a phrase from the post', async ({ page }) => {
+        await page.goto('/docs/workflows/');
+        await page.locator('[data-search-input]').first().fill('Steady Claw');
+
+        await expect(page.locator('[data-search-hits] a[href="/blog/soft-shell/"]')).toBeVisible();
+    });
+
+    test('keeps results to the page version', async ({ page }) => {
+        await page.goto('/docs/main/workflows/');
+        await page.locator('[data-search-input]').first().fill('checksum');
+        await expect(page.locator('[data-search-hits] a').first()).toBeVisible();
+
+        const hrefs = await page.locator('[data-search-hits] a').evaluateAll((links) =>
+            links.map((link) => link.getAttribute('href') ?? ''));
+
+        expect(hrefs.length).toBeGreaterThan(0);
+        expect(hrefs.filter((href) => href.startsWith('/docs/') && !href.startsWith('/docs/main/'))).toEqual([]);
+    });
+
+    test('shows the empty state', async ({ page }) => {
+        await page.goto('/docs/');
+        await page.locator('[data-search-input]').first().fill('zzqxjv');
+
+        await expect(page.getByText('No results for “zzqxjv”.')).toBeVisible();
+    });
+
+    test('shows an error when the index cannot load', async ({ page }) => {
+        await page.route('**/pagefind/**', (route) => route.abort());
+        await page.goto('/docs/');
+        await page.locator('[data-search-input]').first().fill('krabb');
+
+        await expect(page.getByText('Search could not load.')).toBeVisible();
+    });
+
+    test('loads nothing until someone searches', async ({ page }) => {
+        const requests: string[] = [];
+
+        page.on('request', (request) => requests.push(request.url()));
+        await page.goto('/docs/');
+
+        expect(requests.filter((url) => url.includes('/pagefind/'))).toEqual([]);
+    });
+});
+
+test.describe('hero mark', () => {
+    test('stays flat on phones, with reduced motion, or without WebGL', async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 800 });
+        await page.goto('/');
+        await page.waitForTimeout(1500);
+
+        await expect(page.locator('canvas.hero-3d')).toHaveCount(0);
+        await expect(page.locator('.hero-mark')).toBeVisible();
+    });
+
+    test('never shifts the layout when the 3D mark arrives', async ({ browser }) => {
+        const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+        const page = await context.newPage();
+
+        await page.addInitScript(() => {
+            (window as unknown as { shift: number }).shift = 0;
+
+            new PerformanceObserver((list) => {
+                for (const entry of list.getEntries() as (PerformanceEntry & { value: number })[]) {
+                    (window as unknown as { shift: number }).shift += entry.value;
+                }
+            }).observe({ type: 'layout-shift', buffered: true });
+        });
+
+        await page.goto('/');
+        await page.waitForTimeout(3000);
+
+        const webgl = await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2')));
+
+        if (webgl) {
+            await expect(page.locator('canvas.hero-3d')).toHaveCount(1);
+        }
+
+        expect(await page.evaluate(() => (window as unknown as { shift: number }).shift)).toBe(0);
+        await context.close();
+    });
+});

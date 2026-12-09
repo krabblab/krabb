@@ -1,0 +1,74 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+export interface Version {
+    id: string;
+    label: string;
+    /** The Git ref that links to GitHub use: a tag, or the branch for `main`. */
+    ref: string;
+    commit: string;
+    status: 'stable' | 'main';
+    latest: boolean;
+    /** Absolute folder holding this version's guides. */
+    dir: string;
+}
+
+const manifest = resolve(process.cwd(), '.cache', 'docs', 'versions.json');
+
+let loaded: Version[] | undefined;
+
+export function versions(): Version[] {
+    if (loaded) {
+        return loaded;
+    }
+
+    try {
+        loaded = JSON.parse(readFileSync(manifest, 'utf8')) as Version[];
+    } catch {
+        throw new Error('docs: .cache/docs/versions.json is missing. Run `pnpm docs` first.');
+    }
+
+    return loaded;
+}
+
+export function latest(): Version {
+    const found = versions().find((version) => version.latest);
+
+    if (!found) {
+        throw new Error('docs: versions.json names no latest version.');
+    }
+
+    return found;
+}
+
+export function version(id: string): Version {
+    const found = versions().find((entry) => entry.id === id);
+
+    if (!found) {
+        throw new Error(`docs: unknown docs version ${id}.`);
+    }
+
+    return found;
+}
+
+/** The URL prefix of a version: the latest stable lives at the docs root. */
+export function prefix(entry: Version): string {
+    return entry.latest ? '/docs/' : `/docs/${entry.id}/`;
+}
+
+/** A guide's URL in a version; the README is the version's home. */
+export function guideUrl(entry: Version, slug: string): string {
+    return slug === 'index' ? prefix(entry) : `${prefix(entry)}${slug}/`;
+}
+
+/** A guide's raw Markdown URL, next to its page. */
+export function rawUrl(entry: Version, slug: string): string {
+    return `${prefix(entry).replace(/\/$/, '')}/${slug}.md`;
+}
+
+/** The stable release name shown on the home page and footer. */
+export function releaseLabel(): string {
+    const stable = versions().find((entry) => entry.status === 'stable' && entry.latest);
+
+    return stable ? stable.label : 'main';
+}

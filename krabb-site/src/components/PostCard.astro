@@ -1,0 +1,97 @@
+---
+import Cover from './cover/Cover.astro';
+import { formatDate, headline, readingTime, type Post } from '../lib/blog.ts';
+
+interface Props {
+    post: Post;
+    /** The newest post spans the full width with its cover, as on the blog board. */
+    featured?: boolean;
+    level?: 2 | 3;
+}
+
+const { post, featured = false, level = 2 } = Astro.props;
+const { data } = post;
+const Heading = level === 2 ? 'h2' : 'h3';
+const label = (data.tags?.[0] ?? data.cover.variant).toUpperCase();
+---
+<a href={`/blog/${post.slug}/`} class:list={['card', 'lift', 'post-card', { featured, 'in d3': featured, reveal: !featured }]}>
+    <Cover variant={data.cover.variant} title={data.title} summary={data.summary} kicker={data.cover.kicker} pinch={data.cover.pinch} />
+    <div class="post-body">
+        <div class="post-head">
+            <div class="meta">
+                <span class="pill">{label}</span>
+                <time datetime={data.date.toISOString()}>{formatDate(data.date)}</time>
+                <span aria-hidden="true">·</span>
+                <span>{readingTime(post.body)} min read</span>
+            </div>
+            <Heading class="display post-title">{headline(data.title)}</Heading>
+        </div>
+        <div class="post-foot">
+            <p class="post-summary">{data.summary}</p>
+            <span class="btn btn-link read">Read the Post <span class="arrow" aria-hidden="true">→</span></span>
+        </div>
+    </div>
+</a>
+
+<style>
+    .post-card {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        color: var(--body);
+    }
+
+    .post-card:hover {
+        color: var(--body);
+    }
+
+    .post-body {
+        padding: 28px 28px 32px;
+        display: grid;
+        gap: 16px;
+    }
+
+    .featured .post-body {
+        padding: 36px 40px 40px;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+        gap: 20px 48px;
+        align-items: end;
+    }
+
+    .post-head,
+    .post-foot {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        align-items: flex-start;
+    }
+
+    .post-head {
+        gap: 16px;
+    }
+
+    .post-title {
+        font-size: 28px;
+        line-height: 1.05;
+    }
+
+    .featured .post-title {
+        font-size: clamp(32px, 3.4vw, 48px);
+        line-height: 1;
+    }
+
+    .post-summary {
+        font-size: 17px;
+        line-height: 1.6;
+    }
+
+    .read {
+        min-height: 36px;
+    }
+
+    @media (max-width: 720px) {
+        .featured .post-body {
+            padding: 24px 20px 28px;
+        }
+    }
+</style>

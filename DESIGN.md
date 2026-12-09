@@ -22,6 +22,7 @@ covers the brand.
 | Coral Deep | `#B8480B` | Only small text, links, icons, and thin lines on light backgrounds. Never on dark. |
 | Slate | `#1E2327` | Ink and dark backgrounds, instead of pure black. |
 | Ivory | `#F4F1EC` | Light backgrounds and text on dark. |
+| Pinch Peach | `#FFD2B5` | Reserved for Pinch, the mascot: its belly and the props it holds. Never in the UI. |
 
 - Coral Deep exists because Coral is too light for small text on light backgrounds.
 - Slate replaces black because pure black is harsher and off-brand next to Coral.
@@ -63,6 +64,62 @@ are exports for places that need raster images. Each PNG has the SVG's name plus
 Logo PNGs are 512 pixels tall and as wide as the wordmark needs. Recompress new PNG
 exports losslessly before adding them.
 
+## Mascot
+
+Pinch is Krabb's sidekick: a round little crab, curious, careful, and a little cheeky. Its
+one rule is **"Ask first. Snap after."**, which mirrors Krabb's approvals; use it as Pinch's
+line wherever a tagline fits. The site's Pinch component is the source, and
+`krabb-assets/mascot/` holds a static SVG of every mood.
+
+### Look
+
+- Flat vector: no shading, gloss, gradients, or black outlines. Edges stay Coral.
+- A round Coral body with soft Ivory blush.
+- Big Ivory eyes on two short Coral stalks, glancing to the side, each with a thin Coral rim
+  where the stalk wraps the eye, so they hold up on white.
+- A Pinch Peach belly that runs flush to the bottom edge, with a band of Coral above it so
+  it never touches the mouth.
+- Two round pincers with a clear notch; the left one is always raised. Pinch says hello
+  first, then waits for your answer.
+- Two short, bent Coral legs on each side.
+- Props are held, not floating: the magnifier's handle, the book's corner, and the shield's
+  edge sit in a pincer's notch. They use the same flat palette: Slate grey `#3A4249`, Ivory,
+  and Pinch Peach with a Coral rim.
+
+### Moods
+
+| Mood | Change | Use for |
+| --- | --- | --- |
+| Hello | The left pincer waves. | Home, docs home, and welcome screens. |
+| Happy | Closed smiling eyes, open mouth, sparkles. | Finished setups and success messages. |
+| Celebrating | Both pincers up, confetti, a hop. | Releases and milestones. |
+| Thinking | Eyes up, thought dots, right pincer lifted. | Loading and long-running tasks. |
+| Working | Eyes down, a tiny laptop, pincers tapping. | Engineering posts and the terminal demo. |
+| Reading | Eyes on an open book. | Docs covers and guides. |
+| Searching | A magnifier in the raised pincer. | Search loading and no-results states. |
+| Asking | Round mouth, a question bubble. | Approvals: it waits for your answer. |
+| Guarding | A Peach shield with the Coral K. | Security posts and safety pages. |
+| Lost | Pupils apart, wavy mouth, question marks, a tilt. | The 404 page. |
+| Idle | Eyes closed, a floating z. | Empty states. |
+
+### Size
+
+Pinch reads from 32 px up; never use it smaller.
+
+### Do
+
+- Put Pinch on covers, empty states, stickers, and release posts.
+- Pick the mood that matches the moment.
+- Keep it flat: no shading, gloss, or gradients.
+- Use it at 32 px or larger.
+
+### Don't
+
+- Use Pinch in place of the logo.
+- Recolor it or use Pinch Peach anywhere else.
+- Outline it in black. Edges stay Coral.
+- Put it next to error text. Errors stay plain.
+
 ## Terminal
 
 - The TUI accent is `ACCENT_COLOR = Color::Rgb(255, 111, 44)`, the Coral value, in
@@ -100,6 +157,7 @@ These rules cover every tool name a model sees. [Tools](krabb-docs/tools.md) lis
 - Don't put the Slate K on Coral outside the app icon, the avatars, and the coral social
   preview. Elsewhere, Coral is the mark's color, not its background.
 - Don't crowd the logo; keep clear space equal to the stem width.
+- Don't use Pinch Peach outside Pinch.
 
 ## Known Gaps
 

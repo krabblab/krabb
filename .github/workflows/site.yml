@@ -1,0 +1,306 @@
+name: Site
+# Manual runs get a conventional title; blank keeps GitHub's commit or pull request title.
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' && format('ci: build site {0}', github.ref_name) || '' }}
+
+# GitHub ignores `paths` for tag pushes, so every new tag rebuilds: it adds a docs version.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths: &site
+      - 'krabb-site/**'
+      - 'krabb-blog/**'
+      - 'krabb-docs/**'
+      - 'krabb-assets/**'
+      - 'llms.txt'
+      - '.github/workflows/site.yml'
+  pull_request:
+    paths: *site
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ASTRO_TELEMETRY_DISABLED: '1'
+  # Pull request previews show drafts; main and tag builds never do.
+  KRABB_DRAFTS: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+
+defaults:
+  run:
+    working-directory: krabb-site
+
+jobs:
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+
+    # One group per job, so a new push stops the old run's job without stopping its siblings.
+    concurrency:
+      group: site-${{ github.ref }}-build
+      cancel-in-progress: true
+
+    steps:
+      # A tag adds a docs version, but the rest of the site always comes from main, so a tag
+      # cut behind main never deploys older content.
+      - name: Checkout
+        uses: actions/checkout@v7
+
+        with:
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && 'main' || '' }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      # Each release tag is a docs version; their commits are enough, not their history.
+      - name: Fetch Release Tags
+        run: git fetch --depth=1 origin 'refs/tags/v*:refs/tags/v*'
+
+      - name: Set Up Node
+        uses: actions/setup-node@v7
+
+        with:
+          node-version-file: krabb-site/.nvmrc
+
+      - name: Set Up pnpm
+        run: |
+          corepack enable
+          echo "PNPM_STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
+          echo "TAGS=$(git tag --list 'v*' | sha256sum | cut -c1-16)" >> "$GITHUB_ENV"
+          echo "PIPELINE=${{ hashFiles('krabb-site/pnpm-lock.yaml', 'krabb-site/*.config.ts', 'krabb-site/src/lib/**') }}" >> "$GITHUB_ENV"
+
+      - name: Cache pnpm Store
+        uses: actions/cache@v4
+
+        with:
+          path: ${{ env.PNPM_STORE }}
+          key: pnpm-${{ runner.os }}-${{ hashFiles('krabb-site/pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-
+
+      # Extracted tags never change, social images are keyed by their inputs, and the content
+      # layer skips guides it already rendered, so all three are safe to reuse.
+      - name: Cache Site Builds
+        uses: actions/cache@v4
+
+        with:
+          path: |
+            krabb-site/.cache/docs
+            krabb-site/.cache/og
+            krabb-site/node_modules/.astro
+          key: site-${{ env.TAGS }}-${{ env.PIPELINE }}-${{ github.sha }}
+          restore-keys: |
+            site-${{ env.TAGS }}-${{ env.PIPELINE }}-
+            site-${{ env.TAGS }}-
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Check Types
+        run: pnpm check
+
+      - name: Build
+        run: pnpm build
+
+      - name: Check Budgets
+        run: pnpm budgets
+
+      - name: Check Links
+        run: pnpm links
+
+      - name: Upload Site
+        uses: actions/upload-artifact@v7
+
+        with:
+          name: site
+          path: krabb-site/dist
+          retention-days: 7
+
+  test:
+    name: Test
+    needs: build
+    runs-on: ubuntu-latest
+
+    concurrency:
+      group: site-${{ github.ref }}-test
+      cancel-in-progress: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set Up Node
+        uses: actions/setup-node@v7
+
+        with:
+          node-version-file: krabb-site/.nvmrc
+
+      - name: Set Up pnpm
+        run: |
+          corepack enable
+          echo "PNPM_STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
+
+      - name: Cache pnpm Store
+        uses: actions/cache@v4
+
+        with:
+          path: ${{ env.PNPM_STORE }}
+          key: pnpm-${{ runner.os }}-${{ hashFiles('krabb-site/pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Download Site
+        uses: actions/download-artifact@v8
+
+        with:
+          name: site
+          path: krabb-site/dist
+
+      # The browser build is pinned by the Playwright version, so the lockfile keys its cache.
+      - name: Cache Chromium
+        id: chromium
+        uses: actions/cache@v4
+
+        with:
+          path: ~/.cache/ms-playwright
+          key: chromium-${{ runner.os }}-${{ hashFiles('krabb-site/pnpm-lock.yaml') }}
+
+      - name: Install Chromium
+        if: steps.chromium.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Install Chromium Dependencies
+        if: steps.chromium.outputs.cache-hit == 'true'
+        run: pnpm exec playwright install-deps chromium
+
+      - name: Validate HTML
+        run: pnpm validate
+
+      - name: Test
+        run: pnpm test
+
+      # Screenshots of every page type are attached to the report for review.
+      - name: Upload Report
+        if: always()
+        uses: actions/upload-artifact@v7
+
+        with:
+          name: site-test-report
+          path: |
+            krabb-site/playwright-report
+            krabb-site/test-results
+          retention-days: 7
+
+  lighthouse:
+    name: Lighthouse
+    needs: build
+    runs-on: ubuntu-latest
+
+    concurrency:
+      group: site-${{ github.ref }}-lighthouse
+      cancel-in-progress: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set Up Node
+        uses: actions/setup-node@v7
+
+        with:
+          node-version-file: krabb-site/.nvmrc
+
+      - name: Set Up pnpm
+        run: |
+          corepack enable
+          echo "PNPM_STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
+
+      - name: Cache pnpm Store
+        uses: actions/cache@v4
+
+        with:
+          path: ${{ env.PNPM_STORE }}
+          key: pnpm-${{ runner.os }}-${{ hashFiles('krabb-site/pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Download Site
+        uses: actions/download-artifact@v8
+
+        with:
+          name: site
+          path: krabb-site/dist
+
+      # Mobile emulation, three runs per page, and 100 in every category or the job fails.
+      - name: Run Lighthouse
+        run: pnpm lighthouse
+
+      - name: Upload Reports
+        if: always()
+        uses: actions/upload-artifact@v7
+
+        with:
+          name: site-lighthouse
+          path: krabb-site/.lighthouseci
+          retention-days: 7
+
+  # Only this job knows the host, so moving to another static host changes nothing else.
+  deploy:
+    name: Deploy
+    needs: [build, test, lighthouse]
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    permissions:
+      pages: write
+      id-token: write
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+
+    concurrency:
+      group: site-deploy
+      cancel-in-progress: false
+
+    defaults:
+      run:
+        working-directory: .
+
+    steps:
+      - name: Download Site
+        uses: actions/download-artifact@v8
+
+        with:
+          name: site
+          path: dist
+
+      # Without a custom domain the site would be served under /krabb/ and its links break.
+      - name: Require the Domain
+        run: |
+          if [ ! -f dist/CNAME ]; then
+            echo "::error::Set url in krabb-site/site.config.ts before deploying."
+            exit 1
+          fi
+
+      - name: Upload Pages Artifact
+        uses: actions/upload-pages-artifact@v5
+
+        with:
+          path: dist
+
+      - id: deploy
+        name: Deploy
+        uses: actions/deploy-pages@v5

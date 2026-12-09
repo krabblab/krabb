@@ -1,0 +1,425 @@
+---
+import Pinch from '../components/pinch/Pinch.astro';
+import { poseNames } from '../components/pinch/poses.ts';
+import { moods } from '../content/mascot.ts';
+import Page from '../layouts/Page.astro';
+
+const seo = {
+    title: 'Meet Pinch',
+    description: 'Pinch is Krabb\'s sidekick: a round little crab with curious eyes on stalks. Ask first. Snap after.',
+    path: '/mascot/',
+    image: '/og/mascot.png',
+    imageAlt: 'Pinch, the Krabb mascot, waving hello',
+    noindex: true,
+};
+
+const sizes = [150, 96, 48, 32] as const;
+
+const swatches = [
+    { name: 'Coral', hex: '#FF6F2C', edge: false },
+    { name: 'Pinch Peach', hex: '#FFD2B5', edge: true },
+    { name: 'Slate', hex: '#1E2327', edge: false },
+    { name: 'Ivory', hex: '#F4F1EC', edge: true },
+];
+---
+<Page seo={seo}>
+    <div class="board">
+        <div class="wrap inner">
+            <div class="intro">
+                <div class="intro-copy">
+                    <p class="eyebrow mono">Mascot</p>
+                    <h1 class="display title">Meet Pinch.</h1>
+                    <p class="lead">Krabb's sidekick. A round little crab with curious eyes on stalks, a soft peach belly and one claw that's always up to say hello. Curious, careful, a little cheeky.</p>
+                </div>
+                <div class="rule">
+                    <p class="display motto">Ask first.<br><span class="accent">Snap after.</span></p>
+                    <p class="mono note">Pinch's one rule</p>
+                </div>
+            </div>
+
+            <div class="pair">
+                <div class="stage dark">
+                    <Pinch pose="hello" size="fluid" meaningful class="hero-pinch" />
+                    <p class="mono caption">On Slate · Hello</p>
+                </div>
+                <div class="stage light">
+                    <Pinch pose="celebrating" size="fluid" meaningful class="hero-pinch" />
+                    <p class="mono caption dim">On Ivory · Celebrating</p>
+                </div>
+            </div>
+
+            <section aria-labelledby="traits" class="section">
+                <h2 id="traits" class="display h2">What Makes It Pinch.</h2>
+                <div class="traits">
+                    <div class="trait">
+                        <svg viewBox="60 22 80 44" width="120" height="66" aria-hidden="true">
+                            <path d="M88 80 L82 54 M112 78 L118 52" stroke="#FF6F2C" stroke-width="7" stroke-linecap="round" fill="none"></path>
+                            <circle cx="80" cy="44" r="16" fill="#F4F1EC" stroke="#FF6F2C" stroke-width="2.6"></circle>
+                            <circle cx="120" cy="42" r="16" fill="#F4F1EC" stroke="#FF6F2C" stroke-width="2.6"></circle>
+                            <circle cx="85" cy="46" r="8" fill="#1E2327"></circle>
+                            <circle cx="125" cy="44" r="8" fill="#1E2327"></circle>
+                            <circle cx="87.5" cy="42.5" r="3" fill="#FFFFFF"></circle>
+                            <circle cx="127.5" cy="40.5" r="3" fill="#FFFFFF"></circle>
+                        </svg>
+                        <h3 class="display trait-name">Curious Eyes</h3>
+                        <p>Big eyes on stalks, glancing to the side and following your pointer. A thin Coral rim, where the stalk wraps the eye, keeps them crisp on white.</p>
+                    </div>
+                    <div class="trait">
+                        <svg viewBox="40 70 120 92" width="120" height="92" aria-hidden="true">
+                            <ellipse cx="100" cy="116" rx="58" ry="45" fill="#FF6F2C"></ellipse>
+                            <path d="M61.82 149.87 A40 34 0 0 1 138.18 149.87 A58 45 0 0 1 61.82 149.87 Z" fill="#FFD2B5"></path>
+                            <path d="M89 106 Q100 115 111 106" fill="none" stroke="#1E2327" stroke-width="4.5" stroke-linecap="round"></path>
+                        </svg>
+                        <h3 class="display trait-name">The Peach Belly</h3>
+                        <p>Pinch Peach (#FFD2B5) runs to the bottom edge, with Coral above it so it never touches the mouth. It belongs to Pinch only, never to the UI.</p>
+                    </div>
+                    <div class="trait">
+                        <svg viewBox="10 58 52 56" width="92" height="99" aria-hidden="true">
+                            <path d="M56 108 L40 94" stroke="#FF6F2C" stroke-width="12" stroke-linecap="round"></path>
+                            <path d="M31.0 80.3 L32.5 69.0 A15.0 15.0 0 1 1 20.9 75.2 Z" fill="#FF6F2C" stroke="#FF6F2C" stroke-width="3" stroke-linejoin="round"></path>
+                        </svg>
+                        <h3 class="display trait-name">The Waving Pincer</h3>
+                        <p>Two round pincers with a clear notch. The left one is always up: Pinch says hello first, then waits for your answer.</p>
+                    </div>
+                </div>
+            </section>
+
+            <section aria-labelledby="moods" class="section">
+                <h2 id="moods" class="display h2">Eleven Moods, One Character.</h2>
+                <ul class="moods">
+                    {poseNames.map((pose) => (
+                        <li class="mood">
+                            <div class="mood-art"><Pinch pose={pose} size="fluid" meaningful class="mood-pinch" /></div>
+                            <h3 class="display mood-name">{moods[pose].name}</h3>
+                            <p class="mood-use">{moods[pose].use}</p>
+                        </li>
+                    ))}
+                </ul>
+            </section>
+
+            <div class="rules">
+                <section aria-labelledby="sizes" class="sizes-card">
+                    <h2 id="sizes" class="display h3 on-ivory">Recognisable at Any Size.</h2>
+                    <div class="sizes">
+                        {sizes.map((size) => <Pinch pose="hello" size={size} meaningful />)}
+                    </div>
+                    <ul class="swatches">
+                        {swatches.map((swatch) => (
+                            <li class="mono swatch">
+                                <span class:list={['chip', { edge: swatch.edge }]} style={`background:${swatch.hex}`}></span>
+                                {swatch.name} {swatch.hex}
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+                <section aria-label="Do and don't" class="dos">
+                    <div class="do">
+                        <h2 class="display h3 accent">Do</h2>
+                        <p>Put Pinch on covers, empty states, stickers and release posts.</p>
+                        <p>Pick the mood that matches the moment.</p>
+                        <p>Keep it flat: no shading, gloss or gradients.</p>
+                        <p>Use it at 32 px or larger.</p>
+                    </div>
+                    <div class="do">
+                        <h2 class="display h3">Don't</h2>
+                        <p>Use Pinch in place of the logo.</p>
+                        <p>Recolor it or use Pinch Peach anywhere else.</p>
+                        <p>Outline it in black. Edges stay Coral.</p>
+                        <p>Put it next to error text. Errors stay plain.</p>
+                    </div>
+                </section>
+            </div>
+        </div>
+    </div>
+</Page>
+
+<style>
+    .board {
+        background: #1E2327;
+        color: #C9C4BC;
+        color-scheme: dark;
+    }
+
+    .inner {
+        padding-block: 72px;
+        display: flex;
+        flex-direction: column;
+        gap: 56px;
+    }
+
+    .intro {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: flex-end;
+        gap: 32px 48px;
+    }
+
+    .intro-copy {
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        max-width: 820px;
+    }
+
+    .eyebrow,
+    .accent {
+        color: #FF6F2C;
+    }
+
+    .title {
+        font-size: clamp(56px, 6.67vw, 96px);
+        line-height: .92;
+        letter-spacing: -0.04em;
+        color: #F4F1EC;
+    }
+
+    .lead {
+        font-size: 20px;
+        line-height: 1.6;
+    }
+
+    .rule {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 10px;
+    }
+
+    .motto {
+        font-size: 30px;
+        letter-spacing: -0.02em;
+        line-height: 1.1;
+        text-align: right;
+        color: #F4F1EC;
+    }
+
+    .note {
+        font-size: 12px;
+        color: #9A958E;
+    }
+
+    .pair {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+        gap: 24px;
+    }
+
+    .stage {
+        position: relative;
+        min-height: 400px;
+        border-radius: 24px;
+        display: grid;
+        place-items: center;
+        padding: 40px 24px 64px;
+    }
+
+    .stage :global(.hero-pinch) {
+        width: min(100%, 400px);
+    }
+
+    .dark {
+        background: #171B1E;
+        border: 1px solid #2C3338;
+    }
+
+    .light {
+        background: #F4F1EC;
+    }
+
+    .caption {
+        position: absolute;
+        left: 24px;
+        bottom: 20px;
+        font-size: 13px;
+        color: #9A958E;
+    }
+
+    .caption.dim {
+        color: #5C6166;
+    }
+
+    .section {
+        display: flex;
+        flex-direction: column;
+        gap: 24px;
+    }
+
+    .h2 {
+        font-size: clamp(32px, 2.8vw, 40px);
+        letter-spacing: -0.03em;
+        color: #F4F1EC;
+    }
+
+    .traits {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+        gap: 16px;
+    }
+
+    .trait {
+        border-radius: 18px;
+        background: #232A2F;
+        border: 1px solid #2C3338;
+        padding: 28px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        font-size: 15px;
+        line-height: 1.6;
+    }
+
+    .trait-name {
+        font-size: 23px;
+        color: #F4F1EC;
+    }
+
+    .moods {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+        gap: 16px;
+    }
+
+    .mood {
+        border-radius: 18px;
+        background: #232A2F;
+        border: 1px solid #2C3338;
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+
+    .mood-art {
+        height: 210px;
+        display: grid;
+        place-items: center;
+    }
+
+    .mood-art :global(.mood-pinch) {
+        width: min(100%, 240px);
+    }
+
+    .mood-name {
+        font-size: 21px;
+        color: #F4F1EC;
+    }
+
+    .mood-use {
+        font-size: 14.5px;
+        line-height: 1.55;
+    }
+
+    .rules {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+        gap: 24px;
+    }
+
+    .sizes-card {
+        border-radius: 24px;
+        background: #F4F1EC;
+        padding: 36px;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+    }
+
+    .on-ivory {
+        color: #1E2327;
+    }
+
+    .sizes {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: 36px;
+    }
+
+    .swatches {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+
+    .swatch {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 12px;
+        border-radius: 999px;
+        background: #FFFFFF;
+        font-size: 12px;
+        color: #3F454B;
+    }
+
+    .chip {
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+    }
+
+    .chip.edge {
+        box-shadow: inset 0 0 0 1px #CDC4B6;
+    }
+
+    .dos {
+        border-radius: 24px;
+        border: 1px solid #2C3338;
+        padding: 36px;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 28px;
+    }
+
+    .do {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        font-size: 15px;
+        line-height: 1.55;
+    }
+
+    .h3 {
+        font-size: clamp(22px, 2.2vw, 30px);
+        letter-spacing: -0.03em;
+        color: #F4F1EC;
+    }
+
+    .h3.on-ivory {
+        color: #1E2327;
+    }
+
+    .h3.accent {
+        color: #FF6F2C;
+    }
+
+    @media (max-width: 720px) {
+        .inner {
+            padding-block: 48px;
+        }
+
+        .rule {
+            align-items: flex-start;
+        }
+
+        .motto {
+            text-align: left;
+        }
+
+        .sizes-card,
+        .dos {
+            padding: 24px 20px;
+        }
+
+        .dos {
+            grid-template-columns: 1fr;
+        }
+    }
+</style>

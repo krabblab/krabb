@@ -1,0 +1,90 @@
+---
+import Icon from './Icon.astro';
+import Logo from './Logo.astro';
+import ThemeToggle from './ThemeToggle.astro';
+import { site } from '../../site.config.ts';
+
+const path = Astro.url.pathname;
+
+const current = (href: string): 'page' | undefined =>
+    href.startsWith('/') && href !== '/' && !href.includes('#') && path.startsWith(href) ? 'page' : undefined;
+---
+<header class="site-header">
+    <div class="wrap bar">
+        <a href="/" class="brand" aria-label="Krabb home">
+            <Logo />
+            <span class="display word">krabb</span>
+        </a>
+        <nav aria-label="Main" class="nav">
+            {site.header.map((link) => (
+                <a href={link.href} class:list={['nlink', { 'hide-sm': link.wide }]} aria-current={current(link.href)}>{link.label}</a>
+            ))}
+            <ThemeToggle />
+            <a href={site.repo} class="btn btn-ghost btn-sm hide-sm"><Icon name="github" size={18} />GitHub</a>
+        </nav>
+    </div>
+</header>
+
+<style>
+    .site-header {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        background: var(--bg);
+        border-bottom: 1px solid var(--line);
+        padding-top: env(safe-area-inset-top);
+        view-transition-name: header;
+    }
+
+    .bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding-block: 14px;
+    }
+
+    .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-height: 44px;
+        flex: none;
+    }
+
+    .word {
+        font-size: 25px;
+        letter-spacing: -0.03em;
+    }
+
+    .nav {
+        display: flex;
+        align-items: center;
+        gap: 24px;
+        font-size: 15px;
+        font-weight: 500;
+    }
+
+    .nav .nlink {
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        background-position: 0 calc(100% - 10px);
+    }
+
+    @media (max-width: 720px) {
+        .bar {
+            gap: 10px;
+        }
+
+        .nav {
+            gap: 14px;
+        }
+    }
+
+    @media (max-width: 359px) {
+        .word {
+            display: none;
+        }
+    }
+</style>

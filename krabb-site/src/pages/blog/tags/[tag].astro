@@ -1,0 +1,79 @@
+---
+import PostCard from '../../../components/PostCard.astro';
+import Page from '../../../layouts/Page.astro';
+import { posts } from '../../../lib/blog.ts';
+
+import type { GetStaticPaths } from 'astro';
+import type { Post } from '../../../lib/blog.ts';
+
+// Only tags that at least one post uses get a page.
+export const getStaticPaths = (async () => {
+    const all = await posts();
+    const used = [...new Set(all.flatMap((post) => post.data.tags ?? []))];
+
+    return used.map((tag) => ({
+        params: { tag },
+        props: { tag, list: all.filter((post) => post.data.tags?.includes(tag)) },
+    }));
+}) satisfies GetStaticPaths;
+
+interface Props {
+    tag: string;
+    list: Post[];
+}
+
+const { tag, list } = Astro.props;
+const name = tag.charAt(0).toUpperCase() + tag.slice(1);
+
+const seo = {
+    title: `${name} Posts`,
+    description: `Krabb blog posts tagged ${tag}.`,
+    path: `/blog/tags/${tag}/`,
+    image: `/og/blog/tags/${tag}.png`,
+    imageAlt: `Krabb blog cover for posts tagged ${tag}`,
+};
+---
+<Page seo={seo} compactFooter>
+    <section>
+        <div class="wrap intro">
+            <a href="/blog/" class="in back">← All Posts</a>
+            <p class="eyebrow in d1">Tag</p>
+            <h1 class="display in d2 title">{name}.</h1>
+        </div>
+    </section>
+    <section aria-label="Posts">
+        <div class="wrap grid">
+            {list.map((post) => <PostCard post={post} />)}
+        </div>
+    </section>
+</Page>
+
+<style>
+    .intro {
+        padding-top: 72px;
+        padding-bottom: 48px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+    }
+
+    .back {
+        align-self: flex-start;
+        font-weight: 600;
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+    }
+
+    .title {
+        font-size: clamp(44px, 5vw, 72px);
+        line-height: .95;
+    }
+
+    .grid {
+        padding-bottom: 96px;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+        gap: 24px;
+    }
+</style>

@@ -1,0 +1,197 @@
+import { expect, test } from '@playwright/test';
+
+test.describe('keyboard', () => {
+    test('tabs through the header in order', async ({ page }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto('/');
+
+        const names: string[] = [];
+
+        for (let step = 0; step < 9; step += 1) {
+            await page.keyboard.press('Tab');
+            names.push(await page.evaluate(() => {
+                const node = document.activeElement as HTMLElement;
+
+                return node.getAttribute('aria-label') ?? node.textContent?.trim() ?? '';
+            }));
+        }
+
+        expect(names).toEqual([
+            'Skip to content', 'Krabb home', 'Docs', 'Blog', 'Plugins', 'Roadmap',
+            'System theme', 'Light theme', 'Dark theme',
+        ]);
+    });
+
+    test('opens and closes the docs drawer, trapping focus', async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 800 });
+        await page.goto('/docs/workflows/');
+
+        const menu = page.locator('[data-drawer-open]');
+        const drawer = page.locator('[data-drawer]');
+
+        await menu.focus();
+        await page.keyboard.press('Enter');
+        await expect(drawer).toBeVisible();
+        await expect(drawer).toHaveAttribute('aria-modal', 'true');
+
+        for (let step = 0; step < 40; step += 1) {
+            await page.keyboard.press('Tab');
+
+            const inside = await page.evaluate(() => Boolean(document.activeElement?.closest('[data-drawer]')));
+
+            expect(inside).toBe(true);
+        }
+
+        await page.keyboard.press('Escape');
+        await expect(drawer).toBeHidden();
+        await expect(menu).toBeFocused();
+    });
+
+    test('switches the docs version with the keyboard', async ({ page }) => {
+        await page.goto('/docs/workflows/');
+
+        const button = page.locator('[data-ver-button]');
+
+        await button.focus();
+        await page.keyboard.press('ArrowDown');
+        await expect(page.locator('[data-ver-list]')).toBeFocused();
+        await page.keyboard.press('End');
+        await page.keyboard.press('Enter');
+
+        await expect(page).toHaveURL(/\/docs\/main\/workflows\/$/);
+        await expect(page.getByText('You are reading the docs for')).toBeVisible();
+    });
+
+    test('copies the install command and announces it', async ({ page, context }) => {
+        await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+        await page.goto('/');
+
+        const copy = page.locator('#hero-install-unix-panel button[data-copy]');
+
+        await copy.focus();
+        await page.keyboard.press('Enter');
+
+        await expect(copy).toHaveText('Copied');
+        await expect(page.locator('#announcer')).toHaveText('Copied');
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('install.sh | sh');
+    });
+
+    test('copies the Windows command from the Windows tab', async ({ page, context }) => {
+        await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+        await page.goto('/');
+        await page.locator('#hero-install-win').click();
+        await page.locator('#hero-install-win-panel button[data-copy]').click();
+
+        await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('install.ps1 | iex');
+    });
+
+    test('copies the PowerShell block from a docs Windows tab', async ({ page, context }) => {
+        await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+        await page.goto('/docs/workflows/');
+
+        const tabs = page.locator('[data-tabs]').first();
+
+        await tabs.getByRole('tab', { name: 'Windows' }).click();
+        await tabs.locator('button[data-copy]').click();
+
+        await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('irm ');
+    });
+
+    test('platform tabs follow the WAI-ARIA tabs pattern', async ({ page }) => {
+        await page.goto('/');
+
+        const unix = page.locator('#hero-install-unix');
+        const windows = page.locator('#hero-install-win');
+
+        await unix.focus();
+        await page.keyboard.press('ArrowRight');
+
+        await expect(windows).toBeFocused();
+        await expect(windows).toHaveAttribute('aria-selected', 'true');
+        await expect(page.locator('#hero-install-win-panel')).toBeVisible();
+        await expect(page.locator('#hero-install-unix-panel')).toBeHidden();
+    });
+});
+
+test.describe('theme', () => {
+    test('applies a stored choice before first paint', async ({ page }) => {
+        await page.addInitScript(() => localStorage.setItem('krabb-theme', 'dark'));
+        await page.emulateMedia({ colorScheme: 'light' });
+
+        // The class must already be set when the first stylesheet could paint.
+        await page.addInitScript(() => {
+            document.addEventListener('readystatechange', () => {
+                (window as unknown as { early: string }).early ??= document.documentElement.className;
+            }, { once: true });
+        });
+
+        await page.goto('/');
+
+        expect(await page.evaluate(() => (window as unknown as { early: string }).early)).toContain('k-dark');
+        await expect(page.locator('[data-theme="dark"]')).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    test('follows the system in System mode', async ({ page }) => {
+        await page.emulateMedia({ colorScheme: 'light' });
+        await page.goto('/');
+
+        const background = (): Promise<string> => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+
+        expect(await background()).toBe('rgb(244, 241, 236)');
+        await page.emulateMedia({ colorScheme: 'dark' });
+        await expect.poll(background).toBe('rgb(30, 35, 39)');
+    });
+
+    test('switches and remembers a theme', async ({ page }) => {
+        await page.emulateMedia({ colorScheme: 'dark' });
+        await page.goto('/');
+        await page.locator('[data-theme="light"]').click();
+
+        await expect(page.locator('html')).toHaveClass(/k-light/);
+        await page.reload();
+        await expect(page.locator('html')).toHaveClass(/k-light/);
+    });
+});
+
+test.describe('motion', () => {
+    for (const path of ['/', '/blog/soft-shell/', '/docs/workflows/', '/mascot/']) {
+        test(`reduced motion leaves nothing running on ${path}`, async ({ page }) => {
+            await page.emulateMedia({ reducedMotion: 'reduce' });
+            await page.goto(path);
+            await page.mouse.wheel(0, 1200);
+
+            const running = await page.evaluate(() =>
+                document.getAnimations().filter((animation) => animation.playState === 'running').length);
+
+            expect(running).toBe(0);
+        });
+    }
+});
+
+test.describe('without JavaScript', () => {
+    test.use({ javaScriptEnabled: false });
+
+    test('the home page shows both install commands and its navigation', async ({ page }) => {
+        await page.goto('/');
+
+        await expect(page.getByRole('heading', { level: 1 })).toContainText('Own Your');
+        await expect(page.getByText('install.sh | sh')).toBeVisible();
+        await expect(page.getByText('install.ps1 | iex')).toBeVisible();
+        await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
+    });
+
+    test('a post renders its content', async ({ page }) => {
+        await page.goto('/blog/soft-shell/');
+
+        await expect(page.getByRole('heading', { name: 'What Ships' })).toBeVisible();
+        await expect(page.getByRole('link', { name: '← All Posts' })).toBeVisible();
+    });
+
+    test('a docs page keeps its sidebar visible on a phone', async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 800 });
+        await page.goto('/docs/workflows/');
+
+        await expect(page.getByRole('navigation', { name: 'Guides', exact: true })).toBeVisible();
+        await expect(page.getByRole('heading', { level: 1 })).toHaveText('Workflows');
+    });
+});

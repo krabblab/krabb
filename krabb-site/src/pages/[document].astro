@@ -1,0 +1,39 @@
+---
+import { getCollection, render, type CollectionEntry } from 'astro:content';
+
+import Page from '../layouts/Page.astro';
+
+import type { GetStaticPaths } from 'astro';
+
+/** CHANGELOG.md and ROADMAP.md as pages, when their flags in site.config.ts are on. */
+export const getStaticPaths = (async () => {
+    return (await getCollection('pages')).map((entry) => ({ params: { document: entry.id }, props: { entry } }));
+}) satisfies GetStaticPaths;
+
+interface Props {
+    entry: CollectionEntry<'pages'>;
+}
+
+const { entry } = Astro.props;
+const { Content } = await render(entry);
+
+const seo = {
+    title: entry.data.title,
+    description: entry.data.description,
+    path: `/${entry.id}/`,
+    image: `/og/${entry.id}.png`,
+    imageAlt: `Krabb ${entry.id} cover`,
+};
+---
+<Page seo={seo}>
+    <article class="wrap prose page">
+        <Content />
+    </article>
+</Page>
+
+<style>
+    .page {
+        max-width: 820px;
+        padding-block: 72px 112px;
+    }
+</style>

@@ -1,0 +1,211 @@
+---
+import Icon from './Icon.astro';
+import Pinch from './pinch/Pinch.astro';
+
+interface Props {
+    /** The docs version results come from, besides blog posts. */
+    version: string;
+    id?: string;
+    /** Inside the docs header, the field hides on small screens behind the search button. */
+    compact?: boolean;
+}
+
+const { version, id = 'search', compact = false } = Astro.props;
+---
+<div class:list={['search', { compact }]} data-search data-version={version}>
+    <label class="field">
+        <Icon name="search" />
+        <span class="sr-only">Search the docs</span>
+        <input
+            id={`${id}-input`}
+            type="search"
+            placeholder="Search the docs"
+            autocomplete="off"
+            spellcheck="false"
+            aria-controls={`${id}-results`}
+            aria-describedby={`${id}-status`}
+            data-search-input
+        >
+        <kbd class="mono hint" aria-hidden="true">⌘K</kbd>
+    </label>
+    <div id={`${id}-results`} class="results" data-search-results hidden>
+        <div class="loading" data-search-loading hidden>
+            <Pinch pose="searching" size={64} />
+            <div class="skeleton" aria-hidden="true"><span></span><span></span><span></span></div>
+        </div>
+        <ol class="hits" data-search-hits></ol>
+        <div class="none" data-search-none hidden>
+            <p data-search-none-text data-template="No results for “{query}”."></p>
+            <p>Try the <a href="/docs/">docs home</a> or <a href="/docs/troubleshooting/">Troubleshooting</a>.</p>
+        </div>
+        <p class="error" data-search-error hidden>Search could not load. Reload the page to try again.</p>
+    </div>
+    <p id={`${id}-status`} class="sr-only" aria-live="polite" data-search-status data-template="{count} results."></p>
+</div>
+
+<style>
+    .search {
+        position: relative;
+        flex: 1 1 280px;
+        max-width: 420px;
+    }
+
+    .field {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 44px;
+        padding: 0 12px;
+        border: 1px solid var(--line2);
+        border-radius: 10px;
+        background: var(--bg2);
+        color: var(--muted);
+        font-size: 14.5px;
+    }
+
+    .field:focus-within {
+        border-color: var(--coral);
+    }
+
+    input {
+        flex: 1;
+        min-width: 0;
+        min-height: 40px;
+        border: 0;
+        background: transparent;
+        color: var(--ink);
+        font: inherit;
+        outline: none;
+    }
+
+    input::placeholder {
+        color: var(--muted);
+        opacity: 1;
+    }
+
+    .hint {
+        font-size: 12px;
+        padding: 2px 6px;
+        border: 1px solid var(--line2);
+        border-radius: 6px;
+    }
+
+    .results {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: calc(100% + 6px);
+        z-index: 20;
+        max-height: min(70vh, 520px);
+        overflow-y: auto;
+        padding: 8px;
+        border: 1px solid var(--line2);
+        border-radius: 12px;
+        background: var(--card);
+        box-shadow: 0 18px 40px -20px rgba(0, 0, 0, .45);
+    }
+
+    .results[hidden],
+    [hidden] {
+        display: none !important;
+    }
+
+    .loading {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 8px;
+    }
+
+    .skeleton {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+
+    .skeleton span {
+        height: 10px;
+        border-radius: 6px;
+        background: var(--bg2);
+    }
+
+    .skeleton span:nth-child(2) {
+        width: 80%;
+    }
+
+    .skeleton span:nth-child(3) {
+        width: 55%;
+    }
+
+    .hits {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    .hits :global(a) {
+        display: block;
+        padding: 10px 12px;
+        border-radius: 8px;
+        color: var(--body);
+    }
+
+    .hits :global(a:hover),
+    .hits :global(a:focus-visible) {
+        background: var(--bg2);
+        color: var(--ink);
+    }
+
+    .hits :global(.hit-title) {
+        display: block;
+        font-weight: 600;
+        color: var(--ink);
+    }
+
+    .hits :global(.hit-text) {
+        display: block;
+        margin-top: 2px;
+        font-size: 13.5px;
+        line-height: 1.5;
+    }
+
+    .hits :global(mark) {
+        background: rgba(255, 111, 44, .22);
+        color: inherit;
+    }
+
+    .none,
+    .error {
+        padding: 12px;
+        font-size: 14.5px;
+        line-height: 1.6;
+    }
+
+    .error {
+        color: var(--ink);
+    }
+
+    @media (max-width: 960px) {
+        .compact {
+            display: none;
+        }
+
+        .compact:global(.open) {
+            display: block;
+            position: absolute;
+            left: 12px;
+            right: 12px;
+            top: calc(100% + 8px);
+            max-width: none;
+        }
+
+        .compact :global(.hint) {
+            display: none;
+        }
+    }
+</style>
+
+<script>
+    import '../scripts/search.ts';
+</script>

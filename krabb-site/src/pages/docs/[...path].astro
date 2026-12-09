@@ -1,0 +1,45 @@
+---
+import { render } from 'astro:content';
+
+import Docs from '../../layouts/Docs.astro';
+import { guides, routePath, type Guide } from '../../lib/docs.ts';
+import { guideUrl, version as versionOf } from '../../lib/versions.ts';
+
+import type { GetStaticPaths } from 'astro';
+
+export const getStaticPaths = (async () => {
+    const paths = [];
+
+    for (const guide of await guides()) {
+        const version = versionOf(guide.data.version);
+
+        paths.push({ params: { path: routePath(guideUrl(version, guide.data.slug)) }, props: { guide, redirect: undefined } });
+
+        // The latest version also answers at its own version prefix.
+        if (version.latest) {
+            const alias = `${version.id}/${guide.data.slug === 'index' ? '' : guide.data.slug}`.replace(/\/$/, '');
+
+            paths.push({ params: { path: alias }, props: { guide, redirect: guideUrl(version, guide.data.slug) } });
+        }
+    }
+
+    return paths;
+}) satisfies GetStaticPaths;
+
+interface Props {
+    guide: Guide;
+    redirect: string | undefined;
+}
+
+const { guide, redirect } = Astro.props;
+
+if (redirect) {
+    return Astro.redirect(redirect, 301);
+}
+
+const { Content, headings } = await render(guide);
+
+---
+<Docs guide={guide} headings={headings}>
+    <Content />
+</Docs>

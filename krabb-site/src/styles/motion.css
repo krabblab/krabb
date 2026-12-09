@@ -1,0 +1,185 @@
+/* Every animation from the design stylesheet. Only transform, opacity and filter move. */
+
+.mark-draw rect,
+.mark-draw path {
+    stroke-dasharray: 420;
+    stroke-dashoffset: 420;
+    animation: draw 1.6s cubic-bezier(.6, 0, .2, 1) forwards;
+}
+
+.mark-draw path:nth-of-type(1) {
+    animation-delay: .35s;
+}
+
+.mark-draw path:nth-of-type(2) {
+    animation-delay: .6s;
+}
+
+.float {
+    animation: float 9s ease-in-out infinite;
+}
+
+.glow {
+    animation: glow 4s ease-in-out infinite;
+}
+
+.float.glow {
+    animation: float 9s ease-in-out infinite, glow 4s ease-in-out infinite;
+}
+
+.in {
+    opacity: 0;
+    transform: translateY(18px);
+    animation: rise .8s var(--ease-out) forwards;
+}
+
+.d1 { animation-delay: .1s; }
+.d2 { animation-delay: .22s; }
+.d3 { animation-delay: .34s; }
+.d4 { animation-delay: .46s; }
+.d5 { animation-delay: .58s; }
+
+.swipe {
+    background: linear-gradient(var(--coral), var(--coral)) 0 92% / 0% 10% no-repeat;
+    animation: swipe 1s .9s cubic-bezier(.6, 0, .2, 1) forwards;
+}
+
+.pulse {
+    position: relative;
+}
+
+.pulse::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: var(--coral);
+    animation: ping 2s ease-out infinite;
+}
+
+/* Terminal typing starts when the terminal scrolls into view; without JavaScript it shows. */
+:root.js [data-typing]:not(.on) :is(.type, .bubble) {
+    opacity: 0;
+    animation: none;
+}
+
+[data-typing] .type {
+    opacity: 0;
+    animation: typein .01s forwards;
+}
+
+[data-typing] .bubble {
+    opacity: 0;
+    transform: translateY(10px) scale(.97);
+    animation: rise .5s var(--ease-out) forwards;
+}
+
+:root:not(.js) [data-typing] :is(.type, .bubble) {
+    opacity: 1;
+    transform: none;
+    animation: none;
+}
+
+.t1 { animation-delay: .6s !important; }
+.t2 { animation-delay: 1.3s !important; }
+.t3 { animation-delay: 2s !important; }
+.t4 { animation-delay: 2.9s !important; }
+.t5 { animation-delay: 3.6s !important; }
+.t6 { animation-delay: 4.4s !important; }
+
+.marquee {
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent);
+}
+
+.marquee-track {
+    display: flex;
+    gap: 12px;
+    width: max-content;
+    animation: slide 48s linear infinite;
+}
+
+.marquee:hover .marquee-track,
+.marquee:focus-within .marquee-track,
+[data-paused] .marquee-track {
+    animation-play-state: paused;
+}
+
+@supports (animation-timeline: view()) {
+    .reveal {
+        animation: rise linear both;
+        animation-timeline: view();
+        animation-range: entry 0% entry 60%;
+    }
+
+    .grow {
+        transform-origin: left;
+        animation: growx linear both;
+        animation-timeline: view();
+        animation-range: entry 10% cover 40%;
+    }
+
+    .parallax {
+        animation: drift linear both;
+        animation-timeline: view();
+        animation-range: cover;
+    }
+}
+
+/* Offscreen infinite animations pause, so idle CPU stays near zero. */
+[data-offscreen],
+[data-offscreen] * {
+    animation-play-state: paused !important;
+}
+
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes float { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-18px) rotate(-2deg); } }
+@keyframes glow { 0%, 100% { filter: drop-shadow(0 0 0 rgba(255, 111, 44, 0)); } 50% { filter: drop-shadow(0 0 28px rgba(255, 130, 70, .45)); } }
+@keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+@keyframes swipe { to { background-size: 100% 10%; } }
+@keyframes ping { from { transform: scale(1); opacity: .6; } to { transform: scale(2.6); opacity: 0; } }
+@keyframes typein { to { opacity: 1; } }
+@keyframes blink { 50% { opacity: 0; } }
+@keyframes slide { to { transform: translateX(-50%); } }
+@keyframes growx { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes drift { from { transform: translateY(60px); } to { transform: translateY(-60px); } }
+@keyframes loadbar { 0% { transform: scaleX(0); opacity: 1; } 55% { transform: scaleX(.82); opacity: 1; } 85% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }
+@keyframes totop { from { opacity: 0; transform: translateY(16px) scale(.9); visibility: hidden; } to { opacity: 1; transform: none; visibility: visible; } }
+@keyframes ring { from { stroke-dashoffset: 157.08; } to { stroke-dashoffset: 0; } }
+@keyframes slidein { from { transform: translateX(-100%); } to { transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation: none !important;
+        transition: none !important;
+    }
+
+    .in,
+    .reveal,
+    .grow,
+    .parallax,
+    [data-typing] .type,
+    [data-typing] .bubble {
+        opacity: 1 !important;
+        transform: none !important;
+    }
+
+    .loadbar {
+        display: none;
+    }
+
+    .mark-draw * {
+        stroke-dashoffset: 0 !important;
+    }
+
+    .swipe {
+        background-size: 100% 10%;
+    }
+
+    @view-transition {
+        navigation: none;
+    }
+}

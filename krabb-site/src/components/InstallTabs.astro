@@ -1,0 +1,106 @@
+---
+import { install } from '../content/home.ts';
+
+interface Props {
+    id?: string;
+}
+
+const { id = 'install' } = Astro.props;
+---
+<div class="install" data-tabs data-code>
+    <div class="install-bar js-only" role="tablist" aria-label="Platform">
+        {install.map((entry, index) => (
+            <button
+                type="button"
+                role="tab"
+                id={`${id}-${entry.key}`}
+                aria-controls={`${id}-${entry.key}-panel`}
+                aria-selected={index === 0 ? 'true' : 'false'}
+                tabindex={index === 0 ? 0 : -1}
+            >{entry.label}</button>
+        ))}
+    </div>
+    {install.map((entry, index) => (
+        <div
+            role="tabpanel"
+            id={`${id}-${entry.key}-panel`}
+            aria-labelledby={`${id}-${entry.key}`}
+            class:list={['tab-panel', { on: index === 0 }]}
+        >
+            <p class="tab-label">{entry.label}</p>
+            <div class="install-row">
+                <span class="prompt" aria-hidden="true">›</span>
+                <code class="cmd" tabindex="0">{entry.command}</code>
+                <button type="button" class="copy install-copy" data-copy data-copied="Copied" data-fallback="Press Ctrl+C to copy" aria-label={`Copy the ${entry.label} install command`}>Copy</button>
+            </div>
+        </div>
+    ))}
+</div>
+
+<style>
+    .install {
+        border: 1px solid var(--term-line);
+        border-radius: 16px;
+        background: var(--term);
+        overflow: hidden;
+        max-width: 600px;
+    }
+
+    .install-bar {
+        display: flex;
+        border-bottom: 1px solid var(--term-line);
+    }
+
+    .install-bar [role="tab"] {
+        min-height: 46px;
+        padding: 0 20px;
+        border: 0;
+        background: transparent;
+        color: var(--term-muted);
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: color .2s ease, box-shadow .25s ease;
+    }
+
+    .install-bar [role="tab"][aria-selected="true"] {
+        color: var(--term-ink);
+        box-shadow: inset 0 -2px 0 var(--coral);
+    }
+
+    .install-row {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 16px 16px 16px 20px;
+        font-family: var(--font-mono);
+        font-size: 13.5px;
+        color: var(--term-ink);
+    }
+
+    .cmd {
+        flex: 1;
+        min-width: 0;
+        overflow-x: auto;
+        white-space: nowrap;
+        font-family: inherit;
+    }
+
+    .install-copy {
+        min-height: 44px;
+        border-radius: 10px;
+    }
+
+    @media (max-width: 720px) {
+        .cmd {
+            white-space: normal;
+            word-break: break-all;
+            overflow-x: visible;
+        }
+    }
+</style>
+
+<script>
+    import '../scripts/tabs.ts';
+    import '../scripts/copy.ts';
+</script>

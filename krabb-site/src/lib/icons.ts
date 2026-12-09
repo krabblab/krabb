@@ -1,0 +1,40 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+import { Resvg } from '@resvg/resvg-js';
+
+const brand = resolve(process.cwd(), '..', 'krabb-assets', 'brand', 'svg');
+
+export function brandSvg(name: string): string {
+    return readFileSync(resolve(brand, `${name}.svg`), 'utf8');
+}
+
+/** The mark's own shapes, read from the brand file so the icons never drift from it. */
+function markShapes(): string {
+    const svg = brandSvg('krabb-mark-coral');
+
+    return svg.slice(svg.indexOf('>') + 1, svg.lastIndexOf('</svg>'));
+}
+
+/** The app icon on light pages; the coral mark alone on dark ones. */
+export function faviconSvg(): string {
+    const shapes = markShapes().replaceAll('#FF6F2C', 'currentColor');
+
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-9.5 -16 232 232">'
+        + '<style>.k{color:#1E2327}.tile{fill:#FF6F2C}'
+        + '@media (prefers-color-scheme:dark){.k{color:#FF6F2C}.tile{fill:none}}</style>'
+        + '<rect class="tile" x="-9.5" y="-16" width="232" height="232" rx="52"/>'
+        + `<g class="k">${shapes}</g></svg>`;
+}
+
+export function png(svg: string, width: number): Buffer {
+    return new Resvg(svg, { fitTo: { mode: 'width', value: width } }).render().asPng();
+}
+
+/** A maskable icon keeps the mark inside the central safe zone on a full Coral square. */
+export function maskableSvg(): string {
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">'
+        + '<rect width="512" height="512" fill="#FF6F2C"/>'
+        + `<g transform="translate(256 256) scale(1.35) translate(-106.5 -100)">${markShapes().replaceAll('#FF6F2C', '#1E2327')}</g>`
+        + '</svg>';
+}

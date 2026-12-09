@@ -1,0 +1,53 @@
+{
+    "name": "krabb-site",
+    "private": true,
+    "type": "module",
+    "packageManager": "pnpm@12.28.0",
+    "engines": {
+        "node": ">=24"
+    },
+    "scripts": {
+        "docs": "node scripts/docs-versions.ts",
+        "dev": "node scripts/docs-versions.ts && astro dev",
+        "build": "node scripts/docs-versions.ts && astro build && node scripts/search.ts && node scripts/cname.ts && node scripts/compress.ts",
+        "check": "astro check && tsc --noEmit",
+        "budgets": "node scripts/budgets.ts",
+        "links": "node scripts/links.ts",
+        "validate": "html-validate \"dist/**/*.html\"",
+        "mascot": "node scripts/mascot.ts",
+        "test": "playwright test",
+        "lighthouse": "lhci autorun",
+        "preview": "node tests/server.ts 4321"
+    },
+    "dependencies": {
+        "@astrojs/markdown-remark": "^7.3.10",
+        "@astrojs/rss": "^4.0.20",
+        "@astrojs/sitemap": "^3.7.7",
+        "@fontsource-variable/inter": "^5.3.1",
+        "@fontsource/inter": "^5.3.1",
+        "@fontsource/jetbrains-mono": "^5.3.1",
+        "@fontsource/space-grotesk": "^5.3.1",
+        "@resvg/resvg-js": "^2.6.2",
+        "astro": "^7.4.14",
+        "github-slugger": "^2.0.0",
+        "satori": "^0.64.3",
+        "shiki": "^4.6.1"
+    },
+    "devDependencies": {
+        "@astrojs/check": "^0.9.12",
+        "@axe-core/playwright": "^4.14.1",
+        "@lhci/cli": "^0.16.1",
+        "@playwright/test": "^1.65.2",
+        "@types/hast": "^3.0.5",
+        "@types/mdast": "^4.0.4",
+        "@types/node": "^26.6.11",
+        "hast-util-to-string": "^3.0.1",
+        "html-validate": "^11.27.0",
+        "mdast-util-to-string": "^4.0.0",
+        "pagefind": "^1.6.0",
+        "svgo": "^4.1.0",
+        "typescript": "^6.0.3",
+        "unist-util-visit": "^5.2.0",
+        "vfile": "^6.0.3"
+    }
+}

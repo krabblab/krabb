@@ -1,0 +1,198 @@
+@view-transition {
+    navigation: auto;
+}
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+html {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll) transparent;
+    scroll-padding-top: 88px;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+}
+
+html:hover {
+    scrollbar-color: var(--coral) transparent;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    html {
+        scroll-behavior: smooth;
+    }
+}
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    overflow-x: clip;
+    font-family: var(--font-body);
+    background: var(--bg);
+    color: var(--body);
+    transition: background-color .4s ease, color .4s ease;
+}
+
+img,
+svg {
+    max-width: 100%;
+}
+
+img {
+    height: auto;
+}
+
+a {
+    color: var(--accent);
+    text-decoration: none;
+    transition: color .2s ease;
+}
+
+a:hover {
+    color: var(--ink);
+}
+
+::selection {
+    background: var(--coral);
+    color: var(--slate);
+}
+
+:focus-visible {
+    outline: 2px solid var(--coral);
+    outline-offset: 2px;
+    border-radius: 4px;
+}
+
+h1,
+h2,
+h3,
+p {
+    margin: 0;
+}
+
+button {
+    font: inherit;
+}
+
+pre,
+code {
+    max-width: 100%;
+}
+
+/*
+ * Sections past the first screen skip style and paint until they come near the viewport,
+ * which keeps the first-paint task short on slow phones.
+ */
+main > section + section,
+.site-footer {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 900px;
+}
+
+.wrap {
+    width: 100%;
+    max-width: var(--wrap);
+    margin-inline: auto;
+    padding-inline: max(32px, env(safe-area-inset-left));
+}
+
+.display {
+    font-family: var(--font-display);
+    font-weight: 700;
+    letter-spacing: -0.035em;
+    color: var(--ink);
+    margin: 0;
+}
+
+.eyebrow {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin: 0;
+}
+
+.mono {
+    font-family: var(--font-mono);
+}
+
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.skip {
+    position: fixed;
+    top: 8px;
+    left: 8px;
+    z-index: 100;
+    padding: 10px 16px;
+    border-radius: 10px;
+    background: var(--coral);
+    color: var(--slate);
+    font-weight: 600;
+    transform: translateY(-160%);
+}
+
+.skip:focus-visible {
+    transform: none;
+    color: var(--slate);
+}
+
+/* Controls that only work with JavaScript stay hidden until the head script marks it on. */
+:root:not(.js) .js-only {
+    display: none !important;
+}
+
+:root.js .no-js-only {
+    display: none !important;
+}
+
+@media (max-width: 720px) {
+    .wrap {
+        padding-inline: max(20px, env(safe-area-inset-left));
+    }
+
+    .hide-sm {
+        display: none !important;
+    }
+}
+
+@media print {
+    header,
+    footer,
+    .totop,
+    .loadbar,
+    .readbar,
+    button,
+    .docs-side,
+    .toc,
+    .prevnext {
+        display: none !important;
+    }
+
+    body {
+        background: #fff;
+        color: #000;
+    }
+
+    .prose a[href^="http"]::after {
+        content: " (" attr(href) ")";
+        font-size: .85em;
+    }
+
+    *,
+    *::before,
+    *::after {
+        animation: none !important;
+        transition: none !important;
+    }
+}

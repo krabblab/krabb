@@ -1,0 +1,182 @@
+---
+import Icon from '../../components/Icon.astro';
+import Pinch from '../../components/pinch/Pinch.astro';
+import PostCard from '../../components/PostCard.astro';
+import Page from '../../layouts/Page.astro';
+import { site } from '../../../site.config.ts';
+import { posts, type Post } from '../../lib/blog.ts';
+
+import type { GetStaticPaths, Page as Pagination } from 'astro';
+
+export const getStaticPaths = (async ({ paginate }) => {
+    const all = await posts();
+
+    // An empty blog still gets its index page, with the empty state.
+    if (all.length === 0) {
+        return [{ params: { page: undefined }, props: { page: undefined } }];
+    }
+
+    return paginate(all, { pageSize: site.blog.pageSize });
+}) satisfies GetStaticPaths;
+
+interface Props {
+    page: Pagination<Post> | undefined;
+}
+
+const { page } = Astro.props;
+const list = page?.data ?? [];
+const first = page === undefined || page.currentPage === 1;
+const [featured, ...rest] = first ? list : [undefined, ...list];
+const path = first ? '/blog/' : `/blog/${page?.currentPage}/`;
+
+const seo = {
+    title: first ? 'Blog' : `Blog, Page ${page?.currentPage}`,
+    description: 'Releases, design decisions, and what we learn building a light agent runtime in the open.',
+    path,
+    image: '/og/blog.png',
+    imageAlt: 'Krabb blog cover: Notes From the Lab',
+};
+---
+<Page seo={seo} compactFooter>
+    <section>
+        <div class="wrap intro">
+            <div class="intro-copy">
+                <p class="eyebrow in">Blog</p>
+                <h1 class="display in d1 title">Notes From <span class="swipe">the Lab</span>.</h1>
+                <p class="in d2 lead">Releases, design decisions, and what we learn building a light agent runtime in the open.</p>
+            </div>
+            <a href="/rss.xml" class="btn btn-ghost in d3"><Icon name="rss" size={18} />RSS Feed</a>
+        </div>
+    </section>
+
+    <section aria-label="Posts">
+        <div class="wrap posts">
+            {list.length === 0 && (
+                <div class="empty">
+                    <Pinch pose="idle" size={128} />
+                    <p class="display empty-title">No posts yet.</p>
+                    <p>Every version's changes are in the <a href={`${site.repo}/blob/main/CHANGELOG.md`}>changelog</a>.</p>
+                </div>
+            )}
+            {featured && <PostCard post={featured} featured />}
+            {rest.length > 0 && (
+                <div class="grid">
+                    {rest.map((post) => post && <PostCard post={post} />)}
+                </div>
+            )}
+            {page && (page.url.prev || page.url.next) && (
+                <nav aria-label="Pages" class="pager">
+                    {page.url.prev && <a class="btn btn-ghost" href={page.url.prev} rel="prev">← Newer Posts</a>}
+                    {page.url.next && <a class="btn btn-ghost" href={page.url.next} rel="next">Older Posts →</a>}
+                </nav>
+            )}
+            {page && page.total === 1 && (
+                <div class="reveal molting">
+                    <div class="molting-copy">
+                        <p class="display molting-title">More Posts Are Molting.</p>
+                        <p>This is the first one. Every version's changes are in the changelog.</p>
+                    </div>
+                    <a href={`${site.repo}/blob/main/CHANGELOG.md`} class="btn btn-ghost">Open the Changelog</a>
+                </div>
+            )}
+        </div>
+    </section>
+</Page>
+
+<style>
+    .intro {
+        padding-top: 96px;
+        padding-bottom: 64px;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: flex-end;
+        gap: 32px;
+    }
+
+    .intro-copy {
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+        max-width: 760px;
+    }
+
+    .title {
+        font-size: clamp(52px, 6.67vw, 96px);
+        line-height: .94;
+    }
+
+    .lead {
+        font-size: 20px;
+        line-height: 1.55;
+    }
+
+    .posts {
+        padding-bottom: 96px;
+        display: flex;
+        flex-direction: column;
+        gap: 56px;
+    }
+
+    .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+        gap: 24px;
+    }
+
+    .pager {
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+    }
+
+    .molting {
+        padding: 40px;
+        border: 1px dashed var(--line2);
+        border-radius: 16px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 24px;
+    }
+
+    .molting-copy {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        font-size: 16px;
+        line-height: 1.6;
+    }
+
+    .molting-title {
+        font-size: 24px;
+        letter-spacing: -0.02em;
+    }
+
+    .empty {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 16px;
+        padding: 64px 24px;
+        border: 1px dashed var(--line2);
+        border-radius: 16px;
+        text-align: center;
+    }
+
+    .empty-title {
+        font-size: 28px;
+    }
+
+    @media (max-width: 720px) {
+        .intro {
+            padding-top: 56px;
+            padding-bottom: 40px;
+        }
+
+        .molting {
+            padding: 28px 20px;
+        }
+    }
+</style>

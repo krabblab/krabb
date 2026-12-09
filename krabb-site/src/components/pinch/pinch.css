@@ -1,0 +1,54 @@
+/* Pinch, the mascot: ported from the design stylesheet's mascot block. */
+.pinch { width: 100%; line-height: 0; }
+.pinch svg { width: 100%; height: auto; display: block; overflow: visible; }
+
+.pn-bob { animation: pnbob 3.2s ease-in-out infinite; }
+.pn-shadow { transform-origin: 100px 173px; animation: pnshadow 3.2s ease-in-out infinite; }
+.pn-hop { animation: pnhop 1.3s ease-in-out infinite; }
+.pn-tilt { transform-origin: 100px 170px; animation: pntilt 3.4s ease-in-out infinite; }
+.pn-blink { transform-origin: 100px 45px; animation: pnblink 5s infinite; }
+.pn-wave { transform-origin: 56px 108px; animation: pnwave 1.3s ease-in-out infinite; }
+.pn-cheer-l { transform-origin: 56px 108px; animation: pncheerl .7s ease-in-out infinite alternate; }
+.pn-cheer-r { transform-origin: 144px 116px; animation: pncheerr .7s ease-in-out infinite alternate; }
+.pn-tap-l { transform-origin: 56px 108px; animation: pntapl .4s ease-in-out infinite alternate; }
+.pn-tap-r { transform-origin: 144px 116px; animation: pntapr .4s .2s ease-in-out infinite alternate; }
+.pn-hold-l { transform-origin: 56px 108px; animation: pnhold 2.4s ease-in-out infinite; }
+.pn-lift-r { transform-origin: 144px 116px; transform: rotate(-24deg); }
+.pn-pop { transform-box: fill-box; transform-origin: center; animation: ppop 2s ease-in-out infinite; }
+.pn-z { animation: pnz 3s ease-in infinite; opacity: 0; }
+.pn-z2 { animation-delay: 1.5s; }
+.pn-conf { transform-box: fill-box; transform-origin: center; animation: pnconf 2.2s linear infinite; }
+.pn-sweep { transform-origin: 40px 84px; animation: pnsweep 2.6s ease-in-out infinite; }
+.pn-cur { animation: blink 1s steps(1) infinite; }
+.p-dot { animation: pdot 1.4s ease-in-out infinite; }
+.p-dot2 { animation-delay: .2s; }
+.p-dot3 { animation-delay: .4s; }
+.pinch:hover .pn-bob { animation-duration: .9s; }
+
+/* Static renders hold each pose's first keyframe here; on pages the animation owns it. */
+.pinch .pn-rest { transform: none; }
+
+/* Pupils that follow the pointer: eyes.ts sets --ex and --ey on fine-pointer devices. */
+.pn-look { transform: translate(var(--ex, 0px), var(--ey, 0px)); transition: transform .12s linear; }
+
+@keyframes pnbob { 50% { transform: translateY(-5px); } }
+@keyframes pnshadow { 50% { transform: scaleX(.88); opacity: .1; } }
+@keyframes pnhop { 0%, 45%, 100% { transform: translateY(0); } 22% { transform: translateY(-12px); } }
+@keyframes pntilt { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(-2deg); } }
+@keyframes pnblink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.08); } }
+@keyframes pnwave { 0%, 100% { transform: rotate(6deg); } 50% { transform: rotate(-22deg); } }
+@keyframes pncheerl { from { transform: rotate(-6deg); } to { transform: rotate(-20deg); } }
+@keyframes pncheerr { from { transform: rotate(-62deg); } to { transform: rotate(-76deg); } }
+@keyframes pntapl { to { transform: rotate(14deg); } }
+@keyframes pntapr { to { transform: rotate(-12deg); } }
+@keyframes pnhold { 0%, 100% { transform: rotate(18deg); } 50% { transform: rotate(26deg); } }
+@keyframes pnz { 0% { opacity: 0; transform: translate(0, 0); } 30% { opacity: 1; } 100% { opacity: 0; transform: translate(12px, -26px); } }
+@keyframes pnconf { 0% { transform: translateY(-24px) rotate(0); opacity: 0; } 15% { opacity: 1; } 100% { transform: translateY(40px) rotate(260deg); opacity: 0; } }
+@keyframes pnsweep { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(-6px, 4px); } }
+@keyframes pdot { 0%, 100% { opacity: .3; } 50% { opacity: 1; } }
+@keyframes ppop { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.12); } }
+
+@media (prefers-reduced-motion: reduce) {
+    .pinch * { animation: none !important; }
+    .pn-z { opacity: 1; }
+}

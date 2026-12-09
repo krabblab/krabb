@@ -1,0 +1,67 @@
+---
+import Pinch from '../components/pinch/Pinch.astro';
+import Search from '../components/Search.astro';
+import Page from '../layouts/Page.astro';
+import { latest } from '../lib/versions.ts';
+
+const seo = {
+    title: 'Page Not Found',
+    description: 'The page you asked for is not here. Search the docs or go back home.',
+    path: '/404/',
+    image: '/og/404.png',
+    imageAlt: 'Pinch holding a map upside down',
+    noindex: true,
+};
+---
+<Page seo={seo} compactFooter>
+    <section class="wrap lost">
+        <Pinch pose="lost" size={256} meaningful />
+        <h1 class="display in title">This Page Is Not Here.</h1>
+        <p class="in d1 line">The link may be old, or the page moved. Search the docs, or start from home.</p>
+        <div class="in d2 find">
+            <Search version={latest().id} id="lost-search" />
+        </div>
+        <div class="in d3 actions">
+            <a href="/" class="btn btn-primary">Go Home</a>
+            <a href="/docs/" class="btn btn-ghost">Open the Docs</a>
+        </div>
+    </section>
+</Page>
+
+<style>
+    .lost {
+        padding-block: 72px 112px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 22px;
+        text-align: center;
+    }
+
+    .title {
+        font-size: clamp(40px, 5vw, 72px);
+        line-height: .95;
+    }
+
+    .line {
+        font-size: 19px;
+        line-height: 1.6;
+        max-width: 560px;
+    }
+
+    .find {
+        width: min(100%, 460px);
+        text-align: left;
+    }
+
+    .find :global(.search) {
+        max-width: none;
+    }
+
+    .actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 12px;
+    }
+</style>

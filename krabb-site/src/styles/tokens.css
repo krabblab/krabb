@@ -1,0 +1,63 @@
+/*
+ * Theme tokens from the design stylesheet. One block serves both themes: `light-dark()`
+ * follows `color-scheme`, which follows the system until the reader picks a theme.
+ */
+:root {
+    color-scheme: light dark;
+
+    --coral: #FF6F2C;
+    --slate: #1E2327;
+    --ivory: #F4F1EC;
+    --deep: #B8480B;
+
+    --term: #171B1E;
+    --term-line: #2C3338;
+    --term-ink: #F4F1EC;
+    --term-muted: #9A958E;
+
+    --bg: light-dark(#F4F1EC, #1E2327);
+    --bg2: light-dark(#F2EDE6, #1A1F23);
+    --card: light-dark(#FFFFFF, #232A2F);
+    --line: light-dark(#DDD6CB, #2C3338);
+    --line2: light-dark(#CDC4B6, #3A4249);
+    --ink: light-dark(#1E2327, #F4F1EC);
+    --body: light-dark(#3F454B, #C9C4BC);
+    --muted: light-dark(#5C6166, #9A958E);
+    --accent: light-dark(#B8480B, #FF6F2C);
+    --ghost: light-dark(#EAE3D8, #262D32);
+
+    --inv-bg: light-dark(#1E2327, #F4F1EC);
+    --inv-ink: light-dark(#F4F1EC, #1E2327);
+    --inv-body: light-dark(#C9C4BC, #3F454B);
+    --inv-accent: light-dark(#FF6F2C, #B8480B);
+
+    --scroll: light-dark(#CDC4B6, #3A4249);
+
+    /* Code tokens for the css-variables Shiki theme, on the always-dark terminal surface. */
+    --shiki-foreground: #F4F1EC;
+    --shiki-background: transparent;
+    --shiki-token-constant: #FFB38F;
+    --shiki-token-string: #E9D8B4;
+    --shiki-token-string-expression: #E9D8B4;
+    --shiki-token-comment: #9A958E;
+    --shiki-token-keyword: #FF6F2C;
+    --shiki-token-parameter: #F4F1EC;
+    --shiki-token-function: #FFCFB8;
+    --shiki-token-punctuation: #C9C4BC;
+    --shiki-token-link: #FF6F2C;
+
+    --font-display: 'Space Grotesk', 'Space Grotesk Fallback', 'Space Grotesk Fallback DejaVu', system-ui, sans-serif;
+    --font-body: Inter, 'Inter Fallback', 'Inter Fallback DejaVu', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', 'JetBrains Mono Fallback', 'JetBrains Mono Fallback DejaVu', ui-monospace, monospace;
+
+    --ease-out: cubic-bezier(.2, .8, .2, 1);
+    --wrap: 1200px;
+}
+
+:root.k-light {
+    color-scheme: light;
+}
+
+:root.k-dark {
+    color-scheme: dark;
+}

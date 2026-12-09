@@ -1,0 +1,35 @@
+{
+    "ci": {
+        "collect": {
+            "startServerCommand": "node tests/server.ts 4323",
+            "startServerReadyPattern": "serving dist",
+            "url": [
+                "http://localhost:4323/",
+                "http://localhost:4323/blog/",
+                "http://localhost:4323/blog/soft-shell/",
+                "http://localhost:4323/docs/workflows/",
+                "http://localhost:4323/docs/safety/"
+            ],
+            "numberOfRuns": 3,
+            "settings": {
+                "formFactor": "mobile",
+                "chromeFlags": "--headless=new --no-sandbox"
+            }
+        },
+        "assert": {
+            "assertions": {
+                "categories:performance": ["error", { "minScore": 1 }],
+                "categories:accessibility": ["error", { "minScore": 1 }],
+                "categories:best-practices": ["error", { "minScore": 1 }],
+                "categories:seo": ["error", { "minScore": 1 }],
+                "largest-contentful-paint": ["error", { "maxNumericValue": 1500 }],
+                "cumulative-layout-shift": ["error", { "maxNumericValue": 0 }],
+                "total-blocking-time": ["error", { "maxNumericValue": 0 }]
+            }
+        },
+        "upload": {
+            "target": "filesystem",
+            "outputDir": ".lighthouseci/reports"
+        }
+    }
+}
