@@ -140,7 +140,9 @@ const cases = showreel.map((entry) => {
         }
     }
 
+    /* Tabs keep their width: overflow hides the bar's ends, which would let flex squash them. */
     .reel-tabs [role="tab"] {
+        flex: none;
         position: relative;
         min-height: var(--tap);
         padding: 0 var(--space-s);
