@@ -71,6 +71,10 @@ const { id = 'install' } = Astro.props;
         transition: color .2s ease, box-shadow .25s ease;
     }
 
+    .install-bar [role="tab"]:focus-visible {
+        outline-offset: -2px;
+    }
+
     .install-bar [role="tab"][aria-selected="true"] {
         color: var(--term-ink);
         box-shadow: inset 0 -2px 0 var(--coral);

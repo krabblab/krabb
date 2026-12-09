@@ -549,6 +549,12 @@
     transition: background-color .25s ease, color .25s ease;
 }
 
+/* Tightly packed controls keep their focus ring inside, so it never covers a neighbour. */
+.seg button:focus-visible,
+.tab-list [role="tab"]:focus-visible {
+    outline-offset: -2px;
+}
+
 .seg button:hover {
     color: var(--ink);
 }

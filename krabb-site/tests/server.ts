@@ -58,6 +58,19 @@ createServer((request, response) => {
     const status = file ? 200 : 404;
     const body = file ?? join(dist, '404.html');
 
-    response.writeHead(status, { 'Content-Type': types[extname(body)] ?? 'application/octet-stream' });
-    createReadStream(body).pipe(response);
+    // A rebuild empties dist/ for a moment; a file gone mid-request answers 503, not a crash.
+    const stream = createReadStream(body);
+
+    stream.once('open', () => {
+        response.writeHead(status, { 'Content-Type': types[extname(body)] ?? 'application/octet-stream' });
+        stream.pipe(response);
+    });
+
+    stream.once('error', () => {
+        if (!response.headersSent) {
+            response.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': '5' });
+        }
+
+        response.end('The site is rebuilding; try again in a moment.');
+    });
 }).listen(port, '127.0.0.1', () => console.log(`serving dist/ on http://localhost:${port}/`));

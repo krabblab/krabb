@@ -67,6 +67,13 @@
         cursor: pointer;
     }
 
+    /* Rings stay inside: the bar's buttons sit close, and the card clips anything outside. */
+    .init-bar button:focus-visible,
+    .init-log:focus-visible,
+    .init-log :global(.opt:focus-visible) {
+        outline-offset: -2px;
+    }
+
     .init-bar button[aria-pressed="true"] {
         background: var(--term-line);
         color: var(--term-ink);

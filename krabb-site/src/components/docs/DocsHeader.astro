@@ -203,9 +203,9 @@ const { version } = Astro.props;
     .palette-close {
         display: grid;
         place-items: center;
-        width: 44px;
-        height: 44px;
-        margin: -10px -10px -10px 0;
+        width: 40px;
+        height: 40px;
+        margin: -8px -8px -8px 0;
         border: 0;
         border-radius: 10px;
         background: transparent;
@@ -215,6 +215,11 @@ const { version } = Astro.props;
 
     .palette-close:hover {
         color: var(--ink);
+    }
+
+    /* The ring stays inside the button, clear of the field just below it. */
+    .palette-close:focus-visible {
+        outline-offset: -2px;
     }
 
     @media (max-width: 720px) {

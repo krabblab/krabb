@@ -34,6 +34,7 @@ const { version, id = 'search', palette = false } = Astro.props;
         </div>
         <ol class="hits" data-search-hits></ol>
         <div class="none" data-search-none hidden>
+            <Pinch pose="lost" size={64} class="none-pinch" />
             <p data-search-none-text data-template="No results for “{query}”."></p>
             <p>Try the <a href="/docs/">docs home</a> or <a href="/docs/troubleshooting/">Troubleshooting</a>.</p>
         </div>
@@ -155,6 +156,11 @@ const { version, id = 'search', palette = false } = Astro.props;
         color: var(--ink);
     }
 
+    /* The ring hugs the result, inside its highlight, instead of spilling past it. */
+    .hits :global(a:focus-visible) {
+        outline-offset: -2px;
+    }
+
     .hits :global(.hit-title) {
         display: block;
         font-weight: 600;
@@ -208,6 +214,26 @@ const { version, id = 'search', palette = false } = Astro.props;
     .palette .skeleton {
         width: min(100%, 420px);
         align-items: center;
+    }
+
+    .none-pinch {
+        display: none;
+    }
+
+    /* With no results, Pinch looks lost in the middle, the message under it. */
+    .palette .none {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        padding: 20px 8px 12px;
+        text-align: center;
+    }
+
+    .palette .none :global(.none-pinch) {
+        display: block;
+        width: 120px !important;
+        margin-bottom: 10px;
     }
 
     .palette .results {

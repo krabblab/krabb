@@ -70,6 +70,11 @@ const { groups, current, version, options } = Astro.props;
         font-size: 14.5px;
     }
 
+    /* Inside the link, the ring stays clear of the guides above and below. */
+    .side a:focus-visible {
+        outline-offset: -2px;
+    }
+
     .side a:hover {
         background: var(--bg2);
         color: var(--ink);

@@ -1,18 +1,18 @@
 /* Every animation from the design stylesheet. Only transform, opacity and filter move. */
 
-.mark-draw rect,
+/* The hero mark draws stem, then top arm, then bottom arm, done in about a second. */
 .mark-draw path {
     stroke-dasharray: 420;
     stroke-dashoffset: 420;
-    animation: draw 1.6s cubic-bezier(.6, 0, .2, 1) forwards;
-}
-
-.mark-draw path:nth-of-type(1) {
-    animation-delay: .35s;
+    animation: draw .8s cubic-bezier(.6, 0, .2, 1) forwards;
 }
 
 .mark-draw path:nth-of-type(2) {
-    animation-delay: .6s;
+    animation-delay: .12s;
+}
+
+.mark-draw path:nth-of-type(3) {
+    animation-delay: .24s;
 }
 
 .float {

@@ -1,6 +1,6 @@
 /**
- * Swaps the flat hero mark for the 3D one where the device can afford it, after the page
- * is idle, so it never competes with first paint.
+ * Swaps the flat hero mark for the 3D one where the device can afford it. Everything else
+ * keeps the flat SVG: phones, reduced motion, Save-Data, small memory, and no WebGL2.
  */
 interface Connection {
     saveData?: boolean;
@@ -32,19 +32,7 @@ function start(): void {
     void import('./k3d/k3d.ts').then(({ mount }) => mount(host)).catch(() => undefined);
 }
 
-// Safari has no requestIdleCallback; a short timeout after load is close enough there.
-const idle = (task: () => void): void => {
-    if ('requestIdleCallback' in window) {
-        requestIdleCallback(task, { timeout: 4000 });
-    } else {
-        setTimeout(task, 200);
-    }
-};
-
-if (document.readyState === 'complete') {
-    idle(start);
-} else {
-    window.addEventListener('load', () => idle(start), { once: true });
-}
+// Right after the first paint, so the 3D is ready by the time the mark finishes drawing.
+requestAnimationFrame(() => setTimeout(start));
 
 export {};

@@ -50,8 +50,8 @@ const seo = {
                     <span class="mono note">Apache-2.0 · No telemetry</span>
                 </div>
             </div>
-            <div class="hero-art" data-hero>
-                <svg class="float glow mark-draw hero-mark" viewBox="20 8 170 184" role="img" aria-label="The Krabb mark" width="440" height="476">
+            <div class="hero-art float glow" data-hero>
+                <svg class="mark-draw hero-mark" viewBox="20 8 170 184" role="img" aria-label="The Krabb mark" width="440" height="476">
                     <path d="M55 43 L55 157" fill="none" stroke="#FF6F2C" stroke-width="30" stroke-linecap="round"></path>
                     <path d="M78 100 L136 42 L160 70" fill="none" stroke="#FF6F2C" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"></path>
                     <path d="M78 100 L136 158 L160 130" fill="none" stroke="#FF6F2C" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"></path>
@@ -280,16 +280,14 @@ const seo = {
         grid-area: 1 / 1;
         width: min(100%, 440px);
         height: auto;
-        transition: opacity .8s ease;
     }
 
-    /* The canvas shares the SVG's grid cell and size, so swapping them shifts nothing. */
+    /* The canvas shares the SVG's grid cell and size and starts as its exact copy, so the swap shows nothing. */
     .hero-art :global(.hero-3d) {
         grid-area: 1 / 1;
         width: min(100%, 440px);
         aspect-ratio: 170 / 184;
         opacity: 0;
-        transition: opacity .8s ease;
     }
 
     .hero-art :global(.hero-3d.on) {
