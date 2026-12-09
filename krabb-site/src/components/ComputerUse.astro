@@ -105,6 +105,13 @@ const points = [
         min-height: 24rem;
     }
 
+    /* Side by side, the windows lead, so this section mirrors the one above it. */
+    @media (min-width: 64rem) {
+        .stage {
+            order: -1;
+        }
+    }
+
     .window {
         position: absolute;
         overflow: hidden;
