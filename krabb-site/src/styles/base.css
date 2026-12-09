@@ -85,6 +85,34 @@ html {
     min-width: 20rem;
 }
 
+/*
+ * The site's own cursors, on pointers that have one. The browser gives links, buttons and
+ * fields cursors of its own, so each kind is named here, at zero specificity, so a
+ * component's rule still wins.
+ */
+@media (pointer: fine) {
+    html {
+        cursor: var(--cursor-default);
+    }
+
+    :where(p, li, dd, dt, td, th, blockquote, figcaption, pre, code, h1, h2, h3, h4, h5, h6) {
+        cursor: var(--cursor-text);
+    }
+
+    :where(input:not([type="button"], [type="submit"], [type="reset"], [type="checkbox"], [type="radio"], [type="range"]), textarea, [contenteditable]) {
+        cursor: var(--cursor-text);
+    }
+
+    :where(a[href], button, summary, select, label[for], [role="button"], [role="tab"], [role="option"], [type="checkbox"], [type="radio"]),
+    :where(a[href], button, summary, label[for], [role="button"], [role="tab"], [role="option"]) * {
+        cursor: var(--cursor-pointer);
+    }
+
+    :where(button:disabled, [aria-disabled="true"]) {
+        cursor: var(--cursor-default);
+    }
+}
+
 /* Ultra-wide screens are read from further away: a larger root size scales every rem. */
 @media (min-width: 120rem) {
     html {

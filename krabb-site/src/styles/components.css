@@ -29,7 +29,7 @@
     font-size: 1rem;
     border: 0;
     background: transparent;
-    cursor: pointer;
+    cursor: var(--cursor-pointer);
     transition: transform .2s ease, box-shadow .25s ease, background-color .2s ease, border-color .2s ease;
 }
 
@@ -163,7 +163,7 @@ a:hover .arrow-back {
     font-family: var(--font-body);
     font-size: .8125rem;
     font-weight: 600;
-    cursor: pointer;
+    cursor: var(--cursor-pointer);
 }
 
 .copy:hover {
@@ -244,7 +244,7 @@ a:hover .arrow-back {
     font-family: var(--font-body);
     font-size: .8438rem;
     font-weight: 600;
-    cursor: pointer;
+    cursor: var(--cursor-pointer);
     transition: color .2s ease, box-shadow .25s ease;
 }
 
@@ -558,7 +558,7 @@ a:hover .arrow-back {
     border-radius: 999px;
     background: transparent;
     color: var(--muted);
-    cursor: pointer;
+    cursor: var(--cursor-pointer);
     display: grid;
     place-items: center;
     transition: background-color .25s ease, color .25s ease;
