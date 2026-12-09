@@ -34,7 +34,7 @@ export default defineConfig({
 
     integrations: [
         sitemap({
-            filter: (page) => !page.includes('/docs/main/')
+            filter: (page) => !page.includes('/docs/edge/')
                 && !page.includes('/mascot/')
                 && !page.includes('/covers/')
                 && !/\/docs\/v\d/.test(page),

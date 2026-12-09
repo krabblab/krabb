@@ -35,7 +35,7 @@ function slugOf(file: string): string {
     return file === 'README.md' ? 'index' : file.slice(0, -3);
 }
 
-/** `main` must list every guide in docs.nav.ts, so a new guide is never left out. */
+/** Edge must list every guide in docs.nav.ts, so a new guide is never left out. */
 function checkNav(guides: string[]): void {
     const listed = new Set(nav.flatMap((group) => group.slugs));
     const missing = guides.filter((slug) => slug !== 'index' && !listed.has(slug));
@@ -86,7 +86,7 @@ async function loadFile(
 async function loadVersion(context: LoaderContext, version: Version, digestBase: string): Promise<string[]> {
     const files = readdirSync(version.dir).filter((name) => name.endsWith('.md')).sort();
 
-    if (version.status === 'main') {
+    if (version.status === 'edge') {
         checkNav(files.map(slugOf));
     }
 
@@ -124,18 +124,18 @@ export function docsLoader(): Loader {
                 }
             }
 
-            const main = versions().find((version) => version.status === 'main');
+            const edge = versions().find((version) => version.status === 'edge');
 
-            if (!main || !context.watcher) {
+            if (!edge || !context.watcher) {
                 return;
             }
 
-            // `main` is read live, so editing a guide in development refreshes its page.
-            context.watcher.add(main.dir);
+            // Edge is read live, so editing a guide in development refreshes its page.
+            context.watcher.add(edge.dir);
 
             context.watcher.on('change', (changed) => {
-                if (changed.startsWith(main.dir + sep) && changed.endsWith('.md')) {
-                    void loadFile(context, main, relative(main.dir, changed), pipelineDigest());
+                if (changed.startsWith(edge.dir + sep) && changed.endsWith('.md')) {
+                    void loadFile(context, edge, relative(edge.dir, changed), pipelineDigest());
                 }
             });
         },

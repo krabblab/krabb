@@ -30,7 +30,6 @@ export interface SiteConfig {
     /** Release codenames by minor version, as the roadmap names them. */
     codenames: Record<string, string>;
     blog: { pageSize: number };
-    docs: { prereleases: boolean; newestPatchOnly: boolean };
     features: { changelog: boolean; roadmap: boolean };
 }
 
@@ -110,7 +109,6 @@ export const site = {
     },
 
     blog: { pageSize: 12 },
-    docs: { prereleases: false, newestPatchOnly: true },
     features: { changelog: false, roadmap: false },
 } satisfies SiteConfig;
 

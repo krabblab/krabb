@@ -60,13 +60,10 @@ function releaseTags(): Tag[] {
         .split('\n')
         .map(parse)
         .filter((tag): tag is Tag => tag !== undefined)
-        .filter((tag) => site.docs.prereleases || tag.pre === '')
+        .filter((tag) => tag.pre === '')
         .sort(compare);
 
-    if (!site.docs.newestPatchOnly) {
-        return tags;
-    }
-
+    // One version per minor release, its newest patch: the docs follow vX.Y, not every vX.Y.Z.
     const seen = new Set<string>();
 
     return tags.filter((tag) => {
@@ -124,10 +121,13 @@ function main(): void {
             continue;
         }
 
+        const minor = `v${tag.major}.${tag.minor}`;
+
         versions.push({
-            id: tag.name,
-            label: tag.name,
+            id: minor,
+            label: minor,
             ref: tag.name,
+            release: tag.name,
             commit,
             status: 'stable',
             latest: versions.length === 0,
@@ -135,12 +135,13 @@ function main(): void {
         });
     }
 
+    // Edge is the default branch: the docs for changes no release carries yet.
     versions.push({
-        id: 'main',
-        label: 'main',
+        id: 'edge',
+        label: 'Edge',
         ref: site.branch,
         commit: git('rev-parse', 'HEAD'),
-        status: 'main',
+        status: 'edge',
         latest: versions.length === 0,
         dir: join(root, 'krabb-docs'),
     });

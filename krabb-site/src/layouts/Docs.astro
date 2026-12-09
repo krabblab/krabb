@@ -50,7 +50,7 @@ const seo = {
     canonical,
     image: `/og/docs/${version.latest ? '' : `${version.id}/`}${data.slug}.png`,
     imageAlt: `Krabb guide cover: ${data.title}`,
-    noindex: version.status === 'main',
+    noindex: version.status === 'edge',
     jsonLd: [
         {
             '@type': 'TechArticle',
@@ -85,9 +85,9 @@ const filter = `version:${version.id}`;
             <div class="article">
                 <Breadcrumbs items={crumbs} />
                 <p class="card notice" role="status" data-missing-notice hidden>That guide is not in {version.label}, so its home opened instead.</p>
-                {version.status === 'main' && (
+                {version.status === 'edge' && (
                     <div class="card banner enter">
-                        <p>You are reading the docs for <code class="mono">main</code>, which include unreleased changes.</p>
+                        <p>You are reading <strong>Edge</strong>: the docs for changes on <code class="mono">main</code> that no release carries yet.</p>
                         <a href={toLatest} class="btn btn-primary small">Switch to {stable.label}</a>
                     </div>
                 )}
@@ -106,7 +106,7 @@ const filter = `version:${version.id}`;
                 </div>
                 <PrevNext prev={prev} next={next} />
                 <p class="edit">
-                    {version.status === 'main'
+                    {version.status === 'edge'
                         ? <a href={editUrl(data.path)}>Edit this page on GitHub</a>
                         : <a href={sourceUrl(version, data.path)}>View source at {version.label}</a>}
                 </p>

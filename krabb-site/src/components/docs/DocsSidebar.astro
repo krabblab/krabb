@@ -1,6 +1,8 @@
 ---
 import Icon from '../Icon.astro';
 import VersionSelect from './VersionSelect.astro';
+import { site } from '../../../site.config.ts';
+import { guideUrl, latest, version as versionOf } from '../../lib/versions.ts';
 
 import type { NavGroup, VersionOption } from '../../lib/docs.ts';
 
@@ -12,6 +14,9 @@ interface Props {
 }
 
 const { groups, current, version, options } = Astro.props;
+
+const shown = versionOf(version);
+const stable = latest();
 ---
 <div class="scrim js-only" data-drawer-scrim hidden></div>
 <aside id="docs-nav" class="side docs-side" aria-label="Docs navigation" data-drawer>
@@ -20,7 +25,16 @@ const { groups, current, version, options } = Astro.props;
         <button type="button" class="close" aria-label="Close menu" data-drawer-close><Icon name="close" size={18} /></button>
     </div>
     <VersionSelect current={version} options={options} />
+    <p class="version-note">
+        {shown.status === 'edge' ? 'Edge follows main, ahead of any release.' : `These docs follow the latest ${stable.label} release.`}
+        For one release's docs, open <a href={`${site.repo}/tags`}>its tag on GitHub</a>.
+    </p>
     <nav aria-label="Guides">
+        <ul class="home-link">
+            <li>
+                <a href={guideUrl(shown, 'index')} class:list={{ on: current === 'index' }} aria-current={current === 'index' ? 'page' : undefined}>Overview</a>
+            </li>
+        </ul>
         {groups.map((group) => (
             <div class="group">
                 <p class="mono group-title">{group.group}</p>
@@ -46,6 +60,26 @@ const { groups, current, version, options } = Astro.props;
 
     .group {
         margin-bottom: 1.375rem;
+    }
+
+    .version-note {
+        margin: -.5rem .75rem 1.5rem;
+        font-size: var(--step--2);
+        line-height: 1.5;
+        color: var(--muted);
+    }
+
+    .side .version-note a {
+        display: inline;
+        padding: 0;
+        font-size: inherit;
+        color: var(--accent);
+        text-decoration: underline;
+        text-underline-offset: .15em;
+    }
+
+    .home-link {
+        margin-bottom: 1rem;
     }
 
     .group-title {

@@ -59,7 +59,7 @@ const optionId = (id: string): string => `version-${id.replace(/[^a-z0-9]/gi, '-
                 </li>
             ))}
         </ul>
-        <a href={`${site.repo}/releases`} class="all">All releases <Arrow /></a>
+        <a href={`${site.repo}/tags`} class="all">Release docs on GitHub <Arrow /></a>
     </div>
     <ul class="no-js-only ver-links" aria-labelledby="version-label">
         {options.map((option) => (

@@ -4,10 +4,12 @@ import { resolve } from 'node:path';
 export interface Version {
     id: string;
     label: string;
-    /** The Git ref that links to GitHub use: a tag, or the branch for `main`. */
+    /** The Git ref that links to GitHub use: a release tag, or the default branch for Edge. */
     ref: string;
+    /** The full release a minor's docs come from, such as v0.1.0; Edge has none. */
+    release?: string | undefined;
     commit: string;
-    status: 'stable' | 'main';
+    status: 'stable' | 'edge';
     latest: boolean;
     /** Absolute folder holding this version's guides. */
     dir: string;
@@ -66,9 +68,9 @@ export function rawUrl(entry: Version, slug: string): string {
     return `${prefix(entry).replace(/\/$/, '')}/${slug}.md`;
 }
 
-/** The stable release name shown on the home page and footer. */
+/** The full release name shown on the home page and footer, such as v0.1.0. */
 export function releaseLabel(): string {
     const stable = versions().find((entry) => entry.status === 'stable' && entry.latest);
 
-    return stable ? stable.label : 'main';
+    return stable?.release ?? 'Edge';
 }

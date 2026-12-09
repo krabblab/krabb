@@ -58,8 +58,8 @@ test.describe('keyboard', () => {
         await page.keyboard.press('End');
         await page.keyboard.press('Enter');
 
-        await expect(page).toHaveURL(/\/docs\/main\/workflows\/$/);
-        await expect(page.getByText('You are reading the docs for')).toBeVisible();
+        await expect(page).toHaveURL(/\/docs\/edge\/workflows\/$/);
+        await expect(page.getByText('You are reading')).toBeVisible();
     });
 
     test('copies the install command and announces it', async ({ page, context }) => {
@@ -167,14 +167,14 @@ test.describe('keyboard', () => {
         await expect(reel.getByRole('tab', { name: 'Briefing' })).toHaveAttribute('aria-selected', 'true');
 
         // Left alone, it moves on to the next case by itself.
-        await expect(reel.getByRole('tab', { name: 'Approvals' })).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
+        await expect(reel.getByRole('tab', { name: 'Agents' })).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
 
-        await reel.getByRole('tab', { name: 'Memory' }).click();
-        await expect(reel.getByRole('tabpanel', { name: 'Memory' })).toContainText('Saved to memory.');
+        await reel.getByRole('tab', { name: 'Durable' }).click();
+        await expect(reel.getByRole('tabpanel', { name: 'Durable' })).toContainText('Task resumed');
 
         await page.keyboard.press('ArrowRight');
-        await expect(reel.getByRole('tab', { name: 'Hand-off' })).toBeFocused();
-        await expect(reel.getByRole('tab', { name: 'Hand-off' })).toHaveAttribute('aria-selected', 'true');
+        await expect(reel.getByRole('tab', { name: 'Updates' })).toBeFocused();
+        await expect(reel.getByRole('tab', { name: 'Updates' })).toHaveAttribute('aria-selected', 'true');
     });
 
     test('platform tabs follow the WAI-ARIA tabs pattern', async ({ page }) => {

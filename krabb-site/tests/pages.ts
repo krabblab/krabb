@@ -5,7 +5,7 @@ export const pageTypes = {
     post: '/blog/soft-shell/',
     docsHome: '/docs/',
     docs: '/docs/workflows/',
-    docsMain: '/docs/main/workflows/',
+    docsMain: '/docs/edge/workflows/',
     notFound: '/missing-page/',
     mascot: '/mascot/',
     covers: '/covers/',

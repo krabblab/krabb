@@ -5,21 +5,21 @@ test.describe('docs', () => {
         await page.goto('/docs/');
 
         await expect(page.getByRole('heading', { level: 1 })).toHaveText('Documentation');
-        await expect(page.locator('#version-current')).toHaveText(/^v\d+\.\d+\.\d+$/);
-        await expect(page.getByText('You are reading the docs for')).toHaveCount(0);
+        await expect(page.locator('#version-current')).toHaveText(/^v\d+\.\d+$/);
+        await expect(page.getByText('You are reading')).toHaveCount(0);
     });
 
-    test('main shows its banner, is not indexed, and switches back to the latest', async ({ page }) => {
-        await page.goto('/docs/main/workflows/');
+    test('Edge shows its banner, is not indexed, and switches back to the latest', async ({ page }) => {
+        await page.goto('/docs/edge/workflows/');
 
-        await expect(page.getByText('which include unreleased changes')).toBeVisible();
+        await expect(page.getByText('that no release carries yet')).toBeVisible();
         await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex');
         await page.getByRole('link', { name: /^Switch to v/ }).click();
         await expect(page).toHaveURL(/\/docs\/workflows\/$/);
     });
 
     test('the latest version also answers at its own prefix', async ({ page }) => {
-        const response = await page.goto('/docs/v0.1.0/workflows/');
+        const response = await page.goto('/docs/v0.1/workflows/');
 
         expect(response?.ok()).toBe(true);
         await expect(page).toHaveURL(/\/docs\/workflows\/$/);
@@ -88,7 +88,7 @@ test.describe('search', () => {
     });
 
     test('keeps results to the page version', async ({ page }) => {
-        await page.goto('/docs/main/workflows/');
+        await page.goto('/docs/edge/workflows/');
         await page.keyboard.press('Control+K');
         await page.locator('[data-palette] [data-search-input]').fill('checksum');
         await expect(page.locator('[data-search-hits] a').first()).toBeVisible();
@@ -97,7 +97,7 @@ test.describe('search', () => {
             links.map((link) => link.getAttribute('href') ?? ''));
 
         expect(hrefs.length).toBeGreaterThan(0);
-        expect(hrefs.filter((href) => href.startsWith('/docs/') && !href.startsWith('/docs/main/'))).toEqual([]);
+        expect(hrefs.filter((href) => href.startsWith('/docs/') && !href.startsWith('/docs/edge/'))).toEqual([]);
     });
 
     test('shows the empty state', async ({ page }) => {
