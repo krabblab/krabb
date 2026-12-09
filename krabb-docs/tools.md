@@ -1,9 +1,30 @@
 # Tools
 
-These are the tools a model can call in Krabb, grouped by where they come from. Each name
-is `radix_action` in snake case: the radix names the area or plugin, and the action is a
-verb. A tool appears only when its source is installed and the conversation's policy allows
-it.
+These are the tools a model can call in Krabb, grouped by where they come from. A tool
+appears only when its source is installed and the conversation's policy allows it.
+
+## Table Of Contents
+
+- [Names](#names)
+- [Host](#host)
+- [Tools Plugin](#tools-plugin)
+- [Memory](#memory)
+- [Scheduler](#scheduler)
+- [SQLite](#sqlite)
+- [AG-UI Plugin](#ag-ui-plugin)
+- [Browser Plugin](#browser-plugin)
+- [MCP Plugin](#mcp-plugin)
+- [Runner Plugin](#runner-plugin)
+- [Computer Plugin](#computer-plugin)
+
+## Names
+
+Each tool is named `radix_action`, in snake case.
+
+| Part | Meaning | Example |
+| --- | --- | --- |
+| `radix` | The area or plugin. | `file`, `browser` |
+| `action` | A verb. | `read`, `navigate` |
 
 ## Host
 
@@ -92,22 +113,35 @@ Krabb itself owns these tools, and plugins cannot register their names.
 
 ## MCP Plugin
 
-The MCP plugin offers each connected server's tools as `mcp_<server>_<tool>`. Krabb
-cannot verify what a server's tool does, so every MCP tool asks for approval unless the
-approval mode is `auto`.
+The MCP plugin offers each connected server's tools as `mcp_<server>_<tool>`.
 
-As a server, `krabb mcp serve` offers MCP clients `agents_list`, `agent_send`, `task_read`,
-`task_cancel`, `task_approve`, `task_deny`, `approvals_list`, `conversations_list`, and
-`conversation_read`, which reach only the named agents, tasks, and conversations of the
-client's token.
+> [!NOTE]
+> Krabb cannot verify what a server's tool does, so every MCP tool asks for approval unless
+> the approval mode is `auto`.
+
+### As A Server
+
+`krabb mcp serve` offers MCP clients these tools. Each reaches only the named agents, tasks,
+and conversations of the client's token.
+
+| Tool | Purpose |
+| --- | --- |
+| `agents_list` | List the agents the client may reach. |
+| `agent_send` | Send a message to an agent. |
+| `task_read` | Read a task. |
+| `task_cancel` | Cancel a task. |
+| `task_approve` | Approve the action a task waits on. |
+| `task_deny` | Deny it. |
+| `approvals_list` | List pending approvals. |
+| `conversations_list` | List conversations. |
+| `conversation_read` | Read a conversation. |
 
 ## Runner Plugin
 
 | Tool | Purpose |
 | --- | --- |
 | `runner_delegate` | Start an external A2A agent task that the host monitors and resumes. |
-
-Runner offers each declared operation as `runner_<operation>`.
+| `runner_<operation>` | Run an operation the Runner configuration declares. |
 
 ## Computer Plugin
 
