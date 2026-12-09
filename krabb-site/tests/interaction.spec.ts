@@ -165,10 +165,10 @@ test.describe('keyboard', () => {
 
         await reel.scrollIntoViewIfNeeded();
         await page.mouse.move(1, 1);
-        await expect(reel.getByRole('tab', { name: 'Channels' })).toHaveAttribute('aria-selected', 'true');
+        await expect(reel.getByRole('tab', { name: 'Intelligence' })).toHaveAttribute('aria-selected', 'true');
 
         // Left alone, it moves on to the next case by itself.
-        await expect(reel.getByRole('tab', { name: 'Memory' })).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
+        await expect(reel.getByRole('tab', { name: 'Channels' })).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
 
         // A clicked tab and a pointer resting on the stage do not stop it: only the pause does.
         await reel.getByRole('tab', { name: 'Roles' }).click();
@@ -178,8 +178,8 @@ test.describe('keyboard', () => {
 
         await reel.getByRole('tab', { name: 'Durable' }).focus();
         await page.keyboard.press('ArrowRight');
-        await expect(reel.getByRole('tab', { name: 'Channels' })).toBeFocused();
-        await expect(reel.getByRole('tab', { name: 'Channels' })).toHaveAttribute('aria-selected', 'true');
+        await expect(reel.getByRole('tab', { name: 'Intelligence' })).toBeFocused();
+        await expect(reel.getByRole('tab', { name: 'Intelligence' })).toHaveAttribute('aria-selected', 'true');
 
         // Paused, it stays on its case even with the pointer and focus elsewhere.
         await reel.getByRole('button', { name: 'Pause the showcase' }).click();
@@ -187,7 +187,7 @@ test.describe('keyboard', () => {
         await page.mouse.move(1, 1);
         await page.locator('body').focus();
         await page.waitForTimeout(12_000);
-        await expect(reel.getByRole('tab', { name: 'Channels' })).toHaveAttribute('aria-selected', 'true');
+        await expect(reel.getByRole('tab', { name: 'Intelligence' })).toHaveAttribute('aria-selected', 'true');
     });
 
     test('platform tabs follow the WAI-ARIA tabs pattern', async ({ page }) => {
@@ -247,7 +247,7 @@ test.describe('theme', () => {
 });
 
 test.describe('motion', () => {
-    for (const path of ['/', '/blog/soft-shell/', '/docs/workflows/', '/mascot/']) {
+    for (const path of ['/', '/blog/welcome-krabb/', '/docs/workflows/', '/mascot/']) {
         test(`reduced motion leaves nothing running on ${path}`, async ({ page }) => {
             await page.emulateMedia({ reducedMotion: 'reduce' });
             await page.goto(path);
@@ -274,7 +274,7 @@ test.describe('without JavaScript', () => {
     });
 
     test('a post renders its content', async ({ page }) => {
-        await page.goto('/blog/soft-shell/');
+        await page.goto('/blog/welcome-krabb/');
 
         await expect(page.getByRole('heading', { name: 'What Ships' })).toBeVisible();
         await expect(page.getByRole('link', { name: 'All Posts' })).toBeVisible();

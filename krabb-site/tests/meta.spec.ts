@@ -100,7 +100,7 @@ test('icons and the web manifest are present', () => {
 });
 
 test('the post is in the feed and the agent files exist', () => {
-    expect(readFileSync(join(dist, 'rss.xml'), 'utf8')).toContain('/blog/soft-shell/');
+    expect(readFileSync(join(dist, 'rss.xml'), 'utf8')).toContain('/blog/welcome-krabb/');
     expect(readFileSync(join(dist, 'llms.txt'), 'utf8')).toContain('/docs/concepts/');
     expect(readFileSync(join(dist, 'llms-full.txt'), 'utf8')).toContain('# Workflows');
 });

@@ -190,12 +190,23 @@ const filter = `version:${version.id}`;
         font-size: .875rem;
     }
 
+    /*
+     * Every title row is as tall as the overview's, where Pinch stands beside the title, so
+     * each page title has the same room above and below it.
+     */
     .title-row {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 1.5rem;
+        min-height: 3.4rem;
         margin-top: 1rem;
+    }
+
+    @media (min-width: 40rem) {
+        .title-row {
+            min-height: 5.875rem;
+        }
     }
 
     .title {

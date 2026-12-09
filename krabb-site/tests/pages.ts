@@ -2,7 +2,7 @@
 export const pageTypes = {
     home: '/',
     blog: '/blog/',
-    post: '/blog/soft-shell/',
+    post: '/blog/welcome-krabb/',
     docsHome: '/docs/',
     docs: '/docs/workflows/',
     docsMain: '/docs/edge/workflows/',

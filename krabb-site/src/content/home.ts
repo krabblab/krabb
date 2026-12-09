@@ -75,6 +75,22 @@ export type ReelStep =
  */
 export const showreel: { key: string; tab: string; title: string; text: string; uses: string[]; steps: ReelStep[] }[] = [
     {
+        key: 'intelligence',
+        tab: 'Intelligence',
+        title: 'Any Model, Local or Remote.',
+        text: 'Seven providers ship today: OpenAI, Anthropic, Gemini, OpenRouter, and Codex in the cloud, Ollama and any OpenAI-compatible server on your own hardware. Mix them freely: each channel can use its own, and each conversation can switch.',
+        uses: ['Seven providers', 'Local inference', 'Per-channel routing'],
+        steps: [
+            { kind: 'head', text: 'config.toml' },
+            { kind: 'code', text: '[channels.telegram]  provider = "ollama"' },
+            { kind: 'code', text: '[channels.slack]  provider = "anthropic"' },
+            { kind: 'meta', text: 'Telegram stays on this machine. Slack goes to the cloud.' },
+            { kind: 'you', text: '/model list' },
+            { kind: 'krabb', text: 'Here are the models your Ollama server offers. Pick one.' },
+            { kind: 'done', text: 'Switched this conversation only. No restart.' },
+        ],
+    },
+    {
         key: 'channels',
         tab: 'Channels',
         title: 'One Krabb on Every Channel.',
