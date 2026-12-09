@@ -6,7 +6,8 @@ import InstallTabs from '../components/InstallTabs.astro';
 import Showreel from '../components/Showreel.astro';
 import Cosmos from '../components/Cosmos.astro';
 import ComputerUse from '../components/ComputerUse.astro';
-import { capabilities, plugins, protocols, safety, stats, thanks } from '../content/home.ts';
+import Protocols from '../components/Protocols.astro';
+import { capabilities, plugins, safety, stats, thanks } from '../content/home.ts';
 import Page from '../layouts/Page.astro';
 import { codename, origin, site } from '../../site.config.ts';
 import { posts } from '../lib/blog.ts';
@@ -108,24 +109,7 @@ const seo = {
         </div>
     </section>
 
-    <section class="later" aria-labelledby="protocols">
-        <div class="wrap split protocols">
-            <div class="reveal stack">
-                <p class="eyebrow">Interoperability</p>
-                <h2 id="protocols" class="display h2">Built on Open Protocols.</h2>
-                <p class="body">Native agents run on the Krabb runtime. External agents join over ACP, collaborate over A2A, and reach interfaces through AG-UI. Krabb sits beside OpenClaw, not in its place.</p>
-            </div>
-            <div class="protos">
-                {protocols.map((proto) => (
-                    <div class="card lift reveal proto">
-                        <h3 class="mono proto-name">{proto.name}</h3>
-                        <div class="grow proto-line" aria-hidden="true"></div>
-                        <p class="proto-desc">{proto.desc}</p>
-                    </div>
-                ))}
-            </div>
-        </div>
-    </section>
+    <Protocols />
 
     <ComputerUse />
 
@@ -382,14 +366,6 @@ const seo = {
         gap: 1.375rem;
     }
 
-    /*
-     * Browser and computer use continues this section with one section's padding between them,
-     * and the cards start with the text instead of floating in the middle of it.
-     */
-    .protocols {
-        align-items: start;
-    }
-
     .stack.small {
         gap: 1rem;
     }
@@ -479,37 +455,6 @@ const seo = {
     }
 
     .cap-desc,
-    .proto-desc {
-        font-size: .9375rem;
-        line-height: 1.55;
-    }
-
-    .protos {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 1rem;
-    }
-
-    .proto {
-        padding: 1.5rem;
-        display: flex;
-        flex-direction: column;
-        gap: .625rem;
-    }
-
-    .proto-name {
-        margin: 0;
-        font-weight: 600;
-        font-size: 1.625rem;
-        color: var(--accent);
-    }
-
-    .proto-line {
-        height: 2px;
-        width: 2.5rem;
-        background: var(--coral);
-    }
-
     .safety {
         background: var(--inv-bg);
         color: var(--inv-body);

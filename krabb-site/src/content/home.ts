@@ -38,13 +38,6 @@ export const capabilities = [
     { n: '09', name: 'Terminal', desc: 'A TUI with tabs, approvals, and highlighted code.' },
 ];
 
-export const protocols = [
-    { name: 'ACP', desc: 'External agents connect in.' },
-    { name: 'A2A', desc: 'Agents work with other agents.' },
-    { name: 'AG-UI', desc: 'Interfaces talk to agents.' },
-    { name: 'MCP', desc: 'Use MCP servers, or serve agents to MCP clients.' },
-];
-
 export const safety = [
     { n: '01', title: 'You Hold the Keys', desc: 'Krabb runs on your machine with your credentials. No telemetry.' },
     { n: '02', title: 'Never Silent', desc: 'Shell is off by default. Anything outside a role’s preset waits for your approval.' },
