@@ -192,12 +192,22 @@ def fingerprint(root=None):
     return digest.hexdigest()
 
 
+def target(args, default):
+    """The pull request's base: a named one, else the repository's default branch.
+
+    Fixes target the default branch and features the next release's branch, so a contribution
+    can name its base; without one, nothing changes for existing runs.
+    """
+    return getattr(args, 'base', None) or default
+
+
 class Contribution:
     def __init__(self, args):
         self.args = args
         self.repo = repository(git('remote', 'get-url', 'origin'))
         info = gh('repo', 'view', self.repo, '--json', 'defaultBranchRef')
-        self.base = info['defaultBranchRef']['name']
+
+        self.base = target(args, info['defaultBranchRef']['name'])
         self.branch = ''
         self.sequence = 0
         self.attempt = 0
@@ -650,6 +660,10 @@ def main():
 
     parser.add_argument('--branch',
                         help='override the inferred name, or use current branch to resume')
+
+    parser.add_argument('--base',
+                        help='branch the pull request targets: main for fixes (the default), '
+                             'next for features')
 
     parser.add_argument('--max-repairs', type=int, default=0, help='repair limit; 0 is unlimited')
     parser.add_argument('--ci-timeout', type=int, default=3600, help='seconds per pushed commit')

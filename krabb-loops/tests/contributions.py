@@ -73,6 +73,11 @@ class Contributions(unittest.TestCase):
         with self.assertRaises(ValueError):
             MODULE.repository('https://example.com/krabblab/krabb')
 
+    def test_base_defaults_to_the_default_branch_and_can_name_next(self):
+        self.assertEqual(MODULE.target(argparse.Namespace(base=None), 'main'), 'main')
+        self.assertEqual(MODULE.target(argparse.Namespace(base='next'), 'main'), 'next')
+        self.assertEqual(MODULE.target(argparse.Namespace(), 'main'), 'main')
+
     def test_completion_requires_finished_workflow_and_all_checks(self):
         pr, workflow = status()
 
