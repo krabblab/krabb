@@ -37,6 +37,7 @@ Use one precise word for each thing, and the same word everywhere.
 
 | Say | For | Not |
 | --- | --- | --- |
+| agent runtime and OS | What Krabb is, both words in that order, wherever Krabb describes itself | agent OS, agent operating system, runtime alone, framework |
 | owner | The person Krabb works for, and the role | user, admin (as the owner); "user" names only the OS account |
 | task | Work Krabb saves and runs in the background | job |
 | channel | A chat service people talk to Krabb through, such as Telegram | bot, chat app |

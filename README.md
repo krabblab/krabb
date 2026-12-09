@@ -4,9 +4,9 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-1E2327.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-2024-FF6F2C.svg)](https://www.rust-lang.org/)
 
-![Krabb: a self-hostable, open-source agent OS and runtime](krabb-assets/brand/png/krabb-social-preview-coral-1280x640.png)
+![Krabb: a self-hostable, open-source agent runtime and OS](krabb-assets/brand/png/krabb-social-preview-coral-1280x640.png)
 
-Krabb is a light, composable agent runtime and agent OS. It is free and open source, and
+Krabb is a light, composable agent runtime and OS. It is free and open source, and
 you self-host it wherever you want, from a small single-board computer to a large server.
 Compose the agents you need from plugins, and connect them to the models, apps, and agents
 you already use.
@@ -197,7 +197,7 @@ Krabb exists thanks to the people and projects that shaped it.
 
 - [OpenClaw](https://openclaw.ai) and its creator, [Peter](https://github.com/steipete),
   for making me fall in love with agents. Krabb does not replace OpenClaw: it covers a
-  different piece, a light agent runtime and agent OS.
+  different piece, a light agent runtime and OS.
 - [Simona](https://github.com/pinnetta), my beloved wife, who gave up time together to believe
   in me and in this project, stayed with me when I wasn't feeling good, and pushed me through
   this dream. I love her.

@@ -1,6 +1,6 @@
 # Roadmap
 
-Krabb is an agent operating system for native and external agents. Its default
+Krabb is an agent runtime and OS for native and external agents. Its default
 experience is one Orchestrator that owns outcomes and coordinates work for the
 requester. Users can run additional Orchestrators and connect them as peers.
 Channels and clients provide access to authorized agents; they do not define an

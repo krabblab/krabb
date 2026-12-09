@@ -1,6 +1,6 @@
 # Product
 
-Krabb is a self-hostable, open-source agent operating system for building, running, and
+Krabb is a self-hostable, open-source agent runtime and OS for building, running, and
 orchestrating native and external AI agents. This page covers the product's purpose,
 capabilities, and boundaries.
 
@@ -30,15 +30,15 @@ Related reading:
 
 ## Summary
 
-Krabb is a self-hosted Rust agent runtime with a deliberately capability-free core. Model
+Krabb is a self-hosted Rust agent runtime and OS with a deliberately capability-free core. Model
 providers, channels, persistence, tools, memory, scheduling, speech recognition, MCP, and
 the TUI are all process plugins you install independently.
 
 | Positioning | Text |
 | --- | --- |
-| Primary claim | A self-hostable agent OS for native and external AI agents. |
-| Primary description | Krabb is a self-hostable, open-source agent operating system for building, running, and orchestrating native and external AI agents. |
-| GitHub description | A self-hostable, open-source agent operating system for building, running, and orchestrating native and external AI agents. |
+| Primary claim | A self-hostable agent runtime and OS for native and external AI agents. |
+| Primary description | Krabb is a self-hostable, open-source agent runtime and OS for building, running, and orchestrating native and external AI agents. |
+| GitHub description | A self-hostable, open-source agent runtime and OS for building, running, and orchestrating native and external AI agents. |
 
 ## What Krabb Includes
 
