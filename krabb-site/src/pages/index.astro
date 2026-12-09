@@ -109,7 +109,7 @@ const seo = {
     </section>
 
     <section class="later" aria-labelledby="protocols">
-        <div class="wrap split">
+        <div class="wrap split protocols">
             <div class="reveal stack">
                 <p class="eyebrow">Interoperability</p>
                 <h2 id="protocols" class="display h2">Built on Open Protocols.</h2>
@@ -365,8 +365,30 @@ const seo = {
         line-height: 1.5;
     }
 
+    /* Stacked on a phone, the numbers center and sit closer, as one list. */
+    @media (max-width: 29.99rem) {
+        .stat {
+            padding: 1.25rem 0;
+            text-align: center;
+        }
+
+        .stat-small {
+            max-width: 20rem;
+            margin-inline: auto;
+        }
+    }
+
     .start {
         gap: 1.375rem;
+    }
+
+    /*
+     * Browser and computer use continues this section, so the two share half the usual gap,
+     * and the cards start with the text instead of floating in the middle of it.
+     */
+    .protocols {
+        align-items: start;
+        padding-bottom: calc(var(--space-section) / 2);
     }
 
     .stack.small {
