@@ -105,7 +105,7 @@ export async function versionOptions(slug: string): Promise<VersionOption[]> {
 
     for (const version of versions()) {
         const has = (await guidesOf(version)).some((guide) => guide.data.slug === slug);
-        const note = version.status === 'edge' ? 'Unreleased Changes' : version.latest ? 'Latest Stable' : 'Older Release';
+        const note = version.status === 'next' ? 'Unreleased Changes' : version.latest ? 'Latest Stable' : 'Older Release';
         const home = guideUrl(version, 'index');
 
         options.push({
@@ -124,8 +124,13 @@ export function sourceUrl(version: Version, path: string): string {
     return `${site.repo}/blob/${version.ref}/${path}`;
 }
 
-export function editUrl(path: string): string {
-    return `${site.repo}/edit/${site.branch}/${path}`;
+/** Whether a version follows a branch, so its pages can be edited rather than only viewed. */
+export function onBranch(version: Version): boolean {
+    return version.ref === site.branch || version.ref === site.next;
+}
+
+export function editUrl(version: Version, path: string): string {
+    return `${site.repo}/edit/${version.ref}/${path}`;
 }
 
 /** A docs URL as a rest parameter: the part below /docs/, without slashes at either end. */

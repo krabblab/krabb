@@ -13,10 +13,10 @@ export const GET: APIRoute = async () => {
     const source = readFileSync(resolve(process.cwd(), '..', 'llms.txt'), 'utf8');
     const docs = `${site.repo}/blob/${site.branch}/krabb-docs/`;
     const stable = new Set((await guidesOf(latest())).map((guide) => guide.data.slug));
-    const edge = versions().find((entry) => entry.status === 'edge') ?? latest();
+    const next = versions().find((entry) => entry.status === 'next') ?? latest();
 
-    // A guide only on Edge has no latest-stable page yet, so it links to Edge.
-    const page = (slug: string): string => absolute(guideUrl(stable.has(slug) ? latest() : edge, slug));
+    // A guide only on Next has no latest-stable page yet, so it links to Next.
+    const page = (slug: string): string => absolute(guideUrl(stable.has(slug) ? latest() : next, slug));
 
     const text = source
         .replaceAll(`${site.repo}/blob/${site.branch}/README.md`, absolute('/'))

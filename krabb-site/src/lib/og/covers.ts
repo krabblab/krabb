@@ -75,7 +75,7 @@ export async function ogImages(): Promise<OgImage[]> {
         const home = guide.data.slug === 'index';
         const title = home ? 'Documentation' : guide.data.title;
 
-        // Edge cards say so, since a shared link to unreleased docs should not pass for stable.
+        // Next cards say so, since a shared link to unreleased docs should not pass for stable.
         const kicker = ['DOCS', version.latest ? undefined : version.label, group ?? (version.latest ? version.label : undefined)]
             .filter(Boolean)
             .join(' · ')

@@ -5,7 +5,7 @@ export const pageTypes = {
     post: '/blog/welcome-krabb/',
     docsHome: '/docs/',
     docs: '/docs/workflows/',
-    docsMain: '/docs/edge/workflows/',
+    docsNext: '/docs/next/workflows/',
     notFound: '/missing-page/',
     mascot: '/mascot/',
     covers: '/covers/',

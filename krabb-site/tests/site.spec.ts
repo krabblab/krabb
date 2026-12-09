@@ -9,10 +9,10 @@ test.describe('docs', () => {
         await expect(page.getByText('You are reading')).toHaveCount(0);
     });
 
-    test('Edge shows its banner, is not indexed, and switches back to the latest', async ({ page }) => {
-        await page.goto('/docs/edge/workflows/');
+    test('Next shows its banner, is not indexed, and switches back to the latest', async ({ page }) => {
+        await page.goto('/docs/next/workflows/');
 
-        await expect(page.getByText('that no release carries yet')).toBeVisible();
+        await expect(page.getByText('the docs for the coming release')).toBeVisible();
         await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex');
         await page.getByRole('link', { name: /^Switch to v/ }).click();
         await expect(page).toHaveURL(/\/docs\/workflows\/$/);
@@ -88,7 +88,7 @@ test.describe('search', () => {
     });
 
     test('keeps results to the page version', async ({ page }) => {
-        await page.goto('/docs/edge/workflows/');
+        await page.goto('/docs/next/workflows/');
         await page.keyboard.press('Control+K');
         await page.locator('[data-palette] [data-search-input]').fill('checksum');
         await expect(page.locator('[data-search-hits] a').first()).toBeVisible();
@@ -97,7 +97,7 @@ test.describe('search', () => {
             links.map((link) => link.getAttribute('href') ?? ''));
 
         expect(hrefs.length).toBeGreaterThan(0);
-        expect(hrefs.filter((href) => href.startsWith('/docs/') && !href.startsWith('/docs/edge/'))).toEqual([]);
+        expect(hrefs.filter((href) => href.startsWith('/docs/') && !href.startsWith('/docs/next/'))).toEqual([]);
     });
 
     test('shows the empty state', async ({ page }) => {

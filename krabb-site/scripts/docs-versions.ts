@@ -78,79 +78,140 @@ function releaseTags(): Tag[] {
     });
 }
 
-/** Extracts a tag's guides once: tags are immutable, so the commit is the cache key. */
-function extract(tag: Tag, commit: string): boolean {
-    const target = join(cache, tag.name);
+/** Extracts a ref's guides once per commit: a commit is immutable, so it is the cache key. */
+function extract(ref: string, folder: string, commit: string): string | undefined {
+    const target = join(cache, folder);
     const stamp = join(target, '.commit');
 
     if (existsSync(stamp) && readFileSync(stamp, 'utf8') === commit) {
-        return true;
+        return join(target, 'krabb-docs');
     }
 
-    const listing = git('ls-tree', '--name-only', tag.name, 'krabb-docs/');
+    const listing = git('ls-tree', '--name-only', commit, 'krabb-docs/');
 
     if (listing === '') {
-        console.warn(`docs: ${tag.name} has no krabb-docs/, so it is skipped.`);
-        return false;
+        console.warn(`docs: ${ref} has no krabb-docs/, so it is skipped.`);
+        return undefined;
     }
 
     rmSync(target, { recursive: true, force: true });
     mkdirSync(target, { recursive: true });
 
-    const archive = execFileSync('git', ['archive', '--format=tar', tag.name, 'krabb-docs'], {
+    const archive = execFileSync('git', ['archive', '--format=tar', commit, 'krabb-docs'], {
         cwd: root,
         maxBuffer: 64 * 1024 * 1024,
     });
 
     execFileSync('tar', ['-x', '-C', target], { input: archive });
     writeFileSync(stamp, commit);
-    console.log(`docs: extracted ${tag.name}.`);
+    console.log(`docs: extracted ${ref}.`);
 
-    return true;
+    return join(target, 'krabb-docs');
+}
+
+/** The commit a branch points at, from the remote when fetched, else the local branch. */
+function branchCommit(branch: string): string | undefined {
+    for (const ref of [`refs/remotes/origin/${branch}`, `refs/heads/${branch}`]) {
+        try {
+            return git('rev-parse', '--verify', '--quiet', ref);
+        } catch {
+            continue;
+        }
+    }
+
+    return undefined;
+}
+
+/** The minor release a commit's workspace declares, such as v0.1. */
+function workspaceMinor(commit?: string): string | undefined {
+    const text = commit ? git('show', `${commit}:Cargo.toml`) : readFileSync(join(root, 'Cargo.toml'), 'utf8');
+    const match = /\[workspace\.package\][^[]*?version\s*=\s*"(\d+)\.(\d+)\./.exec(text);
+
+    return match ? `v${match[1]}.${match[2]}` : undefined;
+}
+
+/**
+ * The branch this checkout builds: a pull request's base, the pushed branch, or the local one.
+ * Its guides are read live; the other branch's come from Git.
+ */
+function liveBranch(): string {
+    return process.env['DOCS_BRANCH']
+        || process.env['GITHUB_BASE_REF']
+        || process.env['GITHUB_REF_NAME']
+        || git('rev-parse', '--abbrev-ref', 'HEAD');
 }
 
 function main(): void {
     mkdirSync(cache, { recursive: true });
 
     const versions: Version[] = [];
+    const onNext = liveBranch() === site.next;
+    const liveDir = process.env['DOCS_DIR'] ? resolve(process.env['DOCS_DIR']) : join(root, 'krabb-docs');
+    const head = git('rev-parse', 'HEAD');
+
+    // The default branch carries the current line, so its minor's docs follow it, fixes
+    // included, rather than waiting for the next patch tag.
+    const mainCommit = onNext ? branchCommit(site.branch) : head;
+    const mainMinor = onNext ? (mainCommit ? workspaceMinor(mainCommit) : undefined) : workspaceMinor();
 
     for (const tag of releaseTags()) {
-        const commit = git('rev-list', '-n', '1', tag.name);
+        const minor = `v${tag.major}.${tag.minor}`;
+        const fromMain = versions.length === 0 && minor === mainMinor && mainCommit !== undefined;
+        let dir: string | undefined;
+        let ref = tag.name;
+        let commit = git('rev-list', '-n', '1', tag.name);
 
-        if (!extract(tag, commit)) {
-            continue;
+        if (fromMain && !onNext) {
+            dir = liveDir;
+            ref = site.branch;
+            commit = head;
+        } else if (fromMain) {
+            dir = extract(site.branch, site.branch, mainCommit);
+            ref = site.branch;
+            commit = mainCommit;
+        } else {
+            dir = extract(tag.name, tag.name, commit);
         }
 
-        const minor = `v${tag.major}.${tag.minor}`;
+        if (!dir) {
+            continue;
+        }
 
         versions.push({
             id: minor,
             label: minor,
-            ref: tag.name,
+            ref,
             release: tag.name,
             commit,
             status: 'stable',
             latest: versions.length === 0,
-            dir: join(cache, tag.name, 'krabb-docs'),
+            live: dir === liveDir,
+            dir,
         });
     }
 
-    // Edge is the default branch: the docs for changes no release carries yet. A preview can
-    // point it at another checkout's krabb-docs, such as a docs pull request's worktree.
-    const edgeDir = process.env['DOCS_EDGE_DIR'] ? resolve(process.env['DOCS_EDGE_DIR']) : join(root, 'krabb-docs');
+    // Next is the branch for the coming minor release: the docs for work no release carries
+    // yet. A preview can point it at another folder, such as a docs pull request's worktree.
+    const nextCommit = onNext ? head : branchCommit(site.next);
+    const nextDir = process.env['DOCS_NEXT_DIR']
+        ? resolve(process.env['DOCS_NEXT_DIR'])
+        : onNext ? liveDir : nextCommit ? extract(site.next, site.next, nextCommit) : undefined;
 
-    versions.push({
-        id: 'edge',
-        label: 'Edge',
-        ref: site.branch,
-        commit: git('rev-parse', 'HEAD'),
-        status: 'edge',
-        latest: versions.length === 0,
-        dir: edgeDir,
-    });
+    if (nextDir && nextCommit) {
+        versions.push({
+            id: 'next',
+            label: 'Next',
+            ref: site.next,
+            commit: nextCommit,
+            status: 'next',
+            latest: versions.length === 0,
+            live: nextDir === liveDir,
+            dir: nextDir,
+        });
+    }
 
     writeFileSync(join(cache, 'versions.json'), `${JSON.stringify(versions, null, 4)}\n`);
-    console.log(`docs: ${versions.map((version) => version.id).join(', ')}.`);
+    console.log(`docs: ${versions.map((version) => `${version.id} from ${version.ref}`).join(', ')}.`);
 }
 
 main();

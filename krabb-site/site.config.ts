@@ -22,6 +22,8 @@ export interface SiteConfig {
     locale: string;
     repo: string;
     branch: string;
+    /** The branch the coming minor release grows on; its docs show as Next. */
+    next: string;
     header: HeaderLink[];
     footer: { title: string; links: Link[] }[];
     compactFooter: Link[];
@@ -45,6 +47,7 @@ export const site = {
     locale: 'en_US',
     repo,
     branch: 'main',
+    next: 'next',
 
     header: [
         { label: 'Docs', href: '/docs/' },

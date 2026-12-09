@@ -51,8 +51,8 @@ function takeDescription(tree: Root, matter: Frontmatter): void {
 /** The page actions sit right after the lead paragraph, as on the docs board. */
 function addActions(tree: Root, entry: Version, from: string, slug: string): void {
     const lead = tree.children.findIndex((node) => node.type === 'paragraph');
-    // Edits always land on the default branch, whichever version the reader is on.
-    const edit = `${site.repo}/edit/${site.branch}/${from}`;
+    // Fixes to released docs land on the default branch, and Next's changes on its own branch.
+    const edit = `${site.repo}/edit/${entry.status === 'next' ? site.next : site.branch}/${from}`;
 
     const html = '<div class="doc-actions">'
         + `<button type="button" class="btn btn-ghost js-only" data-copy data-copy-url="${rawUrl(entry, slug)}" `

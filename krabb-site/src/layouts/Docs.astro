@@ -7,7 +7,7 @@ import DocsToc from '../components/docs/DocsToc.astro';
 import PrevNext from '../components/docs/PrevNext.astro';
 import { drawPinch } from '../components/pinch/draw.ts';
 import Base from './Base.astro';
-import { editUrl, groupOf, latest, navFor, neighbours, sourceUrl, versionOptions, type Guide } from '../lib/docs.ts';
+import { editUrl, groupOf, latest, navFor, neighbours, onBranch, sourceUrl, versionOptions, type Guide } from '../lib/docs.ts';
 import { absolute } from '../lib/seo.ts';
 import { guideUrl, version as versionOf } from '../lib/versions.ts';
 
@@ -50,7 +50,7 @@ const seo = {
     canonical,
     image: `/og/docs/${version.latest ? '' : `${version.id}/`}${data.slug}.png`,
     imageAlt: `Krabb guide cover: ${data.title}`,
-    noindex: version.status === 'edge',
+    noindex: version.status === 'next',
     jsonLd: [
         {
             '@type': 'TechArticle',
@@ -85,9 +85,9 @@ const filter = `version:${version.id}`;
             <div class="article">
                 <Breadcrumbs items={crumbs} />
                 <p class="card notice" role="status" data-missing-notice hidden>That guide is not in {version.label}, so its home opened instead.</p>
-                {version.status === 'edge' && (
+                {version.status === 'next' && (
                     <div class="card banner enter">
-                        <p>You are reading <strong>Edge</strong>: the docs for changes on <code class="mono">main</code> that no release carries yet.</p>
+                        <p>You are reading <strong>Next</strong>: the docs for the coming release, from the <code class="mono">next</code> branch.</p>
                         <a href={toLatest} class="btn btn-primary small">Switch to {stable.label}</a>
                     </div>
                 )}
@@ -106,8 +106,8 @@ const filter = `version:${version.id}`;
                 </div>
                 <PrevNext prev={prev} next={next} />
                 <p class="edit">
-                    {version.status === 'edge'
-                        ? <a href={editUrl(data.path)}>Edit this page on GitHub</a>
+                    {onBranch(version)
+                        ? <a href={editUrl(version, data.path)}>Edit this page on GitHub</a>
                         : <a href={sourceUrl(version, data.path)}>View source at {version.label}</a>}
                 </p>
             </div>

@@ -58,7 +58,7 @@ test.describe('keyboard', () => {
         await page.keyboard.press('End');
         await page.keyboard.press('Enter');
 
-        await expect(page).toHaveURL(/\/docs\/edge\/workflows\/$/);
+        await expect(page).toHaveURL(/\/docs\/next\/workflows\/$/);
         await expect(page.getByText('You are reading')).toBeVisible();
     });
 

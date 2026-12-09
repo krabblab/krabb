@@ -6,7 +6,7 @@ run-name: >-
 # GitHub ignores `paths` for tag pushes, so every new tag rebuilds: it adds a docs version.
 on:
   push:
-    branches: [main]
+    branches: [main, next]
     tags: ['v*']
     paths: &site
       - 'krabb-site/**'
@@ -33,8 +33,25 @@ defaults:
 
 jobs:
 
+  # The site deploys from main, so a docs change on next only asks main's build to run again:
+  # that build reads next's guides for the Next version.
+  refresh:
+    name: Refresh
+    if: github.ref == 'refs/heads/next'
+    runs-on: ubuntu-latest
+
+    permissions:
+      actions: write
+
+    steps:
+      - name: Rebuild From Main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main
+
   build:
     name: Build
+    if: github.ref != 'refs/heads/next'
     runs-on: ubuntu-latest
 
     # One group per job, so a new push stops the old run's job without stopping its siblings.
@@ -56,6 +73,13 @@ jobs:
       # Each release tag is a docs version; their commits are enough, not their history.
       - name: Fetch Release Tags
         run: git fetch --depth=1 origin 'refs/tags/v*:refs/tags/v*'
+
+      # The current minor's docs follow main and Next's follow next: whichever this checkout is
+      # not comes from its branch's latest commit. A missing branch only drops its version.
+      - name: Fetch Docs Branches
+        run: |
+          git fetch --depth=1 origin main:refs/remotes/origin/main || echo "main is not available"
+          git fetch --depth=1 origin next:refs/remotes/origin/next || echo "next is not available"
 
       - name: Set Up Node
         uses: actions/setup-node@v7

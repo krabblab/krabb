@@ -4,13 +4,15 @@ import { resolve } from 'node:path';
 export interface Version {
     id: string;
     label: string;
-    /** The Git ref that links to GitHub use: a release tag, or the default branch for Edge. */
+    /** The Git ref that links to GitHub use: a release tag, or the branch the docs follow. */
     ref: string;
-    /** The full release a minor's docs come from, such as v0.1.0; Edge has none. */
+    /** The full release a minor's docs come from, such as v0.1.0; Next has none. */
     release?: string | undefined;
     commit: string;
-    status: 'stable' | 'edge';
+    status: 'stable' | 'next';
     latest: boolean;
+    /** Read from this checkout, so it is watched in development and checked against the nav. */
+    live?: boolean | undefined;
     /** Absolute folder holding this version's guides. */
     dir: string;
 }
