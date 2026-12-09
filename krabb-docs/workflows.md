@@ -24,9 +24,6 @@ Use these workflows to set up, operate, and update a Krabb installation.
    krabb status
    ```
 
-3. Keep the daemon in the foreground until replies and acknowledgements work, then move it
-   to the [background service](#background-service).
-
 If a reply does not arrive, start with
 [Troubleshooting](troubleshooting.md#check-the-installation).
 
@@ -78,6 +75,9 @@ do the same by hand:
    ```sh
    krabb-daemon
    ```
+
+4. Keep the daemon in the foreground until replies and acknowledgements work, then move it
+   to the [background service](#background-service).
 
 | For | Choose |
 | --- | --- |
@@ -180,6 +180,8 @@ Each release on [GitHub Releases](https://github.com/krabblab/krabb/releases) pu
 Download and verify the archive, then put `krabb` and `krabb-daemon` on your `PATH`. Set
 `version` and `target` for your platform.
 
+On Linux or macOS:
+
 ```sh
 version=0.1.0
 target=x86_64-unknown-linux-gnu
@@ -194,6 +196,8 @@ rm -rf krabb && mkdir -p krabb ~/.local/bin
 tar -xzf "$archive" -C krabb
 find krabb -type f \( -name krabb -o -name krabb-daemon \) -exec install -m 0755 {} ~/.local/bin/ \;
 ```
+
+On Windows, in PowerShell:
 
 ```powershell
 $version = "0.1.0"

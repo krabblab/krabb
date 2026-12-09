@@ -203,6 +203,8 @@ turn off unused tools, or increase the context.
 
 ### Settings
 
+OpenAI and Codex setup accept:
+
 | Setting | Effect |
 | --- | --- |
 | `KRABB_OPENAI_CONTEXT_LENGTH`, `KRABB_CODEX_CONTEXT_LENGTH` | `auto` uses the catalog, or enter a token count greater than one for a compatible deployment. |

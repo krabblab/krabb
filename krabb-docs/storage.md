@@ -211,8 +211,8 @@ KRABB_HOME/
 - Writes are coalesced, so a crash may lose recent observations.
 
 > [!NOTE]
-> This cache is not a durable spending record. The task records below are, and the cache
-> can neither replace nor reset them.
+> This cache is not a durable spending record, and it can neither replace nor reset the
+> task records below.
 
 ## Task And Session Records
 

@@ -141,7 +141,7 @@ is on by default. Change it with `krabb config set clients.tui.theme=false`, the
 
 | Setting | Effect |
 | --- | --- |
-| `timezone` | The default for cron expressions. When it is not configured, Krabb asks for one. |
+| `timezone` | The default for cron expressions. Without it, a cron schedule is refused until it names a timezone, so the agent asks you for one. |
 | `missed = "skip"` (default) | Skips occurrences that came due while the daemon was offline. |
 | `missed = "coalesce"` | Runs once for the missed period. |
 

@@ -156,7 +156,8 @@ covers the boundary between the core library, the runtime, and plugins.
 ## Shell Completion
 
 `krabb completion <shell>` writes a completion script to standard output, for Bash, Fish,
-PowerShell, or Zsh. The script is named after the executable that generated it.
+PowerShell, or Zsh. The script completes the executable that generated it, so
+`krabb completion <shell>` completes `krabb`.
 
 Redirect it to the shell's completion folder, or source it as the shell expects:
 
@@ -1296,8 +1297,8 @@ Manage it with `krabb service install|uninstall|status|start|stop|restart`.
   and passes the service's variables from `service-environment.json` beside the definition.
 - A task an earlier release registered through `conhost` moves to the launcher when
   `krabb update` finishes.
-- With SCM, the daemon receives lifecycle status, and sends stop and shutdown controls through
-  normal daemon cleanup.
+- SCM receives the daemon's lifecycle status, and sends stop and shutdown controls, which go
+  through normal daemon cleanup.
 - A person's install that a release before 0.1.0-rc.9 registered with SCM moves to the logon
   task when an update from an administrator's terminal finishes, keeping its variables, and
   starts again if it ran. A failed activation puts the service back. Without an

@@ -258,7 +258,7 @@ Linux, macOS, and Windows, or by a configured container.
 > [!IMPORTANT]
 > Giving a role more than its default with `krabb access set` or `/access` states the risk in
 > one line and asks once. Choosing a preset in `krabb init`, `krabb config set`, or
-> `config.toml` does not ask again, so read the preset's row first.
+> `config.toml` does not ask again, so read the preset's column in [Presets](#presets) first.
 
 ## Examples
 
