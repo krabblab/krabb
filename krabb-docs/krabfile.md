@@ -1,9 +1,10 @@
 # Krabfile Specification
 
-`Krabfile` is the versioned, portable description used by `krabb export`,
-`krabb validate`, and `krabb import`. The current format is version `0.1`.
-The version is required at the top of the document so future formats can be
-validated without guessing which rules apply.
+`Krabfile` is the versioned, portable description that `krabb export`, `krabb validate`,
+and `krabb import` use. The current format is version `0.1`.
+
+The version is required at the top of the file, so a future format can be validated without
+guessing which rules apply.
 
 ## Table Of Contents
 
@@ -56,37 +57,45 @@ Each `plugins` entry contains:
 | --- | --- | --- |
 | `id` | string | Lowercase plugin identifier using letters, digits, and hyphens. |
 | `source` | string | Local path, Git URL, or archive source. It must not be empty. |
-| `revision` | string | Source revision; use `local` or an empty value for the local/default revision. |
+| `revision` | string | Source revision. Use `local` or an empty value for the local or default revision. |
 | `version` | string | Expected plugin version from its manifest. |
 | `capabilities` | array of strings | Expected normalized capability names from the manifest. |
 
-The `config` table uses the same keys as `config.toml`, including
-`clients.tui.shell`. Legacy top-level `shell` remains readable and applies only
-to the TUI. Update and approval modes are documented in the
-[configuration guide](configuration.md). Each channel policy supports `allow`,
-`mention`, `owner`, `admin`, `member`, `topic`, `thread`, `worktree`, and
-`tools`.
+The `config` table uses the same keys as `config.toml`, including `clients.tui.shell`:
 
-Unknown keys are invalid. Plugin IDs must be unique, and the first invalid
-root, configuration, or plugin entry is reported so it can be corrected before
-the next check.
+- A legacy top-level `shell` stays readable and applies only to the TUI.
+- Each channel policy supports `allow`, `mention`, `owner`, `admin`, `member`, `topic`,
+  `thread`, `worktree`, and `tools`.
+- The [configuration guide](configuration.md) documents the update and approval modes.
+
+Unknown keys are invalid, and plugin IDs must be unique. The first invalid root,
+configuration, or plugin entry is reported, so you can fix it before the next check.
 
 ## Validation And Import
 
-Use the read-only validator before importing a file:
+Validate a file before you import it. The validator is read-only.
 
 ```sh
 krabb validate
 krabb validate --path ./Krabfile --json
 ```
 
-The default path is `./Krabfile`. Validation checks TOML syntax, the schema,
-the supported format version, configuration modes, plugin identifiers, empty
-sources, and duplicate plugin IDs. A valid file prints its path and plugin
-count; an invalid file reports the first error with a line and column when the
-parser provides one.
+The default path is `./Krabfile`. Validation checks:
 
-Import validates first, then resolves plugin sources and verifies their
-metadata. It prompts before changing state; use `--yes` to skip the prompt and
-`--force` to replace existing configuration. A failed import puts back the previous
-configuration, plugin lock, and installed plugins.
+- TOML syntax and the schema
+- The supported format version
+- Configuration modes
+- Plugin identifiers, empty sources, and duplicate plugin IDs
+
+A valid file prints its path and plugin count. An invalid file reports the first error, with
+a line and column when the parser provides one.
+
+`krabb import` then:
+
+1. Validates the file.
+2. Resolves each plugin source and verifies its metadata.
+3. Asks before changing anything. Pass `--yes` to skip the question, and `--force` to
+   replace the existing configuration.
+
+> [!NOTE]
+> A failed import puts back the previous configuration, plugin lock, and installed plugins.
