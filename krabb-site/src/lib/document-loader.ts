@@ -7,21 +7,24 @@ import { site } from '../../site.config.ts';
 import type { Loader } from 'astro/loaders';
 
 /** Root documents that can become site pages; the optional ones sit behind a flag. */
-const documents = [
+export const documents = [
     {
         id: 'changelog',
+        title: 'Changelog',
         file: 'CHANGELOG.md',
         enabled: site.features.changelog,
         description: 'What changed in each Krabb release.',
     },
     {
         id: 'roadmap',
+        title: 'Roadmap',
         file: 'ROADMAP.md',
         enabled: site.features.roadmap,
         description: 'What comes next for Krabb, release by release.',
     },
     {
         id: 'privacy',
+        title: 'Privacy',
         file: 'PRIVACY.md',
         enabled: true,
         description: 'What the Krabb website does with your data: no cookies, no analytics.',
