@@ -74,7 +74,7 @@ export function rawUrl(entry: Version, slug: string): string {
 export function releaseFull(): string {
     const stable = versions().find((entry) => entry.status === 'stable' && entry.latest);
 
-    return stable?.release ?? 'Edge';
+    return stable?.release ?? 'Mainline';
 }
 
 /** The release as people read it on the site, such as v0.1: patch numbers stay on GitHub. */
