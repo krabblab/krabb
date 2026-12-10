@@ -1066,6 +1066,8 @@ krabb schedule update <id-or-name> --clear
 - The TUI accepts the same `--to` and `/schedule update` syntax.
 - Explicit operator commands authorize their named destinations. Natural-language requests
   use the configured approval policy.
+- From a chat, only an admin or the owner may name another chat; other roles schedule
+  messages to the chat they are in.
 - Updates replace the complete list, and are blocked until any running task and its pending
   report finish.
 - `--clear` removes outbound recipients, and keeps origin status reports.

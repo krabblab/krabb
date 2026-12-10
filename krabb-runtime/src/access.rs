@@ -356,6 +356,7 @@ pub(crate) fn verdict(grant: &Grant, name: &str, args: &serde_json::Value) -> Ve
 pub(crate) fn action(name: &str, args: &serde_json::Value) -> Action {
     match name {
         "web_fetch" => Action::Fetch,
+        "file_patch" if removes(args["text"].as_str().unwrap_or_default()) => Action::Delete,
         "file_write" | "file_patch" | "memory_remember" => Action::Write,
         "shell_run" => shell(args["command"].as_str().unwrap_or_default()),
         "message_send" => Action::Message,
@@ -365,6 +366,13 @@ pub(crate) fn action(name: &str, args: &serde_json::Value) -> Action {
         name if !answer::mutating(name, args) => Action::Read,
         _ => Action::Shell,
     }
+}
+
+/// Whether a patch deletes or renames a file, which a preset treats as a delete, not a write.
+fn removes(patch: &str) -> bool {
+    patch
+        .lines()
+        .any(|line| line.starts_with("deleted file mode ") || line.starts_with("rename from "))
 }
 
 /// Why the gate refused a tool call, with the one thing the owner can do instead.

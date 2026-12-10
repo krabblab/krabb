@@ -136,7 +136,10 @@ pub(super) fn timezone(value: &str) -> krabb_core::Result<TimeZone> {
     }
 
     if let Some(offset) = value.strip_prefix('+').or_else(|| value.strip_prefix('-')) {
-        if offset.len() != 5 || offset.as_bytes().get(2) != Some(&b':') {
+        let digits = offset.bytes().filter(u8::is_ascii_digit).count();
+
+        // `parse` accepts a sign of its own, so `+-1:30` would otherwise pass as an offset.
+        if offset.len() != 5 || offset.as_bytes().get(2) != Some(&b':') || digits != 4 {
             return Err(krabb_core::Error::Denied("Scheduler zone offset is invalid.".into()));
         }
 

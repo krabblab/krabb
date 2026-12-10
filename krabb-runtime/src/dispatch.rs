@@ -976,7 +976,11 @@ pub(crate) async fn execute_tool_with_registry(
             | "schedule_update"
     ) {
         let destinations = if name == "schedule_update" {
-            Some(schedules::parse(&args["destinations"])?)
+            let destinations = schedules::parse(&args["destinations"])?;
+
+            schedules::confine(grant.role, &destinations, channel, chat, session)?;
+
+            Some(destinations)
         } else {
             None
         };
@@ -1025,6 +1029,10 @@ pub(crate) async fn execute_tool_with_registry(
             .to_owned();
         let destinations =
             values.remove("destinations").map(|value| schedules::parse(&value)).transpose()?;
+
+        if let Some(destinations) = &destinations {
+            schedules::confine(grant.role, destinations, channel, chat, session)?;
+        }
 
         let message_destination = values
             .remove("message_destination")

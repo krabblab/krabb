@@ -99,8 +99,8 @@ change, so root never runs or restores a file the service account could have swa
 | Linux | `/var/lib/krabb-updates` |
 | macOS | `/Library/Application Support/Krabb Updates` |
 
-- The first update a release from before 0.1.0-rc.9 started still uses the data folder, and
-  the protection starts with the next one.
+- Until the first update moves it there, the data folder may hold a recovery point from an
+  older release. Root does not restore that one; reinstall the version you want instead.
 - Run `sudo krabb status` to see that folder's recovery point.
 - After installing a release from before 0.1.0-rc.9 by hand, remove that folder.
 

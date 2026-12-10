@@ -177,6 +177,7 @@ fn redirections_and_writing_options_are_writes() {
             ("sort -t -- -o out", Writes, "`sort -o` writes a file"),
             ("sort --key -- -o out", Writes, "`sort -o` writes a file"),
             ("sort -- -o", ReadOnly, "`sort` only reads"),
+            ("sort -y -o out in", Writes, "`sort -o` writes a file"),
             ("uniq in out", Writes, "`uniq` writes a file"),
             ("xxd in out", Writes, "`xxd` writes a file"),
             ("xxd in -p", Writes, "`xxd` writes a file"),
@@ -420,6 +421,8 @@ fn elevation_is_kept_apart_from_the_effect() {
         ("sudo -l", Unknown),
         ("sudo -e /etc/hosts", Writes),
         ("ls | xargs sudo rm", Deletes),
+        ("ls | xargs --max-lines rm echo", Deletes),
+        ("ls | xargs --max-lines sh", Unknown),
         ("sudo $(x)", Unknown),
     ] {
         let verdict = classify(command, Dialect::Sh);

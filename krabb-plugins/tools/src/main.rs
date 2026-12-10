@@ -2162,6 +2162,9 @@ fn list_confined(path: &Confined) -> std::io::Result<Vec<String>> {
     }
 }
 
+/// The patch header lines that carry a file mode.
+const PATCH_MODES: [&str; 4] = ["new file mode ", "deleted file mode ", "new mode ", "old mode "];
+
 #[cfg(test)]
 fn patch_paths(policy: &Policy, text: &str) -> krabb_core::Result<()> {
     patch_paths_at(policy, text, None)
@@ -2171,6 +2174,14 @@ fn patch_paths_at(policy: &Policy, text: &str, workspace: Option<&Path>) -> krab
     let mut paths = Vec::new();
 
     for line in text.lines() {
+        // A link or submodule entry would point outside the workspace under a name inside it,
+        // which later commands would follow unasked.
+        if PATCH_MODES.iter().any(|prefix| {
+            line.strip_prefix(prefix).is_some_and(|mode| !mode.trim().starts_with("100"))
+        }) {
+            return Err(denied("Patches may only create or change regular files"));
+        }
+
         if let Some(value) = line.strip_prefix("diff --git ") {
             let mut parts = value.split_whitespace();
 
@@ -3901,6 +3912,25 @@ mod tests {
                 "diff --git a/note.txt b/../../outside\n--- a/note.txt\n+++ b/../../outside\n"
             )
             .is_err()
+        );
+
+        for mode in ["new file mode 120000", "new mode 120000", "new file mode 160000"] {
+            let link = format!(
+                "diff --git a/link b/link\n{mode}\n--- /dev/null\n+++ b/link\n@@ -0,0 +1 @@\n+/etc\n"
+            );
+
+            assert!(
+                patch_paths(&policy, &link).unwrap_err().to_string().contains("regular files"),
+                "{mode}"
+            );
+        }
+
+        assert!(
+            patch_paths(
+                &policy,
+                "diff --git a/run.sh b/run.sh\nnew file mode 100755\n--- /dev/null\n+++ b/run.sh\n"
+            )
+            .is_ok()
         );
 
         assert!(

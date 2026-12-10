@@ -23,6 +23,31 @@ pub fn parse(value: &Value) -> Result<Vec<Destination>, PluginError> {
     Ok(destinations)
 }
 
+/// Refuses DESTINATIONS outside the chat a request came from unless ROLE is an admin or the
+/// owner. A lower role may answer its own schedule approval, so without this it could have
+/// Krabb post into chats it was never allowed in.
+pub(crate) fn confine(
+    role: crate::access::Role,
+    destinations: &[Destination],
+    channel: &str,
+    chat: &str,
+    session: &str,
+) -> Result<(), PluginError> {
+    if role >= crate::access::Role::Admin {
+        return Ok(());
+    }
+
+    let home = |destination: &Destination| {
+        destination.channel == channel && (destination.chat == chat || destination.chat == session)
+    };
+
+    if destinations.iter().all(home) {
+        return Ok(());
+    }
+
+    Err("Only an admin or the owner may schedule messages to another chat.".into())
+}
+
 pub fn destination(value: &str) -> Result<Destination, PluginError> {
     value.parse::<Destination>().map_err(Into::into)
 }
@@ -54,6 +79,30 @@ pub fn update(args: &[String]) -> Result<Vec<Destination>, PluginError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lower_roles_schedule_only_to_the_chat_they_are_in() {
+        use crate::access::Role;
+
+        let to = |channel: &str, chat: &str| Destination {
+            channel: channel.into(),
+            chat: chat.into(),
+            private: false,
+            thread: None,
+        };
+
+        let here = [to("telegram", "group-1")];
+        let elsewhere = [to("telegram", "group-1"), to("telegram", "owner-dm")];
+        let local = [to("tui", "tui-default")];
+
+        assert!(confine(Role::Member, &here, "telegram", "group-1", "s1").is_ok());
+        assert!(confine(Role::Member, &elsewhere, "telegram", "group-1", "s1").is_err());
+        assert!(confine(Role::Guest, &local, "telegram", "group-1", "s1").is_err());
+
+        assert!(confine(Role::Admin, &elsewhere, "telegram", "group-1", "s1").is_ok());
+        assert!(confine(Role::Owner, &local, "telegram", "group-1", "s1").is_ok());
+        assert!(confine(Role::Member, &local, "tui", "", "tui-default").is_ok());
+    }
 
     #[test]
     fn cli_capture_preserves_multiple_destinations_without_inferred_legacy_send() {

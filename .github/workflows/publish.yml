@@ -73,7 +73,7 @@ jobs:
           merge-multiple: true
 
       - name: Install ORAS
-        uses: oras-project/setup-oras@v2
+        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
 
       - name: Sign In To The Registry
         env:

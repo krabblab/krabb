@@ -3393,6 +3393,7 @@ mod tests {
         assert!(validate_zone("+24:00").is_err());
         assert!(validate_zone("Not/AZone").is_err());
         assert!(timezone("UTC").is_ok());
+        assert!(timezone("+-1:30").is_err());
 
         let weekday_noon = super::CronSchedule::parse("0 12 * * 1-5").unwrap();
 

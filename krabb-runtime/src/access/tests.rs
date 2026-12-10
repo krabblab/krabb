@@ -546,6 +546,14 @@ fn presets_classify_tool_calls() {
     assert_eq!(action("file_read", &json!({"path": "a"})), Action::Read);
     assert_eq!(action("web_fetch", &json!({"url": "https://example.com"})), Action::Fetch);
     assert_eq!(action("file_write", &json!({"path": "a", "content": "b"})), Action::Write);
+
+    let edit = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-x\n+y\n";
+    let delete = "diff --git a/a b/a\ndeleted file mode 100644\n--- a/a\n+++ /dev/null\n";
+    let rename = "diff --git a/a b/b\nsimilarity index 100%\nrename from a\nrename to b\n";
+
+    assert_eq!(action("file_patch", &json!({"text": edit})), Action::Write);
+    assert_eq!(action("file_patch", &json!({"text": delete})), Action::Delete);
+    assert_eq!(action("file_patch", &json!({"text": rename})), Action::Delete);
     assert_eq!(action("message_send", &json!({})), Action::Message);
     assert_eq!(action(settings::TOOL, &json!({})), Action::Settings);
     assert_eq!(action("schedule_propose", &json!({})), Action::Schedule);

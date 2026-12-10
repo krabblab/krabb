@@ -35,6 +35,10 @@ Semantic Versioning.
 - Ask Codex in chat to change Krabb's personality; the change is saved when the reply ends.
 - Keep answering a chat after `/session cancel`; only messages sent just before it are dropped.
 - Chats recover by themselves after a channel fails mid-reply.
+- Ask before shell commands that `xargs --max-lines` or `sort -y` made look read-only.
+- Refuse patches that create links, and ask before patches that delete or rename files.
+- Only an admin or the owner may schedule messages to a chat other than their own.
+- On a system install, root restores only recovery points kept in its own update folder.
 
 ## [0.1.0] - 2026-12-05
 

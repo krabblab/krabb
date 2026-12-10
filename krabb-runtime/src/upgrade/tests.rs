@@ -1623,3 +1623,15 @@ fn activation_keeps_a_plugin_whose_new_version_fails_only_while_the_old_one_stil
 
     assert!(error.to_string().starts_with("Plugin memory failed:"), "{error}");
 }
+
+#[test]
+fn root_distrusts_a_recovery_point_the_service_account_could_write() {
+    assert!(snapshot::forgeable(true, true, false));
+
+    // Root's own folder holds the point, a user install has one owner, and the service account
+    // never restores binaries.
+
+    assert!(!snapshot::forgeable(true, true, true));
+    assert!(!snapshot::forgeable(false, true, false));
+    assert!(!snapshot::forgeable(true, false, false));
+}

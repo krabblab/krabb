@@ -176,7 +176,12 @@ async fn handle(
         return Ok(());
     };
 
-    if !request.valid() || request.token != state.token {
+    // Any local process can connect and guess, so the comparison must not reveal how many
+    // leading bytes matched.
+    let authorized =
+        bool::from(subtle::ConstantTimeEq::ct_eq(request.token.as_bytes(), state.token.as_bytes()));
+
+    if !request.valid() || !authorized {
         warn!(method = %super::diagnostic(&request.method), "Rejected unauthorized IPC request.");
         write_frame(&mut output, IpcResponse::fail(request.id, 401, "Unauthorized.")).await?;
 
