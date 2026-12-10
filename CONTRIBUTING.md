@@ -152,18 +152,24 @@ Krabb supports two versions at a time: the current release and the next one.
 
 - Open fixes against `main`, and features against `next`. With `make contribloop`, pass
   `CONTRIBLOOP_ARGS="--base,next"` for a feature.
-- A fix that `next` also needs goes to `main` only. After every push to `main`, the Sync
-  workflow merges `main` into `next` with a merge commit, and opens a pull request when the
-  merge conflicts. Resolve it locally with `git merge origin/main`, never a squash, so the
-  branches keep one history.
+- Both branches take pull requests only, merged by squash after one approval.
+- A fix goes to `main`. When `next` needs it before the next release, open a pull request
+  that brings it into `next` as well.
 - The site shows the current release's docs from `main`, and Next from `next`.
 
 ### Releasing Next
 
-1. Open a pull request that merges `next` into `main`, and merge it with a merge commit.
-2. Release candidates follow from `main` with `make bump BUMP_ARGS=--unstable`.
-3. `make bump` tags the stable minor release from `main`, and `next` carries on toward the one
+1. Rebase `next` onto `main`, so it replays cleanly: `git rebase origin/main`. Rebasing drops
+   the fixes `main` already holds; resolve the rest, then push with `--force-with-lease`.
+2. Open a pull request from `next` into `main`, and merge it with a rebase merge, which keeps
+   each of `next`'s commits.
+3. Reset `next` to `main` with `git push --force-with-lease origin origin/main:next`, since
+   the rebase merge gave its commits new identities on `main`.
+4. Release candidates follow from `main` with `make bump BUMP_ARGS=--unstable`.
+5. `make bump` tags the stable minor release from `main`, and `next` carries on toward the one
    after it.
+
+Steps 1 and 3 rewrite `next`, which its branch rules allow only to maintainers.
 
 > [!IMPORTANT]
 > Between merging `next` and the stable release, `main` holds the coming version, and releases
