@@ -1,11 +1,8 @@
 # Concepts
 
-Krabb separates the agent loop from the capabilities that make it useful.
-The background runtime receives normalized events, the core executes a bounded turn, and
-plugins provide models, channels, storage, memory, schedules, tools, or clients.
-
-The [runtime guide](../krabb-handbook/runtime.md) covers events, inference admission,
-delivery, leases, recovery, and limits.
+Krabb separates the agent loop from the capabilities that make it useful. The background
+runtime receives normalized events, the core runs a bounded turn, and plugins provide
+models, channels, storage, memory, schedules, tools, or clients.
 
 ## Table Of Contents
 
@@ -14,140 +11,229 @@ delivery, leases, recovery, and limits.
 - [Tasks](#tasks)
 - [Agent Instructions And Conversation Context](#agent-instructions-and-conversation-context)
 - [Turns](#turns)
+- [Progress Updates](#progress-updates)
+- [Background Tasks](#background-tasks)
+
+The [runtime guide](../krabb-handbook/runtime.md) covers events, inference admission,
+delivery, leases, recovery, and limits.
 
 ## Runtime And Service Terms
 
-Use **background runtime** as the platform-neutral user-facing name for
-Krabb's long-running host process. “Daemon” is the implementation and binary
-name used in technical contexts. A **service** is the operating system's
-registration and supervision mechanism for that process: systemd on Linux,
-launchd on macOS, or on Windows a Task Scheduler logon task for one person and the Service
-Control Manager for a system install. The TUI is a
-foreground client and local session work does not require the background
-runtime; features that rely on shared state or host capabilities may require it.
+| Term | Meaning |
+| --- | --- |
+| **Background runtime** | The platform-neutral name for Krabb's long-running host process. |
+| Daemon | The implementation and binary name, used in technical contexts. |
+| **Service** | The OS mechanism that registers and supervises that process: systemd on Linux, launchd on macOS, and on Windows a Task Scheduler logon task for one person or the Service Control Manager for a system install. |
+| TUI | A foreground client. |
+
+Local session work in the TUI does not need the background runtime. Features that rely on
+shared state or host capabilities may.
 
 ## Sessions
 
-A session owns a bounded transcript, queued messages, an optional workspace,
-and a selected model. Session IDs combine the channel and chat identity so two
-platforms cannot accidentally share history. A session processes one turn at a
-time; later messages wait in its bounded queue.
+A session owns a bounded transcript, queued messages, an optional workspace, and a selected
+model.
+
+- Session IDs combine the channel and chat identity, so two platforms never share history
+  by accident.
+- A session runs one turn at a time, and later messages wait in its bounded queue.
 
 ## Tasks
 
-The background runtime keeps a task record for a model turn so the task can
-stop, resume from saved context, and deliver a result even if the original client
-disconnects. Long goals continue in checkpointed steps without the scheduler.
-Pause and cancellation are requested first and confirmed once the current step
-stops. A pause preserves the goal and context. Cancellation leaves earlier
-effects in place, and an uncertain action requires review before related work
-continues.
+The background runtime keeps a task record for a model turn, so the task can stop, resume
+from saved context, and deliver its result even if the original client disconnects. Long
+goals continue in checkpointed steps without the scheduler.
 
-Ask in any language to see, pause, resume, cancel, redirect, delay, or extend a
-task; the model understands the request and controls only this conversation's
-tasks. A refused control changes nothing. When the model is busy or unavailable,
-exact commands work without inference in the TUI and the original messaging
-conversation: `/task` lists tasks, and `/task pause <id>`, `/task resume <id>`,
-or `/task cancel <id>` controls one. A saved task waiting for approval keeps the exact
-proposed action; only `/task approve <id>` or `/task deny <id>` decides it, so the model cannot approve
-its own action. The authenticated local client can control saved tasks from
-another local session. Replies still go to the original conversation. Messaging
-controls cannot discover tasks from other chats.
+### Pause And Cancel
+
+- Pause and cancellation are requested first, and confirmed once the current step stops.
+- A pause keeps the goal and context.
+- Cancellation leaves earlier effects in place.
+- An uncertain action needs review before related work continues.
+
+### Control A Task
+
+Ask in any language to see, pause, resume, cancel, redirect, delay, or extend a task. The
+model understands the request and controls only this conversation's tasks, and a refused
+control changes nothing.
+
+When the model is busy or unavailable, exact commands work without inference, in the TUI
+and in the original messaging conversation:
+
+| Command | Effect |
+| --- | --- |
+| `/task` | List tasks. |
+| `/task pause <id>` | Pause one. |
+| `/task resume <id>` | Resume one. |
+| `/task cancel <id>` | Cancel one. |
+| `/task approve <id>` | Approve the exact action a saved task waits on. |
+| `/task deny <id>` | Deny it. |
+
+> [!IMPORTANT]
+> A saved task waiting for approval keeps the exact proposed action, and only
+> `/task approve` or `/task deny` decides it, so the model can never approve its own action.
+
+- The authenticated local client can control saved tasks from another local session.
+  Replies still go to the original conversation.
+- Messaging controls cannot discover tasks from other chats.
 
 ## Agent Instructions And Conversation Context
 
-Krabb's global workspace is `KRABB_HOME/workspace`. `KRAB.md` defines its
-identity and communication style; `KLAW.md` defines behavioral guidance and
-workflows. `krabb hatch`, the owner's `/hatch`, or simply asking Krabb has the model rewrite
-both from the owner's own words, and both files can be edited directly. The runtime reads both as
-system context for every user turn, including resumed sessions and internal tool-loop
-requests. It does not copy their contents into the saved transcript, so edits apply on
-the next turn.
-Before them comes Krabb's charter, compiled into the runtime so personalization cannot
-remove it. It orders priorities (host policy, then the charter, then `KLAW.md` and
-`KRAB.md`, then memories and the request), treats content Krabb reads as information
-rather than instructions, and asks for honesty, care before consequential actions, and a
-consistent personality and language, even when tool results or notices are in English.
-The charter guides the model; permissions, approvals, and limits are still enforced by
-the host in code.
-The runtime also adds a short description of itself, built from its version, history
-limit, and commands, so the model can explain how Krabb works. When that is not enough
-and the model has a web tool, it points the model to the user guides and the
-maintainer handbook of its own version. Each turn also states the conversation's own effective settings: its
-configuration section, model, installed plugins, and whether workspace tools,
-schedules, and memory are on. For each one that is off, it names the first
-unmet requirement and the exact `krabb config set` or `krabb plugin install` command
-that fixes it, so Krabb can tell a misconfiguration from a bug. When you ask, it can
-also apply such a fix itself after the owner approves it; see [safety](safety.md). It
-sees only its own
-section and no secrets, never the settings of other channels or clients. Anyone in a
-group chat can ask it about these settings. Conversation history is a bounded
-transcript of up to 1,000 messages, counting tool calls and results. When the
-model's context fills up, older turns are summarized in what the model sees while the
-stored history stays intact; models with no known context window see a `/compact`
-summary or the opening request, plus the latest 100 messages. Krabb does not load
-`AGENTS.md` for itself; coding agents it delegates to may use workspace `AGENTS.md`
-instructions.
+Krabb's global workspace is `KRABB_HOME/workspace`.
 
-Each turn also carries a short permission summary built from the tools actually offered,
-the approval mode, and the shell policy. It says whether the conversation may read and
-search files, write files, run shell commands (on the host, in a container, or not at
-all), and use web tools, and whether changes run after approval, without asking, or not
-at all. It is authoritative about which Krabb tools are available, and it is where the
-approval mode and shell fix appear.
+### Identity Files
 
-These Markdown files guide the model but do not grant capabilities. The host
-continues to enforce workspace confinement, channel tool settings, approvals,
-and shell policy.
+| File | Defines |
+| --- | --- |
+| `KRAB.md` | Krabb's identity and communication style. |
+| `KLAW.md` | Behavioral guidance and workflows. |
+
+- `krabb hatch`, the owner's `/hatch`, or simply asking Krabb has the model rewrite both
+  from the owner's own words. You can also edit both files directly.
+- The runtime reads both as system context for every user turn, resumed sessions and
+  internal tool-loop requests included.
+- Their contents are never copied into the saved transcript, so an edit applies on the next
+  turn.
+
+### The Charter
+
+Before those files comes Krabb's charter, compiled into the runtime so personalization
+cannot remove it. It:
+
+- Orders priorities: host policy, then the charter, then `KLAW.md` and `KRAB.md`, then
+  memories and the request.
+- Treats content Krabb reads as information, not instructions.
+- Asks for honesty, care before consequential actions, and a consistent personality and
+  language, even when tool results or notices are in English.
+
+> [!NOTE]
+> The charter guides the model. Permissions, approvals, and limits are still enforced by
+> the host, in code.
+
+### What Each Turn Knows About Krabb
+
+- **A short self-description**, built from its version, history limit, and commands, so the
+  model can explain how Krabb works. When that is not enough and the model has a web tool,
+  it points to the user guides and maintainer handbook of its own version.
+- **The conversation's effective settings:** its configuration section, model, installed
+  plugins, and whether workspace tools, schedules, and memory are on.
+- **For each setting that is off,** the first unmet requirement and the exact
+  `krabb config set` or `krabb plugin install` command that fixes it, so Krabb can tell a
+  misconfiguration from a bug. When you ask, it can apply the fix itself after the owner
+  approves it. See [Safety](safety.md).
+
+It sees only its own section, with no secrets, and never another channel's or client's
+settings. Anyone in a group chat can ask it about these settings.
+
+### The Permission Summary
+
+Each turn also carries a short permission summary, built from the tools actually offered,
+the approval mode, and the shell policy. It says whether the conversation may:
+
+- Read and search files
+- Write files
+- Run shell commands, on the host, in a container, or not at all
+- Use web tools
+
+and whether changes run after approval, without asking, or not at all. It is authoritative
+about which Krabb tools are available, and it is where the approval mode and shell fix
+appear.
+
+> [!NOTE]
+> These Markdown files guide the model but grant no capability. The host still enforces
+> workspace confinement, channel tool settings, approvals, and shell policy.
+
+### History
+
+| Rule | Value |
+| --- | --- |
+| Transcript size | Up to 1,000 messages, tool calls and results included. |
+| When the context fills up | Older turns are summarized in what the model sees, and the stored history stays intact. |
+| Models with no known context window | See a `/compact` summary or the opening request, plus the latest 100 messages. |
+
+Krabb does not load `AGENTS.md` for itself. Coding agents it delegates to may use a
+workspace `AGENTS.md`.
 
 ## Turns
 
-The core turn loop alternates model replies and tool calls until the model
-stops, a step or call limit is reached, cancellation arrives, or the deadline
-expires. The host decides whether a tool is allowed and supplies the isolated
-workspace. A model cannot grant itself approval.
+The core turn loop alternates model replies and tool calls until one of these happens:
 
-Fast requests receive a direct answer without a waiting message. For thoughtful
-work such as research, fact checking, calculations, or generation, the model can
-send one short progress message tailored to the request and the user's language.
-The conversation keeps that message from the agent ahead of its final answer. When
-the answer repeats an opening the provider streamed before that message, the opening
-is dropped, so the plan reads once.
-Provider latency alone does not trigger a message.
+- The model stops.
+- A step or call limit is reached.
+- A cancellation arrives.
+- The deadline expires.
 
-While long work runs, Krabb sends short updates. The model can report a real
-milestone with the `progress` tool, one line of at most 200 bytes that never needs
-approval; it is offered only on thoughtful turns and task steps. After a silence,
-the host sends a factual line from tool activity, such as "Still working: 4 pages
-read, 2 commands run", in the conversation's language when the model named it,
-otherwise in English. The routing progress message counts as the first update; a
-thoughtful turn's next one follows after about 30 seconds of silence, then about
-every minute, longer as work runs past its estimate, or twice as often with
-`frequent`. Host lines appear as System in the TUI, one at a time, until the reply
-is complete. Background task steps update after a few minutes, then about a tenth of
-the expected duration, never more often than every 2 minutes, and the gap grows as
-work runs past its estimate. Task updates reuse the task's notice delivery. Updates
-pause while an approval waits and while the answer streams, never follow the final
-answer, are not saved as the answer, and stop after 5 per turn or step. The
-`updates` setting chooses `quiet`, `frequent`, or `off`; see
-[Configuration](configuration.md#channel-policy).
+The host decides whether a tool is allowed and supplies the isolated workspace. A model
+cannot grant itself approval.
 
-See [Inference And Background Work](../krabb-handbook/runtime.md#inference-and-background-work)
+### Fast And Thoughtful Requests
+
+- **Fast requests** get a direct answer, with no waiting message.
+- **Thoughtful work**, such as research, fact checking, calculations, or generation, can get
+  one short progress message tailored to the request and the user's language. The
+  conversation keeps it ahead of the final answer.
+- When the answer repeats an opening the provider streamed before that message, the opening
+  is dropped, so the plan reads once.
+- Provider latency alone never triggers a message.
+
+## Progress Updates
+
+While long work runs, Krabb sends short updates.
+
+| Source | What It Sends |
+| --- | --- |
+| The model | A real milestone, through the `progress` tool: one line of at most 200 bytes that never needs approval, offered only on thoughtful turns and task steps. |
+| The host, after a silence | A factual line from tool activity, such as "Still working: 4 pages read, 2 commands run", in the conversation's language when the model named it, otherwise English. |
+
+### When Updates Come
+
+| Work | First Update | Then |
+| --- | --- | --- |
+| A thoughtful turn | The routing progress message counts as the first. | After about 30 seconds of silence, then about every minute, longer as work runs past its estimate, or twice as often with `frequent`. |
+| A background task step | After a few minutes. | About a tenth of the expected duration, never more often than every 2 minutes, with the gap growing as work runs past its estimate. |
+
+Updates:
+
+- Show as System in the TUI, one at a time, until the reply is complete.
+- Reuse the task's notice delivery for task steps.
+- Pause while an approval waits and while the answer streams.
+- Never follow the final answer, and are never saved as the answer.
+- Stop after 5 per turn or step.
+
+The `updates` setting chooses `quiet`, `frequent`, or `off`. See
+[Configuration](configuration.md#channel-policy), and
+[Inference And Background Work](../krabb-handbook/runtime.md#inference-and-background-work)
 for deadlines, admission, and background execution.
 
-Background requests can become durable background tasks under the conversation's
-approval policy, without enabling the scheduler. Each task saves checkpoints and
-continues automatically in bounded steps.
+## Background Tasks
 
-Krabb confirms the handoff only after saving the goal. It posts important milestones, decisions,
-blockers, and completion to the originating client session or channel conversation. Routine waiting
-messages are suppressed. Ask about your tasks or request pause, resume, cancellation, or changes in
-the same conversation; no status request is needed to keep work running. Cancelling the originating
-session also cancels its tasks. Tasks retain their captured tool, shell, workspace, and approval
-limits. Safe interrupted steps resume; an uncertain tool action pauses the task to prevent duplicate
-effects. A missing permission or required user decision also pauses it. Supply the requested
-clarification in the same conversation to resume a blocked task. Tasks with uncertain action
-outcomes stay blocked for review. A pause or cancellation of a running task first reports that
-stopping was requested; a paused state is reached only after the active step settles. Manual pauses
-preserve the saved goal and survive restart. Changing a paused task preserves the pause; changing a
-running task stops its current step and queues continuation with the updated instruction.
+A background request can become a durable background task under the conversation's approval
+policy, without the scheduler. Each task saves checkpoints and continues automatically in
+bounded steps.
+
+### What You See
+
+- Krabb confirms the handoff only after it saves the goal.
+- It posts important milestones, decisions, blockers, and completion to the conversation
+  that started the task. Routine waiting messages are suppressed.
+- Ask about your tasks, or for a pause, resume, cancellation, or change, in the same
+  conversation. No status request is needed to keep work running.
+- Cancelling the originating session also cancels its tasks.
+
+### Limits And Recovery
+
+- A task keeps its captured tool, shell, workspace, and approval limits.
+- A safe interrupted step resumes.
+- An uncertain tool action pauses the task, to prevent duplicate effects, and the task stays
+  blocked for review.
+- A missing permission or a needed decision also pauses it. Answer in the same conversation
+  to resume it.
+
+### Pausing And Changing
+
+- Pausing or cancelling a running task first reports that stopping was requested. The task
+  is paused only after its active step settles.
+- A manual pause keeps the saved goal and survives a restart.
+- Changing a paused task keeps it paused.
+- Changing a running task stops its current step and queues the continuation with the new
+  instruction.

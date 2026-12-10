@@ -176,6 +176,18 @@ Docs pages share the coral brand card instead, after the GitHub social preview.
 How text reads, including how terminal messages are laid out, is in
 [COPYWRITING.md](COPYWRITING.md#terminal-text).
 
+## Docs
+
+The site renders guides and handbook pages from their Markdown, so the structure in
+[COPYWRITING.md](COPYWRITING.md#docs) is also the visual design:
+
+- Tables, numbered steps, and lists are the default shapes. Prose stays in short paragraphs.
+- GitHub alerts render as callouts, colored by kind.
+- A `sh` block followed by a `powershell` block renders as platform tabs, opened on the
+  reader's OS.
+- The Table Of Contents is left out on the site, which shows its own outline beside the
+  page.
+
 ## Tool Names
 
 These rules cover every tool name a model sees. [Tools](krabb-docs/tools.md) lists them.

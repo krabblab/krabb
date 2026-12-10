@@ -5,7 +5,8 @@ run-name: >-
 
 on:
   push:
-    branches: [main]
+    # main carries the current release and next the coming one, so both are always tested.
+    branches: [main, next]
   # Every base, so a pull request stacked on another one gets its checks too.
   pull_request:
   workflow_dispatch:

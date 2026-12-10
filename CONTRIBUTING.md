@@ -11,6 +11,7 @@ The rest of this guide is for maintainers.
 
 - [Local Setup](#local-setup)
 - [Formatting](#formatting)
+- [Branches](#branches)
 - [Change Rules](#change-rules)
 - [Commit Messages](#commit-messages)
 - [Issues And Milestones](#issues-and-milestones)
@@ -139,6 +140,35 @@ Windows, and skips when it touches none.
 When changing CLI commands, update the completion command tests and verify at
 least one generated script contains the new command. The completion command
 supports Bash, Fish, PowerShell, and Zsh through `clap_complete`.
+
+## Branches
+
+Krabb supports two versions at a time: the current release and the next one.
+
+| Branch | Carries | Pull Requests | Releases |
+| --- | --- | --- | --- |
+| `main` | The current release, called mainline. | Fixes, and docs for what ships. | Patch releases, and release candidates of the next minor once it merges in. |
+| `next` | The coming minor release. | Features, and their docs. | None. Test it from source. |
+
+- Open fixes against `main`, and features against `next`. With `make contribloop`, pass
+  `CONTRIBLOOP_ARGS="--base,next"` for a feature.
+- A fix that `next` also needs goes to `main` only. After every push to `main`, the Sync
+  workflow merges `main` into `next` with a merge commit, and opens a pull request when the
+  merge conflicts. Resolve it locally with `git merge origin/main`, never a squash, so the
+  branches keep one history.
+- The site shows the current release's docs from `main`, and Next from `next`.
+
+### Releasing Next
+
+1. Open a pull request that merges `next` into `main`, and merge it with a merge commit.
+2. Release candidates follow from `main` with `make bump BUMP_ARGS=--unstable`.
+3. `make bump` tags the stable minor release from `main`, and `next` carries on toward the one
+   after it.
+
+> [!IMPORTANT]
+> Between merging `next` and the stable release, `main` holds the coming version, and releases
+> publish only from `main`. Keep that window short: a fix made during it ships with the new
+> release.
 
 ## Change Rules
 
