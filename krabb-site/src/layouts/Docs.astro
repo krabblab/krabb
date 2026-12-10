@@ -5,7 +5,6 @@ import DocsHeader from '../components/docs/DocsHeader.astro';
 import DocsSidebar from '../components/docs/DocsSidebar.astro';
 import DocsToc from '../components/docs/DocsToc.astro';
 import PrevNext from '../components/docs/PrevNext.astro';
-import { drawPinch } from '../components/pinch/draw.ts';
 import Base from './Base.astro';
 import { editUrl, groupOf, latest, navFor, neighbours, onBranch, sourceUrl, versionOptions, type Guide } from '../lib/docs.ts';
 import { absolute } from '../lib/seo.ts';
@@ -13,7 +12,6 @@ import { guideUrl, version as versionOf } from '../lib/versions.ts';
 
 import type { MarkdownHeading } from 'astro';
 
-import '../components/pinch/pinch.css';
 
 interface Props {
     guide: Guide;
@@ -91,10 +89,7 @@ const filter = `version:${version.id}`;
                         <a href={toLatest} class="btn btn-primary small">Switch to {stable.label}</a>
                     </div>
                 )}
-                <div class:list={['title-row', { 'with-pinch': home }]}>
-                    <h1 class="display enter enter-1 title">{home ? 'Documentation' : data.title}</h1>
-                    {home && <div class="pinch" style="width:8rem" role="img" aria-label="Pinch, the Krabb mascot, waving hello" set:html={drawPinch('hello')}></div>}
-                </div>
+                <h1 class="display enter enter-1 title">{home ? 'Documentation' : data.title}</h1>
                 <div class="prose body" data-pagefind-body data-pagefind-filter={filter} data-pagefind-meta={`title:${home ? 'Documentation' : data.title}`}>
                     <slot />
                 </div>
@@ -184,26 +179,8 @@ const filter = `version:${version.id}`;
         font-size: .875rem;
     }
 
-    /*
-     * Every title row is as tall as the overview's, where Pinch stands beside the title, so
-     * each page title has the same room above and below it.
-     */
-    .title-row {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 1.5rem;
-        min-height: 3.4rem;
-        margin-top: 1rem;
-    }
-
-    @media (min-width: 40rem) {
-        .title-row {
-            min-height: 5.875rem;
-        }
-    }
-
     .title {
+        margin-top: 1rem;
         font-size: clamp(2.25rem, 3.6vw, 3.25rem);
         line-height: 1;
     }
