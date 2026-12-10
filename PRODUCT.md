@@ -93,6 +93,10 @@ default is hard-coded beyond the fixed rules below.
 
 ## Brand
 
+Krabb is an agent runtime and OS. Every description of it, in the product, the docs, the
+site, the blog, and release notes, says both, in that order: the runtime that hosts agents,
+and the OS that governs them.
+
 Krabb is open source; its names and brand assets are protected. Use them as the
 [trademark policy](TRADEMARK.md) describes, and follow [DESIGN.md](DESIGN.md) for how they
 look.
