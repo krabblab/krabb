@@ -1075,7 +1075,8 @@ async fn apply_at(
 ) -> std::io::Result<std::process::Output> {
     let (mut command, _confinement) = git_command(&["apply".into()], bound)?;
 
-    command.arg("--whitespace=error");
+    // Named, so Git never guesses another depth than the one the path check assumes.
+    command.args(["--whitespace=error", "-p1"]);
 
     if check {
         command.arg("--check");
@@ -2162,10 +2163,39 @@ fn list_confined(path: &Confined) -> std::io::Result<Vec<String>> {
     }
 }
 
+/// The old and new line counts of a hunk header such as `@@ -3,2 +3 @@`, where a missing count
+/// is one line.
+fn hunk(line: &str) -> Option<(usize, usize)> {
+    let mut ranges = line.strip_prefix("@@ -")?.split(' ');
+
+    let count = |range: &str| match range.split_once(',') {
+        Some((_, count)) => count.parse().ok(),
+        None => range.parse::<usize>().ok().map(|_| 1),
+    };
+
+    let old = count(ranges.next()?)?;
+    let new = count(ranges.next()?.strip_prefix('+')?)?;
+
+    Some((old, new))
+}
+
+/// What a hunk's body still holds after LINE, or none when its counts do not allow LINE, which
+/// is then read as a header again.
+fn rest(line: &str, (old, new): (usize, usize)) -> Option<(usize, usize)> {
+    match line.as_bytes().first() {
+        Some(b'-') if old > 0 => Some((old - 1, new)),
+        Some(b'+') if new > 0 => Some((old, new - 1)),
+        Some(b' ') | None if old > 0 && new > 0 => Some((old - 1, new - 1)),
+        Some(b'\\') => Some((old, new)),
+        _ => None,
+    }
+}
+
 /// The patch header lines that name a path as Git will use it, without a leading folder.
 const PATCH_MOVES: [&str; 6] =
     ["rename from ", "rename to ", "rename old ", "rename new ", "copy from ", "copy to "];
 
+/// The patch header lines that carry a file's mode.
 const PATCH_MODES: [&str; 4] = ["new file mode ", "deleted file mode ", "new mode ", "old mode "];
 
 #[cfg(test)]
@@ -2179,7 +2209,20 @@ fn patch_paths_at(policy: &Policy, text: &str, workspace: Option<&Path>) -> krab
     // Git reads mode lines only between a `diff --git` line and the first hunk.
     let mut header = false;
 
+    // The old and new lines the current hunk still holds. Its body is content, so a removed
+    // `-- comment` there is never read as a `--- ` path.
+    let mut body = (0, 0);
+
     for line in text.lines() {
+        if body != (0, 0) {
+            if let Some(rest) = rest(line, body) {
+                body = rest;
+                continue;
+            }
+
+            body = (0, 0);
+        }
+
         // A link or submodule entry would point outside the workspace under a name inside it,
         // which later commands would follow unasked. Git keeps only a mode's type bits, so any
         // other spelling could still name a link.
@@ -2191,6 +2234,7 @@ fn patch_paths_at(policy: &Policy, text: &str, workspace: Option<&Path>) -> krab
 
         if line.starts_with("@@") {
             header = false;
+            body = hunk(line).unwrap_or_default();
         }
 
         if let Some(value) = line.strip_prefix("diff --git ") {
@@ -3951,6 +3995,18 @@ mod tests {
             patch_paths(&policy, "diff --git a/f b/f\nrename old note.txt\nrename new ../out\n")
                 .is_err()
         );
+
+        let comment = concat!(
+            "diff --git a/q.sql b/q.sql\n--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1,2 @@\n",
+            "--- drop /etc/old\n+++ ../kept\n select 1;\n"
+        );
+
+        assert!(patch_paths(&policy, comment).is_ok());
+
+        // Lines past the hunk's counts are headers again.
+        let past = format!("{comment}--- a/../../outside\n+++ b/../../outside\n");
+
+        assert!(patch_paths(&policy, &past).is_err());
 
         assert!(
             patch_paths(&policy, "--- x/note.txt\n+++ x/note.txt\n")

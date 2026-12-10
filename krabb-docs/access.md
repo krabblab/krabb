@@ -58,8 +58,8 @@ A preset decides, for each kind of tool call, whether it runs, asks first, or is
 `restricted` offers no tools at all.
 
 - A shell command counts as read-only only when Krabb's classifier recognizes it as one.
-  Any command it cannot read, every `git` command, and tools Krabb does not know count as
-  other shell commands.
+  Any command it cannot read, every `git` command, every patch, and tools Krabb does not
+  know count as other shell commands.
 - File tools write only in the conversation's folder or the workspace, so a write elsewhere
   is refused, not asked.
 - Actions that run without asking are logged.
