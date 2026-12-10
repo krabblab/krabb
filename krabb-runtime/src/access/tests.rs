@@ -548,24 +548,9 @@ fn presets_classify_tool_calls() {
     assert_eq!(action("file_write", &json!({"path": "a", "content": "b"})), Action::Write);
 
     let edit = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-x\n+y\n";
-    let delete = "diff --git a/a b/a\ndeleted file mode 100644\n--- a/a\n+++ /dev/null\n";
-    let rename = "diff --git a/a b/b\nsimilarity index 100%\nrename from a\nrename to b\n";
 
-    assert_eq!(action("file_patch", &json!({"text": edit})), Action::Write);
-    assert_eq!(action("file_patch", &json!({"text": delete})), Action::Delete);
-    assert_eq!(action("file_patch", &json!({"text": rename})), Action::Delete);
-
-    let bare = "--- a/a\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n";
-
-    assert_eq!(action("file_patch", &json!({"text": bare})), Action::Delete);
-
-    for delete in [
-        "diff --git a/f b/f\nsimilarity index 100%\nrename old a\nrename new b\n",
-        "--- a/a\n+++ /dev/null x\n@@ -1 +0,0 @@\n-x\n",
-        "--- a/a\t2020-01-01 00:00:00 +0000\n+++ b/a\t1970-01-01 00:00:00 +0000\n@@ -1 +0,0 @@\n-x\n",
-    ] {
-        assert_eq!(action("file_patch", &json!({"text": delete})), Action::Delete, "{delete}");
-    }
+    assert_eq!(action("file_patch", &json!({"text": edit})), Action::Shell);
+    assert_eq!(Preset::Standard.decide(action("file_patch", &json!({"text": edit}))), Verdict::Ask);
 
     assert_eq!(action("message_send", &json!({})), Action::Message);
 

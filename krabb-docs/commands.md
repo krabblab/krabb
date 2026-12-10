@@ -1067,7 +1067,7 @@ krabb schedule update <id-or-name> --clear
 - Explicit operator commands authorize their named destinations. Natural-language requests
   use the configured approval policy.
 - From a chat, only an admin or the owner may name another chat or retarget a schedule made
-  elsewhere; other roles, and API or protocol clients, schedule messages to their own chat.
+  in another chat or thread; other roles, and API or protocol clients, schedule messages to their own chat.
 - Updates replace the complete list, and are blocked until any running task and its pending
   report finish.
 - `--clear` removes outbound recipients, and keeps origin status reports.

@@ -379,9 +379,9 @@ fn updates_folder() -> Option<PathBuf> {
 }
 
 /// Root's update folder while an update prepares it: dropped before `commit`, it clears what
-/// this update put there, marker included, so a cancelled or failed update leaves the last
-/// recovery point where rollback still finds it. A process stopped before `hold` leaves no
-/// marker, so the folder is ignored; one stopped after it leaves its intent to be settled.
+/// this update put there, marker included, so a cancelled or failed update leaves nothing
+/// behind. A process stopped before `hold` leaves no marker, so the folder is ignored; one
+/// stopped after it leaves its intent to be settled.
 pub(crate) struct Updates {
     preparing: Option<PathBuf>,
 }

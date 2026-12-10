@@ -36,7 +36,7 @@ Semantic Versioning.
 - Keep answering a chat after `/session cancel`; only messages sent just before it are dropped.
 - Chats recover by themselves after a channel fails mid-reply.
 - Ask before shell commands that `xargs --max-lines` or `sort -y` made look read-only.
-- Refuse patches that create links, and ask before patches that delete or rename files.
+- Refuse patches that create links, and ask before applying a patch under `standard`.
 - Only an admin or the owner may schedule messages to a chat other than their own.
 - On a system install, root restores only recovery points kept in its own update folder.
 

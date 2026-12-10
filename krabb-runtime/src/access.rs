@@ -356,8 +356,11 @@ pub(crate) fn verdict(grant: &Grant, name: &str, args: &serde_json::Value) -> Ve
 pub(crate) fn action(name: &str, args: &serde_json::Value) -> Action {
     match name {
         "web_fetch" => Action::Fetch,
-        "file_patch" if patch_removes(args) => Action::Delete,
-        "file_write" | "file_patch" | "memory_remember" => Action::Write,
+        "file_write" | "memory_remember" => Action::Write,
+
+        // A patch can delete or rename files and run the repository's filters in spellings no
+        // reading of its text catches reliably, so it is gated like the Git command it runs.
+        "file_patch" => Action::Shell,
         "shell_run" => shell(args["command"].as_str().unwrap_or_default()),
         "message_send" => Action::Message,
         settings::TOOL | personality::TOOL => Action::Settings,
@@ -366,10 +369,6 @@ pub(crate) fn action(name: &str, args: &serde_json::Value) -> Action {
         name if !answer::mutating(name, args) => Action::Read,
         _ => Action::Shell,
     }
-}
-
-fn patch_removes(args: &serde_json::Value) -> bool {
-    crate::approval::facts::removes(args["text"].as_str().unwrap_or_default())
 }
 
 /// Why the gate refused a tool call, with the one thing the owner can do instead.

@@ -229,13 +229,7 @@ fn schedule(args: &Value) -> String {
     )
 }
 
-/// Whether a patch deletes or renames a file away, which a preset treats as a delete.
-pub(crate) fn removes(patch: &str) -> bool {
-    !changes(patch).1.is_empty()
-}
-
-/// The files a patch touches, then the ones it deletes or renames away.
-fn changes(text: &str) -> (Vec<String>, Vec<String>) {
+fn patch(text: &str) -> String {
     let mut files = Vec::new();
     let mut deletes = Vec::new();
     let mut previous = None;
@@ -259,9 +253,7 @@ fn changes(text: &str) -> (Vec<String>, Vec<String>) {
         } else if let Some(path) = line.strip_prefix("--- ") {
             previous = Some(patch_path(path));
         } else if let Some(path) = line.strip_prefix("+++ ") {
-            // A plain patch marks a deleted file with the epoch as its new date.
-            let epoch = path.contains("\t1970-01-01 ") || path.contains("\t1969-12-31 ");
-            let path = patch_path(path).filter(|_| !epoch);
+            let path = patch_path(path);
             let old = previous.take().flatten();
 
             match (old, path) {
@@ -279,12 +271,6 @@ fn changes(text: &str) -> (Vec<String>, Vec<String>) {
 
     files.dedup();
     deletes.dedup();
-
-    (files, deletes)
-}
-
-fn patch(text: &str) -> String {
-    let (files, deletes) = changes(text);
 
     let bytes = format!("{} {}", text.len(), if text.len() == 1 { "byte" } else { "bytes" });
 
@@ -307,8 +293,8 @@ fn patch(text: &str) -> String {
 fn patch_path(path: &str) -> Option<String> {
     let path = path.split('\t').next().unwrap_or(path).trim();
 
-    // Git reads `/dev/null` followed by anything after a space as no file too.
-    if path.split(' ').next() == Some("/dev/null") {
+    // Git reads `/dev/null` followed by any whitespace and more text as no file too.
+    if path.split_ascii_whitespace().next() == Some("/dev/null") {
         return None;
     }
 

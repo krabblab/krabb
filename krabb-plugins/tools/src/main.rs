@@ -2162,6 +2162,10 @@ fn list_confined(path: &Confined) -> std::io::Result<Vec<String>> {
     }
 }
 
+/// The patch header lines that name a path as Git will use it, without a leading folder.
+const PATCH_MOVES: [&str; 6] =
+    ["rename from ", "rename to ", "rename old ", "rename new ", "copy from ", "copy to "];
+
 const PATCH_MODES: [&str; 4] = ["new file mode ", "deleted file mode ", "new mode ", "old mode "];
 
 #[cfg(test)]
@@ -2195,20 +2199,16 @@ fn patch_paths_at(policy: &Policy, text: &str, workspace: Option<&Path>) -> krab
             let mut parts = value.split_whitespace();
 
             if let (Some(from), Some(to)) = (parts.next(), parts.next()) {
-                paths.extend([from, to]);
+                paths.extend([(from, true), (to, true)]);
             }
-        } else if let Some(value) = line
-            .strip_prefix("--- ")
-            .or_else(|| line.strip_prefix("+++ "))
-            .or_else(|| line.strip_prefix("rename from "))
-            .or_else(|| line.strip_prefix("rename to "))
-            .or_else(|| line.strip_prefix("rename old "))
-            .or_else(|| line.strip_prefix("rename new "))
-            .or_else(|| line.strip_prefix("copy from "))
-            .or_else(|| line.strip_prefix("copy to "))
+        } else if let Some(value) = line.strip_prefix("--- ").or_else(|| line.strip_prefix("+++ "))
             && let Some(path) = value.split_whitespace().next()
         {
-            paths.push(path);
+            paths.push((path, true));
+        } else if let Some(value) = PATCH_MOVES.iter().find_map(|prefix| line.strip_prefix(prefix))
+            && let Some(path) = value.split_whitespace().next()
+        {
+            paths.push((path, false));
         }
     }
 
@@ -2216,7 +2216,7 @@ fn patch_paths_at(policy: &Policy, text: &str, workspace: Option<&Path>) -> krab
         return Err(denied("Patch does not declare any file paths"));
     }
 
-    for path in paths {
+    for (path, prefixed) in paths {
         if path == "/dev/null" {
             continue;
         }
@@ -2225,7 +2225,13 @@ fn patch_paths_at(policy: &Policy, text: &str, workspace: Option<&Path>) -> krab
             return Err(denied("Patch file names must be plain, unquoted paths"));
         }
 
-        let path = path.strip_prefix("a/").or_else(|| path.strip_prefix("b/")).unwrap_or(path);
+        // Git drops the first folder of a header path whatever it is called, and takes rename
+        // and copy paths as written, so the path checked here must be the one Git will use.
+        let path = match (prefixed, path.strip_prefix("a/").or_else(|| path.strip_prefix("b/"))) {
+            (true, Some(path)) => path,
+            (true, None) => return Err(denied("Patch paths must start with a/ or b/")),
+            (false, _) => path,
+        };
 
         file_at(policy, path, workspace)?;
     }
@@ -3944,6 +3950,13 @@ mod tests {
         assert!(
             patch_paths(&policy, "diff --git a/f b/f\nrename old note.txt\nrename new ../out\n")
                 .is_err()
+        );
+
+        assert!(
+            patch_paths(&policy, "--- x/note.txt\n+++ x/note.txt\n")
+                .unwrap_err()
+                .to_string()
+                .contains("a/ or b/")
         );
 
         assert!(

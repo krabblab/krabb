@@ -55,7 +55,7 @@ Krabb itself owns these tools, and plugins cannot register their names.
 | `file_write` | Write a text file in the workspace, with approval. |
 | `file_list` | List workspace entries. |
 | `file_search` | Search workspace text. |
-| `file_patch` | Apply a Git patch to regular files, with approval and shell access. A patch that deletes or renames a file counts as a delete. |
+| `file_patch` | Apply a Git patch to regular files, with approval and shell access. Presets gate it like a Git command. |
 | `web_fetch` | Fetch bounded text from a public HTTPS URL. |
 | `git_run` | Run an approved Git operation, with shell access. |
 | `shell_run` | Run an approved shell command, with shell access. |
