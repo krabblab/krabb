@@ -1,11 +1,20 @@
 # Development
 
-Use these checks while changing Krabb. See
-[Local Development](../krabb-docs/workflows.md#local-development) to build and link
-Krabb and its plugins from source.
+The checks to run while changing Krabb.
+[Local Development](../krabb-docs/workflows.md#local-development) covers building and
+linking Krabb and its plugins from source.
 
-Before opening a pull request, check Rust formatting and repository block
-spacing with `make fmt`. Apply both formatters with:
+## Table Of Contents
+
+- [Formatting](#formatting)
+- [Builds And Coverage](#builds-and-coverage)
+- [Continuous Integration](#continuous-integration)
+- [Repository Scripts](#repository-scripts)
+
+## Formatting
+
+`make fmt` checks Rust formatting and the repository's block spacing. Run it before opening
+a pull request. To apply both formatters:
 
 ```sh
 cargo fmt --all
@@ -13,47 +22,49 @@ make spacing
 make fmt
 ```
 
-`make spacing` separates control flow, multiline statements, and setup/assertion phases
-in Rust and Python; it also checks JavaScript block spacing. It preserves embedded strings
-and fixtures and is idempotent. Keep the inserted blank lines when editing.
+`make spacing` separates control flow, multiline statements, and setup and assertion phases
+in Rust and Python, and checks JavaScript block spacing.
 
-Make targets, Git hooks, and engineering loops build with two parallel jobs to bound
-memory; raise it on larger machines with `make gate JOBS=4` or `CARGO_BUILD_JOBS`.
-Dev builds keep only line tables for debugging, which keeps backtrace file and line
-numbers while cutting link memory and test binary size.
+- It keeps embedded strings and fixtures intact, and is idempotent.
+- Keep the blank lines it inserts when you edit.
 
-`make coverage` tests the runner, then measures each package with fresh workspace
-coverage data. Dependency builds remain cached; cleanup, test, and threshold failures
-fail the gate.
+## Builds And Coverage
 
-Continuous integration also checks the `x86_64-pc-windows-gnu` target from
-Linux. The job installs MinGW for native dependencies before running the
-locked workspace check; release archives continue to use the supported MSVC
-targets.
+| Topic | Behavior |
+| --- | --- |
+| Parallel jobs | Make targets, Git hooks, and engineering loops build with two parallel jobs, to bound memory. Raise it on larger machines with `make gate JOBS=4` or `CARGO_BUILD_JOBS`. |
+| Debug info | Dev builds keep only line tables, which keeps backtrace files and line numbers while cutting link memory and test binary size. |
+| Coverage | `make coverage` tests the runner, then measures each package with fresh workspace coverage data. Dependency builds stay cached. Cleanup, test, and threshold failures fail the gate. |
 
-Pull requests test only what they can affect. `krabb-scripts/changes.py` maps the
-changed files to their workspace packages and every package that depends on them, and
-the crate tests, coverage, and plugin integrations run for those alone. Changes to only
-documentation or assets skip the Rust jobs. Shared files such as `Cargo.lock`,
-workflows, and scripts select every package, and pushes to `main` and manual runs
-always test everything before a release. Plugin integrations run on Linux, macOS, and
-Windows for the plugins a change touches.
+## Continuous Integration
 
-Repository scripts keep their responsibilities separate and expose `--help`.
-Use `krabb-scripts/metrics.sh` for Rust, script, and test counts; use
-`krabb-scripts/check.sh ARCHIVE` to validate a release archive without
-extracting it.
-`make loops` also runs `krabb-scripts/links.py`, which reports every relative Markdown
-link whose file or heading anchor is missing.
+- CI also checks the `x86_64-pc-windows-gnu` target from Linux. The job installs MinGW for
+  native dependencies before the locked workspace check. Release archives still use the
+  supported MSVC targets.
+- Pull requests test only what they can affect. `krabb-scripts/changes.py` maps the changed
+  files to their workspace packages and every package that depends on them, and the crate
+  tests, coverage, and plugin integrations run for those alone.
+- Changes to only documentation or assets skip the Rust jobs.
+- Shared files such as `Cargo.lock`, workflows, and scripts select every package.
+- Pushes to `main` and manual runs always test everything before a release.
+- Plugin integrations run on Linux, macOS, and Windows for the plugins a change touches.
 
-On a Linux host with Docker or Podman available, run
-`krabb-scripts/sandbox.sh target/debug/krabb-plugin-tools` to verify the
-networkless, read-only-root tools sandbox against a local image. The script
-uses only an image already present on the host and does not pull one.
+### Testing Workflows Locally
 
-Use `make ci` for new or changed GitHub Actions workflows and for debugging
-workflow behavior that depends on action ordering, inputs, runners, or
-artifacts. It runs `krabb-ci/ci.sh`, which performs the local preflight and
-then exercises the important Actions flow through `act`. For ordinary source
-changes, use `make precommit`, `make test`, and `make build` without the container
-workflow.
+Use `make ci` for new or changed GitHub Actions workflows, and to debug behavior that depends
+on action ordering, inputs, runners, or artifacts. It runs `krabb-ci/ci.sh`, which does the
+local preflight and then exercises the important Actions flow through `act`.
+
+For ordinary source changes, use `make precommit`, `make test`, and `make build` without the
+container workflow.
+
+## Repository Scripts
+
+Repository scripts keep their responsibilities separate, and each one has `--help`.
+
+| Script | Use |
+| --- | --- |
+| `krabb-scripts/metrics.sh` | Rust, script, and test counts. |
+| `krabb-scripts/check.sh ARCHIVE` | Validates a release archive without extracting it. |
+| `krabb-scripts/links.py` | Reports every relative Markdown link whose file or heading anchor is missing. `make loops` runs it too. |
+| `krabb-scripts/sandbox.sh target/debug/krabb-plugin-tools` | On Linux with Docker or Podman, verifies the networkless, read-only-root tools sandbox against a local image. It uses only an image already on the host, and never pulls one. |

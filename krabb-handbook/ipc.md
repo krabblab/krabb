@@ -1,8 +1,8 @@
 # Task IPC
 
-Authenticated local clients use these daemon methods to recover requests and
-control saved tasks. See [Commands](../krabb-docs/commands.md#request-recovery) for
-the user-facing behavior.
+The daemon methods authenticated local clients use to recover requests and control saved
+tasks. [Commands](../krabb-docs/commands.md#request-recovery) covers the user-facing
+behavior.
 
 ## Table Of Contents
 
@@ -12,56 +12,82 @@ the user-facing behavior.
 
 ## Request Recovery
 
-Authenticated local clients can call `task.receipt` with
-`{"session":"tui-work","client":"tui","request":"saved-message-id"}`.
-The response has `found`; retained tasks also include `task: {id, state}`,
-`provider`, and nullable `text`. Text is exposed only for a verified reporting or
-completed result. When retention has removed the task, the response is
-`{"found":true,"expired":true,"task":{id,state}}` with no text, and answering or
-queueing that request ID again is refused instead of running it a second time.
-Lookup bypasses occupied work slots and plugin-update locks.
-`session.answer` accepts the same stable ID as optional `request`; a repeated
-accepted request returns its receipt or saved answer before provider discovery,
-with `done` true only when the saved answer is final.
-Without `request`, the host uses the conversation's saved last user message from
-that client as the identity, so a client that resends after a lost reply also
-receives the saved result instead of a second execution.
-Repeated reserved message appends are idempotent while the saved message remains;
-reusing its identity with different content is rejected.
-Unknown IDs must match the latest saved user message before admission. Reusing an
-accepted identity with a different provider is rejected.
+### Looking Up A Receipt
 
-Receipt lookup uses the conversation's captured client identity and retained task
-records. Unknown IDs return `found: false`; conflicting legacy records require
-review. Lookup remains bounded by task retention. Conversational task discovery
-and controls belong to the originating conversation; existing context-sharing
-visibility grants do not grant task-control rights. Older daemons without receipt
-lookup retain their existing behavior.
+Call `task.receipt` with the conversation, the client, and the request's saved message ID:
 
-One-shot TUI requests keep temporary conversations when saved work, pending results,
-or uncertain effects still need them, and print a reopen command. The host's
-`session.cleanup` endpoint takes `id` and returns `deleted: false` while the client
-conversation is needed; otherwise it removes the idle conversation and private
-records. Ordinary deletion also rejects protected task state. If cleanup is
-unavailable or its result cannot be confirmed, the client reports that uncertainty
-and provides a command to check the conversation. It does not claim deletion or retention.
+```json
+{"session": "tui-work", "client": "tui", "request": "saved-message-id"}
+```
+
+| Case | Response |
+| --- | --- |
+| A kept task | `found`, `task: {id, state}`, `provider`, and nullable `text`. Text appears only for a verified reporting or completed result. |
+| Retention removed the task | `{"found": true, "expired": true, "task": {id, state}}`, with no text. Answering or queueing that request ID again is refused, so it never runs twice. |
+| An unknown ID | `found: false`. |
+| Conflicting legacy records | Need review. |
+
+- Lookup bypasses occupied work slots and plugin-update locks.
+- It uses the conversation's captured client identity and the kept task records, and is
+  bounded by task retention.
+- Older daemons without receipt lookup keep their existing behavior.
+
+### Answering With A Stable ID
+
+`session.answer` accepts the same stable ID as an optional `request`.
+
+- A repeated accepted request returns its receipt or saved answer before provider discovery,
+  with `done` true only when the saved answer is final.
+- Without `request`, the host uses the conversation's saved last user message from that
+  client as the identity. A client that resends after a lost reply gets the saved result,
+  not a second execution.
+- Repeated reserved message appends are idempotent while the saved message remains. Reusing
+  its identity with different content is rejected.
+- Unknown IDs must match the latest saved user message before admission.
+- Reusing an accepted identity with a different provider is rejected.
+
+> [!IMPORTANT]
+> Conversational task discovery and controls belong to the originating conversation.
+> Context-sharing visibility grants never grant task-control rights.
+
+### Temporary Conversations
+
+One-shot TUI requests keep their temporary conversation while saved work, pending results,
+or uncertain effects still need it, and print a reopen command.
+
+- `session.cleanup` takes `id`. It returns `deleted: false` while the client conversation is
+  needed, and otherwise removes the idle conversation and its private records.
+- Ordinary deletion also rejects protected task state.
+- If cleanup is unavailable or its result cannot be confirmed, the client reports that
+  uncertainty and gives a command to check the conversation. It never claims deletion or
+  retention.
 
 ## Deferred Task Resume
 
-Authenticated local clients can also call `task.defer` with `id` and
-`command: {id, revision, when: {at, timezone}}`. `at` is whole Unix seconds;
-`timezone` is a valid named zone or UTC offset. Use the current task revision and
-a stable command ID for retries. The response includes a durable receipt and
-current state. Repeating the request returns its retained receipt without
-rescheduling. `task.list` exposes the active `resume` time. These host controls
-bypass occupied execution slots and plugin-update locks; they do not call a model.
-Saved authority is revalidated before execution, and uncertain effects require
-review instead of automatic resume.
+Call `task.defer` with `id` and a command:
+
+```json
+{"id": "task-3", "command": {"id": "defer-1", "revision": 7, "when": {"at": 1918022400, "timezone": "Europe/Rome"}}}
+```
+
+| Field | Value |
+| --- | --- |
+| `at` | Whole Unix seconds. |
+| `timezone` | A valid named zone or UTC offset. |
+| `revision` | The current task revision. |
+| `command.id` | A stable ID, for retries. |
+
+- The response holds a durable receipt and the current state. Repeating the request returns
+  the kept receipt without rescheduling.
+- `task.list` shows the active `resume` time.
+- These host controls bypass occupied execution slots and plugin-update locks, and never call
+  a model.
+- Saved authority is checked again before execution, and uncertain effects need review
+  instead of an automatic resume.
 
 ## Task Inference Grants
 
-Authenticated local clients can inspect `task.list` and grant a larger cumulative
-inference ceiling with `task.budget`. The payload contains `id` and `grant`:
+Inspect `task.list`, then grant a larger cumulative inference ceiling with `task.budget`:
 
 ```json
 {
@@ -75,15 +101,32 @@ inference ceiling with `task.budget`. The payload contains `id` and `grant`:
 }
 ```
 
-Use the task revision and sequence from the current listing and a stable grant ID
-for retries. The amount is the new total ceiling. Grants preserve confirmed use
-and unresolved exposure, fit the configured host ceiling, and leave pause/block
-state unchanged. A changed task, active reservation, untracked historical usage,
-terminal task, or conflicting request ID rejects the grant. Receipts survive restart;
-duplicate requests return the retained receipt. Receipt history holds 32 grants.
-If the proposed total exceeds `inference.task_seconds`, an administrator must first
-raise the host ceiling and restart the daemon to load that policy. This change
-alone does not raise the saved task's ceiling. Resume the saved task separately
-after reviewing the grant receipt. This API uses local
-daemon administrative authority and bypasses occupied work slots. Model task tools
-cannot call it. Conversational grant UI and usage reconciliation remain planned.
+- Use the task revision and sequence from the current listing, and a stable grant ID for
+  retries.
+- The amount is the new total ceiling.
+- Grants keep confirmed use and unresolved exposure, fit the configured host ceiling, and
+  leave the paused or blocked state unchanged.
+- Receipts survive a restart, and duplicate requests return the kept receipt. Receipt history
+  holds 32 grants.
+
+### When A Grant Is Rejected
+
+- The task changed.
+- It has an active reservation.
+- It has untracked historical usage.
+- It is terminal.
+- The request ID conflicts.
+
+### Beyond The Host Ceiling
+
+If the proposed total exceeds `inference.task_seconds`:
+
+1. An administrator must first raise the host ceiling.
+2. They restart the daemon, to load that policy. This alone does not raise the saved task's
+   ceiling.
+3. They resume the saved task separately, after reviewing the grant receipt.
+
+> [!NOTE]
+> This API uses local daemon administrative authority and bypasses occupied work slots. Model
+> task tools cannot call it. A conversational grant UI and usage reconciliation are still
+> planned.
