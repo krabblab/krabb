@@ -37,7 +37,7 @@ Semantic Versioning.
 - Chats recover by themselves after a channel fails mid-reply.
 - Ask before shell commands that `xargs --max-lines` or `sort -y` made look read-only.
 - Refuse patches that create links, and ask before applying a patch under `standard`.
-- Only an admin or the owner may schedule messages to a chat other than their own.
+- Under presets, only an admin or the owner may schedule messages to another chat.
 - On a system install, root restores only recovery points kept in its own update folder.
 
 ## [0.1.0] - 2026-12-05

@@ -978,7 +978,7 @@ pub(crate) async fn execute_tool_with_registry(
         let destinations = if name == "schedule_update" {
             let destinations = schedules::parse(&args["destinations"])?;
 
-            schedules::confine(grant.role, &destinations, channel, chat, session)?;
+            schedules::confine(&grant, &destinations, channel, chat, session)?;
 
             Some(destinations)
         } else {
@@ -1003,7 +1003,8 @@ pub(crate) async fn execute_tool_with_registry(
             // Shared visibility lets a chat see another chat's schedules. Below admin it must
             // not also let that chat pull their deliveries to itself, so only the schedule's
             // own conversation may retarget it.
-            if grant.role < access::Role::Admin
+            if !grant.legacy
+                && grant.role < access::Role::Admin
                 && let Some(caller) = args["caller"].as_object_mut()
             {
                 caller.remove("access");
@@ -1040,7 +1041,7 @@ pub(crate) async fn execute_tool_with_registry(
             values.remove("destinations").map(|value| schedules::parse(&value)).transpose()?;
 
         if let Some(destinations) = &destinations {
-            schedules::confine(grant.role, destinations, channel, chat, session)?;
+            schedules::confine(&grant, destinations, channel, chat, session)?;
         }
 
         let message_destination = values
@@ -1057,7 +1058,7 @@ pub(crate) async fn execute_tool_with_registry(
         if let Some(destination) = &message_destination {
             let named = std::slice::from_ref(destination);
 
-            schedules::confine(grant.role, named, channel, chat, session)?;
+            schedules::confine(&grant, named, channel, chat, session)?;
         }
 
         if destinations.is_some() && message_destination.is_some() {

@@ -23,17 +23,18 @@ pub fn parse(value: &Value) -> Result<Vec<Destination>, PluginError> {
     Ok(destinations)
 }
 
-/// Refuses DESTINATIONS outside the chat a request came from unless ROLE is an admin or the
-/// owner. A lower role may answer its own schedule approval, so without this it could have
-/// Krabb post into chats it was never allowed in.
+/// Refuses DESTINATIONS outside the chat a request came from unless the sender is an admin or
+/// the owner. A lower role may answer its own schedule approval, so without this it could have
+/// Krabb post into chats it was never allowed in. A home without presets or roles has no such
+/// ranks, and keeps leaving the choice to its approvers.
 pub(crate) fn confine(
-    role: crate::access::Role,
+    grant: &crate::access::Grant,
     destinations: &[Destination],
     channel: &str,
     chat: &str,
     session: &str,
 ) -> Result<(), PluginError> {
-    if role >= crate::access::Role::Admin {
+    if grant.legacy || grant.role >= crate::access::Role::Admin {
         return Ok(());
     }
 
@@ -84,7 +85,19 @@ mod tests {
 
     #[test]
     fn lower_roles_schedule_only_to_the_chat_they_are_in() {
-        use crate::access::Role;
+        use crate::access::{Elevation, Grant, Role, Visibility};
+
+        let grant = |role: Role| Grant {
+            role,
+            preset: role.preset(),
+            visibility: Visibility::Chat,
+            files: None,
+            elevation: Elevation::None,
+            search: None,
+            legacy: false,
+        };
+
+        let legacy = Grant { legacy: true, ..grant(Role::Guest) };
 
         let to = |channel: &str, chat: &str| Destination {
             channel: channel.into(),
@@ -97,13 +110,14 @@ mod tests {
         let elsewhere = [to("telegram", "group-1"), to("telegram", "owner-dm")];
         let local = [to("tui", "tui-default")];
 
-        assert!(confine(Role::Member, &here, "telegram", "group-1", "s1").is_ok());
-        assert!(confine(Role::Member, &elsewhere, "telegram", "group-1", "s1").is_err());
-        assert!(confine(Role::Guest, &local, "telegram", "group-1", "s1").is_err());
+        assert!(confine(&grant(Role::Member), &here, "telegram", "group-1", "s1").is_ok());
+        assert!(confine(&grant(Role::Member), &elsewhere, "telegram", "group-1", "s1").is_err());
+        assert!(confine(&grant(Role::Guest), &local, "telegram", "group-1", "s1").is_err());
 
-        assert!(confine(Role::Admin, &elsewhere, "telegram", "group-1", "s1").is_ok());
-        assert!(confine(Role::Owner, &local, "telegram", "group-1", "s1").is_ok());
-        assert!(confine(Role::Member, &local, "tui", "", "tui-default").is_ok());
+        assert!(confine(&grant(Role::Admin), &elsewhere, "telegram", "group-1", "s1").is_ok());
+        assert!(confine(&grant(Role::Owner), &local, "telegram", "group-1", "s1").is_ok());
+        assert!(confine(&grant(Role::Member), &local, "tui", "", "tui-default").is_ok());
+        assert!(confine(&legacy, &elsewhere, "telegram", "group-1", "s1").is_ok());
     }
 
     #[test]
