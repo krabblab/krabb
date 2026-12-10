@@ -14,6 +14,9 @@ on:
       - 'krabb-docs/**'
       - 'krabb-assets/**'
       - 'llms.txt'
+      - 'CHANGELOG.md'
+      - 'ROADMAP.md'
+      - 'PRIVACY.md'
       - '.github/workflows/site.yml'
   pull_request:
     paths: *site
@@ -289,14 +292,16 @@ jobs:
     needs: [build, test, lighthouse]
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
+    # The deployment status on each commit needs write; everything else stays read-only.
     permissions:
-      pages: write
-      id-token: write
+      contents: read
+      deployments: write
 
     environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      name: krabb.sh
+      url: https://krabb.sh
 
     concurrency:
       group: site-deploy
@@ -314,20 +319,12 @@ jobs:
           name: site
           path: dist
 
-      # Without a custom domain the site would be served under /krabb/ and its links break.
-      - name: Require the Domain
-        run: |
-          if [ ! -f dist/CNAME ]; then
-            echo "::error::Set url in krabb-site/site.config.ts before deploying."
-            exit 1
-          fi
-
-      - name: Upload Pages Artifact
-        uses: actions/upload-pages-artifact@v5
+      # Every deploy is production: pull requests get no preview.
+      - name: Publish To Cloudflare Pages
+        uses: cloudflare/wrangler-action@v4
 
         with:
-          path: dist
-
-      - id: deploy
-        name: Deploy
-        uses: actions/deploy-pages@v5
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          gitHubToken: ${{ github.token }}
+          command: pages deploy dist --project-name=krabb --branch=main

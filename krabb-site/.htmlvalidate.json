@@ -9,6 +9,7 @@
         "no-trailing-whitespace": "off",
         "doctype-style": "off",
         "no-raw-characters": "off",
-        "prefer-native-element": ["error", { "exclude": ["listbox", "option"] }]
+        "prefer-native-element": ["error", { "exclude": ["listbox", "option"] }],
+        "valid-id": ["error", { "relaxed": true }]
     }
 }
