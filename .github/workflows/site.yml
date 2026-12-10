@@ -98,7 +98,7 @@ jobs:
           echo "PIPELINE=${{ hashFiles('krabb-site/pnpm-lock.yaml', 'krabb-site/*.config.ts', 'krabb-site/src/lib/**') }}" >> "$GITHUB_ENV"
 
       - name: Cache pnpm Store
-        uses: actions/cache@v4
+        uses: actions/cache@v6
 
         with:
           path: ${{ env.PNPM_STORE }}
@@ -108,7 +108,7 @@ jobs:
       # Extracted tags never change, social images are keyed by their inputs, and the content
       # layer skips guides it already rendered, so all three are safe to reuse.
       - name: Cache Site Builds
-        uses: actions/cache@v4
+        uses: actions/cache@v6
 
         with:
           path: |
@@ -177,7 +177,7 @@ jobs:
           echo "PNPM_STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
 
       - name: Cache pnpm Store
-        uses: actions/cache@v4
+        uses: actions/cache@v6
 
         with:
           path: ${{ env.PNPM_STORE }}
@@ -197,7 +197,7 @@ jobs:
       # The browser build is pinned by the Playwright version, so the lockfile keys its cache.
       - name: Cache Chromium
         id: chromium
-        uses: actions/cache@v4
+        uses: actions/cache@v6
 
         with:
           path: ~/.cache/ms-playwright
@@ -258,7 +258,7 @@ jobs:
           echo "PNPM_STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
 
       - name: Cache pnpm Store
-        uses: actions/cache@v4
+        uses: actions/cache@v6
 
         with:
           path: ${{ env.PNPM_STORE }}
