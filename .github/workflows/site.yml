@@ -145,6 +145,8 @@ jobs:
           name: site
           path: krabb-site/dist
           retention-days: 7
+          # The site serves /.well-known/security.txt, and uploads skip dot folders unless told.
+          include-hidden-files: true
 
   test:
     name: Test
@@ -284,6 +286,7 @@ jobs:
         with:
           name: site-lighthouse
           path: krabb-site/.lighthouseci
+          include-hidden-files: true
           retention-days: 7
 
   # Only this job knows the host, so moving to another static host changes nothing else.
