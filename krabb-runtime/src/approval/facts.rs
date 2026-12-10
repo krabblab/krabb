@@ -247,15 +247,21 @@ fn changes(text: &str) -> (Vec<String>, Vec<String>) {
         } else if line.starts_with("deleted file mode") {
             deletes.extend(current.clone());
             files.extend(current.clone());
-        } else if let Some(path) = line.strip_prefix("rename from ") {
+        } else if let Some(path) =
+            line.strip_prefix("rename from ").or_else(|| line.strip_prefix("rename old "))
+        {
             deletes.push(path.into());
             files.push(path.into());
-        } else if let Some(path) = line.strip_prefix("rename to ") {
+        } else if let Some(path) =
+            line.strip_prefix("rename to ").or_else(|| line.strip_prefix("rename new "))
+        {
             files.push(path.into());
         } else if let Some(path) = line.strip_prefix("--- ") {
             previous = Some(patch_path(path));
         } else if let Some(path) = line.strip_prefix("+++ ") {
-            let path = patch_path(path);
+            // A plain patch marks a deleted file with the epoch as its new date.
+            let epoch = path.contains("\t1970-01-01 ") || path.contains("\t1969-12-31 ");
+            let path = patch_path(path).filter(|_| !epoch);
             let old = previous.take().flatten();
 
             match (old, path) {
@@ -301,7 +307,8 @@ fn patch(text: &str) -> String {
 fn patch_path(path: &str) -> Option<String> {
     let path = path.split('\t').next().unwrap_or(path).trim();
 
-    if path == "/dev/null" {
+    // Git reads `/dev/null` followed by anything after a space as no file too.
+    if path.split(' ').next() == Some("/dev/null") {
         return None;
     }
 

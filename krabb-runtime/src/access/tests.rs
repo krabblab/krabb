@@ -558,7 +558,17 @@ fn presets_classify_tool_calls() {
     let bare = "--- a/a\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n";
 
     assert_eq!(action("file_patch", &json!({"text": bare})), Action::Delete);
+
+    for delete in [
+        "diff --git a/f b/f\nsimilarity index 100%\nrename old a\nrename new b\n",
+        "--- a/a\n+++ /dev/null x\n@@ -1 +0,0 @@\n-x\n",
+        "--- a/a\t2020-01-01 00:00:00 +0000\n+++ b/a\t1970-01-01 00:00:00 +0000\n@@ -1 +0,0 @@\n-x\n",
+    ] {
+        assert_eq!(action("file_patch", &json!({"text": delete})), Action::Delete, "{delete}");
+    }
+
     assert_eq!(action("message_send", &json!({})), Action::Message);
+
     assert_eq!(action(settings::TOOL, &json!({})), Action::Settings);
     assert_eq!(action("schedule_propose", &json!({})), Action::Schedule);
     assert_eq!(action("mcp_unknown_tool", &json!({})), Action::Shell);

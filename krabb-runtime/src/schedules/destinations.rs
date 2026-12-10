@@ -45,7 +45,9 @@ pub(crate) fn confine(
         return Ok(());
     }
 
-    Err("Only an admin or the owner may schedule messages to another chat.".into())
+    Err("Only an admin or the owner may schedule messages to another chat. From the terminal, \
+         `krabb schedule add --to` names any destination."
+        .into())
 }
 
 pub fn destination(value: &str) -> Result<Destination, PluginError> {

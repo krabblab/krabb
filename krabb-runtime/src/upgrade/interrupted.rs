@@ -243,7 +243,7 @@ pub(super) async fn recover_locked(
     clear_intent(root)?;
 
     // An update that stopped before its recovery point leaves root's folder with nothing to keep,
-    // so the point an earlier update left in the data folder is found again.
+    // so it is cleared for the next update to prepare.
     if pointless {
         crate::system::release_updates()?;
     }

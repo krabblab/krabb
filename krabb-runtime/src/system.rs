@@ -357,8 +357,8 @@ const HOLDING: &str = "holding";
 static PREPARING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Root's update folder, once it holds an update's state or this process prepares it. Until then
-/// update state stays in the data folder, where an update an older release started still
-/// finishes, and where the last recovery point stays reachable when a newer update stops early.
+/// update state stays in the data folder, where a user install keeps it; root never restores a
+/// recovery point from there, since the service account could have written it.
 pub(crate) fn updates() -> Option<PathBuf> {
     let folder = updates_folder().filter(|_| krabb_file::system())?;
     let preparing = PREPARING.load(std::sync::atomic::Ordering::Relaxed);

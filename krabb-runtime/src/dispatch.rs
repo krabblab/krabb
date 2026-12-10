@@ -999,6 +999,15 @@ pub(crate) async fn execute_tool_with_registry(
 
         if let Some(destinations) = destinations {
             args["destinations"] = serde_json::to_value(destinations)?;
+
+            // Shared visibility lets a chat see another chat's schedules. Below admin it must
+            // not also let that chat pull their deliveries to itself, so only the schedule's
+            // own conversation may retarget it.
+            if grant.role < access::Role::Admin
+                && let Some(caller) = args["caller"].as_object_mut()
+            {
+                caller.remove("access");
+            }
         }
     }
 

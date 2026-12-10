@@ -2172,16 +2172,26 @@ fn patch_paths(policy: &Policy, text: &str) -> krabb_core::Result<()> {
 fn patch_paths_at(policy: &Policy, text: &str, workspace: Option<&Path>) -> krabb_core::Result<()> {
     let mut paths = Vec::new();
 
+    // Git reads mode lines only between a `diff --git` line and the first hunk.
+    let mut header = false;
+
     for line in text.lines() {
         // A link or submodule entry would point outside the workspace under a name inside it,
-        // which later commands would follow unasked.
-        if PATCH_MODES.iter().any(|prefix| {
-            line.strip_prefix(prefix).is_some_and(|mode| !mode.trim().starts_with("100"))
-        }) {
+        // which later commands would follow unasked. Git keeps only a mode's type bits, so any
+        // other spelling could still name a link.
+        let mode = PATCH_MODES.iter().find_map(|prefix| line.strip_prefix(prefix));
+
+        if header && mode.is_some_and(|mode| !matches!(mode.trim_end(), "100644" | "100755")) {
             return Err(denied("Patches may only create or change regular files"));
         }
 
+        if line.starts_with("@@") {
+            header = false;
+        }
+
         if let Some(value) = line.strip_prefix("diff --git ") {
+            header = true;
+
             let mut parts = value.split_whitespace();
 
             if let (Some(from), Some(to)) = (parts.next(), parts.next()) {
@@ -2192,6 +2202,8 @@ fn patch_paths_at(policy: &Policy, text: &str, workspace: Option<&Path>) -> krab
             .or_else(|| line.strip_prefix("+++ "))
             .or_else(|| line.strip_prefix("rename from "))
             .or_else(|| line.strip_prefix("rename to "))
+            .or_else(|| line.strip_prefix("rename old "))
+            .or_else(|| line.strip_prefix("rename new "))
             .or_else(|| line.strip_prefix("copy from "))
             .or_else(|| line.strip_prefix("copy to "))
             && let Some(path) = value.split_whitespace().next()
@@ -3913,7 +3925,12 @@ mod tests {
             .is_err()
         );
 
-        for mode in ["new file mode 120000", "new mode 120000", "new file mode 160000"] {
+        for mode in [
+            "new file mode 120000",
+            "new mode 120000",
+            "new file mode 160000",
+            "new file mode 100120000",
+        ] {
             let link = format!(
                 "diff --git a/link b/link\n{mode}\n--- /dev/null\n+++ b/link\n@@ -0,0 +1 @@\n+/etc\n"
             );
@@ -3923,6 +3940,11 @@ mod tests {
                 "{mode}"
             );
         }
+
+        assert!(
+            patch_paths(&policy, "diff --git a/f b/f\nrename old note.txt\nrename new ../out\n")
+                .is_err()
+        );
 
         assert!(
             patch_paths(
