@@ -1,0 +1,288 @@
+//! Reads and saves configuration values, and the checks and derived settings of a loaded config.
+
+use super::*;
+
+/// Saves one configuration value without disturbing the rest of the file, and rejects a
+/// result the host could not load.
+/// Reads a `config set` value as TOML, and a plain word such as `prompt` as text, so the
+/// command reads as naturally as the configuration file without shell quoting.
+pub(crate) fn setting_value(raw: &str) -> Result<toml_edit::Value, toml_edit::TomlError> {
+    let raw = raw.trim();
+    let word = !raw.is_empty()
+        && raw
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "-_.".contains(character));
+
+    match raw.parse::<toml_edit::Value>() {
+        Err(_) if word => Ok(toml_edit::Value::from(raw)),
+        parsed => parsed,
+    }
+}
+
+pub(crate) fn save_setting(
+    root: &Path,
+    key: &str,
+    value: toml_edit::Value,
+) -> Result<Config, PluginError> {
+    let path = crate::home::at(root, "config.toml");
+    let text = load_config_text(root)?.ok_or("Configuration was not found.")?;
+    let parts = key.split('.').collect::<Vec<_>>();
+
+    if parts.is_empty()
+        || parts.iter().any(|part| {
+            part.is_empty()
+                || !part.bytes().all(|byte| {
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || byte == b'_'
+                        || byte == b'-'
+                })
+        })
+    {
+        return Err("Configuration key is invalid.".into());
+    }
+
+    let mut document = text.parse::<toml_edit::DocumentMut>()?;
+    let mut table = document.as_table_mut();
+
+    for part in &parts[..parts.len() - 1] {
+        if !table.contains_key(part) {
+            table[*part] = toml_edit::Item::Table(toml_edit::Table::new());
+        }
+
+        table = table[*part]
+            .as_table_mut()
+            .ok_or_else(|| format!("{part} is not a configuration table."))?;
+    }
+
+    table[parts[parts.len() - 1]] = toml_edit::Item::Value(value);
+
+    let rendered = document.to_string();
+    let config: Config = toml::from_str(&rendered)?;
+    config.validate().map_err(|error| -> PluginError { error.into() })?;
+    secure(&path, rendered.as_bytes())?;
+    info!(key, "Configuration value saved.");
+
+    Ok(config)
+}
+
+pub(crate) async fn config_command(
+    command: ConfigCommand,
+    root: &Path,
+    json: bool,
+) -> Result<(), PluginError> {
+    let text = load_config_text(root)?.ok_or("Configuration was not found.")?;
+
+    match command {
+        ConfigCommand::Get(args) => {
+            let config: toml::Value = toml::from_str(&text)?;
+            let value = args.key.as_deref().map_or(Some(&config), |key| {
+                key.split('.').try_fold(&config, |value, part| value.get(part))
+            });
+
+            let Some(value) = value else {
+                return Err("Configuration key was not found.".into());
+            };
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(value)?);
+            } else if let Some(key) = args.key {
+                println!("{key} = {}", value);
+            } else {
+                print!("{}", toml::to_string_pretty(&config)?);
+            }
+        }
+
+        ConfigCommand::Set(args) => {
+            let (key, raw_value) = args
+                .assignment
+                .split_once('=')
+                .ok_or("Use KEY=VALUE, for example clients.tui.tools=true.")?;
+
+            let key = match key.trim() {
+                "clients.tui" => "clients.tui.tools",
+                key => key,
+            };
+
+            let value = setting_value(raw_value)?;
+            let config = save_setting(root, key, value)?;
+
+            let selection = selection::reloadable(key);
+            let hot = key == "clients.tui.tools" || selection;
+            let next_launch = key == "clients.tui.theme";
+            let applied = if selection {
+                control_at("config.selection.reload", serde_json::json!({}), root).await?.is_some()
+            } else if hot {
+                control_at(
+                    "config.client.set",
+                    serde_json::json!({
+                        "client": "tui",
+                        "tools": config.client_tools(client::TUI),
+                    }),
+                    root,
+                )
+                .await?
+                .is_some()
+            } else {
+                false
+            };
+
+            let restarted = if !hot && !next_launch && args.force {
+                restart_daemon(root).await?
+            } else {
+                false
+            };
+
+            let effect = if applied {
+                "applied"
+            } else if restarted {
+                "applied_after_restart"
+            } else if hot {
+                "apply_on_daemon_start"
+            } else if next_launch {
+                "apply_on_next_tui_launch"
+            } else {
+                "restart_required"
+            };
+
+            debug!(key, effect, "Configuration activation status determined.");
+
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "key": key,
+                        "value": raw_value,
+                        "saved": true,
+                        "applied": applied,
+                        "restarted": restarted,
+                        "restart_required": !hot && !next_launch && !restarted,
+                    }))?
+                );
+            } else if applied {
+                println!("Updated {key}, and the running daemon will use it for new turns.");
+            } else if restarted {
+                println!("Updated {key}, and the daemon was restarted to apply it.");
+            } else if hot {
+                println!("Updated {key}, which will apply when the daemon starts.");
+            } else if next_launch {
+                println!("Updated {key}, which will apply the next time you run `krabb tui`.");
+            } else {
+                println!("Updated {key}.");
+                println!("Restart the daemon to apply this setting.");
+            }
+        }
+    }
+
+    Ok(())
+}
+
+impl Config {
+    pub(crate) fn tui_shell(&self) -> bool {
+        self.client_shell(client::TUI)
+    }
+
+    pub(crate) fn client_tools(&self, id: &str) -> bool {
+        let setting = self.clients.get(id).and_then(|client| client.tools);
+
+        if self.remote_client(id) {
+            return setting.unwrap_or(false);
+        }
+
+        access::client(self, setting, id == client::TUI)
+    }
+
+    pub(crate) fn client_shell(&self, id: &str) -> bool {
+        let setting = self.clients.get(id).and_then(|client| client.shell);
+
+        // A remote caller gets tools or the shell only when the owner turns them on for it.
+        if self.remote_client(id) {
+            return setting.unwrap_or(false);
+        }
+
+        access::client(self, setting, self.shell)
+    }
+
+    fn remote_client(&self, id: &str) -> bool {
+        self.clients.get(id).is_some_and(|client| client.token.is_some())
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        if self.rules.len() > access::rules::LIMIT {
+            return Err(format!("Keep at most {} rules.", access::rules::LIMIT));
+        }
+
+        if let Some(rule) = self.rules.iter().find(|rule| !rule.valid()) {
+            return Err(format!(
+                "Rule {} must be shell_run with a command or file_write with a path.",
+                rule.id
+            ));
+        }
+
+        context::validate(self)?;
+        self.inference.validate()?;
+        self.operations.validate()?;
+        self.concurrency.validate()?;
+        selection::validate(self.provider.as_deref(), self.model.as_deref())?;
+        composition::validate(&self.plugins)?;
+
+        for (id, channel) in &self.channels {
+            if !valid(id) {
+                return Err(
+                    "Channel IDs must contain lowercase letters, digits, or hyphens.".into()
+                );
+            }
+
+            if client::known(id) {
+                return Err(format!("Channel ID `{id}` is reserved for a built-in client."));
+            }
+
+            selection::validate(channel.provider.as_deref(), channel.model.as_deref())?;
+        }
+
+        for client in self.clients.values() {
+            selection::validate(client.provider.as_deref(), client.model.as_deref())?;
+        }
+
+        if self.clients.keys().any(|id| !valid(id)) {
+            return Err("Client IDs must contain lowercase letters, digits, or hyphens.".into());
+        }
+
+        remote::validate(&self.agents, &self.clients)?;
+
+        if self.name.trim().is_empty()
+            || self.name.len() > 64
+            || self.name.chars().any(char::is_control)
+        {
+            return Err("The Krabb name must contain 1–64 visible characters.".into());
+        }
+
+        match self.update.as_str() {
+            "off" | "check" | "prompt" | "auto" => Ok(()),
+            value => Err(format!("Unsupported update mode: {value}.")),
+        }?;
+
+        match self.approval.as_str() {
+            "off" | "prompt" | "auto" => Ok(()),
+            value => Err(format!("Unsupported approval mode: {value}.")),
+        }?;
+
+        if let Some(timezone) = &self.scheduler.timezone {
+            jiff::tz::TimeZone::get(timezone)
+                .map_err(|_| format!("Scheduler timezone is invalid: {timezone}."))?;
+        }
+
+        match self.scheduler.missed.as_str() {
+            "skip" | "coalesce" => Ok(()),
+            value => Err(format!("Unsupported scheduler missed-run policy: {value}.")),
+        }
+    }
+
+    pub(crate) fn approval_mode(&self) -> ApprovalMode {
+        match self.approval.as_str() {
+            "prompt" => ApprovalMode::Prompt,
+            "auto" => ApprovalMode::Auto,
+            _ => ApprovalMode::Off,
+        }
+    }
+}
