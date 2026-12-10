@@ -18,6 +18,7 @@ Semantic Versioning.
 - Save TUI replies after messages sent elsewhere while it reconnects, never over them.
 - Answer questions while background work runs, sized by `[concurrency]` presets.
 - Give slow local models the time they need.
+- Build Krabb from `main` or `next` with the mainline and next channels, which replace edge.
 - Cap daily tokens with `inference.day_tokens`.
 - Pause, resume, and cancel scheduled runs with `/task`; they continue after a restart.
 - Let API clients granted `commands` run read-only commands such as `/status`.

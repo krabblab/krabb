@@ -955,8 +955,8 @@ pub(crate) fn changed(
     id: &str,
     entry: &Entry,
 ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
-    // On edge, its plugins change with `krabb update`, which builds them with Krabb.
-    if crate::edge::plugin(&entry.source).is_some() && crate::edge::current() {
+    // On mainline and next, plugins change with `krabb update`, which builds them with Krabb.
+    if crate::branch::plugin(&entry.source).is_some() && crate::branch::current() {
         return Ok(false);
     }
 

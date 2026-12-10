@@ -87,19 +87,21 @@ pub(crate) fn link_recorded(
             default_plugin_source(Path::new("krabb-plugins"), &source.id)?.display().to_string()
         }
 
-        // Edge builds official plugins from its clone, at the commit Krabb came from.
-        None if crate::channel::current()
-            .is_ok_and(|record| record.channel == crate::channel::Channel::Edge) =>
-        {
-            crate::edge::source(&source.id)
+        // Mainline and next build official plugins from their clone, at the commit Krabb came
+        // from.
+        None if crate::channel::current().is_ok_and(|record| record.channel.local()) => {
+            crate::branch::source(&source.id)
         }
 
         None => index::source(&source.id, source.version.as_deref()),
     };
 
-    // Edge lays a plugin out where its next build replaces it, so a link would break.
-    if linked && crate::edge::plugin(&origin).is_some() {
-        return Err("Edge builds official plugins itself, so install them without --link.".into());
+    // A branch build lays a plugin out where its next build replaces it, so a link would break.
+    if linked && crate::branch::plugin(&origin).is_some() {
+        let reason = "Mainline and next build official plugins themselves, so install them \
+                      without --link.";
+
+        return Err(reason.into());
     }
 
     let root = resolve_at(home_root, &origin, source.revision.as_deref())?;
@@ -350,10 +352,11 @@ pub(crate) fn resolve_at(
     source: &str,
     wanted: Option<&str>,
 ) -> Result<SourceRoot, Box<dyn std::error::Error + Send + Sync>> {
-    // Off edge, a plugin edge built comes from the index, like any official plugin.
-    if let Some(id) = crate::edge::plugin(source) {
-        return match crate::edge::current() {
-            true => crate::edge::resolve_plugin(home_root, id),
+    // Off mainline and next, a plugin a branch build made comes from the index, like any official
+    // plugin.
+    if let Some(id) = crate::branch::plugin(source) {
+        return match crate::branch::current() {
+            true => crate::branch::resolve_plugin(home_root, id),
             false => index::resolve(home_root, id, None),
         };
     }

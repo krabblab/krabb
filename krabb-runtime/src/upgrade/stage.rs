@@ -33,10 +33,11 @@ pub(super) struct Artifact {
     /// Pre-release version that stays pinned; stable versions follow updates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
-    /// Whether edge built the plugin, so `file` is its unpacked folder and the plugin records
-    /// that edge builds it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub edge: bool,
+    /// Whether a branch build made the plugin, so `file` is its unpacked folder and the plugin
+    /// records that a branch build makes it. The plan passes between releases, and those from
+    /// the edge channel's time name this `edge`.
+    #[serde(default, alias = "edge", skip_serializing_if = "std::ops::Not::not")]
+    pub built: bool,
 }
 
 /// What the downloaded host reports about itself and this home.
@@ -132,8 +133,9 @@ pub(super) fn prepare(
     Ok(staged)
 }
 
-/// Stages what edge built: Krabb laid out as a release archive unpacks, and each plugin's folder.
-pub(super) fn built(root: &Path, build: &crate::edge::Build) -> Result<Staged, PluginError> {
+/// Stages what a branch build made: Krabb laid out as a release archive unpacks, and each
+/// plugin's folder.
+pub(super) fn built(root: &Path, build: &crate::branch::Build) -> Result<Staged, PluginError> {
     let dir = state(root).join(format!("v{}", build.version));
 
     krabb_migrations::recovery::remove(&dir)?;
@@ -181,7 +183,7 @@ pub(super) fn built(root: &Path, build: &crate::edge::Build) -> Result<Staged, P
             file,
             sha256: String::new(),
             pin: None,
-            edge: true,
+            built: true,
         });
     }
 
@@ -239,8 +241,8 @@ pub(super) fn plugins(
             .into());
         };
 
-        // A plugin edge built is replaced by the published one, whatever its version.
-        let rebuilt = crate::edge::plugin(&entry.source).is_some();
+        // A plugin a branch build made is replaced by the published one, whatever its version.
+        let rebuilt = crate::branch::plugin(&entry.source).is_some();
 
         // Pinned plugins stay unless the new host cannot load them.
         if compatible && !rebuilt && (entry.pinned || pin.is_some()) {
@@ -309,7 +311,7 @@ pub(super) fn plugins(
             file: file.unwrap_or_default(),
             sha256: digest,
             pin,
-            edge: false,
+            built: false,
         });
     }
 
@@ -351,7 +353,8 @@ pub(super) fn readable(root: &Path, staged: &mut Staged, lock: &Lock) -> Result<
     Ok(())
 }
 
-/// Rejects installed plugins that edge did not build and the new host cannot load, before
+/// Rejects installed plugins that the branch build did not make and the new host cannot load,
+/// before
 /// anything is replaced.
 pub(super) fn loadable(
     staged: &Staged,

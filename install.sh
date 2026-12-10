@@ -5,7 +5,8 @@ usage() {
     printf '%s\n' 'Usage: install.sh [PLUGIN[@VERSION]]'
     printf '%s\n' 'Install Krabb core from a release, or one official plugin from the plugin index.'
     printf '%s\n' \
-        'Environment: KRABB_CHANNEL (stable, unstable, or edge), KRABB_VERSION, KRABB_REF (edge),' \
+        'Environment: KRABB_CHANNEL (stable, unstable, mainline, or next), KRABB_VERSION,' \
+        'KRABB_REF (a commit, for mainline or next),' \
         'KRABB_RELEASE_BASE (core), KRABB_PREFIX, KRABB_BIN.'
 }
 
@@ -76,15 +77,21 @@ uninstaller=https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.sh
 # path settles that once it knows the version.
 channel=${KRABB_CHANNEL:-stable}
 
+# Mainline builds main, the current release line, and next builds the coming release.
 case "$channel" in
-    stable | unstable | edge) ;;
-    *) die "KRABB_CHANNEL '$channel' is not a channel; use stable, unstable, or edge." ;;
+    stable | unstable) branch='' ;;
+    mainline) branch=main ;;
+    next) branch=next ;;
+    edge)
+        die 'The edge channel is now mainline, which builds main, and next; set KRABB_CHANNEL' \
+            'to one of them.' ;;
+    *) die "KRABB_CHANNEL '$channel' is not a channel; use stable, unstable, mainline, or next." ;;
 esac
 
-[ "$channel" = edge ] || [ -z "${KRABB_REF:-}" ] || \
-    die 'KRABB_REF chooses what edge builds; set KRABB_CHANNEL=edge with it.'
-[ "$channel" != edge ] || [ -z "${KRABB_VERSION:-}" ] || \
-    die 'Edge builds from KRABB_REF, so leave KRABB_VERSION unset.'
+[ -n "$branch" ] || [ -z "${KRABB_REF:-}" ] || \
+    die 'KRABB_REF chooses the commit mainline or next builds; set KRABB_CHANNEL to one of them.'
+[ -z "$branch" ] || [ -z "${KRABB_VERSION:-}" ] || \
+    die "$channel builds from source, so leave KRABB_VERSION unset."
 
 # An installed Krabb changes only through `krabb update`, which keeps a recovery point and
 # restarts what runs; installing over it would skip both. Another version or channel takes an
@@ -154,36 +161,19 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if [ "$channel" = edge ]; then
+if [ -n "$branch" ]; then
     for command in git cargo; do
         command -v "$command" >/dev/null 2>&1 || \
-            die "Edge builds Krabb on this machine, which needs $command; install Git and Rust \
+            die "$channel builds Krabb on this machine, which needs $command; install Git and Rust \
 (https://rustup.rs), then try again."
     done
 
-    ref=${KRABB_REF:-main}
-
-    # A lone value of 7 to 40 hexadecimal digits is a commit of main; anything else is a branch.
-    case "$ref" in
-        *@*) branch=${ref%@*} commit=${ref##*@} ;;
-        *[!0-9a-f]* | '') branch=$ref commit='' ;;
-        *)
-            if [ "${#ref}" -ge 7 ] && [ "${#ref}" -le 40 ]; then
-                branch=main commit=$ref
-            else
-                branch=$ref commit=''
-            fi
-            ;;
-    esac
-
-    case "$branch" in
-        '' | -* | /* | .* | *..* | *//* | */ | *.lock | *[!A-Za-z0-9._/-]*)
-            die "'$branch' is not a branch edge can follow." ;;
-    esac
+    # The branch's newest commit, or the one KRABB_REF names on it.
+    commit=${KRABB_REF:-}
 
     if [ -n "$commit" ]; then
         case "$commit" in
-            *[!0-9a-f]*) die "'$commit' is not a commit; use its hexadecimal digits." ;;
+            *[!0-9a-f]*) die "'$commit' is not a commit; use 7 to 40 of its hexadecimal digits." ;;
         esac
 
         [ "${#commit}" -ge 7 ] && [ "${#commit}" -le 40 ] || \
@@ -218,8 +208,21 @@ if [ "$channel" = edge ]; then
     daemon="$source/target/release/krabb-daemon"
     place
 
+    status=0
+    "$prefix/bin/krabb" update --adopt "$channel" --source "$source" 2>"$tmp/adopt" || status=$?
+
+    # A commit from before mainline and next rejects their names as a usage error, exit 2, and
+    # knows them as the edge channel on their branch; any other answer is shown as it is.
+    if [ "$status" -eq 2 ]; then
+        status=0
+        "$prefix/bin/krabb" update --adopt edge --branch "$branch" --source "$source" ||
+            status=$?
+    else
+        cat "$tmp/adopt" >&2
+    fi
+
     # Without its record the build would follow a published channel, so it does not stay.
-    if ! "$prefix/bin/krabb" update --adopt edge --branch "$branch" --source "$source"; then
+    if [ "$status" -ne 0 ]; then
         rm -f "$prefix/bin/krabb" "$prefix/bin/krabb-daemon"
         die 'Krabb could not keep the clone it was built from, so it was removed again; try again.'
     fi

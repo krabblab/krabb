@@ -3,8 +3,9 @@ $ErrorActionPreference = "Stop"
 function Show-Usage {
     Write-Output "Usage: install.ps1 [PLUGIN[@VERSION]]"
     Write-Output "Install Krabb core from a release, or one official plugin from the plugin index."
-    Write-Output "Environment: KRABB_CHANNEL (stable, unstable, or edge), KRABB_VERSION, KRABB_REF"
-    Write-Output "(edge), KRABB_RELEASE_BASE (core), KRABB_PREFIX (such as C:\Program Files\Krabb for"
+    Write-Output "Environment: KRABB_CHANNEL (stable, unstable, mainline, or next),"
+    Write-Output "KRABB_VERSION, KRABB_REF (a commit, for mainline or next), KRABB_RELEASE_BASE"
+    Write-Output "(core), KRABB_PREFIX (such as C:\Program Files\Krabb for"
     Write-Output "a system service), KRABB_BIN, and KRABB_KEEP_PATH=1 to leave the user PATH unchanged."
 }
 
@@ -75,14 +76,26 @@ $uninstaller = "https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.
 # settles that once it knows the version.
 $channel = if ($env:KRABB_CHANNEL) { $env:KRABB_CHANNEL } else { "stable" }
 
-if ($channel -cnotin @("stable", "unstable", "edge")) {
-    Stop-Install "KRABB_CHANNEL '$channel' is not a channel; use stable, unstable, or edge."
+# Mainline builds main, the current release line, and next builds the coming release.
+$branches = @{ "mainline" = "main"; "next" = "next" }
+
+if ($channel -ceq "edge") {
+    Stop-Install ("The edge channel is now mainline, which builds main, and next; set " +
+        "KRABB_CHANNEL to one of them.")
 }
-if ($channel -ne "edge" -and $env:KRABB_REF) {
-    Stop-Install "KRABB_REF chooses what edge builds; set KRABB_CHANNEL=edge with it."
+if ($channel -cnotin @("stable", "unstable", "mainline", "next")) {
+    Stop-Install ("KRABB_CHANNEL '$channel' is not a channel; use stable, unstable, mainline, " +
+        "or next.")
 }
-if ($channel -eq "edge" -and $env:KRABB_VERSION) {
-    Stop-Install "Edge builds from KRABB_REF, so leave KRABB_VERSION unset."
+
+$branch = $branches[$channel]
+
+if (-not $branch -and $env:KRABB_REF) {
+    Stop-Install ("KRABB_REF chooses the commit mainline or next builds; set KRABB_CHANNEL " +
+        "to one of them.")
+}
+if ($branch -and $env:KRABB_VERSION) {
+    Stop-Install "$channel builds from source, so leave KRABB_VERSION unset."
 }
 
 # An installed Krabb changes only through `krabb update`, which keeps a recovery point and
@@ -137,33 +150,18 @@ function Complete-Install {
     Write-Install "Set up Krabb with ``krabb init``."
 }
 
-# Builds Krabb from KRABB_REF in a clone under TMP, which Krabb keeps for its edge updates.
-function Install-Edge([string] $Tmp) {
+# Builds Krabb from the channel's branch in a clone under TMP, which Krabb keeps for its updates.
+function Install-FromSource([string] $Tmp) {
     foreach ($program in @("git", "cargo")) {
         if (-not (Get-Command $program -ErrorAction SilentlyContinue)) {
-            Stop-Install ("Edge builds Krabb on this machine, which needs $program; install Git and " +
-                "Rust (https://rustup.rs), then try again.")
+            Stop-Install ("$channel builds Krabb on this machine, which needs $program; " +
+                "install Git and Rust (https://rustup.rs), then try again.")
         }
     }
 
-    $ref = if ($env:KRABB_REF) { $env:KRABB_REF } else { "main" }
+    # The branch's newest commit, or the one KRABB_REF names on it.
+    $commit = if ($env:KRABB_REF) { $env:KRABB_REF } else { "" }
 
-    if ($ref.Contains("@")) {
-        $branch = $ref.Substring(0, $ref.LastIndexOf("@"))
-        $commit = $ref.Substring($ref.LastIndexOf("@") + 1)
-    } elseif ($ref -cmatch '^[0-9a-f]{7,40}\z') {
-        $branch = "main"
-        $commit = $ref
-    } else {
-        $branch = $ref
-        $commit = ""
-    }
-
-    if ($branch -cnotmatch '^[A-Za-z0-9_][A-Za-z0-9._/-]*\z' -or $branch.Contains("..") -or
-        $branch.Contains("//") -or $branch.EndsWith("/") -or $branch.EndsWith(".") -or
-        $branch.EndsWith(".lock")) {
-        Stop-Install "'$branch' is not a branch edge can follow."
-    }
     if ($commit -and $commit -cnotmatch '^[0-9a-f]{7,40}\z') {
         Stop-Install "'$commit' is not a commit; use 7 to 40 of its hexadecimal digits."
     }
@@ -205,12 +203,31 @@ function Install-Edge([string] $Tmp) {
     Install-Binaries (Join-Path $release "krabb.exe") (Join-Path $release "krabb-daemon.exe") `
         (Join-Path $release "krabb-launcher.exe")
 
+    $krabb = Join-Path $bin "krabb.exe"
+    $preference = $ErrorActionPreference
+
+    # Windows PowerShell stops on a native command's stderr under Stop, so the answer is read
+    # whole instead and judged by its exit code.
+    $ErrorActionPreference = "Continue"
     try {
-        & (Join-Path $bin "krabb.exe") update --adopt edge --branch $branch --source $source
-        $adopted = $LASTEXITCODE -eq 0
-    } catch {
-        $adopted = $false
+        # Each line is taken as text, so Windows PowerShell adds no error record around it.
+        $answer = (& $krabb update --adopt $channel --source $source 2>&1 |
+            ForEach-Object { "$_" }) -join "`n"
+        $status = $LASTEXITCODE
+
+        # A commit from before mainline and next rejects their names as a usage error, exit 2,
+        # and knows them as the edge channel on their branch; any other answer is shown.
+        if ($status -eq 2) {
+            & $krabb update --adopt edge --branch $branch --source $source
+            $status = $LASTEXITCODE
+        } elseif ($answer.Trim()) {
+            Write-Host $answer.Trim()
+        }
+    } finally {
+        $ErrorActionPreference = $preference
     }
+    $adopted = $status -eq 0
+
     # Without its record the build would follow a published channel, so it does not stay.
     if (-not $adopted) {
         $built = "krabb.exe", "krabb-daemon.exe", "krabb-launcher.exe" |
@@ -381,8 +398,8 @@ $name = "krabb"
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
-    if ($channel -eq "edge") {
-        Install-Edge $tmp
+    if ($branch) {
+        Install-FromSource $tmp
         return
     }
 

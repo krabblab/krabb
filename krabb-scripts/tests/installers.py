@@ -159,7 +159,7 @@ class Installers(unittest.TestCase):
         self.artifact('core', 'valid')
 
         channels = [{}, {'KRABB_CHANNEL': 'unstable'},
-                    {'KRABB_CHANNEL': 'edge', 'KRABB_VERSION': ''}]
+                    {'KRABB_CHANNEL': 'next', 'KRABB_VERSION': ''}]
 
         for env in channels:
             with self.subTest(env=env):
@@ -302,8 +302,12 @@ class Installers(unittest.TestCase):
     def test_channels_are_checked_before_anything_changes(self):
         cases = [
             ({'KRABB_CHANNEL': 'nightly'}, "KRABB_CHANNEL 'nightly' is not a channel"),
-            ({'KRABB_REF': 'main'}, 'set KRABB_CHANNEL=edge with it'),
-            ({'KRABB_CHANNEL': 'edge'}, 'leave KRABB_VERSION unset'),
+            ({'KRABB_REF': '1a2b3c4'}, 'set KRABB_CHANNEL to one of them'),
+            ({'KRABB_CHANNEL': 'mainline'}, 'leave KRABB_VERSION unset'),
+            ({'KRABB_CHANNEL': 'next'}, 'leave KRABB_VERSION unset'),
+            ({'KRABB_CHANNEL': 'edge'}, 'The edge channel is now mainline'),
+            ({'KRABB_CHANNEL': 'mainline', 'KRABB_VERSION': '', 'KRABB_REF': 'main'},
+             "'main' is not a commit"),
         ]
 
         for env, message in cases:
