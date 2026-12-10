@@ -554,6 +554,10 @@ fn presets_classify_tool_calls() {
     assert_eq!(action("file_patch", &json!({"text": edit})), Action::Write);
     assert_eq!(action("file_patch", &json!({"text": delete})), Action::Delete);
     assert_eq!(action("file_patch", &json!({"text": rename})), Action::Delete);
+
+    let bare = "--- a/a\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n";
+
+    assert_eq!(action("file_patch", &json!({"text": bare})), Action::Delete);
     assert_eq!(action("message_send", &json!({})), Action::Message);
     assert_eq!(action(settings::TOOL, &json!({})), Action::Settings);
     assert_eq!(action("schedule_propose", &json!({})), Action::Schedule);

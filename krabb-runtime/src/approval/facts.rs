@@ -229,7 +229,13 @@ fn schedule(args: &Value) -> String {
     )
 }
 
-fn patch(text: &str) -> String {
+/// Whether a patch deletes or renames a file away, which a preset treats as a delete.
+pub(crate) fn removes(patch: &str) -> bool {
+    !changes(patch).1.is_empty()
+}
+
+/// The files a patch touches, then the ones it deletes or renames away.
+fn changes(text: &str) -> (Vec<String>, Vec<String>) {
     let mut files = Vec::new();
     let mut deletes = Vec::new();
     let mut previous = None;
@@ -267,6 +273,12 @@ fn patch(text: &str) -> String {
 
     files.dedup();
     deletes.dedup();
+
+    (files, deletes)
+}
+
+fn patch(text: &str) -> String {
+    let (files, deletes) = changes(text);
 
     let bytes = format!("{} {}", text.len(), if text.len() == 1 { "byte" } else { "bytes" });
 

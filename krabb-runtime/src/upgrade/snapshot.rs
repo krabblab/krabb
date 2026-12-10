@@ -55,14 +55,8 @@ pub(super) fn store(root: &Path) -> PathBuf {
 /// Whether root would read the recovery point from the data folder of a system install. The
 /// service account owns that folder and could have written the point and the binaries beside it,
 /// so root acts only on a point in its own update folder.
-pub(super) fn forgeable(system: bool, superuser: bool, held: bool) -> bool {
-    system && superuser && !held
-}
-
 fn distrusted() -> bool {
-    let held = crate::system::updates().is_some();
-
-    forgeable(krabb_file::system(), crate::access::superuser(), held)
+    krabb_file::system() && crate::access::superuser() && crate::system::updates().is_none()
 }
 
 pub(super) fn load(root: &Path) -> Result<Option<Point>, PluginError> {

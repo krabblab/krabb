@@ -2162,7 +2162,6 @@ fn list_confined(path: &Confined) -> std::io::Result<Vec<String>> {
     }
 }
 
-/// The patch header lines that carry a file mode.
 const PATCH_MODES: [&str; 4] = ["new file mode ", "deleted file mode ", "new mode ", "old mode "];
 
 #[cfg(test)]

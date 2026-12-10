@@ -1045,6 +1045,12 @@ pub(crate) async fn execute_tool_with_registry(
                 if destinations.is_none() { requested_tui_destination(&instruction) } else { None }
             });
 
+        if let Some(destination) = &message_destination {
+            let named = std::slice::from_ref(destination);
+
+            schedules::confine(grant.role, named, channel, chat, session)?;
+        }
+
         if destinations.is_some() && message_destination.is_some() {
             return Err("Choose destinations or the legacy message_destination, not both.".into());
         }

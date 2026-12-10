@@ -421,8 +421,6 @@ fn elevation_is_kept_apart_from_the_effect() {
         ("sudo -l", Unknown),
         ("sudo -e /etc/hosts", Writes),
         ("ls | xargs sudo rm", Deletes),
-        ("ls | xargs --max-lines rm echo", Deletes),
-        ("ls | xargs --max-lines sh", Unknown),
         ("sudo $(x)", Unknown),
     ] {
         let verdict = classify(command, Dialect::Sh);
@@ -671,4 +669,17 @@ fn an_elevated_program_named_by_path_keeps_its_path_as_a_reason() {
     let plain = parse("sudo softwareupdate -i -a", Sh).verdict();
 
     assert!(!plain.reasons.iter().any(|reason| matches!(reason, Reason::ProgramPath(_))));
+}
+
+#[test]
+fn xargs_max_lines_never_hides_the_program() {
+    for (command, kind) in
+        [("ls | xargs --max-lines rm echo", Deletes), ("ls | xargs --max-lines sh", Unknown)]
+    {
+        let verdict = classify(command, Dialect::Sh);
+
+        assert_eq!(verdict.kind, kind, "{command}: {:?}", verdict.reasons);
+    }
+
+    assert!(!classify("ls | xargs --max-lines=2 sh", Dialect::Sh).is_read_only());
 }
