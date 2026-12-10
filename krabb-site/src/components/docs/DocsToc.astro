@@ -34,6 +34,15 @@ const shown = headings.filter((heading) => heading.depth === 2 || heading.depth 
         top: var(--sticky-top);
         max-height: calc(100vh - var(--sticky-top) - 6rem);
         overflow-y: auto;
+        padding-right: .75rem;
+        scrollbar-gutter: stable;
+        scrollbar-width: thin;
+        scrollbar-color: var(--scroll) transparent;
+    }
+
+    /* Like the page's own scrollbar: quiet until the pointer is on it. */
+    .sticky:hover {
+        scrollbar-color: var(--coral) transparent;
     }
 
     .title {
