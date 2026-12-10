@@ -1,10 +1,10 @@
-import { posix, relative, sep } from 'node:path';
+import { dirname, posix, relative, resolve, sep } from 'node:path';
 
 import { toString } from 'mdast-util-to-string';
 import { visit } from 'unist-util-visit';
 
 import { site } from '../../site.config.ts';
-import { guideUrl, rawUrl, versions, type Version } from './versions.ts';
+import { guideUrl, latest, rawUrl, versions, type Version } from './versions.ts';
 
 import type { Heading, Root, RootContent } from 'mdast';
 import type { VFile } from 'vfile';
@@ -116,12 +116,31 @@ function rewrite(url: string, entry: Version, from: string): string {
     return `${site.repo}/${kind}/${entry.ref}/${target}${anchor}`;
 }
 
+/** The repository root, where the site's root documents, such as PRIVACY.md, live. */
+const repository = resolve(process.cwd(), '..');
+
+function relink(tree: Root, entry: Version, from: string): void {
+    visit(tree, ['link', 'definition', 'image'], (node) => {
+        if ('url' in node && typeof node.url === 'string') {
+            node.url = rewrite(node.url, entry, from);
+        }
+    });
+}
+
 /**
  * Turns a GitHub guide into a site page: the title and description move to frontmatter,
  * the hand-written contents list goes, and links point at the same version on the site.
+ * Root documents, such as the changelog, keep their content and get only the links, which
+ * point at the current release's docs.
  */
 export default function remarkGuide() {
     return (tree: Root, file: VFile): void => {
+        if (file.path && dirname(file.path) === repository) {
+            relink(tree, latest(), posix.basename(file.path));
+
+            return;
+        }
+
         const entry = file.path ? owner(file.path) : undefined;
 
         if (!entry || !file.path) {
@@ -139,10 +158,6 @@ export default function remarkGuide() {
         dropContents(tree);
         addActions(tree, entry, from, slug);
 
-        visit(tree, ['link', 'definition', 'image'], (node) => {
-            if ('url' in node && typeof node.url === 'string') {
-                node.url = rewrite(node.url, entry, from);
-            }
-        });
+        relink(tree, entry, from);
     };
 }

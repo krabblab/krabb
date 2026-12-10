@@ -5,7 +5,7 @@ import Page from '../layouts/Page.astro';
 
 import type { GetStaticPaths } from 'astro';
 
-/** CHANGELOG.md and ROADMAP.md as pages, when their flags in site.config.ts are on. */
+/** Root documents, such as the changelog and the privacy policy, as pages. */
 export const getStaticPaths = (async () => {
     return (await getCollection('pages')).map((entry) => ({ params: { document: entry.id }, props: { entry } }));
 }) satisfies GetStaticPaths;

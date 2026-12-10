@@ -1,6 +1,7 @@
 import { codename, domainSet, origin, site } from '../../../site.config.ts';
 import { sceneNames, scenes, type SceneName } from '../../components/cover/scenes.ts';
 import { posts } from '../blog.ts';
+import { documents } from '../document-loader.ts';
 import { groupOf, guides } from '../docs.ts';
 import { releaseLabel, version as versionOf } from '../versions.ts';
 
@@ -86,12 +87,9 @@ export async function ogImages(): Promise<OgImage[]> {
         images.push(brand(path, kicker, title, guide.data.description, page));
     }
 
-    for (const page of ['changelog', 'roadmap'] as const) {
-        if (site.features[page]) {
-            const title = page === 'changelog' ? 'Changelog' : 'Roadmap';
-
-            images.push(brand(page, 'KRABB', title, `The Krabb ${page}.`, `/${page}/`));
-        }
+    // The same list the pages come from, so every root document page has its card.
+    for (const document of documents.filter((entry) => entry.enabled)) {
+        images.push(brand(document.id, 'KRABB', document.title, document.description, `/${document.id}/`));
     }
 
     return images;

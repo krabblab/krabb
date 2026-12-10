@@ -9,7 +9,7 @@
     "scripts": {
         "docs": "node scripts/docs-versions.ts",
         "dev": "node scripts/docs-versions.ts && astro dev",
-        "build": "node scripts/docs-versions.ts && astro build && node scripts/search.ts && node scripts/cname.ts && node scripts/compress.ts",
+        "build": "node scripts/docs-versions.ts && astro build && node scripts/search.ts && node scripts/compress.ts",
         "check": "node scripts/docs-versions.ts && astro check && tsc --noEmit",
         "budgets": "node scripts/budgets.ts",
         "links": "node scripts/links.ts",

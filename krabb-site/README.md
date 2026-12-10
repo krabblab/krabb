@@ -33,7 +33,7 @@ guide in `krabb-docs/` refreshes its `main` page. Drafts show in development.
 
 | Command | What it does |
 | --- | --- |
-| `pnpm build` | Extracts docs versions, builds `dist/`, indexes search, writes `CNAME`, and precompresses files. |
+| `pnpm build` | Extracts docs versions, builds `dist/`, indexes search, and precompresses files. |
 | `pnpm check` | Type-checks every `.ts` and `.astro` file with `astro check` and `tsc`. |
 | `pnpm budgets` | Checks `dist/` against `budgets.json`. |
 | `pnpm links` | Fails on any internal link or `#anchor` in `dist/` that points at nothing. |
@@ -116,9 +116,8 @@ numbers. Tighten a limit there and CI enforces it.
 ## Deploy
 
 `.github/workflows/site.yml` builds, tests, and audits the site on every change to the site,
-the blog, the docs, the brand files, or `llms.txt`, and on every tag. It deploys to GitHub
-Pages from `main`, tags, and manual runs. Before the first deploy:
-
-1. Set `url` in `site.config.ts` to the real domain. Until then the build uses a reserved
-   `.invalid` host, writes no `CNAME`, and the Deploy job stops.
-2. Turn on GitHub Pages in the repository settings, with GitHub Actions as the source.
+the blog, the docs, the brand files, the root documents it shows, or `llms.txt`, and on every
+tag. It deploys to the Cloudflare Pages project `krabb` from `main`, tags, and manual runs;
+pull requests are checked but get no preview deployment. The job needs two repository
+secrets: `CLOUDFLARE_API_TOKEN`, a token that may edit Cloudflare Pages, and
+`CLOUDFLARE_ACCOUNT_ID`. The project serves `krabb.sh`, the `url` in `site.config.ts`.

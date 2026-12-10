@@ -43,7 +43,7 @@ export const site = {
     description:
         'Krabb is a light agent runtime and OS in Rust. From a single-board computer to a big server: '
         + 'your models, your channels, your keys.',
-    url: 'https://[DOMAIN]',
+    url: 'https://krabb.sh',
     locale: 'en_US',
     repo,
     branch: 'main',
@@ -53,7 +53,7 @@ export const site = {
         { label: 'Docs', href: '/docs/' },
         { label: 'Blog', href: '/blog/' },
         { label: 'Plugins', href: '/#capabilities', wide: true },
-        { label: 'Roadmap', href: `${repo}/blob/main/ROADMAP.md`, wide: true },
+        { label: 'Roadmap', href: '/roadmap/', wide: true },
     ],
 
     footer: [
@@ -63,7 +63,7 @@ export const site = {
                 { label: 'Docs', href: '/docs/' },
                 { label: 'Blog', href: '/blog/' },
                 { label: 'Releases', href: `${repo}/releases` },
-                { label: 'Roadmap', href: `${repo}/blob/main/ROADMAP.md` },
+                { label: 'Roadmap', href: '/roadmap/' },
             ],
         },
         {
@@ -71,13 +71,14 @@ export const site = {
             links: [
                 { label: 'GitHub', href: repo },
                 { label: 'Handbook', href: `${repo}/tree/main/krabb-handbook` },
-                { label: 'Changelog', href: `${repo}/blob/main/CHANGELOG.md` },
+                { label: 'Changelog', href: '/changelog/' },
                 { label: 'Sponsor', href: 'https://github.com/sponsors/airscripts' },
             ],
         },
         {
             title: 'Legal',
             links: [
+                { label: 'Privacy', href: '/privacy/' },
                 { label: 'License', href: `${repo}/blob/main/LICENSE` },
                 { label: 'Trademark', href: `${repo}/blob/main/TRADEMARK.md` },
                 { label: 'Security', href: `${repo}/blob/main/SECURITY.md` },
@@ -112,7 +113,7 @@ export const site = {
     },
 
     blog: { pageSize: 12 },
-    features: { changelog: false, roadmap: false },
+    features: { changelog: true, roadmap: true },
 } satisfies SiteConfig;
 
 const placeholder = site.url.includes('[');
