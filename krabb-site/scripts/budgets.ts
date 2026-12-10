@@ -64,7 +64,7 @@ function javascript(html: string): number {
     const modules = new Set<string>();
     let inline = 0;
 
-    for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
+    for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script[^>]*>/gi)) {
         const attributes = match[1] ?? '';
         const src = /src="([^"]+)"/.exec(attributes)?.[1];
 

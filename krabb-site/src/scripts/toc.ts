@@ -35,8 +35,18 @@ const observer = new IntersectionObserver((entries) => {
     mark();
 }, { rootMargin: '-80px 0px -55% 0px' });
 
-for (const heading of headings) {
-    observer.observe(heading);
+// Observing every heading measures the whole page, so it waits until the first load is done
+// and the main thread is free; the mark is not needed before the reader scrolls.
+function observe(): void {
+    for (const heading of headings) {
+        observer.observe(heading);
+    }
+}
+
+if ('requestIdleCallback' in window) {
+    requestIdleCallback(observe, { timeout: 2000 });
+} else {
+    setTimeout(observe, 200);
 }
 
 export {};

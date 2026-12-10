@@ -14,7 +14,7 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SKIPPED = {'.git', 'target', 'node_modules', '.krabb', '.revloop', '.cache', '.target'}
+SKIPPED = {'.git', 'target', 'dist', 'node_modules', '.krabb', '.revloop', '.cache', '.target'}
 LINK = re.compile(r'!?\[[^\]]*\]\(([^)\s]+)\)')
 HEADING = re.compile(r'#{1,6}\s+(.*)')
 SCHEME = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*:')
@@ -80,6 +80,11 @@ def broken(root):
                 upstream = target.startswith(MAIN)
 
                 if SCHEME.match(target) and not upstream:
+                    continue
+
+                # A link from the site's root, such as a blog post's /docs/, names a page of the
+                # website, not a file of the repository.
+                if target.startswith('/'):
                     continue
 
                 name, _, fragment = target.removeprefix(MAIN).partition('#')
