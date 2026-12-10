@@ -1,0 +1,98 @@
+---
+import type { MarkdownHeading } from 'astro';
+
+interface Props {
+    headings: MarkdownHeading[];
+}
+
+const { headings } = Astro.props;
+const shown = headings.filter((heading) => heading.depth === 2 || heading.depth === 3);
+---
+{shown.length > 0 && (
+    <aside class="toc" aria-label="On this page">
+        <div class="sticky">
+            <p class="title">On This Page</p>
+            <ul>
+                {shown.map((heading, index) => (
+                    <li>
+                        <a href={`#${heading.slug}`} class:list={{ sub: heading.depth === 3, on: index === 0 }} data-toc={heading.slug}>{heading.text}</a>
+                    </li>
+                ))}
+            </ul>
+        </div>
+    </aside>
+)}
+
+<style>
+    .toc {
+        flex: 0 0 13.75rem;
+        padding: 2.5rem 1.5rem 0 0;
+    }
+
+    .sticky {
+        position: sticky;
+        top: var(--sticky-top);
+        max-height: calc(100vh - var(--sticky-top) - 6rem);
+        overflow-y: auto;
+        padding-right: .75rem;
+        scrollbar-gutter: stable;
+        scrollbar-width: thin;
+        scrollbar-color: var(--scroll) transparent;
+    }
+
+    /* Like the page's own scrollbar: quiet until the pointer is on it. */
+    .sticky:hover {
+        scrollbar-color: var(--coral) transparent;
+    }
+
+    .title {
+        margin: 0 0 .75rem;
+        font-size: .8125rem;
+        font-weight: 600;
+        color: var(--ink);
+    }
+
+    ul {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    a {
+        display: block;
+        padding: .3125rem 0 .3125rem .875rem;
+        border-left: 1px solid var(--line);
+        color: var(--muted);
+        font-size: .8438rem;
+        line-height: 1.4;
+    }
+
+    a:focus-visible {
+        outline-offset: -2px;
+    }
+
+    a.sub {
+        padding-left: 1.625rem;
+    }
+
+    a.on {
+        border-left: 2px solid var(--coral);
+        padding-left: .8125rem;
+        color: var(--accent);
+        font-weight: 600;
+    }
+
+    a.sub.on {
+        padding-left: 1.5625rem;
+    }
+
+    @media (max-width: 73.75rem) {
+        .toc {
+            display: none;
+        }
+    }
+</style>
+
+<script>
+    import '../../scripts/toc.ts';
+</script>

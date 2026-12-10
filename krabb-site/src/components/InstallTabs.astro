@@ -1,0 +1,135 @@
+---
+import { install } from '../content/home.ts';
+
+import Icon from './Icon.astro';
+
+interface Props {
+    id?: string;
+}
+
+const { id = 'install' } = Astro.props;
+---
+<div class="install" data-tabs data-code>
+    <div class="install-bar js-only" role="tablist" aria-label="Platform">
+        {install.map((entry, index) => (
+            <button
+                type="button"
+                role="tab"
+                id={`${id}-${entry.key}`}
+                aria-controls={`${id}-${entry.key}-panel`}
+                data-os={entry.key}
+                aria-selected={index === 0 ? 'true' : 'false'}
+                tabindex={index === 0 ? 0 : -1}
+            >{entry.label}</button>
+        ))}
+    </div>
+    {install.map((entry, index) => (
+        <div
+            role="tabpanel"
+            id={`${id}-${entry.key}-panel`}
+            aria-labelledby={`${id}-${entry.key}`}
+            class:list={['tab-panel', { on: index === 0 }]}
+        >
+            <p class="tab-label">{entry.label}</p>
+            <div class="install-row">
+                <span class="prompt" aria-hidden="true">›</span>
+                <code class="cmd">{entry.command}</code>
+                <button type="button" class="copy install-copy" data-copy data-copy-icon data-copied="Copied" data-fallback="Press Ctrl+C to copy" aria-label={`Copy the ${entry.label} install command`}>
+                    <span class="icon-copy"><Icon name="copy" size={18} /></span>
+                    <span class="icon-done"><Icon name="check" size={18} /></span>
+                </button>
+            </div>
+        </div>
+    ))}
+</div>
+{/* Runs while the page parses, right after the box, so Windows visitors never see the other tab first. */}
+<script is:inline>(()=>{const box=document.currentScript.previousElementSibling;if(!box||document.documentElement.dataset.os!=='win')return;for(const tab of box.querySelectorAll('[role=tab]')){const on=tab.dataset.os==='win';tab.setAttribute('aria-selected',String(on));tab.tabIndex=on?0:-1;document.getElementById(tab.getAttribute('aria-controls'))?.classList.toggle('on',on)}})()</script>
+
+<style>
+    .install {
+        border: 1px solid var(--term-line);
+        border-radius: 1rem;
+        background: var(--term);
+        overflow: hidden;
+        max-width: 37.5rem;
+    }
+
+    .install-bar {
+        display: flex;
+        border-bottom: 1px solid var(--term-line);
+    }
+
+    .install-bar [role="tab"] {
+        min-height: 2.875rem;
+        padding: 0 clamp(.75rem, .4rem + 1.75vw, 1.25rem);
+        white-space: nowrap;
+        border: 0;
+        background: transparent;
+        color: var(--term-muted);
+        font-size: .875rem;
+        font-weight: 600;
+        cursor: var(--cursor-pointer);
+        transition: color .2s ease, box-shadow .25s ease;
+    }
+
+    .install-bar [role="tab"]:focus-visible {
+        outline-offset: -2px;
+    }
+
+    .install-bar [role="tab"][aria-selected="true"] {
+        color: var(--term-ink);
+        box-shadow: inset 0 -2px 0 var(--coral);
+    }
+
+    .install-row {
+        display: flex;
+        align-items: center;
+        line-height: 1.6;
+        gap: .875rem;
+        padding: 1rem 1rem 1rem 1.25rem;
+        font-family: var(--font-mono);
+        font-size: .8438rem;
+        color: var(--term-ink);
+    }
+
+    .prompt {
+        align-self: flex-start;
+    }
+
+    /* Long commands wrap, filling each line, instead of scrolling sideways. */
+    .cmd {
+        flex: 1;
+        min-width: 0;
+        white-space: pre-wrap;
+        word-break: break-all;
+        font-family: inherit;
+    }
+
+    .install-copy {
+        display: grid;
+        place-items: center;
+        width: 2.75rem;
+        min-height: 2.75rem;
+        padding: 0;
+        border-radius: .625rem;
+    }
+
+    .icon-copy,
+    .icon-done {
+        display: flex;
+    }
+
+    .install-copy .icon-done,
+    .install-copy[data-done] .icon-copy {
+        display: none;
+    }
+
+    .install-copy[data-done] .icon-done {
+        display: flex;
+    }
+</style>
+
+<script>
+    import '../scripts/tabs.ts';
+    import '../scripts/copy.ts';
+</script>

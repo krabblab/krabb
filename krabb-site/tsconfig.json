@@ -1,0 +1,11 @@
+{
+    "extends": "astro/tsconfigs/strictest",
+    "include": [".astro/types.d.ts", "**/*.ts", "**/*.astro"],
+    "exclude": ["dist", "node_modules", ".cache"],
+    "compilerOptions": {
+        "allowImportingTsExtensions": true,
+        "verbatimModuleSyntax": true,
+        "erasableSyntaxOnly": true,
+        "types": ["node"]
+    }
+}

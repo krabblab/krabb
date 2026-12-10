@@ -1,0 +1,242 @@
+---
+import Logo from './Logo.astro';
+import Pinch from './pinch/Pinch.astro';
+import { codename, site } from '../../site.config.ts';
+import { wordmarkBox, wordmarkPath } from '../lib/icons.ts';
+import { releaseLabel } from '../lib/versions.ts';
+
+interface Props {
+    /** The blog boards close with a single row of links instead of the columns. */
+    compact?: boolean;
+}
+
+const { compact = false } = Astro.props;
+const release = releaseLabel();
+const name = codename(release);
+---
+<footer class="site-footer">
+    {compact ? (
+        <div class="wrap row">
+            <span>© 2026 Krabblab. Code under Apache-2.0.</span>
+            <nav aria-label="Footer" class="row-links">
+                {site.compactFooter.map((link) => <a href={link.href} class="nav-link">{link.label}</a>)}
+            </nav>
+        </div>
+    ) : (
+        <>
+            <div class="wrap columns">
+                <div class="about">
+                    <div class="brand">
+                        <Logo size={30} />
+                        <span class="display word">krabb</span>
+                    </div>
+                    <p class="lead">The light agent runtime and OS you own. Open source, self-hosted, and built in the open by Krabblab.</p>
+                    <p class="status">
+                        <span class="pulse dot" aria-hidden="true"></span>
+                        <span class="mono">{name ? `${release} · ${name}` : release}</span>
+                    </p>
+                </div>
+                {site.footer.map((column) => (
+                    <nav aria-label={column.title} class="column">
+                        <p class="eyebrow heading">{column.title}</p>
+                        {column.links.map((link) => <a href={link.href} class="nav-link">{link.label}</a>)}
+                    </nav>
+                ))}
+            </div>
+            <div class="wrap bottom">
+                <span>© 2026 Krabblab. Code under Apache-2.0.</span>
+                <span>Krabb and the hooked K are trademarks. Forks welcome under their own name.</span>
+            </div>
+        </>
+    )}
+    <div class="wrap mark" aria-hidden="true">
+        <div class="swap">
+            <svg class="giant turn" viewBox={wordmarkBox} aria-hidden="true" set:html={wordmarkPath()}></svg>
+            <a class="turn peek" href="/mascot/" tabindex="-1"><Pinch pose="celebrating" size="fluid" /></a>
+        </div>
+    </div>
+</footer>
+
+<style>
+    .site-footer {
+        border-top: 1px solid var(--line);
+        overflow: hidden;
+    }
+
+    /* The about block leads; the three link columns share a row under it, or beside it when wide. */
+    .columns {
+        padding-top: var(--space-2xl);
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: var(--space-xl) var(--space-l);
+    }
+
+    .about {
+        grid-column: 1 / -1;
+        display: flex;
+        flex-direction: column;
+        gap: 1.125rem;
+        min-width: 0;
+    }
+
+    @media (min-width: 64rem) {
+        .columns {
+            grid-template-columns: 2fr repeat(3, minmax(0, 1fr));
+        }
+
+        .about {
+            grid-column: auto;
+        }
+    }
+
+    @media (max-width: 27rem) {
+        .columns {
+            grid-template-columns: minmax(0, 1fr);
+        }
+    }
+
+    .brand {
+        display: flex;
+        align-items: center;
+        gap: .75rem;
+    }
+
+    .word {
+        font-size: 1.75rem;
+        letter-spacing: -0.03em;
+    }
+
+    .lead {
+        font-size: 1rem;
+        line-height: 1.6;
+        max-width: 21.25rem;
+    }
+
+    .status {
+        display: flex;
+        align-items: center;
+        gap: .625rem;
+        margin-top: .375rem;
+        font-size: .8125rem;
+        color: var(--muted);
+    }
+
+    .dot {
+        width: .5rem;
+        height: .5rem;
+        border-radius: 50%;
+        background: var(--coral);
+    }
+
+    .column {
+        display: flex;
+        flex-direction: column;
+        gap: .75rem;
+        font-size: var(--step--1);
+        min-width: 0;
+    }
+
+    .column .nav-link {
+        align-self: flex-start;
+    }
+
+    .heading {
+        color: var(--muted);
+        margin-bottom: .375rem;
+    }
+
+    .bottom {
+        margin-top: 4rem;
+        padding-block: 1.5rem;
+        border-top: 1px solid var(--line);
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 1rem;
+        font-size: .8438rem;
+        color: var(--muted);
+    }
+
+    .row {
+        padding-top: 2.5rem;
+        padding-bottom: 1.5rem;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 1.5rem;
+        font-size: .875rem;
+        color: var(--muted);
+    }
+
+    .row-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-xs) var(--space-l);
+    }
+
+    /* On narrow screens the row centres, so a short last line still looks deliberate. */
+    @media (max-width: 45rem) {
+        .row,
+        .row-links {
+            justify-content: center;
+            text-align: center;
+        }
+    }
+
+    /*
+     * The wordmark and Pinch take turns at the foot of the page, standing on its bottom edge:
+     * the one on show rises away as the other rises in from below.
+     */
+    .swap {
+        --size: clamp(6rem, 24vw, 21.25rem);
+        position: relative;
+        height: calc(var(--size) * .76);
+        margin-top: var(--space-l);
+        overflow: hidden;
+    }
+
+    /* The turns run on wrappers: Pinch pauses its own motion offscreen, which would desync them. */
+    .turn {
+        position: absolute;
+        left: 50%;
+        translate: -50% 0;
+        animation: swap 9s var(--ease-out) infinite;
+    }
+
+    .giant {
+        bottom: 0;
+        height: calc(var(--size) * .72);
+        width: auto;
+        max-width: none;
+        color: var(--coral);
+    }
+
+    /*
+     * Pinch sinks a little below the edge, its legs cut, while the wordmark stands on it whole.
+     * Caught on show, it is a secret way to its own page, for the pointer only.
+     */
+    .peek {
+        display: block;
+        cursor: var(--cursor-pointer);
+        bottom: calc(var(--size) * -.14);
+        width: var(--size);
+        line-height: 0;
+        animation-delay: -4.5s;
+    }
+
+    /* Hidden while away, so only the one on show takes a click. */
+    @keyframes swap {
+        0%, 42% { transform: none; opacity: 1; visibility: visible; }
+        50% { transform: translateY(-110%); opacity: 0; visibility: hidden; }
+        50.01%, 92% { transform: translateY(110%); opacity: 0; visibility: hidden; }
+        100% { transform: none; opacity: 1; visibility: visible; }
+    }
+
+    /* Without motion, the wordmark stays on its own. */
+    @media (prefers-reduced-motion: reduce) {
+        .peek {
+            display: none;
+        }
+    }
+</style>

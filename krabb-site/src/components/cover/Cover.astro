@@ -1,0 +1,99 @@
+---
+import { coverMark, sceneArt, scenes, titleSize, type SceneName } from './scenes.ts';
+
+import type { OutfitName } from '../pinch/outfits.ts';
+import type { PoseName } from '../pinch/poses.ts';
+
+interface Props {
+    variant: SceneName;
+    title: string;
+    kicker?: string | undefined;
+    pinch?: PoseName | undefined;
+    outfit?: OutfitName | undefined;
+}
+
+const { variant, title } = Astro.props;
+const scene = scenes[variant];
+const kicker = Astro.props.kicker ?? scene.kicker;
+
+// Sizes are in container units of a 1200-pixel cover, so the page matches the Open Graph image.
+const size = `font-size:${(titleSize(title) / 12).toFixed(3)}cqw`;
+const colors = `--cover-ink:${scene.ink};--cover-chip:${scene.chip};--cover-chip-ink:${scene.chipInk}`;
+---
+<div class="cover" style={colors} role="img" aria-label={`Cover: ${title}`}>
+    <Fragment set:html={sceneArt(variant, Astro.props.pinch, Astro.props.outfit).replace('<svg ', '<svg class="cover-art" aria-hidden="true" ')} />
+    <div class="cover-copy" aria-hidden="true">
+        <p class="cover-chip">{kicker}</p>
+        <p class="cover-title" style={size}>{title}</p>
+        <p class="cover-foot"><Fragment set:html={coverMark(scene.chip)} />Krabb Blog</p>
+    </div>
+</div>
+
+<style is:global>
+    .cover {
+        container-type: inline-size;
+        position: relative;
+        overflow: hidden;
+        width: 100%;
+        aspect-ratio: 1200 / 630;
+        color: var(--cover-ink);
+        isolation: isolate;
+    }
+
+    .cover-art {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        z-index: -1;
+    }
+
+    .cover-copy {
+        position: absolute;
+        left: 6cqw;
+        top: 6cqw;
+        bottom: 6cqw;
+        width: 45cqw;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+    }
+
+    .cover-copy p {
+        margin: 0;
+    }
+
+    .cover-chip {
+        align-self: flex-start;
+        padding: .83cqw 1.67cqw;
+        border: .21cqw solid var(--cover-chip);
+        border-radius: 999px;
+        color: var(--cover-chip-ink);
+        font-family: var(--font-mono);
+        font-weight: 600;
+        font-size: 1.83cqw;
+        letter-spacing: .14em;
+        line-height: 1.2;
+    }
+
+    .cover-title {
+        font-family: var(--font-display);
+        font-weight: 700;
+        line-height: .93;
+        letter-spacing: -0.045em;
+    }
+
+    .cover-foot {
+        display: flex;
+        align-items: center;
+        gap: 1.17cqw;
+        font-family: var(--font-display);
+        font-weight: 700;
+        font-size: 2.33cqw;
+    }
+
+    .cover-foot svg {
+        width: 2.5cqw;
+        height: auto;
+    }
+</style>

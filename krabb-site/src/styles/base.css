@@ -1,0 +1,312 @@
+@view-transition {
+    navigation: auto;
+}
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+/* hidden always hides, whatever display a class sets. */
+[hidden] {
+    display: none !important;
+}
+
+html {
+    --sticky-top: 6rem;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll) transparent;
+    scroll-padding-top: 5.5rem;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+}
+
+html:hover {
+    scrollbar-color: var(--coral) transparent;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    html {
+        scroll-behavior: smooth;
+    }
+}
+
+/*
+ * With a mouse, the page draws its own scrollbar, so it can start under the sticky header
+ * while content still scrolls beneath the header's glass. scroller.ts sizes and drags it;
+ * without JavaScript the browser's own scrollbar stays.
+ */
+.scrollbar {
+    display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    :root.js {
+        scrollbar-width: none;
+    }
+
+    :root.js::-webkit-scrollbar {
+        display: none;
+    }
+
+    :root.js .scrollbar:not([hidden]) {
+        position: fixed;
+        z-index: 40;
+        top: var(--track-top, 4.5rem);
+        right: 0;
+        bottom: 2px;
+        display: block;
+        width: .75rem;
+    }
+
+    .scrollbar-thumb {
+        position: absolute;
+        top: 0;
+        right: 2px;
+        width: .375rem;
+        border-radius: 999px;
+        background: var(--scroll);
+        transition: width .15s ease, background-color .15s ease;
+    }
+
+    .scrollbar:hover .scrollbar-thumb,
+    .scrollbar[data-dragging] .scrollbar-thumb {
+        width: .5rem;
+        background: var(--coral);
+    }
+}
+
+/*
+ * The layouts reflow down to 320 px, the width WCAG asks for; narrower screens scroll
+ * sideways instead of squeezing the page apart.
+ */
+html {
+    min-width: 20rem;
+}
+
+/*
+ * The site's own cursors, on pointers that have one. The browser gives links, buttons and
+ * fields cursors of its own, so each kind is named here, at zero specificity, so a
+ * component's rule still wins.
+ */
+@media (pointer: fine) {
+    html {
+        cursor: var(--cursor-default);
+    }
+
+    :where(p, li, dd, dt, td, th, blockquote, figcaption, pre, code, h1, h2, h3, h4, h5, h6) {
+        cursor: var(--cursor-text);
+    }
+
+    :where(input:not([type="button"], [type="submit"], [type="reset"], [type="checkbox"], [type="radio"], [type="range"]), textarea, [contenteditable]) {
+        cursor: var(--cursor-text);
+    }
+
+    :where(a[href], button, summary, select, label[for], [role="button"], [role="tab"], [role="option"], [type="checkbox"], [type="radio"]),
+    :where(a[href], button, summary, label[for], [role="button"], [role="tab"], [role="option"]) * {
+        cursor: var(--cursor-pointer);
+    }
+
+    :where(button:disabled, [aria-disabled="true"]) {
+        cursor: var(--cursor-default);
+    }
+}
+
+/* Ultra-wide screens are read from further away: a larger root size scales every rem. */
+@media (min-width: 120rem) {
+    html {
+        font-size: 112.5%;
+    }
+}
+
+@media (min-width: 160rem) {
+    html {
+        font-size: 125%;
+    }
+}
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    overflow-x: clip;
+    font-family: var(--font-body);
+    background: var(--bg);
+    color: var(--body);
+    transition: background-color .4s ease, color .4s ease;
+}
+
+img,
+svg {
+    max-width: 100%;
+}
+
+img {
+    height: auto;
+}
+
+a {
+    color: var(--accent);
+    text-decoration: none;
+    transition: color .2s ease;
+}
+
+a:hover {
+    color: var(--ink);
+}
+
+::selection {
+    background: var(--coral);
+    color: var(--slate);
+}
+
+:focus-visible {
+    outline: 2px solid var(--coral);
+    outline-offset: 2px;
+    border-radius: .25rem;
+}
+
+h1,
+h2,
+h3,
+p {
+    margin: 0;
+}
+
+/* Headings break into even lines; paragraphs avoid a lone word on their last line. */
+h1,
+h2,
+h3 {
+    text-wrap: balance;
+}
+
+p,
+li {
+    text-wrap: pretty;
+}
+
+button {
+    font: inherit;
+}
+
+pre,
+code {
+    max-width: 100%;
+}
+
+/*
+ * Sections past the first screen skip style and paint until they come near the viewport,
+ * which keeps the first-paint task short on slow phones.
+ */
+main > section + section,
+.site-footer {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 56.25rem;
+}
+
+.wrap {
+    width: 100%;
+    max-width: var(--wrap);
+    margin-inline: auto;
+    padding-inline: max(var(--gutter), env(safe-area-inset-left), env(safe-area-inset-right));
+}
+
+.display {
+    font-family: var(--font-display);
+    font-weight: 700;
+    letter-spacing: -0.035em;
+    color: var(--ink);
+    margin: 0;
+}
+
+.eyebrow {
+    font-family: var(--font-mono);
+    font-size: .8125rem;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin: 0;
+}
+
+.mono {
+    font-family: var(--font-mono);
+}
+
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.skip {
+    position: fixed;
+    top: .5rem;
+    left: .5rem;
+    z-index: 100;
+    padding: .625rem 1rem;
+    border-radius: .625rem;
+    background: var(--coral);
+    color: var(--slate);
+    font-weight: 600;
+    transform: translateY(-160%);
+}
+
+.skip:focus-visible {
+    transform: none;
+    color: var(--slate);
+}
+
+/* Controls that only work with JavaScript stay hidden until the head script marks it on. */
+:root:not(.js) .js-only {
+    display: none !important;
+}
+
+:root.js .no-js-only {
+    display: none !important;
+}
+
+@media (max-width: 45rem) {
+    .hide-sm {
+        display: none !important;
+    }
+}
+
+@media print {
+    header,
+    footer,
+    .totop,
+    .loadbar,
+    .readbar,
+    button,
+    .docs-side,
+    .toc,
+    .prevnext {
+        display: none !important;
+    }
+
+    body {
+        background: #fff;
+        color: #000;
+    }
+
+    .prose a[href^="http"]::after {
+        content: " (" attr(href) ")";
+        font-size: .85em;
+    }
+
+    *,
+    *::before,
+    *::after {
+        animation: none !important;
+        transition: none !important;
+    }
+
+    .reveal,
+    .grow {
+        opacity: 1 !important;
+        transform: none !important;
+    }
+}

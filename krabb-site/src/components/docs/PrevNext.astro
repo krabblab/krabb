@@ -1,0 +1,60 @@
+---
+import Arrow from '../Arrow.astro';
+import type { NavItem } from '../../lib/docs.ts';
+
+interface Props {
+    prev?: NavItem | undefined;
+    next?: NavItem | undefined;
+}
+
+const { prev, next } = Astro.props;
+---
+{(prev || next) && (
+    <nav aria-label="Previous and next guides" class="prevnext">
+        {prev ? (
+            <a href={prev.href} rel="prev" class="card lift link">
+                <span class="dir"><Arrow back /> Previous</span>
+                <span class="name">{prev.label}</span>
+            </a>
+        ) : <span></span>}
+        {next && (
+            <a href={next.href} rel="next" class="card lift link next">
+                <span class="dir">Next <Arrow /></span>
+                <span class="name">{next.label}</span>
+            </a>
+        )}
+    </nav>
+)}
+
+<style>
+    .prevnext {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+        gap: .875rem;
+        margin-top: 3rem;
+    }
+
+    .link {
+        padding: 1.125rem 1.25rem;
+        display: flex;
+        flex-direction: column;
+        gap: .25rem;
+        color: var(--body);
+    }
+
+    .next {
+        align-items: flex-end;
+        text-align: right;
+    }
+
+    .dir {
+        font-size: .8125rem;
+        color: var(--muted);
+    }
+
+    .name {
+        font-weight: 600;
+        color: var(--ink);
+        font-size: 1rem;
+    }
+</style>

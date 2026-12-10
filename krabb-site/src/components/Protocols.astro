@@ -1,0 +1,245 @@
+---
+/*
+ * Interoperability: the protocols Krabb speaks, drawn as one minimal window in the terminal's
+ * style, a lane per protocol from the runtime to whoever is on the other end. A packet runs
+ * each lane in the direction its traffic goes. Pure CSS: it pauses off screen and holds still
+ * for reduced motion.
+ */
+const points = [
+    { title: 'External Agents Join', desc: 'A coding agent works over ACP through Krabb\'s own tools, under your approvals.' },
+    { title: 'Agents Work Together', desc: 'Call remote agents over A2A, or serve your named agents to them, each client with its own grants.' },
+    { title: 'Tools and Interfaces', desc: 'Use any MCP server\'s tools, and reach apps and interfaces through AG-UI and an HTTP API.' },
+];
+
+const lanes = [
+    { name: 'ACP', end: 'Coder Agent', way: 'in' },
+    { name: 'A2A', end: 'Research Peer', way: 'both' },
+    { name: 'AG-UI', end: 'Your App', way: 'out' },
+    { name: 'MCP', end: 'Tickets Server', way: 'in' },
+];
+---
+
+<section class="later" aria-labelledby="protocols" data-animate>
+    <div class="wrap split">
+        <div class="reveal stack">
+            <p class="eyebrow">Interoperability</p>
+            <h2 id="protocols" class="display h2">Built on Open Protocols.</h2>
+            <p class="proto-body">
+                Native agents run on the Krabb runtime. External agents join over ACP, collaborate
+                over A2A, and reach interfaces through AG-UI. Krabb sits beside OpenClaw, not in its
+                place.
+            </p>
+            <ul class="proto-points">
+                {points.map((point) => (
+                    <li>
+                        <h3 class="display proto-title">{point.title}</h3>
+                        <p class="proto-desc">{point.desc}</p>
+                    </li>
+                ))}
+            </ul>
+        </div>
+
+        <div class="reveal term wire" aria-hidden="true">
+            <div class="wire-bar">
+                <span class="wire-dots"><i></i><i></i><i></i></span>
+                <span class="wire-label">krabb · protocols</span>
+            </div>
+            <div class="wire-body">
+                {lanes.map((lane, index) => (
+                    <div class="lane" style={`--i:${index}`}>
+                        <span class="hub"><svg viewBox="40 28 133 144" width="14" height="15"><rect x="40" y="28" width="30" height="144" rx="15" fill="currentColor" /><path d="M78 100 L136 42 L160 70 M78 100 L136 158 L160 130" fill="none" stroke="currentColor" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" /></svg></span>
+                        <span class="track">
+                            <span class="name">{lane.name}</span>
+                            <i class:list={['packet', lane.way]}></i>
+                        </span>
+                        <span class="end">{lane.end}</span>
+                    </div>
+                ))}
+                <p class="wire-foot"><span class="prompt">✓</span> Every call under your approvals</p>
+            </div>
+        </div>
+    </div>
+</section>
+
+<style>
+    .proto-body {
+        font-size: 1.1875rem;
+        line-height: 1.6;
+    }
+
+    .proto-points {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-m);
+        margin: var(--space-s) 0 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    .proto-points li {
+        padding-left: var(--space-s);
+        border-left: 2px solid var(--coral);
+    }
+
+    .proto-title {
+        margin: 0;
+        font-size: var(--step-1);
+    }
+
+    .proto-desc {
+        margin: var(--space-3xs) 0 0;
+        color: var(--muted);
+        line-height: 1.6;
+    }
+
+    .wire {
+        overflow: hidden;
+        box-shadow: 0 1.5rem 3rem rgb(0 0 0 / .25);
+    }
+
+    .wire-bar {
+        display: flex;
+        align-items: center;
+        gap: .75rem;
+        padding: .625rem .875rem;
+        border-bottom: 1px solid var(--term-line);
+    }
+
+    .wire-dots {
+        display: flex;
+        gap: .375rem;
+    }
+
+    .wire-dots i {
+        width: .5625rem;
+        height: .5625rem;
+        border-radius: 50%;
+        background: var(--term-line);
+    }
+
+    .wire-label {
+        color: var(--term-muted);
+        font-size: .75rem;
+    }
+
+    .wire-body {
+        display: flex;
+        flex-direction: column;
+        gap: 1.125rem;
+        padding: 1.5rem 1.25rem 1.25rem;
+    }
+
+    /* A lane: the runtime, the protocol's wire, and the party on the other end. */
+    .lane {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        align-items: center;
+        gap: .75rem;
+    }
+
+    .hub {
+        display: grid;
+        place-items: center;
+        width: 2rem;
+        height: 2rem;
+        border: 1px solid var(--coral);
+        border-radius: 50%;
+        background: #1E2327;
+        color: var(--coral);
+    }
+
+    .track {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 2rem;
+        background: linear-gradient(var(--term-line), var(--term-line)) center / 100% 1px no-repeat;
+    }
+
+    .name {
+        position: relative;
+        z-index: 1;
+        padding: .125rem .625rem;
+        border: 1px solid var(--term-line);
+        border-radius: 999px;
+        background: var(--term);
+        color: var(--coral);
+        font-size: .75rem;
+        font-weight: 600;
+        letter-spacing: .06em;
+    }
+
+    .packet {
+        position: absolute;
+        top: 50%;
+        left: 0;
+        width: .5rem;
+        height: .5rem;
+        margin-top: -.25rem;
+        border-radius: 50%;
+        background: var(--coral);
+        box-shadow: 0 0 .5rem rgb(255 111 44 / .8);
+        animation: run 3.2s linear infinite;
+        animation-delay: calc(var(--i) * -.8s);
+    }
+
+    /* Inbound traffic runs toward the runtime, outbound away from it, and both ways swings. */
+    .packet.in {
+        animation-direction: reverse;
+    }
+
+    .packet.both {
+        animation-direction: alternate;
+    }
+
+    .end {
+        min-width: 7.5rem;
+        padding: .375rem .625rem;
+        border: 1px dashed var(--term-line);
+        border-radius: .5rem;
+        color: var(--term-ink);
+        font-size: .75rem;
+        text-align: center;
+        white-space: nowrap;
+    }
+
+    .wire-foot {
+        margin: .25rem 0 0;
+        color: var(--term-muted);
+        font-size: .75rem;
+    }
+
+    @keyframes run {
+        from {
+            left: 0;
+            opacity: 0;
+        }
+
+        12%,
+        88% {
+            opacity: 1;
+        }
+
+        to {
+            left: calc(100% - .5rem);
+            opacity: 0;
+        }
+    }
+
+    section[data-offscreen] .packet {
+        animation-play-state: paused;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .packet {
+            display: none;
+        }
+    }
+
+    @media (max-width: 24rem) {
+        .end {
+            min-width: 0;
+        }
+    }
+</style>

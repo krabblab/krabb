@@ -1,0 +1,26 @@
+---
+import Icon from './Icon.astro';
+
+const choices = [
+    { theme: 'system', label: 'System theme', announce: 'Theme follows the system.' },
+    { theme: 'light', label: 'Light theme', announce: 'Light theme on.' },
+    { theme: 'dark', label: 'Dark theme', announce: 'Dark theme on.' },
+] as const;
+---
+<div class="seg js-only" role="group" aria-label="Color theme">
+    {choices.map((choice) => (
+        <button
+            type="button"
+            data-theme={choice.theme}
+            data-announce={choice.announce}
+            aria-label={choice.label}
+            aria-pressed={choice.theme === 'system' ? 'true' : 'false'}
+        >
+            <Icon name={choice.theme} />
+        </button>
+    ))}
+</div>
+
+<script>
+    import '../scripts/theme.ts';
+</script>

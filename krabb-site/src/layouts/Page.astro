@@ -1,0 +1,24 @@
+---
+import Footer from '../components/Footer.astro';
+import Header from '../components/Header.astro';
+import Base from './Base.astro';
+
+import type { Seo } from '../lib/seo.ts';
+
+interface Props {
+    seo: Seo;
+    bar?: 'load' | 'read' | undefined;
+    compactFooter?: boolean;
+}
+
+const { seo, bar, compactFooter = false } = Astro.props;
+---
+<Base seo={seo} bar={bar}>
+    <slot name="head" slot="head" />
+    <Header />
+    <span id="top"></span>
+    <main id="content" tabindex="-1">
+        <slot />
+    </main>
+    <Footer compact={compactFooter} />
+</Base>

@@ -1,0 +1,613 @@
+---
+import Arrow from '../components/Arrow.astro';
+import Icon from '../components/Icon.astro';
+import InitDemo from '../components/InitDemo.astro';
+import InstallTabs from '../components/InstallTabs.astro';
+import Showreel from '../components/Showreel.astro';
+import Cosmos from '../components/Cosmos.astro';
+import ComputerUse from '../components/ComputerUse.astro';
+import Protocols from '../components/Protocols.astro';
+import { capabilities, plugins, safety, stats, thanks } from '../content/home.ts';
+import Page from '../layouts/Page.astro';
+import { codename, origin, site } from '../../site.config.ts';
+import { posts } from '../lib/blog.ts';
+import { releaseFull, releaseLabel } from '../lib/versions.ts';
+
+const release = releaseLabel();
+const name = codename(release);
+const newest = (await posts())[0];
+const announcement = newest ? `/blog/${newest.slug}/` : '/blog/';
+const releaseLine = name ? `${release} ${name} is out.` : `${release} is out.`;
+
+const seo = {
+    title: site.title,
+    description: site.description,
+    path: '/',
+    image: '/og/home.png',
+    imageAlt: `Krabb ${release}${name ? ` ${name}` : ''} release cover with the hooked K and Pinch`,
+    jsonLd: [{
+        '@type': 'SoftwareApplication',
+        name: 'Krabb',
+        applicationCategory: 'DeveloperApplication',
+        operatingSystem: 'Linux, macOS, Windows',
+        softwareVersion: releaseFull().replace(/^v/, ''),
+        license: 'https://www.apache.org/licenses/LICENSE-2.0',
+        url: `${origin}/`,
+        downloadUrl: `${site.repo}/releases/latest`,
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+    }],
+};
+---
+<Page seo={seo}>
+    <section class="hero">
+        <div class="wrap hero-grid">
+            <div class="hero-copy">
+                <a href={announcement} class="news enter">
+                    <span class="pulse dot" aria-hidden="true"></span>
+                    <strong>{releaseLine}</strong> <span class="news-more">Read the post <Arrow /></span>
+                </a>
+                <h1 class="display enter enter-1 hero-title">Own Your <span class="swipe">Agents</span>.</h1>
+                <p class="enter enter-2 hero-lead">A light agent runtime and OS in Rust. From a single-board computer to a big server: your models, your channels, your keys.</p>
+                <div class="enter enter-3"><InstallTabs id="hero-install" /></div>
+                <div class="enter enter-4 actions">
+                    <div class="actions-buttons">
+                        <a href="/docs/workflows/" class="btn btn-primary">Get Started <Arrow size={18} /></a>
+                        <a href={site.repo} class="btn btn-ghost">Star on GitHub</a>
+                    </div>
+                    <p class="mono note">Apache-2.0 · No telemetry</p>
+                </div>
+            </div>
+            <div class="hero-art float glow" data-hero>
+                <svg class="mark-draw hero-mark" viewBox="20 8 170 184" role="img" aria-label="The Krabb mark" width="440" height="476">
+                    <path d="M55 43 L55 157" fill="none" stroke="#FF6F2C" stroke-width="30" stroke-linecap="round"></path>
+                    <path d="M78 100 L136 42 L160 70" fill="none" stroke="#FF6F2C" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"></path>
+                    <path d="M78 100 L136 158 L160 130" fill="none" stroke="#FF6F2C" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"></path>
+                </svg>
+            </div>
+        </div>
+    </section>
+
+    <section class="band" aria-label="Krabb in numbers">
+        <div class="wrap stats grid-4">
+            {stats.map((stat) => (
+                <div class="reveal stat">
+                    <p class="display stat-big">{stat.big}</p>
+                    <p class="stat-small">{stat.small}</p>
+                </div>
+            ))}
+        </div>
+    </section>
+
+    <Showreel />
+
+    <section id="capabilities" class="band later" aria-labelledby="plugins">
+        <div class="plugins">
+            <div class="wrap reveal stack">
+                <p class="eyebrow">Plugins</p>
+                <h2 id="plugins" class="display h2 narrow">A Tiny Core. Everything Else Is a Plugin.</h2>
+                <p class="body narrower">The core knows no provider, channel, or tool. Each plugin runs isolated, declares its permissions, and installs only when you ask.</p>
+            </div>
+            <div class="marquee-box">
+                <div class="marquee" id="marquee" data-animate aria-hidden="true">
+                    <div class="marquee-track">
+                        {[...plugins, ...plugins].map((plugin) => <span class="mono chip">{plugin}</span>)}
+                    </div>
+                </div>
+                <div class="wrap marquee-control js-only">
+                    <button type="button" class="pause" data-marquee-toggle aria-controls="marquee" aria-pressed="false" data-paused="Plugin list paused." data-playing="Plugin list moving."><Icon name="pause" size={14} />Pause the plugin list</button>
+                </div>
+            </div>
+            <div class="wrap cards grid-3">
+                {capabilities.map((cap) => (
+                    <div class="card lift reveal cap">
+                        <p class="mono cap-n">{cap.n}</p>
+                        <h3 class="display cap-name">{cap.name}</h3>
+                        <p class="cap-desc">{cap.desc}</p>
+                    </div>
+                ))}
+            </div>
+        </div>
+    </section>
+
+    <Protocols />
+
+    <ComputerUse />
+
+    <section id="safety" class="safety later" aria-labelledby="safety-title">
+        <div class="wrap safety-inner">
+            <div class="reveal stack">
+                <p class="eyebrow safety-eyebrow">Safety</p>
+                <h2 id="safety-title" class="display safety-title">The Model Asks. Your Policy Decides.</h2>
+            </div>
+            <div class="points grid-4">
+                {safety.map((point) => (
+                    <div class="reveal point">
+                        <div class="grow point-line" aria-hidden="true"></div>
+                        <p class="mono point-n">{point.n}</p>
+                        <h3 class="display point-title">{point.title}</h3>
+                        <p class="point-desc">{point.desc}</p>
+                    </div>
+                ))}
+            </div>
+            <a href="/docs/safety/" class="btn btn-link safety-link">Read the Safety Guide <Arrow size={18} /></a>
+        </div>
+    </section>
+
+    <section class="later" aria-labelledby="start">
+        <div class="wrap split">
+            <div class="reveal stack start">
+                <p class="eyebrow">Get Started</p>
+                <h2 id="start" class="display h2 big">Hatch Your Krabb.</h2>
+                <p class="body">Six guided steps: home, provider, security, personality, channel, and service. Rerun any of them, any time. Try it here: pick your answers, or let it play.</p>
+                <div><a href="/docs/workflows/#first-run" class="btn btn-primary">Read the First-Run Guide <Arrow size={18} /></a></div>
+            </div>
+            <div class="reveal"><InitDemo /></div>
+        </div>
+    </section>
+
+    <section class="band later" aria-labelledby="thanks">
+        <div class="wrap thanks">
+            <div class="reveal thanks-head">
+                <div class="stack small">
+                    <p class="eyebrow">Thanks</p>
+                    <h2 id="thanks" class="display h2">Made Possible By.</h2>
+                </div>
+                <p class="thanks-lead">Krabb exists thanks to the people and projects that shaped it.</p>
+            </div>
+            <div class="people">
+                {thanks.map((person) => (
+                    <a href={person.url} class="card lift reveal person">
+                        <span class="display initials" aria-hidden="true">{person.initials}</span>
+                        <span class="display person-name">{person.name}</span>
+                        <span class="person-role">{person.role}</span>
+                    </a>
+                ))}
+            </div>
+        </div>
+    </section>
+
+    <Cosmos />
+</Page>
+
+<script>
+    import '../scripts/offscreen.ts';
+    import '../scripts/marquee.ts';
+    import '../scripts/hero.ts';
+</script>
+
+<style>
+    .hero {
+        overflow: hidden;
+    }
+
+    .hero-grid {
+        padding-block: var(--space-2xl) var(--space-section);
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: var(--space-xl);
+        align-items: center;
+    }
+
+    .hero-copy {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-l);
+        min-width: 0;
+    }
+
+    .news {
+        align-self: flex-start;
+        max-width: 100%;
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: .25rem .625rem;
+        min-height: 2.25rem;
+        padding: .375rem .875rem;
+        border: 1px solid var(--line2);
+        border-radius: 999px;
+        font-size: .875rem;
+        color: var(--body);
+    }
+
+    .news strong {
+        color: var(--ink);
+    }
+
+    .dot {
+        width: .5rem;
+        height: .5rem;
+        border-radius: 50%;
+        background: var(--coral);
+    }
+
+    .hero-title {
+        font-size: clamp(3.25rem, 7.78vw, 7rem);
+        line-height: .92;
+    }
+
+    .hero-lead {
+        font-size: var(--step-1);
+        line-height: 1.55;
+        max-width: 35rem;
+    }
+
+    /* The buttons share a row; the licence line sits under them on purpose, not by wrapping. */
+    .actions {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: var(--space-s);
+    }
+
+    .actions-buttons {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-xs);
+    }
+
+    .note {
+        margin: 0;
+        font-size: var(--step--2);
+        color: var(--muted);
+    }
+
+    .hero-art {
+        position: relative;
+        display: grid;
+        place-items: center;
+    }
+
+    .hero-mark {
+        grid-area: 1 / 1;
+        width: min(100%, 27.5rem);
+        height: auto;
+    }
+
+    /* The canvas shares the SVG's grid cell and size and starts as its exact copy, so the swap shows nothing. */
+    .hero-art :global(.hero-3d) {
+        grid-area: 1 / 1;
+        width: min(100%, 27.5rem);
+        aspect-ratio: 170 / 184;
+        opacity: 0;
+    }
+
+    .hero-art :global(.hero-3d.on) {
+        opacity: 1;
+    }
+
+    /*
+     * Stacked under the copy, the mark only pushes the numbers below the fold; the header
+     * already shows the logo, so one-column heroes leave it out.
+     */
+    @media (max-width: 63.9375rem) {
+        .hero-grid {
+            grid-template-columns: minmax(0, 1fr);
+        }
+
+        .hero-art {
+            display: none;
+        }
+
+        /* Alone in its row, the copy centres, so both sides of the screen stay even. */
+        .hero-copy,
+        .actions {
+            align-items: center;
+            text-align: center;
+        }
+
+        .news {
+            align-self: center;
+        }
+
+        .hero-copy :global(.install) {
+            width: 100%;
+            margin-inline: auto;
+            text-align: start;
+        }
+
+        .actions-buttons {
+            justify-content: center;
+        }
+    }
+
+    .news-more {
+        display: inline-flex;
+        align-items: center;
+        gap: .375rem;
+    }
+
+    @media (max-width: 22.5rem) {
+        .news-more {
+            display: none;
+        }
+    }
+
+    .band {
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+        background: var(--bg2);
+    }
+
+    .stats {
+        --grid-gap: 0;
+    }
+
+    .stat {
+        padding: 2.25rem 1.5rem 2.25rem 0;
+    }
+
+    .stat-big {
+        font-size: clamp(2rem, 1.2rem + 1.8vw, 2.75rem);
+        white-space: nowrap;
+        color: var(--accent);
+    }
+
+    .stat-small {
+        margin-top: .375rem;
+        font-size: .9375rem;
+        line-height: 1.5;
+    }
+
+    /* Stacked on a phone, the numbers center and sit closer, as one list. */
+    @media (max-width: 29.99rem) {
+        .stat {
+            padding: 1.25rem 0;
+            text-align: center;
+        }
+
+        .stat-small {
+            max-width: 20rem;
+            margin-inline: auto;
+        }
+    }
+
+    .start {
+        gap: 1.375rem;
+    }
+
+    .stack.small {
+        gap: 1rem;
+    }
+
+    .h2.big {
+        font-size: var(--step-5);
+        line-height: .95;
+    }
+
+    .narrow {
+        max-width: 47.5rem;
+    }
+
+    .body {
+        font-size: 1.1875rem;
+        line-height: 1.6;
+    }
+
+    .narrower {
+        max-width: 40rem;
+    }
+
+    .plugins {
+        padding-block: var(--space-section);
+        display: flex;
+        flex-direction: column;
+        gap: 3.5rem;
+    }
+
+    .marquee-box {
+        display: flex;
+        flex-direction: column;
+        gap: .75rem;
+    }
+
+    .chip {
+        white-space: nowrap;
+        padding: .625rem 1.125rem;
+        border: 1px solid var(--line2);
+        border-radius: 999px;
+        font-size: .875rem;
+        color: var(--ink);
+        background: var(--card);
+    }
+
+    .marquee-control {
+        display: flex;
+        justify-content: flex-end;
+    }
+
+    .pause {
+        display: inline-flex;
+        align-items: center;
+        gap: .5rem;
+        min-height: 2.75rem;
+        padding: 0 .75rem;
+        border: 0;
+        background: transparent;
+        color: var(--muted);
+        font-size: .8125rem;
+        cursor: var(--cursor-pointer);
+    }
+
+    .pause[aria-pressed="true"] {
+        color: var(--accent);
+    }
+
+    .cards {
+        --grid-gap: var(--space-s);
+    }
+
+    .cap {
+        padding: 1.5rem;
+        display: flex;
+        flex-direction: column;
+        gap: .5rem;
+    }
+
+    .cap-n {
+        font-size: .75rem;
+        color: var(--muted);
+    }
+
+    .cap-name {
+        font-size: 1.3125rem;
+        letter-spacing: -0.02em;
+    }
+
+    .cap-desc {
+        font-size: .9375rem;
+        line-height: 1.55;
+    }
+
+    .safety {
+        background: var(--inv-bg);
+        color: var(--inv-body);
+        transition: background-color .4s ease;
+    }
+
+    .safety-inner {
+        padding-block: var(--space-section);
+        display: flex;
+        flex-direction: column;
+        gap: 3.5rem;
+    }
+
+    .safety-eyebrow,
+    .point-n {
+        color: var(--inv-accent);
+    }
+
+    .safety-title {
+        font-size: clamp(2.5rem, 4.44vw, 4rem);
+        line-height: .98;
+        color: var(--inv-ink);
+        max-width: 51.25rem;
+    }
+
+    .points {
+        --grid-gap: var(--space-xl);
+    }
+
+    .point {
+        display: flex;
+        flex-direction: column;
+        gap: .75rem;
+    }
+
+    .point-line {
+        height: .1875rem;
+        background: var(--coral);
+    }
+
+    .point-n {
+        margin-top: .5rem;
+        font-size: .8125rem;
+        font-weight: 600;
+    }
+
+    .point-title {
+        font-size: 1.375rem;
+        letter-spacing: -0.02em;
+        color: var(--inv-ink);
+    }
+
+    .point-desc {
+        font-size: .9688rem;
+        line-height: 1.6;
+    }
+
+    .safety-link {
+        align-self: flex-start;
+        color: var(--inv-accent);
+    }
+
+    .thanks {
+        padding-block: var(--space-section);
+        display: flex;
+        flex-direction: column;
+        gap: 3rem;
+    }
+
+    .thanks-head {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: flex-end;
+        gap: 1.5rem;
+    }
+
+    .thanks-lead {
+        font-size: 1.0625rem;
+        line-height: 1.6;
+        max-width: 26.25rem;
+    }
+
+    /*
+     * Five people never fill even rows, so the rows centre and every card keeps one width:
+     * five across, then three and two, two, two and one, or one at a time.
+     */
+    .people {
+        --per-row: 1;
+        --gap: var(--space-s);
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: var(--gap);
+    }
+
+    .person {
+        flex: 0 0 calc((100% - (var(--per-row) - 1) * var(--gap)) / var(--per-row));
+    }
+
+    @media (min-width: 30rem) {
+        .people {
+            --per-row: 2;
+        }
+    }
+
+    @media (min-width: 48rem) {
+        .people {
+            --per-row: 3;
+        }
+    }
+
+    @media (min-width: 75rem) {
+        .people {
+            --per-row: 5;
+        }
+    }
+
+    .person {
+        padding: 1.5rem;
+        display: flex;
+        flex-direction: column;
+        gap: .875rem;
+        color: var(--body);
+    }
+
+    .person:hover {
+        color: var(--body);
+    }
+
+    .initials {
+        width: 3.25rem;
+        height: 3.25rem;
+        border-radius: 50%;
+        border: 2px solid var(--coral);
+        display: grid;
+        place-items: center;
+        font-size: 1.1875rem;
+        color: var(--accent);
+    }
+
+    .person-name {
+        font-size: 1.1875rem;
+        letter-spacing: -0.02em;
+    }
+
+    .person-role {
+        font-size: .9062rem;
+        line-height: 1.55;
+    }
+
+</style>

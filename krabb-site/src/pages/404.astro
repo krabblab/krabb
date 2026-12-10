@@ -1,0 +1,63 @@
+---
+import Pinch from '../components/pinch/Pinch.astro';
+import Page from '../layouts/Page.astro';
+
+const seo = {
+    title: 'Page Not Found',
+    description: 'The page you asked for is not here. Go back, or start from home.',
+    path: '/404/',
+    image: '/og/404.png',
+    imageAlt: 'Pinch, lost, with question marks around it',
+    noindex: true,
+};
+---
+<Page seo={seo} compactFooter>
+    <section class="wrap lost">
+        <Pinch pose="lost" size={256} meaningful />
+        <h1 class="display enter title">This Page Is Not Here.</h1>
+        <p class="enter enter-1 line">The link may be old, or the page moved.</p>
+        <div class="enter enter-2 actions">
+            <a href="/" class="btn btn-primary">Go Home</a>
+            <button type="button" class="btn btn-ghost js-only" data-back hidden>Go Back</button>
+        </div>
+    </section>
+</Page>
+
+<script>
+    // Back shows only when there is a page to go back to, such as a link that led here.
+    const back = document.querySelector<HTMLButtonElement>('[data-back]');
+
+    if (back && history.length > 1) {
+        back.hidden = false;
+        back.addEventListener('click', () => history.back());
+    }
+</script>
+
+<style>
+    .lost {
+        padding-block: 4.5rem 7rem;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 1.375rem;
+        text-align: center;
+    }
+
+    .title {
+        font-size: clamp(2.5rem, 5vw, 4.5rem);
+        line-height: .95;
+    }
+
+    .line {
+        font-size: 1.1875rem;
+        line-height: 1.6;
+        max-width: 35rem;
+    }
+
+    .actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: .75rem;
+    }
+</style>

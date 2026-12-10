@@ -1,0 +1,280 @@
+---
+import GitHubLink from '../GitHubLink.astro';
+import Icon from '../Icon.astro';
+import Logo from '../Logo.astro';
+import MobileMenu from '../MobileMenu.astro';
+import Search from '../Search.astro';
+import ThemeToggle from '../ThemeToggle.astro';
+import { site } from '../../../site.config.ts';
+
+interface Props {
+    version: string;
+}
+
+const { version } = Astro.props;
+---
+<header class="docs-header">
+    <div class="bar">
+        <div class="brand-row">
+            <a href="/" class="brand" aria-label="Krabb home">
+                <Logo size={22} />
+                <span class="display word">krabb</span>
+            </a>
+            <a href="/docs/" class="section-tag">Docs</a>
+            <button type="button" class="js-only palette-open" data-palette-open aria-keyshortcuts="Control+K Meta+K">
+                <Icon name="search" size={16} stroke={2.2} />
+                <span class="palette-label">Search<span class="sr-only"> the docs</span></span>
+                <kbd class="keys" aria-hidden="true"><kbd data-modifier>Ctrl</kbd> <kbd>K</kbd></kbd>
+            </button>
+            {/* Runs while the page parses, so Mac readers see ⌘ K from the first paint. */}
+            <script is:inline>(()=>{const b=document.currentScript.previousElementSibling;const p=navigator.userAgentData?.platform||navigator.platform||'';if(/mac|iphone|ipad/i.test(p))b.querySelector('[data-modifier]').textContent='⌘'})()</script>
+        </div>
+        {/* The same links as the site header, so moving between the site and the docs keeps them in place. */}
+        <nav aria-label="Main" class="nav">
+            {site.header.map((link) => (
+                <a href={link.href} class:list={['nav-link', { wide: link.wide }]} aria-current={link.href === '/docs/' ? 'page' : undefined}>{link.label}</a>
+            ))}
+            <ThemeToggle />
+            <GitHubLink />
+            <MobileMenu id="docs-menu" links={site.header} current="/docs/" />
+        </nav>
+    </div>
+    <dialog class="palette" data-palette aria-label="Search the docs">
+        <div class="palette-top">
+            <p class="mono palette-title">Search the docs</p>
+            <button type="button" class="palette-close" data-palette-close aria-label="Close search"><Icon name="close" size={18} /></button>
+        </div>
+        <Search version={version} id="palette" palette />
+    </dialog>
+</header>
+
+<style>
+    .docs-header {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        background: var(--bg);
+        border-bottom: 1px solid var(--line);
+        padding-top: env(safe-area-inset-top);
+        view-transition-name: header;
+    }
+
+    .bar {
+        position: relative;
+        max-width: 90rem;
+        margin: 0 auto;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: .75rem max(1.25rem, env(safe-area-inset-left));
+    }
+
+    .brand-row {
+        display: flex;
+        align-items: center;
+        gap: .875rem;
+        flex: none;
+    }
+
+    .brand {
+        display: flex;
+        align-items: center;
+        gap: .625rem;
+        min-height: 2.75rem;
+    }
+
+    .word {
+        font-size: 1.375rem;
+        letter-spacing: -0.03em;
+    }
+
+    .nav {
+        display: flex;
+        align-items: center;
+        gap: 1.5rem;
+        font-size: .9375rem;
+        font-weight: 500;
+    }
+
+    .nav .nav-link {
+        min-height: 2.75rem;
+        display: inline-flex;
+        align-items: center;
+        background-position: 0 calc(100% - .625rem);
+    }
+
+    .icon-btn {
+        width: 2.75rem;
+        min-height: 2.75rem;
+        padding: 0;
+        justify-content: center;
+    }
+
+    .palette-open {
+        display: inline-flex;
+        align-items: center;
+        gap: .5rem;
+        min-height: 2.75rem;
+        padding: 0 .5rem 0 .75rem;
+        font: inherit;
+        font-size: .9062rem;
+        font-weight: 500;
+        border: 1px solid var(--line);
+        border-radius: .75rem;
+        background: var(--bg2);
+        color: var(--muted);
+        cursor: var(--cursor-pointer);
+        transition: border-color .2s ease, color .2s ease;
+    }
+
+    .palette-open:hover {
+        border-color: var(--coral);
+        color: var(--ink);
+    }
+
+    .palette-label {
+        margin-right: .875rem;
+    }
+
+    .keys {
+        display: inline-flex;
+        gap: .1875rem;
+        font: inherit;
+    }
+
+    /* Each key looks like a keycap: a soft face and a deeper bottom edge. */
+    .keys kbd {
+        display: grid;
+        place-items: center;
+        min-width: 1.375rem;
+        height: 1.375rem;
+        padding: 0 .3125rem;
+        border: 1px solid var(--line2);
+        border-bottom-width: 2px;
+        border-radius: .375rem;
+        background: var(--card);
+        color: var(--body);
+        font-family: var(--font-body);
+        font-size: .7188rem;
+        font-weight: 600;
+        line-height: 1;
+    }
+
+    .palette {
+        width: min(40rem, calc(100vw - 1.5rem));
+        margin: 12vh auto auto;
+        padding: 1rem;
+        border: 1px solid var(--line2);
+        border-radius: 1rem;
+        background: var(--card);
+        color: var(--body);
+        box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .6);
+    }
+
+    .palette::backdrop {
+        background: rgba(20, 22, 25, .45);
+        backdrop-filter: blur(2px);
+    }
+
+    .palette-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: .75rem;
+    }
+
+    .palette-title {
+        margin: 0;
+        font-size: .75rem;
+        letter-spacing: .08em;
+        text-transform: uppercase;
+        color: var(--muted);
+    }
+
+    .palette-close {
+        display: grid;
+        place-items: center;
+        width: 2.5rem;
+        height: 2.5rem;
+        margin: -.5rem -.5rem -.5rem 0;
+        border: 0;
+        border-radius: .625rem;
+        background: transparent;
+        color: var(--muted);
+        cursor: var(--cursor-pointer);
+    }
+
+    .palette-close:hover {
+        color: var(--ink);
+    }
+
+    /* The ring stays inside the button, clear of the field just below it. */
+    .palette-close:focus-visible {
+        outline-offset: -2px;
+    }
+
+    /* Mid-size screens drop the secondary links and the search label first, so the bar fits. */
+    @media (max-width: 60rem) {
+        .nav .wide {
+            display: none;
+        }
+
+        .palette-label {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip-path: inset(50%);
+            white-space: nowrap;
+            margin: 0;
+        }
+    }
+
+    /* Small screens keep search and the menu button; the rest lives in the menu. */
+    @media (max-width: 45rem) {
+        .nav .nav-link,
+        .nav > :global(.seg),
+        .nav > :global(.github) {
+            display: none;
+        }
+    }
+
+    @media (max-width: 45rem) {
+        .palette-open {
+            width: 2.75rem;
+            padding: 0;
+            justify-content: center;
+        }
+
+        /* Touch screens have no shortcut to show, and the icon alone saves room. */
+        .keys {
+            display: none;
+        }
+
+        .palette-label {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip-path: inset(50%);
+            white-space: nowrap;
+            margin: 0;
+        }
+
+        .palette {
+            margin-top: .75rem;
+        }
+    }
+
+
+    @media (max-width: 45rem) {
+        .nav {
+            gap: .625rem;
+        }
+
+        .bar {
+            gap: .625rem;
+        }
+    }
+</style>

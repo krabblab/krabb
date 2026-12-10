@@ -1,0 +1,98 @@
+import { codename, domainSet, origin, site } from '../../../site.config.ts';
+import { sceneNames, scenes, type SceneName } from '../../components/cover/scenes.ts';
+import { posts } from '../blog.ts';
+import { groupOf, guides } from '../docs.ts';
+import { releaseLabel, version as versionOf } from '../versions.ts';
+
+import type { OgCard } from './render.ts';
+import type { SceneText } from './scene.ts';
+
+export interface OgImage {
+    /** Path below /og/, without the .png extension. */
+    path: string;
+    card: OgCard;
+}
+
+/** Where a page lives, as a card shows it: the site address once the domain is set. */
+function address(page: string): string {
+    return domainSet ? `${origin.replace(/^https?:\/\//, '')}${page}` : site.repo.replace(/^https:\/\//, '');
+}
+
+/** The coral brand card, as on the GitHub preview, filled in with one page. */
+function brand(path: string, kicker: string, title: string, summary: string, page: string): OgImage {
+    return { path, card: { kind: 'brand', text: { kicker, title, summary, foot: address(page) } } };
+}
+
+/** A blog cover scene with its chip and short title. */
+interface CoverExtra {
+    kicker?: string | undefined;
+    foot?: string | undefined;
+    pinch?: SceneText['pinch'];
+    outfit?: SceneText['outfit'];
+}
+
+function cover(path: string, scene: SceneName, title: string, extra: CoverExtra = {}): OgImage {
+    const text: SceneText = { kicker: extra.kicker ?? scenes[scene].kicker, title, foot: extra.foot ?? 'Krabb Blog', pinch: extra.pinch, outfit: extra.outfit };
+
+    return { path, card: { kind: 'scene', scene, text } };
+}
+
+/** Every Open Graph image the site links to, one per shareable page. */
+export async function ogImages(): Promise<OgImage[]> {
+    const release = releaseLabel();
+    const name = codename(release) ?? 'Krabb';
+    const images: OgImage[] = [];
+
+    images.push(brand('home', `${release} · ${name.toUpperCase()}`, 'Own Your Agents', site.description, '/'));
+    images.push(cover('blog', 'engineering', 'Notes From the Lab', { kicker: 'BLOG' }));
+    images.push(cover('404', 'community', 'Page Not Found', { kicker: 'NOT FOUND', foot: 'Krabb', pinch: 'lost', outfit: 'none' }));
+    images.push(cover('mascot', 'community', 'Meet Pinch', { kicker: 'HELLO', foot: 'Krabb' }));
+    images.push(cover('covers', 'release', 'Blog Covers', { kicker: 'STYLE GUIDE' }));
+
+    const all = await posts();
+
+    for (const post of all) {
+        const { data } = post;
+
+        images.push(cover(`blog/${post.slug}`, data.cover.variant, data.cover.title ?? data.title, {
+            kicker: data.cover.kicker,
+            pinch: data.cover.pinch,
+            outfit: data.cover.outfit,
+        }));
+    }
+
+    for (const tag of new Set(all.flatMap((post) => post.data.tags ?? []))) {
+        const label = tag.charAt(0).toUpperCase() + tag.slice(1);
+
+        const scene = sceneNames.find((known) => known === tag) ?? 'community';
+
+        images.push(cover(`blog/tags/${tag}`, scene, `${label} Posts`, { kicker: 'BLOG' }));
+    }
+
+    for (const guide of await guides()) {
+        const version = versionOf(guide.data.version);
+        const group = await groupOf(version, guide.data.slug);
+        const home = guide.data.slug === 'index';
+        const title = home ? 'Documentation' : guide.data.title;
+
+        // Next cards say so, since a shared link to unreleased docs should not pass for stable.
+        const kicker = ['DOCS', version.latest ? undefined : version.label, group ?? (version.latest ? version.label : undefined)]
+            .filter(Boolean)
+            .join(' · ')
+            .toUpperCase();
+        const path = `docs/${version.latest ? '' : `${version.id}/`}${guide.data.slug}`;
+        const page = `/${path.replace(/\/?index$/, '')}/`;
+
+        images.push(brand(path, kicker, title, guide.data.description, page));
+    }
+
+    for (const page of ['changelog', 'roadmap'] as const) {
+        if (site.features[page]) {
+            const title = page === 'changelog' ? 'Changelog' : 'Roadmap';
+
+            images.push(brand(page, 'KRABB', title, `The Krabb ${page}.`, `/${page}/`));
+        }
+    }
+
+    return images;
+}
