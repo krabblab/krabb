@@ -370,6 +370,16 @@ a:hover .arrow-back {
     line-height: 1.75;
 }
 
+/* A root document, such as the privacy policy, keeps its title in the text. */
+.prose h1 {
+    font-family: var(--font-display);
+    letter-spacing: -0.025em;
+    color: var(--ink);
+    font-size: clamp(2.25rem, 3.6vw, 3.25rem);
+    line-height: 1.1;
+    margin: 0 0 .875rem;
+}
+
 .prose h2 {
     font-family: var(--font-display);
     letter-spacing: -0.02em;
