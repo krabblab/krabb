@@ -1,0 +1,106 @@
+name: Sync
+# Manual runs get a conventional title; blank keeps GitHub's commit title.
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' && 'ci: bring main into next' || '' }}
+
+# Fixes land on main, the current release; next grows the coming one. Each push to main is
+# merged into next so a fix is never lost there. A clean merge is pushed as a merge commit,
+# never squashed, so the two branches keep one history and later merges stay small. A conflict
+# opens a pull request for a maintainer to resolve by hand.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Merges take turns: each brings all of main, so a newer one waiting replaces nothing lost.
+concurrency:
+  group: sync-next
+  cancel-in-progress: false
+
+jobs:
+  next:
+    name: Next
+    runs-on: ubuntu-latest
+
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+        with:
+          ref: next
+          fetch-depth: 0
+
+      - name: Merge Main
+        id: merge
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          if git merge-base --is-ancestor origin/main HEAD; then
+            echo "next already holds main."
+            echo "result=current" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if git merge --no-ff --no-edit -m "chore: bring main's fixes into next" origin/main; then
+            echo "result=merged" >> "$GITHUB_OUTPUT"
+          else
+            git merge --abort
+            echo "result=conflict" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A push with the workflow's token starts no other workflow, so CI is asked for directly:
+      # the fixes and next's work have never been tested together before this merge.
+      - name: Push And Test
+        if: steps.merge.outputs.result == 'merged'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git push origin HEAD:next; then
+            gh workflow run main.yml --repo "$GITHUB_REPOSITORY" --ref next
+          else
+            echo "result=refused" >> "$GITHUB_ENV"
+          fi
+
+      - name: Ask For A Hand Merge
+        if: steps.merge.outputs.result == 'conflict' || env.result == 'refused'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BODY: |
+            ## Label
+
+            - [x] **Chore**
+
+            ## Linked Issues
+
+            Refs #858
+
+            ## Solution
+
+            The Sync workflow could not merge `main` into `next` by itself. Merge it locally with
+            a merge commit, never a squash, so the branches keep one history:
+
+            ```sh
+            git fetch origin
+            git switch next
+            git merge origin/main
+            # resolve, commit, then:
+            git push origin next
+            ```
+
+            This pull request closes on its own once `next` holds `main`.
+        run: |
+          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --head main --base next --state open --json number --jq 'length')
+
+          if [ "$open" = "0" ]; then
+            gh pr create --repo "$GITHUB_REPOSITORY" --head main --base next \
+              --title "chore: bring main's fixes into next" --body "$BODY"
+          fi
