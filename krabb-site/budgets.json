@@ -19,7 +19,7 @@
         "score": 1,
         "largestContentfulPaint": 1500,
         "cumulativeLayoutShift": 0,
-        "totalBlockingTime": 0
+        "totalBlockingTime": 50
     },
     "renderer": 12288,
     "ogImage": 307200
