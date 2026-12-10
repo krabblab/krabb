@@ -198,6 +198,7 @@ def target(args, default):
     Fixes target the default branch and features the next release's branch, so a contribution
     can name its base; without one, nothing changes for existing runs.
     """
+
     return getattr(args, 'base', None) or default
 
 
