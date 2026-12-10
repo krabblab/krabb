@@ -17,7 +17,7 @@ jobs:
   # Shared runners vary from run to run, so the report is a trend to compare between commits,
   # never a published resource claim; published numbers come from fixed reference hardware.
   baseline:
-    name: Krabb (x86_64-unknown-linux-gnu)
+    name: Krabb
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
