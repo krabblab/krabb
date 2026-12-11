@@ -188,6 +188,73 @@ fn validates_archive_roots_and_contents() {
     let _ = fs::remove_dir_all(root);
 }
 
+/// A ustar header for a regular file NAME of SIZE bytes, owned by OWNER.
+#[cfg(unix)]
+fn tar_header(name: &str, size: u64, owner: &str) -> [u8; 512] {
+    let mut block = [0_u8; 512];
+    let size = format!("{size:011o}\0");
+
+    let fields: [(usize, &[u8]); 12] = [
+        (0, name.as_bytes()),
+        (100, b"0000644\0"),
+        (108, b"0000000\0"),
+        (116, b"0000000\0"),
+        (124, size.as_bytes()),
+        (136, b"00000000000\0"),
+        (148, b"        "),
+        (156, b"0"),
+        (257, b"ustar\0"),
+        (263, b"00"),
+        (265, owner.as_bytes()),
+        (297, b"group"),
+    ];
+
+    for (offset, value) in fields {
+        block[offset..offset + value.len()].copy_from_slice(value);
+    }
+
+    let sum = block.iter().map(|byte| u32::from(*byte)).sum::<u32>();
+
+    block[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    block
+}
+
+#[cfg(unix)]
+#[test]
+fn archive_bounds_count_entries_whose_owner_reads_as_a_date() {
+    use crate::{ARCHIVE_EXPANDED, archive_bounds, tar_size};
+    use std::io::Write;
+
+    let root = test_root("archive-owner");
+    let archive = root.join("crafted.tar");
+    let size = ARCHIVE_EXPANDED + 1;
+
+    fs::create_dir_all(&root).unwrap();
+
+    let mut file = fs::File::create(&archive).unwrap();
+
+    // GNU tar and bsdtar print the owner as written, so a size and a date can stand inside it.
+    file.write_all(&tar_header("big", size, "0 2020-01-01 0 Jan 1 2020")).unwrap();
+
+    // The entry's data stays a hole, so the archive is large only on paper.
+    file.set_len(512 + size.div_ceil(512) * 512 + 1024).unwrap();
+
+    drop(file);
+
+    let refused = archive_bounds(&archive).unwrap_err();
+
+    assert!(refused.to_string().contains("size limits"), "{refused}");
+
+    assert_eq!(
+        tar_size(&["-rw-r--r--", "0", "Jan", "wheel", "3", "Dec", "11", "09:59", "a"]),
+        Some(3)
+    );
+
+    assert_eq!(tar_size(&["-rw-r--r--", "root/root", "3", "2026-12-11", "09:59", "a"]), Some(3));
+
+    let _ = fs::remove_dir_all(root);
+}
+
 #[cfg(unix)]
 #[test]
 fn rejects_archive_links_before_extraction() {
