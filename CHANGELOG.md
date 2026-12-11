@@ -68,6 +68,7 @@ Semantic Versioning.
 - File tools refuse `.git` and `.krabb` in every spelling a case-insensitive file system accepts.
 - On a macOS system install, launchd no longer opens the daemon's log file as root.
 - A computer session opened on the isolated desktop never falls back to the real one.
+- Ollama keeps every tool call of a streamed reply, wherever it places their index.
 - Plugin archives whose owner names look like dates no longer slip past the unpacked size limit.
 
 ## [0.1.0] - 2026-12-05

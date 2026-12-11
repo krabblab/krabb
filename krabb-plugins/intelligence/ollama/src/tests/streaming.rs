@@ -283,3 +283,58 @@ async fn multiple_tools_preserve_explicit_indexes_and_implicit_positions() {
         .await;
     }
 }
+
+#[tokio::test]
+async fn tool_calls_in_separate_chunks_are_all_kept() {
+    let read = json!({"name": "read", "arguments": {"path": "first.txt"}});
+    let write = json!({"name": "write", "arguments": {"path": "second.txt", "content": "two"}});
+
+    let mut inside_read = read.clone();
+    let mut inside_write = write.clone();
+
+    inside_read["index"] = json!(0);
+    inside_write["index"] = json!(1);
+
+    let expected = [
+        ("read", json!({"path": "first.txt"})),
+        ("write", json!({"path": "second.txt", "content": "two"})),
+    ];
+
+    // The index inside `function`, and no index at all, each call in its own chunk.
+    for (first, second) in [(inside_read, inside_write), (read.clone(), write.clone())] {
+        let frames = [
+            json!({"message": {"tool_calls": [{"function": first}]}, "done": false}),
+            json!({"message": {"tool_calls": [{"function": second}]}, "done": false}),
+            json!({"done": true}),
+        ];
+
+        let body: String = frames.iter().map(|frame| format!("{frame}\n")).collect();
+
+        contract::ordered_tools::<Provider>(&body, "", &expected).await;
+    }
+
+    // Snapshots resend every call so far, and each stays once.
+    let frames = [
+        json!({"message": {"tool_calls": [{"function": read}]}, "done": false}),
+        json!({"message": {"tool_calls": [{"function": read}, {"function": write}]}, "done": false}),
+        json!({"message": {"tool_calls": [{"function": read}, {"function": write}]}, "done": false}),
+        json!({"done": true}),
+    ];
+
+    let body: String = frames.iter().map(|frame| format!("{frame}\n")).collect();
+
+    contract::ordered_tools::<Provider>(&body, "", &expected).await;
+}
+
+#[tokio::test]
+async fn identical_calls_in_one_chunk_stay_apart() {
+    let read = json!({"function": {"name": "read", "arguments": {"path": "a"}}});
+
+    let frames =
+        [json!({"message": {"tool_calls": [read, read]}, "done": false}), json!({"done": true})];
+
+    let body: String = frames.iter().map(|frame| format!("{frame}\n")).collect();
+    let expected = [("read", json!({"path": "a"})), ("read", json!({"path": "a"}))];
+
+    contract::ordered_tools::<Provider>(&body, "", &expected).await;
+}

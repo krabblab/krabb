@@ -105,7 +105,10 @@ async fn thinking_and_changed_tools_count_as_progress_but_never_extend_total_tim
 
     let result = response.result.unwrap();
 
-    assert_eq!(result["events"][0]["args"]["path"], "second");
+    // A different call in a later chunk is a new one, and counts as progress as before.
+
+    assert_eq!(result["events"][0]["args"]["path"], "first");
+    assert_eq!(result["events"][1]["args"]["path"], "second");
     assert!(!result.to_string().contains("private computation"));
 
     let frames = (0..11)
