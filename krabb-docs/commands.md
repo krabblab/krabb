@@ -1328,7 +1328,7 @@ Running `krabb-daemon` without these flags stays in the foreground. `--help` and
 print and exit, the version with the same build commit as `krabb --version`, and any other
 argument is refused.
 
-[Workflows](workflows.md) covers platform setup.
+[Installation](installation.md) covers platform setup.
 
 ### System Service
 

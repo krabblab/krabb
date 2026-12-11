@@ -76,10 +76,11 @@ Then set it up:
 krabb init
 ```
 
-`krabb init` guides you through five steps: the home, an intelligence provider, a
-personality, where you talk to your Krabb, and the background service. Run only the
-steps you need, such as `krabb init provider`, and run it again any time to continue
-or change one. `krabb status` lists each plugin's state and the next command to run.
+`krabb init` guides you through six steps: the home, an intelligence provider, a
+security preset, a personality, where you talk to your Krabb, and the background
+service. Run only the steps you need, such as `krabb init provider`, and run it again
+any time to continue or change one. `krabb status` lists each plugin's state and the
+next command to run.
 
 If you chose Terminal during `krabb init`, send your first message once the service
 is running:
@@ -119,8 +120,8 @@ anything else waits for your approval. File access stays inside the workspace, a
 commands can run in a Docker or Podman sandbox. The [safety guide](krabb-docs/safety.md)
 explains each limit.
 
-The [first-run guide](krabb-docs/workflows.md#first-run) covers provider choice,
-backups, and upgrades. To remove Krabb, run the
+The [installation guide](krabb-docs/installation.md) walks through each setup step, and
+[Workflows](krabb-docs/workflows.md) covers backups and upgrades. To remove Krabb, run the
 [uninstall script](krabb-docs/workflows.md#uninstall); it keeps your data unless you
 purge it. [Storage](krabb-docs/storage.md) lists where
 Krabb keeps its data, and [Troubleshooting](krabb-docs/troubleshooting.md) helps
@@ -168,7 +169,7 @@ Use the [documentation home](krabb-docs/README.md) for product guides and the
 [technical handbook](krabb-handbook/README.md) for how Krabb is built.
 Common starting points:
 
-- [First Run](krabb-docs/workflows.md)
+- [Installation](krabb-docs/installation.md)
 - [Provider Setup](krabb-docs/providers.md)
 - [Configuration](krabb-docs/configuration.md)
 - [Visibility And Worktrees](krabb-docs/sharing.md)

@@ -18,6 +18,20 @@ test.describe('docs', () => {
         await expect(page).toHaveURL(/\/docs\/workflows\/$/);
     });
 
+    test('Get Started opens the installation guide, first after the docs overview', async ({ page }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto('/');
+        await page.getByRole('link', { name: 'Get Started' }).first().click();
+
+        await expect(page).toHaveURL(/\/docs\/installation\/$/);
+        await expect(page.getByRole('heading', { level: 1 })).toHaveText('Installation');
+
+        const guides = page.getByRole('navigation', { name: 'Guides' }).getByRole('link');
+
+        await expect(guides.nth(0)).toHaveText('Overview');
+        await expect(guides.nth(1)).toHaveText('Installation');
+    });
+
     test('the latest version also answers at its own prefix', async ({ page }) => {
         const response = await page.goto('/docs/v0.1/workflows/');
 

@@ -1,60 +1,24 @@
 # Workflows
 
-Use these workflows to set up, operate, and update a Krabb installation.
+Use these workflows once Krabb is installed and set up, as [Installation](installation.md)
+shows: run it in the background, update it, back it up, install it another way, or remove
+it.
 
 ## Table Of Contents
 
-- [First Run](#first-run)
-- [Manual Download](#manual-download)
-- [Local Development](#local-development)
+- [Set Up By Hand](#set-up-by-hand)
 - [Background Service](#background-service)
-- [Optional Worktrees](#optional-worktrees)
-- [Session Operations](#session-operations)
 - [Updates](#updates)
 - [Backup And Restore](#backup-and-restore)
+- [Session Operations](#session-operations)
+- [Optional Worktrees](#optional-worktrees)
+- [Install Options](#install-options)
 - [Uninstall](#uninstall)
 
-## First Run
+## Set Up By Hand
 
-1. Install the CLI and daemon with the command in the [README](../README.md#get-started).
-2. Run the guided setup, then check every part.
-
-   ```sh
-   krabb init
-   krabb status
-   ```
-
-If a reply does not arrive, start with
-[Troubleshooting](troubleshooting.md#check-the-installation).
-
-### What The Installer Does
-
-- Verifies the release checksum.
-- Places `krabb` and `krabb-daemon` in `~/.local/bin`, or `%LOCALAPPDATA%\Krabb\bin` on
-  Windows.
-- On Windows, adds its folder to your user `PATH`. Elsewhere, it prints the line to add
-  when the folder is missing from `PATH`.
-
-| Installer | Installs |
-| --- | --- |
-| The one attached to a release | That release. |
-| The one on `main` | The newest stable release. |
-
-| Variable | Effect |
-| --- | --- |
-| `KRABB_VERSION` | Pin another release, with or without the leading `v`. |
-| `KRABB_PREFIX` | Choose another install location. |
-
-> [!IMPORTANT]
-> These variables must reach the installer: put them after the pipe, as in
-> `curl … | KRABB_VERSION=0.1.0 sh`, or export them first.
-
-Platforms without a complete row in [Compatibility](../COMPATIBILITY.md) are experimental.
-
-### What `krabb init` Does
-
-`krabb init` installs and sets up a provider and a channel, then the background service. To
-do the same by hand:
+`krabb init` installs and sets up a provider and a channel, then the background service.
+To do the same step by step:
 
 1. Install the plugins. `krabb plugin install` downloads the newest compatible version of
    each official plugin from the plugin index, and verifies it.
@@ -94,6 +58,162 @@ do the same by hand:
 
 Configuration, conversations, credentials, and plugins live in `KRABB_HOME`.
 [Storage](storage.md) lists every location.
+
+## Background Service
+
+```sh
+krabb service install
+krabb service start
+krabb service status
+```
+
+| To | Run |
+| --- | --- |
+| Replace an existing definition | `krabb service install --force` |
+| Stop it before changing binaries or environment values | `krabb service stop` |
+| Unregister the definition | `krabb service uninstall -y` |
+
+Pending worktree cleanup is reported for the next daemon start.
+
+## Updates
+
+| To | Run |
+| --- | --- |
+| Move the CLI, daemon, and service to the newest release on its [channel](#release-channels), with any official plugin the new host can no longer load | `krabb update` |
+| Return to the kept recovery point | `krabb update --rollback` |
+| Get new plugin versions | `krabb plugin update` |
+
+[Updates](commands.md#updates) covers the preview, the recovery point, and the limits.
+
+### Update Policy
+
+| `update` | Effect |
+| --- | --- |
+| `"check"` | Observe source changes. |
+| `"prompt"` | Require an explicit update command. |
+| `"auto"` | Staged updates at startup. |
+
+> [!TIP]
+> In production, keep explicit Git revisions pinned, and review permission changes before
+> you accept an update.
+
+### Upgrades And Downgrades
+
+The installer refuses to install over an existing Krabb, so every upgrade goes through
+`krabb update`, which keeps a recovery point and restarts the service.
+
+To move to a version `krabb update` does not offer, such as an older one,
+[uninstall](#uninstall) Krabb, which keeps your home, and install that release.
+
+> [!WARNING]
+> That path keeps no recovery point, so back up first.
+
+## Backup And Restore
+
+### Back Up
+
+| To | Run |
+| --- | --- |
+| Create a backup, even while Krabb runs | `krabb backup create` |
+| Check a backup | `krabb backup verify <folder>` |
+| Carry credentials to another machine, under a passphrase | Add `--include-secrets` |
+| Restore later without downloading plugins | Add `--offline` |
+
+> [!WARNING]
+> Treat a backup as private: it holds your conversations and settings.
+
+Without `--include-secrets`, run `krabb <plugin> setup` again after restoring on another
+machine. Secrets kept in the OS keyring, and a key file Windows sealed for this machine, do
+not travel.
+
+### Restore
+
+1. Stop the service.
+
+   ```sh
+   krabb service stop
+   ```
+
+2. Restore the backup.
+
+   ```sh
+   krabb backup restore <folder>
+   ```
+
+3. Start the service again.
+
+A backup from an older release is migrated on first start. One from a newer release is
+refused without changes. [Backup And Restore](commands.md#backup-and-restore) covers what a
+backup holds.
+
+## Session Operations
+
+```sh
+krabb session new telegram-123 --model gpt-4o-mini
+krabb session list
+krabb session show telegram-123
+krabb session model telegram-123 gpt-4o-mini
+krabb session cancel telegram-123
+```
+
+- Session listings are bounded summaries. Use `session show` for one transcript.
+- Delete only idle sessions, after reviewing their worktree state.
+
+## Optional Worktrees
+
+Ordinary chats use the plain workspace with ownership filtering, and need no Git setup.
+Outgoing visibility grants are explicit. See [Visibility And Worktrees](sharing.md).
+
+To enforce worktree isolation for every conversation on an integration:
+
+1. Run setup for a channel, or for a client.
+
+   ```sh
+   krabb worktree setup discord --force
+   # Or, for a client:
+   krabb worktree setup tui --client --force
+   ```
+
+2. Review the displayed root and confirm.
+
+Setup creates a managed empty Git baseline under `data/workspaces` if needed, keeps the plain
+workspace, and restarts the daemon.
+
+- New worktrees start from the committed baseline files.
+- Worktrees cover direct messages as well as groups.
+- Tools that cannot enforce the filesystem boundary are turned off.
+
+To go back to ordinary conversation storage, run `krabb worktree disable discord --force`.
+Old worktree files stay available for manual transfer or later reuse.
+
+## Install Options
+
+[Installation](installation.md) uses the installer on `main`, which installs the newest
+stable release. This section covers what it does, and the other ways to install.
+
+### What The Installer Does
+
+- Verifies the release checksum.
+- Places `krabb` and `krabb-daemon` in `~/.local/bin`, or `%LOCALAPPDATA%\Krabb\bin` on
+  Windows.
+- On Windows, adds its folder to your user `PATH`. Elsewhere, it prints the line to add
+  when the folder is missing from `PATH`.
+
+| Installer | Installs |
+| --- | --- |
+| The one attached to a release | That release. |
+| The one on `main` | The newest stable release. |
+
+| Variable | Effect |
+| --- | --- |
+| `KRABB_VERSION` | Pin another release, with or without the leading `v`. |
+| `KRABB_PREFIX` | Choose another install location. |
+
+> [!IMPORTANT]
+> These variables must reach the installer: put them after the pipe, as in
+> `curl … | KRABB_VERSION=0.1.0 sh`, or export them first.
+
+Platforms without a complete row in [Compatibility](../COMPATIBILITY.md) are experimental.
 
 ### Pinned Installs
 
@@ -165,7 +285,7 @@ instead of its newest one.
 > [!WARNING]
 > CI does not test mainline and next installations. They are a testing tool.
 
-## Manual Download
+### Manual Download
 
 Each release on [GitHub Releases](https://github.com/krabblab/krabb/releases) publishes:
 
@@ -240,7 +360,7 @@ Then:
 Run `krabb init`. The binaries end up where the install scripts put them, so `krabb update`
 works the same way afterwards.
 
-## Local Development
+### Local Development
 
 ```sh
 cargo build -p krabb-plugin-telegram --locked
@@ -260,133 +380,6 @@ krabb doctor
   daemon or pausing other conversations. Inactive plugins stay inactive.
 
 [Development](../krabb-handbook/development.md) covers formatting, coverage, and CI.
-
-## Background Service
-
-```sh
-krabb service install
-krabb service start
-krabb service status
-```
-
-| To | Run |
-| --- | --- |
-| Replace an existing definition | `krabb service install --force` |
-| Stop it before changing binaries or environment values | `krabb service stop` |
-| Unregister the definition | `krabb service uninstall -y` |
-
-Pending worktree cleanup is reported for the next daemon start.
-
-## Optional Worktrees
-
-Ordinary chats use the plain workspace with ownership filtering, and need no Git setup.
-Outgoing visibility grants are explicit. See [Visibility And Worktrees](sharing.md).
-
-To enforce worktree isolation for every conversation on an integration:
-
-1. Run setup for a channel, or for a client.
-
-   ```sh
-   krabb worktree setup discord --force
-   # Or, for a client:
-   krabb worktree setup tui --client --force
-   ```
-
-2. Review the displayed root and confirm.
-
-Setup creates a managed empty Git baseline under `data/workspaces` if needed, keeps the plain
-workspace, and restarts the daemon.
-
-- New worktrees start from the committed baseline files.
-- Worktrees cover direct messages as well as groups.
-- Tools that cannot enforce the filesystem boundary are turned off.
-
-To go back to ordinary conversation storage, run `krabb worktree disable discord --force`.
-Old worktree files stay available for manual transfer or later reuse.
-
-## Session Operations
-
-```sh
-krabb session new telegram-123 --model gpt-4o-mini
-krabb session list
-krabb session show telegram-123
-krabb session model telegram-123 gpt-4o-mini
-krabb session cancel telegram-123
-```
-
-- Session listings are bounded summaries. Use `session show` for one transcript.
-- Delete only idle sessions, after reviewing their worktree state.
-
-## Updates
-
-| To | Run |
-| --- | --- |
-| Move the CLI, daemon, and service to the newest release on its [channel](#release-channels), with any official plugin the new host can no longer load | `krabb update` |
-| Return to the kept recovery point | `krabb update --rollback` |
-| Get new plugin versions | `krabb plugin update` |
-
-[Updates](commands.md#updates) covers the preview, the recovery point, and the limits.
-
-### Update Policy
-
-| `update` | Effect |
-| --- | --- |
-| `"check"` | Observe source changes. |
-| `"prompt"` | Require an explicit update command. |
-| `"auto"` | Staged updates at startup. |
-
-> [!TIP]
-> In production, keep explicit Git revisions pinned, and review permission changes before
-> you accept an update.
-
-### Upgrades And Downgrades
-
-The installer refuses to install over an existing Krabb, so every upgrade goes through
-`krabb update`, which keeps a recovery point and restarts the service.
-
-To move to a version `krabb update` does not offer, such as an older one,
-[uninstall](#uninstall) Krabb, which keeps your home, and install that release.
-
-> [!WARNING]
-> That path keeps no recovery point, so back up first.
-
-## Backup And Restore
-
-### Back Up
-
-| To | Run |
-| --- | --- |
-| Create a backup, even while Krabb runs | `krabb backup create` |
-| Check a backup | `krabb backup verify <folder>` |
-| Carry credentials to another machine, under a passphrase | Add `--include-secrets` |
-| Restore later without downloading plugins | Add `--offline` |
-
-> [!WARNING]
-> Treat a backup as private: it holds your conversations and settings.
-
-Without `--include-secrets`, run `krabb <plugin> setup` again after restoring on another
-machine. Secrets kept in the OS keyring, and a key file Windows sealed for this machine, do
-not travel.
-
-### Restore
-
-1. Stop the service.
-
-   ```sh
-   krabb service stop
-   ```
-
-2. Restore the backup.
-
-   ```sh
-   krabb backup restore <folder>
-   ```
-
-3. Start the service again.
-
-A backup from an older release is migrated on first start. One from a newer release is
-refused without changes. [Backup And Restore](commands.md#backup-and-restore) covers what a
-backup holds.
 
 ## Uninstall
 
