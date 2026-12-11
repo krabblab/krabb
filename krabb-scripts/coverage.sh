@@ -4,6 +4,9 @@ set -euo pipefail
 packages=(
     krabb
     krabb-core
+    krabb-bridge
+    krabb-desktop
+    krabb-log
     krabb-openai
     krabb-date
     krabb-http

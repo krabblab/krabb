@@ -105,9 +105,10 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust Toolchain
-        uses: dtolnay/rust-toolchain@1.100
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100
 
         with:
+          toolchain: "1.100"
           targets: ${{ matrix.target }}
 
       # Cargo refreshes the workspace entries in Cargo.lock, so the locked build accepts it.
