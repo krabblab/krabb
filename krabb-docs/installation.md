@@ -24,8 +24,12 @@ You need:
 | An OpenAI, Anthropic, Gemini, or OpenRouter account | That provider | Its API key |
 | A ChatGPT subscription | Codex | A ChatGPT sign-in, with the [Codex CLI](https://github.com/openai/codex) installed |
 | An Ollama Cloud account | Ollama Cloud | Its API key |
-| Ollama running on this machine | Ollama Local | Nothing |
-| llama.cpp, vLLM, LM Studio, or another OpenAI-compatible server | Local Server | Nothing when it runs on its usual port; otherwise its address |
+| Ollama running on this machine | Ollama Local | Nothing: press Enter at each question |
+| llama.cpp, vLLM, LM Studio, or another OpenAI-compatible server | Local Server | Nothing when it runs on its usual port: press Enter at each question |
+
+- Optionally, a chat app to talk in. The terminal needs nothing. For Telegram, Discord,
+  Slack, WhatsApp, or Signal, create the bot or account first, as
+  [Channels](providers.md#channels) shows for each one.
 
 > [!TIP]
 > If you are unsure, take a hosted provider: it needs only a key and runs on any machine. A
@@ -71,17 +75,17 @@ Run the guided setup:
 krabb init
 ```
 
-It walks through six steps. Move through choices with the arrow keys and press Enter to
-pick one.
+It walks through six steps, each under its own heading on screen. Move through choices with
+the arrow keys and press Enter to pick one.
 
 | Step | It Asks | For A First Run |
 | --- | --- | --- |
 | Home | Nothing. It creates the folder where Krabb keeps its settings, chats, and credentials. | Nothing to choose. |
-| Provider | Which provider, its key or sign-in, and a model. | The provider you picked [above](#before-you-start). Press Enter to keep the suggested model. |
-| Preset | How much Krabb may do without asking you. | Keep `restricted`: Krabb only chats. Choose `standard` when you want it to edit files in its workspace and ask before anything else. |
+| Intelligence | Which provider, its key or sign-in, and a model. | The provider you picked [above](#before-you-start). Press Enter to keep the suggested model. |
+| Security | How much Krabb may do without asking you. | Keep `restricted`: Krabb only chats. Choose `standard` when you want it to edit files in its workspace and ask before anything else. Any preset but `restricted` then asks about admin rights: keep No. |
 | Personality | Whether to give your Krabb a name and a voice, in eight short questions. | Answer them, or skip and run `krabb hatch` later. |
-| Channel | Where you talk to your Krabb. | Terminal, the simplest start. Telegram, Discord, Slack, WhatsApp, and Signal ask for a bot token or account, as [Channels](providers.md#channels) explains. |
-| Service | Whether to keep Krabb running in the background. | Yes, so it answers without a terminal open. |
+| Conversations | Where you talk to your Krabb. | Terminal, the simplest start. A chat app asks for the bot token or account you created, then whether to change what a role may do: pick Keep these defaults. |
+| Service | Whether to keep Krabb running in the background. | Yes. Krabb answers only while it runs. If you skip it, run `krabb init service` later. |
 
 The guide ends by saying your Krabb is ready, or with the one command that fixes what is
 missing.
@@ -105,7 +109,7 @@ krabb tui --once "Hello"
 ```
 
 With a chat channel, send your bot a direct message. Groups first need an `allow` entry in
-the [channel policy](configuration.md#channel-policy).
+the [channel policy](configuration.md#who-can-talk).
 
 ## Check Everything
 
@@ -115,7 +119,7 @@ krabb status
 
 `krabb status` lists each part of Krabb and its state. When a part is not `ready`, it shows
 the command to run next. If a reply does not arrive, run the checks below and follow
-[Troubleshooting](troubleshooting.md).
+[Troubleshooting](troubleshooting.md#check-the-installation).
 
 ```sh
 krabb doctor

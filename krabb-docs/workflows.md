@@ -1,63 +1,19 @@
 # Workflows
 
 Use these workflows once Krabb is installed and set up, as [Installation](installation.md)
-shows: run it in the background, update it, back it up, install it another way, or remove
-it.
+shows: run it in the background, update it, back it up, set it up without the guide,
+install it another way, or remove it.
 
 ## Table Of Contents
 
-- [Set Up By Hand](#set-up-by-hand)
 - [Background Service](#background-service)
 - [Updates](#updates)
 - [Backup And Restore](#backup-and-restore)
 - [Session Operations](#session-operations)
 - [Optional Worktrees](#optional-worktrees)
+- [Set Up By Hand](#set-up-by-hand)
 - [Install Options](#install-options)
 - [Uninstall](#uninstall)
-
-## Set Up By Hand
-
-`krabb init` installs and sets up a provider and a channel, then the background service.
-To do the same step by step:
-
-1. Install the plugins. `krabb plugin install` downloads the newest compatible version of
-   each official plugin from the plugin index, and verifies it.
-
-   ```sh
-   krabb plugin install <intelligence> <channel>
-   ```
-
-2. Set each one up. `krabb plugin setup` explains each field and checks values before saving
-   them.
-
-   ```sh
-   krabb plugin setup <id>
-   ```
-
-3. Start the daemon.
-
-   ```sh
-   krabb-daemon
-   ```
-
-4. Keep the daemon in the foreground until replies and acknowledgements work, then move it
-   to the [background service](#background-service).
-
-| For | Choose |
-| --- | --- |
-| Remote inference | A hosted provider: `openai`, `anthropic`, `gemini`, or `openrouter`. |
-| A local model | `ollama`, or `local` for vLLM, llama.cpp, LM Studio, and other compatible servers. Local inference needs its own memory and CPU, described in [Resources](resources.md). |
-
-[Providers](providers.md) covers credentials and default models.
-
-### Status
-
-`krabb status` lists each plugin as `needs setup`, `configured`, `missing program`,
-`failed to start`, or `ready`, with the step to take next.
-[Status And Health](commands.md#status-and-health) explains each state.
-
-Configuration, conversations, credentials, and plugins live in `KRABB_HOME`.
-[Storage](storage.md) lists every location.
 
 ## Background Service
 
@@ -186,10 +142,54 @@ workspace, and restarts the daemon.
 To go back to ordinary conversation storage, run `krabb worktree disable discord --force`.
 Old worktree files stay available for manual transfer or later reuse.
 
+## Set Up By Hand
+
+`krabb init` installs and sets up a provider and a channel, then the background service.
+To do the same step by step:
+
+1. Install the plugins. `krabb plugin install` downloads the newest compatible version of
+   each official plugin from the plugin index, and verifies it.
+
+   ```sh
+   krabb plugin install <intelligence> <channel>
+   ```
+
+2. Set each one up. `krabb plugin setup` explains each field and checks values before saving
+   them.
+
+   ```sh
+   krabb plugin setup <id>
+   ```
+
+3. Start the daemon.
+
+   ```sh
+   krabb-daemon
+   ```
+
+4. Keep the daemon in the foreground until replies and acknowledgements work, then move it
+   to the [background service](#background-service).
+
+| For | Choose |
+| --- | --- |
+| Remote inference | A hosted provider: `openai`, `anthropic`, `gemini`, or `openrouter`. |
+| A local model | `ollama`, or `local` for vLLM, llama.cpp, LM Studio, and other compatible servers. Local inference needs its own memory and CPU, described in [Resources](resources.md). |
+
+[Providers](providers.md) covers credentials and default models.
+
+### Status
+
+`krabb status` lists each plugin as `needs setup`, `configured`, `missing program`,
+`failed to start`, or `ready`, with the step to take next.
+[Status And Health](commands.md#status-and-health) explains each state.
+
+Configuration, conversations, credentials, and plugins live in `KRABB_HOME`.
+[Storage](storage.md) lists every location.
+
 ## Install Options
 
-[Installation](installation.md) uses the installer on `main`, which installs the newest
-stable release. This section covers what it does, and the other ways to install.
+[Installation](installation.md) uses the krabb.sh installer, which installs the newest stable
+release. This section covers what it does, and the other ways to install.
 
 ### What The Installer Does
 
@@ -202,7 +202,7 @@ stable release. This section covers what it does, and the other ways to install.
 | Installer | Installs |
 | --- | --- |
 | The one attached to a release | That release. |
-| The one on `main` | The newest stable release. |
+| The one at krabb.sh | The newest stable release. |
 
 | Variable | Effect |
 | --- | --- |
@@ -218,7 +218,7 @@ Platforms without a complete row in [Compatibility](../COMPATIBILITY.md) are exp
 ### Pinned Installs
 
 To pin exactly what you install, as in CI, scripts, or a fleet of machines, use the
-installer attached to that release instead of the one on `main`, with your release in place
+installer attached to that release instead of the one at krabb.sh, with your release in place
 of `v0.1.0`. It installs that release without `KRABB_VERSION`, and the release's `SHA256SUMS`
 covers it.
 
@@ -235,7 +235,7 @@ irm https://github.com/krabblab/krabb/releases/download/v0.1.0/install.ps1 | iex
 > which keeps your home.
 
 > [!TIP]
-> Otherwise, prefer the installer on `main`: it carries every installer fix and installs any
+> Otherwise, prefer the krabb.sh installer: it carries every installer fix and installs any
 > release, while a release's own copy keeps the installer that release shipped with.
 
 ### Release Channels
@@ -400,8 +400,7 @@ irm https://krabb.sh/uninstall.ps1 | iex
 Each release with attached installers also attaches its uninstallers, so you can run the one
 from your release instead, such as
 `https://github.com/krabblab/krabb/releases/download/v<version>/uninstall.sh` or
-`uninstall.ps1`. The commands above use the scripts on `main`, which carry every installer
-fix.
+`uninstall.ps1`. The commands above use the scripts at krabb.sh, which carry every installer fix.
 
 To remove a single plugin instead, run `krabb plugin uninstall <id> -y`, which also removes
 its saved secrets and its sharing grants.

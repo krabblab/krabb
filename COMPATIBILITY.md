@@ -33,5 +33,6 @@ passed. Track individual crates and plugins in the
 | x86_64       | [x]   | [x]    | [x]          | [x]     | [x]    | [x]     |
 | aarch64      | [x]   | [x]    | [x]          | [x]     | [x]    | [x]     |
 
-See [workflows](krabb-docs/workflows.md), [providers](krabb-docs/providers.md),
-[commands](krabb-docs/commands.md), and [safety](krabb-docs/safety.md) for instructions.
+See [installation](krabb-docs/installation.md), [workflows](krabb-docs/workflows.md),
+[providers](krabb-docs/providers.md), [commands](krabb-docs/commands.md), and
+[safety](krabb-docs/safety.md) for instructions.
