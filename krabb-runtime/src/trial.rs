@@ -75,14 +75,14 @@ pub(crate) fn health(
 ) -> Result<(), PluginError> {
     #[cfg(unix)]
     if !runnable(krabb_file::system(), crate::access::superuser()) {
-        eprintln!(
-            "Plugin {id} is checked when the service starts it, since root does not run plugins \
-             on a system install."
-        );
-
-        return Ok(());
+        return delegate(root, &path, id);
     }
 
+    local(root, path, id, config)
+}
+
+/// Runs the start check in this process.
+fn local(root: &Path, path: PathBuf, id: &str, config: &Config) -> Result<(), PluginError> {
     let root = root.to_path_buf();
     let id = id.to_owned();
     let config = config.clone();
@@ -101,11 +101,253 @@ pub(crate) fn health(
     .map_err(|_| "Plugin start check panicked.")?
 }
 
-/// Whether this process may run a start check. An administrator's update of a system install
-/// keeps root, and root runs no program from the plugin folders the service account owns.
+/// Whether this process may run a start check itself. An administrator's update of a system
+/// install keeps root, and root runs no program from the plugin folders the service account
+/// owns, so the service account runs the check instead.
 #[cfg(unix)]
 fn runnable(system: bool, superuser: bool) -> bool {
     !(system && superuser)
+}
+
+/// The most a check run as the service account may print: one short verdict.
+#[cfg(unix)]
+const VERDICT_LIMIT: usize = 16 * 1024;
+
+/// The longest reason from that check that root repeats.
+#[cfg(unix)]
+const REASON_LIMIT: usize = 1000;
+
+/// What `krabb plugin trial` prints: why the start check failed, or nothing when it passed.
+#[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Verdict {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+/// Runs the start check of the staged image at PATH as the service account: this executable,
+/// dropped to that account, receives the image's bytes on stdin, so root opens only files it
+/// wrote itself and acts on nothing but the verdict.
+#[cfg(unix)]
+fn delegate(root: &Path, path: &Path, id: &str) -> Result<(), PluginError> {
+    use std::io::Read;
+
+    let (manifest, binary) = staged(path)?;
+
+    let home = root.as_os_str().to_owned();
+    let mut command = crate::system::account_command([
+        "plugin".as_ref(),
+        "trial".as_ref(),
+        id.as_ref(),
+        "--home".as_ref(),
+        home.as_os_str(),
+    ])?;
+
+    command.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped());
+
+    let mut child = command.spawn()?;
+    let mut input = child.stdin.take().ok_or("The start check took no input.")?;
+    let output = child.stdout.take().ok_or("The start check gave no output.")?;
+
+    // Each pipe has its own thread, so a check that stops reading or never exits cannot hold
+    // root past the deadline.
+    std::thread::spawn(move || send(&mut input, &manifest, binary));
+
+    let (sender, receiver) = std::sync::mpsc::channel();
+
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let read = output.take(VERDICT_LIMIT as u64 + 1).read_to_end(&mut bytes);
+
+        let _ = sender.send(read.map(|_| bytes));
+    });
+
+    let deadline = std::time::Instant::now() + LIMIT * 2;
+
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break Some(status);
+        }
+
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+
+            break None;
+        }
+
+        std::thread::sleep(Duration::from_millis(50));
+    };
+
+    let Some(status) = status else {
+        return Err(format!(
+            "Plugin {id} did not finish its start check within {} seconds.",
+            (LIMIT * 2).as_secs()
+        )
+        .into());
+    };
+
+    let bytes =
+        receiver.recv_timeout(Duration::from_secs(1)).ok().and_then(Result::ok).unwrap_or_default();
+
+    verdict(id, status.success(), &bytes)
+}
+
+/// The staged manifest and binary beside PATH, opened without following a link and only when
+/// this process owns each step and each file has a single name, so the account that owns the
+/// plugin folder cannot point root at another file.
+#[cfg(unix)]
+fn staged(path: &Path) -> Result<(Vec<u8>, std::fs::File), PluginError> {
+    use rustix::fs::{Mode, OFlags};
+
+    let unreadable = || -> PluginError { "The staged plugin could not be read.".into() };
+
+    let name = path.file_name().ok_or_else(unreadable)?;
+    let stage = path.parent().and_then(Path::parent).ok_or_else(unreadable)?;
+    let owner = rustix::process::geteuid().as_raw();
+
+    let directory = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let file = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+
+    let own = |opened: rustix::fd::OwnedFd, folder: bool| -> Result<_, PluginError> {
+        let stat = rustix::fs::fstat(&opened).map_err(|_| unreadable())?;
+        let kind = rustix::fs::FileType::from_raw_mode(stat.st_mode);
+
+        let expected = if folder {
+            kind == rustix::fs::FileType::Directory
+        } else {
+            kind == rustix::fs::FileType::RegularFile && stat.st_nlink == 1
+        };
+
+        if !expected || stat.st_uid != owner {
+            return Err(unreadable());
+        }
+
+        Ok(opened)
+    };
+
+    let stage = own(rustix::fs::open(stage, directory, Mode::empty())?, true)?;
+    let bin = own(rustix::fs::openat(&stage, "bin", directory, Mode::empty())?, true)?;
+    let binary = own(rustix::fs::openat(&bin, name, file, Mode::empty())?, false)?;
+    let manifest =
+        own(rustix::fs::openat(&stage, "krabb-plugin.toml", file, Mode::empty())?, false)?;
+
+    let mut bytes = Vec::new();
+
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(std::fs::File::from(manifest), MANIFEST_LIMIT + 1),
+        &mut bytes,
+    )?;
+
+    if bytes.len() as u64 > MANIFEST_LIMIT {
+        return Err("The staged plugin manifest is too large.".into());
+    }
+
+    Ok((bytes, std::fs::File::from(binary)))
+}
+
+/// Writes a plugin image as `krabb plugin trial` reads it: the manifest's length as eight
+/// little-endian bytes, the manifest, then the binary up to the end.
+#[cfg(unix)]
+fn send(
+    output: &mut impl std::io::Write,
+    manifest: &[u8],
+    mut binary: impl std::io::Read,
+) -> std::io::Result<()> {
+    output.write_all(&(manifest.len() as u64).to_le_bytes())?;
+    output.write_all(manifest)?;
+    std::io::copy(&mut binary, output)?;
+    output.flush()
+}
+
+/// Reads a plugin image `send` wrote into FOLDER as its manifest and `bin/NAME`, refusing one
+/// beyond the manifest or archive limits.
+fn receive(input: &mut impl std::io::Read, folder: &Path, name: &str) -> Result<(), PluginError> {
+    use std::io::{Read, Write};
+
+    let mut length = [0_u8; 8];
+
+    input.read_exact(&mut length)?;
+
+    let length = u64::from_le_bytes(length);
+
+    if length > MANIFEST_LIMIT {
+        return Err("The plugin manifest is too large.".into());
+    }
+
+    let mut manifest = Vec::new();
+
+    input.take(length).read_to_end(&mut manifest)?;
+
+    if manifest.len() as u64 != length {
+        return Err("The plugin manifest ended early.".into());
+    }
+
+    std::fs::write(folder.join("krabb-plugin.toml"), manifest)?;
+    std::fs::create_dir(folder.join("bin"))?;
+
+    let mut options = std::fs::OpenOptions::new();
+
+    options.write(true).create_new(true);
+
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o700);
+
+    let mut binary = options.open(folder.join("bin").join(name))?;
+    let copied = std::io::copy(&mut input.take(ARCHIVE_EXPANDED + 1), &mut binary)?;
+
+    if copied > ARCHIVE_EXPANDED {
+        return Err("The plugin binary is too large.".into());
+    }
+
+    binary.flush()?;
+
+    Ok(())
+}
+
+/// The start check `krabb plugin trial` runs as the service account on the image it receives
+/// on stdin, inside ROOT's plugin folder.
+pub(crate) fn answer(root: &Path, id: &str) -> Verdict {
+    let checked = (|| {
+        if !valid(id) {
+            return Err(PluginError::from(format!("Invalid plugin ID: {id}.")));
+        }
+
+        let config = load_config_at(root)?;
+        let image = Scratch::new(root, id)?;
+        let name = plugin_name(id);
+
+        receive(&mut std::io::stdin().lock(), &image.path, &name)?;
+
+        local(root, image.path.join("bin").join(name), id, &config)
+    })();
+
+    Verdict { error: checked.err().map(|error| sentence(error.to_string())) }
+}
+
+/// What root concludes from the check it ran as the service account: that account can change
+/// its own processes, so BYTES are read as untrusted text and only ever decide pass or fail.
+#[cfg(unix)]
+fn verdict(id: &str, exited: bool, bytes: &[u8]) -> Result<(), PluginError> {
+    let failed = || -> PluginError {
+        format!("Plugin {id}'s start check did not run as the {} account.", crate::system::ACCOUNT)
+            .into()
+    };
+
+    if !exited || bytes.len() > VERDICT_LIMIT {
+        return Err(failed());
+    }
+
+    let verdict = serde_json::from_slice::<Verdict>(bytes).map_err(|_| failed())?;
+
+    let Some(reason) = verdict.error else {
+        return Ok(());
+    };
+
+    let reason = crate::terminal::printable(&reason).replace(['\n', '\t'], " ");
+    let reason = reason.chars().take(REASON_LIMIT).collect::<String>();
+
+    Err(sentence(reason).into())
 }
 
 /// Runs the start check of a verified image in a scratch home that is removed afterwards.
@@ -121,11 +363,116 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn root_never_runs_a_start_check_on_a_system_install() {
+    fn root_runs_no_start_check_itself_on_a_system_install() {
         assert!(!runnable(true, true));
         assert!(runnable(true, false));
         assert!(runnable(false, true));
         assert!(runnable(false, false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_image_sent_to_the_account_arrives_whole() {
+        let folder = crate::tests::test_root("trial-receive");
+
+        std::fs::create_dir_all(&folder).unwrap();
+
+        let mut sent = Vec::new();
+
+        send(&mut sent, b"id = \"memory\"\n", &b"binary"[..]).unwrap();
+        receive(&mut sent.as_slice(), &folder, "krabb-plugin-memory").unwrap();
+
+        let manifest = std::fs::read(folder.join("krabb-plugin.toml")).unwrap();
+        let binary = std::fs::read(folder.join("bin").join("krabb-plugin-memory")).unwrap();
+
+        assert_eq!(manifest, b"id = \"memory\"\n");
+        assert_eq!(binary, b"binary");
+
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn an_image_with_an_oversized_or_short_manifest_is_refused() {
+        let folder = crate::tests::test_root("trial-refuse");
+
+        std::fs::create_dir_all(&folder).unwrap();
+
+        let oversized = (MANIFEST_LIMIT + 1).to_le_bytes();
+
+        assert!(receive(&mut oversized.as_slice(), &folder, "plugin").is_err());
+
+        let mut short = 10_u64.to_le_bytes().to_vec();
+
+        short.extend_from_slice(b"id");
+
+        assert!(receive(&mut short.as_slice(), &folder, "plugin").is_err());
+        assert!(!folder.join("bin").exists());
+
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn root_acts_only_on_a_strict_verdict() {
+        assert!(verdict("memory", true, b"{}").is_ok());
+
+        let failed = verdict("memory", true, br#"{"error":"Bad\u001b[2J handshake.\nAgain"}"#)
+            .unwrap_err()
+            .to_string();
+
+        assert!(!failed.contains('\u{1b}') && !failed.contains('\n'), "{failed}");
+        assert!(failed.contains("handshake"), "{failed}");
+
+        for bytes in [&b"{}"[..], b"{\"error\":null,\"keep\":[\"memory\"]}", b"passed", b""] {
+            let exited = bytes != b"{}";
+
+            assert!(verdict("memory", exited, bytes).is_err(), "{bytes:?}");
+        }
+
+        let oversized = format!("{{\"error\":\"{}\"}}", "x".repeat(VERDICT_LIMIT));
+
+        assert!(verdict("memory", true, oversized.as_bytes()).is_err());
+
+        let long = format!("{{\"error\":\"{}\"}}", "x".repeat(REASON_LIMIT * 2));
+        let reason = verdict("memory", true, long.as_bytes()).unwrap_err().to_string();
+
+        assert!(reason.chars().count() <= REASON_LIMIT + 1, "{}", reason.len());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn root_reads_only_its_own_staged_files() {
+        let stage = crate::tests::test_root("trial-staged");
+        let binary = stage.join("bin").join("krabb-plugin-memory");
+
+        std::fs::create_dir_all(stage.join("bin")).unwrap();
+        std::fs::write(stage.join("krabb-plugin.toml"), "id = \"memory\"\n").unwrap();
+        std::fs::write(&binary, "binary").unwrap();
+
+        let (manifest, _) = staged(&binary).unwrap();
+
+        assert_eq!(manifest, b"id = \"memory\"\n");
+
+        let elsewhere = stage.join("elsewhere");
+
+        std::fs::rename(&binary, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &binary).unwrap();
+
+        assert!(staged(&binary).is_err());
+
+        std::fs::remove_file(&binary).unwrap();
+        std::fs::hard_link(&elsewhere, &binary).unwrap();
+
+        assert!(staged(&binary).is_err());
+
+        let linked = crate::tests::test_root("trial-linked");
+
+        std::os::unix::fs::symlink(&stage, &linked).unwrap();
+
+        assert!(staged(&linked.join("bin").join("krabb-plugin-memory")).is_err());
+
+        std::fs::remove_file(&linked).unwrap();
+        std::fs::remove_dir_all(&stage).unwrap();
     }
 
     #[test]

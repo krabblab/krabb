@@ -97,8 +97,6 @@ pub(crate) fn as_account(command: &Command) -> Option<std::process::ExitCode> {
 
 #[cfg(unix)]
 fn run_as_account() -> Option<std::process::ExitCode> {
-    use std::os::unix::process::CommandExt;
-
     // Running on as root would leave files the service cannot read, so a failure stops here.
     let fail = |error: &dyn std::fmt::Display| {
         eprintln!("Could not run as the {ACCOUNT} service account: {error}");
@@ -106,46 +104,53 @@ fn run_as_account() -> Option<std::process::ExitCode> {
         Some(std::process::ExitCode::FAILURE)
     };
 
-    let (uid, gid) = match account() {
-        Ok(ids) => ids,
+    let mut command = match account_command(std::env::args_os().skip(1)) {
+        Ok(command) => command,
         Err(error) => return fail(&error),
     };
 
-    let executable = match std::env::current_exe() {
-        Ok(executable) => executable,
-        Err(error) => return fail(&error),
-    };
-
-    let layout = krabb_file::Layout::current();
-
-    if !layout.data().is_dir() {
-        let missing = format!(
-            "{} is missing; run `sudo krabb service install --system`",
-            layout.data().display()
-        );
-
-        return fail(&missing);
-    }
-
-    // Std clears root's extra groups when it sets the user, so only the account's rights remain.
-    let status = std::process::Command::new(executable)
-        .args(std::env::args_os().skip(1))
-        .uid(uid)
-        .gid(gid)
-        .current_dir(layout.data())
-        .env("KRABB_SYSTEM", "1")
-        .env("KRABB_KEYRING", "0")
-        .env("HOME", layout.data())
-        .env("KRABB_CODEX_HOME", layout.data().join("codex"))
-        .status();
-
-    match status {
+    match command.status() {
         Ok(status) => {
             Some(std::process::ExitCode::from(status.code().unwrap_or(1).clamp(0, 255) as u8))
         }
 
         Err(error) => fail(&error),
     }
+}
+
+/// This Krabb executable with ARGS, set to run as the service account in the system home.
+#[cfg(unix)]
+pub(crate) fn account_command(
+    args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+) -> Result<std::process::Command, PluginError> {
+    use std::os::unix::process::CommandExt;
+
+    let (uid, gid) = account()?;
+    let executable = std::env::current_exe()?;
+    let layout = krabb_file::Layout::current();
+
+    if !layout.data().is_dir() {
+        return Err(format!(
+            "{} is missing; run `sudo krabb service install --system`",
+            layout.data().display()
+        )
+        .into());
+    }
+
+    let mut command = std::process::Command::new(executable);
+
+    // Std clears root's extra groups when it sets the user, so only the account's rights remain.
+    command
+        .args(args)
+        .uid(uid)
+        .gid(gid)
+        .current_dir(layout.data())
+        .env("KRABB_SYSTEM", "1")
+        .env("KRABB_KEYRING", "0")
+        .env("HOME", layout.data())
+        .env("KRABB_CODEX_HOME", layout.data().join("codex"));
+
+    Ok(command)
 }
 
 // Windows grants the service's virtual account access through folder permissions instead.

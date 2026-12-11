@@ -208,6 +208,18 @@ pub(crate) enum PluginCommand {
         about = "Uninstall one or more plugins."
     )]
     Remove(PluginUninstall),
+    /// Runs a start check on the image an administrator's update sends on stdin; an internal
+    /// step between that update and the service account, of the same release.
+    #[command(hide = true)]
+    Trial(PluginTrial),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct PluginTrial {
+    #[arg(value_name = "ID")]
+    pub(crate) id: String,
+    #[arg(long, value_name = "DIRECTORY")]
+    pub(crate) home: PathBuf,
 }
 
 #[derive(Debug, Args)]

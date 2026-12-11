@@ -45,7 +45,13 @@ pub(super) fn recovers(command: &Command) -> bool {
     !matches!(
         command,
         Command::Version(_) | Command::Completion { .. } | Command::Update(_) | Command::Migrate(_)
-    )
+    ) && !trial(command)
+}
+
+/// Whether COMMAND is the start check an update runs as the service account in the middle of
+/// its activation, which must find the home exactly as that activation left it.
+pub(super) fn trial(command: &Command) -> bool {
+    matches!(command, Command::Plugin { command: PluginCommand::Trial(_) })
 }
 
 /// Whether COMMAND first moves a home from before 0.1.0-rc.7.
@@ -61,6 +67,7 @@ pub(super) fn moves(command: &Command) -> bool {
             | Command::Migrate(_)
             | Command::Service { .. }
     ) && !matches!(command, Command::Update(options) if options.rollback)
+        && !trial(command)
 }
 
 /// Restoring a backup is what Krabb advises for a home it cannot open, so it checks the
@@ -74,5 +81,5 @@ pub(super) fn schema_gated(command: &Command) -> bool {
             | Command::Update(_)
             | Command::Init(InitArgs { force: true, .. })
             | Command::Backup { command: backup::Command::Restore(_) }
-    )
+    ) && !trial(command)
 }

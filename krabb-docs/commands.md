@@ -599,9 +599,8 @@ Releases contain only the host, and plugins keep their own versions.
 - Each updated plugin must pass a start check on the new host. One that fails keeps its
   installed version when the new host still loads it, with the reason shown. Otherwise the
   whole update rolls back.
-- On a system install, root does not run plugins, so `sudo krabb update` skips the start
-  check. When the update restarts the service, it names any plugin the service could not
-  load.
+- On a system install, root does not run plugins, so `sudo krabb update` runs each start
+  check as the service account and acts only on its result.
 - After the update, in a terminal, Krabb runs `krabb plugin update` so you can review and
   apply changes to linked and custom-source plugins. Without a terminal, or with `--json`, it
   reports them as pending. Either way, the new version stays installed.
