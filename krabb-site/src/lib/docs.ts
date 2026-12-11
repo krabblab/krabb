@@ -105,7 +105,10 @@ export async function versionOptions(slug: string): Promise<VersionOption[]> {
 
     for (const version of versions()) {
         const has = (await guidesOf(version)).some((guide) => guide.data.slug === slug);
-        const note = version.status === 'next' ? 'Unreleased Changes' : 'Latest Stable';
+        const kind = version.status === 'next' ? 'Unreleased Changes' : 'Latest Stable';
+
+        // Naming the branch says where the guides come from; a tag build needs no such note.
+        const note = onBranch(version) ? `${kind} (${version.ref})` : kind;
         const home = guideUrl(version, 'index');
 
         options.push({
