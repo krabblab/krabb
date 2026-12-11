@@ -106,8 +106,10 @@ is pending.
 
 Full results and frozen recipient plans are stored under
 `KRABB_HOME/data/schedules/runs/<job>/<run>/result.json`. Diagnostic JSONL history
-under `KRABB_HOME/logs/schedules/` contains bounded excerpts, not full results. The daemon reports results to the originating
-conversation. See [Commands](../../krabb-docs/commands.md) for CLI usage.
+under `KRABB_HOME/logs/schedules/` contains bounded excerpts, not full results, and
+a schedule's file is removed after 30 days without a run. The daemon reports
+results to the originating conversation. See
+[Commands](../../krabb-docs/commands.md) for CLI usage.
 
 ## Storage And Migration
 
