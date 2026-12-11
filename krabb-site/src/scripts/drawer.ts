@@ -18,7 +18,7 @@ function open(): void {
     drawer.setAttribute('aria-modal', 'true');
     scrim.hidden = false;
     opener?.setAttribute('aria-expanded', 'true');
-    drawer.querySelector<HTMLElement>(focusable)?.focus();
+    drawer.querySelector<HTMLElement>(focusable)?.focus({ preventScroll: true });
 }
 
 function close(): void {

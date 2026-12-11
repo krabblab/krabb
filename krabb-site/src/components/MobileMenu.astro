@@ -80,6 +80,29 @@ const { id, links, current } = Astro.props;
         transform: none;
     }
 
+    /*
+     * Phones get the whole screen. Below 320 px, where the page itself stops shrinking and
+     * scrolls sideways, the sheet keeps its 320 px layout and scrolls sideways too.
+     */
+    @media (max-width: 30rem) {
+        .sheet {
+            inset: 0;
+            width: auto;
+            border-left: 0;
+            overflow-x: auto;
+        }
+
+        .sheet > * {
+            min-width: 17.5rem;
+        }
+
+        /* The close button stays on screen while the 320 px layout scrolls under it. */
+        .sheet-close {
+            position: sticky;
+            right: 0;
+        }
+    }
+
     @starting-style {
         .sheet:popover-open {
             transform: translateX(100%);

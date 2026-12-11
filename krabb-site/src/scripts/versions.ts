@@ -15,14 +15,23 @@ for (const box of document.querySelectorAll<HTMLElement>('[data-version-select]'
 
         options.forEach((option, position) => option.classList.toggle('active', position === active));
         list.setAttribute('aria-activedescendant', options[active]!.id);
+
+        // Below 320 px the drawer scrolls sideways; showing an option must not move it.
+        const drawer = list.closest<HTMLElement>('[data-drawer]');
+        const left = drawer?.scrollLeft ?? 0;
+
         options[active]!.scrollIntoView({ block: 'nearest' });
+
+        if (drawer) {
+            drawer.scrollLeft = left;
+        }
     };
 
     const open = (): void => {
         pop.hidden = false;
         button.setAttribute('aria-expanded', 'true');
         highlight(active);
-        list.focus();
+        list.focus({ preventScroll: true });
     };
 
     const close = (focus: boolean): void => {

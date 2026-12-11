@@ -185,6 +185,31 @@ const shown = versionOf(version);
             display: flex;
         }
     }
+
+    /* Phones get the whole screen; below 320 px the drawer keeps that width and scrolls. */
+    @media (max-width: 30rem) {
+        :global(.js) .side:global(.open) {
+            right: 0;
+            width: auto;
+            border-right: 0;
+            overflow-x: auto;
+        }
+
+        :global(.js) .side:global(.open) > :global(*) {
+            min-width: 17.5rem;
+        }
+
+        /* Its side margins count toward the 320 px too. */
+        :global(.js) .side:global(.open) > .version-note {
+            min-width: 16rem;
+        }
+
+        /* The close button stays on screen while the 320 px layout scrolls under it. */
+        .close {
+            position: sticky;
+            right: 0;
+        }
+    }
 </style>
 
 <script>
