@@ -649,3 +649,91 @@ fn a_full_conversation_store_omits_the_attachment_and_keeps_the_message() {
 
     assert!(archive(content, &fixture.media(), &destination).is_err());
 }
+
+/// Writes a retained file named after BYTE's digest into FOLDER's `pinned` folder.
+#[cfg(unix)]
+fn retained(folder: &Path, byte: u8) -> PathBuf {
+    let pinned = folder.join("pinned");
+    let path = pinned.join(format!("{}.bin", crate::hex_digest(Sha256::digest([byte]))));
+
+    fs::create_dir_all(&pinned).unwrap();
+    fs::write(&path, [byte]).unwrap();
+
+    path
+}
+
+#[cfg(unix)]
+fn naming(path: &Path) -> Message {
+    message(
+        "named",
+        Content::File {
+            uri: format!("file://{}", path.display()),
+            name: "notes.pdf".into(),
+            mime: None,
+        },
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn conversation_attachments_no_message_names_are_reclaimed() {
+    let fixture = Fixture::new();
+
+    let workspace = fixture.0.join("workspace");
+    let telegram = workspace.join("attachments/telegram");
+    let named = retained(&telegram, 1);
+    let unnamed = retained(&telegram, 2);
+    let unmanaged = telegram.join("pinned/notes.txt");
+    let outside = fixture.0.join("outside");
+    let linked = retained(&outside, 3);
+    let worktree = fixture.0.join("worktrees/side");
+    let isolated = retained(&worktree.join("attachments"), 4);
+
+    fs::write(&unmanaged, "mine").unwrap();
+    std::os::unix::fs::symlink(&outside, workspace.join("attachments/linked")).unwrap();
+
+    let mut store = Store::default();
+
+    for (id, directory) in [("main", &workspace), ("side", &worktree)] {
+        store.ensure(id, "model").unwrap();
+        store.sessions.get_mut(id).unwrap().directory = Some(directory.clone());
+    }
+
+    store.sessions.get_mut("main").unwrap().messages.push(naming(&named));
+
+    let admission = store.admissions.begin();
+
+    reclaim(&fixture.media(), &store, std::iter::empty()).unwrap();
+
+    assert!(unnamed.is_file() && isolated.is_file(), "an admission on its way waits");
+
+    drop(admission);
+    reclaim(&fixture.media(), &store, std::iter::empty()).unwrap();
+
+    assert!(named.is_file());
+    assert!(!unnamed.exists() && !isolated.exists());
+    assert!(unmanaged.is_file(), "files Krabb did not name stay");
+    assert!(linked.is_file(), "a linked folder is never reached through");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_conversation_pinned_folder_is_refused() {
+    let fixture = Fixture::new();
+    let workspace = fixture.0.join("workspace");
+    let outside = fixture.0.join("outside");
+    let linked = retained(&outside, 1);
+    let telegram = workspace.join("attachments/telegram");
+
+    fs::create_dir_all(&telegram).unwrap();
+    std::os::unix::fs::symlink(outside.join("pinned"), telegram.join("pinned")).unwrap();
+
+    let mut store = Store::default();
+
+    store.ensure("main", "model").unwrap();
+    store.sessions.get_mut("main").unwrap().directory = Some(workspace);
+
+    reclaim(&fixture.media(), &store, std::iter::empty()).unwrap();
+
+    assert!(linked.is_file());
+}

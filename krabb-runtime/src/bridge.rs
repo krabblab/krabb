@@ -700,7 +700,7 @@ pub(crate) async fn bridge_with_media(
 
             let active_media = conversation_media.as_deref().unwrap_or(&media_root);
             let resolved = resolve_media(channel_id, &channel, content(&event), &mut call).await;
-            let admitted = {
+            let (admitted, admission) = {
                 let store = sessions.lock().map_err(|_| state::POISONED)?;
                 let candidate = Message {
                     id: event_key.clone(),
@@ -710,8 +710,12 @@ pub(crate) async fn bridge_with_media(
                     content: Vec::new(),
                 };
 
-                (!store.sessions.contains_key(&session_name) && !store.full())
-                    || media::admitted(&store, &candidate, queued_event)
+                let admitted = (!store.sessions.contains_key(&session_name) && !store.full())
+                    || media::admitted(&store, &candidate, queued_event);
+
+                // Counted under the lock, so no save reclaims the copies before the message
+                // that names them is stored.
+                (admitted, admitted.then(|| store.admissions.begin()))
             };
 
             let archived = if admitted {
@@ -916,6 +920,8 @@ pub(crate) async fn bridge_with_media(
 
                 (workspace, prepared, commit, defer)
             };
+
+            drop(admission);
 
             if defer {
                 if retained_event {

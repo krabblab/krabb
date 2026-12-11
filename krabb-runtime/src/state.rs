@@ -422,6 +422,8 @@ pub struct Store {
     #[serde(skip)]
     pub(crate) media_root: Option<PathBuf>,
     #[serde(skip)]
+    pub(crate) admissions: super::media::Admissions,
+    #[serde(skip)]
     swept: std::cell::RefCell<Option<BTreeMap<String, String>>>,
     #[cfg(test)]
     #[serde(skip)]
