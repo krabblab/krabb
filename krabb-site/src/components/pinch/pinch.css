@@ -1,6 +1,5 @@
 /* Pinch, the mascot: ported from the design stylesheet's mascot block. */
-/* A fixed size still yields to a screen narrower than Pinch. */
-.pinch { width: 100%; max-width: 100%; line-height: 0; }
+.pinch { width: 100%; line-height: 0; }
 .pinch svg { width: 100%; height: auto; display: block; overflow: visible; }
 
 .pn-bob { animation: pnbob 3.4s ease-in-out infinite; }

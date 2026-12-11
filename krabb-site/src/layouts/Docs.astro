@@ -182,10 +182,9 @@ const filter = `version:${version.id}`;
         font-size: .875rem;
     }
 
-    /* The 11vw cap keeps one long word, such as Documentation, inside a 240 px screen. */
     .title {
         margin-top: 1rem;
-        font-size: min(clamp(2.25rem, 3.6vw, 3.25rem), 11vw);
+        font-size: clamp(2.25rem, 3.6vw, 3.25rem);
         line-height: 1;
     }
 
