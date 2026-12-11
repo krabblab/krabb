@@ -59,9 +59,10 @@ const { id, links, current } = Astro.props;
     }
 
     .sheet {
+        /* Pinned to the top and bottom edges, as the docs drawer is, so it always fills the height. */
         inset: 0 0 0 auto;
         width: min(86vw, 22.5rem);
-        height: 100dvh;
+        height: auto;
         max-height: none;
         margin: 0;
         padding: max(1rem, env(safe-area-inset-top)) 1.25rem max(1.5rem, env(safe-area-inset-bottom));
