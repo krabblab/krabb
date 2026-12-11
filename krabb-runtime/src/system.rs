@@ -80,6 +80,36 @@ pub(crate) fn windows_layout() -> krabb_file::Layout {
     })
 }
 
+/// Whether this process may run programs from the folders the service account can change. An
+/// administrator's process on a system install does not, since that account could have
+/// replaced them; on Windows nothing here can run them as that account instead.
+pub(crate) fn executes_account_files() -> bool {
+    trusts(krabb_file::system(), administrator())
+}
+
+/// Whether a process on a system install, or on a person's own install when SYSTEM is false,
+/// may run what the service account can change.
+pub(crate) fn trusts(system: bool, administrator: bool) -> bool {
+    !(system && administrator)
+}
+
+/// Whether this process has an administrator's rights, rather than only the service account's.
+fn administrator() -> bool {
+    // The service's own process may run elevated, and it is the account the folders belong to.
+    #[cfg(windows)]
+    return crate::access::superuser()
+        && krabb_process::elevation::account().is_ok_and(|sid| sid != krabb_file::SERVICE_SID);
+
+    #[cfg(not(windows))]
+    crate::access::superuser()
+}
+
+/// Why an administrator's terminal on a Windows system install starts no plugin.
+#[cfg(windows)]
+pub(crate) const REFUSED: &str = "An administrator's terminal does not start plugins on a system \
+                                  install, since the service account can change them; the \
+                                  service starts them.";
+
 /// Runs this command again as the service account, when an administrator runs it against a
 /// system home; returns its exit code, or `None` to run here.
 ///
@@ -907,6 +937,14 @@ pub(crate) fn launchd_daemon(label: &str, executable: &str, environment: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_administrator_runs_no_account_file_on_a_system_install() {
+        assert!(!trusts(true, true));
+        assert!(trusts(true, false));
+        assert!(trusts(false, true));
+        assert!(trusts(false, false));
+    }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]

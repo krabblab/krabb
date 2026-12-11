@@ -600,7 +600,8 @@ Releases contain only the host, and plugins keep their own versions.
   installed version when the new host still loads it, with the reason shown. Otherwise the
   whole update rolls back.
 - On a system install, root does not run plugins, so `sudo krabb update` runs each start
-  check as the service account and acts only on its result.
+  check as the service account and acts only on its result. On Windows, an administrator's
+  update skips the check, and the service names any plugin it could not load.
 - After the update, in a terminal, Krabb runs `krabb plugin update` so you can review and
   apply changes to linked and custom-source plugins. Without a terminal, or with `--json`, it
   reports them as pending. Either way, the new version stays installed.

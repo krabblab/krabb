@@ -116,6 +116,9 @@ change, so root never runs or restores a file the service account could have swa
 - Commands from an administrator terminal use the system home whenever one is installed.
   They run with the administrator's rights, and what they write takes the folders'
   permissions, so the service reads it.
+- They never start a plugin, since the service account can change it. An update or install
+  leaves each plugin's start check to the service, and a command that would start one, such
+  as `krabb tui`, stops with a note.
 - An update also gives back the files it moved in.
 - Update state stays in `%ProgramData%\krabb-updates`, which only administrators can change.
 

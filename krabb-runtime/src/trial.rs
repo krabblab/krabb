@@ -73,12 +73,26 @@ pub(crate) fn health(
     id: &str,
     config: &Config,
 ) -> Result<(), PluginError> {
-    #[cfg(unix)]
-    if !runnable(krabb_file::system(), crate::access::superuser()) {
+    if !crate::system::executes_account_files() {
+        #[cfg(unix)]
         return delegate(root, &path, id);
+
+        #[cfg(not(unix))]
+        return skipped(id);
     }
 
     local(root, path, id, config)
+}
+
+/// Leaves the check to the service, which no process here can run as on Windows.
+#[cfg(not(unix))]
+fn skipped(id: &str) -> Result<(), PluginError> {
+    eprintln!(
+        "Plugin {id} is checked when the service starts it, since an administrator does not run \
+         plugins on a system install."
+    );
+
+    Ok(())
 }
 
 /// Runs the start check in this process.
@@ -99,14 +113,6 @@ fn local(root: &Path, path: PathBuf, id: &str, config: &Config) -> Result<(), Pl
     })
     .join()
     .map_err(|_| "Plugin start check panicked.")?
-}
-
-/// Whether this process may run a start check itself. An administrator's update of a system
-/// install keeps root, and root runs no program from the plugin folders the service account
-/// owns, so the service account runs the check instead.
-#[cfg(unix)]
-fn runnable(system: bool, superuser: bool) -> bool {
-    !(system && superuser)
 }
 
 /// The most a check run as the service account may print: one short verdict.
@@ -360,15 +366,6 @@ pub(crate) async fn run(root: &Path, id: &str, verified: &Verified) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(unix)]
-    #[test]
-    fn root_runs_no_start_check_itself_on_a_system_install() {
-        assert!(!runnable(true, true));
-        assert!(runnable(true, false));
-        assert!(runnable(false, true));
-        assert!(runnable(false, false));
-    }
 
     #[cfg(unix)]
     #[test]

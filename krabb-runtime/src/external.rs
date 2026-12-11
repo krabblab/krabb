@@ -406,6 +406,11 @@ pub(crate) async fn tui_command(
     root: &Path,
     config: &Config,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    #[cfg(windows)]
+    if !crate::system::executes_account_files() {
+        return Err(crate::system::REFUSED.into());
+    }
+
     let running = matches!(service_manager_state(), Ok(ServiceState::Active));
 
     require_tui_daemon(root, running, DAEMON_STARTUP_CHECKS).await?;

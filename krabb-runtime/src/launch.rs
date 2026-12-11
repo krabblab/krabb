@@ -273,6 +273,11 @@ impl Verified {
     }
 
     async fn spawn(&self, env: &[(String, String)]) -> Result<Process, PluginError> {
+        #[cfg(windows)]
+        if !crate::system::executes_account_files() {
+            return Err(crate::system::REFUSED.into());
+        }
+
         let Self { expected, capability, manifest, capabilities, commands, image, .. } = self;
 
         let env = env
