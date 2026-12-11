@@ -22,24 +22,20 @@ impl Decoder {
 
 /// How many bytes at the end of BYTES begin a character without finishing it.
 fn unfinished(bytes: &[u8]) -> usize {
-    for back in 1..=bytes.len().min(3) {
-        let byte = bytes[bytes.len() - back];
+    let lead = (1..=bytes.len().min(3)).find(|back| bytes[bytes.len() - back] & 0xc0 != 0x80);
 
-        if byte & 0xc0 == 0x80 {
-            continue;
-        }
+    let Some(back) = lead else {
+        return 0;
+    };
 
-        let needed = match byte {
-            0xc0..=0xdf => 2,
-            0xe0..=0xef => 3,
-            0xf0..=0xf7 => 4,
-            _ => 1,
-        };
+    let needed = match bytes[bytes.len() - back] {
+        0xc0..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf7 => 4,
+        _ => 1,
+    };
 
-        return if needed > back { back } else { 0 };
-    }
-
-    0
+    if needed > back { back } else { 0 }
 }
 
 #[cfg(test)]

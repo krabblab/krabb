@@ -56,6 +56,7 @@ pub(super) fn parse(line: &str) -> Option<Result<Request, String>> {
 
             Request::New(Some(crate::tui_session_id(name)))
         }
+
         (Some("close"), None) => Request::Close(None),
         (Some("close"), Some(number)) => match number.parse() {
             Ok(number) => Request::Close(Some(number)),

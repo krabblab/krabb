@@ -646,5 +646,6 @@ fn a_full_conversation_store_omits_the_attachment_and_keeps_the_message() {
     assert!(matches!(&archived[1], Content::Text { text } if text.contains("omitted")));
 
     // Moving stored media refuses instead, so a file that does not fit is never dropped.
+
     assert!(archive(content, &fixture.media(), &destination).is_err());
 }
