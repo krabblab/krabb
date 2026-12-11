@@ -161,7 +161,11 @@ pub(crate) fn install(rule: &str, level: Elevation) -> Result<(), PluginError> {
 
     let executable = std::env::current_exe()?;
 
-    command.args(["-c", &script, "sh"]).arg(executable).arg(level.to_string());
+    // The helper accepts only a daemon or CLI from this folder, as the process reports its path.
+    let canonical = std::fs::canonicalize(&executable)?;
+    let programs = canonical.parent().ok_or("Krabb's own folder could not be found.")?;
+
+    command.args(["-c", &script, "sh"]).arg(executable).arg(level.to_string()).arg(programs);
 
     let mut child = command.stdin(Stdio::piped()).spawn()?;
 
@@ -178,8 +182,8 @@ pub(crate) fn install(rule: &str, level: Elevation) -> Result<(), PluginError> {
 
 const SHELL: &str = "/bin/sh";
 
-/// Copies Krabb, the first argument, to root's helper and saves the second, the level, beside
-/// it, all owned by root in a folder only root may change.
+/// Copies Krabb, the first argument, to root's helper and saves the second, the level, and the
+/// third, Krabb's own folder, beside it, all owned by root in a folder only root may change.
 const HELPER_INSTALL: &str = "set -e
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 folder=/Library/PrivilegedHelperTools
@@ -189,7 +193,10 @@ install -o 0 -g 0 -m 0755 \"$1\" \"$folder/it.airscript.krabb.elevate\"
 umask 0022
 printf '%s\\n' \"$2\" > \"$folder/.it.airscript.krabb.level.new\"
 chown 0:0 \"$folder/.it.airscript.krabb.level.new\"
-mv -f \"$folder/.it.airscript.krabb.level.new\" \"$folder/it.airscript.krabb.elevate.level\"";
+mv -f \"$folder/.it.airscript.krabb.level.new\" \"$folder/it.airscript.krabb.elevate.level\"
+printf '%s\\n' \"$3\" > \"$folder/.it.airscript.krabb.programs.new\"
+chown 0:0 \"$folder/.it.airscript.krabb.programs.new\"
+mv -f \"$folder/.it.airscript.krabb.programs.new\" \"$folder/it.airscript.krabb.elevate.programs\"";
 
 const INSTALL: &str = "set -e
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -222,14 +229,19 @@ pub(crate) fn serve_if_asked() {
 fn helper() -> Result<i32, PluginError> {
     use std::io::Read;
 
-    use krabb_process::caller::{LEVEL, lookup, started};
+    use krabb_process::caller::{LEVEL, PROGRAMS, lookup, started};
 
     const LIMIT: u64 = 64 * 1024;
+
+    // A helper installed before Krabb recorded its folder checks names alone until `krabb init`
+    // installs it again.
+    let programs = std::fs::read_to_string(PROGRAMS).ok();
+    let programs = programs.as_deref().map(str::trim_end).map(Path::new);
 
     // This runs as sudo's child, so sudo's own caller is the one asking.
     let asking = lookup(std::os::unix::process::parent_id()).map(|sudo| sudo.parent);
 
-    if !asking.is_some_and(|pid| started(pid, &lookup)) {
+    if !asking.is_some_and(|pid| started(pid, &lookup, programs)) {
         return Err("only Krabb's tools plugin may ask for admin rights".into());
     }
 

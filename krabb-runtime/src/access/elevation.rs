@@ -44,9 +44,14 @@ pub(crate) fn serve_if_asked() {
 
     let sid = args.next().map(|sid| sid.to_string_lossy().into_owned());
 
+    // A task registered before Krabb recorded its folder checks names alone until `krabb init`
+    // registers it again.
+    let programs = args.next().map(std::path::PathBuf::from);
+    let verified = |pid| krabb_process::caller::verified(pid, programs.as_deref());
+
     let served = match (level, sid) {
         (Some(level), Some(sid)) => folders(&sid).and_then(|folders| {
-            krabb_process::elevation::serve(&folders, krabb_process::caller::verified, |command| {
+            krabb_process::elevation::serve(&folders, verified, |command| {
                 super::admin::permitted(command, level)
             })
         }),
@@ -112,14 +117,19 @@ pub(crate) fn install(level: Elevation) -> Result<(), PluginError> {
     folder(&answers, &format!("{ADMINISTERED}(A;OICI;0x1200a9;;;{sid})"))?;
 
     let program = programs.join(PROGRAM);
+    let executable = std::env::current_exe()?;
 
-    std::fs::copy(std::env::current_exe()?, &program)?;
+    // The task accepts only a daemon or CLI from this folder, as the process reports its path.
+    let canonical = std::fs::canonicalize(&executable)?;
+    let installed = canonical.parent().ok_or("Krabb's own folder could not be found.")?;
+
+    std::fs::copy(&executable, &program)?;
 
     for name in SHIMS {
         std::fs::write(programs.join(format!("{name}.cmd")), SHIM)?;
     }
 
-    register(&root, &program, level, &sid, &task(&sid))
+    register(&root, &program, level, &sid, installed, &task(&sid))
 }
 
 /// Makes FOLDER, or keeps it when administrators already own it, and gives it only the access
@@ -152,9 +162,10 @@ fn register(
     program: &Path,
     level: Elevation,
     sid: &str,
+    installed: &Path,
     name: &str,
 ) -> Result<(), PluginError> {
-    let definition = definition(program, level, sid);
+    let definition = definition(program, level, sid, installed);
     let file = staging.join(format!("krabb-elevation-{}.xml", std::process::id()));
 
     std::fs::write(&file, crate::logon::utf16(&definition))?;
@@ -168,14 +179,18 @@ fn register(
 }
 
 /// The task definition: SYSTEM runs PROGRAM on the requests of the account with SID up to
-/// LEVEL, started on demand by that account alone.
-pub(crate) fn definition(program: &Path, level: Elevation, sid: &str) -> String {
+/// LEVEL, started on demand by that account alone, from a daemon or CLI in INSTALLED.
+pub(crate) fn definition(program: &Path, level: Elevation, sid: &str, installed: &Path) -> String {
     let escape = |value: &str| {
         value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
     };
 
+    // A closing backslash would escape the quote that ends the argument.
+    let installed = installed.display().to_string();
+    let installed = installed.trim_end_matches('\\');
+
     let program = escape(&program.display().to_string());
-    let arguments = escape(&format!("{SERVE} {level} {sid}"));
+    let arguments = escape(&format!("{SERVE} {level} {sid} \"{installed}\""));
     let sid = escape(sid);
 
     format!(
@@ -232,13 +247,15 @@ mod tests {
             Path::new(r"C:\ProgramData\krabb-elevation\bin\krabb-elevation.exe"),
             Elevation::Packages,
             "S-1-5-21-1",
+            Path::new(r"C:\Program Files\Krabb\"),
         );
 
         assert!(definition.contains("<UserId>S-1-5-18</UserId>"));
         assert!(definition.contains("(A;;GRGX;;;S-1-5-21-1)</SecurityDescriptor>"));
-        assert!(
-            definition.contains("<Arguments>--krabb-elevation packages S-1-5-21-1</Arguments>")
-        );
+        assert!(definition.contains(
+            "<Arguments>--krabb-elevation packages S-1-5-21-1 &quot;C:\\Program \
+             Files\\Krabb&quot;</Arguments>"
+        ));
 
         assert!(!definition.contains("Trigger"));
     }
@@ -255,7 +272,10 @@ mod tests {
 
         let staging = std::env::temp_dir();
 
-        register(&staging, &system("cmd.exe"), Elevation::Packages, &sid, &name).unwrap();
+        let installed = system("");
+
+        register(&staging, &system("cmd.exe"), Elevation::Packages, &sid, &installed, &name)
+            .unwrap();
 
         let output = crate::command_output(
             std::process::Command::new(system("schtasks.exe"))

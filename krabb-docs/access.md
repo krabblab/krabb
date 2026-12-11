@@ -155,8 +155,8 @@ come from.
 - An approved admin command runs through `sudo` only when a sudoers rule lets Krabb's user
   run it without a password. `krabb init preset` offers that rule for the owner's level.
 - On macOS, the rule names only root's copy of Krabb in `/Library/PrivilegedHelperTools`.
-  It runs a command only for the tools plugin the daemon started, and only within the level
-  saved beside it: `packages` covers `softwareupdate`, and `services` also
+  It runs a command only for the tools plugin that the daemon or CLI in Krabb's own folder
+  started, and only within the level saved beside it: `packages` covers `softwareupdate`, and `services` also
   `launchctl kickstart`, `start`, and `stop`. Homebrew runs without `sudo`.
 - Run `krabb init preset` again after an update to refresh that copy.
 - On macOS, any other shell command cannot start `sudo`, a launchd job, or an app, since
@@ -168,7 +168,8 @@ come from.
 
 - `krabb init preset`, run in an administrator terminal from the owner's own account,
   registers a task that runs approved admin commands as SYSTEM, up to the owner's admin
-  level. Only the owner's account may start it.
+  level. Only the owner's account may start it, and it runs only what the tools plugin that
+  Krabb's own daemon or CLI started asks for.
 - Commands ask for admin rights as elsewhere: `packages` covers Chocolatey, such as
   `sudo choco install git`, and `services` also `sudo sc start` and `stop`.
 - They run in the Windows system folder, so they name files by full path. A package source,

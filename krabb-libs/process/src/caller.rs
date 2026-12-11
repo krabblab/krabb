@@ -6,6 +6,13 @@
 //! parent's parent Krabb's daemon or CLI, each started before the next, so a reused process ID
 //! cannot stand in. As on Linux, a plugin that rewrites Krabb's own programs on disk is beyond
 //! this check; it stops a plugin from asking for admin rights itself.
+//!
+//! When the helper knows the folder this install keeps its programs in, the daemon or CLI must
+//! run from that folder, so a copy of another program given their name elsewhere is refused.
+//! The tools plugin must run from a private image under a home's `run/plugin-images` folder,
+//! which is where Krabb starts every plugin. That folder belongs to the account Krabb runs as,
+//! so the account itself can still place a program there: only the starter's folder, when an
+//! administrator owns it, is beyond the account's reach.
 
 use std::path::{Path, PathBuf};
 
@@ -21,8 +28,15 @@ pub const HELPER: &str = "/Library/PrivilegedHelperTools/it.airscript.krabb.elev
 /// The admin level the helper runs commands up to, which only root may change.
 pub const LEVEL: &str = "/Library/PrivilegedHelperTools/it.airscript.krabb.elevate.level";
 
+/// The folder of the Krabb programs that the helper was installed from, which only root may
+/// change.
+pub const PROGRAMS: &str = "/Library/PrivilegedHelperTools/it.airscript.krabb.elevate.programs";
+
 /// The flag the helper starts with when sudo runs it for the tools plugin.
 pub const SUDO: &str = "--krabb-sudo";
+
+/// The folder, below a home, where Krabb copies each plugin it starts.
+const IMAGES: [&str; 2] = ["run", "plugin-images"];
 
 /// What the check needs to know about one running process.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,14 +48,14 @@ pub struct Process {
 }
 
 /// Whether the process PID is the tools plugin's own request, started by the plugin the daemon
-/// started.
-pub fn verified(pid: u32) -> bool {
-    accepted(pid, &|pid| process(pid))
+/// in PROGRAMS started.
+pub fn verified(pid: u32, programs: Option<&Path>) -> bool {
+    accepted(pid, &|pid| process(pid), programs)
 }
 
 /// Whether PID, looked up with FIND, is the tools plugin's request: the tools program, started
 /// by the tools plugin.
-pub fn accepted(pid: u32, find: &impl Fn(u32) -> Option<Process>) -> bool {
+pub fn accepted(pid: u32, find: &impl Fn(u32) -> Option<Process>, programs: Option<&Path>) -> bool {
     let Some(request) = find(pid) else {
         return false;
     };
@@ -52,12 +66,12 @@ pub fn accepted(pid: u32, find: &impl Fn(u32) -> Option<Process>) -> bool {
         && plugin
             .as_ref()
             .is_some_and(|plugin| plugin.path == request.path && plugin.started <= request.started)
-        && started(request.parent, find)
+        && started(request.parent, find, programs)
 }
 
 /// Whether PID, looked up with FIND, is the tools plugin the daemon or CLI started, as sudo's
-/// caller is on macOS.
-pub fn started(pid: u32, find: &impl Fn(u32) -> Option<Process>) -> bool {
+/// caller is on macOS. With PROGRAMS, the starter must run from that folder.
+pub fn started(pid: u32, find: &impl Fn(u32) -> Option<Process>, programs: Option<&Path>) -> bool {
     let Some(plugin) = find(pid) else {
         return false;
     };
@@ -65,8 +79,11 @@ pub fn started(pid: u32, find: &impl Fn(u32) -> Option<Process>) -> bool {
     let starter = find(plugin.parent);
 
     named(&plugin.path, &[TOOLS])
+        && imaged(&plugin.path)
         && starter.is_some_and(|starter| {
-            named(&starter.path, &STARTERS) && starter.started <= plugin.started
+            named(&starter.path, &STARTERS)
+                && programs.is_none_or(|programs| within(&starter.path, programs))
+                && starter.started <= plugin.started
         })
 }
 
@@ -79,6 +96,38 @@ fn named(path: &Path, names: &[&str]) -> bool {
     let stem = path.file_stem().map(|stem| stem.to_string_lossy().to_lowercase());
 
     stem.is_some_and(|stem| names.contains(&stem.as_str()))
+}
+
+/// Whether PATH is a plugin image: a file in its own folder under `run/plugin-images`.
+fn imaged(path: &Path) -> bool {
+    let path = normal(path);
+    let mut folders = path.rsplit('/').skip(2);
+
+    folders.next() == Some(IMAGES[1]) && folders.next() == Some(IMAGES[0])
+}
+
+/// Whether the program at PATH sits directly in FOLDER.
+fn within(path: &Path, folder: &Path) -> bool {
+    let path = normal(path);
+
+    path.rsplit_once('/').is_some_and(|(parent, _)| parent == normal(folder))
+}
+
+/// PATH in one spelling for comparing: forward slashes, no Windows verbatim prefix or trailing
+/// slash, and lowercase, since macOS and Windows match names regardless of case by default.
+fn normal(path: &Path) -> String {
+    let path = path.to_string_lossy().replace('\\', "/");
+
+    let path = match path.strip_prefix("//?/") {
+        Some(rest) => match rest.strip_prefix("UNC/") {
+            Some(share) => format!("//{share}"),
+            None => rest.to_owned(),
+        },
+
+        None => path,
+    };
+
+    path.trim_end_matches('/').to_lowercase()
 }
 
 #[cfg(windows)]
@@ -302,14 +351,17 @@ mod tests {
         move |pid| rows.iter().find(|(id, _)| *id == pid).map(|(_, process)| process.clone())
     }
 
+    const TOOLS_IMAGE: &str = "/home/u/.krabb/run/plugin-images/41-7/krabb-plugin-tools";
+
     #[test]
     fn accepts_only_the_tools_plugin_started_by_the_daemon() {
-        let tools = "/opt/krabb/plugins/tools/bin/krabb-plugin-tools";
+        let tools = TOOLS_IMAGE;
 
         let real =
             table(&[(1, 0, "/opt/krabb/bin/krabb-daemon", 1), (2, 1, tools, 2), (3, 2, tools, 3)]);
 
-        assert!(accepted(3, &real));
+        assert!(accepted(3, &real, None));
+        assert!(accepted(3, &real, Some(Path::new("/opt/krabb/bin"))));
 
         // Another plugin starts the tools program to ask in its name.
         let forged = table(&[
@@ -318,18 +370,67 @@ mod tests {
             (3, 5, tools, 3),
         ]);
 
-        assert!(!accepted(3, &forged));
+        assert!(!accepted(3, &forged, None));
 
         // A plugin starts its own copy of the tools plugin, which then asks.
         let copied = table(&[(5, 1, "/x/evil", 2), (6, 5, tools, 3), (7, 6, tools, 4)]);
 
-        assert!(!accepted(7, &copied));
+        assert!(!accepted(7, &copied, None));
 
         // A process that took a gone parent's ID after the request started.
         let reused =
             table(&[(1, 0, "/opt/krabb/bin/krabb-daemon", 9), (2, 1, tools, 2), (3, 2, tools, 3)]);
 
-        assert!(!accepted(3, &reused));
-        assert!(!accepted(99, &real));
+        assert!(!accepted(3, &reused, None));
+        assert!(!accepted(99, &real, None));
+    }
+
+    #[test]
+    fn a_starter_with_the_right_name_elsewhere_is_refused() {
+        let programs = Path::new("/opt/krabb/bin");
+
+        // A renamed copy of another program, run from a folder of the account's.
+        let renamed = table(&[(1, 0, "/tmp/x/krabb-daemon", 1), (2, 1, TOOLS_IMAGE, 2)]);
+
+        assert!(started(2, &renamed, None));
+        assert!(!started(2, &renamed, Some(programs)));
+
+        let nested = table(&[(1, 0, "/opt/krabb/bin/x/krabb", 1), (2, 1, TOOLS_IMAGE, 2)]);
+
+        assert!(!started(2, &nested, Some(programs)));
+
+        let cli = table(&[(1, 0, "/opt/krabb/bin/krabb", 1), (2, 1, TOOLS_IMAGE, 2)]);
+
+        assert!(started(2, &cli, Some(programs)));
+        assert!(started(2, &cli, Some(Path::new("/opt/krabb/bin/"))));
+    }
+
+    #[test]
+    fn the_tools_plugin_must_run_from_a_plugin_image() {
+        let daemon = "/opt/krabb/bin/krabb-daemon";
+
+        for tools in [
+            "/tmp/krabb-plugin-tools",
+            "/home/u/.krabb/plugins/tools/bin/krabb-plugin-tools",
+            "/home/u/.krabb/run/plugin-images/krabb-plugin-tools",
+            "/home/u/.krabb/run/x/41-7/krabb-plugin-tools",
+        ] {
+            let found = table(&[(1, 0, daemon, 1), (2, 1, tools, 2), (3, 2, tools, 3)]);
+
+            assert!(!started(2, &found, None), "{tools}");
+            assert!(!accepted(3, &found, None), "{tools}");
+        }
+
+        let system = "/Library/Application Support/Krabb/run/plugin-images/9-1/krabb-plugin-tools";
+
+        assert!(started(2, &table(&[(1, 0, daemon, 1), (2, 1, system, 2)]), None));
+    }
+
+    #[test]
+    fn paths_compare_in_one_spelling() {
+        assert_eq!(normal(Path::new(r"\\?\C:\Program Files\Krabb\")), "c:/program files/krabb");
+        assert_eq!(normal(Path::new(r"\\?\UNC\host\share\Krabb")), "//host/share/krabb");
+        assert_eq!(normal(Path::new(r"C:\Program Files\Krabb")), "c:/program files/krabb");
+        assert_eq!(normal(Path::new("/Applications/Krabb/")), "/applications/krabb");
     }
 }
