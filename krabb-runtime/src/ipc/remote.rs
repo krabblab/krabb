@@ -442,22 +442,13 @@ fn send(state: &State, caller: Caller) -> io::Result<Value> {
     let model = agent.model.clone().unwrap_or_else(|| "unset".into());
 
     let mut store = state.sessions.lock().map_err(lock)?;
+    let created = !store.sessions.contains_key(&session);
 
-    if !store.sessions.contains_key(&session) {
+    if created {
         room(state, &mut store, &client)?;
     }
 
     store.ensure(&session, &model)?;
-
-    let stale =
-        store.sessions.get(&session).is_some_and(|saved| saved.model != model && !saved.replying());
-
-    // A changed agent model applies to its existing conversations, between turns only.
-    if stale {
-        store.set_model(&session, &model)?;
-    }
-
-    store.set_context(&session, &context)?;
 
     let submission = tasks::Submission {
         session: session.clone(),
@@ -468,18 +459,49 @@ fn send(state: &State, caller: Caller) -> io::Result<Value> {
         instructions: agent.instructions.clone(),
     };
 
-    let mut started = tasks::enqueue_in(submission, state, &mut store).map_err(|error| {
-        if error.kind() == io::ErrorKind::AlreadyExists {
-            invalid("this request ID was already used for another message")
-        } else {
-            error
-        }
-    })?;
+    let started = queue(state, &mut store, submission, &model, &context);
+
+    // The owner is set with the task, so a conversation left by a failed start would count
+    // against the host's limit and no client's, and nothing would ever make room from it.
+    if started.is_err() && created {
+        store.remove_deep(&session)?;
+    }
+
+    let mut started = started?;
 
     started["context"] = json!(context);
     started["conversation"] = json!(session);
 
     Ok(started)
+}
+
+/// Brings the conversation up to date with its agent and queues the task SUBMISSION names.
+fn queue(
+    state: &State,
+    store: &mut Store,
+    submission: tasks::Submission,
+    model: &str,
+    context: &str,
+) -> io::Result<Value> {
+    let session = submission.session.as_str();
+
+    let stale =
+        store.sessions.get(session).is_some_and(|saved| saved.model != model && !saved.replying());
+
+    // A changed agent model applies to its existing conversations, between turns only.
+    if stale {
+        store.set_model(session, model)?;
+    }
+
+    store.set_context(session, context)?;
+
+    tasks::enqueue_in(submission, state, store).map_err(|error| {
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            invalid("this request ID was already used for another message")
+        } else {
+            error
+        }
+    })
 }
 
 /// Makes room for one more conversation of CLIENT within its `conversations` limit. Unless the
@@ -1272,6 +1294,31 @@ mod tests {
         alpha.overflow = overflow;
 
         state
+    }
+
+    #[test]
+    fn a_failed_send_leaves_no_conversation_it_created() {
+        let state = fixture("failed");
+
+        let started = start(&state, ALPHA, "request-1").unwrap();
+        let kept_conversation = started["conversation"].as_str().unwrap().to_owned();
+        let before = state.sessions.lock().unwrap().sessions.len();
+
+        std::fs::remove_dir_all(state.home.join("plugins").join("fixture")).unwrap();
+
+        let fresh = call(
+            &json!({"token": ALPHA, "operation": "agent_send", "id": "request-2", "arguments":
+                {"agent": "research", "context": "elsewhere", "text": "Plan another trip."}}),
+            &state,
+        );
+
+        assert!(fresh.unwrap_err().to_string().contains("not installed"));
+        assert!(start(&state, ALPHA, "request-3").is_err());
+
+        let store = state.sessions.lock().unwrap();
+
+        assert_eq!(store.sessions.len(), before);
+        assert!(store.sessions.contains_key(&kept_conversation));
     }
 
     #[test]
