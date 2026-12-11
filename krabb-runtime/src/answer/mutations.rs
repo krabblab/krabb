@@ -32,7 +32,6 @@ pub(crate) fn mutating(name: &str, args: &serde_json::Value) -> bool {
         | "browser_tabs"
         | "browser_snapshot"
         | "browser_screenshot"
-        | "computer_open"
         | "computer_close"
         | "computer_displays"
         | "computer_screenshot"
@@ -49,6 +48,8 @@ pub(crate) fn mutating(name: &str, args: &serde_json::Value) -> bool {
             !matches!(name, "browser_tabs" | "browser_snapshot" | "browser_screenshot")
         }
 
+        // Opening a display is approved like acting on it: on a real desktop, the screenshots
+        // that follow show whatever the owner has open.
         name if name.starts_with("computer_") => {
             !matches!(name, "computer_displays" | "computer_screenshot" | "computer_windows")
         }

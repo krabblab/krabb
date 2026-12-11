@@ -52,6 +52,7 @@ Semantic Versioning.
 - The terminal no longer closes when browsing history after another tab cleared it.
 - `/tab new <name>` opens the same session `/session switch <name>` does.
 - `/always <id>` answers an approval that waits while no reply is being written.
+- Opening a computer session asks for approval, as acting on the screen does.
 
 ## [0.1.0] - 2026-12-05
 

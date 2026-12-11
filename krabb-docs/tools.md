@@ -147,7 +147,7 @@ and conversations of the client's token.
 
 | Tool | Purpose |
 | --- | --- |
-| `computer_open` | Claim the configured display for this session. |
+| `computer_open` | Claim the configured display for this session, after approval. |
 | `computer_close` | Release the owned display. |
 | `computer_displays` | Read the owned display's dimensions. |
 | `computer_windows` | List visible window titles and bounds. |
