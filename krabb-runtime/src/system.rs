@@ -331,7 +331,57 @@ pub(crate) fn prepare(uid: u32, gid: u32) -> Result<(), PluginError> {
 
     runtime_entry()?;
 
+    #[cfg(target_os = "macos")]
+    early_logs()?;
+
     Ok(())
+}
+
+/// Creates [`EARLY_LOGS`] owned by root and wheel, readable by everyone, and refuses one anyone
+/// but root could change, where launchd running as root could be led elsewhere.
+#[cfg(target_os = "macos")]
+fn early_logs() -> Result<(), PluginError> {
+    use std::os::unix::fs::DirBuilderExt;
+
+    let folder = Path::new(EARLY_LOGS);
+
+    match std::fs::DirBuilder::new().mode(0o755).create(folder) {
+        Ok(()) => {}
+
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.into()),
+    }
+
+    if !guarded(folder)? {
+        return Err(format!(
+            "{} must be a folder only root can change, so the service was not installed.",
+            folder.display()
+        )
+        .into());
+    }
+
+    std::os::unix::fs::lchown(folder, Some(0), Some(0))?;
+
+    Ok(())
+}
+
+/// Removes [`EARLY_LOG`] and its folder, which only the system service uses, once it is
+/// uninstalled.
+#[cfg(target_os = "macos")]
+pub(crate) fn remove_early_logs() -> Result<(), PluginError> {
+    match std::fs::remove_file(EARLY_LOG) {
+        Ok(()) => {}
+
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+
+    match std::fs::remove_dir(EARLY_LOGS) {
+        Ok(()) => Ok(()),
+
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// How deep `give_back` walks, so a nested tree cannot exhaust its open files or stack.
@@ -919,9 +969,18 @@ pub(crate) fn systemd_unit(executable: &str, environment: &str, writable: &str) 
     )
 }
 
-/// The launchd property list of the system service. It names no log file: launchd would open
-/// one as root in the logs folder the service account owns, and the daemon writes its own logs
-/// there after it runs as that account.
+/// The folder where launchd keeps what the macOS system service prints before its own logs
+/// start, such as an early panic. Only root may change it: launchd opens the file as root, so
+/// it must never sit where the service account could place a link.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) const EARLY_LOGS: &str = "/Library/Logs/Krabb Service";
+
+/// The file in [`EARLY_LOGS`] that launchd writes.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) const EARLY_LOG: &str = "/Library/Logs/Krabb Service/daemon.log";
+
+/// The launchd property list of the system service. Its early output goes to [`EARLY_LOG`],
+/// and the daemon writes its own logs in the folder the service account owns.
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn launchd_daemon(label: &str, executable: &str, environment: &str) -> String {
     format!(
@@ -931,7 +990,8 @@ pub(crate) fn launchd_daemon(label: &str, executable: &str, environment: &str) -
          </string><key>GroupName</key><string>{ACCOUNT}</string><key>ProgramArguments</key>\
          <array><string>{executable}</string></array><key>EnvironmentVariables</key><dict>\
          {environment}</dict><key>Umask</key><integer>63</integer><key>RunAtLoad</key><true/>\
-         <key>KeepAlive</key><true/></dict></plist>\n"
+         <key>KeepAlive</key><true/><key>StandardErrorPath</key><string>{EARLY_LOG}</string>\
+         </dict></plist>\n"
     )
 }
 
@@ -1076,13 +1136,21 @@ mod tests {
     }
 
     #[test]
-    fn the_launchd_daemon_names_its_account_and_opens_no_log_as_root() {
+    fn the_launchd_daemon_names_its_account_and_logs_early_output_where_only_root_writes() {
         let plist = launchd_daemon("ai.krabb", "/usr/local/bin/krabb-daemon", "");
 
         let account = format!("<key>UserName</key><string>{ACCOUNT}</string>");
 
         assert!(plist.contains(&account), "{plist}");
-        assert!(!plist.contains("StandardErrorPath") && !plist.contains("StandardOutPath"));
+
+        assert!(!plist.contains("/Library/Logs/Krabb/"), "the service account owns that folder");
+        assert!(!plist.contains("StandardOutPath"));
+
+        assert!(plist.contains(
+            "<key>StandardErrorPath</key><string>/Library/Logs/Krabb Service/daemon.log</string>"
+        ));
+
+        assert!(EARLY_LOG.starts_with(&format!("{EARLY_LOGS}/")));
         assert!(plist.contains("<string>/usr/local/bin/krabb-daemon</string>"));
     }
 }

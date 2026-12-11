@@ -549,18 +549,17 @@ mod tests {
     }
 
     #[test]
-    fn the_macos_system_service_that_logged_through_launchd_is_refreshed() {
+    fn the_macos_system_service_that_logged_into_the_account_folder_is_refreshed() {
         let current = crate::system::launchd_daemon("it.airscript.krabb", "/bin/krabb-daemon", "");
         let account = format!("<string>{}</string>", crate::system::ACCOUNT);
 
-        let older = current.replace(&account, "<string>_krabb</string>").replace(
-            "<key>KeepAlive</key><true/></dict>",
-            "<key>KeepAlive</key><true/><key>StandardErrorPath</key><string>/Library/Logs/\
-                 Krabb/daemon.log</string></dict>",
-        );
+        let older = current
+            .replace(&account, "<string>_krabb</string>")
+            .replace(crate::system::EARLY_LOG, "/Library/Logs/Krabb/daemon.log");
 
-        assert!(older.contains("StandardErrorPath"), "{older}");
+        assert!(older.contains("/Library/Logs/Krabb/daemon.log"), "{older}");
         assert_eq!(launchd(&older).unwrap().layout, RETIRED[0]);
+        assert_ne!(launchd(&current).unwrap().layout, RETIRED[0]);
     }
 
     #[cfg(target_os = "linux")]

@@ -70,7 +70,7 @@ its own account, `krabb` (`_krabb` on macOS), with the system folders.
 | Platform | Service |
 | --- | --- |
 | Linux | A unit in `/etc/systemd/system`, run with `ProtectSystem=strict`, logging to the journal. |
-| macOS | A LaunchDaemon in `/Library/LaunchDaemons`. |
+| macOS | A LaunchDaemon in `/Library/LaunchDaemons`. What the daemon prints before its logs start, such as an early crash, goes to `/Library/Logs/Krabb Service/daemon.log`, which only root can change. |
 
 The service keeps its credential key in a file only the account can read, since a system
 keyring needs a person to unlock it.

@@ -72,6 +72,7 @@ Semantic Versioning.
 - Plugin archives whose owner names look like dates no longer slip past the unpacked size limit.
 - The uninstall scripts remove the admin rights `krabb init preset` granted, or say how.
 - On Windows, the admin task learns from Windows which process asked, not from the request.
+- A macOS system service keeps its early crash output in a folder only root can change.
 
 ## [0.1.0] - 2026-12-05
 
