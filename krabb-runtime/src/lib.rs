@@ -201,7 +201,7 @@ pub(crate) use diagnostics::{
     acts, conclude, diagnostic, format_cli_error, sentence, toml_position,
 };
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) use generation::generate_at;
 
 pub(crate) use generation::{
