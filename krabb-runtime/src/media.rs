@@ -217,6 +217,26 @@ pub(super) fn archive(
     source: &Path,
     destination: &Path,
 ) -> io::Result<Vec<Content>> {
+    archive_as(content, source, destination, false)
+}
+
+/// Archives a message being admitted, leaving out an attachment that cannot be kept: failing
+/// the message would make the channel read it again, and stall on it for good. Moving stored
+/// media stays strict, since leaving a file out there would lose it.
+pub(super) fn admit(
+    content: Vec<Content>,
+    source: &Path,
+    destination: &Path,
+) -> io::Result<Vec<Content>> {
+    archive_as(content, source, destination, true)
+}
+
+fn archive_as(
+    content: Vec<Content>,
+    source: &Path,
+    destination: &Path,
+    lenient: bool,
+) -> io::Result<Vec<Content>> {
     if source == destination {
         return Ok(content);
     }
@@ -240,13 +260,12 @@ pub(super) fn archive(
                 match copied(&path, destination) {
                     Ok(path) => *uri = format!("file://{}", path.display()),
 
-                    // One attachment that cannot be kept must not fail the message: the
-                    // channel would read the same message again, and stall on it for good.
                     Err(error)
-                        if matches!(
-                            error.kind(),
-                            io::ErrorKind::StorageFull | io::ErrorKind::FileTooLarge
-                        ) =>
+                        if lenient
+                            && matches!(
+                                error.kind(),
+                                io::ErrorKind::StorageFull | io::ErrorKind::FileTooLarge
+                            ) =>
                     {
                         item = Content::Text {
                             text: "[Attachment omitted because retained media storage is full or \

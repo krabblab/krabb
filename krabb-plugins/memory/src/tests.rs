@@ -167,7 +167,7 @@ fn memory_can_remember_list_and_forget() {
 }
 
 #[test]
-fn a_full_store_makes_room_only_in_the_scope_that_writes() {
+fn a_full_store_makes_room_in_the_scope_that_writes_first() {
     let items = items();
 
     let entry = |scope: &str, key: &str, updated| Entry {
@@ -209,11 +209,15 @@ fn a_full_store_makes_room_only_in_the_scope_that_writes() {
         assert!(state.items.contains_key(&storage("chat", "new")));
     }
 
-    // A scope with nothing of its own to give up is refused instead of taking another's.
+    // A scope with nothing of its own takes from the largest one, never from a small one.
+    remember(2, "fresh", "first").unwrap();
 
-    assert!(remember(2, "fresh", "first").is_err());
+    let state = items.lock().unwrap();
 
-    assert_eq!(items.lock().unwrap().items.len(), LIMIT);
+    assert_eq!(state.items.len(), LIMIT);
+    assert!(state.items.contains_key(&storage("fresh", "first")));
+    assert!(state.items.contains_key(&storage("global", "oldest")));
+    assert_eq!(state.items.values().filter(|entry| entry.scope == "other").count(), LIMIT - 3);
 }
 
 #[test]

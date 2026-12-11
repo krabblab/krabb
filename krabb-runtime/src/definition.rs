@@ -194,6 +194,7 @@ fn vouched(path: &Path, installed: &Installed) -> bool {
 
         !crate::service::windows_service_private(name, value).is_empty()
             || crate::service::windows_service_directory(name, value).is_some()
+            || crate::service::windows_service_dependency(name, value).is_some()
     };
 
     let known = |name: &str, value: &str| {

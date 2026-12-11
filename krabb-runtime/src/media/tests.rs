@@ -640,8 +640,11 @@ fn a_full_conversation_store_omits_the_attachment_and_keeps_the_message() {
     }
 
     let content = vec![Content::Text { text: "look".into() }, fixture.image("late.png", 1)];
-    let archived = archive(content, &fixture.media(), &destination).unwrap();
+    let archived = admit(content.clone(), &fixture.media(), &destination).unwrap();
 
     assert_eq!(archived[0], Content::Text { text: "look".into() });
     assert!(matches!(&archived[1], Content::Text { text } if text.contains("omitted")));
+
+    // Moving stored media refuses instead, so a file that does not fit is never dropped.
+    assert!(archive(content, &fixture.media(), &destination).is_err());
 }

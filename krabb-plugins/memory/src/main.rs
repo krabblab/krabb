@@ -421,16 +421,13 @@ fn call_inner_at(
             );
 
             // A full store makes room in the scope that writes, so one chat's memories never
-            // push out another chat's or the global ones.
-            if state.items.len() > LIMIT {
-                let oldest = state
-                    .items
-                    .iter()
-                    .filter(|(saved, entry)| entry.scope == scope && **saved != storage)
-                    .min_by_key(|(_, entry)| entry.updated)
-                    .map(|(saved, _)| saved.clone());
+            // push out another chat's or the global ones. A scope with nothing to give up takes
+            // from the largest one, or the scope that filled the store would lock out the rest.
+            while state.items.len() > LIMIT {
+                let evicted = oldest(&state.items, scope, &storage)
+                    .or_else(|| oldest(&state.items, &largest(&state.items), &storage));
 
-                let Some(oldest) = oldest else {
+                let Some(evicted) = evicted else {
                     *state = previous;
 
                     return Err(krabb_core::Error::Denied(
@@ -438,7 +435,7 @@ fn call_inner_at(
                     ));
                 };
 
-                state.items.remove(&oldest);
+                state.items.remove(&evicted);
             }
 
             state.audit.push(Audit {
@@ -672,6 +669,30 @@ fn call_inner_at(
     ensure_response_fits(&response)?;
 
     Ok(Some(response))
+}
+
+/// The storage key of the entry in SCOPE changed longest ago, other than KEPT.
+fn oldest(items: &BTreeMap<String, Entry>, scope: &str, kept: &str) -> Option<String> {
+    items
+        .iter()
+        .filter(|(saved, entry)| entry.scope == scope && saved.as_str() != kept)
+        .min_by_key(|(_, entry)| entry.updated)
+        .map(|(saved, _)| saved.clone())
+}
+
+/// The scope holding the most entries.
+fn largest(items: &BTreeMap<String, Entry>) -> String {
+    let mut sizes = BTreeMap::<&str, usize>::new();
+
+    for entry in items.values() {
+        *sizes.entry(&entry.scope).or_default() += 1;
+    }
+
+    sizes
+        .into_iter()
+        .max_by_key(|(_, size)| *size)
+        .map(|(scope, _)| scope.to_owned())
+        .unwrap_or_default()
 }
 
 fn ensure_response_fits(response: &Response) -> krabb_core::Result<()> {

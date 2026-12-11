@@ -715,7 +715,7 @@ pub(crate) async fn bridge_with_media(
             };
 
             let archived = if admitted {
-                media::archive(resolved.clone(), &media_root, active_media)?
+                media::admit(resolved.clone(), &media_root, active_media)?
             } else {
                 resolved.clone()
             };

@@ -42,7 +42,7 @@ Semantic Versioning.
 - Under presets, only an admin or the owner may schedule messages to another chat.
 - On a system install, root restores only recovery points kept in its own update folder.
 - Channels keep accepting new chats while background tasks hold sessions of their own.
-- A full memory makes room in the chat that writes, never in another chat or the global one.
+- A full memory makes room in the chat that writes before any other.
 - On macOS and Windows, an admin level below `full` covers the whole command line it approves.
 - `krabb backup restore` refuses a backup made by a newer Krabb instead of locking the home.
 - `krabb tui --once` prints replies without terminal control sequences.
