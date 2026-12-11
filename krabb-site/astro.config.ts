@@ -34,7 +34,9 @@ export default defineConfig({
 
     integrations: [
         sitemap({
-            filter: (page) => !page.includes('/docs/edge/')
+            // Next is kept out of search: robots.txt disallows it and its pages say noindex.
+            filter: (page) => !page.includes('/docs/next/')
+                && !page.includes('/docs/edge/')
                 && !page.includes('/mascot/')
                 && !page.includes('/covers/')
                 && !/\/docs\/v\d/.test(page),
