@@ -88,7 +88,8 @@ impl App {
             self.history.len()
         });
 
-        let index = index.saturating_sub(1);
+        // Tabs share one history, so another tab may have cleared it under this one's place.
+        let index = index.min(self.history.len()).saturating_sub(1);
         self.history_index = Some(index);
         self.input = self.history[index].chars().collect();
         self.cursor = self.input.len();

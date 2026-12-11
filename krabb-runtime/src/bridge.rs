@@ -655,7 +655,7 @@ pub(crate) async fn bridge_with_media(
                 let mut store = sessions.lock().map_err(|_| state::POISONED)?;
                 let cancelling = store.cancelling(&session_name)?;
                 let known = store.sessions.contains_key(&session_name);
-                let accepts = if known { !cancelling } else { store.sessions.len() < state::LIMIT };
+                let accepts = if known { !cancelling } else { !store.full() };
 
                 (accepts, cancelling)
             };
@@ -710,7 +710,7 @@ pub(crate) async fn bridge_with_media(
                     content: Vec::new(),
                 };
 
-                (!store.sessions.contains_key(&session_name) && store.sessions.len() < state::LIMIT)
+                (!store.sessions.contains_key(&session_name) && !store.full())
                     || media::admitted(&store, &candidate, queued_event)
             };
 
@@ -784,9 +784,7 @@ pub(crate) async fn bridge_with_media(
                 let workspace = if cancelling || store.cancelling(&session_name)? {
                     commit = true;
                     None
-                } else if !store.sessions.contains_key(&session_name)
-                    && store.sessions.len() >= state::LIMIT
-                {
+                } else if !store.sessions.contains_key(&session_name) && store.full() {
                     warn!(session = %session_name, event = %event_id, "Session capacity reached, message deferred.");
                     defer = true;
                     None

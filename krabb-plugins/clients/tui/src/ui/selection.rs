@@ -226,7 +226,8 @@ pub(super) fn extract(
         }
     }
 
-    text
+    // The mark that shields a body line is the transcript's own, never the text's.
+    text.replace(super::transcript::SHIELD, "")
 }
 
 /// The site links on ROW of LINKS, which are sorted by row.

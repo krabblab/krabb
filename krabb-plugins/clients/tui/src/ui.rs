@@ -3,6 +3,7 @@ mod budget;
 mod commands;
 mod composer;
 mod copy;
+mod decode;
 mod events;
 mod generation;
 mod guard;
@@ -926,7 +927,7 @@ where
                     Ok(count) => {
                         app.engine_ready();
 
-                        let text = String::from_utf8_lossy(&buffer[..count]).into_owned();
+                        let text = live.decoder.text(&buffer[..count]);
                         let interactions = app.push_assistant_output(text);
 
                         persist_interactions(&home, &mut app, interactions, host).await;
@@ -1038,7 +1039,7 @@ where
                 break;
             }
 
-            let text = String::from_utf8_lossy(&buffer[..count]).into_owned();
+            let text = live.decoder.text(&buffer[..count]);
             let interactions = app.push_assistant_output(text);
 
             persist_interactions(&home, &mut app, interactions, host).await;
@@ -1082,6 +1083,7 @@ type EngineLink = (
 struct Live {
     command_tx: tokio::io::DuplexStream,
     output_rx: tokio::io::DuplexStream,
+    decoder: decode::Decoder,
     session_rx: mpsc::UnboundedReceiver<SessionView>,
     engine_event_rx: mpsc::UnboundedReceiver<crate::EngineEvent>,
     interrupt_tx: mpsc::UnboundedSender<()>,
@@ -1101,6 +1103,7 @@ impl Live {
         Self {
             command_tx,
             output_rx,
+            decoder: decode::Decoder::default(),
             session_rx,
             engine_event_rx,
             interrupt_tx,

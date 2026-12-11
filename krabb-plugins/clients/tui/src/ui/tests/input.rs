@@ -1212,3 +1212,12 @@ fn keeps_new_output_visible_and_supports_scrollback() {
     assert!(!rendered.contains("line 39"));
     assert!(rendered.contains("line 29"));
 }
+
+#[test]
+fn history_survives_another_tab_clearing_it() {
+    let mut app = App { history: vec!["only".into()], history_index: Some(2), ..App::default() };
+
+    app.history_up();
+
+    assert_eq!(app.input.iter().collect::<String>(), "only");
+}

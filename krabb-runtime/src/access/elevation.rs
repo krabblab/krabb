@@ -119,7 +119,7 @@ pub(crate) fn install(level: Elevation) -> Result<(), PluginError> {
         std::fs::write(programs.join(format!("{name}.cmd")), SHIM)?;
     }
 
-    register(&program, level, &sid, &task(&sid))
+    register(&root, &program, level, &sid, &task(&sid))
 }
 
 /// Makes FOLDER, or keeps it when administrators already own it, and gives it only the access
@@ -145,9 +145,17 @@ pub(crate) fn folder(folder: &Path, aces: &str) -> Result<(), PluginError> {
         .map_err(|error| format!("Could not protect {}: {error}", folder.display()).into())
 }
 
-fn register(program: &Path, level: Elevation, sid: &str, name: &str) -> Result<(), PluginError> {
+/// Registers the task from a definition staged in STAGING, a folder only administrators can
+/// write: one staged where the account could swap it would register a task of its choosing.
+fn register(
+    staging: &Path,
+    program: &Path,
+    level: Elevation,
+    sid: &str,
+    name: &str,
+) -> Result<(), PluginError> {
     let definition = definition(program, level, sid);
-    let file = std::env::temp_dir().join(format!("krabb-elevation-{}.xml", std::process::id()));
+    let file = staging.join(format!("krabb-elevation-{}.xml", std::process::id()));
 
     std::fs::write(&file, crate::logon::utf16(&definition))?;
 
@@ -245,7 +253,9 @@ mod tests {
         let sid = account().unwrap();
         let name = format!("Krabb Elevation Test {}", std::process::id());
 
-        register(&system("cmd.exe"), Elevation::Packages, &sid, &name).unwrap();
+        let staging = std::env::temp_dir();
+
+        register(&staging, &system("cmd.exe"), Elevation::Packages, &sid, &name).unwrap();
 
         let output = crate::command_output(
             std::process::Command::new(system("schtasks.exe"))

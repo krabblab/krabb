@@ -712,7 +712,7 @@ pub(crate) async fn queue_during_turn(
     {
         let mut store = sessions.lock().map_err(|_| state::POISONED)?;
 
-        if !store.sessions.contains_key(&session) && store.sessions.len() >= state::LIMIT {
+        if !store.sessions.contains_key(&session) && store.full() {
             deferred = true;
         } else {
             if !store.sessions.contains_key(&session)

@@ -315,7 +315,9 @@ impl App {
     pub(super) fn push_user(&mut self, value: &str) {
         let label = format_role_label("You", Some(&current_timestamp()));
         self.push_label(&label);
-        self.append_visible(&normalize_output(format!("{value}\n")));
+        let text = normalize_output(format!("{value}\n"));
+
+        self.append_visible(&transcript::shield(&text, &self.name, true));
     }
 
     pub(super) fn push_system(&mut self, value: &str) {
@@ -459,6 +461,7 @@ impl App {
     /// stays one entry under its own label whatever arrives meanwhile, or else at the end,
     /// where the reply that follows needs a label again. Returns the bytes the entry occupies.
     fn push_entry(&mut self, label: &str, text: &str) -> std::ops::Range<usize> {
+        let text = &transcript::shield(text, &self.name, true);
         let body = text.trim_end_matches('\n');
 
         if let Some((reply, at)) = self.open_reply() {
@@ -532,7 +535,7 @@ impl App {
         let value = normalize_output(value.to_owned());
         let _ = self.capture_interaction_output(&value);
         self.observe_context_output(&value);
-        self.show_output(value);
+        self.show_shielded(value);
     }
 
     pub(super) fn push_request_failure(&mut self, value: &str) {

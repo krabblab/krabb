@@ -8,7 +8,7 @@ async fn validates_delivery_actions() {
     );
 
     assert_eq!(
-        super::approval_action("/tmp", "bad", true, mock_control).await,
+        super::approval_action("/tmp", "bad", true, false, mock_control).await,
         "Approval ID is invalid."
     );
 }

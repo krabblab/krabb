@@ -44,7 +44,18 @@ pub(super) fn parse(line: &str) -> Option<Result<Request, String>> {
     }
 
     let request = match (first, second) {
-        (Some("new"), name) => Request::New(name),
+        (Some("new"), None) => Request::New(None),
+
+        // A tab's session is named as every other command names one.
+        (Some("new"), Some(name)) => {
+            let name = name.strip_prefix("tui-").unwrap_or(&name);
+
+            if !crate::valid_session(name) {
+                return Some(Err(USAGE.into()));
+            }
+
+            Request::New(Some(crate::tui_session_id(name)))
+        }
         (Some("close"), None) => Request::Close(None),
         (Some("close"), Some(number)) => match number.parse() {
             Ok(number) => Request::Close(Some(number)),
@@ -203,6 +214,8 @@ mod tests {
     fn tab_commands_read_their_arguments() {
         assert_eq!(parse("/tab new"), Some(Ok(Request::New(None))));
         assert_eq!(parse("/tab new tui-a"), Some(Ok(Request::New(Some("tui-a".into())))));
+        assert_eq!(parse("/tab new a"), Some(Ok(Request::New(Some("tui-a".into())))));
+        assert!(matches!(parse("/tab new ../a"), Some(Err(_))));
         assert_eq!(parse("/tab close"), Some(Ok(Request::Close(None))));
         assert_eq!(parse("/tab close 3"), Some(Ok(Request::Close(Some(3)))));
         assert_eq!(parse("/tab next"), Some(Ok(Request::Next)));

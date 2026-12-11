@@ -258,7 +258,43 @@ pub(super) fn strip_transcript_colors(rows: &mut [Line<'static>]) {
     }
 }
 
-fn message_title<'a>(line: &'a str, name: &str) -> Option<(&'a str, bool, bool)> {
+/// An invisible mark put before a body line that reads as a message title, so text from a
+/// model, a tool, or another chat never opens a message of its own under "You" or "System".
+pub(super) const SHIELD: char = '\u{2060}';
+
+/// TEXT with every line that reads as a message title shielded. FRESH says whether TEXT starts
+/// a line. A last line still arriving is shielded when it could yet become a title, since the
+/// rest of it comes in a later piece.
+pub(super) fn shield(text: &str, name: &str, mut fresh: bool) -> String {
+    let mut shielded = String::with_capacity(text.len());
+
+    for piece in text.split_inclusive('\n') {
+        let complete = piece.ends_with('\n');
+        let line = piece.trim_end_matches(['\n', '\r']);
+
+        let titled =
+            if complete { message_title(line, name).is_some() } else { opens_title(line, name) };
+
+        if fresh && titled {
+            shielded.push(SHIELD);
+        }
+
+        shielded.push_str(piece);
+        fresh = complete;
+    }
+
+    shielded
+}
+
+fn opens_title(line: &str, name: &str) -> bool {
+    ["You", "System", name].into_iter().any(|title| {
+        let stamped = format!("{title} | ");
+
+        stamped.starts_with(line) || line.starts_with(&stamped)
+    })
+}
+
+pub(super) fn message_title<'a>(line: &'a str, name: &str) -> Option<(&'a str, bool, bool)> {
     if line == "You" || line.starts_with("You | ") {
         Some((line, true, false))
     } else if line == "System" || line.starts_with("System | ") {

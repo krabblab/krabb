@@ -335,3 +335,9 @@ fn detects_only_installed_plugin_capabilities() {
 
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn one_shot_replies_cannot_drive_the_terminal() {
+    assert_eq!(printable("one\n\ttwo\r\n"), "one\n\ttwo\n");
+    assert_eq!(printable("a\u{1b}]52;c;eA==\u{7}b"), "a\u{fffd}]52;c;eA==\u{fffd}b");
+}

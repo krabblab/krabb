@@ -340,21 +340,30 @@ where
                 continue;
             }
 
-            if line == "/approve" || line == "/deny" {
-                output.write_all(b"Usage: /approve <id> or /deny <id>.\n> ").await?;
+            if line == "/approve" || line == "/always" || line == "/deny" {
+                output.write_all(b"Usage: /approve <id>, /always <id>, or /deny <id>.\n> ").await?;
                 output.flush().await?;
                 continue;
             }
 
             if let Some(id) = line.strip_prefix("/approve ") {
-                let text = approval_action(&home, id, true, host).await;
+                let text = approval_action(&home, id, true, false, host).await;
+                output.write_all(format!("{text}\n> ").as_bytes()).await?;
+                output.flush().await?;
+                continue;
+            }
+
+            // An approval may wait on this session while no turn of this window runs, such as
+            // one a task asked for.
+            if let Some(id) = line.strip_prefix("/always ") {
+                let text = approval_action(&home, id, true, true, host).await;
                 output.write_all(format!("{text}\n> ").as_bytes()).await?;
                 output.flush().await?;
                 continue;
             }
 
             if let Some(id) = line.strip_prefix("/deny ") {
-                let text = approval_action(&home, id, false, host).await;
+                let text = approval_action(&home, id, false, false, host).await;
                 output.write_all(format!("{text}\n> ").as_bytes()).await?;
                 output.flush().await?;
                 continue;

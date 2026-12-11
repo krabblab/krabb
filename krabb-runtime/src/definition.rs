@@ -162,7 +162,49 @@ fn rewritten(path: &Path, environment: &[(String, String)]) -> Option<String> {
     let installed = parse(&std::fs::read_to_string(path).ok()?)?;
     let layout = parse(&service_text(Path::new(""), &[]))?.layout;
 
+    #[cfg(target_os = "windows")]
+    if !vouched(path, &installed) {
+        return None;
+    }
+
     (installed.layout == layout).then(|| service_text(&installed.executable, environment))
+}
+
+/// Whether the system service's definition names the program and folders this install would:
+/// the service account can write the file, and an administrator installing from it grants that
+/// account the program and every folder it names.
+#[cfg(target_os = "windows")]
+fn vouched(path: &Path, installed: &Installed) -> bool {
+    if !krabb_file::system() {
+        return true;
+    }
+
+    let (Ok(executable), Ok(expected)) =
+        (crate::daemon_executable(), crate::service::service_environment(path))
+    else {
+        return false;
+    };
+
+    let same = |left: &Path, right: &Path| {
+        left.to_string_lossy().eq_ignore_ascii_case(&right.to_string_lossy())
+    };
+
+    let granted = |name: &str, value: &str| {
+        let value = Path::new(value);
+
+        !crate::service::windows_service_private(name, value).is_empty()
+            || crate::service::windows_service_directory(name, value).is_some()
+    };
+
+    let known = |name: &str, value: &str| {
+        expected.iter().any(|(expected, folder)| expected == name && folder == value)
+    };
+
+    same(&installed.executable, &executable)
+        && installed
+            .environment
+            .iter()
+            .all(|(name, value)| !granted(name, value) || known(name, value))
 }
 
 /// Makes the service manager read the definition file again, such as after a rollback.

@@ -79,6 +79,26 @@ fn sessions_fork_and_validate_ids() {
 }
 
 #[test]
+fn work_sessions_never_fill_the_conversations_a_channel_may_open() {
+    let mut store = Store::default();
+
+    for id in 0..WORK_SESSION_LIMIT {
+        store.ensure_schedule(format!("schedule-{id}"), "local").unwrap();
+    }
+
+    for id in 0..LIMIT - 1 {
+        store.create(format!("user-{id}"), "local").unwrap();
+    }
+
+    assert!(store.sessions.len() > LIMIT);
+    assert!(!store.full());
+
+    store.create("last", "local").unwrap();
+
+    assert!(store.full());
+}
+
+#[test]
 fn scheduled_sessions_have_bounded_capacity_without_using_user_slots() {
     let mut store = Store::default();
 

@@ -18,6 +18,7 @@ pub(super) enum Incoming {
 /// The receiving half of an engine, which the pump owns while its tab is in the background.
 pub(super) struct Receivers {
     output_rx: tokio::io::DuplexStream,
+    decoder: super::decode::Decoder,
     session_rx: mpsc::UnboundedReceiver<SessionView>,
     engine_event_rx: mpsc::UnboundedReceiver<crate::EngineEvent>,
 }
@@ -53,6 +54,7 @@ impl Parked {
     ) -> Self {
         let receivers = Receivers {
             output_rx: live.output_rx,
+            decoder: live.decoder,
             session_rx: live.session_rx,
             engine_event_rx: live.engine_event_rx,
         };
@@ -86,6 +88,7 @@ impl Parked {
         let live = Live {
             command_tx: rest.command_tx,
             output_rx: receivers.output_rx,
+            decoder: receivers.decoder,
             session_rx: receivers.session_rx,
             engine_event_rx: receivers.engine_event_rx,
             interrupt_tx: rest.interrupt_tx,
@@ -124,7 +127,7 @@ async fn pump(
                     Incoming::Ended
                 }
 
-                Ok(count) => Incoming::Output(String::from_utf8_lossy(&buffer[..count]).into_owned()),
+                Ok(count) => Incoming::Output(receivers.decoder.text(&buffer[..count])),
             },
 
             session = receivers.session_rx.recv(), if sessions => match session {

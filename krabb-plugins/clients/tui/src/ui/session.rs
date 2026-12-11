@@ -719,7 +719,17 @@ impl App {
     }
 
     pub(super) fn push_output(&mut self, value: String) {
-        self.show_output(normalize_output(value));
+        self.show_shielded(normalize_output(value));
+    }
+
+    /// Shows VALUE as body text, which may arrive in pieces that end inside a line.
+    pub(super) fn show_shielded(&mut self, value: String) {
+        let fresh = match self.reveal_queue.back() {
+            Some(last) => last.ends_with('\n'),
+            None => self.transcript.is_empty() || self.transcript.ends_with('\n'),
+        };
+
+        self.show_output(transcript::shield(&value, &self.name, fresh));
     }
 
     pub(super) fn show_output(&mut self, value: String) {

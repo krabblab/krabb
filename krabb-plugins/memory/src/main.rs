@@ -409,7 +409,7 @@ fn call_inner_at(
             let storage = storage(scope, key);
             let created = state.items.get(&storage).map_or(at, |entry| entry.created);
             state.items.insert(
-                storage,
+                storage.clone(),
                 Entry {
                     key: key.into(),
                     value: value.into(),
@@ -420,19 +420,25 @@ fn call_inner_at(
                 },
             );
 
+            // A full store makes room in the scope that writes, so one chat's memories never
+            // push out another chat's or the global ones.
             if state.items.len() > LIMIT {
-                let excess = state.items.len() - LIMIT;
-                let mut keys = state
+                let oldest = state
                     .items
                     .iter()
-                    .map(|(key, entry)| (key.clone(), entry.updated))
-                    .collect::<Vec<_>>();
-                keys.sort_by_key(|(_, updated)| *updated);
-                let keys = keys.into_iter().take(excess).map(|(key, _)| key).collect::<Vec<_>>();
+                    .filter(|(saved, entry)| entry.scope == scope && **saved != storage)
+                    .min_by_key(|(_, entry)| entry.updated)
+                    .map(|(saved, _)| saved.clone());
 
-                for key in keys {
-                    state.items.remove(&key);
-                }
+                let Some(oldest) = oldest else {
+                    *state = previous;
+
+                    return Err(krabb_core::Error::Denied(
+                        "Memory is full, so forget something first.".into(),
+                    ));
+                };
+
+                state.items.remove(&oldest);
             }
 
             state.audit.push(Audit {

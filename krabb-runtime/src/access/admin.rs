@@ -3,8 +3,9 @@
 
 use super::Elevation;
 
-/// Whether COMMAND is an admin command LEVEL covers. Below `full`, every part that asks for
-/// admin rights must run one program the level names, in its plain form: `packages` the system
+/// Whether COMMAND is an admin command LEVEL covers. The whole line runs with admin rights here,
+/// not only the program after `sudo`, so below `full` every part of it must ask for them and
+/// run one program the level names, in its plain form, with nothing set or redirected: `packages` the system
 /// package manager, `services` also starting and stopping services, since changing a service's
 /// program would run anything with admin rights.
 pub(crate) fn permitted(command: &str, level: Elevation) -> bool {
@@ -26,11 +27,34 @@ pub(crate) fn permitted(command: &str, level: Elevation) -> bool {
 
     let parsed = krabb_core::command::parse(command, super::dialect());
 
-    parsed.segments.iter().filter(|segment| segment.elevated).all(|segment| {
+    if !plain(&parsed.verdict().reasons) {
+        return false;
+    }
+
+    parsed.segments.iter().all(|segment| {
         let program = segment.program.to_ascii_lowercase();
         let program = program.strip_suffix(".exe").unwrap_or(&program);
 
-        listed(program, &segment.args, level)
+        segment.elevated && listed(program, &segment.args, level)
+    })
+}
+
+/// Whether nothing in a command changes which program runs or where its output goes: a variable
+/// set before `sudo` would choose the program, and a redirect would write a file of its choice.
+fn plain(reasons: &[krabb_core::command::Reason]) -> bool {
+    use krabb_core::command::Reason;
+
+    !reasons.iter().any(|reason| {
+        matches!(
+            reason,
+            Reason::Assigns
+                | Reason::Redirects(_)
+                | Reason::Hazard(_)
+                | Reason::Variable
+                | Reason::ProgramVariable
+                | Reason::ProgramWildcard
+                | Reason::ProgramQuoted(_)
+        )
     })
 }
 
@@ -141,6 +165,8 @@ mod tests {
         assert!(permitted("sudo choco upgrade git -y --version 2.4.0", Elevation::Packages));
         assert!(!permitted("sudo sc start x extra", Elevation::Services));
         assert!(!permitted("sudo choco install git --version", Elevation::Packages));
+        assert!(!permitted("sudo choco install git > /Windows/x", Elevation::Packages));
+        assert!(!permitted("sudo choco install git & del x", Elevation::Packages));
     }
 
     #[cfg(target_os = "macos")]
@@ -153,5 +179,9 @@ mod tests {
         assert!(!permitted("sudo /tmp/softwareupdate -i -a", Elevation::Packages));
         assert!(permitted("sudo rm /etc/x", Elevation::Full));
         assert!(!permitted("ls", Elevation::Full));
+        assert!(!permitted("PATH=bin sudo softwareupdate -i -a", Elevation::Packages));
+        assert!(!permitted("sudo softwareupdate -i -a > /etc/x", Elevation::Packages));
+        assert!(!permitted("sudo softwareupdate -i -a; rm x", Elevation::Packages));
+        assert!(permitted("sudo softwareupdate -i -a > /etc/x", Elevation::Full));
     }
 }

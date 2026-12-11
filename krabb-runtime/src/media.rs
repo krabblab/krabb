@@ -237,18 +237,26 @@ pub(super) fn archive(
 
         if crate::media_file(uri, destination).is_none() {
             if let Some(path) = crate::media_file(uri, source) {
-                let mut bytes = Vec::new();
-                fs::File::open(&path)?.take(crate::MEDIA_LIMIT + 1).read_to_end(&mut bytes)?;
+                match copied(&path, destination) {
+                    Ok(path) => *uri = format!("file://{}", path.display()),
 
-                if bytes.len() as u64 > crate::MEDIA_LIMIT {
-                    return Err(io::Error::new(
-                        io::ErrorKind::FileTooLarge,
-                        "Attachment exceeds the media limit.",
-                    ));
+                    // One attachment that cannot be kept must not fail the message: the
+                    // channel would read the same message again, and stall on it for good.
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::StorageFull | io::ErrorKind::FileTooLarge
+                        ) =>
+                    {
+                        item = Content::Text {
+                            text: "[Attachment omitted because retained media storage is full or \
+                                   the file is too large.]"
+                                .into(),
+                        };
+                    }
+
+                    Err(error) => return Err(error),
                 }
-
-                let path = retain(destination, &bytes, BYTE_LIMIT, FILE_LIMIT)?;
-                *uri = format!("file://{}", path.display());
             } else if uri.starts_with("file://") {
                 item =
                     Content::Text { text: "[Attachment unavailable in this conversation.]".into() };
@@ -259,6 +267,22 @@ pub(super) fn archive(
     }
 
     Ok(output)
+}
+
+/// Copies the attachment at PATH into DESTINATION's retained files, within their limits.
+fn copied(path: &Path, destination: &Path) -> io::Result<PathBuf> {
+    let mut bytes = Vec::new();
+
+    fs::File::open(path)?.take(crate::MEDIA_LIMIT + 1).read_to_end(&mut bytes)?;
+
+    if bytes.len() as u64 > crate::MEDIA_LIMIT {
+        return Err(io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            "Attachment exceeds the media limit.",
+        ));
+    }
+
+    retain(destination, &bytes, BYTE_LIMIT, FILE_LIMIT)
 }
 
 pub(super) fn release(content: &[Content], source: &Path, destination: &Path) {

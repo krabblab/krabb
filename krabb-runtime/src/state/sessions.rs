@@ -167,6 +167,12 @@ impl Store {
         self.create_session(id, model, kind, true)
     }
 
+    /// Whether no further conversation fits. Task and schedule sessions have a limit of their
+    /// own, so they never count against the conversations a channel may open.
+    pub(crate) fn full(&self) -> bool {
+        self.user_session_count() >= LIMIT
+    }
+
     pub(super) fn user_session_count(&self) -> usize {
         self.sessions.values().filter(|session| !session.is_work()).count()
     }

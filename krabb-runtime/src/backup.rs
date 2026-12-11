@@ -942,10 +942,27 @@ fn bytes(size: u64) -> String {
     }
 }
 
+/// Refuses a backup of a newer home: restored, it would leave a home this Krabb refuses to
+/// open, the safety backup included.
+fn readable(manifest: &Manifest) -> Result<(), Error> {
+    if manifest.schema > crate::schema::latest() {
+        return Err(format!(
+            "This backup was made by a newer Krabb ({}). Update Krabb, then restore it.",
+            manifest.version
+        )
+        .into());
+    }
+
+    Ok(())
+}
+
 /// Restores the backup ARGS name into LAYOUT's home after a preview, keeping a safety backup of
 /// a home already in use.
 async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result<(), Error> {
     let manifest = verify(&args.path)?;
+
+    readable(&manifest)?;
+
     let _lock = crate::offline_lock(layout.data())
         .map_err(|_| "Stop the daemon with `krabb service stop` before restoring a backup.")?;
 

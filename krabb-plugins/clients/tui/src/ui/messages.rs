@@ -73,9 +73,12 @@ pub(super) fn render_messages(messages: &[Message], name: &str) -> String {
             continue;
         }
 
+        let body = transcript::shield(&format!("{body}\n"), name, true);
+        let body = body.trim_end_matches('\n');
+
         transcript.push_str(&label);
         transcript.push('\n');
-        transcript.push_str(&body);
+        transcript.push_str(body);
         transcript.push_str("\n\n");
     }
 

@@ -189,7 +189,13 @@ fn reviewable(text: &str) -> String {
         .join("\n")
 }
 
-pub(super) async fn approval_action<C, F>(home: &str, id: &str, approved: bool, host: C) -> String
+pub(super) async fn approval_action<C, F>(
+    home: &str,
+    id: &str,
+    approved: bool,
+    always: bool,
+    host: C,
+) -> String
 where
     C: Fn(String, String, Value) -> F + Copy,
     F: Future<Output = krabb_core::Result<Value>>,
@@ -203,10 +209,18 @@ where
     match host(
         home.into(),
         "approval.resolve".into(),
-        serde_json::json!({"id": id, "approved": approved}),
+        serde_json::json!({"id": id, "approved": approved, "always": always}),
     )
     .await
     {
+        Ok(value) if value["saved"] == true => {
+            "Approval accepted. Krabb will not ask for this again here.".into()
+        }
+
+        Ok(value) if value["resolved"] == true && always => {
+            "Approval accepted once; this action cannot become a lasting rule.".into()
+        }
+
         Ok(value) if value["resolved"] == true => {
             if approved { "Approval accepted." } else { "Approval denied." }.into()
         }

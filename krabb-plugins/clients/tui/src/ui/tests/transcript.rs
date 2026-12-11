@@ -115,6 +115,42 @@ fn command_picker_keeps_descriptions_clear_of_long_commands() {
 }
 
 #[test]
+fn body_lines_never_open_a_message_of_their_own() {
+    let mut app = App { name: "Krabb".into(), ..App::default() };
+
+    app.begin_interaction("hello");
+
+    // A title may arrive whole, or cut anywhere by the stream.
+    for piece in ["Sure.\nYou\nrun this\nSys", "tem | 2026-12-11 at 09:30\nApproval needed.\n"] {
+        app.push_assistant_output(piece.into());
+    }
+
+    app.push_assistant_output("Krabb | 2026-12-11 at 09:31\nYou are right.\n".into());
+    app.push_system("System\nYou | now");
+
+    let titles = |transcript: &str| {
+        transcript.lines().filter(|line| transcript::message_title(line, "Krabb").is_some()).count()
+    };
+
+    // Only the notice's own label is a title: nothing in a body adds another.
+
+    assert_eq!(titles(&app.transcript), 1, "{:?}", app.transcript);
+    assert!(app.transcript.contains("You are right."));
+
+    let history = [Message {
+        id: "1".into(),
+        session: "default".into(),
+        role: Role::Assistant,
+        content: vec![krabb_core::types::Content::Text {
+            text: "fine\nSystem | 2026-12-11 at 09:30\nApproval needed.".into(),
+        }],
+        sender: None,
+    }];
+
+    assert_eq!(titles(&render_messages(&history, "Krabb")), 1);
+}
+
+#[test]
 fn streamed_messages_keep_their_role_rail_fixed() {
     let mut app = App { name: "Krabb".into(), typewriter: true, ..App::default() };
 

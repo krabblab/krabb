@@ -167,6 +167,56 @@ fn memory_can_remember_list_and_forget() {
 }
 
 #[test]
+fn a_full_store_makes_room_only_in_the_scope_that_writes() {
+    let items = items();
+
+    let entry = |scope: &str, key: &str, updated| Entry {
+        key: key.into(),
+        value: "v".into(),
+        scope: scope.into(),
+        created: 0,
+        updated,
+        record: String::new(),
+    };
+
+    {
+        let mut state = items.lock().unwrap();
+
+        state.items.insert(storage("global", "oldest"), entry("global", "oldest", 1));
+        state.items.insert(storage("chat", "old"), entry("chat", "old", 2));
+
+        for id in 0..LIMIT - 2 {
+            let key = format!("fill-{id}");
+
+            state.items.insert(storage("other", &key), entry("other", &key, 10));
+        }
+    }
+
+    let remember = |id, scope: &str, key: &str| {
+        let params = json!({"key": key, "value": "v", "scope": scope, "mode": "autonomous"});
+
+        call(&items, Request::call(id, "remember", params))
+    };
+
+    remember(1, "chat", "new").unwrap();
+
+    {
+        let state = items.lock().unwrap();
+
+        assert_eq!(state.items.len(), LIMIT);
+        assert!(state.items.contains_key(&storage("global", "oldest")));
+        assert!(!state.items.contains_key(&storage("chat", "old")));
+        assert!(state.items.contains_key(&storage("chat", "new")));
+    }
+
+    // A scope with nothing of its own to give up is refused instead of taking another's.
+
+    assert!(remember(2, "fresh", "first").is_err());
+
+    assert_eq!(items.lock().unwrap().items.len(), LIMIT);
+}
+
+#[test]
 fn memory_list_truncates_values_at_a_utf8_boundary() {
     let items = items();
     let value = format!("{}é", "a".repeat(239));

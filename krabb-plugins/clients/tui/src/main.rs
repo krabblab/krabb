@@ -362,7 +362,7 @@ async fn run_cli(args: &[String]) -> krabb_core::Result<()> {
     if let Some(prompt) = options.once.take() {
         let output = run_one_shot(options, prompt).await?;
 
-        println!("{output}");
+        println!("{}", printable(&output));
 
         return Ok(());
     }
@@ -372,6 +372,20 @@ async fn run_cli(args: &[String]) -> krabb_core::Result<()> {
     }
 
     Ok(())
+}
+
+/// TEXT with control characters other than newlines and tabs shown as a replacement mark, so
+/// a reply printed straight to the terminal cannot move the cursor, retitle the window, or set
+/// the clipboard.
+fn printable(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .chars()
+        .map(|character| match character {
+            '\n' | '\t' => character,
+            character if character.is_control() => '\u{fffd}',
+            character => character,
+        })
+        .collect()
 }
 
 async fn run_one_shot(options: TuiOptions, prompt: String) -> krabb_core::Result<String> {

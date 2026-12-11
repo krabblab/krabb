@@ -39,6 +39,17 @@ Semantic Versioning.
 - Refuse patches that create links, and ask before applying a patch under `standard`.
 - Under presets, only an admin or the owner may schedule messages to another chat.
 - On a system install, root restores only recovery points kept in its own update folder.
+- Channels keep accepting new chats while background tasks hold sessions of their own.
+- A full memory makes room in the chat that writes, never in another chat or the global one.
+- On macOS and Windows, an admin level below `full` covers the whole command line it approves.
+- `krabb backup restore` refuses a backup made by a newer Krabb instead of locking the home.
+- `krabb tui --once` prints replies without terminal control sequences.
+- In the terminal, reply text can no longer pose as a message from you or the system.
+- Long non-English output no longer shows broken characters in the terminal.
+- A channel keeps answering when a chat's attachment storage is full, leaving the attachment out.
+- The terminal no longer closes when browsing history after another tab cleared it.
+- `/tab new <name>` opens the same session `/session switch <name>` does.
+- `/always <id>` answers an approval that waits while no reply is being written.
 
 ## [0.1.0] - 2026-12-05
 

@@ -627,3 +627,21 @@ for line in sys.stdin:
 
     plugins.all().await.into_iter().next().unwrap().1.stop().await.unwrap();
 }
+
+#[test]
+fn a_full_conversation_store_omits_the_attachment_and_keeps_the_message() {
+    let fixture = Fixture::new();
+    let destination = fixture.0.join("workspace/attachments/channel");
+
+    fs::create_dir_all(destination.join("pinned")).unwrap();
+
+    for index in 0..FILE_LIMIT {
+        fs::write(destination.join("pinned").join(format!("{index}.bin")), b"x").unwrap();
+    }
+
+    let content = vec![Content::Text { text: "look".into() }, fixture.image("late.png", 1)];
+    let archived = archive(content, &fixture.media(), &destination).unwrap();
+
+    assert_eq!(archived[0], Content::Text { text: "look".into() });
+    assert!(matches!(&archived[1], Content::Text { text } if text.contains("omitted")));
+}

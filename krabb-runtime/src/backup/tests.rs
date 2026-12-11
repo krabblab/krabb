@@ -136,6 +136,25 @@ fn verify_refuses_a_changed_missing_or_escaping_file() {
 }
 
 #[test]
+fn a_backup_of_a_newer_home_is_refused() {
+    let (source, layout) = populated("newer-schema");
+    let destination = source.join("backups/krabb-now");
+    let args = CreateArgs { offline: true, ..CreateArgs::default() };
+
+    let mut manifest = create(&layout, &destination, &args, None).unwrap();
+
+    readable(&manifest).unwrap();
+
+    manifest.schema = crate::schema::latest() + 1;
+
+    let error = readable(&manifest).unwrap_err().to_string();
+
+    assert!(error.contains("newer Krabb"), "{error}");
+
+    let _ = fs::remove_dir_all(source);
+}
+
+#[test]
 fn a_wrong_passphrase_opens_nothing() {
     let sealed = seal::seal(&secrets(), "correct horse battery").unwrap();
     let error = seal::open(&sealed, "wrong horse battery").unwrap_err().to_string();
