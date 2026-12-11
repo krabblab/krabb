@@ -158,6 +158,8 @@ come from.
   It runs a command only for the tools plugin that the daemon or CLI in Krabb's own folder
   started, and only within the level saved beside it: `packages` covers `softwareupdate`, and `services` also
   `launchctl kickstart`, `start`, and `stop`. Homebrew runs without `sudo`.
+- That check holds only where an administrator owns Krabb's folder, as on a system install. On
+  a per-user install, the account Krabb runs as can change that folder.
 - Run `krabb init preset` again after an update to refresh that copy.
 - On macOS, any other shell command cannot start `sudo`, a launchd job, or an app, since
   macOS has no lock like Linux's no-new-privileges. A tool that applies its own macOS
@@ -170,6 +172,8 @@ come from.
   registers a task that runs approved admin commands as SYSTEM, up to the owner's admin
   level. Only the owner's account may start it, and it runs only what the tools plugin that
   Krabb's own daemon or CLI started asks for.
+- That check holds only where an administrator owns Krabb's folder, as on a system install. On
+  a per-user install, the owner's account can change that folder.
 - Commands ask for admin rights as elsewhere: `packages` covers Chocolatey, such as
   `sudo choco install git`, and `services` also `sudo sc start` and `stop`.
 - They run in the Windows system folder, so they name files by full path. A package source,
