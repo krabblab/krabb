@@ -73,6 +73,16 @@ pub(crate) fn health(
     id: &str,
     config: &Config,
 ) -> Result<(), PluginError> {
+    #[cfg(unix)]
+    if !runnable(krabb_file::system(), crate::access::superuser()) {
+        eprintln!(
+            "Plugin {id} is checked when the service starts it, since root does not run plugins \
+             on a system install."
+        );
+
+        return Ok(());
+    }
+
     let root = root.to_path_buf();
     let id = id.to_owned();
     let config = config.clone();
@@ -91,6 +101,13 @@ pub(crate) fn health(
     .map_err(|_| "Plugin start check panicked.")?
 }
 
+/// Whether this process may run a start check. An administrator's update of a system install
+/// keeps root, and root runs no program from the plugin folders the service account owns.
+#[cfg(unix)]
+fn runnable(system: bool, superuser: bool) -> bool {
+    !(system && superuser)
+}
+
 /// Runs the start check of a verified image in a scratch home that is removed afterwards.
 pub(crate) async fn run(root: &Path, id: &str, verified: &Verified) -> Result<(), PluginError> {
     let scratch = Scratch::new(root, id)?;
@@ -101,6 +118,15 @@ pub(crate) async fn run(root: &Path, id: &str, verified: &Verified) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn root_never_runs_a_start_check_on_a_system_install() {
+        assert!(!runnable(true, true));
+        assert!(runnable(true, false));
+        assert!(runnable(false, true));
+        assert!(runnable(false, false));
+    }
 
     #[test]
     fn checks_point_every_kept_location_into_the_scratch_home() {

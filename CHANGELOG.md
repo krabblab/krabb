@@ -62,6 +62,7 @@ Semantic Versioning.
 - A remote client's message that fails to start leaves no empty conversation behind.
 - Patches apply in a workspace inside a larger Git repository, and a refused patch shows Git's reason.
 - On Windows, a system install's service is restored from the definition it would write when its file was changed.
+- On a system install, `sudo krabb update` no longer runs plugins as root to check them.
 
 ## [0.1.0] - 2026-12-05
 
