@@ -4,12 +4,12 @@ export const install = [
     {
         key: 'unix',
         label: 'Linux and macOS',
-        command: 'curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh',
+        command: 'curl -fsSL https://krabb.sh/install.sh | sh',
     },
     {
         key: 'win',
         label: 'Windows',
-        command: 'irm https://raw.githubusercontent.com/krabblab/krabb/main/install.ps1 | iex',
+        command: 'irm https://krabb.sh/install.ps1 | iex',
     },
 ] as const;
 

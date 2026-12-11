@@ -6,7 +6,7 @@ core release package.
 Install it with:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh -s -- openrouter
+curl -fsSL https://krabb.sh/install.sh | sh -s -- openrouter
 ```
 
 Set `KRABB_OPENROUTER_KEY` and select a model with

@@ -3,7 +3,7 @@
 Install the released plugin with:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh -s -- discord
+curl -fsSL https://krabb.sh/install.sh | sh -s -- discord
 ```
 
 ## Setup

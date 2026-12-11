@@ -1,0 +1,23 @@
+# Cloudflare Pages reads this file. The install scripts are piped into a shell, so they are
+# served as text, PowerShell's irm included, and rechecked often so a fix reaches people fast.
+/install.sh
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=300
+
+/uninstall.sh
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=300
+
+/install.ps1
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=300
+
+/uninstall.ps1
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=300
+
+/.well-known/security.txt
+  Content-Type: text/plain; charset=utf-8
+
+/_astro/*
+  Cache-Control: public, max-age=31536000, immutable

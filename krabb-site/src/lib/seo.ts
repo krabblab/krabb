@@ -18,6 +18,8 @@ export interface Seo {
     type?: 'website' | 'article';
     canonical?: string;
     noindex?: boolean;
+    /** Site path of the page's Markdown twin, which language models read more cheaply. */
+    markdown?: string;
     article?: Article;
     jsonLd?: Record<string, unknown>[];
 }

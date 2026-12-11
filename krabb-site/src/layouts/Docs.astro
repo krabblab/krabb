@@ -8,7 +8,7 @@ import PrevNext from '../components/docs/PrevNext.astro';
 import Base from './Base.astro';
 import { editUrl, groupOf, latest, navFor, neighbours, onBranch, sourceUrl, versionOptions, type Guide } from '../lib/docs.ts';
 import { absolute } from '../lib/seo.ts';
-import { guideUrl, version as versionOf } from '../lib/versions.ts';
+import { guideUrl, rawUrl, version as versionOf } from '../lib/versions.ts';
 
 import type { MarkdownHeading } from 'astro';
 
@@ -49,6 +49,7 @@ const seo = {
     image: `/og/docs/${version.latest ? '' : `${version.id}/`}${data.slug}.png`,
     imageAlt: `Krabb guide cover: ${data.title}`,
     noindex: version.status === 'next',
+    markdown: rawUrl(version, data.slug),
     jsonLd: [
         {
             '@type': 'TechArticle',

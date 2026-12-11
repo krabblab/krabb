@@ -3,7 +3,7 @@
 Install the released plugin with:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh -s -- whisper
+curl -fsSL https://krabb.sh/install.sh | sh -s -- whisper
 ```
 
 Configure `KRABB_WHISPER_COMMAND` with a local Whisper-compatible executable.

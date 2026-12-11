@@ -166,13 +166,13 @@ Work on Steady Claw has already begun, with backups, restores, and safer updates
 Install Krabb, and let `krabb init` take it from there:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh
+curl -fsSL https://krabb.sh/install.sh | sh
 krabb init
 krabb tui
 ```
 
 ```powershell
-irm https://raw.githubusercontent.com/krabblab/krabb/main/install.ps1 | iex
+irm https://krabb.sh/install.ps1 | iex
 krabb init
 krabb tui
 ```

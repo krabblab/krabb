@@ -4,7 +4,7 @@ The scheduler runs one-time and recurring agent tasks through the daemon.
 Install the plugin with:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh -s -- scheduler
+curl -fsSL https://krabb.sh/install.sh | sh -s -- scheduler
 ```
 
 ## Table Of Contents

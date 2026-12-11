@@ -30,7 +30,7 @@ labeled by where it comes from.
 1. Install Krabb.
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh
+   curl -fsSL https://krabb.sh/install.sh | sh
    ```
 
 2. Run the guided setup.

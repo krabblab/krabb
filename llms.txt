@@ -4,7 +4,7 @@
 
 Krabb is not an assistant app. It is the layer underneath: a runtime and agent operating system where every provider, channel and tool is an optional plugin that runs as its own process, with permissions enforced by the host. Inspired by OpenClaw, and complementary to it.
 
-Install with `curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh`, then run `krabb init`. The latest release is at https://github.com/krabblab/krabb/releases/latest.
+Install with `curl -fsSL https://krabb.sh/install.sh | sh`, then run `krabb init`. The latest release is at https://github.com/krabblab/krabb/releases/latest.
 
 ## Docs
 

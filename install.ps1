@@ -70,7 +70,7 @@ if ($plugin -ne "core") {
 }
 
 $repository = "https://github.com/krabblab/krabb"
-$uninstaller = "https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.ps1"
+$uninstaller = "https://krabb.sh/uninstall.ps1"
 
 # A pinned release candidate implies the unstable channel unless one is named; the release path
 # settles that once it knows the version.
@@ -310,7 +310,7 @@ Test-SmartAppControl
 
 $pattern = '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'
 $releases = "https://github.com/krabblab/krabb/releases"
-$script = "https://raw.githubusercontent.com/krabblab/krabb/main/install.ps1"
+$script = "https://krabb.sh/install.ps1"
 $target = "$arch-pc-windows-msvc"
 $invalid = "is not valid. Use a version such as 0.1.0 or 0.1.0-rc.1."
 
