@@ -6,7 +6,7 @@ core release package.
 Install it with:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh -s -- local
+curl -fsSL https://krabb.sh/install.sh | sh -s -- local
 ```
 
 It talks to any inference server that offers the OpenAI-compatible Chat

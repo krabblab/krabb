@@ -3,7 +3,7 @@
 Install the released plugin with:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh -s -- codex
+curl -fsSL https://krabb.sh/install.sh | sh -s -- codex
 ```
 
 The plugin drives the Codex CLI and signs in with your ChatGPT account: install the

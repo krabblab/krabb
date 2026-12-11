@@ -17,6 +17,10 @@ on:
       - 'CHANGELOG.md'
       - 'ROADMAP.md'
       - 'PRIVACY.md'
+      - 'install.sh'
+      - 'install.ps1'
+      - 'uninstall.sh'
+      - 'uninstall.ps1'
       - '.github/workflows/site.yml'
   pull_request:
     paths: *site

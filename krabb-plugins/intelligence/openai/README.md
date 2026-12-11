@@ -6,7 +6,7 @@ core release package.
 Install it with:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh -s -- openai
+curl -fsSL https://krabb.sh/install.sh | sh -s -- openai
 ```
 
 Set `KRABB_OPENAI_KEY` and select a model with the normal session model

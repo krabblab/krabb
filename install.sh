@@ -71,7 +71,7 @@ if [ "$plugin" != core ]; then
 fi
 
 repository=https://github.com/krabblab/krabb
-uninstaller=https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.sh
+uninstaller=https://krabb.sh/uninstall.sh
 
 # A pinned release candidate implies the unstable channel unless one is named; the release
 # path settles that once it knows the version.
@@ -276,7 +276,7 @@ newest() {
 target="$target_arch-$target_os"
 name=krabb
 releases=https://github.com/krabblab/krabb/releases
-script=https://raw.githubusercontent.com/krabblab/krabb/main/install.sh
+script=https://krabb.sh/install.sh
 
 # A copy attached to a release names that release here, so it installs the release it came from.
 stamp=''

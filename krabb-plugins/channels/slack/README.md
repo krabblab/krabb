@@ -6,7 +6,7 @@ the contexts where Slack can show typing status.
 Install the plugin:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh -s -- slack
+curl -fsSL https://krabb.sh/install.sh | sh -s -- slack
 ```
 
 ## Setup

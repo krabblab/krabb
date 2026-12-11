@@ -1,7 +1,7 @@
 Signal uses a managed `signal-cli` process. Install the Krabb plugin:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh -s -- signal
+curl -fsSL https://krabb.sh/install.sh | sh -s -- signal
 ```
 
 ## Setup

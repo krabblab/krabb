@@ -145,7 +145,7 @@ builds `main`, with the fixes for the current release, and next builds `next`, w
 coming release. On a machine without Krabb, set `KRABB_CHANNEL` to one of them:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh |
+curl -fsSL https://krabb.sh/install.sh |
   KRABB_CHANNEL=next sh
 ```
 
@@ -397,11 +397,11 @@ Remove Krabb with the uninstall script for your system.
 | The background service, the `krabb` and `krabb-daemon` binaries, downloaded updates, and on Windows the `PATH` entry. | `KRABB_HOME`, with your plugins, settings, credentials, conversations, and recovery points, so installing again picks up where you left off. |
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.sh | sh
+curl -fsSL https://krabb.sh/uninstall.sh | sh
 ```
 
 ```powershell
-irm https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.ps1 | iex
+irm https://krabb.sh/uninstall.ps1 | iex
 ```
 
 Each release with attached installers also attaches its uninstallers, so you can run the one
@@ -419,11 +419,11 @@ To leave nothing of Krabb on the machine, purge it. It asks for confirmation fir
 `--yes`, or `-Yes` in PowerShell, to skip it in scripts.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.sh | sh -s -- --purge
+curl -fsSL https://krabb.sh/uninstall.sh | sh -s -- --purge
 ```
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.ps1))) -Purge
+& ([scriptblock]::Create((irm https://krabb.sh/uninstall.ps1))) -Purge
 ```
 
 | Purge Also Deletes | Purge Lists but Never Deletes |

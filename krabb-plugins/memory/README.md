@@ -4,7 +4,7 @@ The memory plugin stores scoped records for later conversations. Install it
 with:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh -s -- memory
+curl -fsSL https://krabb.sh/install.sh | sh -s -- memory
 ```
 
 ## Table Of Contents

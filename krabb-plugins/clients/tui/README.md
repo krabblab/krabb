@@ -4,7 +4,7 @@ The TUI is a terminal client for daemon-managed conversations, sessions, tools,
 and approvals. Install it with:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh -s -- tui
+curl -fsSL https://krabb.sh/install.sh | sh -s -- tui
 ```
 
 ## Table Of Contents

@@ -39,13 +39,13 @@ experimental until its row in [COMPATIBILITY.md](COMPATIBILITY.md) is complete.
 Install the CLI and daemon on Linux or macOS:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh
+curl -fsSL https://krabb.sh/install.sh | sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/krabblab/krabb/main/install.ps1 | iex
+irm https://krabb.sh/install.ps1 | iex
 ```
 
 > [!NOTE]

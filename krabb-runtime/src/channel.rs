@@ -18,10 +18,10 @@ const FILE: &str = ".krabb-channel.json";
 
 const LIMIT: u64 = 64 * 1024;
 
-const INSTALL_SH: &str = "https://raw.githubusercontent.com/krabblab/krabb/main/install.sh";
-const INSTALL_PS1: &str = "https://raw.githubusercontent.com/krabblab/krabb/main/install.ps1";
-const UNINSTALL_SH: &str = "https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.sh";
-const UNINSTALL_PS1: &str = "https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.ps1";
+const INSTALL_SH: &str = "https://krabb.sh/install.sh";
+const INSTALL_PS1: &str = "https://krabb.sh/install.ps1";
+const UNINSTALL_SH: &str = "https://krabb.sh/uninstall.sh";
+const UNINSTALL_PS1: &str = "https://krabb.sh/uninstall.ps1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Channel {
