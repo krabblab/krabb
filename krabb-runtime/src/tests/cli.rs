@@ -447,6 +447,8 @@ fn state_commands_check_the_home_schema_first() {
     assert!(!gated(&["krabb", "version"]));
     assert!(!gated(&["krabb", "completion", "bash"]));
     assert!(!gated(&["krabb", "service", "stop"]));
+    assert!(!gated(&["krabb", "backup", "restore", "krabb-old"]));
+    assert!(gated(&["krabb", "backup", "list"]));
 }
 
 type Sources = Result<(bool, Vec<super::super::Source>), Box<dyn std::error::Error + Send + Sync>>;

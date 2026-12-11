@@ -742,6 +742,14 @@ replaces.
 Files are checked against the manifest again as they are copied, and restore never writes
 through a link.
 
+Restore also runs when Krabb cannot open the home: when it was used by a newer Krabb, or a
+migration was interrupted or could not be put back.
+
+- An unfinished migration's journal and recovery point move into the `migration` folder of
+  the safety backup, so the restored home opens and nothing of the old one is lost.
+- A backup from an older Krabb is brought up to this version's schema once restored.
+- When the home cannot be backed up first, nothing is restored, and the error says why.
+
 ### Keeping And Removing
 
 - Krabb keeps the newest 7 backups in the backups folder, or as many as `backups.keep` says,

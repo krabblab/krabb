@@ -56,6 +56,7 @@ Semantic Versioning.
 - Under presets, only admins and the owner may change the personality in chat, set with `hatch`.
 - Each remote client keeps at most 10 conversations, set with `conversations` and `overflow`.
 - A plugin that declares another plugin's secret is refused unless `shares` accepts it.
+- `krabb backup restore` runs on a home Krabb cannot open, as its errors advise.
 
 ## [0.1.0] - 2026-12-05
 

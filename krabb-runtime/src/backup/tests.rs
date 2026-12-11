@@ -643,3 +643,130 @@ fn removal_refuses_a_link_into_the_backups_folder_that_points_elsewhere() {
     let _ = fs::remove_dir_all(root);
     let _ = fs::remove_dir_all(outside);
 }
+
+/// A backup of a populated home, kept outside the homes it is restored into.
+fn kept_backup(name: &str) -> PathBuf {
+    let (source, layout) = populated(&format!("{name}-source"));
+
+    let destination =
+        std::env::temp_dir().join(format!("krabb-backup-{name}-kept-{}", std::process::id()));
+
+    let _ = fs::remove_dir_all(&destination);
+
+    create(&layout, &destination, &CreateArgs { offline: true, ..CreateArgs::default() }, None)
+        .unwrap();
+
+    let _ = fs::remove_dir_all(source);
+
+    destination
+}
+
+async fn restore_into(layout: &Layout, backup: &Path) -> Result<(), Error> {
+    restore_here(layout, &RestoreArgs { path: backup.to_path_buf(), yes: true }, true).await
+}
+
+/// The safety backup restore made of ROOT, beside the backup the home already had.
+fn safety(root: &Path) -> PathBuf {
+    fs::read_dir(root.join(FOLDER))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.file_name().is_some_and(|name| name != "krabb-old"))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn restore_opens_a_home_that_krabb_cannot_open() {
+    let backup = kept_backup("blocked");
+
+    let stuck = r#"{"from":0,"to":1,"paths":[{"path":"schema.json","present":true}]}"#;
+
+    for (label, journal, schema) in [
+        ("newer", None, Some(r#"{"schema":99}"#)),
+        ("damaged", Some("{"), None),
+        ("stuck", Some(stuck), None),
+    ] {
+        let (root, layout) = populated(&format!("blocked-{label}"));
+
+        write(&root.join("data/system/KRAB.md"), "changed");
+
+        if let Some(journal) = journal {
+            write(&root.join(".migration.json"), journal);
+            fs::create_dir_all(root.join(".migration")).unwrap();
+        }
+
+        if let Some(schema) = schema {
+            write(&root.join(krabb_migrations::MARKER), schema);
+        }
+
+        let blocked = crate::schema::check(&root).and_then(|()| crate::schema::migrate(&root));
+
+        assert!(blocked.is_err(), "{label}");
+
+        restore_into(&layout, &backup).await.unwrap();
+
+        crate::schema::check(&root).unwrap();
+
+        assert_eq!(krabb_migrations::version(&root).unwrap(), crate::schema::latest(), "{label}");
+
+        assert_eq!(
+            fs::read_to_string(root.join("data/system/KRAB.md")).unwrap(),
+            "# Personality Instructions\n\nYou are Pinch.\n"
+        );
+
+        assert!(!root.join(".migration.json").exists() && !root.join(".migration").exists());
+
+        let safety = safety(&root);
+
+        assert_eq!(
+            fs::read_to_string(safety.join("data/data/system/KRAB.md")).unwrap(),
+            "changed",
+            "{label}"
+        );
+
+        if let Some(journal) = journal {
+            let kept = fs::read_to_string(safety.join("migration/.migration.json")).unwrap();
+
+            assert_eq!(kept, journal);
+            assert!(safety.join("migration/.migration").is_dir());
+        }
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    let _ = fs::remove_dir_all(backup);
+}
+
+#[tokio::test]
+async fn restore_still_waits_for_a_running_daemon() {
+    let backup = kept_backup("owned");
+    let (root, layout) = populated("owned");
+
+    write(&root.join("data/system/KRAB.md"), "changed");
+
+    let _daemon = crate::owner_lock(&root).unwrap();
+    let error = restore_into(&layout, &backup).await.unwrap_err().to_string();
+
+    assert!(error.contains("krabb service stop"), "{error}");
+    assert_eq!(fs::read_to_string(root.join("data/system/KRAB.md")).unwrap(), "changed");
+
+    let _ = fs::remove_dir_all(root);
+    let _ = fs::remove_dir_all(backup);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn restore_names_the_reason_the_home_could_not_be_locked() {
+    let backup = kept_backup("unlockable");
+    let (root, layout) = populated("unlockable");
+
+    fs::create_dir_all(root.join("run")).unwrap();
+    std::os::unix::fs::symlink(root.join("elsewhere"), root.join("run/daemon.lock")).unwrap();
+
+    let error = restore_into(&layout, &backup).await.unwrap_err().to_string();
+
+    assert!(error.contains("symbolic link"), "{error}");
+    assert!(!error.contains("krabb service stop"), "{error}");
+
+    let _ = fs::remove_dir_all(root);
+    let _ = fs::remove_dir_all(backup);
+}

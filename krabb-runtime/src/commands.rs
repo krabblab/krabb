@@ -63,6 +63,8 @@ pub(super) fn moves(command: &Command) -> bool {
     ) && !matches!(command, Command::Update(options) if options.rollback)
 }
 
+/// Restoring a backup is what Krabb advises for a home it cannot open, so it checks the
+/// schema of the backup instead of the home's.
 pub(super) fn schema_gated(command: &Command) -> bool {
     !matches!(
         command,
@@ -71,5 +73,6 @@ pub(super) fn schema_gated(command: &Command) -> bool {
             | Command::Service { .. }
             | Command::Update(_)
             | Command::Init(InitArgs { force: true, .. })
+            | Command::Backup { command: backup::Command::Restore(_) }
     )
 }
