@@ -795,6 +795,12 @@ struct ClientConfig {
     /// What a remote client may do with its agents; both grants when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     grants: Option<Vec<remote::Grant>>,
+    /// The most conversations a remote client keeps; ten when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    conversations: Option<usize>,
+    /// What a remote client does when a new conversation would pass that limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    overflow: Option<remote::Overflow>,
 }
 
 impl Default for ClientConfig {
@@ -815,6 +821,8 @@ impl Default for ClientConfig {
             agents: Vec::new(),
             token: None,
             grants: None,
+            conversations: None,
+            overflow: None,
         }
     }
 }

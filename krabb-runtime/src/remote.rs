@@ -16,6 +16,9 @@ pub(crate) const INSTRUCTIONS_LIMIT: usize = 4 * 1024;
 /// The most agents one configuration names.
 const AGENT_LIMIT: usize = 64;
 
+/// The conversations one remote client keeps unless its `conversations` says otherwise.
+const CONVERSATIONS: usize = 10;
+
 const HASH_PREFIX: &str = "sha256:";
 
 /// One refusal for an unknown token, so a caller learns nothing about configured clients.
@@ -41,6 +44,11 @@ pub(crate) const UNPERMITTED: &str = "This client is not granted that operation.
 
 pub(crate) const UNKNOWN: &str = "This operation does not exist.";
 
+/// A new conversation would pass the client's limit, and none of its own can make room.
+pub(crate) const CROWDED: &str = "This client keeps as many conversations as it may, and none \
+                                  is idle to make room. Continue an existing context, or try \
+                                  again once a task ends.";
+
 /// The start of every refusal for arguments an operation cannot take.
 pub(crate) const INVALID: &str = "The arguments are invalid";
 
@@ -50,7 +58,7 @@ pub(crate) fn code(message: &str) -> i64 {
         UNAUTHORIZED => -32001,
         UNGRANTED => -32003,
         MISSING => -32004,
-        ENDED | IDLE => -32002,
+        ENDED | IDLE | CROWDED => -32002,
         _ if message.starts_with(REFUSED) => -32002,
         UNSEEN => -32004,
         UNPERMITTED => -32005,
@@ -93,6 +101,23 @@ pub(crate) fn holds(client: &ClientConfig, grant: Grant) -> bool {
     };
 
     grants.iter().any(|held| held.includes(grant))
+}
+
+/// What a remote client does when a new conversation would pass its limit.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Overflow {
+    /// Delete the client's own conversation that changed longest ago and has no work left.
+    #[default]
+    Evict,
+
+    /// Start no conversation until the client has room.
+    Refuse,
+}
+
+/// The most conversations CLIENT keeps at once.
+pub(crate) fn conversations(client: &ClientConfig) -> usize {
+    client.conversations.unwrap_or(CONVERSATIONS)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -158,6 +183,22 @@ pub(crate) fn validate(
             return Err(format!(
                 "Client `{id}` has grants but no token, and only remote clients take grants.\nRun \
                  `krabb client token {id}`, or remove its grants."
+            ));
+        }
+
+        if (client.conversations.is_some() || client.overflow.is_some()) && client.token.is_none() {
+            return Err(format!(
+                "Client `{id}` limits its conversations but has no token, and only remote clients \
+                 take that limit.\nRun `krabb client token {id}`, or remove `conversations` and \
+                 `overflow`."
+            ));
+        }
+
+        if client.conversations.is_some_and(|count| count == 0 || count > state::LIMIT) {
+            return Err(format!(
+                "Client `{id}` must keep 1 to {} conversations.\nSet `conversations` within that \
+                 range.",
+                state::LIMIT
             ));
         }
 

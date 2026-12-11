@@ -54,6 +54,7 @@ Semantic Versioning.
 - `/always <id>` answers an approval that waits while no reply is being written.
 - Opening a computer session asks for approval, as acting on the screen does.
 - Under presets, only admins and the owner may change the personality in chat, set with `hatch`.
+- Each remote client keeps at most 10 conversations, set with `conversations` and `overflow`.
 
 ## [0.1.0] - 2026-12-05
 

@@ -11,8 +11,8 @@ use super::*;
 
 use crate::{
     remote::{
-        ENDED, Grant, IDLE, INVALID, MISSING, REFUSED, UNAUTHORIZED, UNGRANTED, UNKNOWN,
-        UNPERMITTED, UNSEEN,
+        CROWDED, ENDED, Grant, IDLE, INVALID, MISSING, Overflow, REFUSED, UNAUTHORIZED, UNGRANTED,
+        UNKNOWN, UNPERMITTED, UNSEEN,
     },
     sharing::Principal,
     state::TaskStatus,
@@ -443,6 +443,10 @@ fn send(state: &State, caller: Caller) -> io::Result<Value> {
 
     let mut store = state.sessions.lock().map_err(lock)?;
 
+    if !store.sessions.contains_key(&session) {
+        room(state, &mut store, &client)?;
+    }
+
     store.ensure(&session, &model)?;
 
     let stale =
@@ -476,6 +480,41 @@ fn send(state: &State, caller: Caller) -> io::Result<Value> {
     started["conversation"] = json!(session);
 
     Ok(started)
+}
+
+/// Makes room for one more conversation of CLIENT within its `conversations` limit. Unless the
+/// client refuses instead, its own conversation that changed longest ago goes, deleted as a
+/// cleanup deletes it, but only one with no work in progress or results left.
+fn room(state: &State, store: &mut Store, client: &str) -> io::Result<()> {
+    let config = &state.config.clients[client];
+    let principal = Principal::Client(client.to_owned());
+    let evicts = config.overflow.unwrap_or_default() == Overflow::Evict;
+
+    loop {
+        let owned =
+            store.sessions.values().filter(|session| own(session, &principal)).collect::<Vec<_>>();
+
+        if owned.len() < crate::remote::conversations(config) {
+            return Ok(());
+        }
+
+        let oldest = owned
+            .into_iter()
+            .filter(|session| evicts && super::requests::idle(store, session))
+            .min_by_key(|session| session.updated)
+            .map(|session| session.id.clone())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, CROWDED))?;
+
+        store.remove_deep(&oldest)?;
+
+        if let Err(error) = crate::state::remove_worktree(&state.home, &oldest) {
+            warn!(conversation = %oldest, error = %error, "The removed conversation's worktree stays.");
+        }
+
+        state.cancels.lock().map_err(lock)?.remove(&oldest);
+
+        info!(client, conversation = %oldest, "Removed the client's oldest idle conversation.");
+    }
 }
 
 /// The conversation for one caller, agent, and context. Hashing keeps any context the caller
@@ -1207,6 +1246,129 @@ mod tests {
         assert_ne!(one, session("alpha", "writer", "context-1"));
         assert_ne!(one, session("alpha", "research", "context-2"));
         assert!(crate::valid(&session("alpha", "research", &"x".repeat(256))));
+    }
+
+    /// Saves an idle conversation of CLIENT that last changed at UPDATED.
+    fn plant(state: &State, client: &str, id: &str, updated: u64) {
+        let mut store = state.sessions.lock().unwrap();
+
+        store.ensure(id, "unset").unwrap();
+
+        let session = store.sessions.get_mut(id).unwrap();
+
+        session.source = Some(Principal::Client(client.into()));
+        session.updated = updated;
+    }
+
+    fn kept(state: &State, id: &str) -> bool {
+        state.sessions.lock().unwrap().sessions.contains_key(id)
+    }
+
+    fn limited(label: &str, overflow: Option<Overflow>) -> State {
+        let mut state = fixture(label);
+        let alpha = state.config.clients.get_mut("alpha").unwrap();
+
+        alpha.conversations = Some(2);
+        alpha.overflow = overflow;
+
+        state
+    }
+
+    #[test]
+    fn a_full_client_makes_room_from_its_own_oldest_idle_conversation() {
+        let state = limited("evict", None);
+
+        plant(&state, "beta", "remote-beta-old", 0);
+        plant(&state, "alpha", "remote-alpha-old", 1);
+        plant(&state, "alpha", "remote-alpha-new", 2);
+
+        let started = start(&state, ALPHA, "request-1").unwrap();
+
+        assert!(!kept(&state, "remote-alpha-old"));
+        assert!(kept(&state, "remote-alpha-new"));
+        assert!(kept(&state, "remote-beta-old"));
+        assert!(kept(&state, started["conversation"].as_str().unwrap()));
+    }
+
+    #[test]
+    fn a_conversation_with_work_left_is_never_removed_for_room() {
+        let state = limited("busy", None);
+
+        plant(&state, "alpha", "remote-alpha-old", 1);
+        plant(&state, "alpha", "remote-alpha-new", 2);
+
+        state.sessions.lock().unwrap().sessions.get_mut("remote-alpha-old").unwrap().status =
+            "working".into();
+
+        start(&state, ALPHA, "request-1").unwrap();
+
+        assert!(kept(&state, "remote-alpha-old"));
+        assert!(!kept(&state, "remote-alpha-new"));
+
+        // The conversation just started holds a queued task, so nothing is idle now.
+        let crowded = call(
+            &json!({"token": ALPHA, "operation": "agent_send", "id": "request-3", "arguments":
+                {"agent": "research", "context": "elsewhere", "text": "Plan another trip."}}),
+            &state,
+        )
+        .unwrap_err();
+
+        assert_eq!(crowded.to_string(), CROWDED);
+        assert_eq!(crate::remote::code(&crowded.to_string()), -32002);
+    }
+
+    #[test]
+    fn a_client_that_refuses_keeps_its_conversations() {
+        let state = limited("refuse", Some(Overflow::Refuse));
+
+        plant(&state, "alpha", "remote-alpha-old", 1);
+        plant(&state, "alpha", "remote-alpha-new", 2);
+
+        assert_eq!(start(&state, ALPHA, "request-1").unwrap_err().to_string(), CROWDED);
+        assert!(kept(&state, "remote-alpha-old"));
+        assert!(kept(&state, "remote-alpha-new"));
+    }
+
+    #[test]
+    fn other_conversations_do_not_count_toward_a_client_limit() {
+        let state = limited("others", Some(Overflow::Refuse));
+
+        plant(&state, "alpha", "remote-alpha-old", 1);
+
+        for index in 0..3 {
+            plant(&state, "beta", &format!("remote-beta-{index}"), index);
+        }
+
+        state.sessions.lock().unwrap().ensure("chat", "unset").unwrap();
+
+        start(&state, ALPHA, "request-1").unwrap();
+
+        assert!(kept(&state, "remote-alpha-old"));
+        assert!((0..3).all(|index| kept(&state, &format!("remote-beta-{index}"))));
+    }
+
+    #[test]
+    fn only_remote_clients_take_a_conversation_limit_within_the_host_limit() {
+        let mut clients = BTreeMap::new();
+        let mut client = crate::ClientConfig {
+            token: Some(crate::remote::hash(ALPHA)),
+            conversations: Some(0),
+            ..crate::ClientConfig::default()
+        };
+
+        clients.insert("alpha".to_owned(), client.clone());
+
+        assert!(crate::remote::validate(&BTreeMap::new(), &clients).is_err());
+
+        client.conversations = Some(crate::state::LIMIT);
+        clients.insert("alpha".to_owned(), client.clone());
+
+        assert!(crate::remote::validate(&BTreeMap::new(), &clients).is_ok());
+
+        client.token = None;
+        clients.insert("alpha".to_owned(), client);
+
+        assert!(crate::remote::validate(&BTreeMap::new(), &clients).is_err());
     }
 
     async fn command_run(state: &State, token: &str, text: &str) -> IpcResponse {

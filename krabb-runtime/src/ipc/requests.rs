@@ -13,6 +13,16 @@ pub(super) fn owned(session: &crate::state::Session, source: &crate::sharing::Pr
         && session.source.as_ref().is_none_or(|owner| owner == source)
 }
 
+/// Whether SESSION has no turn reserved or running, no queued message, and no task with work
+/// or results left, so deleting it loses nothing in progress.
+pub(super) fn idle(store: &Store, session: &crate::state::Session) -> bool {
+    !(session.reservation_active
+        || session.status == "working"
+        || session.inflight.is_some()
+        || !session.queued.is_empty()
+        || store.tasks.values().any(|task| task.origin.session == session.id && task.protected()))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Lookup {
@@ -38,12 +48,7 @@ pub(super) fn cleanup(params: &Value, state: &State) -> io::Result<Value> {
         return Err(invalid("Only a client conversation can be cleaned up."));
     }
 
-    if session.reservation_active
-        || session.status == "working"
-        || session.inflight.is_some()
-        || !session.queued.is_empty()
-        || store.tasks.values().any(|task| task.origin.session == request.id && task.protected())
-    {
+    if !idle(&store, session) {
         return Ok(json!({"id":request.id,"deleted":false}));
     }
 

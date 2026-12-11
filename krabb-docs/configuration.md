@@ -970,6 +970,26 @@ These agents are served by [the MCP plugin](../krabb-plugins/mcp/README.md#servi
 [the API plugin](../krabb-plugins/api/README.md), and
 [the A2A plugin](../krabb-plugins/a2a/README.md#server-mode).
 
+### Conversations
+
+Each context a remote client names is a conversation of its own, and a client keeps at most
+`conversations` of them, 10 by default and at most 100.
+
+| `overflow` | When A New Context Would Pass The Limit |
+| --- | --- |
+| `evict` (default) | Deletes the client's own conversation that changed longest ago, as `krabb session delete` would. One with a running or queued turn, a pending approval, or a task with work or results left is never deleted. |
+| `refuse` | Starts nothing, and the client continues an existing context instead. |
+
+When nothing can make room, the request is refused and says so. Other clients' and channels'
+conversations never count toward the limit, and are never deleted for it.
+
+```toml
+[clients.partner]
+agents = ["travel"]
+conversations = 25
+overflow = "refuse"
+```
+
 ## Update Policy
 
 Plugin sources and hashes are stored in `plugins.lock`. The `update` setting controls startup
