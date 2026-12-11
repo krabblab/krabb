@@ -8,6 +8,20 @@ interface Props {
 }
 
 const { id = 'install' } = Astro.props;
+
+/**
+ * Where a narrow screen may wrap a command: after its URL's scheme and host, while the pipe
+ * stays with the program it feeds. Copying reads the text, which these breaks leave as is.
+ */
+function pieces(command: string): { parts: string[]; tail: string } {
+    const pipe = command.lastIndexOf(' | ');
+    const head = pipe === -1 ? command : command.slice(0, pipe);
+
+    return {
+        parts: head.split(/(?<=:\/\/)|(?<=:\/\/[^/ ]+\/)/),
+        tail: pipe === -1 ? '' : command.slice(pipe + 1),
+    };
+}
 ---
 <div class="install" data-tabs data-code>
     <div class="install-bar js-only" role="tablist" aria-label="Platform">
@@ -33,7 +47,7 @@ const { id = 'install' } = Astro.props;
             <p class="tab-label">{entry.label}</p>
             <div class="install-row">
                 <span class="prompt" aria-hidden="true">›</span>
-                <code class="cmd">{entry.command}</code>
+                <code class="cmd">{pieces(entry.command).parts.map((part, index) => <>{index > 0 && <wbr />}{part}</>)}{pieces(entry.command).tail && <>{' '}<span class="keep">{pieces(entry.command).tail}</span></>}</code>
                 <button type="button" class="copy install-copy" data-copy data-copy-icon data-copied="Copied" data-fallback="Press Ctrl+C to copy" aria-label={`Copy the ${entry.label} install command`}>
                     <span class="icon-copy"><Icon name="copy" size={18} /></span>
                     <span class="icon-done"><Icon name="check" size={18} /></span>
@@ -101,8 +115,13 @@ const { id = 'install' } = Astro.props;
         flex: 1;
         min-width: 0;
         white-space: pre-wrap;
-        word-break: break-all;
+        /* Breaks inside a word only when it cannot fit on a line of its own. */
+        overflow-wrap: anywhere;
         font-family: inherit;
+    }
+
+    .keep {
+        white-space: nowrap;
     }
 
     .install-copy {

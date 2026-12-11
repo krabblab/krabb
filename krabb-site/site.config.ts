@@ -41,8 +41,8 @@ export const site = {
     name: 'Krabb',
     title: 'Krabb: Own Your Agents',
     description:
-        'Krabb is a light agent runtime and OS in Rust. From a single-board computer to a big server: '
-        + 'your models, your channels, your keys.',
+        'Krabb is a light agent runtime and OS written in Rust. Runs everywhere: from a single-board '
+        + 'computer to a big server. Your models, your channels, your keys.',
     url: 'https://krabb.sh',
     locale: 'en_US',
     repo,
