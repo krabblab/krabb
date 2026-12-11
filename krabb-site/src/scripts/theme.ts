@@ -3,7 +3,6 @@ import { announce } from './announce.ts';
 type Choice = 'system' | 'light' | 'dark';
 
 const key = 'krabb-theme';
-const colors = { light: '#F4F1EC', dark: '#1E2327' } as const;
 
 function stored(): Choice {
     try {
@@ -27,14 +26,6 @@ function save(choice: Choice): void {
     }
 }
 
-function paintMeta(choice: Choice): void {
-    for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
-        const scheme = meta.media.includes('dark') ? 'dark' : 'light';
-
-        meta.content = choice === 'system' ? colors[scheme] : colors[choice];
-    }
-}
-
 function show(choice: Choice): void {
     for (const button of document.querySelectorAll<HTMLButtonElement>('[data-theme]')) {
         button.setAttribute('aria-pressed', String(button.dataset['theme'] === choice));
@@ -50,7 +41,6 @@ function apply(choice: Choice): void {
         root.classList.add(`k-${choice}`);
     }
 
-    paintMeta(choice);
     show(choice);
 }
 

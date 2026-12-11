@@ -59,9 +59,10 @@ const { id, links, current } = Astro.props;
     }
 
     .sheet {
+        /* Pinned to the top and bottom edges, as the docs drawer is, so it always fills the height. */
         inset: 0 0 0 auto;
         width: min(86vw, 22.5rem);
-        height: 100dvh;
+        height: auto;
         max-height: none;
         margin: 0;
         padding: max(1rem, env(safe-area-inset-top)) 1.25rem max(1.5rem, env(safe-area-inset-bottom));
@@ -78,6 +79,29 @@ const { id, links, current } = Astro.props;
     .sheet:popover-open {
         display: flex;
         transform: none;
+    }
+
+    /*
+     * Phones get the whole screen. Below 320 px, where the page itself stops shrinking and
+     * scrolls sideways, the sheet keeps its 320 px layout and scrolls sideways too.
+     */
+    @media (max-width: 30rem) {
+        .sheet {
+            inset: 0;
+            width: auto;
+            border-left: 0;
+            overflow-x: auto;
+        }
+
+        .sheet > * {
+            min-width: 17.5rem;
+        }
+
+        /* The close button stays on screen while the 320 px layout scrolls under it. */
+        .sheet-close {
+            position: sticky;
+            right: 0;
+        }
     }
 
     @starting-style {

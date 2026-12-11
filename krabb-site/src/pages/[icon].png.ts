@@ -5,7 +5,9 @@ import type { APIRoute, GetStaticPaths } from 'astro';
 const icons = {
     'favicon-32': () => png(brandSvg('krabb-app-icon'), 32),
     'apple-touch-icon': () => png(brandSvg('krabb-app-icon'), 180),
+    'icon-192': () => png(brandSvg('krabb-app-icon'), 192),
     'icon-512': () => png(brandSvg('krabb-app-icon'), 512),
+    'icon-maskable-192': () => png(maskableSvg(), 192),
     'icon-maskable': () => png(maskableSvg(), 512),
 };
 

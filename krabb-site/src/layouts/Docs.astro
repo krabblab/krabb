@@ -8,6 +8,7 @@ import PrevNext from '../components/docs/PrevNext.astro';
 import Base from './Base.astro';
 import { editUrl, groupOf, latest, navFor, neighbours, onBranch, sourceUrl, versionOptions, type Guide } from '../lib/docs.ts';
 import { absolute } from '../lib/seo.ts';
+import Share from '../components/Share.astro';
 import { guideUrl, rawUrl, version as versionOf } from '../lib/versions.ts';
 
 import type { MarkdownHeading } from 'astro';
@@ -95,11 +96,12 @@ const filter = `version:${version.id}`;
                     <slot />
                 </div>
                 <PrevNext prev={prev} next={next} />
-                <p class="edit">
+                <div class="page-foot">
                     {onBranch(version)
-                        ? <a href={editUrl(version, data.path)}>Edit this page on GitHub</a>
-                        : <a href={sourceUrl(version, data.path)}>View source at {version.label}</a>}
-                </p>
+                        ? <a class="edit" href={editUrl(version, data.path)}><Icon name="github" size={15} /> Edit on GitHub</a>
+                        : <a class="edit" href={sourceUrl(version, data.path)}><Icon name="github" size={15} /> Source at {version.label}</a>}
+                    <Share url={absolute(path)} title={`${home ? 'Documentation' : data.title} · Krabb`} />
+                </div>
             </div>
         </main>
         <DocsToc headings={headings} />
@@ -214,10 +216,31 @@ const filter = `version:${version.id}`;
         margin-bottom: 1.375rem;
     }
 
+    /* One quiet row under a hairline: edit on the left, share on the right. */
+    .page-foot {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: .75rem 2rem;
+        margin-top: 2.5rem;
+        padding-top: 1rem;
+        border-top: 1px solid var(--line);
+    }
+
     .edit {
-        margin-top: 1.75rem;
-        font-size: .875rem;
+        display: inline-flex;
+        align-items: center;
+        gap: .5rem;
+        font-size: .8125rem;
         color: var(--muted);
+        text-decoration: none;
+        transition: color .2s ease;
+    }
+
+    .edit:hover,
+    .edit:focus-visible {
+        color: var(--coral);
     }
 
     @media (max-width: 60rem) {

@@ -1,9 +1,9 @@
-import { codename, domainSet, origin, site } from '../../../site.config.ts';
+import { domainSet, origin, site } from '../../../site.config.ts';
 import { sceneNames, scenes, type SceneName } from '../../components/cover/scenes.ts';
 import { posts } from '../blog.ts';
 import { documents } from '../document-loader.ts';
 import { groupOf, guides } from '../docs.ts';
-import { releaseLabel, version as versionOf } from '../versions.ts';
+import { version as versionOf } from '../versions.ts';
 
 import type { OgCard } from './render.ts';
 import type { SceneText } from './scene.ts';
@@ -24,6 +24,9 @@ function brand(path: string, kicker: string, title: string, summary: string, pag
     return { path, card: { kind: 'brand', text: { kicker, title, summary, foot: address(page) } } };
 }
 
+/** The GitHub preview's own line, so the site and the repository share one card. */
+const tagline = 'Self-hostable, open-source agent OS and runtime.';
+
 /** A blog cover scene with its chip and short title. */
 interface CoverExtra {
     kicker?: string | undefined;
@@ -40,11 +43,9 @@ function cover(path: string, scene: SceneName, title: string, extra: CoverExtra 
 
 /** Every Open Graph image the site links to, one per shareable page. */
 export async function ogImages(): Promise<OgImage[]> {
-    const release = releaseLabel();
-    const name = codename(release) ?? 'Krabb';
     const images: OgImage[] = [];
 
-    images.push(brand('home', `${release} · ${name.toUpperCase()}`, 'Own Your Agents', site.description, '/'));
+    images.push({ path: 'home', card: { kind: 'brand', text: { tagline, foot: address('/').replace(/\/$/, '') } } });
     images.push(cover('blog', 'engineering', 'Notes From the Lab', { kicker: 'BLOG' }));
     images.push(cover('404', 'community', 'Page Not Found', { kicker: 'NOT FOUND', foot: 'Krabb', pinch: 'lost', outfit: 'none' }));
     images.push(cover('mascot', 'community', 'Meet Pinch', { kicker: 'HELLO', foot: 'Krabb' }));
