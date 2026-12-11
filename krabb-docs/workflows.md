@@ -440,6 +440,9 @@ curl -fsSL https://krabb.sh/uninstall.sh | sh -s -- --purge
   installation that is really running.
 - A service that runs another Krabb, such as a build installed elsewhere, is left alone, and
   so is a `KRABB_HOME` that does not look like a Krabb home.
+- The admin rights `krabb init preset` granted, the sudo rule and the macOS admin helper or
+  the Windows admin task with its folders, go when the script runs as root or as an
+  administrator. Otherwise the script lists them with the exact command an administrator runs.
 
 ### What Uninstall Cannot Reach
 

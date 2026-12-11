@@ -19,7 +19,7 @@ KEY = 'a' * 64
 
 # Every tool that reaches a service manager, keyring, or process table is replaced by a stub
 # that records its arguments, so no test can touch the developer's real installation.
-TOOLS = ['systemctl', 'launchctl', 'security', 'secret-tool', 'pkill']
+TOOLS = ['systemctl', 'launchctl', 'security', 'secret-tool', 'pkill', 'sudo']
 
 
 class Uninstallers(unittest.TestCase):
@@ -49,6 +49,11 @@ class Uninstallers(unittest.TestCase):
 
             stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "{tool} $*" >> "{self.calls}"\nexit 1\n')
             stub.chmod(0o755)
+
+        # Never root, whoever runs the tests, so no admin file of the machine is ever removed.
+        self.write(stubs / 'id', '#!/bin/sh\ncase "$1" in -u) echo 1000 ;; *) echo tester ;; esac\n')
+        (stubs / 'id').chmod(0o755)
+        self.stubs = stubs
 
         for name in ['plugins/echo/bin/krabb-plugin-echo', 'cache/index.json',
                      'updates/v0.2.0/krabb.tar.gz', 'updates/recovery/point.json',
@@ -397,6 +402,17 @@ class Uninstallers(unittest.TestCase):
         self.assertFalse(served.exists())
         self.assertTrue((self.home / 'config.toml').exists())
 
+    @unittest.skipIf(WINDOWS, 'Windows registers an admin task instead of a sudo rule')
+    def test_the_sudo_rule_is_left_to_an_administrator_with_the_command(self):
+        sudo = self.stubs / 'sudo'
+
+        sudo.write_text('#!/bin/sh\nprintf "    (root) NOPASSWD: /usr/bin/apt-get\\n"\n')
+
+        result = self.run_uninstaller()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('an administrator removes them with `sudo rm -f /etc/sudoers.d/krabb',
+                      result.stdout)
 
     @unittest.skipIf(WINDOWS, 'the stubbed keyring tools are Unix commands')
     def test_purge_removes_the_keyring_entry_of_every_credentials_copy(self):

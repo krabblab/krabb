@@ -70,6 +70,7 @@ Semantic Versioning.
 - A computer session opened on the isolated desktop never falls back to the real one.
 - Ollama keeps every tool call of a streamed reply, wherever it places their index.
 - Plugin archives whose owner names look like dates no longer slip past the unpacked size limit.
+- The uninstall scripts remove the admin rights `krabb init preset` granted, or say how.
 
 ## [0.1.0] - 2026-12-05
 
