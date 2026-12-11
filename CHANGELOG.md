@@ -5,6 +5,8 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-11
+
 ### Added
 
 - Install and uninstall Krabb from krabb.sh, such as `curl -fsSL https://krabb.sh/install.sh | sh`.
