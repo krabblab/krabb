@@ -1273,3 +1273,398 @@ done
 
     let _ = std::fs::remove_file(path);
 }
+
+/// Writes a fake Codex CLI named after LABEL whose app server answers with CASES, a shell
+/// `case` body matched against each request line, where `$id` holds the request ID.
+#[cfg(unix)]
+fn fake_codex(label: &str, cases: &str) -> std::path::PathBuf {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+
+    let path =
+        std::env::temp_dir().join(format!("krabb-codex-{label}-{}-{nonce}", std::process::id()));
+
+    let script = format!(
+        r#"#!/bin/sh
+
+if [ "$1" = "--version" ]; then
+    printf '%s\n' 'codex-cli 99.0.0'
+    exit 0
+fi
+
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) printf '{{"id":%s,"result":{{}}}}\n' "$id" ;;
+        *'"method":"initialized"'*) ;;
+{cases}
+    esac
+done
+"#
+    );
+
+    write_binary(&path, &script).unwrap();
+
+    path
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn app_server_calls_map_rejections_answer_server_requests_and_notice_closure() {
+    let log = std::env::temp_dir().join(format!("krabb-codex-rpc-log-{}", std::process::id()));
+
+    let _ = std::fs::remove_file(&log);
+
+    let cases = format!(
+        r#"        *'"method":"coded"'*) printf '{{"id":%s,"error":{{"code":-5,"message":"  "}}}}\n' "$id" ;;
+        *'"method":"bare"'*) printf '{{"id":%s,"error":{{}}}}\n' "$id" ;;
+        *'"method":"empty"'*) printf '{{"id":%s}}\n' "$id" ;;
+        *'"method":"old"'*) printf '{{"jsonrpc":"1.0","id":%s,"result":{{}}}}\n' "$id" ;;
+        *'"method":"ask"'*)
+            printf '%s\n' '{{"id":900,"method":"item/tool/requestUserInput","params":{{}}}}'
+            printf '{{"id":%s,"result":{{"ok":true}}}}\n' "$id"
+            ;;
+        *'"id":900'*) printf '%s\n' "$line" > '{}' ;;
+        *'"method":"close"'*) exit 0 ;;"#,
+        log.display()
+    );
+
+    let path = fake_codex("rpc", &cases);
+    let mut server = Server::start_with(path.as_os_str().to_owned(), None).await.unwrap();
+
+    server.initialize().await.unwrap();
+
+    let coded = server.call("coded", json!({})).await.unwrap_err().to_string();
+
+    assert!(coded.ends_with("Codex rejected coded (error -5)."), "{coded}");
+
+    let bare = server.call("bare", json!({})).await.unwrap_err().to_string();
+
+    assert!(bare.ends_with("Codex rejected bare."), "{bare}");
+
+    let empty = server.call("empty", json!({})).await.unwrap_err().to_string();
+
+    assert!(empty.contains("returned an empty response"), "{empty}");
+
+    let old = server.call("old", json!({})).await.unwrap_err().to_string();
+
+    assert!(old.contains("invalid JSON-RPC message"), "{old}");
+
+    let asked = server.call("ask", json!({})).await.unwrap();
+
+    assert_eq!(asked, json!({"ok": true}));
+
+    let closed = server.call("close", json!({})).await.unwrap_err().to_string();
+
+    assert!(closed.contains("closed its output"), "{closed}");
+
+    let reply: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&log).unwrap()).unwrap();
+
+    assert_eq!(reply["id"], 900);
+    assert_eq!(reply["error"]["code"], -32601);
+
+    drop(server);
+
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_file(log);
+}
+
+#[cfg(unix)]
+async fn run_codex(path: &std::path::Path, args: serde_json::Value) -> krabb_core::Result<String> {
+    // The receiver stays alive so sign-in instructions can be emitted.
+    let (output, _events) = mpsc::channel(8);
+    let mut emitter = crate::Emitter::new(output);
+
+    command_with(&json!({"name": "codex", "args": args}), &mut emitter, path.into(), None).await
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn codex_commands_report_status_sign_out_and_page_through_models() {
+    let marker =
+        std::env::temp_dir().join(format!("krabb-codex-signed-out-{}", std::process::id()));
+
+    let _ = std::fs::remove_file(&marker);
+
+    let cases = format!(
+        r#"        *account/read*)
+            if [ -e '{marker}' ]; then account=null; else account='{{"type":"chatgpt"}}'; fi
+            printf '{{"id":%s,"result":{{"account":%s}}}}\n' "$id" "$account"
+            ;;
+        *account/logout*) : > '{marker}'; printf '{{"id":%s,"result":{{}}}}\n' "$id" ;;
+        *'"cursor":"page-2"'*) printf '{{"id":%s,"result":{{"data":[{{"id":"gpt-two"}}],"nextCursor":null}}}}\n' "$id" ;;
+        *model/list*) printf '{{"id":%s,"result":{{"data":[{{"id":"gpt-one","displayName":"One"}}],"nextCursor":"page-2"}}}}\n' "$id" ;;"#,
+        marker = marker.display()
+    );
+
+    let path = fake_codex("account", &cases);
+
+    assert_eq!(run_codex(&path, json!(["status"])).await.unwrap(), "Codex is signed in.");
+    assert_eq!(run_codex(&path, json!(["logout"])).await.unwrap(), "Codex signed out.");
+    assert_eq!(run_codex(&path, json!(["status"])).await.unwrap(), "Codex is not signed in.");
+
+    assert_eq!(
+        run_codex(&path, json!(["models"])).await.unwrap(),
+        "Codex models (2):\n  gpt-one - One\n  gpt-two - gpt-two"
+    );
+
+    let empty = fake_codex(
+        "no-models",
+        r#"        *model/list*) printf '{"id":%s,"result":{"data":[]}}\n' "$id" ;;"#,
+    );
+
+    assert_eq!(
+        run_codex(&empty, json!(["models"])).await.unwrap(),
+        "No Codex models are available for this account."
+    );
+
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_file(empty);
+    let _ = std::fs::remove_file(marker);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn invalid_codex_commands_are_refused_or_explained_without_starting_the_cli() {
+    let missing = std::env::temp_dir().join(format!("krabb-codex-absent-{}", std::process::id()));
+    let (output, _) = mpsc::channel(1);
+    let mut emitter = crate::Emitter::new(output);
+
+    let unknown = command_with(
+        &json!({"name": "other", "args": []}),
+        &mut emitter,
+        missing.as_os_str().to_owned(),
+        None,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+
+    assert!(unknown.contains("Unknown Codex command."), "{unknown}");
+
+    for args in [json!(["status", "now"]), json!(["login", "--browser"]), json!(["frobnicate"])] {
+        let error = run_codex(&missing, args.clone()).await.unwrap_err().to_string();
+
+        assert!(error.contains("Invalid Codex command."), "{args}: {error}");
+        assert!(error.contains("Usage: krabb codex <COMMAND>"), "{args}: {error}");
+    }
+
+    assert!(
+        run_codex(&missing, json!(["status", "-h"])).await.unwrap().contains("krabb codex status")
+    );
+
+    assert!(
+        run_codex(&missing, json!(["logout", "--help"]))
+            .await
+            .unwrap()
+            .contains("krabb codex logout")
+    );
+
+    let help = run_codex(&missing, json!(["frobnicate", "--help"])).await.unwrap();
+
+    assert!(help.starts_with("Unknown Codex command: frobnicate."), "{help}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn browser_sign_in_reports_failures_missing_urls_and_unexpected_requests() {
+    let failed = fake_codex(
+        "login-failed",
+        r#"        *account/login/start*)
+            printf '{"id":%s,"result":{"loginId":"login-1","authUrl":"https://example.test/auth"}}\n' "$id"
+            printf '%s\n' '{"method":"account/login/completed","params":{"loginId":"other","success":true}}'
+            printf '%s\n' '{"method":"account/updated","params":{}}'
+            printf '%s\n' '{"method":"account/login/completed","params":{"loginId":"login-1","success":false}}'
+            ;;"#,
+    );
+
+    let (output, mut events) = mpsc::channel(8);
+    let mut emitter = crate::Emitter::new(output);
+
+    let error = command_with(
+        &json!({"name": "codex", "args": ["login"]}),
+        &mut emitter,
+        failed.as_os_str().to_owned(),
+        None,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+
+    assert!(error.ends_with("Codex sign-in failed."), "{error}");
+
+    let event = events.try_recv().unwrap();
+
+    assert!(
+        event["params"]["event"]["text"].as_str().unwrap().contains("https://example.test/auth")
+    );
+
+    let no_url = fake_codex(
+        "login-no-url",
+        r#"        *account/login/start*) printf '{"id":%s,"result":{"loginId":"login-1"}}\n' "$id" ;;"#,
+    );
+
+    let error = run_codex(&no_url, json!(["login"])).await.unwrap_err().to_string();
+
+    assert!(error.contains("did not return a sign-in URL"), "{error}");
+
+    let error = run_codex(&no_url, json!(["login", "--device"])).await.unwrap_err().to_string();
+
+    assert!(error.contains("did not return a device verification URL"), "{error}");
+
+    let no_id = fake_codex(
+        "login-no-id",
+        r#"        *account/login/start*) printf '{"id":%s,"result":{}}\n' "$id" ;;"#,
+    );
+
+    let error = run_codex(&no_id, json!(["login"])).await.unwrap_err().to_string();
+
+    assert!(error.contains("did not return a login identifier"), "{error}");
+
+    let asking = fake_codex(
+        "login-request",
+        r#"        *account/login/start*)
+            printf '{"id":%s,"result":{"loginId":"login-1","authUrl":"https://example.test/auth"}}\n' "$id"
+            printf '%s\n' '{"id":77,"method":"item/tool/requestUserInput","params":{}}'
+            ;;"#,
+    );
+
+    let error = run_codex(&asking, json!(["login"])).await.unwrap_err().to_string();
+
+    assert!(error.contains("unsupported sign-in request"), "{error}");
+
+    let closing = fake_codex(
+        "login-closed",
+        r#"        *account/login/start*)
+            printf '{"id":%s,"result":{"loginId":"login-1","authUrl":"https://example.test/auth"}}\n' "$id"
+            exit 0
+            ;;"#,
+    );
+
+    let error = run_codex(&closing, json!(["login"])).await.unwrap_err().to_string();
+
+    assert!(error.contains("closed during sign-in"), "{error}");
+
+    for path in [failed, no_url, no_id, asking, closing] {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Runs one turn of thread `t` and turn `u` against a fake app server that prints EVENTS,
+/// one JSON line each, after answering the `go` request; an `exit` event ends the server.
+#[cfg(unix)]
+async fn fake_turn(label: &str, events: &[&str], limit: Duration) -> krabb_core::Result<String> {
+    let printed = events
+        .iter()
+        .map(|event| match *event {
+            "exit" => "            exit 0\n".to_owned(),
+            event => format!("            printf '%s\\n' '{event}'\n"),
+        })
+        .collect::<String>();
+
+    let cases = format!(
+        "        *'\"method\":\"go\"'*)\n            printf '{{\"id\":%s,\"result\":{{}}}}\\n' \"$id\"\n{printed}            ;;"
+    );
+
+    let path = fake_codex(label, &cases);
+    let mut server = Server::start_with(path.as_os_str().to_owned(), None).await.unwrap();
+
+    server.initialize().await.unwrap();
+    server.call("go", json!({})).await.unwrap();
+
+    let (output, _events) = mpsc::channel(64);
+    let mut emitter = crate::Emitter::new(output);
+
+    let result = server
+        .turn_with_interval(
+            "t",
+            "u",
+            &std::collections::BTreeSet::new(),
+            &mut emitter,
+            Duration::from_millis(5),
+            limit,
+        )
+        .await;
+
+    drop(server);
+
+    let _ = std::fs::remove_file(path);
+
+    result
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn turns_fail_on_unsuccessful_completion_reported_errors_and_closed_servers() {
+    let limit = Duration::from_secs(10);
+
+    let failed = fake_turn(
+        "turn-failed",
+        &[
+            r#"{"method":"turn/completed","params":{"threadId":"other","turn":{"id":"x","status":"completed"}}}"#,
+            r#"{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"failed"}}}"#,
+        ],
+        limit,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+
+    assert!(failed.contains("did not complete successfully"), "{failed}");
+
+    let reported = fake_turn(
+        "turn-error",
+        &[r#"{"method":"error","params":{"error":{"message":"usage limit reached"}}}"#],
+        limit,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+
+    assert!(reported.contains("usage limit reached"), "{reported}");
+
+    let closed = fake_turn("turn-closed", &["exit"], limit).await.unwrap_err().to_string();
+
+    assert!(closed.contains("closed during a turn"), "{closed}");
+
+    let invalid = fake_turn("turn-invalid", &[r#"{"jsonrpc":"1.0","method":"x"}"#], limit)
+        .await
+        .unwrap_err()
+        .to_string();
+
+    assert!(invalid.contains("invalid JSON-RPC message"), "{invalid}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_silent_turn_stops_at_its_time_limit() {
+    let error = fake_turn(
+        "turn-silent",
+        &[r#"{"method":"thread/started","params":{}}"#],
+        Duration::from_millis(300),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+
+    assert!(error.contains("exceeded the turn time limit"), "{error}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn unsupported_requests_during_a_turn_are_refused_and_the_turn_continues() {
+    let text = fake_turn(
+        "turn-request",
+        &[
+            r#"{"id":50,"method":"item/commandExecution/requestApproval","params":{}}"#,
+            r#"{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed","items":[{"id":"i","type":"agentMessage","text":"Done."}]}}}"#,
+        ],
+        Duration::from_secs(10),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(text, "Done.");
+}
