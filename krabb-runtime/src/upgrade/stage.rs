@@ -488,8 +488,8 @@ pub(super) fn writable(binary: &Path) -> Result<(), PluginError> {
         format!(
             "Krabb cannot replace files in {}: {}\nThe installation was not changed.\nReinstall \
              Krabb in a writable directory as \
-             https://github.com/krabblab/krabb/blob/main/krabb-docs/workflows.md#first-run \
-             describes.",
+             https://github.com/krabblab/krabb/blob/main/krabb-docs/workflows.md\
+             #what-the-installer-does describes.",
             directory.display(),
             sentence(error.to_string())
         )

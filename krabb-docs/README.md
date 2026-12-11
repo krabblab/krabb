@@ -14,17 +14,17 @@ Use these guides to install, configure, use, and secure Krabb. The
 
 ## Start Here
 
-1. Install Krabb with the command in the [README](../README.md#get-started).
-2. Run `krabb init` and follow its steps, as [Workflows](workflows.md#first-run) shows.
-3. Check every part with `krabb status`.
-4. When something fails, run `krabb doctor` and read [Troubleshooting](troubleshooting.md).
+New to Krabb? [Installation](installation.md) takes you from nothing to your first message:
+the install command, every `krabb init` step, and the checks. When something fails, run
+`krabb doctor` and read [Troubleshooting](troubleshooting.md).
 
 ## Getting Started
 
 | Guide | Read It To |
 | --- | --- |
+| [Installation](installation.md) | Install Krabb, set it up, and send your first message. |
 | [Product](product.md) | Learn what Krabb does and where its boundaries are. |
-| [Workflows](workflows.md) | Install, build from source, update, back up, and uninstall. |
+| [Workflows](workflows.md) | Update, back up, set up by hand, install another way, and uninstall. |
 | [Configuration](configuration.md) | Set paths, credentials, channel policy, and defaults. |
 | [Concepts](concepts.md) | Understand sessions, tasks, instructions, and turns. |
 
