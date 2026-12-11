@@ -156,11 +156,14 @@ come from.
   run it without a password. `krabb init preset` offers that rule for the owner's level.
 - On macOS, the rule names only root's copy of Krabb in `/Library/PrivilegedHelperTools`.
   It runs a command only for the tools plugin that the daemon or CLI in Krabb's own folder
-  started, and only within the level saved beside it: `packages` covers `softwareupdate`, and `services` also
-  `launchctl kickstart`, `start`, and `stop`. Homebrew runs without `sudo`.
+  started, and only within the level saved beside it: `packages` covers `softwareupdate`,
+  and `services` also `launchctl kickstart`, `start`, and `stop`. Homebrew runs without
+  `sudo`.
 - Granting access also records the SHA-256 of `krabb`, `krabb-daemon`, and the tools plugin,
   and the helper runs a command only when each of those processes runs a recorded program.
-  So a per-user install, whose folders the account can change, is covered too.
+- Admin access is granted to your account. Krabb's checks keep confined plugins and changed
+  programs from using it; any other program you run as that account is as trusted as you
+  are, as with the Linux sudo rule.
 - After an update of Krabb or the tools plugin, admin commands are refused until you run
   `krabb init preset` again, which also refreshes root's copy. Access granted before Krabb
   recorded these hashes checks the folders alone until then.
@@ -174,11 +177,13 @@ come from.
 - `krabb init preset`, run in an administrator terminal from the owner's own account,
   registers a task that runs approved admin commands as SYSTEM, up to the owner's admin
   level. Only the owner's account may start it, and it runs only what the tools plugin that
-  Krabb's own daemon or CLI started asks for. Windows itself names the process that asks,
-  so another process of the account cannot ask in the tools plugin's name.
+  Krabb's own daemon or CLI started asks for. Windows itself names the process that asks.
 - Registering the task also records the SHA-256 of `krabb`, `krabb-daemon`, and the tools
   plugin, and the task runs a command only when each of those processes runs a recorded
-  program, so a per-user install is covered too.
+  program.
+- Admin access is granted to your account. Krabb's checks keep confined plugins and changed
+  programs from using it; any other program you run as that account is as trusted as you
+  are, as with the Linux sudo rule.
 - Commands ask for admin rights as elsewhere: `packages` covers Chocolatey, such as
   `sudo choco install git`, and `services` also `sudo sc start` and `stop`.
 - They run in the Windows system folder, so they name files by full path. A package source,
@@ -201,8 +206,8 @@ Other plugins cannot use admin rights themselves:
   writing into them.
 
 > [!WARNING]
-> On every system, a plugin runs as the owner's account, so one that rewrites Krabb's own
-> programs on disk is beyond these checks. Install only plugins you trust.
+> On every system, a plugin runs as the owner's account, so one that runs unconfined is as
+> trusted as that account. Install only plugins you trust.
 
 ### Rules
 

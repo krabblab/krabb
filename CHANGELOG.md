@@ -63,7 +63,7 @@ Semantic Versioning.
 - Patches apply in a workspace inside a larger Git repository, and a refused patch shows Git's reason.
 - On Windows, a system install's service is restored from the definition it would write when its file was changed.
 - On a system install, `sudo krabb update` checks plugins as the service account, not as root.
-- On macOS and Windows, admin commands run only for the tools plugin of Krabb's own programs.
+- On macOS and Windows, other confined plugins and changed Krabb programs cannot use admin access.
 - On a Windows system install, an administrator's terminal no longer starts plugins.
 - File tools refuse `.git` and `.krabb` in every spelling a case-insensitive file system accepts.
 - On a macOS system install, launchd no longer opens the daemon's log file as root.

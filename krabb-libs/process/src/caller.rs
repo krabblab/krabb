@@ -18,6 +18,10 @@
 //! in the chain must run a program with one of those hashes, and after an update none does
 //! until the owner grants admin access again. A grant made before Krabb pinned programs checks
 //! paths alone until then.
+//!
+//! These checks stop a request from a confined plugin and from a replaced or changed program.
+//! Admin access is still granted to the account, as the sudo rule is on Linux, so unconfined
+//! code already running as that account is as trusted as the account itself.
 
 use std::path::{Path, PathBuf};
 

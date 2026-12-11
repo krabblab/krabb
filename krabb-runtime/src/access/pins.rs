@@ -1,5 +1,9 @@
 //! The SHA-256 of each program an admin grant lets ask for admin rights, which the macOS helper
 //! and the Windows task compare with what the asking processes run.
+//!
+//! The pins stop a request from a confined plugin and from a replaced or changed program. They
+//! do not stop unconfined code already running as the owner's account, which is as trusted as
+//! that account, as with the sudo rule on Linux.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -46,10 +50,8 @@ fn tools(root: &Path) -> Option<PathBuf> {
 
 /// The SHA-256 of the program at PATH, in lowercase hex, or none when it cannot be read whole.
 ///
-/// The path comes from the running process, so a process that ran one program while another
-/// was moved to its path could pass. On Windows the file is held against writes and deletes
-/// while it is hashed, and a running image cannot be overwritten in place; macOS has no such
-/// lock, so there the hash covers what was at the path when it was read.
+/// The path comes from the running process, and the hash covers what was at that path when it
+/// was read, which need not be the program the process started from.
 pub(crate) fn digest(path: &Path) -> Option<String> {
     let file = open(path).ok()?;
 
