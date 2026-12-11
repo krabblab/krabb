@@ -1,4 +1,5 @@
 import { announce } from './announce.ts';
+import './share.ts';
 
 const resetAfter = 1800;
 

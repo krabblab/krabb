@@ -4,6 +4,7 @@ import { render } from 'astro:content';
 
 import Cover from '../../components/cover/Cover.astro';
 import Page from '../../layouts/Page.astro';
+import Share from '../../components/Share.astro';
 import { site } from '../../../site.config.ts';
 import { formatDate, posts, readingTime, type Post } from '../../lib/blog.ts';
 import { absolute } from '../../lib/seo.ts';
@@ -83,6 +84,10 @@ const seo = {
             <Content />
         </div>
 
+        <div class="wrap post-share">
+            <Share url={absolute(path)} title={data.title} label="Share this post" />
+        </div>
+
         <div class="wrap closing">
             <div class="card reveal hatch">
                 <p class="display hatch-title">Hatch Your Krabb.</p>
@@ -102,6 +107,11 @@ const seo = {
 </script>
 
 <style>
+    .post-share {
+        max-width: 51.25rem;
+        padding-bottom: 2.5rem;
+    }
+
     .head {
         max-width: 51.25rem;
         padding-top: 4.5rem;
