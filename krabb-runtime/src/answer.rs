@@ -428,6 +428,7 @@ pub(crate) async fn answer_with_registry(
 
     let personal = registry.grant.is_some_and(|grant| {
         personality::offered(
+            &plugins.config,
             &grant,
             approval_mode,
             registry.execution == state::SessionKind::Conversation,

@@ -863,6 +863,92 @@ async fn settings_change(
 }
 
 #[tokio::test]
+async fn personality_changes_need_the_minimum_role_before_any_prompt() {
+    let base = "preset = 'standard'\n[channels.telegram]\nowner = '1'\nmember = ['2']\n";
+
+    for (hatch, prompted) in [("", false), ("hatch = 'member'\n", true)] {
+        let config: Config = toml::from_str(&format!("{hatch}{base}")).unwrap();
+        let plugins = Plugins { config: Arc::new(config), ..Plugins::default() };
+
+        approving_channels(&plugins).await;
+
+        let sessions = Arc::new(Mutex::new(state::Store::default()));
+
+        sessions.lock().unwrap().ensure("session", "test").unwrap();
+
+        sessions.lock().unwrap().sessions.get_mut("session").unwrap().origin =
+            Some(origin::Origin {
+                source: Some(sharing::Principal::Channel("telegram".into())),
+                integration: "telegram".into(),
+                chat: "7".into(),
+                session: "session".into(),
+                thread: None,
+                private: Some(true),
+                sender: Some("2".into()),
+                roles: Vec::new(),
+            });
+
+        let approvals = Arc::new(AsyncMutex::new(approval::Gate::new().unwrap()));
+        let mut registry = ToolRegistry::default();
+
+        registry.specs.push(personality::spec());
+        registry.source = Some(sharing::Principal::Channel("telegram".into()));
+
+        let (notices, mut events) = tokio::sync::mpsc::channel(1);
+        let mut failed = None;
+
+        let operation = execute_tool_with_registry(
+            &plugins,
+            &registry,
+            "test-turn",
+            1,
+            personality::TOOL,
+            serde_json::json!({"change": "Rename yourself Clack"}),
+            "fixture",
+            "test",
+            ApprovalMode::Prompt,
+            approvals.clone(),
+            "telegram",
+            "7",
+            None,
+            "session",
+            &sessions,
+            None,
+            false,
+            false,
+            false,
+            notices,
+            tokio::time::Instant::now() + Duration::from_secs(5),
+            &mut failed,
+            None,
+            None,
+            0,
+        );
+
+        let review = async {
+            let Some(StreamNotice::Approval { deny, .. }) = events.recv().await else {
+                return false;
+            };
+
+            approvals.lock().await.resolve(&deny, "telegram", "7", None, true);
+
+            true
+        };
+
+        let (result, asked) = tokio::join!(operation, review);
+        let text = dispatch::tool_result_text(&result.unwrap());
+
+        assert_eq!(asked, prompted, "{text}");
+
+        if prompted {
+            assert_eq!(text, "The request was denied. No changes were made.");
+        } else {
+            assert!(text.contains("`krabb config set hatch=member`"), "{text}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn channels_without_approval_prompts_run_no_mutating_tool() {
     let script = r#"
 import json, sys

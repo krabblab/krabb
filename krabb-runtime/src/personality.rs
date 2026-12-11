@@ -110,25 +110,48 @@ pub(crate) async fn change(
     slash::personality(&host, caller, wishes, changed).await
 }
 
+/// The lowest role that may change the personality once roles or presets are configured.
+const MINIMUM: access::Role = access::Role::Admin;
+
+/// Whether GRANT's role may use the tool at all. Without presets or roles only the owner may;
+/// once the owner configures them, roles from `hatch`, by default admins, and above.
+pub(crate) fn permitted(config: &Config, grant: &access::Grant) -> bool {
+    if grant.legacy {
+        return grant.role == access::Role::Owner;
+    }
+
+    grant.role >= config.hatch.unwrap_or(MINIMUM)
+}
+
+/// Why GRANT's role, under presets or roles, may not change the personality, with the setting
+/// that allows it.
+pub(crate) fn refusal(config: &Config, grant: &access::Grant) -> String {
+    let minimum = config.hatch.unwrap_or(MINIMUM);
+
+    format!(
+        "The {role} role cannot change Krabb's personality here, since it needs the {minimum} \
+         role or higher, so nothing changed. The owner can allow it with `krabb config set \
+         hatch={role}`.",
+        role = grant.role,
+    )
+}
+
 /// Whether this turn may change the personality files. Without presets or roles only the
 /// owner may, and the approval mode decides whether they confirm; once the owner configures
-/// roles, each role's preset decides as it does for settings changes. Resumed tasks and
-/// schedules never change who Krabb is.
+/// roles, roles from `hatch` and above may, and each role's preset decides as it does for
+/// settings changes. Resumed tasks and schedules never change who Krabb is.
 pub(crate) fn offered(
+    config: &Config,
     grant: &access::Grant,
     approval: ApprovalMode,
     conversation: bool,
     isolated: bool,
 ) -> bool {
-    if approval == ApprovalMode::Off || !conversation || isolated {
+    if approval == ApprovalMode::Off || !conversation || isolated || !permitted(config, grant) {
         return false;
     }
 
-    if grant.legacy {
-        return grant.role == access::Role::Owner;
-    }
-
-    grant.preset.decide(access::Action::Settings) != access::Verdict::Deny
+    grant.legacy || grant.preset.decide(access::Action::Settings) != access::Verdict::Deny
 }
 
 #[cfg(test)]
@@ -149,32 +172,61 @@ mod tests {
 
     #[test]
     fn is_offered_only_to_the_owner_by_default() {
+        let config = Config::default();
         let owner = grant(access::Role::Owner, access::Preset::Standard, true);
         let admin = grant(access::Role::Admin, access::Preset::Standard, true);
         let guest = grant(access::Role::Guest, access::Preset::Restricted, true);
 
-        assert!(offered(&owner, ApprovalMode::Prompt, true, false));
-        assert!(offered(&owner, ApprovalMode::Auto, true, false));
+        assert!(offered(&config, &owner, ApprovalMode::Prompt, true, false));
+        assert!(offered(&config, &owner, ApprovalMode::Auto, true, false));
 
-        assert!(!offered(&admin, ApprovalMode::Prompt, true, false));
-        assert!(!offered(&guest, ApprovalMode::Auto, true, false));
+        assert!(!offered(&config, &admin, ApprovalMode::Prompt, true, false));
+        assert!(!offered(&config, &guest, ApprovalMode::Auto, true, false));
     }
 
     #[test]
-    fn follows_the_role_presets_once_they_are_configured() {
-        let member = grant(access::Role::Member, access::Preset::Hardened, false);
-        let guest = grant(access::Role::Guest, access::Preset::Restricted, false);
+    fn ignores_the_minimum_role_without_presets_or_roles() {
+        let config = Config { hatch: Some(access::Role::Member), ..Config::default() };
+        let member = grant(access::Role::Member, access::Preset::Standard, true);
 
-        assert!(offered(&member, ApprovalMode::Prompt, true, false));
-        assert!(!offered(&guest, ApprovalMode::Prompt, true, false));
+        assert!(!permitted(&config, &member));
+        assert!(!offered(&config, &member, ApprovalMode::Prompt, true, false));
+    }
+
+    #[test]
+    fn is_offered_to_admins_and_the_owner_once_roles_are_configured() {
+        let config = Config::default();
+        let owner = grant(access::Role::Owner, access::Preset::Standard, false);
+        let admin = grant(access::Role::Admin, access::Preset::Standard, false);
+        let member = grant(access::Role::Member, access::Preset::Hardened, false);
+
+        assert!(offered(&config, &owner, ApprovalMode::Prompt, true, false));
+        assert!(offered(&config, &admin, ApprovalMode::Prompt, true, false));
+
+        assert!(!permitted(&config, &member));
+        assert!(!offered(&config, &member, ApprovalMode::Prompt, true, false));
+        assert!(refusal(&config, &member).contains("`krabb config set hatch=member`"));
+    }
+
+    #[test]
+    fn follows_the_minimum_role_and_the_presets_once_lowered() {
+        let config = Config { hatch: Some(access::Role::Member), ..Config::default() };
+        let member = grant(access::Role::Member, access::Preset::Hardened, false);
+        let guest = grant(access::Role::Guest, access::Preset::Hardened, false);
+        let barred = grant(access::Role::Member, access::Preset::Restricted, false);
+
+        assert!(offered(&config, &member, ApprovalMode::Prompt, true, false));
+        assert!(!offered(&config, &guest, ApprovalMode::Prompt, true, false));
+        assert!(!offered(&config, &barred, ApprovalMode::Prompt, true, false));
     }
 
     #[test]
     fn is_never_offered_outside_a_live_conversation_or_with_approval_off() {
+        let config = Config::default();
         let owner = grant(access::Role::Owner, access::Preset::Standard, true);
 
-        assert!(!offered(&owner, ApprovalMode::Off, true, false));
-        assert!(!offered(&owner, ApprovalMode::Prompt, false, false));
-        assert!(!offered(&owner, ApprovalMode::Prompt, true, true));
+        assert!(!offered(&config, &owner, ApprovalMode::Off, true, false));
+        assert!(!offered(&config, &owner, ApprovalMode::Prompt, false, false));
+        assert!(!offered(&config, &owner, ApprovalMode::Prompt, true, true));
     }
 }

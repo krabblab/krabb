@@ -758,7 +758,12 @@ A role takes a bare preset, or a table that may also set:
 | `files` | `folder`, `workspace`, `home`, `system` |
 | `elevation` | `none`, `packages`, `services`, `full` |
 
+The top-level `hatch` names the lowest role that may change Krabb's personality from a chat,
+`admin` by default. See [Personality Changes](access.md#personality-changes).
+
 ```toml
+hatch = "member"
+
 [roles]
 member = "standard"
 

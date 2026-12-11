@@ -41,6 +41,17 @@ Every turn runs with the role of the person who started it.
 > before, and the shell is not confined. Setting one preset or role turns on everything in
 > this guide.
 
+### Personality Changes
+
+Once presets or roles are configured, only admins and the owner may ask Krabb in a chat to
+change its personality. Other roles are not offered the `personality_change` tool and are
+refused if they call it.
+
+- `hatch` sets the lowest role that may, such as `krabb config set hatch=member`.
+- The role's preset still decides whether the change asks first, and a role answers the
+  requests of its own and lower roles.
+- Without presets or roles, only the owner may, whatever `hatch` says.
+
 ## Presets
 
 A preset decides, for each kind of tool call, whether it runs, asks first, or is denied.

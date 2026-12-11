@@ -148,6 +148,15 @@ pub(crate) async fn execute_tool_with_registry(
         access::turn(&plugins.config, source, channel, store.sessions.get(session))
     };
 
+    // Refused before the gate, so a role below the minimum never reaches an approval prompt.
+    // Without presets or roles the later check refuses as it always has.
+    if name == personality::TOOL
+        && !grant.legacy
+        && !personality::permitted(&plugins.config, &grant)
+    {
+        return Ok(ToolResult::text(personality::refusal(&plugins.config, &grant)));
+    }
+
     let folder = access::files::folder(&grant, session, workspace)?;
     let workspace = folder.as_deref().or(workspace);
 
@@ -863,7 +872,8 @@ pub(crate) async fn execute_tool_with_registry(
             let conversation = registry.execution == state::SessionKind::Conversation;
             let isolated = workspace.is_some_and(worktree::isolated);
 
-            if !personality::offered(&grant, approval_mode, conversation, isolated) {
+            if !personality::offered(&plugins.config, &grant, approval_mode, conversation, isolated)
+            {
                 return Err("Krabb's personality cannot be changed from this conversation.".into());
             }
         }

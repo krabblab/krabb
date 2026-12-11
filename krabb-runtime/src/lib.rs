@@ -689,6 +689,9 @@ pub(crate) struct Config {
     roles: BTreeMap<access::Role, access::RoleSetting>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     rules: Vec<access::rules::Rule>,
+    /// The lowest role that may change the personality from a chat once roles are configured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hatch: Option<access::Role>,
     #[serde(default)]
     scheduler: SchedulerConfig,
     inference: inference::Config,
@@ -724,6 +727,7 @@ impl Default for Config {
             preset: None,
             roles: BTreeMap::new(),
             rules: Vec::new(),
+            hatch: None,
             scheduler: SchedulerConfig::default(),
             inference: inference::Config::default(),
             operations: operations::Config::default(),
