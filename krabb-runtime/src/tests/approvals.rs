@@ -866,6 +866,16 @@ async fn settings_change(
 async fn personality_changes_need_the_minimum_role_before_any_prompt() {
     let base = "preset = 'standard'\n[channels.telegram]\nowner = '1'\nmember = ['2']\n";
 
+    // A member's grant opens a conversation folder in the workspace, so the test brings its
+    // own rather than reaching the home of whoever runs it.
+    let workspace = std::env::temp_dir().join(format!(
+        "krabb-personality-role-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
+
+    fs::create_dir_all(&workspace).unwrap();
+
     for (hatch, prompted) in [("", false), ("hatch = 'member'\n", true)] {
         let config: Config = toml::from_str(&format!("{hatch}{base}")).unwrap();
         let plugins = Plugins { config: Arc::new(config), ..Plugins::default() };
@@ -913,7 +923,7 @@ async fn personality_changes_need_the_minimum_role_before_any_prompt() {
             None,
             "session",
             &sessions,
-            None,
+            Some(&workspace),
             false,
             false,
             false,
@@ -946,6 +956,8 @@ async fn personality_changes_need_the_minimum_role_before_any_prompt() {
             assert!(text.contains("`krabb config set hatch=member`"), "{text}");
         }
     }
+
+    let _ = fs::remove_dir_all(workspace);
 }
 
 #[tokio::test]

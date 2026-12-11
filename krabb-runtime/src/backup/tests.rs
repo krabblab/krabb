@@ -667,10 +667,11 @@ async fn restore_into(layout: &Layout, backup: &Path) -> Result<(), Error> {
 
 /// The safety backup restore made of ROOT, beside the backup the home already had.
 fn safety(root: &Path) -> PathBuf {
+    // The folder also keeps each backup's lock file, and listing order differs between systems.
     fs::read_dir(root.join(FOLDER))
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .find(|path| path.file_name().is_some_and(|name| name != "krabb-old"))
+        .find(|path| path.is_dir() && path.file_name().is_some_and(|name| name != "krabb-old"))
         .unwrap()
 }
 
