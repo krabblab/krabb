@@ -1,6 +1,7 @@
 use jiff::{
     Timestamp,
-    tz::{Offset, TimeZone},
+    civil::DateTime,
+    tz::{AmbiguousOffset, Offset, TimeZone},
 };
 
 pub(super) struct CronSchedule {
@@ -55,6 +56,13 @@ impl CronSchedule {
         };
 
         minute && hour && month && calendar
+    }
+
+    // A schedule names one wall time a day only when its minute and hour fields each hold a
+    // single value; any `*`, list, range or step that yields more values keeps wall-clock matching,
+    // so frequent jobs run through a repeated hour and never wait for a skipped one.
+    fn fixed(&self) -> bool {
+        self.minutes.len() == 1 && self.hours.len() == 1
     }
 
     pub(super) fn minutes_until_next(&self, current: u32) -> u64 {
@@ -181,17 +189,15 @@ pub(super) fn next(cron: &str, zone: &str, after: u64) -> krabb_core::Result<u64
     }
 
     let search_end = start.saturating_add(8_u64 * 366 * 24 * 60 * 60);
+
+    if schedule.fixed() {
+        return next_fixed(&schedule, &zone, start, search_end);
+    }
+
     let mut seconds = start;
 
     while seconds < search_end {
-        let timestamp = Timestamp::from_second(i64::try_from(seconds).map_err(|_| {
-            krabb_core::Error::Denied("Scheduler timestamp exceeded its supported range.".into())
-        })?)
-        .map_err(|error| {
-            krabb_core::Error::Denied(format!("Scheduler timestamp is invalid: {error}."))
-        })?;
-
-        let local = timestamp.to_zoned_datetime(zone.clone());
+        let local = instant(seconds)?.to_zoned_datetime(zone.clone());
         let weekday = local.weekday().to_sunday_zero_offset();
         let values = [
             u32::try_from(local.minute()).unwrap_or_default(),
@@ -209,4 +215,76 @@ pub(super) fn next(cron: &str, zone: &str, after: u64) -> krabb_core::Result<u64
     }
 
     Err(krabb_core::Error::Denied("Cron has no occurrence in the search window.".into()))
+}
+
+// Walks local days instead of UTC minutes, so a repeated wall time runs only at its first
+// occurrence and a wall time a clock change skips runs at the first minute after the gap.
+fn next_fixed(
+    schedule: &CronSchedule,
+    zone: &TimeZone,
+    start: u64,
+    search_end: u64,
+) -> krabb_core::Result<u64> {
+    let (minute, hour) = (schedule.minutes[0], schedule.hours[0]);
+
+    // The day before can still hold an occurrence after `start` when a gap spans midnight.
+    let mut date =
+        instant(start)?.to_zoned_datetime(zone.clone()).date().yesterday().map_err(invalid)?;
+
+    // One more day than the window spans, because the walk starts on the day before.
+    for _ in 0..=8 * 366 + 1 {
+        let weekday = u32::try_from(date.weekday().to_sunday_zero_offset()).unwrap_or_default();
+        let day = u32::try_from(date.day()).unwrap_or_default();
+        let month = u32::try_from(date.month()).unwrap_or_default();
+
+        if schedule.matches(&[minute, hour, day, month, weekday]) {
+            let wall = date.at(
+                i8::try_from(hour).unwrap_or_default(),
+                i8::try_from(minute).unwrap_or_default(),
+                0,
+                0,
+            );
+            let seconds = occurrence(zone, wall)?;
+
+            if seconds >= search_end {
+                break;
+            }
+
+            if seconds >= start {
+                return Ok(seconds);
+            }
+        }
+
+        date = date.tomorrow().map_err(invalid)?;
+    }
+
+    Err(krabb_core::Error::Denied("Cron has no occurrence in the search window.".into()))
+}
+
+fn occurrence(zone: &TimeZone, wall: DateTime) -> krabb_core::Result<u64> {
+    let ambiguous = zone.to_ambiguous_timestamp(wall);
+    let gap = matches!(ambiguous.offset(), AmbiguousOffset::Gap { .. });
+
+    // In a fold `earlier` is the first occurrence; in a gap it lies before the clock change,
+    // and the change itself is the first moment after the missing wall times.
+    let mut timestamp = ambiguous.earlier().map_err(invalid)?;
+
+    if gap && let Some(transition) = zone.following(timestamp).next() {
+        timestamp = transition.timestamp();
+    }
+
+    let seconds = u64::try_from(timestamp.as_second()).unwrap_or_default();
+    Ok(seconds.div_ceil(60).saturating_mul(60))
+}
+
+fn instant(seconds: u64) -> krabb_core::Result<Timestamp> {
+    let seconds = i64::try_from(seconds).map_err(|_| {
+        krabb_core::Error::Denied("Scheduler timestamp exceeded its supported range.".into())
+    })?;
+
+    Timestamp::from_second(seconds).map_err(invalid)
+}
+
+fn invalid(error: jiff::Error) -> krabb_core::Error {
+    krabb_core::Error::Denied(format!("Scheduler timestamp is invalid: {error}."))
 }

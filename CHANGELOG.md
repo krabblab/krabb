@@ -58,6 +58,7 @@ Semantic Versioning.
 - A plugin that declares another plugin's secret is refused unless `shares` accepts it.
 - `krabb backup restore` runs on a home Krabb cannot open, as its errors advise.
 - Attachments no conversation names any longer are removed, so chats keep room for new ones.
+- A cron task at a fixed time runs once on days the clock changes, never twice or not at all.
 
 ## [0.1.0] - 2026-12-05
 

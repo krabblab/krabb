@@ -32,11 +32,14 @@ krabb schedule add --cron '0 9 * * *' --timezone Europe/Rome \
 ```
 
 `--every` can be combined with `--after` or `--at` to set the first run.
-Cron schedules require an IANA timezone. Explicit `krabb schedule add` commands
-activate immediately. Model-generated proposals follow the configured approval
-policy: `prompt` requires approval before creating the task, `off` rejects it,
-and `auto` authorizes it. Approval covers the instruction, timing, captured
-workspace and tool permissions, and outbound message destination.
+Cron schedules require an IANA timezone. A single minute and hour, such as
+`30 2 * * *`, runs once a day across clock changes: at the first of a repeated
+time, and right after a skipped one; other cron schedules follow the wall clock.
+Explicit `krabb schedule add` commands activate immediately. Model-generated
+proposals follow the configured approval policy: `prompt` requires approval
+before creating the task, `off` rejects it, and `auto` authorizes it. Approval
+covers the instruction, timing, captured workspace and tool permissions, and
+outbound message destination.
 
 ## Execution And Safety
 

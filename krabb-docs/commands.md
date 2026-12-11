@@ -1053,6 +1053,9 @@ krabb schedule add --cron '0 9 * * *' --timezone Europe/Rome \
 | `--retries 1..5` | How many retries. |
 | `--on-failure pause\|continue` | What a failure does. |
 
+- A cron schedule with a single minute and hour, such as `30 2 * * *`, runs once a
+  day across clock changes: at the first of a repeated time, and right after a skipped
+  one. Other cron schedules follow the wall clock.
 - Shell use needs explicit enablement.
 - Message delivery needs an exact destination at task creation.
 - Uncertain side effects pause for review, and interrupted mutating turns are not replayed.

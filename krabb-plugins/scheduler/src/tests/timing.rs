@@ -13,8 +13,54 @@ fn schedules_cron_in_named_zone() {
 
     assert_eq!(due, 1_700_000_100);
     assert!(sunday > after);
-    assert_eq!(spring_due, 1_678_687_200);
-    assert_eq!(fall_due, 1_699_165_800);
+    assert_eq!(spring_due, 1_678_604_400);
+    assert_eq!(fall_due, 1_699_252_200);
+}
+
+#[test]
+fn fixed_cron_runs_once_a_day_across_clock_changes() {
+    // Europe/Rome skips 02:00-03:00 on 2024-03-31 and repeats 02:00-03:00 on 2024-10-27.
+    let spring_midnight = 1_711_839_600;
+    let spring_gap_end = 1_711_846_800;
+    let fall_first = 1_729_989_000;
+
+    assert_eq!(next("30 2 * * *", "Europe/Rome", spring_midnight).unwrap(), spring_gap_end);
+    assert_eq!(next("30 2 * * *", "Europe/Rome", spring_gap_end).unwrap(), 1_711_931_400);
+    assert_eq!(next("30 2 * * *", "Europe/Rome", fall_first - 60).unwrap(), fall_first);
+    assert_eq!(next("30 2 * * *", "Europe/Rome", fall_first).unwrap(), 1_730_079_000);
+
+    // America/New_York repeats 01:00-02:00 on 2023-11-05.
+
+    assert_eq!(next("30 1 * * *", "America/New_York", 1_699_162_200).unwrap(), 1_699_252_200);
+}
+
+#[test]
+fn wildcard_cron_follows_the_wall_clock_across_clock_changes() {
+    let spring_before_gap = 1_711_846_500;
+    let spring_gap_end = 1_711_846_800;
+    let fall_first = 1_729_989_000;
+    let fall_last_first_minute = 1_729_990_740;
+    let fall_second_hour = 1_729_990_800;
+
+    assert_eq!(next("*/5 * * * *", "Europe/Rome", spring_before_gap).unwrap(), spring_gap_end);
+    assert_eq!(next("*/5 * * * *", "Europe/Rome", fall_first).unwrap(), fall_first + 300);
+
+    assert_eq!(
+        next("*/5 * * * *", "Europe/Rome", fall_second_hour - 300).unwrap(),
+        fall_second_hour
+    );
+
+    assert_eq!(next("* 2 * * *", "Europe/Rome", 1_711_839_600).unwrap(), 1_711_929_600);
+    assert_eq!(next("* 2 * * *", "Europe/Rome", fall_last_first_minute).unwrap(), fall_second_hour);
+}
+
+#[test]
+fn fixed_cron_in_a_zone_without_clock_changes() {
+    // 2024-03-31T00:00 in Asia/Tokyo and in a fixed +05:30 offset.
+
+    assert_eq!(next("30 2 * * *", "Asia/Tokyo", 1_711_810_800).unwrap(), 1_711_819_800);
+    assert_eq!(next("30 2 * * *", "+05:30", 1_711_823_400).unwrap(), 1_711_832_400);
+    assert!(next("0 0 30 2 *", "Asia/Tokyo", 1_711_810_800).is_err());
 }
 
 #[test]
