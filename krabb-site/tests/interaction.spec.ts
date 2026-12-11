@@ -70,10 +70,12 @@ test.describe('keyboard', () => {
         await page.locator('.burger').click();
         await expect(page.locator('#site-menu')).toBeVisible();
         expect(await overflow()).toBe('hidden');
+        await expect(page.locator('.scrollbar')).toBeHidden();
 
         await page.keyboard.press('Escape');
         await expect(page.locator('#site-menu')).toBeHidden();
         expect(await overflow()).not.toBe('hidden');
+        await expect(page.locator('.scrollbar')).toBeVisible();
 
         await page.goto('/docs/workflows/');
         await page.locator('[data-drawer-open]').click();
