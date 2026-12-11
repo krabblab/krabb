@@ -586,3 +586,316 @@ async fn resolves_media_inside_the_configured_root() {
     let _ = std::fs::remove_file(outside);
     let _ = std::fs::remove_dir_all(root);
 }
+
+fn spool_root(name: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("krabb-signal-{name}-{}", std::process::id()));
+
+    let _ = fs::remove_dir_all(&root);
+
+    fs::create_dir_all(&root).unwrap();
+
+    root
+}
+
+#[cfg(unix)]
+fn leftover_temporaries(root: &Path) -> usize {
+    fs::read_dir(root)
+        .unwrap()
+        .flatten()
+        .filter(|entry| {
+            entry.file_name().to_string_lossy().starts_with(".signal-receive.jsonl.tmp-")
+        })
+        .count()
+}
+
+#[cfg(unix)]
+const OLD_SPOOL: &[u8] =
+    br#"{"envelope":{"sourceNumber":"+1","timestamp":7,"dataMessage":{"message":"old"}}}"#;
+
+#[cfg(unix)]
+#[tokio::test]
+async fn receive_refuses_a_symlinked_spool_and_a_missing_signal_cli() {
+    let root = spool_root("spool-refusals");
+    let target = root.join("elsewhere.jsonl");
+    let path = root.join("signal-receive.jsonl");
+
+    fs::write(&target, b"kept").unwrap();
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+
+    let error = receive_to_spool("+1000", "sh", &["-c".into(), "exit 0".into()], &path)
+        .await
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("cannot be a symbolic link"), "{error}");
+    assert_eq!(fs::read(&target).unwrap(), b"kept");
+
+    fs::remove_file(&path).unwrap();
+
+    let missing = root.join("no-such-signal-cli");
+
+    let error = receive_to_spool("+1000", missing.to_str().unwrap(), &[], &path)
+        .await
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("signal-cli failed: "), "{error}");
+    assert!(!path.exists());
+    assert_eq!(leftover_temporaries(&root), 0);
+
+    let error = receive_to_spool("+1000", "sh", &[], Path::new("/")).await.unwrap_err().to_string();
+
+    assert!(error.contains("spool path is invalid"), "{error}");
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn receive_output_that_does_not_parse_leaves_the_previous_spool_in_place() {
+    let root = spool_root("spool-garbled");
+    let path = root.join("signal-receive.jsonl");
+
+    fs::write(&path, OLD_SPOOL).unwrap();
+    krabb_file::private(&path).unwrap();
+
+    for (script, expected) in [
+        ("printf 'not json\\n'", "JSONL output was invalid"),
+        ("printf '\\377\\n'", "invalid UTF-8"),
+    ] {
+        let error = receive_to_spool("+1000", "sh", &["-c".into(), script.into()], &path)
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains(expected), "{script}: {error}");
+
+        let values = load_receive_spool(&path).unwrap().unwrap();
+
+        assert_eq!(normalize(&values[0]).unwrap()["text"], "old");
+        assert_eq!(leftover_temporaries(&root), 0);
+    }
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn spools_flatten_json_arrays_and_skip_blank_lines() {
+    let root = spool_root("spool-arrays");
+    let path = root.join("signal-receive.jsonl");
+
+    krabb_file::save(&path, b"[{\"a\":1},{\"b\":2}]\n\n   \n{\"c\":3}\n").unwrap();
+
+    let values = load_receive_spool(&path).unwrap().unwrap();
+
+    assert_eq!(values, vec![json!({"a": 1}), json!({"b": 2}), json!({"c": 3})]);
+    assert_eq!(load_receive_spool(&root.join("absent.jsonl")).unwrap(), None);
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn spools_that_are_not_utf8_are_reported_and_then_cleared() {
+    let root = spool_root("spool-encoding");
+    let path = root.join("signal-receive.jsonl");
+
+    krabb_file::save(&path, [0xff, 0xfe, b'\n']).unwrap();
+
+    let error = load_receive_spool(&path).unwrap_err().to_string();
+
+    assert!(error.contains("invalid UTF-8"), "{error}");
+    assert_eq!(load_or_clear_receive_spool(&path).unwrap(), None);
+    assert!(!path.exists());
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn an_unreadable_spool_that_cannot_be_removed_is_reported() {
+    let root = spool_root("spool-directory");
+    let path = root.join("signal-receive.jsonl");
+
+    fs::create_dir_all(path.join("occupied")).unwrap();
+
+    let error = load_or_clear_receive_spool(&path).unwrap_err().to_string();
+
+    assert!(error.contains("could not be removed"), "{error}");
+    assert!(path.is_dir());
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn polling_reports_failed_and_undecodable_signal_cli_output() {
+    let failed = poll_with("+1000", "sh", &["-c".into(), "exit 3".into()]).await.unwrap_err();
+
+    assert!(failed.to_string().contains("exited unsuccessfully (code Some(3))"), "{failed}");
+
+    let binary =
+        poll_with("+1000", "sh", &["-c".into(), "printf '\\377'".into()]).await.unwrap_err();
+
+    assert!(binary.to_string().contains("output was invalid UTF-8"), "{binary}");
+
+    let empty =
+        poll_with("+1000", "sh", &["-c".into(), "printf '{\"other\":1}\\n'".into()]).await.unwrap();
+
+    assert_eq!(empty["events"], json!([]));
+}
+
+#[tokio::test]
+async fn attachment_uris_are_validated_before_signal_cli_runs() {
+    let root = std::env::temp_dir().join(format!("krabb-signal-unused-{}", std::process::id()));
+
+    let _ = fs::remove_dir_all(&root);
+
+    for uri in [
+        "https://example.com/a.png".to_owned(),
+        "signal://attachment/".to_owned(),
+        "signal://attachment/?recipient=KzE".to_owned(),
+        format!("signal://attachment/{}", "a".repeat(129)),
+        "signal://attachment/a\u{7}b".to_owned(),
+        "signal://attachment/a#b".to_owned(),
+    ] {
+        let error = signal_media_at("+1000", &uri, &root, "false", &[]).await.unwrap_err();
+
+        assert!(error.to_string().contains("Signal media URI is invalid"), "{uri:?}: {error}");
+    }
+
+    assert!(!root.exists());
+}
+
+#[test]
+fn local_media_must_be_a_file_uri_without_parent_segments() {
+    let remote = local_media("https://example.com/a.png").unwrap_err().to_string();
+
+    assert!(remote.contains("must be a local file"), "{remote}");
+
+    let escape = local_media("file:///tmp/media/../secret").unwrap_err().to_string();
+
+    assert!(escape.contains("Signal media path is invalid"), "{escape}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn failed_attachment_fetches_store_nothing_and_object_output_is_decoded() {
+    let root = spool_root("fetch-failures");
+    let root = fs::canonicalize(&root).unwrap();
+    let uri = "signal://attachment/7?recipient=KzEwMDA";
+
+    for (script, expected) in [
+        ("exit 2", "exited unsuccessfully (code Some(2))"),
+        ("printf '\\377'", "output was invalid UTF-8"),
+        ("printf 'not base64!'", "not valid base64"),
+    ] {
+        let error = signal_media_at("+1000", uri, &root, "sh", &["-c".into(), script.into()])
+            .await
+            .unwrap_err();
+
+        assert!(error.to_string().contains(expected), "{script}: {error}");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0, "{script}");
+    }
+
+    let value = signal_media_at(
+        "+1000",
+        uri,
+        &root,
+        "sh",
+        &["-c".into(), "printf '%s' '{\"output\":\"aGk=\"}'".into()],
+    )
+    .await
+    .unwrap();
+
+    let path = value["uri"].as_str().unwrap().strip_prefix("file://").unwrap();
+
+    assert_eq!(fs::read(path).unwrap(), b"hi");
+
+    let sticker = signal_media_at(
+        "+1000",
+        "signal://sticker/ab12/4",
+        &root,
+        "sh",
+        &["-c".into(), "printf '%s' '\"aGV5\"'".into()],
+    )
+    .await
+    .unwrap();
+
+    let path = sticker["uri"].as_str().unwrap().strip_prefix("file://").unwrap();
+
+    assert_eq!(fs::read(path).unwrap(), b"hey");
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn local_media_larger_than_the_limit_is_refused() {
+    let root = spool_root("large-media");
+    let path = root.join("large.bin");
+
+    fs::File::create(&path).unwrap().set_len(MEDIA_LIMIT as u64 + 1).unwrap();
+
+    let error = media_at(&format!("file://{}", path.display()), &root).await.unwrap_err();
+
+    assert!(error.to_string().contains("Signal media is too large"), "{error}");
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn attachment_origins_decode_recipients_and_groups_and_reject_tampering() {
+    assert!(matches!(
+        attachment_origin("recipient=KzEwMDA").unwrap(),
+        AttachmentOrigin::Recipient(value) if value == "+1000"
+    ));
+
+    assert!(matches!(
+        attachment_origin("group=Z3JvdXA").unwrap(),
+        AttachmentOrigin::Group(value) if value == "group"
+    ));
+
+    for (query, expected) in [
+        ("", "origin is missing"),
+        ("recipient", "origin is missing"),
+        ("recipient=***", "origin is invalid"),
+        ("recipient=_w", "origin is invalid"),
+        ("recipient=", "origin is invalid"),
+        ("recipient=Bw", "origin is invalid"),
+        ("channel=KzEwMDA", "origin is invalid"),
+    ] {
+        let error = attachment_origin(query).err().unwrap().to_string();
+
+        assert!(error.contains(expected), "{query}: {error}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn sends_pass_markdown_styles_and_refuse_too_many_or_remote_attachments() {
+    let script = r#"for a; do [ "$a" = --text-style ] && { printf '{"timestamp":5}'; exit 0; }; done; exit 9"#;
+
+    let sent = send_with(
+        "+1000",
+        &json!({"chat": "+2000", "text": "**bold** move", "format": "markdown"}),
+        "sh",
+        &["-c".into(), script.into()],
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(sent["references"][0]["text"], "bold move");
+
+    let many = json!({"chat": "+2000", "text": "hi", "content": vec![json!({"kind": "text"}); 9]});
+    let error = send_with("+1000", &many, "false", &[]).await.unwrap_err();
+
+    assert!(error.to_string().contains("attachment count exceeded"), "{error}");
+
+    let remote = json!({
+        "chat": "+2000",
+        "text": "hi",
+        "content": [{"kind": "text", "text": "skipped"}, {"kind": "image", "uri": "https://example.com/a.png"}]
+    });
+
+    let error = send_with("+1000", &remote, "false", &[]).await.unwrap_err();
+
+    assert!(error.to_string().contains("must be a local file"), "{error}");
+}
