@@ -73,6 +73,7 @@ Semantic Versioning.
 - The uninstall scripts remove the admin rights `krabb init preset` granted, or say how.
 - On Windows, the admin task learns from Windows which process asked, not from the request.
 - A macOS system service keeps its early crash output in a folder only root can change.
+- On macOS and Windows, admin access is granted again after Krabb or its tools plugin updates.
 
 ## [0.1.0] - 2026-12-05
 

@@ -44,13 +44,22 @@ pub(crate) fn serve_if_asked() {
 
     let sid = args.next().map(|sid| sid.to_string_lossy().into_owned());
 
-    // A task registered before Krabb recorded its folder checks names alone until `krabb init`
-    // registers it again.
+    // A task registered before Krabb recorded its folder checks names alone, and one registered
+    // before it pinned programs checks paths alone, until `krabb init preset` registers it again.
     let programs = args.next().map(std::path::PathBuf::from);
-    let verified = |pid| krabb_process::caller::verified(pid, programs.as_deref());
+    let pins = args.map(|pin| pin.to_string_lossy().into_owned()).collect();
+    let grant = krabb_process::caller::Grant::new(programs, pins);
 
-    let served = match (level, sid) {
-        (Some(level), Some(sid)) => folders(&sid).and_then(|folders| {
+    let digest = super::pins::digest;
+
+    let verified = |pid| {
+        grant.as_ref().map_or(krabb_process::caller::Verdict::Refused, |grant| {
+            krabb_process::caller::verified(pid, grant, &digest)
+        })
+    };
+
+    let served = match (level, sid, &grant) {
+        (Some(level), Some(sid), Some(_)) => folders(&sid).and_then(|folders| {
             krabb_process::elevation::serve(&folders, verified, |command| {
                 super::admin::permitted(command, level)
             })
@@ -88,7 +97,7 @@ pub(crate) fn status() -> Status {
 /// Registers, or registers again, the task that runs admin commands up to LEVEL for this
 /// account. Every folder it uses must belong to administrators, and its program and shims are
 /// copied into a fresh folder, so nothing another account placed there runs as SYSTEM.
-pub(crate) fn install(level: Elevation) -> Result<(), PluginError> {
+pub(crate) fn install(level: Elevation, pins: &[String]) -> Result<(), PluginError> {
     if !krabb_process::elevation::elevated() {
         return Err("Registering the admin task needs an administrator terminal.".into());
     }
@@ -129,7 +138,7 @@ pub(crate) fn install(level: Elevation) -> Result<(), PluginError> {
         std::fs::write(programs.join(format!("{name}.cmd")), SHIM)?;
     }
 
-    register(&root, &program, level, &sid, installed, &task(&sid))
+    register(&root, &program, level, &sid, installed, pins, &task(&sid))
 }
 
 /// Makes FOLDER, or keeps it when administrators already own it, and gives it only the access
@@ -163,9 +172,10 @@ fn register(
     level: Elevation,
     sid: &str,
     installed: &Path,
+    pins: &[String],
     name: &str,
 ) -> Result<(), PluginError> {
-    let definition = definition(program, level, sid, installed);
+    let definition = definition(program, level, sid, installed, pins);
     let file = staging.join(format!("krabb-elevation-{}.xml", std::process::id()));
 
     std::fs::write(&file, crate::logon::utf16(&definition))?;
@@ -179,8 +189,15 @@ fn register(
 }
 
 /// The task definition: SYSTEM runs PROGRAM on the requests of the account with SID up to
-/// LEVEL, started on demand by that account alone, from a daemon or CLI in INSTALLED.
-pub(crate) fn definition(program: &Path, level: Elevation, sid: &str, installed: &Path) -> String {
+/// LEVEL, started on demand by that account alone, from a daemon or CLI in INSTALLED, each
+/// process running a program PINS names.
+pub(crate) fn definition(
+    program: &Path,
+    level: Elevation,
+    sid: &str,
+    installed: &Path,
+    pins: &[String],
+) -> String {
     let escape = |value: &str| {
         value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
     };
@@ -190,7 +207,8 @@ pub(crate) fn definition(program: &Path, level: Elevation, sid: &str, installed:
     let installed = installed.trim_end_matches('\\');
 
     let program = escape(&program.display().to_string());
-    let arguments = escape(&format!("{SERVE} {level} {sid} \"{installed}\""));
+    let pins = pins.iter().map(|pin| format!(" {pin}")).collect::<String>();
+    let arguments = escape(&format!("{SERVE} {level} {sid} \"{installed}\"{pins}"));
     let sid = escape(sid);
 
     format!(
@@ -248,14 +266,17 @@ mod tests {
             Elevation::Packages,
             "S-1-5-21-1",
             Path::new(r"C:\Program Files\Krabb\"),
+            &["ab".repeat(32)],
         );
 
         assert!(definition.contains("<UserId>S-1-5-18</UserId>"));
         assert!(definition.contains("(A;;GRGX;;;S-1-5-21-1)</SecurityDescriptor>"));
-        assert!(definition.contains(
+
+        assert!(definition.contains(&format!(
             "<Arguments>--krabb-elevation packages S-1-5-21-1 &quot;C:\\Program \
-             Files\\Krabb&quot;</Arguments>"
-        ));
+             Files\\Krabb&quot; {}</Arguments>",
+            "ab".repeat(32)
+        )));
 
         assert!(!definition.contains("Trigger"));
     }
@@ -274,7 +295,7 @@ mod tests {
 
         let installed = system("");
 
-        register(&staging, &system("cmd.exe"), Elevation::Packages, &sid, &installed, &name)
+        register(&staging, &system("cmd.exe"), Elevation::Packages, &sid, &installed, &[], &name)
             .unwrap();
 
         let output = crate::command_output(

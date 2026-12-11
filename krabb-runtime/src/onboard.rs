@@ -537,7 +537,14 @@ impl Guide {
             None => Ok(Flow::Stop),
 
             Some(0) => {
-                crate::access::sudo::install(&rule, level)?;
+                // The helper runs commands only for the programs installed now.
+                #[cfg(target_os = "macos")]
+                let pins = crate::access::pins::granted(&self.root)?;
+
+                #[cfg(not(target_os = "macos"))]
+                let pins = Vec::new();
+
+                crate::access::sudo::install(&rule, level, &pins)?;
                 self.done(&format!("Wrote the sudo rule to {path}."));
 
                 Ok(Flow::Next)
@@ -580,7 +587,9 @@ impl Guide {
             None => Ok(Flow::Stop),
 
             Some(0) => {
-                crate::access::elevation::install(level)?;
+                let pins = crate::access::pins::granted(&self.root)?;
+
+                crate::access::elevation::install(level, &pins)?;
                 self.done("Registered the task that runs approved admin commands.");
 
                 Ok(Flow::Next)

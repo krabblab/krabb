@@ -87,6 +87,13 @@ pub const SHIMS: [&str; 2] = ["sudo", "gsudo"];
 /// The batch file that runs the rest of its command line, so `sudo X` runs X as SYSTEM.
 pub const SHIM: &str = "@%*\r\n";
 
+const REFUSED: &str =
+    "Only Krabb's tools plugin may ask for admin rights, so the command did not run.\n";
+
+const CHANGED: &str = "Krabb or its tools plugin changed since admin access was granted, so the \
+                       command did not run. Grant it again with `krabb init preset` in an \
+                       administrator terminal.\n";
+
 /// Who may open a request's pipe: SYSTEM alone, reading, so no other process takes the command.
 const OFFERED: &str = "D:P(A;;GR;;;SY)";
 
@@ -596,7 +603,7 @@ pub struct Folders {
 /// claims it, so each runs once.
 pub fn serve(
     folders: &Folders,
-    trusted: impl Fn(u32) -> bool,
+    trusted: impl Fn(u32) -> crate::caller::Verdict,
     allowed: impl Fn(&str) -> bool,
 ) -> io::Result<()> {
     sweep(&folders.answers);
@@ -681,18 +688,23 @@ fn run(
     id: &str,
     answer: &Answer,
     folders: &Folders,
-    trusted: &impl Fn(u32) -> bool,
+    trusted: &impl Fn(u32) -> crate::caller::Verdict,
     allowed: &impl Fn(&str) -> bool,
 ) -> io::Result<i32> {
+    use crate::caller::Verdict;
+
     let (pipe, requester) = connect(id)?;
 
     // Only the tools plugin's own request, so another plugin of the account cannot ask. The
     // command is read only then, so no other process can keep the task waiting on its pipe.
-    if !trusted(requester) {
-        fs::write(
-            &answer.err,
-            "Only Krabb's tools plugin may ask for admin rights, so the command did not run.\n",
-        )?;
+    let refusal = match trusted(requester) {
+        Verdict::Accepted => None,
+        Verdict::Refused => Some(REFUSED),
+        Verdict::Changed => Some(CHANGED),
+    };
+
+    if let Some(refusal) = refusal {
+        fs::write(&answer.err, refusal)?;
 
         return Ok(1);
     }
@@ -849,7 +861,12 @@ mod tests {
         // Windows, not the file name, tells who serves each pipe.
         let own = std::process::id();
 
-        serve(&folders, |pid| pid == own, |command| !command.contains("del")).unwrap();
+        let trusted = |pid| match pid == own {
+            true => crate::caller::Verdict::Accepted,
+            false => crate::caller::Verdict::Refused,
+        };
+
+        serve(&folders, trusted, |command| !command.contains("del")).unwrap();
 
         assert_eq!(fs::read_to_string(&allowed.code).unwrap(), "0");
         assert!(fs::read_to_string(&allowed.out).unwrap().contains("made"));

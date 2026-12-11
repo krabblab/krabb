@@ -137,8 +137,9 @@ pub(crate) fn user() -> Result<String, PluginError> {
 /// Installs RULE at [`PATH`] as root, through sudo when Krabb is not root, which asks for
 /// the person's password in this terminal. The rule travels over stdin and visudo checks it
 /// inside the root-only folder, so no file Krabb's user can change is ever installed, and
-/// sudo ignores the temporary name because it contains a dot.
-pub(crate) fn install(rule: &str, level: Elevation) -> Result<(), PluginError> {
+/// sudo ignores the temporary name because it contains a dot. On macOS, root's helper records
+/// PINS, the programs it lets ask.
+pub(crate) fn install(rule: &str, level: Elevation, pins: &[String]) -> Result<(), PluginError> {
     use std::io::Write;
 
     let mut command = match super::superuser() {
@@ -167,6 +168,10 @@ pub(crate) fn install(rule: &str, level: Elevation) -> Result<(), PluginError> {
 
     command.args(["-c", &script, "sh"]).arg(executable).arg(level.to_string()).arg(programs);
 
+    if cfg!(target_os = "macos") {
+        command.args(pins);
+    }
+
     let mut child = command.stdin(Stdio::piped()).spawn()?;
 
     child.stdin.take().ok_or("The installer has no stdin.")?.write_all(rule.as_bytes())?;
@@ -183,7 +188,8 @@ pub(crate) fn install(rule: &str, level: Elevation) -> Result<(), PluginError> {
 const SHELL: &str = "/bin/sh";
 
 /// Copies Krabb, the first argument, to root's helper and saves the second, the level, and the
-/// third, Krabb's own folder, beside it, all owned by root in a folder only root may change.
+/// third, Krabb's own folder, beside it, with the pins after it, all owned by root in a folder
+/// only root may change.
 const HELPER_INSTALL: &str = "set -e
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 folder=/Library/PrivilegedHelperTools
@@ -194,7 +200,9 @@ umask 0022
 printf '%s\\n' \"$2\" > \"$folder/.it.airscript.krabb.level.new\"
 chown 0:0 \"$folder/.it.airscript.krabb.level.new\"
 mv -f \"$folder/.it.airscript.krabb.level.new\" \"$folder/it.airscript.krabb.elevate.level\"
-printf '%s\\n' \"$3\" > \"$folder/.it.airscript.krabb.programs.new\"
+programs=$3
+shift 3
+printf '%s\\n' \"$programs\" \"$@\" > \"$folder/.it.airscript.krabb.programs.new\"
 chown 0:0 \"$folder/.it.airscript.krabb.programs.new\"
 mv -f \"$folder/.it.airscript.krabb.programs.new\" \"$folder/it.airscript.krabb.elevate.programs\"";
 
@@ -229,20 +237,32 @@ pub(crate) fn serve_if_asked() {
 fn helper() -> Result<i32, PluginError> {
     use std::io::Read;
 
-    use krabb_process::caller::{LEVEL, PROGRAMS, lookup, started};
+    use krabb_process::caller::{Grant, LEVEL, PROGRAMS, Verdict, lookup, started};
 
     const LIMIT: u64 = 64 * 1024;
 
-    // A helper installed before Krabb recorded its folder checks names alone until `krabb init`
-    // installs it again.
-    let programs = std::fs::read_to_string(PROGRAMS).ok();
-    let programs = programs.as_deref().map(str::trim_end).map(Path::new);
+    // A helper installed before Krabb recorded its folder checks names alone, and one installed
+    // before it pinned programs checks paths alone, until `krabb init preset` installs it again.
+    let grant = match std::fs::read_to_string(PROGRAMS) {
+        Ok(text) => Grant::record(&text).ok_or("the admin helper's record is damaged")?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Grant::default(),
+        Err(error) => return Err(error.into()),
+    };
 
     // This runs as sudo's child, so sudo's own caller is the one asking.
     let asking = lookup(std::os::unix::process::parent_id()).map(|sudo| sudo.parent);
+    let digest = super::pins::digest;
 
-    if !asking.is_some_and(|pid| started(pid, &lookup, programs)) {
-        return Err("only Krabb's tools plugin may ask for admin rights".into());
+    match asking.map(|pid| started(pid, &lookup, &grant, &digest)) {
+        Some(Verdict::Accepted) => {}
+
+        Some(Verdict::Changed) => {
+            return Err("Krabb or its tools plugin changed since admin access was granted. Grant \
+                        it again with `krabb init preset`"
+                .into());
+        }
+
+        _ => return Err("only Krabb's tools plugin may ask for admin rights".into()),
     }
 
     let saved = std::fs::read_to_string(LEVEL)?;

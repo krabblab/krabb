@@ -11,8 +11,13 @@
 //! run from that folder, so a copy of another program given their name elsewhere is refused.
 //! The tools plugin must run from a private image under a home's `run/plugin-images` folder,
 //! which is where Krabb starts every plugin. That folder belongs to the account Krabb runs as,
-//! so the account itself can still place a program there: only the starter's folder, when an
-//! administrator owns it, is beyond the account's reach.
+//! so the account itself can still place a program there.
+//!
+//! So an administrator's grant also pins the SHA-256 of each program the chain may run: Krabb,
+//! its daemon, and its tools plugin as they were when admin access was granted. Every process
+//! in the chain must run a program with one of those hashes, and after an update none does
+//! until the owner grants admin access again. A grant made before Krabb pinned programs checks
+//! paths alone until then.
 
 use std::path::{Path, PathBuf};
 
@@ -38,6 +43,59 @@ pub const SUDO: &str = "--krabb-sudo";
 /// The folder, below a home, where Krabb copies each plugin it starts.
 const IMAGES: [&str; 2] = ["run", "plugin-images"];
 
+/// The most programs a grant pins.
+const PINS: usize = 8;
+
+/// What an administrator recorded when granting admin access: the folder of Krabb's programs,
+/// and the SHA-256 of each program the chain may run, in lowercase hex.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Grant {
+    pub programs: Option<PathBuf>,
+    pub pins: Option<Vec<String>>,
+}
+
+impl Grant {
+    /// The grant of PROGRAMS and PINS, none pinned when PINS is empty, or none at all when a pin
+    /// is not a SHA-256, since a damaged record must grant nothing.
+    pub fn new(programs: Option<PathBuf>, pins: Vec<String>) -> Option<Self> {
+        if pins.len() > PINS || !pins.iter().all(|value| pin(value)) {
+            return None;
+        }
+
+        Some(Self { programs, pins: (!pins.is_empty()).then_some(pins) })
+    }
+
+    /// The grant in the macOS helper's record: the folder on its first line, then one pin per
+    /// line.
+    pub fn record(text: &str) -> Option<Self> {
+        let mut lines = text.lines();
+        let folder = lines.next().filter(|folder| !folder.is_empty())?;
+
+        Self::new(Some(PathBuf::from(folder)), lines.map(str::to_owned).collect())
+    }
+
+    /// Whether the program at PATH, hashed with DIGEST, is one the grant pins, or any program
+    /// when it pins none.
+    fn pinned(&self, path: &Path, digest: &impl Fn(&Path) -> Option<String>) -> bool {
+        self.pins.as_ref().is_none_or(|pins| digest(path).is_some_and(|hash| pins.contains(&hash)))
+    }
+}
+
+/// Whether VALUE is a SHA-256 in lowercase hex, as a grant pins one.
+pub fn pin(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// How the check answers an admin request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Accepted,
+    /// The request does not come from the tools plugin Krabb started.
+    Refused,
+    /// It does, but a program in the chain is not one the grant pinned, as after an update.
+    Changed,
+}
+
 /// What the check needs to know about one running process.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Process {
@@ -48,43 +106,73 @@ pub struct Process {
 }
 
 /// Whether the process PID is the tools plugin's own request, started by the plugin the daemon
-/// in PROGRAMS started.
-pub fn verified(pid: u32, programs: Option<&Path>) -> bool {
-    accepted(pid, &|pid| process(pid), programs)
+/// GRANT names started, each running a program DIGEST finds pinned.
+pub fn verified(pid: u32, grant: &Grant, digest: &impl Fn(&Path) -> Option<String>) -> Verdict {
+    accepted(pid, &|pid| process(pid), grant, digest)
 }
 
 /// Whether PID, looked up with FIND, is the tools plugin's request: the tools program, started
 /// by the tools plugin.
-pub fn accepted(pid: u32, find: &impl Fn(u32) -> Option<Process>, programs: Option<&Path>) -> bool {
+pub fn accepted(
+    pid: u32,
+    find: &impl Fn(u32) -> Option<Process>,
+    grant: &Grant,
+    digest: &impl Fn(&Path) -> Option<String>,
+) -> Verdict {
     let Some(request) = find(pid) else {
-        return false;
+        return Verdict::Refused;
     };
 
     let plugin = find(request.parent);
 
-    named(&request.path, &[TOOLS])
+    let shaped = named(&request.path, &[TOOLS])
         && plugin
             .as_ref()
-            .is_some_and(|plugin| plugin.path == request.path && plugin.started <= request.started)
-        && started(request.parent, find, programs)
+            .is_some_and(|plugin| plugin.path == request.path && plugin.started <= request.started);
+
+    if !shaped {
+        return Verdict::Refused;
+    }
+
+    match started(request.parent, find, grant, digest) {
+        Verdict::Accepted if !grant.pinned(&request.path, digest) => Verdict::Changed,
+        verdict => verdict,
+    }
 }
 
 /// Whether PID, looked up with FIND, is the tools plugin the daemon or CLI started, as sudo's
-/// caller is on macOS. With PROGRAMS, the starter must run from that folder.
-pub fn started(pid: u32, find: &impl Fn(u32) -> Option<Process>, programs: Option<&Path>) -> bool {
+/// caller is on macOS. The starter must run from the folder GRANT names, when it names one, and
+/// both must run programs it pins, when it pins them.
+pub fn started(
+    pid: u32,
+    find: &impl Fn(u32) -> Option<Process>,
+    grant: &Grant,
+    digest: &impl Fn(&Path) -> Option<String>,
+) -> Verdict {
     let Some(plugin) = find(pid) else {
-        return false;
+        return Verdict::Refused;
     };
 
-    let starter = find(plugin.parent);
+    let Some(starter) = find(plugin.parent) else {
+        return Verdict::Refused;
+    };
 
-    named(&plugin.path, &[TOOLS])
+    let programs = grant.programs.as_deref();
+
+    let shaped = named(&plugin.path, &[TOOLS])
         && imaged(&plugin.path)
-        && starter.is_some_and(|starter| {
-            named(&starter.path, &STARTERS)
-                && programs.is_none_or(|programs| within(&starter.path, programs))
-                && starter.started <= plugin.started
-        })
+        && named(&starter.path, &STARTERS)
+        && programs.is_none_or(|programs| within(&starter.path, programs))
+        && starter.started <= plugin.started;
+
+    if !shaped {
+        return Verdict::Refused;
+    }
+
+    match grant.pinned(&plugin.path, digest) && grant.pinned(&starter.path, digest) {
+        true => Verdict::Accepted,
+        false => Verdict::Changed,
+    }
 }
 
 /// The pipe a Windows admin request with ID offers its command on, or none for an ID that is
@@ -365,6 +453,23 @@ mod tests {
 
     const TOOLS_IMAGE: &str = "/home/u/.krabb/run/plugin-images/41-7/krabb-plugin-tools";
 
+    /// A grant of PROGRAMS that pins nothing, as one made before Krabb pinned programs.
+    fn folder(programs: Option<&str>) -> Grant {
+        Grant { programs: programs.map(PathBuf::from), pins: None }
+    }
+
+    fn unhashed(_: &Path) -> Option<String> {
+        None
+    }
+
+    fn accepted(pid: u32, find: &impl Fn(u32) -> Option<Process>, programs: Option<&str>) -> bool {
+        super::accepted(pid, find, &folder(programs), &unhashed) == Verdict::Accepted
+    }
+
+    fn started(pid: u32, find: &impl Fn(u32) -> Option<Process>, programs: Option<&str>) -> bool {
+        super::started(pid, find, &folder(programs), &unhashed) == Verdict::Accepted
+    }
+
     #[test]
     fn accepts_only_the_tools_plugin_started_by_the_daemon() {
         let tools = TOOLS_IMAGE;
@@ -373,7 +478,7 @@ mod tests {
             table(&[(1, 0, "/opt/krabb/bin/krabb-daemon", 1), (2, 1, tools, 2), (3, 2, tools, 3)]);
 
         assert!(accepted(3, &real, None));
-        assert!(accepted(3, &real, Some(Path::new("/opt/krabb/bin"))));
+        assert!(accepted(3, &real, Some("/opt/krabb/bin")));
 
         // Another plugin starts the tools program to ask in its name.
         let forged = table(&[
@@ -399,7 +504,7 @@ mod tests {
 
     #[test]
     fn a_starter_with_the_right_name_elsewhere_is_refused() {
-        let programs = Path::new("/opt/krabb/bin");
+        let programs = "/opt/krabb/bin";
 
         // A renamed copy of another program, run from a folder of the account's.
         let renamed = table(&[(1, 0, "/tmp/x/krabb-daemon", 1), (2, 1, TOOLS_IMAGE, 2)]);
@@ -414,7 +519,7 @@ mod tests {
         let cli = table(&[(1, 0, "/opt/krabb/bin/krabb", 1), (2, 1, TOOLS_IMAGE, 2)]);
 
         assert!(started(2, &cli, Some(programs)));
-        assert!(started(2, &cli, Some(Path::new("/opt/krabb/bin/"))));
+        assert!(started(2, &cli, Some("/opt/krabb/bin/")));
     }
 
     #[test]
@@ -436,6 +541,94 @@ mod tests {
         let system = "/Library/Application Support/Krabb/run/plugin-images/9-1/krabb-plugin-tools";
 
         assert!(started(2, &table(&[(1, 0, daemon, 1), (2, 1, system, 2)]), None));
+    }
+
+    #[test]
+    fn a_pinned_grant_accepts_only_the_programs_it_pinned() {
+        let directory = std::env::temp_dir().join(format!("krabb-pins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+
+        std::fs::create_dir_all(directory.join("run/plugin-images/1-1")).unwrap();
+
+        let daemon = directory.join("krabb-daemon");
+        let tools = directory.join("run/plugin-images/1-1/krabb-plugin-tools");
+
+        std::fs::write(&daemon, "daemon").unwrap();
+        std::fs::write(&tools, "tools").unwrap();
+
+        // The file's content stands in for its hash, as the real check hashes what runs.
+        let digest = |path: &Path| std::fs::read_to_string(path).ok();
+
+        let pinned = |pins: &[&str]| Grant {
+            programs: None,
+            pins: Some(pins.iter().map(|pin| (*pin).to_owned()).collect()),
+        };
+
+        let chain = table(&[
+            (1, 0, daemon.to_str().unwrap(), 1),
+            (2, 1, tools.to_str().unwrap(), 2),
+            (3, 2, tools.to_str().unwrap(), 3),
+        ]);
+
+        let both = pinned(&["daemon", "tools"]);
+
+        assert_eq!(super::accepted(3, &chain, &both, &digest), Verdict::Accepted);
+        assert_eq!(super::started(2, &chain, &both, &digest), Verdict::Accepted);
+
+        // An update replaced the tools plugin, so the owner must grant access again.
+        std::fs::write(&tools, "tools 2").unwrap();
+
+        assert_eq!(super::accepted(3, &chain, &both, &digest), Verdict::Changed);
+        assert_eq!(super::started(2, &chain, &both, &digest), Verdict::Changed);
+
+        std::fs::write(&tools, "tools").unwrap();
+
+        let daemon_only = pinned(&["daemon"]);
+
+        assert_eq!(super::started(2, &chain, &daemon_only, &digest), Verdict::Changed);
+
+        // A program that cannot be read is never pinned.
+        std::fs::remove_file(&daemon).unwrap();
+
+        assert_eq!(super::started(2, &chain, &both, &digest), Verdict::Changed);
+
+        // A chain of the wrong shape is refused whatever it runs.
+        let forged = table(&[(5, 0, "/x/evil", 1), (2, 5, tools.to_str().unwrap(), 2)]);
+
+        assert_eq!(super::started(2, &forged, &both, &digest), Verdict::Refused);
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn a_record_is_read_strictly_and_an_old_one_pins_nothing() {
+        let hash = "ab".repeat(32);
+
+        assert_eq!(Grant::record("/opt/krabb/bin\n"), Some(folder(Some("/opt/krabb/bin"))));
+
+        assert_eq!(
+            Grant::record(&format!("/opt/krabb/bin\n{hash}\n{hash}\n")),
+            Some(Grant {
+                programs: Some("/opt/krabb/bin".into()),
+                pins: Some(vec![hash.clone(); 2])
+            })
+        );
+
+        for text in [
+            String::new(),
+            "\n".to_owned(),
+            format!("/opt/krabb/bin\n{}\n", hash.to_uppercase()),
+            format!("/opt/krabb/bin\n\n{hash}\n"),
+            format!("/opt/krabb/bin\n{hash} \n"),
+            format!("/opt/krabb/bin\n{}\n", &hash[1..]),
+            format!("/opt/krabb/bin\n{}", format!("{hash}\n").repeat(9)),
+        ] {
+            assert_eq!(Grant::record(&text), None, "{text:?}");
+        }
+
+        assert_eq!(Grant::new(None, Vec::new()), Some(folder(None)));
+
+        assert_eq!(Grant::new(None, vec!["x".into()]), None);
     }
 
     #[test]

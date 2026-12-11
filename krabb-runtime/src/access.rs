@@ -606,5 +606,9 @@ pub(crate) mod admin;
 #[cfg(windows)]
 pub(crate) mod elevation;
 
+#[cfg(any(windows, target_os = "macos", test))]
+#[cfg_attr(test, allow(dead_code, reason = "Linux grants no pinned admin access"))]
+pub(crate) mod pins;
+
 #[cfg(test)]
 mod tests;

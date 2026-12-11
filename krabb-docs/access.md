@@ -158,9 +158,12 @@ come from.
   It runs a command only for the tools plugin that the daemon or CLI in Krabb's own folder
   started, and only within the level saved beside it: `packages` covers `softwareupdate`, and `services` also
   `launchctl kickstart`, `start`, and `stop`. Homebrew runs without `sudo`.
-- That check holds only where an administrator owns Krabb's folder, as on a system install. On
-  a per-user install, the account Krabb runs as can change that folder.
-- Run `krabb init preset` again after an update to refresh that copy.
+- Granting access also records the SHA-256 of `krabb`, `krabb-daemon`, and the tools plugin,
+  and the helper runs a command only when each of those processes runs a recorded program.
+  So a per-user install, whose folders the account can change, is covered too.
+- After an update of Krabb or the tools plugin, admin commands are refused until you run
+  `krabb init preset` again, which also refreshes root's copy. Access granted before Krabb
+  recorded these hashes checks the folders alone until then.
 - On macOS, any other shell command cannot start `sudo`, a launchd job, or an app, since
   macOS has no lock like Linux's no-new-privileges. A tool that applies its own macOS
   sandbox, such as `swift build`, then needs its option to skip it, such as
@@ -173,14 +176,17 @@ come from.
   level. Only the owner's account may start it, and it runs only what the tools plugin that
   Krabb's own daemon or CLI started asks for. Windows itself names the process that asks,
   so another process of the account cannot ask in the tools plugin's name.
-- That check holds only where an administrator owns Krabb's folder, as on a system install. On
-  a per-user install, the owner's account can change that folder.
+- Registering the task also records the SHA-256 of `krabb`, `krabb-daemon`, and the tools
+  plugin, and the task runs a command only when each of those processes runs a recorded
+  program, so a per-user install is covered too.
 - Commands ask for admin rights as elsewhere: `packages` covers Chocolatey, such as
   `sudo choco install git`, and `services` also `sudo sc start` and `stop`.
 - They run in the Windows system folder, so they name files by full path. A package source,
   a package file, or `msiexec` needs `full`.
-- The task runs a copy of Krabb kept where only administrators can write, so
-  `krabb init preset` registers it again after an update.
+- After an update of Krabb or the tools plugin, admin commands are refused until
+  `krabb init preset` registers the task again in an administrator terminal, which also
+  refreshes its copy of Krabb, kept where only administrators can write. A task registered
+  before Krabb recorded these hashes checks the folders alone until then.
 - The OS sandbox keeps shell commands from the task, except an unconfined command at
   `system` files with `full` admin rights, which may do anything anyway.
 

@@ -409,10 +409,10 @@ if ($sid -and $programData) {
     $adminAnswers = Join-Path $adminRoot "answers\$sid"
     $adminTask = Get-ScheduledTask -TaskName $adminName -ErrorAction SilentlyContinue
 
-    # The task names the folder of the Krabb it serves last, so another installation's stays.
+    # The task names, quoted, the folder of the Krabb it serves, so another installation's stays.
     # One registered before Krabb recorded its folder names none and is this one's.
     $adminRuns = (@($adminTask.Actions) | ForEach-Object { $_.Arguments }) -join " "
-    $served = if ($adminRuns -match '"([^"]+)"\s*$') { $Matches[1] -replace '^\\\\\?\\', '' } else { "" }
+    $served = if ($adminRuns -match '"([^"]+)"') { $Matches[1] -replace '^\\\\\?\\', '' } else { "" }
     $adminOwned = -not $served -or [string]::Equals($served.TrimEnd("\"), $bin.TrimEnd("\"),
         [StringComparison]::OrdinalIgnoreCase)
 
