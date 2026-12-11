@@ -118,7 +118,31 @@ pub(super) fn state(path: &Path, root: &Path, homes: &[PathBuf]) -> bool {
 }
 
 pub(super) fn reserved(name: &str) -> bool {
-    name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case(".krabb")
+    matches!(folded(name).as_str(), ".git" | ".krabb")
+}
+
+/// NAME as a case-insensitive file system may match it, so a name that differs only in a way
+/// it ignores reaches the same folder: Unicode lowercase, which turns the Kelvin sign into `k`,
+/// the long s as `s`, and without the invisible characters HFS+ skips when it compares names.
+fn folded(name: &str) -> String {
+    name.chars()
+        .filter(|character| !ignorable(*character))
+        .flat_map(char::to_lowercase)
+        .map(|character| if character == '\u{17f}' { 's' } else { character })
+        .collect()
+}
+
+/// Whether NAME is the media folder that `.krabb` shares. Any character a file system might
+/// skip makes it another name, since it could then be a folder of its own.
+fn media(name: &str) -> bool {
+    folded(name) == "media" && !name.chars().any(ignorable)
+}
+
+fn ignorable(character: char) -> bool {
+    matches!(
+        character,
+        '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{206a}'..='\u{206f}' | '\u{feff}'
+    )
 }
 
 pub(super) fn protect(path: &Path, root: &Path) -> krabb_core::Result<()> {
@@ -136,11 +160,11 @@ pub(super) fn protect(path: &Path, root: &Path) -> krabb_core::Result<()> {
         let name = name.to_string_lossy();
         let name = name.split(':').next().unwrap_or_default().trim_end_matches(['.', ' ']);
 
-        let media = parts.get(index + 1).is_some_and(|part| {
-            matches!(part, Component::Normal(name) if name.to_string_lossy().eq_ignore_ascii_case("media"))
-        });
+        let media = parts.get(index + 1).is_some_and(
+            |part| matches!(part, Component::Normal(name) if media(&name.to_string_lossy())),
+        );
 
-        if reserved(name) && !(name.eq_ignore_ascii_case(".krabb") && media) {
+        if reserved(name) && !(folded(name) == ".krabb" && media) {
             return Err(denied(
                 "Runtime state and other conversation storage are not workspace files",
             ));
@@ -524,5 +548,36 @@ pub(super) fn list_confined(path: &Confined) -> std::io::Result<Vec<String>> {
         }
 
         Ok(names)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protected_names_match_as_case_insensitive_file_systems_do() {
+        for name in [".git", ".GIT", ".Krabb", ".\u{212a}rabb", ".kr\u{200b}abb", "\u{feff}.git"] {
+            assert!(reserved(name), "{name:?}");
+        }
+
+        for name in [".gits", ".krabbs", "krabb", ".k rabb"] {
+            assert!(!reserved(name), "{name:?}");
+        }
+
+        assert_eq!(folded("\u{17f}"), "s");
+    }
+
+    #[test]
+    fn protection_covers_every_spelling_of_the_state_folders() {
+        let root = Path::new("/workspace");
+
+        for path in [".\u{212a}rabb/sessions", ".GIT/config", "src/.\u{212a}RABB/x"] {
+            assert!(protect(&root.join(path), root).is_err(), "{path:?}");
+        }
+
+        assert!(protect(&root.join(".\u{212a}rabb/MEDIA/a.png"), root).is_ok());
+        assert!(protect(&root.join(".krabb/me\u{200b}dia/a.png"), root).is_err());
+        assert!(protect(&root.join("src/main.rs"), root).is_ok());
     }
 }
