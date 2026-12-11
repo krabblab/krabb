@@ -2,10 +2,7 @@ import { site } from '../../site.config.ts';
 
 import type { APIRoute } from 'astro';
 
-/**
- * The installed app. Its launch colors match the dark pages, so opening it never flashes a
- * color the site does not show; once a page loads, its own theme-color takes over.
- */
+/** The installed app: a coral title bar, as on every page, over the dark splash screen. */
 export const GET: APIRoute = () => new Response(JSON.stringify({
     id: '/',
     name: site.name,
@@ -17,7 +14,7 @@ export const GET: APIRoute = () => new Response(JSON.stringify({
     scope: '/',
     display: 'standalone',
     background_color: '#1E2327',
-    theme_color: '#1E2327',
+    theme_color: '#FF6F2C',
     categories: ['developer', 'productivity', 'utilities'],
     icons: [
         { src: '/favicon.svg', sizes: 'any', type: 'image/svg+xml' },
