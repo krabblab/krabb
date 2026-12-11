@@ -1,0 +1,192 @@
+---
+import Icon from '../Icon.astro';
+import VersionSelect from './VersionSelect.astro';
+import { site } from '../../../site.config.ts';
+import { guideUrl, version as versionOf } from '../../lib/versions.ts';
+
+import type { NavGroup, VersionOption } from '../../lib/docs.ts';
+
+interface Props {
+    groups: NavGroup[];
+    current: string;
+    version: string;
+    options: VersionOption[];
+}
+
+const { groups, current, version, options } = Astro.props;
+
+const shown = versionOf(version);
+---
+<div class="scrim js-only" data-drawer-scrim hidden></div>
+<aside id="docs-nav" class="side docs-side" aria-label="Docs navigation" data-drawer>
+    <div class="drawer-head js-only">
+        <span class="display drawer-title">Menu</span>
+        <button type="button" class="close" aria-label="Close menu" data-drawer-close><Icon name="close" size={18} /></button>
+    </div>
+    <VersionSelect current={version} options={options} />
+    <p class="version-note">
+        For older releases: <a href={`${site.repo}/tags`}>GitHub</a>
+    </p>
+    <nav aria-label="Guides">
+        <ul class="home-link">
+            <li>
+                <a href={guideUrl(shown, 'index')} class:list={{ on: current === 'index' }} aria-current={current === 'index' ? 'page' : undefined}>Overview</a>
+            </li>
+        </ul>
+        {groups.map((group) => (
+            <div class="group">
+                <p class="mono group-title">{group.group}</p>
+                <ul>
+                    {group.items.map((item) => (
+                        <li>
+                            <a href={item.href} class:list={{ on: item.slug === current }} aria-current={item.slug === current ? 'page' : undefined}>{item.label}</a>
+                        </li>
+                    ))}
+                </ul>
+            </div>
+        ))}
+    </nav>
+</aside>
+
+<style>
+    .side {
+        flex: 1 1 16.25rem;
+        max-width: 18.75rem;
+        padding: 1.75rem 1.25rem;
+        border-right: 1px solid var(--line);
+    }
+
+    .group {
+        margin-bottom: 1.375rem;
+    }
+
+    .version-note {
+        margin: -.5rem .75rem 1.5rem;
+        font-size: var(--step--2);
+        line-height: 1.5;
+        color: var(--muted);
+    }
+
+    .side .version-note a {
+        display: inline;
+        padding: 0;
+        font-size: inherit;
+        color: var(--accent);
+        text-decoration: underline;
+        text-underline-offset: .15em;
+    }
+
+    .home-link {
+        margin-bottom: 1rem;
+    }
+
+    .group-title {
+        margin: 0 0 .5rem .75rem;
+        font-size: .75rem;
+        letter-spacing: .08em;
+        text-transform: uppercase;
+        color: var(--muted);
+    }
+
+    ul {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    .side a {
+        display: block;
+        padding: .4375rem .75rem;
+        border-radius: .5rem;
+        color: var(--body);
+        font-size: .9062rem;
+    }
+
+    /* Inside the link, the ring stays clear of the guides above and below. */
+    .side a:focus-visible {
+        outline-offset: -2px;
+    }
+
+    .side a:hover {
+        background: var(--bg2);
+        color: var(--ink);
+    }
+
+    .side a.on {
+        background: light-dark(rgba(255, 111, 44, .04), rgba(255, 111, 44, .12));
+        color: var(--accent);
+        font-weight: 600;
+    }
+
+    .drawer-head {
+        display: none;
+        justify-content: space-between;
+        align-items: center;
+        margin: -.5rem 0 1.25rem;
+    }
+
+    .drawer-title {
+        font-size: 1.25rem;
+        letter-spacing: -0.02em;
+    }
+
+    .close {
+        width: 2.75rem;
+        height: 2.75rem;
+        border: 1px solid var(--line2);
+        border-radius: .625rem;
+        background: transparent;
+        color: var(--ink);
+        cursor: var(--cursor-pointer);
+        display: grid;
+        place-items: center;
+    }
+
+    .scrim {
+        position: fixed;
+        inset: 0;
+        z-index: 35;
+        background: rgba(10, 12, 14, .55);
+    }
+
+    .scrim[hidden] {
+        display: none;
+    }
+
+    @media (max-width: 60rem) {
+        .side {
+            flex-basis: 100%;
+            max-width: none;
+            border-right: 0;
+            border-bottom: 1px solid var(--line);
+        }
+
+        :global(.js) .side {
+            display: none;
+        }
+
+        :global(.js) .side:global(.open) {
+            display: block;
+            position: fixed;
+            top: 0;
+            bottom: 0;
+            left: 0;
+            width: min(86vw, 20rem);
+            z-index: 40;
+            padding-top: max(1.75rem, env(safe-area-inset-top));
+            background: var(--bg);
+            overflow-y: auto;
+            border-right: 1px solid var(--line);
+            box-shadow: 20px 0 60px -20px rgba(0, 0, 0, .5);
+            animation: slidein .25s ease-out;
+        }
+
+        :global(.js) .drawer-head {
+            display: flex;
+        }
+    }
+</style>
+
+<script>
+    import '../../scripts/drawer.ts';
+</script>

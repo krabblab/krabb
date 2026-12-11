@@ -3,7 +3,7 @@
 Install the released plugin with:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh -s -- tools
+curl -fsSL https://krabb.sh/install.sh | sh -s -- tools
 ```
 
 The plugin confines reads, writes, searches, and declared patch targets to

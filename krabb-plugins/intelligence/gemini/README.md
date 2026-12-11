@@ -4,7 +4,7 @@ Gemini is an optional intelligence plugin for the Google Gemini Developer API.
 Install it with:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh -s -- gemini
+curl -fsSL https://krabb.sh/install.sh | sh -s -- gemini
 ```
 
 Set `KRABB_GEMINI_KEY` and optionally select a model with `KRABB_MODEL` or the

@@ -1,0 +1,156 @@
+---
+import { legend, shape } from '../lib/cosmos.ts';
+---
+
+<section class="cosmos later" aria-labelledby="cosmos-title" data-animate>
+    <div class="sky" aria-hidden="true"></div>
+    <div class="wrap cosmos-inner">
+        <div class="reveal cosmos-head">
+            <p class="eyebrow">The Krabb Cosmos</p>
+            <h2 id="cosmos-title" class="display h2">Every Agent, Connected on Your Terms.</h2>
+            <p class="cosmos-lead">
+                Channels, your named agents, and outside peers orbit one runtime. Messages, context,
+                memories, and data travel between them only along the grants you set.
+            </p>
+        </div>
+
+        <img
+            class="map"
+            src="/cosmos.svg"
+            width="1200"
+            height="720"
+            loading="lazy"
+            decoding="async"
+            alt="A map of one Krabb runtime at the centre, with chat channels on the inner orbit, named agents on the middle orbit, and outside agents and services on the outer orbit, linked by flows of messages, context, memories, and data."
+        />
+
+        <ul class="legend" aria-label="What travels between them">
+            {legend.map((item) => (
+                <li>
+                    <svg viewBox="-8 -8 16 16" width="16" height="16" aria-hidden="true" set:html={shape(item.kind)} />
+                    {item.label}
+                </li>
+            ))}
+        </ul>
+    </div>
+</section>
+
+<style>
+    /* The cosmos is night in both themes: a deep sky, Ivory text, and Coral light. */
+    .cosmos {
+        position: relative;
+        overflow: hidden;
+        padding-block: var(--space-section);
+        background:
+            radial-gradient(ellipse 60% 50% at 50% 58%, rgb(255 111 44 / .1), transparent 70%),
+            #12161A;
+        color: #F4F1EC;
+        isolation: isolate;
+    }
+
+    /* Three layers of stars from repeating gradients: no images, no elements. */
+    .sky {
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        background-image:
+            radial-gradient(1px 1px at 20% 30%, rgb(244 241 236 / .7), transparent 60%),
+            radial-gradient(1px 1px at 70% 80%, rgb(244 241 236 / .5), transparent 60%),
+            radial-gradient(1.5px 1.5px at 45% 60%, rgb(244 241 236 / .6), transparent 60%),
+            radial-gradient(1px 1px at 85% 15%, rgb(255 111 44 / .7), transparent 60%),
+            radial-gradient(1px 1px at 10% 85%, rgb(244 241 236 / .4), transparent 60%);
+        background-size: 13rem 11rem, 17rem 19rem, 23rem 21rem, 29rem 31rem, 11rem 13rem;
+        animation: twinkle 7s ease-in-out infinite alternate;
+    }
+
+    .cosmos-inner {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-l);
+        text-align: center;
+    }
+
+    .cosmos-head {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-s);
+        max-width: 46rem;
+    }
+
+    .cosmos .h2 {
+        color: #F4F1EC;
+    }
+
+    .cosmos .eyebrow {
+        color: #FF8A52;
+    }
+
+    .cosmos-lead {
+        color: #C9C4BC;
+        font-size: var(--step-1);
+        line-height: 1.6;
+    }
+
+    .legend {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: var(--space-xs) var(--space-l);
+        padding: 0;
+        margin: 0;
+        list-style: none;
+        font-family: var(--font-mono);
+        font-size: var(--step--1);
+        color: #C9C4BC;
+    }
+
+    .legend li {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-2xs);
+    }
+
+    /* The legend's marks, colored as on the map. */
+    .legend :global(.q-message) {
+        fill: #FF6F2C;
+    }
+
+    .legend :global(.q-context) {
+        fill: #F4F1EC;
+    }
+
+    .legend :global(.q-memory) {
+        fill: none;
+        stroke: #FF8A52;
+        stroke-width: 1.8;
+    }
+
+    .legend :global(.q-data) {
+        fill: #C9C4BC;
+    }
+
+    .map {
+        width: 100%;
+        max-width: 72rem;
+        height: auto;
+    }
+
+    /* Off screen or for readers who prefer stillness, the sky holds still. */
+    .cosmos[data-offscreen] .sky {
+        animation-play-state: paused;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .sky {
+            animation: none;
+        }
+    }
+
+    @keyframes twinkle {
+        to {
+            opacity: .55;
+        }
+    }
+</style>

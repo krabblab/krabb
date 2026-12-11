@@ -55,11 +55,11 @@ pub(super) struct Options {
         value_name = "CHANNEL",
         conflicts_with_all = ["version", "rollback", "stable", "unstable", "finish", "inspect"]
     )]
-    adopt: Option<crate::channel::Channel>,
-    /// The branch an edge installation follows.
+    adopt: Option<String>,
+    /// The branch an installer of the retired edge channel names, read to map its channel.
     #[arg(long, hide = true, requires = "adopt")]
     branch: Option<String>,
-    /// The clone an edge installer built from, which Krabb keeps.
+    /// The clone a mainline or next installer built from, which Krabb keeps.
     #[arg(long, hide = true, value_name = "DIRECTORY", requires = "adopt")]
     source: Option<PathBuf>,
     #[arg(short, long, help = "Apply without a confirmation prompt.")]
@@ -94,8 +94,11 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
         return finish::run(root, &dir, options.start, json).await;
     }
 
-    if let Some(channel) = options.adopt {
-        return crate::edge::adopt(root, channel, options.branch, options.source.as_deref());
+    if let Some(name) = options.adopt {
+        let channel = crate::channel::Channel::named(&name, options.branch.as_deref())
+            .ok_or_else(|| format!("{name} is not a channel Krabb can follow."))?;
+
+        return crate::branch::adopt(root, channel, options.source.as_deref());
     }
 
     ensure_real_directory(root)?;
@@ -226,17 +229,17 @@ async fn update(
 
     let record = crate::channel::current()?;
 
-    if record.channel == Channel::Edge {
+    if let Some(branch) = record.channel.branch() {
         if switch.is_some() || requested.is_some() {
-            return Err(crate::edge::leaving(&record).into());
+            return Err(crate::branch::leaving(&record).into());
         }
 
-        return update_edge(root, &record, yes, json).await;
+        return update_from_source(root, record.channel, branch, yes, json).await;
     }
 
     // The switch holds even when nothing newer is out yet, so the next update follows it.
     if let Some(channel) = switch.filter(|channel| *channel != record.channel) {
-        crate::channel::save(&Record { channel, branch: None })?;
+        crate::channel::save(&Record { channel })?;
 
         if !json {
             eprintln!("Krabb now follows the {} channel.", channel.as_str());
@@ -314,24 +317,23 @@ async fn update(
     install(root, version, None, yes, json).await
 }
 
-/// Moves an edge installation to the newest commit of its branch that builds on the installed
-/// one, building Krabb and its edge plugins from it.
-async fn update_edge(
+/// Moves a mainline or next installation to the newest commit of its branch that builds on the
+/// installed one, building Krabb and its plugins from it.
+async fn update_from_source(
     root: &Path,
-    record: &crate::channel::Record,
+    channel: crate::channel::Channel,
+    branch: &str,
     yes: bool,
     json: bool,
 ) -> Result<(), PluginError> {
-    let branch = record.branch.as_deref().ok_or("The edge record names no branch.")?;
-
     let Some(installed) = crate::commit() else {
-        return Err(crate::edge::diverged(branch).into());
+        return Err(crate::branch::diverged(channel, branch).into());
     };
 
-    crate::edge::tools()?;
+    crate::branch::tools()?;
 
     let spinner = terminal::progress(format!("Fetching {branch}..."), json);
-    let target = crate::edge::fetch(root, branch).map_err(|error| unchanged(error, None))?;
+    let target = crate::branch::fetch(root, branch).map_err(|error| unchanged(error, None))?;
 
     drop(spinner);
 
@@ -340,15 +342,15 @@ async fn update_edge(
         return Ok(());
     }
 
-    if !crate::edge::forward(root, installed, &target).map_err(|error| unchanged(error, None))? {
-        return Err(crate::edge::diverged(branch).into());
+    if !crate::branch::forward(root, installed, &target).map_err(|error| unchanged(error, None))? {
+        return Err(crate::branch::diverged(channel, branch).into());
     }
 
     let ids = load_lock_at(root)?
         .plugins
         .iter()
         .filter(|(_, entry)| {
-            crate::edge::plugin(&entry.source).is_some() || index::official(entry).is_some()
+            crate::branch::plugin(&entry.source).is_some() || index::official(entry).is_some()
         })
         .map(|(id, _)| id.clone())
         .collect::<Vec<_>>();
@@ -357,7 +359,8 @@ async fn update_edge(
         eprintln!("Building Krabb from {branch} at {}...", &target[..7]);
     }
 
-    let build = crate::edge::build(root, &target, &ids).map_err(|error| unchanged(error, None))?;
+    let build =
+        crate::branch::build(root, &target, &ids).map_err(|error| unchanged(error, None))?;
 
     if !build.missing.is_empty() && !json {
         eprintln!(
@@ -372,19 +375,19 @@ async fn update_edge(
     install(root, version, Some(build), yes, json).await
 }
 
-/// Stages VERSION, downloaded or built on edge, previews it, and applies it in one transaction
-/// with a recovery point.
+/// Stages VERSION, downloaded or built from a branch, previews it, and applies it in one
+/// transaction with a recovery point.
 async fn install(
     root: &Path,
     version: String,
-    build: Option<crate::edge::Build>,
+    build: Option<crate::branch::Build>,
     yes: bool,
     json: bool,
 ) -> Result<(), PluginError> {
-    // An edge update repeats as plain `krabb update`, which follows the branch.
+    // A branch update repeats as plain `krabb update`, which follows the branch.
     let retried = build.is_none().then_some(version.as_str());
 
-    // Edge builds can share a version, so people read them by their commits.
+    // Branch builds can share a version, so people read them by their commits.
     let (from, to) = match &build {
         Some(build) => (
             krabb_text::commit::labeled(VERSION, crate::commit()),
@@ -451,7 +454,7 @@ async fn install(
         .into());
     }
 
-    // Edge staged its plugins from the same build; releases take theirs from the index.
+    // A branch build staged its plugins itself; releases take theirs from the index.
     if build.is_none() {
         stage::plugins(&mut staged, &lock, &inspection, crate::channel::prereleases(), &|| {
             index::load(root)
@@ -1078,7 +1081,7 @@ fn unofficial(entry: &Entry) -> Option<&'static str> {
         None
     } else if entry.linked {
         Some("linked development build")
-    } else if index::official(entry).is_none() && crate::edge::plugin(&entry.source).is_none() {
+    } else if index::official(entry).is_none() && crate::branch::plugin(&entry.source).is_none() {
         Some("custom source")
     } else {
         None

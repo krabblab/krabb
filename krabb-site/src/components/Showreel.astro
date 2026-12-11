@@ -1,0 +1,390 @@
+---
+import Icon from './Icon.astro';
+import { showreel, type ReelStep } from '../content/home.ts';
+
+// Each step lands a beat after the last; chat bubbles get a longer beat, as replies take one.
+const beat = (step: ReelStep): number => (['krabb', 'you', 'voice'].includes(step.kind) ? .8 : .5);
+
+const cases = showreel.map((entry) => {
+    let at = .15;
+
+    const steps = entry.steps.map((step) => {
+        const timed = { ...step, delay: at };
+
+        at += beat(step);
+
+        return timed;
+    });
+
+    // The case stays on screen long enough to read in full before the next one starts.
+    return { ...entry, steps, length: at + 6 };
+});
+---
+<section aria-labelledby="practice" class="reel later" data-reel data-animate>
+    <div class="wrap reel-inner">
+        <div class="reveal reel-head">
+            <p class="eyebrow">In Practice</p>
+            <h2 id="practice" class="display h2">One Runtime, Many Agents.</h2>
+            <div class="reel-controls js-only">
+                <div class="reel-tabs" role="tablist" aria-label="Use cases">
+                    {cases.map((entry, index) => (
+                        <button
+                            type="button"
+                            role="tab"
+                            id={`reel-${entry.key}`}
+                            aria-controls={`reel-${entry.key}-panel`}
+                            aria-selected={index === 0 ? 'true' : 'false'}
+                            tabindex={index === 0 ? 0 : -1}
+                            style={`--reel-time:${entry.length.toFixed(2)}s`}
+                        >
+                            {entry.tab}
+                            <span class="reel-progress" aria-hidden="true"></span>
+                        </button>
+                    ))}
+                </div>
+                <button type="button" class="reel-pause" data-reel-pause aria-label="Pause the showcase">
+                    <span class="reel-pause-icon"><Icon name="pause" size={16} stroke={2.4} /></span>
+                    <span class="reel-play-icon"><Icon name="play" size={16} stroke={2} /></span>
+                </button>
+            </div>
+        </div>
+
+        <div class="reel-stage">
+            {cases.map((entry, index) => (
+                <div
+                    role="tabpanel"
+                    id={`reel-${entry.key}-panel`}
+                    aria-labelledby={`reel-${entry.key}`}
+                    class:list={['reel-panel', { on: index === 0 }]}
+                >
+                    <div class="reel-copy">
+                        <h3 class="display reel-title">{entry.title}</h3>
+                        <p class="reel-text">{entry.text}</p>
+                        <ul class="reel-uses" aria-label="Uses">
+                            {entry.uses.map((use) => <li class="mono">{use}</li>)}
+                        </ul>
+                    </div>
+                    <div class="card term-card reel-card">
+                        {entry.steps.map((step) => {
+                            const style = `--d:${step.delay.toFixed(2)}s`;
+
+                            switch (step.kind) {
+                                case 'head':
+                                    return <p class="rl prompt" style={style}>▌ {step.text}</p>;
+                                case 'code':
+                                    return <p class="rl code-line" style={style}>{step.text}</p>;
+                                case 'meta':
+                                    return <p class="rl faint" style={style}>{step.text}</p>;
+                                case 'done':
+                                    return <p class="rl prompt done" style={style}>✓ {step.text}</p>;
+                                case 'krabb':
+                                    return <p class="rl bubble from" style={style}>{step.text}</p>;
+                                case 'you':
+                                    return <p class="rl bubble to" style={style}>{step.text}</p>;
+                                case 'voice':
+                                    return <p class="rl bubble to voice" style={style}><Icon name="mic" stroke={2.2} />Voice note · {step.text}</p>;
+                                default:
+                                    return <p class="rl" style={style}>{step.text}</p>;
+                            }
+                        })}
+                    </div>
+                </div>
+            ))}
+        </div>
+    </div>
+</section>
+
+<style>
+    .reel-inner {
+        padding-block: var(--space-section);
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-xl);
+    }
+
+    .reel-head {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-s);
+    }
+
+    .reel-controls {
+        display: flex;
+        align-items: center;
+        gap: var(--space-2xs);
+        margin-top: var(--space-xs);
+    }
+
+    .reel-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2xs);
+        min-width: 0;
+    }
+
+    /* On small screens the cases stay on one line that scrolls sideways, as tab rows do. */
+    @media (max-width: 45rem) {
+        .reel-tabs {
+            flex: 1;
+            flex-wrap: nowrap;
+            margin-inline-start: calc(var(--gutter) * -1);
+            padding-inline-start: var(--gutter);
+            padding-block: 2px;
+            overflow-x: auto;
+            scrollbar-width: none;
+            scroll-padding-inline: var(--gutter);
+
+            /* Fades at both ends show the row scrolls; the left one covers only the gutter. */
+            -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--gutter), #000 calc(100% - 2.5rem), transparent);
+            mask-image: linear-gradient(90deg, transparent, #000 var(--gutter), #000 calc(100% - 2.5rem), transparent);
+        }
+
+        .reel-tabs::-webkit-scrollbar {
+            display: none;
+        }
+    }
+
+    /* Tabs keep their width: overflow hides the bar's ends, which would let flex squash them. */
+    .reel-tabs [role="tab"] {
+        flex: none;
+        position: relative;
+        min-height: var(--tap);
+        padding: 0 var(--space-s);
+        overflow: hidden;
+        border: 1px solid var(--line2);
+        border-radius: 999px;
+        background: transparent;
+        color: var(--muted);
+        font: inherit;
+        font-size: var(--step--1);
+        font-weight: 600;
+        white-space: nowrap;
+        cursor: var(--cursor-pointer);
+        transition: color .2s ease, border-color .2s ease, background-color .2s ease;
+    }
+
+    .reel-tabs [role="tab"]:hover {
+        color: var(--ink);
+    }
+
+    .reel-tabs [role="tab"][aria-selected="true"] {
+        border-color: var(--coral);
+        color: var(--ink);
+    }
+
+    /* The bar along the active tab shows how long the case stays; its end turns the reel. */
+    .reel-progress {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 2px;
+        background: var(--coral);
+        transform: scaleX(0);
+        transform-origin: left;
+    }
+
+    .reel:global(.on) [aria-selected="true"] .reel-progress {
+        animation: reel-progress var(--reel-time) linear forwards;
+        animation-play-state: var(--reel-state, running);
+    }
+
+    /*
+     * Paused, scrolled away, or a keyboard user moving through it: the reel holds still. Not on
+     * hover or a clicked tab, which stopped it whenever a pointer rested on the section. A
+     * variable, because the rule that starts the bar is more specific than any state selector.
+     */
+    .reel:is(:has(:focus-visible), [data-paused], [data-offscreen]) {
+        --reel-state: paused;
+    }
+
+    .reel-pause {
+        display: grid;
+        place-items: center;
+        width: var(--tap);
+        height: var(--tap);
+        flex: none;
+        border: 1px solid var(--line2);
+        border-radius: 999px;
+        background: transparent;
+        color: var(--muted);
+        cursor: var(--cursor-pointer);
+    }
+
+    .reel-pause:hover {
+        color: var(--ink);
+        border-color: var(--coral);
+    }
+
+    .reel-pause span {
+        display: flex;
+    }
+
+    .reel-play-icon,
+    .reel:global([data-paused]) .reel-pause-icon {
+        display: none !important;
+    }
+
+    .reel:global([data-paused]) .reel-play-icon {
+        display: flex !important;
+    }
+
+    /* Without motion the reel never turns, so it needs no pause. */
+    @media (prefers-reduced-motion: reduce) {
+        .reel-pause {
+            display: none;
+        }
+    }
+
+    @keyframes reel-progress {
+        to {
+            transform: scaleX(1);
+        }
+    }
+
+    /* Every case shares one cell, so the stage keeps the tallest one's height and never jumps. */
+    .reel-stage {
+        display: grid;
+    }
+
+    .reel-panel {
+        grid-area: 1 / 1;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+        gap: var(--space-xl);
+        align-items: start;
+    }
+
+    .reel-panel:not(.on) {
+        visibility: hidden;
+    }
+
+    :global(:root:not(.js)) .reel-panel:not(:first-child) {
+        display: none;
+    }
+
+    .reel-copy {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-s);
+    }
+
+    .reel-title {
+        font-size: var(--step-3);
+        letter-spacing: -0.03em;
+        line-height: 1.05;
+        color: var(--ink);
+    }
+
+    .reel-text {
+        font-size: var(--step-0);
+        line-height: 1.65;
+        max-width: 32rem;
+    }
+
+    .reel-uses {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2xs);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    .reel-uses li {
+        padding: .25rem .625rem;
+        border: 1px solid var(--line2);
+        border-radius: 999px;
+        font-size: var(--step--2);
+        color: var(--muted);
+    }
+
+    .reel-card {
+        border-color: var(--term-line);
+        background: var(--term);
+        color: var(--term-ink);
+        font-family: var(--font-mono);
+        line-height: 1.8;
+        display: flex;
+        flex-direction: column;
+        gap: .375rem;
+        padding: var(--space-m);
+        min-height: 22rem;
+        font-size: var(--step--1);
+    }
+
+    .prompt {
+        color: var(--coral);
+    }
+
+    .faint {
+        color: var(--term-muted);
+    }
+
+    .done {
+        margin-block: .5rem;
+    }
+
+    .code-line {
+        align-self: flex-start;
+        padding: .125rem .625rem;
+        border-radius: .375rem;
+        background: #232A2F;
+        color: var(--term-ink);
+    }
+
+    .bubble {
+        max-width: 85%;
+        padding: .75rem 1rem;
+        font-family: var(--font-body);
+        font-size: var(--step-0);
+        line-height: 1.5;
+    }
+
+    .from {
+        align-self: flex-start;
+        border-radius: 1rem 1rem 1rem .25rem;
+        background: #2A3237;
+        color: var(--term-ink);
+    }
+
+    .to {
+        align-self: flex-end;
+        border-radius: 1rem 1rem .25rem 1rem;
+        background: var(--coral);
+        color: var(--slate);
+        font-weight: 600;
+    }
+
+    .voice {
+        display: flex;
+        align-items: center;
+        gap: .625rem;
+    }
+
+    /* Lines land one under another once the case plays; without script they simply show. */
+    :global(:root.js) .rl {
+        opacity: 0;
+    }
+
+    .play .rl {
+        animation: fadeline .5s var(--ease-out) var(--d, 0s) forwards;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        :global(:root.js) .rl {
+            opacity: 1;
+        }
+    }
+
+    @media (max-width: 60rem) {
+        .reel-panel {
+            grid-template-columns: minmax(0, 1fr);
+        }
+    }
+</style>
+
+<script>
+    import '../scripts/offscreen.ts';
+    import '../scripts/showreel.ts';
+</script>

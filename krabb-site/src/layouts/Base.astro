@@ -1,0 +1,133 @@
+---
+import inter from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url';
+import monoRegular from '@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2?url';
+import monoSemibold from '@fontsource/jetbrains-mono/files/jetbrains-mono-latin-600-normal.woff2?url';
+import groteskBold from '@fontsource/space-grotesk/files/space-grotesk-latin-700-normal.woff2?url';
+
+import BackToTop from '../components/BackToTop.astro';
+import { site } from '../../site.config.ts';
+import { absolute, fitDescription, pageTitle, type Seo } from '../lib/seo.ts';
+
+import '../styles/tokens.css';
+import '../styles/base.css';
+import '../styles/components.css';
+import '../styles/motion.css';
+import { newTabNote } from '../lib/external.ts';
+
+interface Props {
+    seo: Seo;
+    /** The load bar on every page, the reading bar on posts. */
+    bar?: 'load' | 'read' | undefined;
+}
+
+const { seo, bar = 'load' } = Astro.props;
+
+const title = pageTitle(seo.title);
+const description = fitDescription(seo.description);
+const url = absolute(seo.path);
+const canonical = absolute(seo.canonical ?? seo.path);
+const image = absolute(seo.image);
+const type = seo.type ?? 'website';
+const latin = 'U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD';
+
+const face = (family: string, weight: number | string, src: string): string =>
+    `@font-face{font-family:'${family}';font-style:normal;font-display:swap;font-weight:${weight};`
+    + `src:url(${src}) format('woff2');unicode-range:${latin}}`;
+
+// Fallbacks match each web font's average letter width and line metrics, measured from the
+// Fontsource files, so swapping fonts in moves nothing. One set covers Arial-compatible
+// systems, the other Linux systems that only have DejaVu.
+const fallback = (family: string, src: string, size: number, ascent: number, descent: number): string =>
+    `@font-face{font-family:'${family}';src:${src};size-adjust:${size}%;`
+    + `ascent-override:${ascent}%;descent-override:${descent}%;line-gap-override:0%}`;
+
+const fonts = [
+    // One variable file serves every Inter weight, so no weight swaps in after first paint.
+    face('Inter', '100 900', inter),
+    face('Space Grotesk', 700, groteskBold),
+    face('JetBrains Mono', 400, monoRegular),
+    face('JetBrains Mono', 600, monoSemibold),
+    fallback('Inter Fallback', "local('Arial'), local('ArialMT'), local('Liberation Sans')", 107.27, 90.31, 22.49),
+    fallback('Inter Fallback DejaVu', "local('DejaVu Sans'), local('DejaVuSans')", 93.51, 103.6, 25.8),
+    fallback('Space Grotesk Fallback', "local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold')", 102.5, 96, 28.5),
+    fallback('Space Grotesk Fallback DejaVu', "local('DejaVu Sans Bold'), local('DejaVuSans-Bold')", 85.49, 115.1, 34.16),
+    fallback('JetBrains Mono Fallback', "local('Courier New'), local('CourierNewPSMT'), local('Liberation Mono')", 99.98, 102.02, 30),
+    fallback('JetBrains Mono Fallback DejaVu', "local('DejaVu Sans Mono'), local('DejaVuSansMono')", 99.66, 102.35, 30.1),
+].join('');
+
+const speculation = ({
+    prefetch: [{ where: { href_matches: '/*' }, eagerness: 'moderate' }],
+    prerender: [{ where: { selector_matches: 'a[rel~="next"]' }, eagerness: 'moderate' }],
+});
+
+const jsonLd = seo.jsonLd ?? [];
+
+// `<` is escaped so text in the data can never close the script element.
+const inlineJson = (data: unknown): string => JSON.stringify(data).replaceAll('<', '\\u003c');
+---
+<!doctype html>
+<html lang="en" class="k">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{title}</title>
+<meta name="description" content={description}>
+<link rel="canonical" href={canonical}>
+{seo.noindex && <meta name="robots" content="noindex">}
+<meta name="theme-color" content="#F4F1EC" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1E2327" media="(prefers-color-scheme: dark)">
+<script is:inline>(()=>{const d=document.documentElement;d.classList.add('js');if(/^win/i.test(navigator.userAgentData?.platform||navigator.platform||''))d.dataset.os='win';try{const t=localStorage.getItem('krabb-theme');if(t==='light'||t==='dark'){d.classList.add('k-'+t);for(const m of document.querySelectorAll('meta[name=theme-color]'))m.content=t==='dark'?'#1E2327':'#F4F1EC'}}catch(e){}})()</script>
+<link rel="preload" href={inter} as="font" type="font/woff2" crossorigin>
+<link rel="preload" href={groteskBold} as="font" type="font/woff2" crossorigin>
+<style is:inline set:html={fonts}></style>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="alternate" type="application/rss+xml" title="Krabb blog" href="/rss.xml">
+<link rel="alternate" type="text/plain" title="llms.txt" href="/llms.txt">
+{seo.markdown && <link rel="alternate" type="text/markdown" href={seo.markdown}>}
+<link rel="sitemap" href="/sitemap-index.xml">
+
+<meta property="og:title" content={seo.title}>
+<meta property="og:description" content={description}>
+<meta property="og:type" content={type}>
+<meta property="og:url" content={url}>
+<meta property="og:image" content={image}>
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:alt" content={seo.imageAlt}>
+<meta property="og:site_name" content={site.name}>
+<meta property="og:locale" content={site.locale}>
+{seo.article && (
+    <>
+        <meta property="article:published_time" content={seo.article.published.toISOString()}>
+        <meta property="article:modified_time" content={(seo.article.modified ?? seo.article.published).toISOString()}>
+        <meta property="article:author" content={seo.article.author}>
+        {seo.article.tags.map((tag) => <meta property="article:tag" content={tag}>)}
+    </>
+)}
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content={seo.title}>
+<meta name="twitter:description" content={description}>
+<meta name="twitter:image" content={image}>
+<meta name="twitter:image:alt" content={seo.imageAlt}>
+{jsonLd.map((data) => <script type="application/ld+json" is:inline set:html={inlineJson({ '@context': 'https://schema.org', ...data })}></script>)}
+<script type="speculationrules" is:inline set:html={inlineJson(speculation)}></script>
+<slot name="head" />
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<div id="announcer" class="sr-only" aria-live="polite"></div>
+<span id={newTabNote} hidden>Opens in a new tab</span>
+<div class={bar === 'read' ? 'readbar' : 'loadbar'} aria-hidden="true"></div>
+<slot />
+<BackToTop />
+<div class="scrollbar" aria-hidden="true" hidden><div class="scrollbar-thumb"></div></div>
+<script>
+    import '../scripts/scroller.ts';
+    import '../scripts/reveal.ts';
+</script>
+</body>
+</html>

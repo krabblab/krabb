@@ -1,0 +1,104 @@
+/*
+ * Theme tokens from the design stylesheet. One block serves both themes: `light-dark()`
+ * follows `color-scheme`, which follows the system until the reader picks a theme.
+ */
+:root {
+    color-scheme: light dark;
+
+    --coral: #FF6F2C;
+    --slate: #1E2327;
+    --ivory: #F4F1EC;
+    --deep: #B8480B;
+
+    /* Coral cursors with a slate outline, readable on both themes; the hotspots are in pixels. */
+    --cursor-default: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 32 32'%3E%3Cpath d='M4 2v22l5.8-5.4 4 8.6 3.6-1.6-4-8.4H21z' fill='%23FF6F2C' stroke='%231E2327' stroke-width='1.5' stroke-linejoin='round'/%3E%3C/svg%3E") 3 2, default;
+    --cursor-pointer: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 32 32'%3E%3Cpath d='M9 4.5a2 2 0 0 1 4 0V13a2 2 0 0 1 4 0v1a2 2 0 0 1 4 0v1a2 2 0 0 1 4 0v7c0 4-2.5 7-6.5 7H15c-2.5 0-4.2-1.2-5.5-3L5 19.5a2 2 0 0 1 3.2-2.3l.8 1z' fill='%23FF6F2C' stroke='%231E2327' stroke-width='1.5' stroke-linejoin='round'/%3E%3C/svg%3E") 8 2, pointer;
+    --cursor-text: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 32 32'%3E%3Cpath d='M11 5h3a2 2 0 0 1 2 2v18a2 2 0 0 1-2 2h-3M21 5h-3a2 2 0 0 0-2 2v18a2 2 0 0 0 2 2h3M13 16h6' fill='none' stroke='%231E2327' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M11 5h3a2 2 0 0 1 2 2v18a2 2 0 0 1-2 2h-3M21 5h-3a2 2 0 0 0-2 2v18a2 2 0 0 0 2 2h3M13 16h6' fill='none' stroke='%23FF6F2C' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") 12 12, text;
+
+    --term: #171B1E;
+    --term-line: #2C3338;
+    --term-ink: #F4F1EC;
+    --term-muted: #9A958E;
+
+    --bg: light-dark(#F4F1EC, #1E2327);
+    --bg2: light-dark(#F2EDE6, #1A1F23);
+    --card: light-dark(#FFFFFF, #232A2F);
+    --line: light-dark(#DDD6CB, #2C3338);
+    --line2: light-dark(#CDC4B6, #3A4249);
+    --ink: light-dark(#1E2327, #F4F1EC);
+    --body: light-dark(#3F454B, #C9C4BC);
+    --muted: light-dark(#5C6166, #9A958E);
+    --accent: light-dark(#B8480B, #FF6F2C);
+    --ghost: light-dark(#EAE3D8, #262D32);
+
+    --inv-bg: light-dark(#1E2327, #F4F1EC);
+    --inv-ink: light-dark(#F4F1EC, #1E2327);
+    --inv-body: light-dark(#C9C4BC, #3F454B);
+    --inv-accent: light-dark(#FF6F2C, #B8480B);
+
+    --scroll: light-dark(#CDC4B6, #3A4249);
+
+    /* Code tokens for the css-variables Shiki theme, on the always-dark terminal surface. */
+    --shiki-foreground: #F4F1EC;
+    --shiki-background: transparent;
+    --shiki-token-constant: #FFB38F;
+    --shiki-token-string: #E9D8B4;
+    --shiki-token-string-expression: #E9D8B4;
+    --shiki-token-comment: #9A958E;
+    --shiki-token-keyword: #FF6F2C;
+    --shiki-token-parameter: #F4F1EC;
+    --shiki-token-function: #FFCFB8;
+    --shiki-token-punctuation: #C9C4BC;
+    --shiki-token-link: #FF6F2C;
+
+    --font-display: 'Space Grotesk', 'Space Grotesk Fallback', 'Space Grotesk Fallback DejaVu', system-ui, sans-serif;
+    --font-body: Inter, 'Inter Fallback', 'Inter Fallback DejaVu', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', 'JetBrains Mono Fallback', 'JetBrains Mono Fallback DejaVu', ui-monospace, monospace;
+
+    --ease-out: cubic-bezier(.2, .8, .2, 1);
+
+    /*
+     * Fluid scales: each step grows linearly between a 20rem (320 px) and a 90rem (1440 px)
+     * viewport, so type and space follow the screen without breakpoints. Everything is in rem,
+     * so the larger root size on ultra-wide screens (base.css) scales the whole page with it.
+     */
+    --step--2: clamp(.75rem, .7321rem + .0893vw, .8125rem);
+    --step--1: clamp(.8125rem, .7857rem + .1339vw, .90625rem);
+    --step-0: clamp(.9375rem, .9018rem + .1786vw, 1.0625rem);
+    --step-1: clamp(1.0625rem, .9911rem + .3571vw, 1.3125rem);
+    --step-2: clamp(1.25rem, 1.1429rem + .5357vw, 1.625rem);
+    --step-3: clamp(1.5rem, 1.2857rem + 1.0714vw, 2.25rem);
+    --step-4: clamp(1.875rem, 1.5179rem + 1.7857vw, 3.125rem);
+    --step-5: clamp(2.25rem, 1.6071rem + 3.2143vw, 4.5rem);
+    --step-6: clamp(3.25rem, 2.1786rem + 5.3571vw, 7rem);
+
+    --space-3xs: .25rem;
+    --space-2xs: .5rem;
+    --space-xs: .75rem;
+    --space-s: 1rem;
+    --space-m: clamp(1.25rem, 1.1786rem + .3571vw, 1.5rem);
+    --space-l: clamp(1.5rem, 1.3571rem + .7143vw, 2rem);
+    --space-xl: clamp(2rem, 1.7143rem + 1.4286vw, 3rem);
+    --space-2xl: clamp(2.5rem, 2.0714rem + 2.1429vw, 4rem);
+    --space-section: clamp(4.5rem, 3.5rem + 5vw, 8rem);
+
+    --radius-s: .5rem;
+    --radius-m: .75rem;
+    --radius-l: 1rem;
+    --radius-xl: 1.5rem;
+    --radius-pill: 999px;
+
+    /* The smallest target a finger or pointer gets, from WCAG 2.5.5. */
+    --tap: 2.75rem;
+
+    --wrap: 75rem;
+    --gutter: clamp(1.25rem, .9286rem + 1.6071vw, 2rem);
+}
+
+:root.k-light {
+    color-scheme: light;
+}
+
+:root.k-dark {
+    color-scheme: dark;
+}

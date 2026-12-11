@@ -1,0 +1,203 @@
+---
+import Arrow from '../Arrow.astro';
+import Icon from '../Icon.astro';
+import { site } from '../../../site.config.ts';
+
+import type { VersionOption } from '../../lib/docs.ts';
+
+interface Props {
+    current: string;
+    options: VersionOption[];
+}
+
+const { current, options } = Astro.props;
+const selected = options.find((option) => option.id === current) ?? options[0]!;
+const optionId = (id: string): string => `version-${id.replace(/[^a-z0-9]/gi, '-')}`;
+---
+<div class="ver" data-version-select>
+    <p class="mono ver-label" id="version-label">Version</p>
+    <button
+        type="button"
+        class="ver-button js-only"
+        aria-haspopup="listbox"
+        aria-expanded="false"
+        aria-controls="version-list"
+        aria-describedby="version-label"
+        data-ver-button
+    >
+        <span class="ver-text">
+            <span class="mono ver-name" id="version-current">{selected.label}</span>
+            <span class="ver-note">{selected.note}</span>
+        </span>
+        <span class="chev"><Icon name="chevron" /></span>
+    </button>
+    <div class="ver-pop" data-ver-pop hidden>
+        <ul
+            id="version-list"
+            role="listbox"
+            class="ver-list"
+            aria-labelledby="version-label"
+            aria-activedescendant={optionId(selected.id)}
+            tabindex="-1"
+            data-ver-list
+        >
+            {options.map((option) => (
+                <li
+                    role="option"
+                    id={optionId(option.id)}
+                    aria-selected={option.id === selected.id ? 'true' : 'false'}
+                    data-href={option.href}
+                    data-label={option.label}
+                    data-announce={option.missing ? `${option.label} has no such guide, so its home opens.` : `Opening ${option.label}.`}
+                    class="ver-option"
+                >
+                    <span class="ver-text">
+                        <span class="mono ver-name">{option.label}</span>
+                        <span class="ver-note">{option.note}</span>
+                    </span>
+                    <span class="mark" aria-hidden="true">{option.id === selected.id ? '✓' : ''}</span>
+                </li>
+            ))}
+        </ul>
+        <a href={`${site.repo}/tags`} class="all">Release docs on GitHub <Arrow /></a>
+    </div>
+    <ul class="no-js-only ver-links" aria-labelledby="version-label">
+        {options.map((option) => (
+            <li><a href={option.href} aria-current={option.id === selected.id ? 'page' : undefined}><span class="mono">{option.label}</span> · {option.note}</a></li>
+        ))}
+    </ul>
+</div>
+
+<style>
+    .ver {
+        position: relative;
+        margin: 0 0 1.625rem;
+    }
+
+    .ver-label {
+        margin: 0 0 .5rem 2px;
+        font-size: .75rem;
+        letter-spacing: .08em;
+        text-transform: uppercase;
+        color: var(--muted);
+    }
+
+    .ver-button {
+        width: 100%;
+        min-height: 3.25rem;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: .625rem;
+        padding: .5rem .875rem;
+        border: 1px solid var(--line2);
+        border-radius: .75rem;
+        background: var(--card);
+        color: var(--ink);
+        cursor: var(--cursor-pointer);
+        text-align: left;
+    }
+
+    .ver-text {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+    }
+
+    .ver-name {
+        font-size: .9062rem;
+        font-weight: 600;
+        color: var(--ink);
+    }
+
+    .ver-note {
+        font-size: .7812rem;
+        color: var(--muted);
+    }
+
+    .chev {
+        display: grid;
+        color: var(--muted);
+        transition: transform .25s ease;
+    }
+
+    [aria-expanded="true"] .chev {
+        transform: rotate(180deg);
+    }
+
+    .ver-pop {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: calc(100% + .375rem);
+        z-index: 5;
+        padding: .375rem;
+        border: 1px solid var(--line2);
+        border-radius: .75rem;
+        background: var(--card);
+        box-shadow: 0 18px 40px -20px rgba(0, 0, 0, .45);
+        animation: rise .25s var(--ease-out);
+    }
+
+    .ver-pop[hidden] {
+        display: none;
+    }
+
+    .ver-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        outline: none;
+    }
+
+    .ver-option {
+        min-height: 3rem;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: .625rem;
+        padding: .5rem .75rem;
+        border-radius: .5rem;
+        cursor: var(--cursor-pointer);
+    }
+
+    .ver-option[aria-selected="true"] {
+        background: light-dark(rgba(255, 111, 44, .04), rgba(255, 111, 44, .12));
+    }
+
+    .ver-option.active {
+        outline: 2px solid var(--coral);
+        outline-offset: -2px;
+    }
+
+    .mark {
+        color: var(--accent);
+        font-weight: 700;
+    }
+
+    .all {
+        display: flex;
+        align-items: center;
+        gap: .375rem;
+        padding: .625rem .75rem .375rem;
+        margin-top: .25rem;
+        border-top: 1px solid var(--line);
+        font-size: .8125rem;
+    }
+
+    .ver-links {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        font-size: .875rem;
+    }
+
+    .ver-links a {
+        display: block;
+        padding: .375rem 2px;
+    }
+</style>
+
+<script>
+    import '../../scripts/versions.ts';
+</script>

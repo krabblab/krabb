@@ -1,0 +1,115 @@
+---
+import Cover from '../components/cover/Cover.astro';
+import { sceneNames, scenes } from '../components/cover/scenes.ts';
+import Page from '../layouts/Page.astro';
+
+const seo = {
+    title: 'Blog Covers',
+    description: 'One scene per blog tag, with Pinch dressed for the topic. Each cover is 1200 × 630, so it doubles as the social preview image.',
+    path: '/covers/',
+    image: '/og/covers.png',
+    imageAlt: 'The release cover with Pinch celebrating in a party hat',
+    noindex: true,
+};
+
+/** Sample titles per scene; a post sets its own, with an optional short cover title. */
+const samples: Record<string, string> = {
+    release: 'Welcome Krabb',
+    engineering: 'Approvals, Held in Code',
+    security: 'Inside the Sandbox',
+    guide: 'Your First Channel',
+    roadmap: 'Next Stop: Steady Claw',
+    community: 'Built in the Open',
+};
+---
+<Page seo={seo}>
+    <div class="board">
+        <div class="wrap inner">
+            <div class="intro">
+                <p class="eyebrow mono">Blog Covers · 1200 × 630</p>
+                <h1 class="display title">One Pinch, Six Scenes.</h1>
+                <p class="lead">Each blog tag has a scene: a ground, a pattern, and Pinch in a mood and outfit that say what the post is about. A post picks its scene and may set a short cover title, a pose, or an outfit. Each cover is 1200 × 630, so it doubles as the post's social preview image.</p>
+            </div>
+            <ul class="grid grid-3">
+                {sceneNames.map((name) => (
+                    <li class="item">
+                        <p class="mono label">variant="{name}" · pinch="{scenes[name].pose}" · outfit="{scenes[name].outfit}"</p>
+                        <div class="frame">
+                            <Cover variant={name} title={samples[name] ?? name} />
+                        </div>
+                    </li>
+                ))}
+            </ul>
+        </div>
+    </div>
+</Page>
+
+<style>
+    .board {
+        background: #171B1E;
+        color: #C9C4BC;
+        color-scheme: dark;
+    }
+
+    .inner {
+        padding-block: 3.5rem 6rem;
+        display: flex;
+        flex-direction: column;
+        gap: 1.75rem;
+    }
+
+    .intro {
+        display: flex;
+        flex-direction: column;
+        gap: .625rem;
+    }
+
+    .eyebrow {
+        font-size: .8125rem;
+        letter-spacing: .08em;
+        color: #FF6F2C;
+    }
+
+    .title {
+        font-size: clamp(2rem, 3vw, 2.75rem);
+        letter-spacing: -0.03em;
+        color: #F4F1EC;
+    }
+
+    .lead {
+        font-size: 1.0625rem;
+        line-height: 1.6;
+        max-width: 51.25rem;
+    }
+
+    /* Six scenes: three across where a cover stays readable, one at a time below that. */
+    .grid {
+        --grid-gap: var(--space-xl) var(--space-m);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    @media (min-width: 48rem) and (max-width: 63.9375rem) {
+        .grid {
+            grid-template-columns: minmax(0, 1fr);
+        }
+    }
+
+    .item {
+        display: flex;
+        flex-direction: column;
+        gap: .625rem;
+    }
+
+    .label {
+        font-size: .8125rem;
+        color: #9A958E;
+    }
+
+    .frame {
+        border-radius: .875rem;
+        overflow: hidden;
+        border: 1px solid #2C3338;
+    }
+</style>

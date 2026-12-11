@@ -1,0 +1,232 @@
+---
+import Icon from '../components/Icon.astro';
+import Breadcrumbs from '../components/docs/Breadcrumbs.astro';
+import DocsHeader from '../components/docs/DocsHeader.astro';
+import DocsSidebar from '../components/docs/DocsSidebar.astro';
+import DocsToc from '../components/docs/DocsToc.astro';
+import PrevNext from '../components/docs/PrevNext.astro';
+import Base from './Base.astro';
+import { editUrl, groupOf, latest, navFor, neighbours, onBranch, sourceUrl, versionOptions, type Guide } from '../lib/docs.ts';
+import { absolute } from '../lib/seo.ts';
+import { guideUrl, rawUrl, version as versionOf } from '../lib/versions.ts';
+
+import type { MarkdownHeading } from 'astro';
+
+
+interface Props {
+    guide: Guide;
+    headings: MarkdownHeading[];
+}
+
+const { guide, headings } = Astro.props;
+const { data } = guide;
+const version = versionOf(data.version);
+const stable = latest();
+const home = data.slug === 'index';
+const path = guideUrl(version, data.slug);
+
+const groups = await navFor(version);
+const group = await groupOf(version, data.slug);
+const { prev, next } = await neighbours(version, data.slug);
+const options = await versionOptions(data.slug);
+const latestHas = options.find((option) => option.id === stable.id);
+const toLatest = latestHas?.href ?? '/docs/';
+
+// Older and unreleased pages point search engines at the latest page with the same slug.
+const canonical = version.latest ? path : (latestHas && !latestHas.missing ? guideUrl(stable, data.slug) : path);
+
+const crumbs = [
+    { label: 'Docs', href: home ? undefined : guideUrl(version, 'index') },
+    ...(group && !home ? [{ label: group }] : []),
+    ...(home ? [] : [{ label: data.title }]),
+];
+
+const seo = {
+    title: home ? 'Documentation' : data.title,
+    description: data.description || `${data.title} in the Krabb documentation.`,
+    path,
+    canonical,
+    image: `/og/docs/${version.latest ? '' : `${version.id}/`}${data.slug}.png`,
+    imageAlt: `Krabb guide cover: ${data.title}`,
+    noindex: version.status === 'next',
+    markdown: rawUrl(version, data.slug),
+    jsonLd: [
+        {
+            '@type': 'TechArticle',
+            headline: data.title,
+            description: data.description,
+            url: absolute(path),
+            version: version.label,
+        },
+        {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+                { '@type': 'ListItem', position: 1, name: 'Docs', item: absolute(guideUrl(version, 'index')) },
+                ...(home ? [] : [{ '@type': 'ListItem', position: 2, name: data.title, item: absolute(path) }]),
+            ],
+        },
+    ],
+};
+
+const filter = `version:${version.id}`;
+---
+<Base seo={seo}>
+    <DocsHeader version={version.id} />
+    <span id="top"></span>
+    <div class="docs">
+        <DocsSidebar groups={groups} current={data.slug} version={version.id} options={options} />
+        <main id="content" class="docs-main" tabindex="-1">
+            <div class="menu-row js-only">
+                <button type="button" class="btn btn-ghost menu" data-drawer-open aria-controls="docs-nav" aria-expanded="false">
+                    <Icon name="menu" size={18} />Menu · <span class="mono menu-version">{version.label}</span>
+                </button>
+            </div>
+            <div class="article">
+                <Breadcrumbs items={crumbs} />
+                <p class="card notice" role="status" data-missing-notice hidden>That guide is not in {version.label}, so its home opened instead.</p>
+                {version.status === 'next' && (
+                    <div class="card banner enter">
+                        <p>You are reading <strong>Next</strong>: the docs for the coming release, from the <code class="mono">next</code> branch.</p>
+                        <a href={toLatest} class="btn btn-primary small">Switch to {stable.label}</a>
+                    </div>
+                )}
+                <h1 class="display enter enter-1 title">{home ? 'Documentation' : data.title}</h1>
+                <div class="prose body" data-pagefind-body data-pagefind-filter={filter} data-pagefind-meta={`title:${home ? 'Documentation' : data.title}`}>
+                    <slot />
+                </div>
+                <PrevNext prev={prev} next={next} />
+                <p class="edit">
+                    {onBranch(version)
+                        ? <a href={editUrl(version, data.path)}>Edit this page on GitHub</a>
+                        : <a href={sourceUrl(version, data.path)}>View source at {version.label}</a>}
+                </p>
+            </div>
+        </main>
+        <DocsToc headings={headings} />
+    </div>
+</Base>
+
+<script>
+    import '../scripts/copy.ts';
+    import '../scripts/tabs.ts';
+</script>
+
+<style>
+    .docs {
+        display: flex;
+        flex-wrap: wrap;
+        max-width: 90rem;
+        margin: 0 auto;
+    }
+
+    .docs-main {
+        flex: 999 1 35rem;
+        min-width: 0;
+        padding: 2.5rem 3.5rem 5rem;
+    }
+
+    .docs-main:focus {
+        outline: none;
+    }
+
+    .article {
+        max-width: 47.5rem;
+    }
+
+    .menu-row {
+        display: none;
+        margin-bottom: 1.25rem;
+    }
+
+    .menu {
+        flex: 1;
+        min-height: 2.75rem;
+        padding: 0 .875rem;
+        font-size: .9062rem;
+        justify-content: flex-start;
+    }
+
+    .menu-version {
+        font-size: .8125rem;
+        color: var(--muted);
+    }
+
+    .banner,
+    .notice {
+        margin-top: 1.125rem;
+        padding: .875rem 1.125rem;
+        border-color: var(--coral);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: .75rem;
+        font-size: .9375rem;
+        line-height: 1.5;
+        color: var(--ink);
+    }
+
+    .notice[hidden] {
+        display: none;
+    }
+
+    .banner code {
+        font-size: .9em;
+    }
+
+    .small {
+        min-height: 2.75rem;
+        padding: 0 .875rem;
+        font-size: .875rem;
+    }
+
+    .title {
+        margin-top: 1rem;
+        font-size: clamp(2.25rem, 3.6vw, 3.25rem);
+        line-height: 1;
+    }
+
+    .body :global(.doc-actions) {
+        display: flex;
+        flex-wrap: wrap;
+        gap: .625rem;
+        margin-block: var(--space-l);
+    }
+
+    /* Whatever follows the actions, a paragraph or a heading, sits the same distance below them. */
+    .body :global(.doc-actions + *) {
+        margin-top: 0;
+    }
+
+    .body :global(.doc-actions .btn) {
+        min-height: 2.75rem;
+        padding: 0 .875rem;
+        font-size: .875rem;
+    }
+
+    .body {
+        margin-top: .875rem;
+    }
+
+    .body :global(> p:first-of-type) {
+        font-size: 1.1875rem;
+        line-height: 1.6;
+        margin-bottom: 1.375rem;
+    }
+
+    .edit {
+        margin-top: 1.75rem;
+        font-size: .875rem;
+        color: var(--muted);
+    }
+
+    @media (max-width: 60rem) {
+        :global(.js) .menu-row {
+            display: flex;
+        }
+
+        .docs-main {
+            padding: 1.5rem 1.25rem 4rem;
+        }
+    }
+</style>

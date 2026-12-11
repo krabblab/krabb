@@ -120,14 +120,15 @@ irm https://github.com/krabblab/krabb/releases/download/v0.1.0/install.ps1 | iex
 
 ### Release Channels
 
-Krabb follows one of three channels. `krabb version` shows it after the version and the
+Krabb follows one of four channels. `krabb version` shows it after the version and the
 commit it was built from, such as `krabb 0.1.0-rc.9 (1a2b3c4) on unstable`.
 
 | Channel | Follows | Install With |
 | --- | --- | --- |
 | stable | Stable releases only. | The default. |
 | unstable | The newest release, release candidate or stable. | `KRABB_CHANNEL=unstable` |
-| edge | Builds of a branch on this machine, never published. | `KRABB_CHANNEL=edge` |
+| mainline | Builds of `main`, the current release line, on this machine. | `KRABB_CHANNEL=mainline` |
+| next | Builds of `next`, the coming release, on this machine. | `KRABB_CHANNEL=next` |
 
 - Updates only move forward on the channel Krabb follows, and official plugins follow it
   too.
@@ -137,16 +138,19 @@ commit it was built from, such as `krabb 0.1.0-rc.9 (1a2b3c4) on unstable`.
 - To run an older version, uninstall Krabb, which keeps your home, and install that version
   with `KRABB_VERSION`.
 
-#### Edge
+#### Mainline And Next
 
-Edge is for trying the next release or a pull request before it is published. On a machine
-without Krabb, set `KRABB_CHANNEL=edge` and `KRABB_REF` to a branch, a commit of `main`, or
-`branch@commit`:
+Mainline and next are for trying fixes and features before they are published: mainline
+builds `main`, with the fixes for the current release, and next builds `next`, with the
+coming release. On a machine without Krabb, set `KRABB_CHANNEL` to one of them:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh |
-  KRABB_CHANNEL=edge KRABB_REF=main sh
+curl -fsSL https://krabb.sh/install.sh |
+  KRABB_CHANNEL=next sh
 ```
+
+Set `KRABB_REF` to 7 to 40 hexadecimal digits of a commit to build that commit of the branch
+instead of its newest one.
 
 - The installer needs Git and the [Rust toolchain](https://rustup.rs).
 - It clones the repository and builds `krabb` and `krabb-daemon` with the commit recorded.
@@ -154,11 +158,12 @@ curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh |
 - Official plugins build from the same clone and commit, so they always match Krabb.
 - `krabb update` fetches the branch and installs its newest commit when it builds on the
   installed one. After a rebase or a force push, the branch counts as diverged.
-- Edge never moves to another branch or channel, and the published channels never move to
-  edge. Uninstall Krabb and install it again from the channel you want, keeping your home.
+- Mainline and next never move to another channel, and the published channels never move to
+  them. Uninstall Krabb and install it again from the channel you want, keeping your home.
+- An installation from the retired edge channel on `main` or `next` becomes mainline or next.
 
 > [!WARNING]
-> CI does not test edge installations. They are a testing tool.
+> CI does not test mainline and next installations. They are a testing tool.
 
 ## Manual Download
 
@@ -392,11 +397,11 @@ Remove Krabb with the uninstall script for your system.
 | The background service, the `krabb` and `krabb-daemon` binaries, downloaded updates, and on Windows the `PATH` entry. | `KRABB_HOME`, with your plugins, settings, credentials, conversations, and recovery points, so installing again picks up where you left off. |
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.sh | sh
+curl -fsSL https://krabb.sh/uninstall.sh | sh
 ```
 
 ```powershell
-irm https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.ps1 | iex
+irm https://krabb.sh/uninstall.ps1 | iex
 ```
 
 Each release with attached installers also attaches its uninstallers, so you can run the one
@@ -414,11 +419,11 @@ To leave nothing of Krabb on the machine, purge it. It asks for confirmation fir
 `--yes`, or `-Yes` in PowerShell, to skip it in scripts.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.sh | sh -s -- --purge
+curl -fsSL https://krabb.sh/uninstall.sh | sh -s -- --purge
 ```
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/krabblab/krabb/main/uninstall.ps1))) -Purge
+& ([scriptblock]::Create((irm https://krabb.sh/uninstall.ps1))) -Purge
 ```
 
 | Purge Also Deletes | Purge Lists but Never Deletes |

@@ -1,0 +1,353 @@
+---
+/*
+ * Browser and computer use: two minimal windows in the terminal's style, a browser and a
+ * hidden desktop, where a pointer exports a file once the approval clears. Pure CSS: the
+ * loop pauses off screen and holds still for reduced motion.
+ */
+const points = [
+    { title: 'Isolated Chromium', desc: 'A clean profile for every session, reaching only the hosts you allow, through your proxy.' },
+    { title: 'A Desktop of Its Own', desc: 'Real apps on a hidden desktop: an X11 display on Linux, a hidden desktop on Windows, its own account on macOS.' },
+    { title: 'Under Your Approvals', desc: 'It sees through bounded screenshots, and every click and keystroke follows your approval policy.' },
+];
+---
+
+<section class="use later" aria-labelledby="computer-use" data-animate>
+    <div class="wrap split">
+        <div class="reveal stack">
+            <p class="eyebrow">Browser and Computer Use</p>
+            <h2 id="computer-use" class="display h2">Hands on the Web and the Desktop.</h2>
+            <p class="use-body">
+                When an API is not enough, Krabb opens a browser or a desktop app and does the work
+                itself, out of sight, on Linux, macOS, and Windows.
+            </p>
+            <ul class="use-points">
+                {points.map((point) => (
+                    <li>
+                        <h3 class="display use-title">{point.title}</h3>
+                        <p class="use-desc">{point.desc}</p>
+                    </li>
+                ))}
+            </ul>
+        </div>
+
+        <div class="reveal stage" aria-hidden="true">
+            <div class="term window desktop">
+                <div class="bar">
+                    <span class="dots"><i></i><i></i><i></i></span>
+                    <span class="bar-label">hidden desktop · :99</span>
+                </div>
+                <div class="desk">
+                    <div class="app">
+                        <div class="app-head">Billing</div>
+                        <div class="rows"><i></i><i></i><i></i><i></i></div>
+                    </div>
+                    <p class="shot">screenshot → model</p>
+                </div>
+            </div>
+
+            <div class="term window browser">
+                <div class="bar">
+                    <span class="dots"><i></i><i></i><i></i></span>
+                    <span class="address"><svg viewBox="0 0 12 14" width="10" height="12"><rect x="1" y="6" width="10" height="7" rx="1.5" fill="currentColor" /><path d="M3.5 6V4.5a2.5 2.5 0 0 1 5 0V6" fill="none" stroke="currentColor" stroke-width="1.6" /></svg>billing.example/invoices</span>
+                </div>
+                <div class="page">
+                    <div class="skeleton">
+                        <i class="w-60"></i>
+                        <i class="w-90"></i>
+                        <i class="w-75"></i>
+                    </div>
+                    <div class="actions">
+                        <span class="button">Export</span>
+                        <span class="approve">Approved</span>
+                        <svg class="pointer" viewBox="0 0 16 20" width="18" height="22"><path d="M1 1v15l4.2-3.8 2.9 6.3 2.6-1.2-2.9-6.1H14z" fill="#FF6F2C" stroke="#171B1E" stroke-width="1.2" stroke-linejoin="round" /></svg>
+                    </div>
+                    <p class="done">✓ Saved 14 invoices to the workspace</p>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<style>
+    .use-body {
+        font-size: 1.1875rem;
+        line-height: 1.6;
+    }
+
+    .use-points {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-m);
+        margin: var(--space-s) 0 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    .use-points li {
+        padding-left: var(--space-s);
+        border-left: 2px solid var(--coral);
+    }
+
+    .use-title {
+        margin: 0;
+        font-size: var(--step-1);
+    }
+
+    .use-desc {
+        margin: var(--space-3xs) 0 0;
+        color: var(--muted);
+        line-height: 1.6;
+    }
+
+    /* Two windows overlap like a small desk: the browser in front, the desktop behind. */
+    .stage {
+        position: relative;
+        min-height: 24rem;
+    }
+
+    /*
+     * It continues the protocols section above, so the gap between them is one section's
+     * padding, as above any other section, instead of two.
+     */
+    .split {
+        padding-top: 0;
+    }
+
+    /* Side by side, the windows lead, so this section mirrors the one above it. */
+    @media (min-width: 64rem) {
+        .stage {
+            order: -1;
+        }
+    }
+
+    .window {
+        position: absolute;
+        overflow: hidden;
+        box-shadow: 0 1.5rem 3rem rgb(0 0 0 / .25);
+    }
+
+    .desktop {
+        top: 0;
+        right: 0;
+        width: 72%;
+    }
+
+    .browser {
+        bottom: 0;
+        left: 0;
+        width: 78%;
+    }
+
+    .bar {
+        display: flex;
+        align-items: center;
+        gap: .75rem;
+        padding: .625rem .875rem;
+        border-bottom: 1px solid var(--term-line);
+    }
+
+    .dots {
+        display: flex;
+        gap: .375rem;
+    }
+
+    .dots i {
+        width: .5625rem;
+        height: .5625rem;
+        border-radius: 50%;
+        background: var(--term-line);
+    }
+
+    .bar-label {
+        color: var(--term-muted);
+        font-size: .75rem;
+    }
+
+    .address {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        gap: .5rem;
+        min-width: 0;
+        padding: .25rem .75rem;
+        border-radius: 999px;
+        background: #22292E;
+        color: var(--term-muted);
+        font-size: .75rem;
+        white-space: nowrap;
+        overflow: hidden;
+    }
+
+    .address svg {
+        flex: none;
+        color: var(--coral);
+    }
+
+    .desk {
+        position: relative;
+        height: 11rem;
+        padding: 1rem;
+        background:
+            radial-gradient(circle at 80% 20%, rgb(255 111 44 / .12), transparent 60%),
+            #1A1F23;
+    }
+
+    .app {
+        width: 62%;
+        border: 1px solid var(--term-line);
+        border-radius: .5rem;
+        background: var(--term);
+    }
+
+    .app-head {
+        padding: .375rem .625rem;
+        border-bottom: 1px solid var(--term-line);
+        font-size: .6875rem;
+        color: var(--term-ink);
+    }
+
+    .rows {
+        display: flex;
+        flex-direction: column;
+        gap: .4375rem;
+        padding: .625rem;
+    }
+
+    .rows i,
+    .skeleton i {
+        display: block;
+        height: .5rem;
+        border-radius: 999px;
+        background: var(--term-line);
+    }
+
+    .shot {
+        position: absolute;
+        right: 1rem;
+        top: .875rem;
+        margin: 0;
+        color: var(--coral);
+        font-size: .75rem;
+        animation: shot 6s infinite;
+    }
+
+    .page {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+        padding: 1.25rem;
+    }
+
+    .skeleton {
+        display: flex;
+        flex-direction: column;
+        gap: .625rem;
+    }
+
+    .w-60 { width: 60%; }
+    .w-90 { width: 90%; }
+    .w-75 { width: 75%; }
+
+    .actions {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: .75rem;
+    }
+
+    .button {
+        padding: .375rem .875rem;
+        border-radius: .5rem;
+        background: var(--coral);
+        color: #171B1E;
+        font-weight: 600;
+        font-size: .8125rem;
+        animation: press 6s infinite;
+    }
+
+    .approve {
+        padding: .25rem .625rem;
+        border: 1px solid var(--term-line);
+        border-radius: 999px;
+        color: var(--term-muted);
+        font-size: .75rem;
+        animation: approve 6s infinite;
+    }
+
+    .done {
+        margin: 0;
+        color: var(--coral);
+        font-size: .8125rem;
+        animation: done 6s infinite;
+    }
+
+    /* The pointer rests on the Export button and flies in from the page above it. */
+    .pointer {
+        position: absolute;
+        left: 2.6rem;
+        top: .9rem;
+        animation: point 6s infinite;
+    }
+
+    /* One six-second loop: move to Export, approval clears, click, file saved, rest. */
+    @keyframes point {
+        0%, 8% { transform: translate(12rem, -4.5rem); }
+        30%, 62% { transform: none; }
+        66% { transform: scale(.85); }
+        70%, 100% { transform: none; }
+    }
+
+    @keyframes approve {
+        0%, 38% { color: var(--term-muted); border-color: var(--term-line); }
+        44%, 100% { color: var(--coral); border-color: var(--coral); }
+    }
+
+    @keyframes press {
+        0%, 64% { transform: none; }
+        67% { transform: scale(.94); }
+        70%, 100% { transform: none; }
+    }
+
+    @keyframes done {
+        0%, 70% { opacity: 0; }
+        76%, 94% { opacity: 1; }
+        100% { opacity: 0; }
+    }
+
+    @keyframes shot {
+        0%, 12% { opacity: .25; }
+        18%, 30% { opacity: 1; }
+        40%, 100% { opacity: .25; }
+    }
+
+    .use[data-offscreen] :is(.pointer, .button, .approve, .done, .shot) {
+        animation-play-state: paused;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .pointer,
+        .button,
+        .approve,
+        .done,
+        .shot {
+            animation: none;
+        }
+
+        .approve {
+            color: var(--coral);
+            border-color: var(--coral);
+        }
+    }
+
+    @media (max-width: 30rem) {
+        .stage {
+            min-height: 22rem;
+        }
+
+        .desktop,
+        .browser {
+            width: 88%;
+        }
+    }
+</style>

@@ -1,0 +1,706 @@
+.card {
+    border: 1px solid var(--line);
+    border-radius: 1rem;
+    background: var(--card);
+    transition: translate .35s var(--ease-out), border-color .35s ease, box-shadow .35s ease;
+}
+
+/* A lifted card rises above its neighbours too, so nothing painted later covers its edge. */
+.lift {
+    position: relative;
+}
+
+.lift:hover,
+.lift:focus-visible {
+    z-index: 1;
+    translate: 0 -.25rem;
+    border-color: var(--coral);
+    box-shadow: 0 18px 40px -24px rgba(255, 111, 44, .55);
+}
+
+.btn {
+    display: inline-flex;
+    align-items: center;
+    gap: .625rem;
+    min-height: 3rem;
+    padding: 0 1.375rem;
+    border-radius: .75rem;
+    font-weight: 600;
+    font-size: 1rem;
+    border: 0;
+    background: transparent;
+    cursor: var(--cursor-pointer);
+    transition: transform .2s ease, box-shadow .25s ease, background-color .2s ease, border-color .2s ease;
+}
+
+.btn:hover {
+    transform: translateY(-2px);
+}
+
+.btn-primary {
+    background: var(--coral);
+    color: var(--slate) !important;
+    box-shadow: 0 10px 30px -12px rgba(255, 111, 44, .7);
+}
+
+.btn-ghost {
+    border: 1px solid var(--line2);
+    color: var(--ink) !important;
+}
+
+.btn-ghost:hover {
+    border-color: var(--coral);
+}
+
+.btn-sm {
+    min-height: 2.75rem;
+    padding: 0 1rem;
+    font-size: .9375rem;
+}
+
+.btn-link {
+    padding: 0;
+    color: var(--accent);
+}
+
+/* An SVG arrow, since the text arrow sits off-centre in Inter. */
+/* Arrow.astro: it sits on the text's middle and nudges the way it points on hover. */
+.arrow {
+    display: inline-flex;
+    vertical-align: -.15em;
+    transition: transform .25s ease;
+}
+
+a:hover .arrow-back {
+    transform: translateX(-.25rem);
+}
+
+:is(a, .btn):hover .arrow:not(.arrow-back) {
+    transform: translateX(.25rem);
+}
+
+.pill {
+    padding: .25rem .625rem;
+    border-radius: 999px;
+    border: 1px solid var(--coral);
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: .75rem;
+    font-weight: 600;
+}
+
+.meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .75rem;
+    font-size: .875rem;
+    color: var(--muted);
+}
+
+.nav-link {
+    background: linear-gradient(var(--coral), var(--coral)) 0 100% / 0 2px no-repeat;
+    padding-bottom: .1875rem;
+    color: var(--body);
+    transition: background-size .3s ease, color .2s ease;
+}
+
+.nav-link:hover,
+.nav-link[aria-current="page"] {
+    background-size: 100% 2px;
+    color: var(--ink);
+}
+
+.nav-link[aria-current="page"] {
+    font-weight: 600;
+}
+
+/* Terminal surfaces stay dark in both themes, as in the design. */
+.term {
+    border: 1px solid var(--term-line);
+    border-radius: 1rem;
+    background: var(--term);
+    color: var(--term-ink);
+    font-family: var(--font-mono);
+    font-size: .875rem;
+    line-height: 1.8;
+}
+
+.term p {
+    margin: 0;
+}
+
+.prompt {
+    color: var(--coral);
+    font-weight: 600;
+}
+
+.term .faint {
+    color: var(--term-muted);
+}
+
+.caret::after {
+    content: "";
+    display: inline-block;
+    width: .5rem;
+    height: 1.1em;
+    margin-left: .25rem;
+    vertical-align: -.1875rem;
+    background: var(--coral);
+    animation: blink 1s steps(1) infinite;
+}
+
+/* Copy buttons and the shared copy feedback. */
+.copy {
+    flex: none;
+    min-width: 2.75rem;
+    min-height: 2.25rem;
+    padding: 0 .75rem;
+    border: 1px solid var(--term-line);
+    border-radius: .5rem;
+    background: transparent;
+    color: var(--coral);
+    font-family: var(--font-body);
+    font-size: .8125rem;
+    font-weight: 600;
+    cursor: var(--cursor-pointer);
+}
+
+.copy:hover {
+    border-color: var(--coral);
+}
+
+:root:not(.js) .copy {
+    display: none;
+}
+
+/* Code blocks from Markdown. */
+.code,
+.term-box {
+    margin: 0 0 1.125rem;
+    border: 1px solid var(--term-line);
+    border-radius: .875rem;
+    background: var(--term);
+    overflow: hidden;
+}
+
+.code-bar,
+.tabs-bar {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    min-height: 2.75rem;
+    padding-inline: 1rem .5rem;
+    border-bottom: 1px solid var(--term-line);
+}
+
+.code-lang {
+    font-size: .75rem;
+    color: var(--term-muted);
+    letter-spacing: .04em;
+}
+
+.code-bar .copy,
+.tabs-bar .copy {
+    margin-left: auto;
+}
+
+.code pre,
+.term-box pre {
+    margin: 0;
+    padding: 1.125rem 1.25rem;
+    overflow-x: auto;
+    background: transparent !important;
+    font-family: var(--font-mono);
+    font-size: .8438rem;
+    line-height: 1.7;
+    color: var(--term-ink);
+}
+
+.code pre code,
+.term-box pre code {
+    padding: 0;
+    background: none;
+    color: inherit;
+    font-size: inherit;
+}
+
+/* Tabs: both panels show stacked without JavaScript; with it, only the selected one. */
+.tabs-bar {
+    padding-left: 0;
+}
+
+.tab-list {
+    display: flex;
+}
+
+.tab-list [role="tab"] {
+    min-height: var(--tap);
+    padding: 0 clamp(.625rem, .3rem + 1.6vw, 1.125rem);
+    white-space: nowrap;
+    border: 0;
+    background: transparent;
+    color: var(--term-muted);
+    font-family: var(--font-body);
+    font-size: .8438rem;
+    font-weight: 600;
+    cursor: var(--cursor-pointer);
+    transition: color .2s ease, box-shadow .25s ease;
+}
+
+.tab-list [role="tab"][aria-selected="true"] {
+    color: var(--term-ink);
+    box-shadow: inset 0 -2px 0 var(--coral);
+}
+
+.tab-label {
+    margin: 0;
+    padding: .75rem 1.25rem 0;
+    font-family: var(--font-body);
+    font-size: .7812rem;
+    font-weight: 600;
+    color: var(--term-muted);
+}
+
+:root:not(.js) .tabs-bar {
+    display: none;
+}
+
+:root.js .tab-label {
+    display: none;
+}
+
+:root.js .tab-panel:not(.on) {
+    display: none;
+}
+
+:root:not(.js) .tab-panel + .tab-panel {
+    border-top: 1px solid var(--term-line);
+}
+
+/* Callouts: the design's info box, also used for GitHub alerts. */
+.callout {
+    display: flex;
+    gap: .875rem;
+    align-items: flex-start;
+    margin: 0 0 1.125rem;
+    padding: 1.125rem 1.25rem;
+    border: 1px solid var(--line);
+    border-radius: 1rem;
+    background: var(--card);
+}
+
+.callout > svg {
+    flex: none;
+    margin-top: .1875rem;
+    color: var(--accent);
+}
+
+.callout-warning,
+.callout-caution {
+    border-color: var(--coral);
+}
+
+.callout-body > :last-child {
+    margin-bottom: 0;
+}
+
+.prose .callout-body p {
+    font-size: .9688rem;
+    line-height: 1.65;
+}
+
+.callout-title {
+    font-weight: 600;
+    color: var(--ink);
+}
+
+.prose .callout-title {
+    margin-bottom: .25rem;
+}
+
+/* Tables scroll inside their own box. */
+.table {
+    overflow-x: auto;
+    margin: 0 0 1.125rem;
+    border: 1px solid var(--line);
+    border-radius: .75rem;
+}
+
+.table table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: .9375rem;
+}
+
+.table th,
+.table td {
+    padding: .75rem .875rem;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+    vertical-align: top;
+}
+
+.table th {
+    font-weight: 600;
+    color: var(--ink);
+    background: var(--bg2);
+}
+
+.table .align-center {
+    text-align: center;
+}
+
+.table .align-right {
+    text-align: right;
+}
+
+.table tr:last-child td {
+    border-bottom: 0;
+}
+
+/* Long-form text: docs guides and posts. */
+.prose {
+    overflow-wrap: break-word;
+}
+
+.prose p {
+    margin: 0 0 1.125rem;
+    font-size: 1.0312rem;
+    line-height: 1.75;
+}
+
+/* A root document, such as the privacy policy, keeps its title in the text. */
+.prose h1 {
+    font-family: var(--font-display);
+    letter-spacing: -0.025em;
+    color: var(--ink);
+    font-size: clamp(2.25rem, 3.6vw, 3.25rem);
+    line-height: 1.1;
+    margin: 0 0 .875rem;
+}
+
+.prose h2 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+    color: var(--ink);
+    font-size: 1.75rem;
+    line-height: 1.2;
+    margin: 3rem 0 .875rem;
+}
+
+.prose h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.015em;
+    color: var(--ink);
+    font-size: 1.3125rem;
+    line-height: 1.3;
+    margin: 2.25rem 0 .75rem;
+}
+
+.prose h4 {
+    color: var(--ink);
+    font-size: 1.0625rem;
+    margin: 1.75rem 0 .625rem;
+}
+
+.prose :is(h2, h3, h4) a {
+    color: inherit;
+}
+
+/* Links in running text carry an underline, so colour is never their only sign. */
+.prose :is(p, li, td) a {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: .1875rem;
+    text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+}
+
+.prose :is(p, li, td) a:hover {
+    text-decoration-color: currentColor;
+}
+
+.prose :not(pre) > code {
+    font-family: var(--font-mono);
+    font-size: .9em;
+    padding: 2px .375rem;
+    border-radius: .375rem;
+    background: var(--bg2);
+    color: var(--ink);
+}
+
+.prose :is(ul, ol) {
+    margin: 0 0 1.125rem;
+    padding-left: 1.375rem;
+    font-size: 1.0312rem;
+    line-height: 1.75;
+}
+
+.prose li > :is(ul, ol) {
+    margin-bottom: 0;
+}
+
+.prose li > p {
+    margin-bottom: .5rem;
+}
+
+.prose blockquote {
+    margin: 0 0 1.125rem;
+    padding-left: 1.125rem;
+    border-left: 2px solid var(--line2);
+}
+
+.prose img {
+    border-radius: .75rem;
+}
+
+.prose hr {
+    margin: 2.5rem 0;
+    border: 0;
+    border-top: 1px solid var(--line);
+}
+
+/* Back to top: scroller.ts shows it and fills its ring with the reading progress. */
+.totop {
+    position: fixed;
+    right: max(1.75rem, env(safe-area-inset-right));
+    bottom: max(1.75rem, env(safe-area-inset-bottom));
+    z-index: 30;
+    width: 3.25rem;
+    height: 3.25rem;
+    border-radius: 50%;
+    border: 1px solid var(--line2);
+    background: var(--card);
+    color: var(--ink);
+    display: grid;
+    place-items: center;
+    box-shadow: 0 12px 30px -14px rgba(0, 0, 0, .5);
+    transition: border-color .2s ease, translate .3s var(--ease-out);
+}
+
+.totop:hover {
+    border-color: var(--coral);
+    translate: 0 -.1875rem;
+    color: var(--ink);
+}
+
+/* The ring sits on the button's border, so it overrides the global SVG max-width. */
+.totop .ring {
+    position: absolute;
+    inset: -1px;
+    width: 3.375rem;
+    height: 3.375rem;
+    max-width: none;
+    transform: rotate(-90deg);
+}
+
+.totop .ring circle {
+    stroke-dasharray: 157.08;
+    stroke-dashoffset: calc(9.8175rem * (1 - var(--progress, 0)));
+}
+
+.totop .arrowup {
+    transition: transform .25s ease;
+}
+
+.totop:hover .arrowup {
+    transform: translateY(-2px);
+}
+
+/* scroller.ts marks the page once it has scrolled far enough for a way back to be useful. */
+:root.js .totop {
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(1rem) scale(.9);
+    transition: opacity .25s ease, transform .3s var(--ease-out), visibility .3s, border-color .2s ease, translate .3s var(--ease-out);
+}
+
+:root.js[data-far] .totop {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+}
+
+@media (max-width: 45rem) {
+    .totop {
+        right: max(1rem, env(safe-area-inset-right));
+        bottom: max(1rem, env(safe-area-inset-bottom));
+    }
+}
+
+/* Top bars: loading on every page, reading progress on posts. */
+.loadbar,
+.readbar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: .1875rem;
+    z-index: 60;
+    background: var(--coral);
+    transform-origin: left;
+    transform: scaleX(0);
+    pointer-events: none;
+}
+
+.loadbar {
+    box-shadow: 0 0 12px rgba(255, 111, 44, .7);
+    animation: loadbar 1.1s var(--ease-out) forwards;
+}
+
+.readbar {
+    transform: scaleX(var(--progress, 0));
+}
+
+/* Theme switch. */
+.seg {
+    display: inline-flex;
+    padding: .1875rem;
+    border: 1px solid var(--line2);
+    border-radius: 999px;
+    gap: 2px;
+}
+
+.seg button {
+    width: 2.25rem;
+    height: 2.25rem;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--muted);
+    cursor: var(--cursor-pointer);
+    display: grid;
+    place-items: center;
+    transition: background-color .25s ease, color .25s ease;
+}
+
+/* Tightly packed controls keep their focus ring inside, so it never covers a neighbour. */
+.seg button:focus-visible,
+.tab-list [role="tab"]:focus-visible {
+    outline-offset: -2px;
+}
+
+.seg button:hover {
+    color: var(--ink);
+}
+
+/*
+ * The chosen theme shows from the html class the head script sets before the first paint, so
+ * a new page never flashes System first; theme.ts keeps aria-pressed in step for assistive tech.
+ */
+:root:not(.k-light, .k-dark) .seg [data-theme="system"],
+:root.k-light .seg [data-theme="light"],
+:root.k-dark .seg [data-theme="dark"] {
+    background: var(--coral);
+    color: var(--slate);
+}
+
+@media (max-width: 45rem) {
+    .seg button {
+        width: 2rem;
+        height: 2rem;
+    }
+}
+
+/* Once the page moves, the sticky headers turn to frosted glass over the content below. */
+.site-header,
+.docs-header {
+    transition: background-color .3s ease, box-shadow .3s ease;
+}
+
+:root[data-moved] :is(.site-header, .docs-header) {
+    background: color-mix(in srgb, var(--bg) 72%, transparent);
+    -webkit-backdrop-filter: blur(14px) saturate(1.6);
+    backdrop-filter: blur(14px) saturate(1.6);
+    box-shadow: 0 12px 30px -24px rgba(0, 0, 0, .6);
+}
+
+/*
+ * Even grids: whole rows only, so no card is ever left alone on a last row. Four items go
+ * four, two, or one across; three (or nine) go three or one across.
+ */
+.grid-4,
+.grid-3 {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--grid-gap, var(--space-m));
+}
+
+@media (min-width: 30rem) {
+    .grid-4 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (min-width: 48rem) {
+    .grid-3 {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@media (min-width: 64rem) {
+    .grid-4 {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
+
+/* A separator travels with the item after it, so a wrapped line never ends on a dot. */
+.meta-item {
+    white-space: nowrap;
+}
+
+/* The section a page belongs to, named beside the logo: Docs, Blog. */
+.section-tag {
+    display: inline-flex;
+    align-items: center;
+    min-height: 1.75rem;
+    padding: 0 .625rem;
+    border: 1px solid var(--line2);
+    border-radius: 999px;
+    font-size: var(--step--2);
+    font-weight: 600;
+    color: var(--muted);
+    transition: color .2s ease, border-color .2s ease;
+}
+
+.section-tag:hover {
+    border-color: var(--coral);
+    color: var(--ink);
+}
+
+@media (max-width: 25rem) {
+    .section-tag {
+        display: none;
+    }
+}
+
+/* The section heading size, shared by every page and component that opens a section. */
+.h2 {
+    font-size: clamp(2.25rem, 1.75rem + 1.6vw, 3.25rem);
+    line-height: 1;
+}
+
+/* A two-column section: copy beside its picture, stacking on narrow screens. */
+.split {
+    padding-block: var(--space-section);
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 26.25rem), 1fr));
+    gap: 4rem;
+    align-items: center;
+}
+
+.stack {
+    display: flex;
+    flex-direction: column;
+    gap: 1.125rem;
+}
+
+/*
+ * A section below the fold: the browser skips its style, layout, and paint until the reader
+ * nears it, which keeps the first load's main thread free. The size is a placeholder until the
+ * section has been rendered once, after which the browser remembers the real one.
+ */
+.later {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 50rem;
+}

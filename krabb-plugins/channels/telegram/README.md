@@ -4,7 +4,7 @@ The Telegram plugin receives messages with long polling and sends replies
 through the Bot API. Install it with:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh -s -- telegram
+curl -fsSL https://krabb.sh/install.sh | sh -s -- telegram
 ```
 
 - [Setup](#setup)

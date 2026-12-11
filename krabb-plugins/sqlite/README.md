@@ -3,7 +3,7 @@
 Install the released plugin with:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh -s -- sqlite
+curl -fsSL https://krabb.sh/install.sh | sh -s -- sqlite
 ```
 
 Set `KRABB_DB` to choose the database file. Otherwise, it is stored as

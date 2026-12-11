@@ -3,7 +3,7 @@
 Install the released plugin with:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh -s -- ollama
+curl -fsSL https://krabb.sh/install.sh | sh -s -- ollama
 ```
 
 The plugin supports local and cloud Ollama chat, images, tool calls, and streaming.

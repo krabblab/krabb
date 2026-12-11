@@ -1,0 +1,169 @@
+/* Every animation from the design stylesheet. Only transform, opacity and filter move. */
+
+/* The hero mark draws stem, then top arm, then bottom arm, done in about a second. */
+.mark-draw path {
+    stroke-dasharray: 420;
+    stroke-dashoffset: 420;
+    animation: draw .8s cubic-bezier(.6, 0, .2, 1) forwards;
+}
+
+.mark-draw path:nth-of-type(2) {
+    animation-delay: .12s;
+}
+
+.mark-draw path:nth-of-type(3) {
+    animation-delay: .24s;
+}
+
+.float {
+    animation: float 9s ease-in-out infinite;
+}
+
+.glow {
+    animation: glow 4s ease-in-out infinite;
+}
+
+.float.glow {
+    animation: float 9s ease-in-out infinite, glow 4s ease-in-out infinite;
+}
+
+.enter {
+    opacity: 0;
+    transform: translateY(1.125rem);
+    animation: rise .8s var(--ease-out) forwards;
+}
+
+.enter-1 { animation-delay: .1s; }
+.enter-2 { animation-delay: .22s; }
+.enter-3 { animation-delay: .34s; }
+.enter-4 { animation-delay: .46s; }
+.enter-5 { animation-delay: .58s; }
+
+.swipe {
+    background: linear-gradient(var(--coral), var(--coral)) 0 92% / 0% 10% no-repeat;
+    animation: swipe 1s .9s cubic-bezier(.6, 0, .2, 1) forwards;
+}
+
+.pulse {
+    position: relative;
+}
+
+.pulse::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: var(--coral);
+    animation: ping 2s ease-out infinite;
+}
+
+.t1 { animation-delay: .6s !important; }
+.t2 { animation-delay: 1.3s !important; }
+.t3 { animation-delay: 2s !important; }
+.t4 { animation-delay: 2.9s !important; }
+.t5 { animation-delay: 3.6s !important; }
+.t6 { animation-delay: 4.4s !important; }
+
+/*
+ * A little wider than the content, never the whole of an ultra-wide screen, with fades of a
+ * fixed width at both ends so the chips visibly come and go.
+ */
+.marquee {
+    --fade: clamp(2rem, 10%, 7rem);
+
+    width: 100%;
+    max-width: calc(var(--wrap) + 10rem);
+    margin-inline: auto;
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent);
+}
+
+.marquee-track {
+    display: flex;
+    gap: .75rem;
+    width: max-content;
+    animation: slide 48s linear infinite;
+}
+
+.marquee:hover .marquee-track,
+.marquee:focus-within .marquee-track,
+[data-paused] .marquee-track {
+    animation-play-state: paused;
+}
+
+/*
+ * Blocks rise in once the reader reaches them (reveal.ts adds .seen), and their lines draw
+ * after them. A scroll-linked timeline finished before anyone looked and Firefox lacks it.
+ */
+:root.js .reveal:not(.seen) {
+    opacity: 0;
+    transform: translateY(1.75rem);
+}
+
+.reveal.seen {
+    animation: rise .7s var(--ease-out) var(--d, 0s) both;
+}
+
+:root.js .grow {
+    transform-origin: left;
+    transform: scaleX(0);
+}
+
+.seen .grow {
+    animation: growx .8s var(--ease-out) calc(var(--d, 0s) + .25s) both;
+}
+
+
+/* Offscreen infinite animations pause, so idle CPU stays near zero. */
+[data-offscreen],
+[data-offscreen] * {
+    animation-play-state: paused !important;
+}
+
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes float { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-1.125rem) rotate(-2deg); } }
+@keyframes glow { 0%, 100% { filter: drop-shadow(0 0 0 rgba(255, 111, 44, 0)); } 50% { filter: drop-shadow(0 0 28px rgba(255, 130, 70, .45)); } }
+@keyframes rise { from { opacity: 0; transform: translateY(1.125rem); } to { opacity: 1; transform: none; } }
+@keyframes swipe { to { background-size: 100% 10%; } }
+@keyframes ping { from { transform: scale(1); opacity: .6; } to { transform: scale(2.6); opacity: 0; } }
+@keyframes typein { to { opacity: 1; } }
+@keyframes fadeline { from { opacity: 0; transform: translateY(.375rem); } to { opacity: 1; transform: none; } }
+@keyframes blink { 50% { opacity: 0; } }
+@keyframes slide { to { transform: translateX(-50%); } }
+@keyframes growx { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes loadbar { 0% { transform: scaleX(0); opacity: 1; } 55% { transform: scaleX(.82); opacity: 1; } 85% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }
+@keyframes slidein { from { transform: translateX(-100%); } to { transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation: none !important;
+        transition: none !important;
+    }
+
+    .enter,
+    .reveal,
+    .grow,
+    .rl {
+        opacity: 1 !important;
+        transform: none !important;
+    }
+
+    .loadbar {
+        display: none;
+    }
+
+    .mark-draw * {
+        stroke-dashoffset: 0 !important;
+    }
+
+    .swipe {
+        background-size: 100% 10%;
+    }
+
+    @view-transition {
+        navigation: none;
+    }
+}

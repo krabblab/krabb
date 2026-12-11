@@ -3,7 +3,7 @@
 Runner provides optional extended execution for background requests. Install it with:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh -s -- runner
+curl -fsSL https://krabb.sh/install.sh | sh -s -- runner
 ```
 
 The request classes are **fast**, **thoughtful**, and **background**. Minimal

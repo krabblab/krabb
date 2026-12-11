@@ -1,0 +1,4 @@
+.astro/
+.lighthouseci/
+playwright-report/
+test-results/

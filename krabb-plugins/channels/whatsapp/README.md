@@ -1,7 +1,7 @@
 This optional plugin uses the WhatsApp Cloud API. Install it with:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/krabblab/krabb/main/install.sh | sh -s -- whatsapp
+curl -fsSL https://krabb.sh/install.sh | sh -s -- whatsapp
 ```
 
 ## Setup

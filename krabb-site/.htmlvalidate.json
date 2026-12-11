@@ -1,0 +1,15 @@
+{
+    "extends": ["html-validate:recommended"],
+    "rules": {
+        "no-inline-style": "off",
+        "long-title": "off",
+        "attribute-boolean-style": "off",
+        "attribute-empty-style": "off",
+        "void-style": "off",
+        "no-trailing-whitespace": "off",
+        "doctype-style": "off",
+        "no-raw-characters": "off",
+        "prefer-native-element": ["error", { "exclude": ["listbox", "option"] }],
+        "valid-id": ["error", { "relaxed": true }]
+    }
+}

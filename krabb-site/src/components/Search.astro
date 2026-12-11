@@ -1,0 +1,283 @@
+---
+import Icon from './Icon.astro';
+import { drawPinch } from './pinch/draw.ts';
+
+import './pinch/pinch.css';
+
+interface Props {
+    /** The docs version results come from. */
+    version: string;
+    id?: string;
+    /** Inside the docs command palette, results list under the field instead of dropping down. */
+    palette?: boolean;
+}
+
+const { version, id = 'search', palette = false } = Astro.props;
+---
+<div class:list={['search', { palette }]} data-search data-version={version}>
+    <div class="field">
+        <Icon name="search" />
+        <label for={`${id}-input`} class="sr-only">Search the docs</label>
+        <input
+            id={`${id}-input`}
+            type="search"
+            placeholder="Search the docs"
+            autocomplete="off"
+            spellcheck="false"
+            aria-controls={`${id}-results`}
+            aria-describedby={`${id}-status`}
+            data-search-input
+        >
+        <button type="button" class="clear" data-search-clear aria-label="Clear the search" title="Clear (Esc)" hidden>
+            <Icon name="close" size={16} />
+        </button>
+    </div>
+    <div id={`${id}-results`} class="results" data-search-results hidden>
+        <div class="loading" data-search-loading hidden>
+            <div class="pinch" style="width:4rem" aria-hidden="true" set:html={drawPinch('searching')}></div>
+            <div class="skeleton" aria-hidden="true"><span></span><span></span><span></span></div>
+        </div>
+        <ol class="hits" data-search-hits></ol>
+        <div class="none" data-search-none hidden>
+            <div class="pinch none-pinch" style="width:4rem" aria-hidden="true" set:html={drawPinch('lost')}></div>
+            <p data-search-none-text data-template="No results for “{query}”."></p>
+            <p>Try the <a href="/docs/">docs home</a> or <a href="/docs/troubleshooting/">Troubleshooting</a>.</p>
+        </div>
+        <p class="error" data-search-error hidden>Search could not load. Reload the page to try again.</p>
+    </div>
+    <p id={`${id}-status`} class="sr-only" aria-live="polite" data-search-status data-template="{count} results."></p>
+</div>
+
+<style>
+    .search {
+        position: relative;
+        flex: 1 1 17.5rem;
+        max-width: 26.25rem;
+    }
+
+    .field {
+        display: flex;
+        align-items: center;
+        gap: .625rem;
+        min-height: 2.75rem;
+        padding: 0 .75rem;
+        border: 1px solid var(--line2);
+        border-radius: .625rem;
+        background: var(--bg2);
+        color: var(--muted);
+        font-size: .9062rem;
+    }
+
+    .field:focus-within {
+        border-color: var(--coral);
+    }
+
+    .clear {
+        display: grid;
+        place-items: center;
+        width: 2rem;
+        height: 2rem;
+        margin-right: -.375rem;
+        border: 0;
+        border-radius: .5rem;
+        background: transparent;
+        color: var(--muted);
+        cursor: var(--cursor-pointer);
+    }
+
+    .clear:hover {
+        color: var(--ink);
+        background: var(--card);
+    }
+
+    .clear:focus-visible {
+        outline-offset: -2px;
+    }
+
+    input {
+        flex: 1;
+        min-width: 0;
+        min-height: 2.5rem;
+        border: 0;
+        background: transparent;
+        color: var(--ink);
+        font: inherit;
+        outline: none;
+    }
+
+    /* The browser's blue clear button clashes with the palette; Backspace clears the field. */
+    input::-webkit-search-cancel-button {
+        -webkit-appearance: none;
+        appearance: none;
+    }
+
+    input::placeholder {
+        color: var(--muted);
+        opacity: 1;
+    }
+
+    .results {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: calc(100% + .375rem);
+        z-index: 20;
+        max-height: min(70vh, 32.5rem);
+        overflow-y: auto;
+        padding: .5rem;
+        border: 1px solid var(--line2);
+        border-radius: .75rem;
+        background: var(--card);
+        box-shadow: 0 18px 40px -20px rgba(0, 0, 0, .45);
+    }
+
+    .results[hidden],
+    [hidden] {
+        display: none !important;
+    }
+
+    .loading {
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+        padding: .5rem;
+    }
+
+    .skeleton {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: .5rem;
+    }
+
+    .skeleton span {
+        height: .625rem;
+        border-radius: .375rem;
+        background: var(--bg2);
+    }
+
+    .skeleton span:nth-child(2) {
+        width: 80%;
+    }
+
+    .skeleton span:nth-child(3) {
+        width: 55%;
+    }
+
+    /* Results sit apart, each with room around its text, so a focus ring never crowds it. */
+    .hits {
+        display: flex;
+        flex-direction: column;
+        gap: .375rem;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    .hits :global(a) {
+        display: block;
+        padding: .75rem .875rem;
+        border-radius: .625rem;
+        color: var(--body);
+    }
+
+    .hits :global(a:hover),
+    .hits :global(a:focus-visible) {
+        background: var(--bg2);
+        color: var(--ink);
+    }
+
+    /* The ring hugs the result, inside its highlight, instead of spilling past it. */
+    .hits :global(a:focus-visible) {
+        outline-offset: -2px;
+    }
+
+    .hits :global(.hit-title) {
+        display: block;
+        font-weight: 600;
+        color: var(--ink);
+    }
+
+    .hits :global(.hit-text) {
+        display: block;
+        margin-top: 2px;
+        font-size: .8438rem;
+        line-height: 1.5;
+    }
+
+    .hits :global(mark) {
+        background: rgba(255, 111, 44, .22);
+        color: inherit;
+    }
+
+    .none,
+    .error {
+        padding: .75rem;
+        font-size: .9062rem;
+        line-height: 1.6;
+    }
+
+    .error {
+        color: var(--ink);
+    }
+
+    .palette {
+        max-width: none;
+    }
+
+    .palette .field {
+        min-height: 3.25rem;
+        border-radius: .75rem;
+        font-size: 1rem;
+    }
+
+    /* In the palette, Pinch searches in the middle, above the placeholder lines. */
+    .palette .loading {
+        flex-direction: column;
+        gap: 1.125rem;
+        padding: 1.75rem .5rem 1.25rem;
+    }
+
+    .palette .loading :global(.pinch) {
+        width: 7.5rem !important;
+    }
+
+    .palette .skeleton {
+        width: min(100%, 26.25rem);
+        align-items: center;
+    }
+
+    .none-pinch {
+        display: none;
+    }
+
+    /* With no results, Pinch looks lost in the middle, the message under it. */
+    .palette .none {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: .375rem;
+        padding: 1.25rem .5rem .75rem;
+        text-align: center;
+    }
+
+    .palette .none :global(.none-pinch) {
+        display: block;
+        width: 7.5rem !important;
+        margin-bottom: .625rem;
+    }
+
+    .palette .results {
+        position: static;
+        margin-top: .75rem;
+        max-height: min(60vh, 30rem);
+        border: 0;
+        box-shadow: none;
+        padding: .25rem .375rem .25rem 0;
+        scrollbar-gutter: stable;
+    }
+</style>
+
+<script>
+    import '../scripts/search.ts';
+</script>

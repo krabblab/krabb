@@ -576,7 +576,7 @@ the newest one unless a version is given.
 | --- | --- |
 | Stable | Stable releases. |
 | Unstable | The newest release or release candidate from the GitHub release list. |
-| Edge | Fetches the recorded branch, and builds its newest commit when it builds on the installed one. Versions and channel switches are refused. |
+| Mainline and next | Fetch `main` or `next`, and build its newest commit when it builds on the installed one. Versions and channel switches are refused. |
 
 - Krabb records the channel at installation. One installed before that follows the channel
   its version implies.

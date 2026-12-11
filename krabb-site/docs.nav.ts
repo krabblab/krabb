@@ -1,0 +1,15 @@
+export interface NavGroup {
+    group: string;
+    slugs: string[];
+}
+
+export default [
+    { group: 'Getting Started', slugs: ['product', 'workflows', 'configuration', 'concepts'] },
+    { group: 'Using Krabb', slugs: ['providers', 'commands', 'tools', 'krabfile', 'media'] },
+    { group: 'Security', slugs: ['safety', 'access', 'authentication', 'sharing', 'security'] },
+    {
+        group: 'Operations',
+        slugs: ['storage', 'resources', 'single-board-computers', 'troubleshooting'],
+    },
+    { group: 'Reference', slugs: ['license'] },
+] satisfies NavGroup[];

@@ -7,6 +7,7 @@ Semantic Versioning.
 
 ### Added
 
+- Install and uninstall Krabb from krabb.sh, such as `curl -fsSL https://krabb.sh/install.sh | sh`.
 - Allow or forbid the provider's own web search per channel or client with `search`.
 - Collect a redacted diagnostic bundle for bug reports with `krabb doctor --bundle`.
 - Back up, verify, and restore Krabb with `krabb backup`, credentials sealed by a passphrase.
@@ -18,6 +19,7 @@ Semantic Versioning.
 - Save TUI replies after messages sent elsewhere while it reconnects, never over them.
 - Answer questions while background work runs, sized by `[concurrency]` presets.
 - Give slow local models the time they need.
+- Build Krabb from `main` or `next` with the mainline and next channels, which replace edge.
 - Cap daily tokens with `inference.day_tokens`.
 - Pause, resume, and cancel scheduled runs with `/task`; they continue after a restart.
 - Let API clients granted `commands` run read-only commands such as `/status`.

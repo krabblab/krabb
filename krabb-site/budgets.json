@@ -1,0 +1,26 @@
+{
+    "pages": {
+        "home": "/",
+        "audited": ["/", "/blog/", "/blog/welcome-krabb/", "/docs/workflows/", "/docs/safety/"]
+    },
+    "javascript": {
+        "home": 8192,
+        "other": 6144
+    },
+    "css": 18432,
+    "html": {
+        "home": 40960
+    },
+    "fonts": {
+        "files": 2,
+        "bytes": 71680
+    },
+    "lighthouse": {
+        "score": 1,
+        "largestContentfulPaint": 1500,
+        "cumulativeLayoutShift": 0,
+        "totalBlockingTime": 50
+    },
+    "renderer": 12288,
+    "ogImage": 307200
+}

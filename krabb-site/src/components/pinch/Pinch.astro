@@ -1,0 +1,30 @@
+---
+import { drawPinch } from './draw.ts';
+import { poses, type PoseName } from './poses.ts';
+
+import './pinch.css';
+
+interface Props {
+    pose?: PoseName;
+    /** 32, 48, 64, 96, 128, 150 or 256 pixels wide, or fluid; 32 px is the smallest. */
+    size?: 32 | 48 | 64 | 96 | 128 | 150 | 256 | 'fluid';
+    /** Name the pose for assistive technology when it carries meaning; otherwise hidden. */
+    meaningful?: boolean;
+    class?: string;
+}
+
+const { pose = 'resting', size = 128, meaningful = false, class: extra } = Astro.props;
+
+const label = `Pinch, the Krabb mascot, ${poses[pose].label}`;
+const attributes = meaningful ? `role="img" aria-label="${label}"` : 'aria-hidden="true"';
+const svg = drawPinch(pose).replace('<svg ', `<svg ${attributes} `);
+// In rem, so Pinch grows with the root size on ultra-wide screens.
+const width = size === 'fluid' ? undefined : `width:${size / 16}rem`;
+---
+<div class:list={['pinch', `pinch-${pose}`, extra]} style={width} data-animate set:html={svg}></div>
+
+
+<script>
+    import '../../scripts/offscreen.ts';
+    import '../../scripts/eyes.ts';
+</script>
