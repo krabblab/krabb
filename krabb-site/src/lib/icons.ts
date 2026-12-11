@@ -48,6 +48,38 @@ export function png(svg: string, width: number): Buffer {
     return new Resvg(svg, { fitTo: { mode: 'width', value: width } }).render().asPng();
 }
 
+/**
+ * A Windows icon file holding the app icon at each SIZE as PNG, which every reader since
+ * Windows Vista accepts. Browsers, feed readers, and shortcuts still ask for /favicon.ico.
+ */
+export function ico(sizes: number[]): Buffer {
+    const images = sizes.map((size) => png(brandSvg('krabb-app-icon'), size));
+    const header = Buffer.alloc(6 + 16 * images.length);
+
+    header.writeUInt16LE(0, 0);
+    header.writeUInt16LE(1, 2);
+    header.writeUInt16LE(images.length, 4);
+
+    let offset = header.length;
+
+    images.forEach((image, index) => {
+        const entry = 6 + 16 * index;
+        const size = sizes[index] ?? 0;
+
+        // A width or height of 256 is written as 0, as the format asks.
+        header.writeUInt8(size >= 256 ? 0 : size, entry);
+        header.writeUInt8(size >= 256 ? 0 : size, entry + 1);
+        header.writeUInt16LE(1, entry + 4);
+        header.writeUInt16LE(32, entry + 6);
+        header.writeUInt32LE(image.length, entry + 8);
+        header.writeUInt32LE(offset, entry + 12);
+
+        offset += image.length;
+    });
+
+    return Buffer.concat([header, ...images]);
+}
+
 /** A maskable icon keeps the mark inside the central safe zone on a full Coral square. */
 export function maskableSvg(): string {
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">'
