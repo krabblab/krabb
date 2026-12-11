@@ -60,6 +60,7 @@ Semantic Versioning.
 - Attachments no conversation names any longer are removed, so chats keep room for new ones.
 - A cron task at a fixed time runs once on days the clock changes, never twice or not at all.
 - A remote client's message that fails to start leaves no empty conversation behind.
+- Patches apply in a workspace inside a larger Git repository, and a refused patch shows Git's reason.
 
 ## [0.1.0] - 2026-12-05
 

@@ -1359,6 +1359,49 @@ async fn git_filters_require_shell_authorization_and_approval() {
 }
 
 #[tokio::test]
+async fn applies_patches_from_a_workspace_inside_a_repository() {
+    let repository = test_root("krabb-tools-nested-patch");
+    let root = repository.join("workspace");
+    let _ = fs::remove_dir_all(&repository);
+
+    fs::create_dir_all(&root).unwrap();
+    fs::write(repository.join("note.txt"), "outer\n").unwrap();
+    fs::write(root.join("note.txt"), "before\n").unwrap();
+
+    assert!(git(&["init".into()], &repository).await.unwrap().status.success());
+
+    let patch = "diff --git a/note.txt b/note.txt\n--- a/note.txt\n+++ b/note.txt\n@@ -1 +1 @@\n-before\n+after\n";
+    let from_top = patch.replace(" a/", " a/workspace/").replace(" b/", " b/workspace/");
+
+    // Read from the repository's top, this path would name the workspace's own note.
+
+    assert!(!apply(&root, &from_top, true).await.unwrap().status.success());
+    assert!(patch_paths(&policy(&root), patch).is_ok());
+
+    let applied = apply(&root, patch, false).await.unwrap();
+
+    assert!(applied.status.success(), "{}", String::from_utf8_lossy(&applied.stderr));
+    assert_eq!(fs::read_to_string(root.join("note.txt")).unwrap(), "after\n");
+    assert_eq!(fs::read_to_string(repository.join("note.txt")).unwrap(), "outer\n");
+
+    fs::remove_dir_all(repository).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_program_that_stops_reading_its_input_reports_its_own_error() {
+    let mut command = tokio::process::Command::new("sh");
+
+    command.args(["-c", "echo refused >&2; exit 3"]);
+
+    let input = vec![b'x'; 4 * 1024 * 1024];
+    let output = super::capture(command, Some(&input), super::Group::Child).await.unwrap();
+
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(String::from_utf8_lossy(&output.stderr).trim(), "refused");
+}
+
+#[tokio::test]
 async fn applies_approved_patches() {
     let root = test_root("krabb-tools-patch");
     let _ = fs::remove_dir_all(&root);

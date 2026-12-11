@@ -83,6 +83,13 @@ pub(super) async fn apply_at(
         command.arg("--check");
     }
 
+    // In a sub-folder of a repository Git reads patch paths from the repository's top and
+    // skips any outside the folder, so the paths checked against the workspace would not be
+    // the ones written. Stopping discovery above the workspace makes Git read them from it.
+    if let Some(parent) = root.parent() {
+        command.env("GIT_CEILING_DIRECTORIES", parent);
+    }
+
     command
         .arg("-")
         .current_dir(root)

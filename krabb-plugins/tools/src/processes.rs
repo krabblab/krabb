@@ -75,8 +75,20 @@ pub(super) async fn capture(
             std::io::Error::new(std::io::ErrorKind::BrokenPipe, "Process has no stdin.")
         })?;
 
-        pipe.write_all(input).await?;
-        pipe.shutdown().await?;
+        let written = match pipe.write_all(input).await {
+            Ok(()) => pipe.shutdown().await,
+            Err(error) => Err(error),
+        };
+
+        drop(pipe);
+
+        // A program may exit before reading all its input, as `git apply` does on a patch it
+        // refuses; its status and error text then say why, which a closed pipe does not.
+        if let Err(error) = written
+            && error.kind() != std::io::ErrorKind::BrokenPipe
+        {
+            return Err(error);
+        }
     }
 
     let stdout = child.stdout.take().ok_or_else(|| {
