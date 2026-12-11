@@ -106,7 +106,6 @@ struct ComputerState {
     display: Option<String>,
     /// Whether the session opened on the hidden desktop, which it may never leave for the real
     /// one.
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
     isolated: bool,
     #[cfg(target_os = "linux")]
     server: Option<Child>,
@@ -665,18 +664,32 @@ fn owned_display<'a>(
 ) -> krabb_core::Result<&'a str> {
     owned(state, owner, arguments)?;
 
+    acting_display(state, hidden_active())
+}
+
+/// The display STATE's session acts on, refused for a session opened on the hidden desktop
+/// once HIDDEN says that desktop is gone.
+fn acting_display(state: &ComputerState, hidden: bool) -> krabb_core::Result<&str> {
     // Every desktop call routes to the real desktop once the hidden one is gone, so a session
     // opened on the hidden one stops here instead.
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    if !reachable(state.isolated, hidden::active()) {
+    if !reachable(state.isolated, hidden) {
         return Err(denied("The isolated desktop closed, so open the session again."));
     }
 
     state.display.as_deref().ok_or_else(|| denied("Computer session is closed."))
 }
 
+/// Whether a hidden desktop is open for the session.
+fn hidden_active() -> bool {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    return hidden::active();
+
+    // Linux isolates on a display of its own and never opens a session as `isolated`.
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    true
+}
+
 /// Whether a session may still act: one opened ISOLATED only while its HIDDEN desktop is open.
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 fn reachable(isolated: bool, hidden: bool) -> bool {
     !isolated || hidden
 }
@@ -1599,6 +1612,10 @@ fn tool_specs() -> Vec<ToolSpec> {
 
 #[cfg(test)]
 mod reach {
+    use serde_json::json;
+
+    use super::{ComputerState, acting_display, owned};
+
     #[test]
     fn an_isolated_session_never_reaches_the_real_desktop() {
         assert!(super::reachable(true, true));
@@ -1607,13 +1624,34 @@ mod reach {
         assert!(super::reachable(false, false));
         assert!(super::reachable(false, true));
     }
+
+    #[test]
+    fn a_session_that_cannot_act_can_still_be_closed() {
+        let mut state = ComputerState::default();
+        let session = json!({"session_id":"session-a"});
+
+        state.owner = Some("owner-a".into());
+        state.session_id = Some("session-a".into());
+        state.display = Some("1280x800".into());
+        state.isolated = true;
+
+        assert!(acting_display(&state, false).is_err());
+        assert!(owned(&state, "owner-a", &session).is_ok());
+        assert!(owned(&state, "owner-b", &session).is_err());
+
+        assert_eq!(acting_display(&state, true).unwrap(), "1280x800");
+
+        state.isolated = false;
+
+        assert_eq!(acting_display(&state, false).unwrap(), "1280x800");
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::{
         COORDINATE_LIMIT, ComputerState, InputRelease, SESSION_IDLE, TEST_COMMAND_DIRECTORY,
-        bounded_integer, close, mouse_button, open_host, open_with_config, owned, owned_display,
+        bounded_integer, close, mouse_button, open_host, open_with_config, owned_display,
         tool_specs, valid_display, valid_key,
     };
 
@@ -1725,18 +1763,6 @@ mod tests {
 
         assert!(owned_display(&state, "owner-a", &json!({"session_id":"session-b"})).is_err());
         assert!(owned_display(&state, "owner-b", &json!({"session_id":"session-a"})).is_err());
-    }
-
-    #[test]
-    fn a_session_that_cannot_act_can_still_be_closed() {
-        let mut state = ComputerState::default();
-
-        state.owner = Some("owner-a".into());
-        state.session_id = Some("session-a".into());
-
-        assert!(owned(&state, "owner-a", &json!({"session_id":"session-a"})).is_ok());
-        assert!(owned(&state, "owner-b", &json!({"session_id":"session-a"})).is_err());
-        assert!(owned_display(&state, "owner-a", &json!({"session_id":"session-a"})).is_err());
     }
 
     #[tokio::test]
