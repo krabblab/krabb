@@ -817,3 +817,356 @@ async fn the_connection_test_reads_the_phone_number_with_the_token() {
 
     assert!(super::check_with(&client, &graph, "1234", "bad").await.is_err());
 }
+
+fn test_app() -> App {
+    App {
+        client: test_client(),
+        queue: std::sync::Arc::new(tokio::sync::Mutex::new(Inbox::default())),
+    }
+}
+
+fn media_root_for(name: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("krabb-whatsapp-{name}-{}", std::process::id()));
+
+    let _ = std::fs::remove_dir_all(&root);
+
+    std::fs::create_dir_all(&root).unwrap();
+
+    root
+}
+
+/// An address that refuses connections, because its listener is already gone.
+async fn refused_address() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+
+    format!("http://{}", listener.local_addr().unwrap())
+}
+
+/// Answers one connection per RESPONSE in turn and returns every request it read.
+async fn serve(
+    responses: Vec<(&'static str, Vec<u8>)>,
+) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+
+    let served = tokio::spawn(async move {
+        let mut requests = Vec::new();
+
+        for (status, body) in responses {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = Vec::new();
+            let mut chunk = [0; 8192];
+
+            // The body follows the headers, so read until Content-Length bytes have arrived.
+            loop {
+                let read = socket.read(&mut chunk).await.unwrap();
+
+                buffer.extend_from_slice(&chunk[..read]);
+
+                let text = String::from_utf8_lossy(&buffer).to_ascii_lowercase();
+
+                let Some(end) = text.find("\r\n\r\n") else {
+                    if read == 0 {
+                        break;
+                    }
+
+                    continue;
+                };
+
+                let length = text
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: "))
+                    .and_then(|value| value.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+
+                if read == 0 || buffer.len() >= end + 4 + length {
+                    break;
+                }
+            }
+
+            let header = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+
+            socket.write_all(header.as_bytes()).await.unwrap();
+            socket.write_all(&body).await.unwrap();
+            requests.push(String::from_utf8_lossy(&buffer).into_owned());
+        }
+
+        requests
+    });
+
+    (address, served)
+}
+
+fn media_files(root: &std::path::Path) -> usize {
+    std::fs::read_dir(root).unwrap().count()
+}
+
+#[tokio::test]
+async fn media_uris_must_name_a_plain_media_id() {
+    let app = test_app();
+
+    for uri in [
+        "whatsapp://media/".to_owned(),
+        "whatsapp://media/../secret".to_owned(),
+        "whatsapp://media/id with space".to_owned(),
+        format!("whatsapp://media/{}", "a".repeat(257)),
+    ] {
+        let error = call(&app, Request::call(1, "media", json!({"uri": uri}))).await.unwrap_err();
+
+        assert!(error.to_string().contains("WhatsApp media URI is invalid"), "{uri}: {error}");
+    }
+}
+
+#[tokio::test]
+async fn media_downloads_report_each_provider_failure_without_storing_a_file() {
+    let root = media_root_for("media-failures");
+
+    let app = test_app();
+
+    let refused = refused_address().await;
+
+    let error = media_at(&app, "media-1", "token", &refused, &root, |_| true).await.unwrap_err();
+
+    assert!(error.to_string().contains("WhatsApp media lookup failed: "), "{error}");
+
+    let (missing, _) = serve(vec![("404 Not Found", b"{}".to_vec())]).await;
+
+    let error = media_at(&app, "media-1", "token", &missing, &root, |_| true).await.unwrap_err();
+
+    assert!(error.to_string().ends_with("WhatsApp media lookup failed."), "{error}");
+
+    let (garbled, _) = serve(vec![("200 OK", b"not json".to_vec())]).await;
+
+    let error = media_at(&app, "media-1", "token", &garbled, &root, |_| true).await.unwrap_err();
+
+    assert!(error.to_string().contains("WhatsApp media response failed"), "{error}");
+
+    let (foreign, _) =
+        serve(vec![("200 OK", br#"{"url":"https://example.com/file"}"#.to_vec())]).await;
+
+    let error = media_at(&app, "media-1", "token", &foreign, &root, allowed_url).await.unwrap_err();
+
+    assert!(error.to_string().contains("WhatsApp media URL is invalid"), "{error}");
+
+    let gone = refused_address().await;
+
+    let (lookup, _) =
+        serve(vec![("200 OK", format!(r#"{{"url":"{gone}/file"}}"#).into_bytes())]).await;
+
+    let error = media_at(&app, "media-1", "token", &lookup, &root, |_| true).await.unwrap_err();
+
+    assert!(error.to_string().contains("WhatsApp media download failed: "), "{error}");
+
+    let (download, _) = serve(vec![("500 Internal Server Error", b"{}".to_vec())]).await;
+
+    let (lookup, _) =
+        serve(vec![("200 OK", format!(r#"{{"url":"{download}/file"}}"#).into_bytes())]).await;
+
+    let error = media_at(&app, "media-1", "token", &lookup, &root, |_| true).await.unwrap_err();
+
+    assert!(error.to_string().ends_with("WhatsApp media download failed."), "{error}");
+    assert_eq!(media_files(&root), 0);
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn attachments_must_be_readable_files_inside_the_media_root() {
+    let root = media_root_for("attachment-root");
+    let outside = media_root_for("attachment-outside");
+    let app = test_app();
+
+    std::fs::write(outside.join("secret.txt"), b"secret").unwrap();
+    std::fs::create_dir(root.join("folder")).unwrap();
+
+    let send = |uri: String, root: std::path::PathBuf| {
+        let app = &app;
+
+        async move {
+            send_media_at(
+                app,
+                "http://127.0.0.1:9",
+                "token",
+                "123",
+                &uri,
+                "document",
+                None,
+                Some("note.txt"),
+                "phone",
+                &root,
+            )
+            .await
+            .unwrap_err()
+            .to_string()
+        }
+    };
+
+    let cases = [
+        ("https://example.com/note.txt".to_owned(), root.clone(), "attachment URI is invalid"),
+        (
+            format!("file://{}", root.join("note.txt").display()),
+            root.join("missing"),
+            "media root is unavailable",
+        ),
+        (
+            format!("file://{}", root.join("note.txt").display()),
+            root.clone(),
+            "attachment is unavailable",
+        ),
+        (
+            format!("file://{}", outside.join("secret.txt").display()),
+            root.clone(),
+            "leaves the media root",
+        ),
+        (
+            format!(
+                "file://{}/../{}/secret.txt",
+                root.display(),
+                outside.file_name().unwrap().to_str().unwrap()
+            ),
+            root.clone(),
+            "leaves the media root",
+        ),
+        (format!("file://{}", root.join("folder").display()), root.clone(), "could not be read"),
+    ];
+
+    for (uri, media_root, expected) in cases {
+        let error = send(uri.clone(), media_root).await;
+
+        assert!(error.contains(expected), "{uri}: {error}");
+    }
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(outside.join("secret.txt"), root.join("link.txt")).unwrap();
+
+        let error = send(format!("file://{}", root.join("link.txt").display()), root.clone()).await;
+
+        assert!(error.contains("leaves the media root"), "{error}");
+    }
+
+    let _ = std::fs::remove_dir_all(root);
+
+    let _ = std::fs::remove_dir_all(outside);
+}
+
+#[tokio::test]
+async fn oversized_or_mistyped_attachments_are_refused_before_upload() {
+    let root = media_root_for("attachment-limits");
+    let app = test_app();
+    let large = root.join("large.bin");
+    let small = root.join("small.txt");
+
+    std::fs::File::create(&large).unwrap().set_len(MEDIA_LIMIT as u64 + 1).unwrap();
+    std::fs::write(&small, b"note").unwrap();
+
+    let error = send_media_at(
+        &app,
+        "http://127.0.0.1:9",
+        "token",
+        "123",
+        &format!("file://{}", large.display()),
+        "document",
+        None,
+        None,
+        "phone",
+        &root,
+    )
+    .await
+    .unwrap_err();
+
+    assert!(error.to_string().contains("attachment is too large"), "{error}");
+
+    let error = send_media_at(
+        &app,
+        "http://127.0.0.1:9",
+        "token",
+        "123",
+        &format!("file://{}", small.display()),
+        "document",
+        Some("not a mime type"),
+        None,
+        "phone",
+        &root,
+    )
+    .await
+    .unwrap_err();
+
+    assert!(error.to_string().contains("MIME type is invalid"), "{error}");
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn uploads_report_provider_failures_and_send_images_and_audio_by_media_id() {
+    let root = media_root_for("upload-failures");
+    let app = test_app();
+    let path = root.join("photo");
+
+    std::fs::write(&path, b"pixels").unwrap();
+
+    let uri = format!("file://{}", path.display());
+
+    let upload = |base: String, kind: &'static str| {
+        let app = &app;
+        let uri = uri.clone();
+        let root = root.clone();
+
+        async move {
+            send_media_at(app, &base, "token", "123", &uri, kind, None, None, "phone", &root).await
+        }
+    };
+
+    let error = upload(refused_address().await, "image").await.unwrap_err();
+
+    assert!(error.to_string().contains("WhatsApp upload failed: "), "{error}");
+
+    let (garbled, _) = serve(vec![("200 OK", b"not json".to_vec())]).await;
+    let error = upload(garbled, "image").await.unwrap_err();
+
+    assert!(error.to_string().contains("WhatsApp upload response failed"), "{error}");
+
+    let (anonymous, _) = serve(vec![("200 OK", b"{}".to_vec())]).await;
+    let error = upload(anonymous, "image").await.unwrap_err();
+
+    assert!(error.to_string().contains("returned no media ID"), "{error}");
+
+    for kind in ["image", "audio"] {
+        let (base, served) = serve(vec![
+            ("200 OK", br#"{"id":"media-9"}"#.to_vec()),
+            ("200 OK", br#"{"messages":[{"id":"sent"}]}"#.to_vec()),
+        ])
+        .await;
+
+        let sent = upload(base, kind).await.unwrap();
+
+        assert_eq!(sent["messages"][0]["id"], "sent");
+
+        let requests = served.await.unwrap();
+
+        assert!(requests[0].starts_with("POST /phone/media "), "{}", requests[0]);
+        assert!(requests[0].contains("filename=\"attachment.bin\""), "{}", requests[0]);
+
+        let message = requests[1].split("\r\n\r\n").nth(1).unwrap();
+        let message: serde_json::Value = serde_json::from_str(message).unwrap();
+
+        assert_eq!(message["type"], kind);
+        assert_eq!(message[kind]["id"], "media-9");
+        assert_eq!(message["to"], "123");
+    }
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn a_successful_graph_reply_that_is_not_json_is_an_error() {
+    let app = test_app();
+    let (base, _) = serve(vec![("200 OK", b"<html>".to_vec())]).await;
+
+    let error = graph(&app, &base, "token", json!({})).await.unwrap_err();
+
+    assert!(error.to_string().contains("WhatsApp response failed"), "{error}");
+}
