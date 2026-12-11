@@ -780,3 +780,229 @@ fn database_files_are_private() {
     assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn cli_data_commands_map_every_subcommand_and_reject_malformed_arguments() {
+    let cases: &[(&[&str], serde_json::Value)] = &[
+        (&["database", "list"], json!({"operation": "list_databases"})),
+        (
+            &["database", "create", "crm"],
+            json!({"operation": "create_database", "database": "crm"}),
+        ),
+        (&["database", "drop", "crm"], json!({"operation": "drop_database", "database": "crm"})),
+        (&["table", "list", "crm"], json!({"operation": "list_tables", "database": "crm"})),
+        (
+            &["table", "describe", "crm", "people"],
+            json!({"operation": "describe_table", "database": "crm", "table": "people"}),
+        ),
+        (
+            &["table", "drop", "crm", "people"],
+            json!({"operation": "drop_table", "database": "crm", "table": "people"}),
+        ),
+        (
+            &["insert", "crm", "people", "{\"name\":\"Ada\"}"],
+            json!({"operation": "insert", "database": "crm", "table": "people", "record": {"name": "Ada"}}),
+        ),
+        (
+            &["query", "crm", "people"],
+            json!({"operation": "query", "database": "crm", "table": "people"}),
+        ),
+        (
+            &["query", "crm", "people", "{\"name\":\"Ada\"}"],
+            json!({"operation": "query", "database": "crm", "table": "people", "filter": {"name": "Ada"}}),
+        ),
+        (
+            &["update", "crm", "people", "7", "{\"name\":\"Grace\"}"],
+            json!({"operation": "update", "database": "crm", "table": "people", "id": 7, "record": {"name": "Grace"}}),
+        ),
+        (
+            &["delete", "crm", "people", "7"],
+            json!({"operation": "delete", "database": "crm", "table": "people", "id": 7}),
+        ),
+    ];
+
+    for (args, expected) in cases {
+        assert_eq!(&data_command(args).unwrap(), expected, "{args:?}");
+    }
+
+    let refusals: &[(&[&str], &str)] = &[
+        (&["query", "crm", "people", "{}", "next"], "after ID must be a positive integer"),
+        (&["update", "crm", "people", "seven", "{}"], "record ID must be a positive integer"),
+        (&["update", "crm", "people", "7", "{"], "record must be valid JSON"),
+        (&["delete", "crm", "people", "seven"], "record ID must be a positive integer"),
+        (&["insert", "crm", "people", "{"], "record must be valid JSON"),
+        (&["query", "crm", "people", "{"], "filter must be valid JSON"),
+        (&["column", "add", "crm", "people", "{"], "column must be valid JSON"),
+        (&["column", "add", "crm", "people", "a", "text", "--optional"], "krabb data help"),
+        (&["database", "rename", "crm"], "krabb data help"),
+        (&["vacuum"], "krabb data help"),
+    ];
+
+    for (args, expected) in refusals {
+        let error = data_command(args).unwrap_err().to_string();
+
+        assert!(error.contains(expected), "{args:?}: {error}");
+    }
+}
+
+#[test]
+fn data_command_runs_in_the_named_scope_and_requires_a_scope_name() {
+    let db = db();
+
+    let missing =
+        store(&db, Request::call(1, "command", json!({"name": "data", "args": ["--scope"]})))
+            .unwrap_err()
+            .to_string();
+
+    assert!(missing.contains("requires a scope name"), "{missing}");
+
+    store(
+        &db,
+        Request::call(
+            2,
+            "command",
+            json!({"name": "data", "args": ["--scope", "tui:one", "database", "create", "crm"]}),
+        ),
+    )
+    .unwrap();
+
+    let list = |id, args: serde_json::Value| {
+        store(&db, Request::call(id, "command", json!({"name": "data", "args": args})))
+            .unwrap()
+            .unwrap()
+            .result
+            .unwrap()
+    };
+
+    assert_eq!(
+        list(3, json!(["--scope", "tui:one", "database", "list"]))["databases"],
+        json!(["crm"])
+    );
+
+    assert_eq!(list(4, json!(["database", "list"]))["databases"], json!([]));
+}
+
+#[test]
+fn store_bounds_key_and_value_sizes() {
+    let db = db();
+
+    let key =
+        store(&db, Request::call(1, "put", json!({"key": "k".repeat(4 * 1024 + 1), "value": 1})))
+            .unwrap_err()
+            .to_string();
+
+    assert!(key.contains("put.key exceeds the size limit"), "{key}");
+
+    let value =
+        store(&db, Request::call(2, "put", json!({"key": "big", "value": "v".repeat(256 * 1024)})))
+            .unwrap_err()
+            .to_string();
+
+    assert!(value.contains("put.value exceeds the size limit"), "{value}");
+
+    let missing = store(&db, Request::call(3, "get", json!({"key": "big"}))).unwrap().unwrap();
+
+    assert_eq!(missing.result.unwrap()["found"], false);
+}
+
+#[test]
+fn a_full_outbox_refuses_new_messages_but_keeps_deduplicating_existing_ones() {
+    let db = db();
+
+    db.lock()
+        .unwrap()
+        .execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
+             INSERT INTO outbox(dedupe, value, created) SELECT 'event-' || i, 'true', 0 FROM n;",
+        )
+        .unwrap();
+
+    let full = store(&db, Request::call(1, "enqueue", json!({"key": "event-new", "value": true})))
+        .unwrap_err()
+        .to_string();
+
+    assert!(full.contains("outbox is full"), "{full}");
+
+    let existing =
+        store(&db, Request::call(2, "enqueue", json!({"key": "event-3", "value": false})))
+            .unwrap()
+            .unwrap();
+
+    assert_eq!(existing.result.unwrap()["id"], 3);
+
+    let count: i64 =
+        db.lock().unwrap().query_row("SELECT COUNT(*) FROM outbox", [], |row| row.get(0)).unwrap();
+
+    assert_eq!(count, 1000);
+}
+
+#[test]
+fn outbox_pages_that_would_overflow_a_protocol_frame_are_refused() {
+    let db = db();
+    let value = "v".repeat(250 * 1024);
+
+    for index in 0..40 {
+        store(
+            &db,
+            Request::call(
+                index,
+                "enqueue",
+                json!({"key": format!("event-{index}"), "value": value}),
+            ),
+        )
+        .unwrap();
+    }
+
+    let error =
+        store(&db, Request::call(41, "outbox", json!({"limit": 100}))).unwrap_err().to_string();
+
+    assert!(error.contains("exceeds the protocol frame limit"), "{error}");
+
+    let page = store(&db, Request::call(42, "outbox", json!({"limit": 2}))).unwrap().unwrap();
+
+    assert_eq!(page.result.unwrap()["items"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn an_unmigrated_store_reports_sqlite_failures_as_denials() {
+    let db = Arc::new(Mutex::new(Connection::open_in_memory().unwrap()));
+
+    let cases = [
+        ("lease", json!({"name": "bridge", "owner": "one"}), "SQLite lease failed"),
+        ("release", json!({"name": "bridge", "owner": "one"}), "SQLite release failed"),
+        ("enqueue", json!({"key": "event", "value": true}), "SQLite enqueue lookup failed"),
+        ("outbox", json!({}), "SQLite outbox failed"),
+        ("ack", json!({"id": 1}), "SQLite ack failed"),
+        ("retry", json!({"id": 1}), "SQLite retry failed"),
+        ("seen", json!({"key": "event"}), "SQLite deduplication failed"),
+        ("put", json!({"key": "answer", "value": 42}), "SQLite put failed"),
+        ("get", json!({"key": "answer"}), "SQLite get failed"),
+        ("delete", json!({"key": "answer"}), "SQLite delete failed"),
+    ];
+
+    for (method, params, expected) in cases {
+        let error = store(&db, Request::call(1, method, params)).unwrap_err().to_string();
+
+        assert!(error.starts_with("Denied: "), "{method}: {error}");
+        assert!(error.contains(expected), "{method}: {error}");
+    }
+}
+
+#[test]
+fn scoped_requests_require_a_workspace_and_the_data_method() {
+    let db = db();
+
+    let workspace =
+        store(&db, Request::call(1, "scoped", json!({"method": "data"}))).unwrap_err().to_string();
+
+    assert!(workspace.contains("requires a workspace"), "{workspace}");
+
+    let method = store(
+        &db,
+        Request::call(2, "scoped", json!({"workspace": "/tmp/project", "method": "put"})),
+    )
+    .unwrap_err()
+    .to_string();
+
+    assert!(method.contains("Unsupported scoped data operation"), "{method}");
+}
