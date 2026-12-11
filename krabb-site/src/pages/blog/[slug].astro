@@ -85,7 +85,7 @@ const seo = {
         </div>
 
         <div class="wrap post-share">
-            <Share url={absolute(path)} title={data.title} label="Share this post" />
+            <Share url={absolute(path)} title={data.title} />
         </div>
 
         <div class="wrap closing">
@@ -109,7 +109,12 @@ const seo = {
 <style>
     .post-share {
         max-width: 51.25rem;
-        padding-bottom: 2.5rem;
+        margin-bottom: 3rem;
+    }
+
+    .post-share :global(.share) {
+        padding-top: 1rem;
+        border-top: 1px solid var(--line);
     }
 
     .head {

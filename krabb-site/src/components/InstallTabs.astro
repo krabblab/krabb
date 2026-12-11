@@ -97,7 +97,7 @@ function pieces(command: string): { parts: string[]; tail: string } {
 
     .install-row {
         display: flex;
-        align-items: center;
+        align-items: flex-start;
         line-height: 1.6;
         gap: .875rem;
         padding: 1rem 1rem 1rem 1.25rem;
@@ -106,8 +106,13 @@ function pieces(command: string): { parts: string[]; tail: string } {
         color: var(--term-ink);
     }
 
-    .prompt {
-        align-self: flex-start;
+    /*
+     * The prompt and the command's first line sit level with the copy button's middle, whether
+     * the command takes one line or wraps onto several.
+     */
+    .prompt,
+    .cmd {
+        padding-top: calc((2.75rem - 1.6em) / 2);
     }
 
     /* Long commands wrap, filling each line, instead of scrolling sideways. */

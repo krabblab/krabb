@@ -5,10 +5,11 @@ interface Props {
     /** The page's absolute address. */
     url: string;
     title: string;
+    /** A short label before the buttons, in the site's small capitals. */
     label?: string;
 }
 
-const { url, title, label = 'Share this page' } = Astro.props;
+const { url, title, label = 'Share' } = Astro.props;
 const link = encodeURIComponent(url);
 const text = encodeURIComponent(title);
 
@@ -47,22 +48,24 @@ const targets = [
 </div>
 
 <style>
-    /* The label sits above the buttons, so narrow screens wrap whole rows of equal gaps. */
     .share {
         display: flex;
-        flex-direction: column;
-        gap: .625rem;
+        align-items: center;
+        gap: .75rem;
     }
 
     .share-label {
-        font-size: .875rem;
+        font-family: var(--font-mono);
+        font-size: .75rem;
+        letter-spacing: .08em;
+        text-transform: uppercase;
         color: var(--muted);
     }
 
     .share-list {
         display: flex;
         flex-wrap: wrap;
-        gap: .5rem;
+        gap: .125rem;
         margin: 0;
         padding: 0;
         list-style: none;
@@ -73,23 +76,29 @@ const targets = [
         margin: 0;
     }
 
+    /* Icons alone, with a soft tile on hover: outlines on seven buttons read as clutter. */
     .share-button {
         display: grid;
         place-items: center;
-        width: 2.5rem;
-        height: 2.5rem;
-        border: 1px solid var(--line);
-        border-radius: 999px;
+        width: 2.25rem;
+        height: 2.25rem;
+        border: 0;
+        border-radius: .625rem;
         background: transparent;
         color: var(--muted);
         cursor: var(--cursor-pointer);
-        transition: color .2s ease, border-color .2s ease;
+        transition: color .2s ease, background-color .2s ease;
     }
 
     .share-button:hover,
     .share-button:focus-visible {
         color: var(--coral);
-        border-color: var(--coral);
+        background: color-mix(in srgb, var(--coral) 12%, transparent);
+    }
+
+    .icon-copy {
+        display: grid;
+        place-items: center;
     }
 
     .icon-done,
@@ -99,27 +108,7 @@ const targets = [
 
     .share-button[data-done] .icon-done {
         display: grid;
-        color: var(--coral);
-    }
-
-    .icon-copy,
-    .icon-done {
         place-items: center;
-    }
-
-    .icon-copy {
-        display: grid;
-    }
-
-    /* Seven buttons, the device's share sheet included, stay on one row on a 320 px phone. */
-    @media (max-width: 25rem) {
-        .share-list {
-            gap: .25rem;
-        }
-
-        .share-button {
-            width: 2.25rem;
-            height: 2.25rem;
-        }
+        color: var(--coral);
     }
 </style>
