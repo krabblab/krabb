@@ -237,6 +237,7 @@ mod selection;
 mod service;
 mod settings;
 mod setup;
+mod shares;
 mod sharing;
 mod slash;
 mod sources;
@@ -711,6 +712,9 @@ pub(crate) struct Config {
     plugins: composition::Table,
     #[serde(default, skip_serializing_if = "backup::Retention::is_default")]
     backups: backup::Retention,
+    /// Secret variables plugins may declare alongside another plugin, or `*` for any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    shares: Vec<String>,
 }
 
 impl Default for Config {
@@ -738,6 +742,7 @@ impl Default for Config {
             agents: BTreeMap::new(),
             plugins: BTreeMap::new(),
             backups: backup::Retention::default(),
+            shares: Vec::new(),
         }
     }
 }

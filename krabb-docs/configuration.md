@@ -504,6 +504,19 @@ The host resolves declared secrets and settings in this order:
 [Credential storage](authentication.md#provider-credentials) covers backend selection, custom
 paths, migration, and backups.
 
+#### Shared Secrets
+
+Krabb keeps one value per variable name, so a plugin that declares another plugin's secret
+would receive its value. Installing, updating, or starting such a plugin is refused, and the
+error names the variable and the other plugin.
+
+- Official plugins may share a secret with each other.
+- `shares` accepts a share the owner trusts, by variable name, or `"*"` for every share.
+
+```toml
+shares = ["KRABB_OPENAI_KEY"]
+```
+
 ### Codex Sign-In
 
 - Personal Codex authentication is managed by the Codex CLI app-server. Krabb never reads or

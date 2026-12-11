@@ -55,6 +55,7 @@ Semantic Versioning.
 - Opening a computer session asks for approval, as acting on the screen does.
 - Under presets, only admins and the owner may change the personality in chat, set with `hatch`.
 - Each remote client keeps at most 10 conversations, set with `conversations` and `overflow`.
+- A plugin that declares another plugin's secret is refused unless `shares` accepts it.
 
 ## [0.1.0] - 2026-12-05
 

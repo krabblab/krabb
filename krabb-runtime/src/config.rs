@@ -225,6 +225,7 @@ impl Config {
         self.concurrency.validate()?;
         selection::validate(self.provider.as_deref(), self.model.as_deref())?;
         composition::validate(&self.plugins)?;
+        shares::validate(&self.shares)?;
 
         for (id, channel) in &self.channels {
             if !valid(id) {
