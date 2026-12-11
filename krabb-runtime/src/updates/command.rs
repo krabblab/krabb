@@ -900,6 +900,16 @@ pub(crate) fn prepare_update(
                 .validate()
                 .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { error.into() })?;
 
+            // Checked before the start check, which already hands the new version its secrets.
+            shares::check(
+                &config,
+                &load_lock_at(home_root)?,
+                id,
+                shares::official(entry),
+                &manifest.variables,
+                &manifest.settings,
+            )?;
+
             if check_health {
                 health(home_root, staged.clone(), id, &config)?;
             }

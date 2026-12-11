@@ -381,3 +381,93 @@ async fn updates_plugins_offline_when_the_daemon_is_absent() {
 
     let _ = fs::remove_dir_all(root);
 }
+
+#[cfg(unix)]
+#[test]
+fn an_offline_update_that_newly_declares_another_plugins_secret_never_starts() {
+    let root = test_root("plugin-update-shared-secret");
+    let _ = fs::remove_dir_all(&root);
+
+    super::super::init_at(&root).unwrap();
+
+    let install = |id: &str, secrets: &str| {
+        let source = root.join("sources").join(id);
+
+        fs::create_dir_all(source.join("bin")).unwrap();
+
+        fs::write(
+            source.join("krabb-plugin.toml"),
+            format!(
+                "id = '{id}'\nversion = '0.1.0'\nprotocol = {{ major = 0, minor = 1 }}\n\
+                 capabilities = ['tool']\nsecrets = [{secrets}]\n"
+            ),
+        )
+        .unwrap();
+
+        write_test_plugin(
+            &source.join("bin").join(super::super::plugin_name(id)),
+            id,
+            "tool",
+            "0.1.0",
+        );
+
+        let source = Source {
+            id: id.into(),
+            source: Some(source.display().to_string()),
+            revision: None,
+            version: None,
+            yes: true,
+        };
+
+        super::super::link_at(source, false, &root).unwrap();
+    };
+
+    install("alpha", "'KRABB_ALPHA_KEY'");
+    install("beta", "");
+
+    let before = super::super::load_lock_at(&root).unwrap().plugins["beta"].clone();
+    let installed = fs::read(root.join("plugins/beta/krabb-plugin.toml")).unwrap();
+    let source = root.join("sources/beta");
+    let binary = source.join("bin").join(super::super::plugin_name("beta"));
+    let started = root.join("beta-started");
+
+    fs::write(
+        source.join("krabb-plugin.toml"),
+        "id = 'beta'\nversion = '0.2.0'\nprotocol = { major = 0, minor = 1 }\n\
+         capabilities = ['tool']\nsecrets = ['KRABB_ALPHA_KEY']\n",
+    )
+    .unwrap();
+
+    write_test_plugin(&binary, "beta", "tool", "0.2.0");
+
+    // The new version leaves a mark the moment anything runs it.
+    let script = fs::read_to_string(&binary).unwrap().replacen(
+        "#!/bin/sh\n",
+        &format!("#!/bin/sh\ntouch '{}'\n", started.display()),
+        1,
+    );
+
+    fs::write(&binary, script).unwrap();
+
+    let error = super::super::update_at(&root, true, false).unwrap_err().to_string();
+
+    assert!(error.contains("also declares"), "{error}");
+    assert!(!started.exists(), "the refused version was started");
+
+    let after = super::super::load_lock_at(&root).unwrap().plugins["beta"].clone();
+
+    assert_eq!(after.version, "0.1.0");
+    assert_eq!(after.hash, before.hash);
+    assert!(after.variables.is_empty());
+    assert_eq!(fs::read(root.join("plugins/beta/krabb-plugin.toml")).unwrap(), installed);
+
+    let leftovers = fs::read_dir(root.join("plugins"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|item| item.file_name().to_string_lossy().starts_with(".beta."))
+        .count();
+
+    assert_eq!(leftovers, 0, "staging left files behind");
+
+    let _ = fs::remove_dir_all(root);
+}
