@@ -178,35 +178,45 @@ pub(crate) fn link_recorded(
         config
             .validate()
             .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { error.into() })?;
+
+        let entry = Entry {
+            source: recorded.map_or_else(
+                || match index::parse(&origin) {
+                    Some(_) => origin.clone(),
+                    None => canonical_source(&origin),
+                },
+                str::to_owned,
+            ),
+            revision: revision(&root_path),
+            pinned: source.revision.as_deref().is_some_and(|value| value != "local"),
+            hash: digest(&stage.join("krabb-plugin.toml"), &staged)?,
+            version: manifest.version.clone(),
+            protocol: manifest.protocol,
+            capabilities: manifest.capabilities.clone(),
+            permissions: manifest.permissions.clone(),
+            variables: manifest.variables.clone(),
+            settings: manifest.settings.clone(),
+            commands: manifest.commands.clone(),
+            linked,
+            default: default_source,
+            state: manifest.state.clone(),
+        };
+
+        // Checked before the start check, which already hands the plugin its secrets.
+        shares::check(
+            &config,
+            &load_lock_at(home_root)?,
+            &source.id,
+            shares::official(&entry),
+            &manifest.variables,
+            &manifest.settings,
+        )?;
+
         health(home_root, staged.clone(), &source.id, &config)?;
 
         let mut lock = load_lock_at(home_root)?;
         let previous_lock = lock.clone();
-        lock.plugins.insert(
-            source.id.clone(),
-            Entry {
-                source: recorded.map_or_else(
-                    || match index::parse(&origin) {
-                        Some(_) => origin.clone(),
-                        None => canonical_source(&origin),
-                    },
-                    str::to_owned,
-                ),
-                revision: revision(&root_path),
-                pinned: source.revision.as_deref().is_some_and(|value| value != "local"),
-                hash: digest(&stage.join("krabb-plugin.toml"), &staged)?,
-                version: manifest.version.clone(),
-                protocol: manifest.protocol,
-                capabilities: manifest.capabilities.clone(),
-                permissions: manifest.permissions.clone(),
-                variables: manifest.variables.clone(),
-                settings: manifest.settings.clone(),
-                commands: manifest.commands.clone(),
-                linked,
-                default: default_source,
-                state: manifest.state.clone(),
-            },
-        );
+        lock.plugins.insert(source.id.clone(), entry);
 
         if dest.exists() {
             std::fs::rename(&dest, &backup)?;

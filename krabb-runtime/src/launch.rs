@@ -114,17 +114,18 @@ pub(crate) fn verify_checked(
     config: &Config,
     hash: &str,
 ) -> Result<Verified, PluginError> {
-    verify(root, path, expected, None, true, config, Some(hash))
+    verify(root, path, expected, None, true, config, Some(hash), true)
 }
 
 /// Prepares an image of a plugin that is not locked yet, such as a staged install or update.
+/// The install checks shared secrets itself, since only it knows the plugin's source.
 pub(crate) fn verify_unlocked(
     root: &Path,
     path: PathBuf,
     expected: &str,
     config: &Config,
 ) -> Result<Verified, PluginError> {
-    verify(root, path, expected, None, true, config, None)
+    verify(root, path, expected, None, true, config, None, false)
 }
 
 async fn start(
@@ -136,7 +137,7 @@ async fn start(
     config: &Config,
     hash: Option<&str>,
 ) -> Result<Process, PluginError> {
-    verify(root, path, expected, capability, force, config, hash)?.start().await
+    verify(root, path, expected, capability, force, config, hash, true)?.start().await
 }
 
 /// A plugin's private image, verified against its manifest and hash and ready to start.
@@ -150,6 +151,7 @@ pub(crate) struct Verified {
     env: Vec<(String, String)>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn verify(
     root: &Path,
     path: PathBuf,
@@ -158,6 +160,7 @@ fn verify(
     force: bool,
     config: &Config,
     hash: Option<&str>,
+    shared: bool,
 ) -> Result<Verified, PluginError> {
     let manifest_path = path
         .parent()
@@ -217,6 +220,15 @@ fn verify(
         return Err("Plugin executable changed while preparing its running image.".into());
     }
 
+    if shared {
+        let lock = load_lock_at(root)?;
+
+        // A plugin missing from the lock counts as unofficial, so a forced start trusts less.
+        let official = lock.plugins.get(expected).is_some_and(shares::official);
+
+        shares::check(config, &lock, expected, official, &manifest.variables, &manifest.settings)?;
+    }
+
     let env = env_for(&manifest, config, root)?;
 
     Ok(Verified {
@@ -261,6 +273,11 @@ impl Verified {
     }
 
     async fn spawn(&self, env: &[(String, String)]) -> Result<Process, PluginError> {
+        #[cfg(windows)]
+        if !crate::system::executes_account_files() {
+            return Err(crate::system::REFUSED.into());
+        }
+
         let Self { expected, capability, manifest, capabilities, commands, image, .. } = self;
 
         let env = env

@@ -232,14 +232,15 @@ pub(crate) fn archive_bounds(path: &Path) -> Result<(), Box<dyn std::error::Erro
     Ok(())
 }
 
+/// The size a `tar -tv` line lists, which stands just before its date. Owner and group names
+/// come from the archive and may hold spaces, numbers and dates of their own, so the largest
+/// number before any date counts: a made-up one can only make the entry look bigger.
 pub(crate) fn tar_size(fields: &[&str]) -> Option<u64> {
-    fields.iter().enumerate().skip(1).find_map(|(index, field)| {
-        if !tar_date(field) {
-            return None;
-        }
-
-        fields[..index].iter().rev().find_map(|value| value.parse::<u64>().ok())
-    })
+    fields
+        .windows(2)
+        .filter(|pair| tar_date(pair[1]))
+        .filter_map(|pair| pair[0].parse::<u64>().ok())
+        .max()
 }
 
 pub(crate) const TAR_MONTHS: [&str; 12] =

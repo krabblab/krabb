@@ -404,6 +404,68 @@ remove "$prefix/bin/krabb"
 remove "$daemon"
 remove "$prefix/bin/.krabb-channel.json"
 
+# The admin rights `krabb init preset` granted live in files only root may change, so they go
+# only when this runs as root, and otherwise an administrator removes them.
+rule=/etc/sudoers.d/krabb
+helper=/Library/PrivilegedHelperTools/it.airscript.krabb.elevate
+admin=''
+
+# Under sudo the account is root, and the rule names the person who ran sudo. Only a plain
+# account name is matched against it.
+user=${SUDO_USER:-$(id -un 2>/dev/null)} || user=''
+
+case "$user" in
+    '' | -* | *[!A-Za-z0-9._-]*) user='' ;;
+esac
+
+# Each line is compared as text, so no character of the name acts as a pattern.
+grants() {
+    while IFS= read -r clause || [ -n "$clause" ]; do
+        case "$clause" in
+            "$1 ALL="*) return 0 ;;
+        esac
+    done < "$2"
+
+    return 1
+}
+
+# Root's helper records the folder of the Krabb it serves, so another installation's stays,
+# with the rule that names it. One installed before Krabb recorded its folder is this one's.
+if [ "$system" = Darwin ] && [ -e "$helper" ]; then
+    served=$(head -n 1 "$helper.programs" 2>/dev/null) || served=''
+
+    if [ -z "$served" ] || [ "$served" -ef "$prefix/bin" ]; then
+        admin="$helper $helper.level $helper.programs"
+    else
+        note kept "$helper, the admin helper of the Krabb at $served"
+        rule=''
+    fi
+fi
+
+# Only root can read the rule, which names one user. Without root, sudo listing a rule that
+# needs no password is the sign it may be there.
+if [ -n "$rule" ] && [ "$(id -u)" = 0 ] && [ -f "$rule" ]; then
+    if [ -n "$user" ] && grants "$user" "$rule"; then
+        admin="$rule${admin:+ $admin}"
+    else
+        note kept "$rule, the sudo rule of another user"
+    fi
+elif [ -n "$rule" ] && [ "$(id -u)" != 0 ]; then
+    if [ -e "$rule" ] || sudo -n -l 2>/dev/null | grep -q NOPASSWD; then
+        admin="$rule${admin:+ $admin}"
+    fi
+fi
+
+if [ -n "$admin" ] && [ "$(id -u)" = 0 ]; then
+    # The pieces are the fixed paths above, which hold no spaces.
+    for piece in $admin; do
+        remove "$piece"
+    done
+elif [ -n "$admin" ]; then
+    note kept "the admin rights \`krabb init preset\` may have granted; an administrator \
+removes them with \`sudo rm -f $admin\`"
+fi
+
 # Caches and staged updates go even when the home stays.
 [ "$own_cache" = false ] || remove "$folder_cache"
 

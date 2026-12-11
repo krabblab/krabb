@@ -108,6 +108,7 @@ loops:
 	bash krabb-loops/lib/syntax.sh "$(CURDIR)"
 	python3 -B krabb-scripts/links.py
 	python3 -B -m unittest discover -s krabb-loops/tests -p '*.py' -v
+	python3 -B -m unittest discover -s krabb-scripts/tests -p '*.py'
 
 precommit:
 	CARGO_BUILD_JOBS=$(JOBS) bash krabb-scripts/precommit.sh $(BASE)

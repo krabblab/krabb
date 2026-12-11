@@ -37,6 +37,43 @@ Semantic Versioning.
 - Ask Codex in chat to change Krabb's personality; the change is saved when the reply ends.
 - Keep answering a chat after `/session cancel`; only messages sent just before it are dropped.
 - Chats recover by themselves after a channel fails mid-reply.
+- Ask before shell commands that `xargs --max-lines` or `sort -y` made look read-only.
+- Refuse patches that create links, and ask before applying a patch under `standard`.
+- Under presets, only an admin or the owner may schedule messages to another chat.
+- On a system install, root restores only recovery points kept in its own update folder.
+- Channels keep accepting new chats while background tasks hold sessions of their own.
+- A full memory makes room in the chat that writes before any other.
+- On macOS and Windows, an admin level below `full` covers the whole command line it approves.
+- `krabb backup restore` refuses a backup made by a newer Krabb instead of locking the home.
+- `krabb tui --once` prints replies without terminal control sequences.
+- In the terminal, reply text can no longer pose as a message from you or the system.
+- Long non-English output no longer shows broken characters in the terminal.
+- A channel keeps answering when a chat's attachment storage is full, leaving the attachment out.
+- The terminal no longer closes when browsing history after another tab cleared it.
+- `/tab new <name>` opens the same session `/session switch <name>` does.
+- `/always <id>` answers an approval that waits while no reply is being written.
+- Opening a computer session asks for approval, as acting on the screen does.
+- Under presets, only admins and the owner may change the personality in chat, set with `hatch`.
+- Each remote client keeps at most 10 conversations, set with `conversations` and `overflow`.
+- A plugin that declares another plugin's secret is refused unless `shares` accepts it.
+- `krabb backup restore` runs on a home Krabb cannot open, as its errors advise.
+- Attachments no conversation names any longer are removed, so chats keep room for new ones.
+- A cron task at a fixed time runs once on days the clock changes, never twice or not at all.
+- A remote client's message that fails to start leaves no empty conversation behind.
+- Patches apply in a workspace inside a larger Git repository, and a refused patch shows Git's reason.
+- On Windows, a system install's service is restored from the definition it would write when its file was changed.
+- On a system install, `sudo krabb update` checks plugins as the service account, not as root.
+- On macOS and Windows, other confined plugins and changed Krabb programs cannot use admin access.
+- On a Windows system install, an administrator's terminal no longer starts plugins.
+- File tools refuse `.git` and `.krabb` in every spelling a case-insensitive file system accepts.
+- On a macOS system install, launchd no longer opens the daemon's log file as root.
+- A computer session opened on the isolated desktop never falls back to the real one.
+- Ollama keeps every tool call of a streamed reply, wherever it places their index.
+- Plugin archives whose owner names look like dates no longer slip past the unpacked size limit.
+- The uninstall scripts remove the admin rights `krabb init preset` granted, or say how.
+- On Windows, the admin task learns from Windows which process asked, not from the request.
+- A macOS system service keeps its early crash output in a folder only root can change.
+- On macOS and Windows, admin access is granted again after Krabb or its tools plugin updates.
 
 ## [0.1.0] - 2026-12-05
 

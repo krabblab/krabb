@@ -80,6 +80,36 @@ pub(crate) fn windows_layout() -> krabb_file::Layout {
     })
 }
 
+/// Whether this process may run programs from the folders the service account can change. An
+/// administrator's process on a system install does not, since that account could have
+/// replaced them; on Windows nothing here can run them as that account instead.
+pub(crate) fn executes_account_files() -> bool {
+    trusts(krabb_file::system(), administrator())
+}
+
+/// Whether a process on a system install, or on a person's own install when SYSTEM is false,
+/// may run what the service account can change.
+pub(crate) fn trusts(system: bool, administrator: bool) -> bool {
+    !(system && administrator)
+}
+
+/// Whether this process has an administrator's rights, rather than only the service account's.
+fn administrator() -> bool {
+    // The service's own process may run elevated, and it is the account the folders belong to.
+    #[cfg(windows)]
+    return crate::access::superuser()
+        && krabb_process::elevation::account().is_ok_and(|sid| sid != krabb_file::SERVICE_SID);
+
+    #[cfg(not(windows))]
+    crate::access::superuser()
+}
+
+/// Why an administrator's terminal on a Windows system install starts no plugin.
+#[cfg(windows)]
+pub(crate) const REFUSED: &str = "An administrator's terminal does not start plugins on a system \
+                                  install, since the service account can change them; the \
+                                  service starts them.";
+
 /// Runs this command again as the service account, when an administrator runs it against a
 /// system home; returns its exit code, or `None` to run here.
 ///
@@ -97,8 +127,6 @@ pub(crate) fn as_account(command: &Command) -> Option<std::process::ExitCode> {
 
 #[cfg(unix)]
 fn run_as_account() -> Option<std::process::ExitCode> {
-    use std::os::unix::process::CommandExt;
-
     // Running on as root would leave files the service cannot read, so a failure stops here.
     let fail = |error: &dyn std::fmt::Display| {
         eprintln!("Could not run as the {ACCOUNT} service account: {error}");
@@ -106,46 +134,53 @@ fn run_as_account() -> Option<std::process::ExitCode> {
         Some(std::process::ExitCode::FAILURE)
     };
 
-    let (uid, gid) = match account() {
-        Ok(ids) => ids,
+    let mut command = match account_command(std::env::args_os().skip(1)) {
+        Ok(command) => command,
         Err(error) => return fail(&error),
     };
 
-    let executable = match std::env::current_exe() {
-        Ok(executable) => executable,
-        Err(error) => return fail(&error),
-    };
-
-    let layout = krabb_file::Layout::current();
-
-    if !layout.data().is_dir() {
-        let missing = format!(
-            "{} is missing; run `sudo krabb service install --system`",
-            layout.data().display()
-        );
-
-        return fail(&missing);
-    }
-
-    // Std clears root's extra groups when it sets the user, so only the account's rights remain.
-    let status = std::process::Command::new(executable)
-        .args(std::env::args_os().skip(1))
-        .uid(uid)
-        .gid(gid)
-        .current_dir(layout.data())
-        .env("KRABB_SYSTEM", "1")
-        .env("KRABB_KEYRING", "0")
-        .env("HOME", layout.data())
-        .env("KRABB_CODEX_HOME", layout.data().join("codex"))
-        .status();
-
-    match status {
+    match command.status() {
         Ok(status) => {
             Some(std::process::ExitCode::from(status.code().unwrap_or(1).clamp(0, 255) as u8))
         }
 
         Err(error) => fail(&error),
     }
+}
+
+/// This Krabb executable with ARGS, set to run as the service account in the system home.
+#[cfg(unix)]
+pub(crate) fn account_command(
+    args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+) -> Result<std::process::Command, PluginError> {
+    use std::os::unix::process::CommandExt;
+
+    let (uid, gid) = account()?;
+    let executable = std::env::current_exe()?;
+    let layout = krabb_file::Layout::current();
+
+    if !layout.data().is_dir() {
+        return Err(format!(
+            "{} is missing; run `sudo krabb service install --system`",
+            layout.data().display()
+        )
+        .into());
+    }
+
+    let mut command = std::process::Command::new(executable);
+
+    // Std clears root's extra groups when it sets the user, so only the account's rights remain.
+    command
+        .args(args)
+        .uid(uid)
+        .gid(gid)
+        .current_dir(layout.data())
+        .env("KRABB_SYSTEM", "1")
+        .env("KRABB_KEYRING", "0")
+        .env("HOME", layout.data())
+        .env("KRABB_CODEX_HOME", layout.data().join("codex"));
+
+    Ok(command)
 }
 
 // Windows grants the service's virtual account access through folder permissions instead.
@@ -296,7 +331,57 @@ pub(crate) fn prepare(uid: u32, gid: u32) -> Result<(), PluginError> {
 
     runtime_entry()?;
 
+    #[cfg(target_os = "macos")]
+    early_logs()?;
+
     Ok(())
+}
+
+/// Creates [`EARLY_LOGS`] owned by root and wheel, readable by everyone, and refuses one anyone
+/// but root could change, where launchd running as root could be led elsewhere.
+#[cfg(target_os = "macos")]
+fn early_logs() -> Result<(), PluginError> {
+    use std::os::unix::fs::DirBuilderExt;
+
+    let folder = Path::new(EARLY_LOGS);
+
+    match std::fs::DirBuilder::new().mode(0o755).create(folder) {
+        Ok(()) => {}
+
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.into()),
+    }
+
+    if !guarded(folder)? {
+        return Err(format!(
+            "{} must be a folder only root can change, so the service was not installed.",
+            folder.display()
+        )
+        .into());
+    }
+
+    std::os::unix::fs::lchown(folder, Some(0), Some(0))?;
+
+    Ok(())
+}
+
+/// Removes [`EARLY_LOG`] and its folder, which only the system service uses, once it is
+/// uninstalled.
+#[cfg(target_os = "macos")]
+pub(crate) fn remove_early_logs() -> Result<(), PluginError> {
+    match std::fs::remove_file(EARLY_LOG) {
+        Ok(()) => {}
+
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+
+    match std::fs::remove_dir(EARLY_LOGS) {
+        Ok(()) => Ok(()),
+
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// How deep `give_back` walks, so a nested tree cannot exhaust its open files or stack.
@@ -357,8 +442,8 @@ const HOLDING: &str = "holding";
 static PREPARING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Root's update folder, once it holds an update's state or this process prepares it. Until then
-/// update state stays in the data folder, where an update an older release started still
-/// finishes, and where the last recovery point stays reachable when a newer update stops early.
+/// update state stays in the data folder, where a user install keeps it; root never restores a
+/// recovery point from there, since the service account could have written it.
 pub(crate) fn updates() -> Option<PathBuf> {
     let folder = updates_folder().filter(|_| krabb_file::system())?;
     let preparing = PREPARING.load(std::sync::atomic::Ordering::Relaxed);
@@ -379,9 +464,9 @@ fn updates_folder() -> Option<PathBuf> {
 }
 
 /// Root's update folder while an update prepares it: dropped before `commit`, it clears what
-/// this update put there, marker included, so a cancelled or failed update leaves the last
-/// recovery point where rollback still finds it. A process stopped before `hold` leaves no
-/// marker, so the folder is ignored; one stopped after it leaves its intent to be settled.
+/// this update put there, marker included, so a cancelled or failed update leaves nothing
+/// behind. A process stopped before `hold` leaves no marker, so the folder is ignored; one
+/// stopped after it leaves its intent to be settled.
 pub(crate) struct Updates {
     preparing: Option<PathBuf>,
 }
@@ -884,7 +969,18 @@ pub(crate) fn systemd_unit(executable: &str, environment: &str, writable: &str) 
     )
 }
 
-/// The launchd property list of the system service.
+/// The folder where launchd keeps what the macOS system service prints before its own logs
+/// start, such as an early panic. Only root may change it: launchd opens the file as root, so
+/// it must never sit where the service account could place a link.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) const EARLY_LOGS: &str = "/Library/Logs/Krabb Service";
+
+/// The file in [`EARLY_LOGS`] that launchd writes.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) const EARLY_LOG: &str = "/Library/Logs/Krabb Service/daemon.log";
+
+/// The launchd property list of the system service. Its early output goes to [`EARLY_LOG`],
+/// and the daemon writes its own logs in the folder the service account owns.
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn launchd_daemon(label: &str, executable: &str, environment: &str) -> String {
     format!(
@@ -894,14 +990,22 @@ pub(crate) fn launchd_daemon(label: &str, executable: &str, environment: &str) -
          </string><key>GroupName</key><string>{ACCOUNT}</string><key>ProgramArguments</key>\
          <array><string>{executable}</string></array><key>EnvironmentVariables</key><dict>\
          {environment}</dict><key>Umask</key><integer>63</integer><key>RunAtLoad</key><true/>\
-         <key>KeepAlive</key><true/><key>StandardErrorPath</key><string>/Library/Logs/Krabb/\
-         daemon.log</string></dict></plist>\n"
+         <key>KeepAlive</key><true/><key>StandardErrorPath</key><string>{EARLY_LOG}</string>\
+         </dict></plist>\n"
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_administrator_runs_no_account_file_on_a_system_install() {
+        assert!(!trusts(true, true));
+        assert!(trusts(true, false));
+        assert!(trusts(false, true));
+        assert!(trusts(false, false));
+    }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
@@ -1032,13 +1136,21 @@ mod tests {
     }
 
     #[test]
-    fn the_launchd_daemon_names_its_account_and_logs() {
+    fn the_launchd_daemon_names_its_account_and_logs_early_output_where_only_root_writes() {
         let plist = launchd_daemon("ai.krabb", "/usr/local/bin/krabb-daemon", "");
 
         let account = format!("<key>UserName</key><string>{ACCOUNT}</string>");
 
         assert!(plist.contains(&account), "{plist}");
-        assert!(plist.contains("/Library/Logs/Krabb/daemon.log"));
+
+        assert!(!plist.contains("/Library/Logs/Krabb/"), "the service account owns that folder");
+        assert!(!plist.contains("StandardOutPath"));
+
+        assert!(plist.contains(
+            "<key>StandardErrorPath</key><string>/Library/Logs/Krabb Service/daemon.log</string>"
+        ));
+
+        assert!(EARLY_LOG.starts_with(&format!("{EARLY_LOGS}/")));
         assert!(plist.contains("<string>/usr/local/bin/krabb-daemon</string>"));
     }
 }

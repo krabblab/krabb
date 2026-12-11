@@ -79,10 +79,11 @@ const DATE_LONG: &[&str] = &[
 const XARGS: Spec<'static> = Spec {
     flags: "0rtx",
     values: "nLIdPsEa",
-    long_flags: &["null", "no-run-if-empty", "verbose", "exit", "replace", "eof"],
+    // GNU xargs takes the number of `--max-lines` only as `--max-lines=N`, so the next word is
+    // already the program.
+    long_flags: &["null", "no-run-if-empty", "verbose", "exit", "replace", "eof", "max-lines"],
     long_values: &[
         "max-args",
-        "max-lines",
         "delimiter",
         "max-procs",
         "max-chars",
@@ -298,7 +299,9 @@ fn sort(args: &[&str], found: &mut Findings) -> bool {
                 return flagged(found, "sort -o", Effect::WritesFile);
             }
 
-            if "ktSTy".contains(flag) {
+            // GNU's obsolete `-y` takes the next word only when it is a number, so that word is
+            // still read: skipping it would hide a following `-o`.
+            if "ktST".contains(flag) {
                 index += usize::from(at + 1 == flags.len());
                 break;
             }

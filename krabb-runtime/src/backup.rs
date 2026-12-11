@@ -57,6 +57,11 @@ const SKIPPED: &[&str] = &[
     "ipc.port",
 ];
 
+/// What an unfinished migration leaves in the data folder. The recovery point moves before
+/// the journal, since a journal without its recovery point stops migrations instead of
+/// discarding anything.
+const MIGRATION: &[&str] = &[".migration", ".migration.json"];
+
 /// What a person can leave out because it is large and theirs to keep elsewhere.
 const OPTIONAL: &[(&str, &str)] = &[("workspace", "workspace"), ("media", "data/media")];
 
@@ -942,12 +947,35 @@ fn bytes(size: u64) -> String {
     }
 }
 
+/// Refuses a backup of a newer home: restored, it would leave a home this Krabb refuses to
+/// open, the safety backup included.
+fn readable(manifest: &Manifest) -> Result<(), Error> {
+    if manifest.schema > crate::schema::latest() {
+        return Err(format!(
+            "This backup was made by a newer Krabb ({}). Update Krabb, then restore it.",
+            manifest.version
+        )
+        .into());
+    }
+
+    Ok(())
+}
+
 /// Restores the backup ARGS name into LAYOUT's home after a preview, keeping a safety backup of
 /// a home already in use.
 async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result<(), Error> {
     let manifest = verify(&args.path)?;
-    let _lock = crate::offline_lock(layout.data())
-        .map_err(|_| "Stop the daemon with `krabb service stop` before restoring a backup.")?;
+
+    readable(&manifest)?;
+
+    // Ownership without the home's migrations, which may be what keeps the home from opening.
+    let _lock = crate::owner_lock(layout.data()).map_err(|error| -> Error {
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            "Stop the daemon with `krabb service stop` before restoring a backup.".into()
+        } else {
+            format!("The home could not be locked for the restore: {error}").into()
+        }
+    })?;
 
     let _held = catalog::hold(layout.data(), &args.path)?;
 
@@ -960,7 +988,14 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
         return Err("Move the backup out of the home, or into its backups folder, first.".into());
     }
 
-    let used = layout.config().join("config.toml").exists() || holds_data(layout.data())?;
+    let leftovers = MIGRATION
+        .iter()
+        .filter(|name| fs::symlink_metadata(layout.data().join(name)).is_ok())
+        .collect::<Vec<_>>();
+
+    let used = layout.config().join("config.toml").exists()
+        || holds_data(layout.data())?
+        || !leftovers.is_empty();
 
     let reinstall =
         manifest.plugins.iter().filter(|plugin| !manifest.offline && plugin.official).count();
@@ -992,7 +1027,19 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
         let destination = default_destination(layout.data());
         let args = CreateArgs { offline: true, ..CreateArgs::default() };
 
-        create(layout, &destination, &args, None)?;
+        create(layout, &destination, &args, None).map_err(|error| {
+            format!("The home could not be backed up first, so nothing was restored: {error}")
+        })?;
+
+        // The restored home must open, yet an unfinished migration may hold the only copy of
+        // what it changed, so it moves beside the safety backup instead of being deleted.
+        for name in &leftovers {
+            let kept = destination.join("migration").join(name);
+
+            fs::create_dir_all(destination.join("migration"))?;
+            fs::rename(layout.data().join(name), kept)?;
+        }
+
         Some(destination)
     } else {
         None
@@ -1011,6 +1058,11 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
             None => error,
         });
     }
+
+    // A backup from an older Krabb opens once its home is brought up to this schema.
+    crate::schema::migrate(layout.data()).map_err(|error| {
+        format!("The backup was restored, but its home could not be updated: {error}")
+    })?;
 
     let missing = reinstall_plugins(layout, &manifest).await;
 

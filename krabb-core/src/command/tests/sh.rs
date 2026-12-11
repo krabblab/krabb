@@ -177,6 +177,7 @@ fn redirections_and_writing_options_are_writes() {
             ("sort -t -- -o out", Writes, "`sort -o` writes a file"),
             ("sort --key -- -o out", Writes, "`sort -o` writes a file"),
             ("sort -- -o", ReadOnly, "`sort` only reads"),
+            ("sort -y -o out in", Writes, "`sort -o` writes a file"),
             ("uniq in out", Writes, "`uniq` writes a file"),
             ("xxd in out", Writes, "`xxd` writes a file"),
             ("xxd in -p", Writes, "`xxd` writes a file"),
@@ -668,4 +669,17 @@ fn an_elevated_program_named_by_path_keeps_its_path_as_a_reason() {
     let plain = parse("sudo softwareupdate -i -a", Sh).verdict();
 
     assert!(!plain.reasons.iter().any(|reason| matches!(reason, Reason::ProgramPath(_))));
+}
+
+#[test]
+fn xargs_max_lines_never_hides_the_program() {
+    for (command, kind) in
+        [("ls | xargs --max-lines rm echo", Deletes), ("ls | xargs --max-lines sh", Unknown)]
+    {
+        let verdict = classify(command, Dialect::Sh);
+
+        assert_eq!(verdict.kind, kind, "{command}: {:?}", verdict.reasons);
+    }
+
+    assert!(!classify("ls | xargs --max-lines=2 sh", Dialect::Sh).is_read_only());
 }

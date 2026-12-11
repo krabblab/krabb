@@ -23,6 +23,34 @@ pub fn parse(value: &Value) -> Result<Vec<Destination>, PluginError> {
     Ok(destinations)
 }
 
+/// Refuses DESTINATIONS outside the chat a request came from unless the sender is an admin or
+/// the owner. A lower role may answer its own schedule approval, so without this it could have
+/// Krabb post into chats it was never allowed in. A home without presets or roles has no such
+/// ranks, and keeps leaving the choice to its approvers.
+pub(crate) fn confine(
+    grant: &crate::access::Grant,
+    destinations: &[Destination],
+    channel: &str,
+    chat: &str,
+    session: &str,
+) -> Result<(), PluginError> {
+    if grant.legacy || grant.role >= crate::access::Role::Admin {
+        return Ok(());
+    }
+
+    let home = |destination: &Destination| {
+        destination.channel == channel && (destination.chat == chat || destination.chat == session)
+    };
+
+    if destinations.iter().all(home) {
+        return Ok(());
+    }
+
+    Err("Only an admin or the owner may schedule messages to another chat. From the terminal, \
+         `krabb schedule add --to` names any destination."
+        .into())
+}
+
 pub fn destination(value: &str) -> Result<Destination, PluginError> {
     value.parse::<Destination>().map_err(Into::into)
 }
@@ -54,6 +82,43 @@ pub fn update(args: &[String]) -> Result<Vec<Destination>, PluginError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lower_roles_schedule_only_to_the_chat_they_are_in() {
+        use crate::access::{Elevation, Grant, Role, Visibility};
+
+        let grant = |role: Role| Grant {
+            role,
+            preset: role.preset(),
+            visibility: Visibility::Chat,
+            files: None,
+            elevation: Elevation::None,
+            search: None,
+            legacy: false,
+        };
+
+        let legacy = Grant { legacy: true, ..grant(Role::Guest) };
+
+        let to = |channel: &str, chat: &str| Destination {
+            channel: channel.into(),
+            chat: chat.into(),
+            private: false,
+            thread: None,
+        };
+
+        let here = [to("telegram", "group-1")];
+        let elsewhere = [to("telegram", "group-1"), to("telegram", "owner-dm")];
+        let local = [to("tui", "tui-default")];
+
+        assert!(confine(&grant(Role::Member), &here, "telegram", "group-1", "s1").is_ok());
+        assert!(confine(&grant(Role::Member), &elsewhere, "telegram", "group-1", "s1").is_err());
+        assert!(confine(&grant(Role::Guest), &local, "telegram", "group-1", "s1").is_err());
+
+        assert!(confine(&grant(Role::Admin), &elsewhere, "telegram", "group-1", "s1").is_ok());
+        assert!(confine(&grant(Role::Owner), &local, "telegram", "group-1", "s1").is_ok());
+        assert!(confine(&grant(Role::Member), &local, "tui", "", "tui-default").is_ok());
+        assert!(confine(&legacy, &elsewhere, "telegram", "group-1", "s1").is_ok());
+    }
 
     #[test]
     fn cli_capture_preserves_multiple_destinations_without_inferred_legacy_send() {

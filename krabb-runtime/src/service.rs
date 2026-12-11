@@ -477,6 +477,11 @@ pub(crate) fn service_at_with_status(
                 std::fs::remove_file(path)?;
             }
 
+            #[cfg(target_os = "macos")]
+            if krabb_file::system() && crate::access::superuser() {
+                crate::system::remove_early_logs()?;
+            }
+
             remove_service_credentials(path)?;
 
             if installed {

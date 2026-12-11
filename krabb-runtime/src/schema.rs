@@ -35,6 +35,11 @@ pub(super) fn migrate(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// The newest home schema this build reads.
+pub(super) fn latest() -> u32 {
+    REGISTRY.latest()
+}
+
 /// Pending migrations for this home, computed without changing it.
 pub(super) fn plan(root: &Path) -> io::Result<krabb_migrations::Plan> {
     krabb_migrations::plan(root, &REGISTRY).map_err(Into::into)

@@ -4,7 +4,7 @@ pub(crate) mod execution;
 pub(crate) mod finish;
 pub(crate) mod owners;
 mod runs;
-pub(super) use destinations::{destination, parse, schema, update};
+pub(super) use destinations::{confine, destination, parse, schema, update};
 pub(super) use runs::{destinations, publish};
 
 use super::*;

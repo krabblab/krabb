@@ -356,7 +356,11 @@ pub(crate) fn verdict(grant: &Grant, name: &str, args: &serde_json::Value) -> Ve
 pub(crate) fn action(name: &str, args: &serde_json::Value) -> Action {
     match name {
         "web_fetch" => Action::Fetch,
-        "file_write" | "file_patch" | "memory_remember" => Action::Write,
+        "file_write" | "memory_remember" => Action::Write,
+
+        // A patch can delete or rename files and run the repository's filters in spellings no
+        // reading of its text catches reliably, so it is gated like the Git command it runs.
+        "file_patch" => Action::Shell,
         "shell_run" => shell(args["command"].as_str().unwrap_or_default()),
         "message_send" => Action::Message,
         settings::TOOL | personality::TOOL => Action::Settings,
@@ -601,6 +605,10 @@ pub(crate) mod admin;
 
 #[cfg(windows)]
 pub(crate) mod elevation;
+
+#[cfg(any(windows, target_os = "macos", test))]
+#[cfg_attr(test, allow(dead_code, reason = "Linux grants no pinned admin access"))]
+pub(crate) mod pins;
 
 #[cfg(test)]
 mod tests;

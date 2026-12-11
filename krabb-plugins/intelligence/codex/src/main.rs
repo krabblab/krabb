@@ -128,4 +128,25 @@ mod tests {
 
         assert!(reply.is_some());
     }
+
+    #[tokio::test]
+    async fn the_codex_command_shows_help_and_malformed_generations_are_refused() {
+        let (output, _receiver) = tokio::sync::mpsc::channel(8);
+        let session = || Arc::new(Mutex::new(crate::codex::session()));
+
+        let help = Request::call(3, "command", json!({"name": "codex", "args": ["help"]}));
+
+        let reply = generate_with_session(help, Emitter::new(output.clone()), session())
+            .await
+            .unwrap()
+            .unwrap();
+
+        let text = reply.result.unwrap()["text"].as_str().unwrap().to_owned();
+
+        assert!(text.contains("Usage: krabb codex <COMMAND>"), "{text}");
+
+        let malformed = Request::call(4, "generate", json!({"messages": "not a list"}));
+
+        assert!(generate_with_session(malformed, Emitter::new(output), session()).await.is_err());
+    }
 }

@@ -52,7 +52,18 @@ pub(super) fn store(root: &Path) -> PathBuf {
     state(root).join(DIRECTORY)
 }
 
+/// Whether root would read the recovery point from the data folder of a system install. The
+/// service account owns that folder and could have written the point and the binaries beside it,
+/// so root acts only on a point in its own update folder.
+fn distrusted() -> bool {
+    krabb_file::system() && crate::access::superuser() && crate::system::updates().is_none()
+}
+
 pub(super) fn load(root: &Path) -> Result<Option<Point>, PluginError> {
+    if distrusted() {
+        return Ok(None);
+    }
+
     let Some(bytes) = krabb_file::load(store(root).join(POINT), POINT_LIMIT)? else {
         return Ok(None);
     };
@@ -232,6 +243,13 @@ pub(super) async fn rollback(
     json: bool,
 ) -> Result<(), PluginError> {
     let Some(mut point) = load(root)? else {
+        if distrusted() && store(root).join(POINT).is_file() {
+            return Err("The recovery point sits in the data folder, where the service account \
+                        could have changed it, so it was not restored.\nReinstall the version \
+                        you want with the installer."
+                .into());
+        }
+
         return Err(
             "No update recovery point is retained, so there is nothing to roll back.\nCheck the \
              installed version with `krabb status`."

@@ -308,7 +308,10 @@ pub fn format_datetime_in_timezone(timestamp: u64, timezone: &str) -> String {
 
 fn parse_timezone(value: &str) -> Result<jiff::tz::TimeZone, String> {
     if let Some(offset) = value.strip_prefix('+').or_else(|| value.strip_prefix('-')) {
-        if offset.len() != 5 || offset.as_bytes().get(2) != Some(&b':') {
+        let digits = offset.bytes().filter(u8::is_ascii_digit).count();
+
+        // `parse` accepts a sign of its own, so `+-1:30` would otherwise pass as an offset.
+        if offset.len() != 5 || offset.as_bytes().get(2) != Some(&b':') || digits != 4 {
             return Err("UTC offset must use the form +HH:MM or -HH:MM".into());
         }
 
@@ -489,6 +492,8 @@ mod exact {
         assert!(parse_exact_datetime("2026-11-12T09:00:00Z", "Europe/Rome").is_err());
         assert!(parse_exact_datetime("2026-11-12T09:00:00", "Nowhere/Else").is_err());
         assert!(validate_timezone("+25:99").is_err());
+        assert!(validate_timezone("+-1:30").is_err());
+        assert!(validate_timezone("++9:00").is_err());
     }
 }
 

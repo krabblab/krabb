@@ -397,6 +397,61 @@ foreach ($folder in $bin, (Split-Path $bin)) {
     }
 }
 
+# The admin task `krabb init preset` registered for this account runs as SYSTEM from folders
+# only administrators may change, so only an administrator removes them.
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$programData = [Environment]::GetFolderPath("CommonApplicationData")
+
+if ($sid -and $programData) {
+    $adminName = "Krabb Elevation $sid"
+    $adminRoot = Join-Path $programData "krabb-elevation"
+    $adminRequests = Join-Path $adminRoot "requests\$sid"
+    $adminAnswers = Join-Path $adminRoot "answers\$sid"
+    $adminTask = Get-ScheduledTask -TaskName $adminName -ErrorAction SilentlyContinue
+
+    # The task names, quoted, the folder of the Krabb it serves, so another installation's stays.
+    # One registered before Krabb recorded its folder names none and is this one's.
+    $adminRuns = (@($adminTask.Actions) | ForEach-Object { $_.Arguments }) -join " "
+    $served = if ($adminRuns -match '"([^"]+)"') { $Matches[1] -replace '^\\\\\?\\', '' } else { "" }
+    $adminOwned = -not $served -or [string]::Equals($served.TrimEnd("\"), $bin.TrimEnd("\"),
+        [StringComparison]::OrdinalIgnoreCase)
+
+    $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    $administrator = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $present = $adminTask -or (Test-Path -LiteralPath $adminRequests)
+
+    if ($present -and -not $adminOwned) {
+        $kept.Add("the $adminName task, which serves the Krabb at $served")
+    } elseif ($present -and $administrator) {
+        if ($adminTask -and (Invoke-Tool "schtasks.exe" @("/Delete", "/TN", $adminName, "/F")).Ok) {
+            $removed.Add("the $adminName task")
+        }
+
+        Remove-Krabb $adminRequests
+        Remove-Krabb $adminAnswers
+
+        # The program folder and the folders above serve every account's task, so they go
+        # with the last account's.
+        $parents = (Join-Path $adminRoot "requests"), (Join-Path $adminRoot "answers")
+        $others = $parents | Where-Object {
+            (Test-Path -LiteralPath $_) -and (Get-ChildItem -LiteralPath $_ -Force)
+        }
+
+        if (-not $others) {
+            $parents | ForEach-Object { Remove-Krabb $_ }
+            Remove-Krabb (Join-Path $adminRoot "bin")
+
+            if ((Test-Path -LiteralPath $adminRoot) -and -not (Get-ChildItem -LiteralPath $adminRoot -Force)) {
+                Remove-Krabb $adminRoot
+            }
+        }
+    } elseif ($present) {
+        $kept.Add("the $adminName task; an administrator removes it with " +
+            "``schtasks /Delete /TN `"$adminName`" /F`` and " +
+            "``Remove-Item -LiteralPath `"$adminRequests`", `"$adminAnswers`" -Recurse -Force``")
+    }
+}
+
 if (-not $env:KRABB_KEEP_PATH) {
     # Read and write the raw value, so entries such as %USERPROFILE%\bin stay unexpanded.
     $variables = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Environment")

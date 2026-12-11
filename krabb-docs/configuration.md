@@ -504,6 +504,19 @@ The host resolves declared secrets and settings in this order:
 [Credential storage](authentication.md#provider-credentials) covers backend selection, custom
 paths, migration, and backups.
 
+#### Shared Secrets
+
+Krabb keeps one value per variable name, so a plugin that declares another plugin's secret
+would receive its value. Installing, updating, or starting such a plugin is refused, and the
+error names the variable and the other plugin.
+
+- Official plugins may share a secret with each other.
+- `shares` accepts a share the owner trusts, by variable name, or `"*"` for every share.
+
+```toml
+shares = ["KRABB_OPENAI_KEY"]
+```
+
 ### Codex Sign-In
 
 - Personal Codex authentication is managed by the Codex CLI app-server. Krabb never reads or
@@ -758,7 +771,12 @@ A role takes a bare preset, or a table that may also set:
 | `files` | `folder`, `workspace`, `home`, `system` |
 | `elevation` | `none`, `packages`, `services`, `full` |
 
+The top-level `hatch` names the lowest role that may change Krabb's personality from a chat,
+`admin` by default. See [Personality Changes](access.md#personality-changes).
+
 ```toml
+hatch = "member"
+
 [roles]
 member = "standard"
 
@@ -964,6 +982,28 @@ A remote client gets tools and the shell only when its entry sets `tools = true`
 These agents are served by [the MCP plugin](../krabb-plugins/mcp/README.md#serving-krabb-agents),
 [the API plugin](../krabb-plugins/api/README.md), and
 [the A2A plugin](../krabb-plugins/a2a/README.md#server-mode).
+
+### Conversations
+
+Each context a remote client names is a conversation of its own, and a new one never takes a
+client past `conversations` of them, 10 by default and at most 100. A client already past the
+limit, such as after the limit is lowered, keeps its conversations, and with `evict` each new
+one replaces one old one.
+
+| `overflow` | When A New Context Would Pass The Limit |
+| --- | --- |
+| `evict` (default) | Deletes one: the client's own conversation that changed longest ago, as `krabb session delete` would. One with a running or queued turn, a pending approval, or a task with work or results left is never deleted. |
+| `refuse` | Starts nothing, and the client continues an existing context instead. |
+
+When nothing can make room, the request is refused and says so. Other clients' and channels'
+conversations never count toward the limit, and are never deleted for it.
+
+```toml
+[clients.partner]
+agents = ["travel"]
+conversations = 25
+overflow = "refuse"
+```
 
 ## Update Policy
 

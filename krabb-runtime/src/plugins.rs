@@ -273,6 +273,10 @@ pub(crate) async fn plugin(
         PluginCommand::Update(update) => update_plugins(update.yes, update.json || json).await?,
         PluginCommand::Versions(args) => index::versions(&home(), &args.id, json)?,
 
+        PluginCommand::Trial(args) => {
+            println!("{}", serde_json::to_string(&trial::answer(&args.home, &args.id))?);
+        }
+
         PluginCommand::Remove(name) => {
             let ids = plugin_uninstall_ids(name.ids)?;
 

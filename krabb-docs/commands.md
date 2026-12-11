@@ -599,6 +599,9 @@ Releases contain only the host, and plugins keep their own versions.
 - Each updated plugin must pass a start check on the new host. One that fails keeps its
   installed version when the new host still loads it, with the reason shown. Otherwise the
   whole update rolls back.
+- On a system install, root does not run plugins, so `sudo krabb update` runs each start
+  check as the service account and acts only on its result. On Windows, an administrator's
+  update skips the check, and the service names any plugin it could not load.
 - After the update, in a terminal, Krabb runs `krabb plugin update` so you can review and
   apply changes to linked and custom-source plugins. Without a terminal, or with `--json`, it
   reports them as pending. Either way, the new version stays installed.
@@ -741,6 +744,14 @@ replaces.
 
 Files are checked against the manifest again as they are copied, and restore never writes
 through a link.
+
+Restore also runs when Krabb cannot open the home: when it was used by a newer Krabb, or a
+migration was interrupted or could not be put back.
+
+- An unfinished migration's journal and recovery point move into the `migration` folder of
+  the safety backup, so the restored home opens and nothing of the old one is lost.
+- A backup from an older Krabb is brought up to this version's schema once restored.
+- When the home cannot be backed up first, nothing is restored, and the error says why.
 
 ### Keeping And Removing
 
@@ -1045,6 +1056,9 @@ krabb schedule add --cron '0 9 * * *' --timezone Europe/Rome \
 | `--retries 1..5` | How many retries. |
 | `--on-failure pause\|continue` | What a failure does. |
 
+- A cron schedule with a single minute and hour, such as `30 2 * * *`, runs once a
+  day across clock changes: at the first of a repeated time, and right after a skipped
+  one. Other cron schedules follow the wall clock.
 - Shell use needs explicit enablement.
 - Message delivery needs an exact destination at task creation.
 - Uncertain side effects pause for review, and interrupted mutating turns are not replayed.
@@ -1066,6 +1080,9 @@ krabb schedule update <id-or-name> --clear
 - The TUI accepts the same `--to` and `/schedule update` syntax.
 - Explicit operator commands authorize their named destinations. Natural-language requests
   use the configured approval policy.
+- With presets or roles configured, only an admin or the owner may name another chat or
+  retarget a schedule made in another chat or thread. Other roles, and API or protocol
+  clients, schedule messages to their own chat.
 - Updates replace the complete list, and are blocked until any running task and its pending
   report finish.
 - `--clear` removes outbound recipients, and keeps origin status reports.
@@ -1266,7 +1283,7 @@ with the `personality_change` tool and replies with a summary.
 | Setup | Who May Change the Personality |
 | --- | --- |
 | Without presets or roles | Only the owner. The conversation's approval mode decides whether Krabb asks first, and only the owner answers on a channel. |
-| With roles | Each role's preset decides, as for settings changes, and a role answers the requests of its own and lower roles. |
+| With roles | Admins and the owner, or the roles from `hatch` up. Each role's preset decides whether Krabb asks first, as for settings changes, and a role answers the requests of its own and lower roles. See [Access](access.md#personality-changes). |
 
 ### The Background Service
 

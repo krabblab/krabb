@@ -41,6 +41,17 @@ Every turn runs with the role of the person who started it.
 > before, and the shell is not confined. Setting one preset or role turns on everything in
 > this guide.
 
+### Personality Changes
+
+Once presets or roles are configured, only admins and the owner may ask Krabb in a chat to
+change its personality. Other roles are not offered the `personality_change` tool and are
+refused if they call it.
+
+- `hatch` sets the lowest role that may, such as `krabb config set hatch=member`.
+- The role's preset still decides whether the change asks first, and a role answers the
+  requests of its own and lower roles.
+- Without presets or roles, only the owner may, whatever `hatch` says.
+
 ## Presets
 
 A preset decides, for each kind of tool call, whether it runs, asks first, or is denied.
@@ -58,8 +69,8 @@ A preset decides, for each kind of tool call, whether it runs, asks first, or is
 `restricted` offers no tools at all.
 
 - A shell command counts as read-only only when Krabb's classifier recognizes it as one.
-  Any command it cannot read, every `git` command, and tools Krabb does not know count as
-  other shell commands.
+  Any command it cannot read, every `git` command, every patch, and tools Krabb does not
+  know count as other shell commands.
 - File tools write only in the conversation's folder or the workspace, so a write elsewhere
   is refused, not asked.
 - Actions that run without asking are logged.
@@ -144,10 +155,18 @@ come from.
 - An approved admin command runs through `sudo` only when a sudoers rule lets Krabb's user
   run it without a password. `krabb init preset` offers that rule for the owner's level.
 - On macOS, the rule names only root's copy of Krabb in `/Library/PrivilegedHelperTools`.
-  It runs a command only for the tools plugin the daemon started, and only within the level
-  saved beside it: `packages` covers `softwareupdate`, and `services` also
-  `launchctl kickstart`, `start`, and `stop`. Homebrew runs without `sudo`.
-- Run `krabb init preset` again after an update to refresh that copy.
+  It runs a command only for the tools plugin that the daemon or CLI in Krabb's own folder
+  started, and only within the level saved beside it: `packages` covers `softwareupdate`,
+  and `services` also `launchctl kickstart`, `start`, and `stop`. Homebrew runs without
+  `sudo`.
+- Granting access also records the SHA-256 of `krabb`, `krabb-daemon`, and the tools plugin,
+  and the helper runs a command only when each of those processes runs a recorded program.
+- Admin access is granted to your account. Krabb's checks keep confined plugins and changed
+  programs from using it; any other program you run as that account is as trusted as you
+  are, as with the Linux sudo rule.
+- After an update of Krabb or the tools plugin, admin commands are refused until you run
+  `krabb init preset` again, which also refreshes root's copy. Access granted before Krabb
+  recorded these hashes checks the folders alone until then.
 - On macOS, any other shell command cannot start `sudo`, a launchd job, or an app, since
   macOS has no lock like Linux's no-new-privileges. A tool that applies its own macOS
   sandbox, such as `swift build`, then needs its option to skip it, such as
@@ -157,13 +176,22 @@ come from.
 
 - `krabb init preset`, run in an administrator terminal from the owner's own account,
   registers a task that runs approved admin commands as SYSTEM, up to the owner's admin
-  level. Only the owner's account may start it.
+  level. Only the owner's account may start it, and it runs only what the tools plugin that
+  Krabb's own daemon or CLI started asks for. Windows itself names the process that asks.
+- Registering the task also records the SHA-256 of `krabb`, `krabb-daemon`, and the tools
+  plugin, and the task runs a command only when each of those processes runs a recorded
+  program.
+- Admin access is granted to your account. Krabb's checks keep confined plugins and changed
+  programs from using it; any other program you run as that account is as trusted as you
+  are, as with the Linux sudo rule.
 - Commands ask for admin rights as elsewhere: `packages` covers Chocolatey, such as
   `sudo choco install git`, and `services` also `sudo sc start` and `stop`.
 - They run in the Windows system folder, so they name files by full path. A package source,
   a package file, or `msiexec` needs `full`.
-- The task runs a copy of Krabb kept where only administrators can write, so
-  `krabb init preset` registers it again after an update.
+- After an update of Krabb or the tools plugin, admin commands are refused until
+  `krabb init preset` registers the task again in an administrator terminal, which also
+  refreshes its copy of Krabb, kept where only administrators can write. A task registered
+  before Krabb recorded these hashes checks the folders alone until then.
 - The OS sandbox keeps shell commands from the task, except an unconfined command at
   `system` files with `full` admin rights, which may do anything anyway.
 
@@ -178,8 +206,8 @@ Other plugins cannot use admin rights themselves:
   writing into them.
 
 > [!WARNING]
-> On every system, a plugin runs as the owner's account, so one that rewrites Krabb's own
-> programs on disk is beyond these checks. Install only plugins you trust.
+> On every system, a plugin runs as the owner's account, so one that runs unconfined is as
+> trusted as that account. Install only plugins you trust.
 
 ### Rules
 

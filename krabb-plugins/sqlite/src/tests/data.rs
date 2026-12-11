@@ -193,3 +193,148 @@ fn column_removal_rolls_back_records_and_schema_then_retries() {
         json!([{"name": "name", "type": "text", "required": true}])
     );
 }
+
+fn refusal(result: krabb_core::Result<Value>) -> String {
+    result.unwrap_err().to_string()
+}
+
+#[test]
+fn table_definitions_reject_malformed_duplicate_and_untyped_columns() {
+    let db = tests::db();
+
+    let cases = [
+        (json!({"columns": {"name": "text"}}), "must be an array"),
+        (json!({"columns": [{"name": "name"}]}), "needs name, type"),
+        (
+            json!({"columns": [{"name": "name", "type": "text"}, {"name": "name", "type": "text"}]}),
+            "must be unique identifiers",
+        ),
+        (json!({"columns": [{"name": "full name", "type": "text"}]}), "must be unique identifiers"),
+        (json!({"columns": [{"name": "photo", "type": "blob"}]}), "text, integer, real, boolean"),
+        (
+            json!({"columns": (0..65).map(|index| json!({"name": format!("c{index}"), "type": "text"})).collect::<Vec<_>>()}),
+            "at most 64 columns",
+        ),
+    ];
+
+    for (extra, expected) in cases {
+        let error = refusal(invoke(&db, "tui:one", "create_table", extra));
+
+        assert!(error.contains(expected), "{expected}: {error}");
+    }
+
+    assert!(invoke(&db, "tui:one", "describe_table", json!({})).is_err());
+}
+
+#[test]
+fn columns_cannot_be_duplicated_or_made_required_once_records_exist() {
+    let db = tests::db();
+
+    populate(&db, "tui:one", "Ada");
+
+    let duplicate = refusal(invoke(
+        &db,
+        "tui:one",
+        "add_column",
+        json!({"column": {"name": "age", "type": "integer"}}),
+    ));
+
+    assert!(duplicate.contains("already exists"), "{duplicate}");
+
+    let required = refusal(invoke(
+        &db,
+        "tui:one",
+        "add_column",
+        json!({"column": {"name": "email", "type": "text", "required": true}}),
+    ));
+
+    assert!(required.contains("before records exist"), "{required}");
+
+    let optional =
+        invoke(&db, "tui:one", "add_column", json!({"column": {"name": "email", "type": "text"}}));
+
+    assert!(optional.is_ok());
+}
+
+#[test]
+fn query_filters_match_each_column_type_and_reject_mismatched_values() {
+    let db = tests::db();
+
+    invoke(
+        &db,
+        "tui:one",
+        "create_table",
+        json!({"columns": [
+            {"name": "score", "type": "real"},
+            {"name": "active", "type": "boolean"},
+            {"name": "extra", "type": "json"}
+        ]}),
+    )
+    .unwrap();
+
+    invoke(
+        &db,
+        "tui:one",
+        "insert",
+        json!({"record": {"score": 1.5, "active": true, "extra": {"tag": "a"}}}),
+    )
+    .unwrap();
+
+    invoke(
+        &db,
+        "tui:one",
+        "insert",
+        json!({"record": {"score": 2.5, "active": false, "extra": [1]}}),
+    )
+    .unwrap();
+
+    let matched = invoke(
+        &db,
+        "tui:one",
+        "query",
+        json!({"filter": {"score": 1.5, "active": true, "extra": {"tag": "a"}}}),
+    )
+    .unwrap();
+
+    assert_eq!(matched["items"].as_array().unwrap().len(), 1);
+    assert_eq!(matched["items"][0]["record"]["score"], 1.5);
+
+    for (filter, expected) in [
+        (json!({"score": "high"}), "data.filter.score must have type real"),
+        (json!({"active": 1}), "data.filter.active must have type boolean"),
+        (json!({"missing": 1}), "not declared by the table"),
+    ] {
+        let error = refusal(invoke(&db, "tui:one", "query", json!({"filter": filter})));
+
+        assert!(error.contains(expected), "{expected}: {error}");
+    }
+
+    let error = refusal(invoke(&db, "tui:one", "query", json!({"filter": []})));
+
+    assert!(error.contains("must be an object"), "{error}");
+}
+
+#[test]
+fn a_scope_holds_at_most_one_hundred_databases_but_can_recreate_existing_ones() {
+    let db = tests::db();
+
+    for index in 0..100 {
+        let created =
+            invoke(&db, "tui:one", "create_database", json!({"database": format!("db{index}")}))
+                .unwrap();
+
+        assert_eq!(created["created"], true);
+    }
+
+    let full = refusal(invoke(&db, "tui:one", "create_database", json!({"database": "db100"})));
+
+    assert!(full.contains("at most 100 databases"), "{full}");
+
+    let existing = invoke(&db, "tui:one", "create_database", json!({"database": "db7"})).unwrap();
+
+    assert_eq!(existing["created"], false);
+
+    let other = invoke(&db, "tui:two", "create_database", json!({"database": "db100"})).unwrap();
+
+    assert_eq!(other["created"], true);
+}

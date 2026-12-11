@@ -70,7 +70,7 @@ its own account, `krabb` (`_krabb` on macOS), with the system folders.
 | Platform | Service |
 | --- | --- |
 | Linux | A unit in `/etc/systemd/system`, run with `ProtectSystem=strict`, logging to the journal. |
-| macOS | A LaunchDaemon in `/Library/LaunchDaemons`. |
+| macOS | A LaunchDaemon in `/Library/LaunchDaemons`. What the daemon prints before its logs start, such as an early crash, goes to `/Library/Logs/Krabb Service/daemon.log`, which only root can change. |
 
 The service keeps its credential key in a file only the account can read, since a system
 keyring needs a person to unlock it.
@@ -99,8 +99,8 @@ change, so root never runs or restores a file the service account could have swa
 | Linux | `/var/lib/krabb-updates` |
 | macOS | `/Library/Application Support/Krabb Updates` |
 
-- The first update a release from before 0.1.0-rc.9 started still uses the data folder, and
-  the protection starts with the next one.
+- Until the first update moves it there, the data folder may hold a recovery point from an
+  older release. Root does not restore that one; reinstall the version you want instead.
 - Run `sudo krabb status` to see that folder's recovery point.
 - After installing a release from before 0.1.0-rc.9 by hand, remove that folder.
 
@@ -116,6 +116,9 @@ change, so root never runs or restores a file the service account could have swa
 - Commands from an administrator terminal use the system home whenever one is installed.
   They run with the administrator's rights, and what they write takes the folders'
   permissions, so the service reads it.
+- They never start a plugin, since the service account can change it. An update or install
+  leaves each plugin's start check to the service, and a command that would start one, such
+  as `krabb tui`, stops with a note.
 - An update also gives back the files it moved in.
 - Update state stays in `%ProgramData%\krabb-updates`, which only administrators can change.
 
@@ -369,7 +372,7 @@ Keep these records with the task journals when you back up.
 | What | Limit |
 | --- | --- |
 | Completed, acknowledged schedule runs | Expire after 30 days when new runs are published, with at most 1,000 tracked runs. |
-| Diagnostic schedule history | Holds excerpts, and rotates per file at 256 KiB. |
+| Diagnostic schedule history | Holds excerpts, rotates per file at 256 KiB, and follows the diagnostics folder limits, so a schedule's file goes after 30 days without a run. |
 | Each diagnostics folder | 64 MiB, 1,000 files, and 30 days. |
 | Disposable cache files | 256 MiB, 1,000 files, and 30 days. |
 

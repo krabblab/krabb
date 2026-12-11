@@ -241,10 +241,14 @@ fn patch(text: &str) -> String {
         } else if line.starts_with("deleted file mode") {
             deletes.extend(current.clone());
             files.extend(current.clone());
-        } else if let Some(path) = line.strip_prefix("rename from ") {
+        } else if let Some(path) =
+            line.strip_prefix("rename from ").or_else(|| line.strip_prefix("rename old "))
+        {
             deletes.push(path.into());
             files.push(path.into());
-        } else if let Some(path) = line.strip_prefix("rename to ") {
+        } else if let Some(path) =
+            line.strip_prefix("rename to ").or_else(|| line.strip_prefix("rename new "))
+        {
             files.push(path.into());
         } else if let Some(path) = line.strip_prefix("--- ") {
             previous = Some(patch_path(path));
@@ -289,7 +293,8 @@ fn patch(text: &str) -> String {
 fn patch_path(path: &str) -> Option<String> {
     let path = path.split('\t').next().unwrap_or(path).trim();
 
-    if path == "/dev/null" {
+    // Git reads `/dev/null` followed by any whitespace and more text as no file too.
+    if path.split_ascii_whitespace().next() == Some("/dev/null") {
         return None;
     }
 

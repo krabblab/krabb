@@ -32,11 +32,14 @@ krabb schedule add --cron '0 9 * * *' --timezone Europe/Rome \
 ```
 
 `--every` can be combined with `--after` or `--at` to set the first run.
-Cron schedules require an IANA timezone. Explicit `krabb schedule add` commands
-activate immediately. Model-generated proposals follow the configured approval
-policy: `prompt` requires approval before creating the task, `off` rejects it,
-and `auto` authorizes it. Approval covers the instruction, timing, captured
-workspace and tool permissions, and outbound message destination.
+Cron schedules require an IANA timezone. A single minute and hour, such as
+`30 2 * * *`, runs once a day across clock changes: at the first of a repeated
+time, and right after a skipped one; other cron schedules follow the wall clock.
+Explicit `krabb schedule add` commands activate immediately. Model-generated
+proposals follow the configured approval policy: `prompt` requires approval
+before creating the task, `off` rejects it, and `auto` authorizes it. Approval
+covers the instruction, timing, captured workspace and tool permissions, and
+outbound message destination.
 
 ## Execution And Safety
 
@@ -103,8 +106,10 @@ is pending.
 
 Full results and frozen recipient plans are stored under
 `KRABB_HOME/data/schedules/runs/<job>/<run>/result.json`. Diagnostic JSONL history
-under `KRABB_HOME/logs/schedules/` contains bounded excerpts, not full results. The daemon reports results to the originating
-conversation. See [Commands](../../krabb-docs/commands.md) for CLI usage.
+under `KRABB_HOME/logs/schedules/` contains bounded excerpts, not full results, and
+a schedule's file is removed after 30 days without a run. The daemon reports
+results to the originating conversation. See
+[Commands](../../krabb-docs/commands.md) for CLI usage.
 
 ## Storage And Migration
 

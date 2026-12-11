@@ -4,9 +4,11 @@
 //! the owner's account may start. Its program is a copy of Krabb kept where only administrators
 //! write, as a sudoers rule names only root-owned programs. The owner's processes leave a request
 //! in a folder where they may only add files, which confined commands cannot write, start the
-//! task, and read its answer from a folder only SYSTEM writes. The task claims each request,
-//! runs it only when its admin level allows the command, and stops it when the request's process
-//! has gone. SYSTEM never writes where the owner could have placed a link.
+//! task, and read its answer from a folder only SYSTEM writes. The command itself travels over a
+//! pipe the request's process serves and only SYSTEM may open, so Windows names the process
+//! that asked, which the request's file name cannot prove. The task claims each request, runs it
+//! only when its admin level allows the command, and stops it when that process has gone. SYSTEM
+//! never writes where the owner could have placed a link.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -25,22 +27,29 @@ use std::{
 };
 
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, LocalFree, WAIT_TIMEOUT},
+    Foundation::{
+        CloseHandle, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE, LocalFree, WAIT_TIMEOUT,
+    },
     Security::{
         Authorization::{
             ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
             GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
         },
         DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
-        OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSID, TOKEN_ELEVATION,
-        TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
+        OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSID, SECURITY_ATTRIBUTES,
+        TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
     },
     Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
-        GetFileInformationByHandle,
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_FIRST_PIPE_INSTANCE,
+        FILE_FLAG_OPEN_REPARSE_POINT, GetFileInformationByHandle, PIPE_ACCESS_OUTBOUND,
+        SECURITY_IDENTIFICATION,
     },
     System::{
         Com::CoTaskMemFree,
+        Pipes::{
+            ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeServerProcessId,
+            PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
+        },
         Threading::{
             GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_SYNCHRONIZE,
             WaitForSingleObject,
@@ -77,6 +86,16 @@ pub const SHIMS: [&str; 2] = ["sudo", "gsudo"];
 
 /// The batch file that runs the rest of its command line, so `sudo X` runs X as SYSTEM.
 pub const SHIM: &str = "@%*\r\n";
+
+const REFUSED: &str =
+    "Only Krabb's tools plugin may ask for admin rights, so the command did not run.\n";
+
+const CHANGED: &str = "Krabb or its tools plugin changed since admin access was granted, so the \
+                       command did not run. Grant it again with `krabb init preset` in an \
+                       administrator terminal.\n";
+
+/// Who may open a request's pipe: SYSTEM alone, reading, so no other process takes the command.
+const OFFERED: &str = "D:P(A;;GR;;;SY)";
 
 static REQUESTS: AtomicU64 = AtomicU64::new(0);
 
@@ -371,8 +390,12 @@ fn request() -> io::Result<i32> {
     let draft = folder.join(format!("{}.draft", answer.id));
     let request = folder.join(format!("{}.request", answer.id));
 
-    // A request appears whole, so the task never reads half of one.
-    fs::write(&draft, command).map_err(|error| missing(error, &sid))?;
+    // The pipe exists before the request does, so no other process can serve its name first.
+    offer(&answer.id, &command, OFFERED)?;
+
+    // A request appears whole, so the task never reads half of one. It still holds the command
+    // for a task registered before commands travelled over the pipe.
+    fs::write(&draft, &command).map_err(|error| missing(error, &sid))?;
     fs::rename(&draft, &request)?;
 
     if let Err(error) = schtasks(&["/Run", "/TN", &task(&sid)]) {
@@ -408,6 +431,118 @@ fn id() -> String {
         SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
 
     format!("{}-{count}-{time}", std::process::id())
+}
+
+/// Serves COMMAND on the pipe of the request ID to the first process that opens it, which
+/// SDDL lets only SYSTEM do, from a thread that ends with this process if no one does.
+fn offer(id: &str, command: &str, sddl: &str) -> io::Result<()> {
+    let name = crate::caller::channel(id)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "a bad request ID"))?;
+
+    let name = OsStr::new(&name).encode_wide().chain(Some(0)).collect::<Vec<_>>();
+    let sddl = sddl.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+    let mut security = std::ptr::null_mut();
+
+    // SAFETY: SDDL is terminated, and SECURITY receives a descriptor LocalFree releases.
+    let made = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut security,
+            std::ptr::null_mut(),
+        )
+    };
+
+    if made == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: security,
+        bInheritHandle: 0,
+    };
+
+    // SAFETY: NAME is terminated and ATTRIBUTES points at the descriptor made above.
+    let pipe = unsafe {
+        CreateNamedPipeW(
+            name.as_ptr(),
+            PIPE_ACCESS_OUTBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS,
+            1,
+            COMMAND_LIMIT as u32,
+            0,
+            0,
+            &attributes,
+        )
+    };
+
+    let failed = io::Error::last_os_error();
+
+    // SAFETY: SECURITY came from the conversion above and is freed once.
+    unsafe { LocalFree(security.cast()) };
+
+    if pipe == INVALID_HANDLE_VALUE {
+        return Err(failed);
+    }
+
+    // SAFETY: PIPE is a fresh handle this file now owns and closes.
+    let pipe = unsafe { <fs::File as std::os::windows::io::FromRawHandle>::from_raw_handle(pipe) };
+
+    let command = command.to_owned();
+
+    std::thread::spawn(move || {
+        // SAFETY: the pipe stays open for the call, which waits for its reader.
+        let connected = unsafe { ConnectNamedPipe(pipe.as_raw_handle(), std::ptr::null_mut()) };
+
+        if connected == 0
+            && io::Error::last_os_error().raw_os_error() != Some(ERROR_PIPE_CONNECTED as i32)
+        {
+            return;
+        }
+
+        // Flushing waits until the task has read it all, so closing loses nothing.
+        let _ = (&pipe).write_all(command.as_bytes()).and_then(|()| pipe.sync_all());
+    });
+
+    Ok(())
+}
+
+/// The pipe of the request ID and the process that serves it, which is the process that asked.
+/// Opened for identification only, so that process can never act as SYSTEM.
+fn connect(id: &str) -> io::Result<(fs::File, u32)> {
+    let name = crate::caller::channel(id)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "the request has a bad name"))?;
+
+    let pipe = fs::OpenOptions::new()
+        .read(true)
+        .security_qos_flags(SECURITY_IDENTIFICATION)
+        .open(name)
+        .map_err(|error| {
+            io::Error::new(error.kind(), format!("its process offered no command ({error})"))
+        })?;
+
+    let mut server = 0;
+
+    // SAFETY: the pipe is open for the call and SERVER receives the process ID.
+    if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut server) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    Ok((pipe, server))
+}
+
+/// The command on PIPE, refused when longer than a request may carry.
+fn command(pipe: fs::File) -> io::Result<String> {
+    let mut command = String::new();
+
+    pipe.take(COMMAND_LIMIT + 1).read_to_string(&mut command)?;
+
+    if command.len() as u64 > COMMAND_LIMIT {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "the admin command is too long"));
+    }
+
+    Ok(command)
 }
 
 /// ERROR, explained when the task or its folders are missing.
@@ -468,7 +603,7 @@ pub struct Folders {
 /// claims it, so each runs once.
 pub fn serve(
     folders: &Folders,
-    trusted: impl Fn(u32) -> bool,
+    trusted: impl Fn(u32) -> crate::caller::Verdict,
     allowed: impl Fn(&str) -> bool,
 ) -> io::Result<()> {
     sweep(&folders.answers);
@@ -490,15 +625,15 @@ pub fn serve(
             continue;
         }
 
-        let read = claim(&claimed);
+        let fresh = claim(&claimed);
         let _ = fs::remove_file(&claimed);
         let answer = Answer::new(&folders.answers, &id);
 
-        let code = read
-            .and_then(|command| match command {
-                Some(command) => run(&command, &id, &answer, folders, &trusted, &allowed),
+        let code = fresh
+            .and_then(|fresh| match fresh {
+                true => run(&id, &answer, folders, &trusted, &allowed),
 
-                None => {
+                false => {
                     fs::write(
                         &answer.err,
                         "The admin command waited too long, so it did not run.\n",
@@ -521,10 +656,9 @@ pub fn serve(
     Ok(())
 }
 
-/// The command in the request at PATH, or none for a request too old to run. A link would let
-/// the owner point SYSTEM at a file they could not read, so a reparse point or a file with
-/// another name is refused.
-fn claim(path: &Path) -> io::Result<Option<String>> {
+/// Whether the request at PATH is fresh enough to run. A link would let the owner point SYSTEM
+/// at a file they could not read, so a reparse point or a file with another name is refused.
+fn claim(path: &Path) -> io::Result<bool> {
     let file =
         fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path)?;
 
@@ -545,39 +679,39 @@ fn claim(path: &Path) -> io::Result<Option<String>> {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "the request is a link"));
     }
 
-    if metadata.modified()?.elapsed().unwrap_or_default() > FRESH {
-        return Ok(None);
-    }
-
-    let mut command = String::new();
-
-    file.take(COMMAND_LIMIT).read_to_string(&mut command)?;
-    Ok(Some(command))
+    Ok(metadata.modified()?.elapsed().unwrap_or_default() <= FRESH)
 }
 
-/// Runs COMMAND as this process for the request ID when ALLOWED accepts it, writing its output
-/// to ANSWER, and stops it when it runs too long or its request's process has gone.
+/// Runs the command the request ID's process offers as this process when ALLOWED accepts it,
+/// writing its output to ANSWER, and stops it when it runs too long or that process has gone.
 fn run(
-    command: &str,
     id: &str,
     answer: &Answer,
     folders: &Folders,
-    trusted: &impl Fn(u32) -> bool,
+    trusted: &impl Fn(u32) -> crate::caller::Verdict,
     allowed: &impl Fn(&str) -> bool,
 ) -> io::Result<i32> {
-    let requester = id.split('-').next().and_then(|pid| pid.parse::<u32>().ok()).unwrap_or(0);
+    use crate::caller::Verdict;
 
-    // Only the tools plugin's own request, so another plugin of the account cannot ask.
-    if !trusted(requester) {
-        fs::write(
-            &answer.err,
-            "Only Krabb's tools plugin may ask for admin rights, so the command did not run.\n",
-        )?;
+    let (pipe, requester) = connect(id)?;
+
+    // Only the tools plugin's own request, so another plugin of the account cannot ask. The
+    // command is read only then, so no other process can keep the task waiting on its pipe.
+    let refusal = match trusted(requester) {
+        Verdict::Accepted => None,
+        Verdict::Refused => Some(REFUSED),
+        Verdict::Changed => Some(CHANGED),
+    };
+
+    if let Some(refusal) = refusal {
+        fs::write(&answer.err, refusal)?;
 
         return Ok(1);
     }
 
-    if !allowed(command) {
+    let command = command(pipe)?;
+
+    if !allowed(&command) {
         fs::write(
             &answer.err,
             "This command is not one the task that runs admin commands was set up for, so it did \
@@ -597,7 +731,7 @@ fn run(
     // The system folder, not one the request names, so no program or library the owner left
     // in a folder of theirs loads as SYSTEM.
     let mut child = Command::new(system("cmd.exe"))
-        .raw_arg(crate::cmd_arguments(command))
+        .raw_arg(crate::cmd_arguments(&command))
         .current_dir(system(""))
         .env("PATH", search)
         .env("NoDefaultCurrentDirectoryInExePath", "1")
@@ -686,7 +820,10 @@ mod tests {
     fn requested(folders: &Folders, number: u32, command: &str) -> Answer {
         let id = format!("{}-{number}-0", std::process::id());
 
-        fs::write(folders.requests.join(format!("{id}.request")), command).unwrap();
+        // The test runs as an administrator rather than SYSTEM, so its account opens the pipe.
+        offer(&id, command, &format!("D:P(A;;GR;;;{})", account().unwrap())).unwrap();
+
+        fs::write(folders.requests.join(format!("{id}.request")), "").unwrap();
         Answer::new(&folders.answers, &id)
     }
 
@@ -716,7 +853,20 @@ mod tests {
         fs::write(&target, "sudo echo linked").unwrap();
         fs::hard_link(&target, requests.0.join(format!("{}.request", linked.id))).unwrap();
 
-        serve(&folders, |_| true, |command| !command.contains("del")).unwrap();
+        // A request that names this process in its file name but serves no pipe.
+        let named = Answer::new(&folders.answers, &format!("{}-6-0", std::process::id()));
+
+        fs::write(requests.0.join(format!("{}.request", named.id)), "sudo echo named").unwrap();
+
+        // Windows, not the file name, tells who serves each pipe.
+        let own = std::process::id();
+
+        let trusted = |pid| match pid == own {
+            true => crate::caller::Verdict::Accepted,
+            false => crate::caller::Verdict::Refused,
+        };
+
+        serve(&folders, trusted, |command| !command.contains("del")).unwrap();
 
         assert_eq!(fs::read_to_string(&allowed.code).unwrap(), "0");
         assert!(fs::read_to_string(&allowed.out).unwrap().contains("made"));
@@ -728,6 +878,9 @@ mod tests {
         let echoed = fs::read_to_string(&quoted.out).unwrap();
 
         assert!(echoed.contains("x & echo hidden"), "{echoed}");
+
+        assert_eq!(fs::read_to_string(&named.code).unwrap(), "1");
+        assert!(fs::read_to_string(&named.err).unwrap().contains("offered no command"));
 
         assert_eq!(fs::read_to_string(&linked.code).unwrap(), "1");
         assert!(fs::read_to_string(&linked.err).unwrap().contains("link"));

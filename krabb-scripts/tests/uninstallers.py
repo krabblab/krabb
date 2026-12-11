@@ -19,7 +19,7 @@ KEY = 'a' * 64
 
 # Every tool that reaches a service manager, keyring, or process table is replaced by a stub
 # that records its arguments, so no test can touch the developer's real installation.
-TOOLS = ['systemctl', 'launchctl', 'security', 'secret-tool', 'pkill']
+TOOLS = ['systemctl', 'launchctl', 'security', 'secret-tool', 'pkill', 'sudo']
 
 
 class Uninstallers(unittest.TestCase):
@@ -50,6 +50,14 @@ class Uninstallers(unittest.TestCase):
             stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "{tool} $*" >> "{self.calls}"\nexit 1\n')
             stub.chmod(0o755)
 
+        # Never root, whoever runs the tests, so no admin file of the machine is ever removed.
+        self.write(stubs / 'id',
+                   '#!/bin/sh\ncase "$1" in -u) echo 1000 ;; *) echo tester ;; esac\n')
+
+        (stubs / 'id').chmod(0o755)
+
+        self.stubs = stubs
+
         for name in ['plugins/echo/bin/krabb-plugin-echo', 'cache/index.json',
                      'updates/v0.2.0/krabb.tar.gz', 'updates/recovery/point.json',
                      'config.toml', 'plugins.lock', 'data/sessions/index.json']:
@@ -75,7 +83,7 @@ class Uninstallers(unittest.TestCase):
     def recorded(self):
         return self.calls.read_text() if self.calls.exists() else ''
 
-    def run_uninstaller(self, *args, **env):
+    def run_uninstaller(self, *args, script=UNINSTALLER, **env):
         executable = shutil.which('pwsh' if WINDOWS else 'sh')
 
         if not executable:
@@ -87,7 +95,7 @@ class Uninstallers(unittest.TestCase):
         names = {'--purge': '-Purge', '--yes': '-Yes'}
         flags = [names.get(arg, arg) for arg in args] if WINDOWS else list(args)
 
-        return subprocess.run([*command, str(UNINSTALLER), *flags], env={**self.env, **env},
+        return subprocess.run([*command, str(script), *flags], env={**self.env, **env},
                               stdin=subprocess.DEVNULL, capture_output=True, text=True,
                               timeout=30, start_new_session=not WINDOWS)
 
@@ -397,6 +405,67 @@ class Uninstallers(unittest.TestCase):
         self.assertFalse(served.exists())
         self.assertTrue((self.home / 'config.toml').exists())
 
+    @unittest.skipIf(WINDOWS, 'Windows registers an admin task instead of a sudo rule')
+    def test_the_sudo_rule_is_left_to_an_administrator_with_the_command(self):
+        sudo = self.stubs / 'sudo'
+
+        sudo.write_text('#!/bin/sh\nprintf "    (root) NOPASSWD: /usr/bin/apt-get\\n"\n')
+
+        result = self.run_uninstaller()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        self.assertIn('an administrator removes them with `sudo rm -f /etc/sudoers.d/krabb',
+                      result.stdout)
+
+    def run_under_sudo(self, owner, invoker):
+        # The real admin paths hold no spaces, and the script relies on that.
+        admin = tempfile.TemporaryDirectory(prefix='krabb-admin-')
+
+        self.addCleanup(admin.cleanup)
+
+        rule = Path(admin.name) / 'sudoers.d/krabb'
+        helper = Path(admin.name) / 'PrivilegedHelperTools/it.airscript.krabb.elevate'
+        script = self.root / 'uninstall.sh'
+
+        self.write(rule, f'# Written by krabb init preset.\n{owner} ALL=(root) NOPASSWD: '
+                         '/usr/bin/apt-get\n')
+
+        # A copy aimed at test folders, since a run as root would remove the machine's own files.
+        text = UNINSTALLER.read_text()
+        text = text.replace('/etc/sudoers.d/krabb', str(rule))
+
+        text = text.replace('/Library/PrivilegedHelperTools/it.airscript.krabb.elevate',
+                            str(helper))
+
+        script.write_text(text)
+
+        self.write(self.stubs / 'id',
+                   '#!/bin/sh\ncase "$1" in -u) echo 0 ;; *) echo root ;; esac\n')
+
+        (self.stubs / 'id').chmod(0o755)
+
+        result = self.run_uninstaller(script=script, SUDO_USER=invoker)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        return rule, result
+
+    @unittest.skipIf(WINDOWS, 'Windows registers an admin task instead of a sudo rule')
+    def test_under_sudo_the_rule_of_the_person_who_ran_it_is_removed(self):
+        rule, result = self.run_under_sudo('tester', 'tester')
+
+        self.assertFalse(rule.exists(), result.stdout)
+        self.assertNotIn('another user', result.stdout)
+
+    @unittest.skipIf(WINDOWS, 'Windows registers an admin task instead of a sudo rule')
+    def test_under_sudo_a_name_is_matched_as_text_and_not_as_a_pattern(self):
+        for invoker in ['t.ster', 'te*', 'tester$(id)']:
+            with self.subTest(invoker=invoker):
+                rule, result = self.run_under_sudo('tester', invoker)
+
+                self.assertTrue(rule.exists(), result.stdout)
+                self.assertIn('the sudo rule of another user', result.stdout)
 
     @unittest.skipIf(WINDOWS, 'the stubbed keyring tools are Unix commands')
     def test_purge_removes_the_keyring_entry_of_every_credentials_copy(self):

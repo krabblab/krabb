@@ -8,7 +8,16 @@ use super::*;
 
 /// Layouts earlier releases wrote, with the executable and environment left blank. Add the
 /// outgoing layout here whenever `service_text` changes.
-const RETIRED: &[&str] = &[];
+const RETIRED: &[&str] = &[
+    // The macOS system service of 0.1.0, which had launchd open its log file as root.
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
+     \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label\
+     </key><string>it.airscript.krabb</string><key>UserName</key><string>_krabb</string><key>\
+     GroupName</key><string>_krabb</string><key>ProgramArguments</key><array><string></string>\
+     </array><key>EnvironmentVariables</key><dict></dict><key>Umask</key><integer>63</integer>\
+     <key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>StandardErrorPath</key><string>\
+     /Library/Logs/Krabb/daemon.log</string></dict></plist>\n",
+];
 
 #[derive(Debug, PartialEq)]
 struct Installed {
@@ -73,7 +82,7 @@ pub(crate) fn refresh(path: &Path) -> Result<bool, PluginError> {
     };
 
     #[cfg(target_os = "windows")]
-    install(path, &expected)?;
+    install(path, &installable(path, expected)?)?;
 
     #[cfg(not(target_os = "windows"))]
     {
@@ -162,7 +171,74 @@ fn rewritten(path: &Path, environment: &[(String, String)]) -> Option<String> {
     let installed = parse(&std::fs::read_to_string(path).ok()?)?;
     let layout = parse(&service_text(Path::new(""), &[]))?.layout;
 
+    #[cfg(target_os = "windows")]
+    if !vouched(path, &installed) {
+        return None;
+    }
+
     (installed.layout == layout).then(|| service_text(&installed.executable, environment))
+}
+
+/// Whether the system service's definition names the program and folders this install would:
+/// the service account can write the file, and an administrator installing from it grants that
+/// account the program and every folder it names.
+#[cfg(target_os = "windows")]
+fn vouched(path: &Path, installed: &Installed) -> bool {
+    if !krabb_file::system() {
+        return true;
+    }
+
+    let (Ok(executable), Ok(expected)) =
+        (crate::daemon_executable(), crate::service::service_environment(path))
+    else {
+        return false;
+    };
+
+    let same = |left: &Path, right: &Path| {
+        left.to_string_lossy().eq_ignore_ascii_case(&right.to_string_lossy())
+    };
+
+    let granted = |name: &str, value: &str| {
+        let value = Path::new(value);
+
+        !crate::service::windows_service_private(name, value).is_empty()
+            || crate::service::windows_service_directory(name, value).is_some()
+            || crate::service::windows_service_dependency(name, value).is_some()
+    };
+
+    let known = |name: &str, value: &str| {
+        expected.iter().any(|(expected, folder)| expected == name && folder == value)
+    };
+
+    same(&installed.executable, &executable)
+        && installed
+            .environment
+            .iter()
+            .all(|(name, value)| !granted(name, value) || known(name, value))
+}
+
+/// DEFINITION when the file at PATH may be installed as it is, else the definition this install
+/// would write, which installing then also puts in the file.
+#[cfg(target_os = "windows")]
+fn installable(path: &Path, definition: String) -> Result<String, PluginError> {
+    // A per-user install keeps its file whatever it says, as before; only the system service's
+    // file can be written by the account it grants access to.
+    let vouched = !krabb_file::system()
+        || parse(&definition).is_some_and(|installed| vouched(path, &installed));
+
+    chosen(definition, vouched, || {
+        Ok(service_text(&crate::daemon_executable()?, &crate::service::service_environment(path)?))
+    })
+}
+
+/// DEFINITION when VOUCHED, else the one REBUILT gives.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn chosen(
+    definition: String,
+    vouched: bool,
+    rebuilt: impl FnOnce() -> Result<String, PluginError>,
+) -> Result<String, PluginError> {
+    if vouched { Ok(definition) } else { rebuilt() }
 }
 
 /// Makes the service manager read the definition file again, such as after a rollback.
@@ -185,7 +261,7 @@ pub(crate) fn reload(path: &Path) -> Result<(), PluginError> {
     if crate::logon::installed(path) {
         crate::logon::reinstall(path, None)?;
     } else {
-        install(path, &std::fs::read_to_string(path)?)?;
+        install(path, &installable(path, std::fs::read_to_string(path)?)?)?;
         crate::logon::retire(path)?;
     }
 
@@ -472,6 +548,20 @@ mod tests {
         assert_eq!(variable("_A1", "x"), Some(("_A1".into(), "x".into())));
     }
 
+    #[test]
+    fn the_macos_system_service_that_logged_into_the_account_folder_is_refreshed() {
+        let current = crate::system::launchd_daemon("it.airscript.krabb", "/bin/krabb-daemon", "");
+        let account = format!("<string>{}</string>", crate::system::ACCOUNT);
+
+        let older = current
+            .replace(&account, "<string>_krabb</string>")
+            .replace(crate::system::EARLY_LOG, "/Library/Logs/Krabb/daemon.log");
+
+        assert!(older.contains("/Library/Logs/Krabb/daemon.log"), "{older}");
+        assert_eq!(launchd(&older).unwrap().layout, RETIRED[0]);
+        assert_ne!(launchd(&current).unwrap().layout, RETIRED[0]);
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn refreshes_only_known_layouts_and_keeps_their_environment() {
@@ -515,6 +605,17 @@ mod tests {
         assert_eq!(rewritten(&root.join("missing.service"), &added), None);
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_unvouched_definition_is_replaced_by_the_rebuilt_one() {
+        let kept = chosen("file".into(), true, || panic!("a vouched file is not rebuilt"));
+        let rebuilt = chosen("file".into(), false, || Ok("rebuilt".into()));
+        let failed = chosen("file".into(), false, || Err("no executable".into()));
+
+        assert_eq!(kept.unwrap(), "file");
+        assert_eq!(rebuilt.unwrap(), "rebuilt");
+        assert_eq!(failed.unwrap_err().to_string(), "no executable");
     }
 
     #[cfg(unix)]

@@ -55,7 +55,7 @@ Krabb itself owns these tools, and plugins cannot register their names.
 | `file_write` | Write a text file in the workspace, with approval. |
 | `file_list` | List workspace entries. |
 | `file_search` | Search workspace text. |
-| `file_patch` | Apply a Git patch, with approval and shell access. |
+| `file_patch` | Apply a Git patch to regular files, with approval and shell access. Presets gate it like a Git command. |
 | `web_fetch` | Fetch bounded text from a public HTTPS URL. |
 | `git_run` | Run an approved Git operation, with shell access. |
 | `shell_run` | Run an approved shell command, with shell access. |
@@ -147,7 +147,7 @@ and conversations of the client's token.
 
 | Tool | Purpose |
 | --- | --- |
-| `computer_open` | Claim the configured display for this session. |
+| `computer_open` | Claim the configured display for this session, after approval. |
 | `computer_close` | Release the owned display. |
 | `computer_displays` | Read the owned display's dimensions. |
 | `computer_windows` | List visible window titles and bounds. |

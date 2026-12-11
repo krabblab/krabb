@@ -625,11 +625,12 @@ fn ollama_line(
             ));
         }
 
-        for (position, call) in calls.iter().enumerate() {
-            let index = call["index"]
-                .as_u64()
-                .and_then(|index| usize::try_from(index).ok())
-                .unwrap_or(position);
+        let mut placed = Vec::new();
+
+        for call in calls {
+            let index = slot(tools, &placed, call);
+
+            placed.push(index);
 
             if index >= 16 {
                 return Err(krabb_core::Error::Limit(
@@ -661,6 +662,30 @@ fn ollama_line(
     let timing = if done { execution::timing(&value)? } else { None };
 
     Ok((done, progress, timing))
+}
+
+/// Where CALL goes among TOOLS. Its index, at the top or inside `function`, places it. Without
+/// one, a stream may resend calls as snapshots or send each new call in its own chunk, so a
+/// call identical to one an earlier chunk placed is that call, and any other is a new one.
+/// PLACED holds the slots this chunk took, so two identical calls in one chunk stay two.
+fn slot(tools: &BTreeMap<usize, ToolDelta>, placed: &[usize], call: &serde_json::Value) -> usize {
+    let index = call["index"].as_u64().or_else(|| call["function"]["index"].as_u64());
+
+    if let Some(index) = index {
+        return usize::try_from(index).unwrap_or(usize::MAX);
+    }
+
+    let name = call["function"]["name"].as_str().unwrap_or_default();
+    let arguments = &call["function"]["arguments"];
+
+    let resent = tools.iter().find(|(index, tool)| {
+        !placed.contains(index) && tool.name == name && tool.arguments == *arguments
+    });
+
+    match resent {
+        Some((index, _)) => *index,
+        None => (0..).find(|index| !tools.contains_key(index)).unwrap_or(usize::MAX),
+    }
 }
 
 fn append_text(part: &str, text: &mut String, pending: &mut String) -> krabb_core::Result<()> {

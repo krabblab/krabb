@@ -3,6 +3,10 @@ use std::{
     fs, io,
     io::Read,
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use krabb_core::types::{Content, Message};
@@ -127,17 +131,36 @@ fn full() -> io::Error {
     io::Error::new(io::ErrorKind::StorageFull, "Retained media storage limit reached.")
 }
 
+/// Removes the retained files under the home's media ROOT, and under every conversation's own
+/// attachments folder, that no session in STORE and no DEFERRED event still names.
 pub(super) fn reclaim<'a>(
     root: &Path,
     store: &Store,
     deferred: impl Iterator<Item = &'a serde_json::Value>,
 ) -> io::Result<()> {
-    let pinned = match directory(root) {
-        Ok(pinned) => pinned,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
+    let retained = live(store, deferred);
 
+    sweep(root, &retained)?;
+
+    if !store.admissions.idle() {
+        return Ok(());
+    }
+
+    for folder in folders(store) {
+        if let Err(error) = sweep(&folder, &retained) {
+            tracing::warn!(kind = ?error.kind(), "Conversation attachment cleanup failed.");
+        }
+    }
+
+    Ok(())
+}
+
+/// The files that a stored, queued, in-flight, compacted, or original message of any session,
+/// or a DEFERRED event, still names.
+fn live<'a>(
+    store: &Store,
+    deferred: impl Iterator<Item = &'a serde_json::Value>,
+) -> BTreeSet<PathBuf> {
     let mut retained = BTreeSet::new();
 
     for session in store.sessions.values() {
@@ -164,6 +187,18 @@ pub(super) fn reclaim<'a>(
         references(event, &mut retained);
     }
 
+    retained
+}
+
+/// Removes Krabb's own `<sha256>.bin` files in ROOT's `pinned` folder that RETAINED lacks.
+/// Links are never followed: a linked `pinned` folder is refused, and only regular files go.
+fn sweep(root: &Path, retained: &BTreeSet<PathBuf>) -> io::Result<()> {
+    let pinned = match directory(root) {
+        Ok(pinned) => pinned,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+
     for entry in fs::read_dir(&pinned)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -178,6 +213,66 @@ pub(super) fn reclaim<'a>(
     }
 
     Ok(())
+}
+
+/// The attachments folders of the workspaces STORE's conversations keep their files in: a
+/// worktree's own, or one per channel or client in a shared workspace. Linked folders are left
+/// out, so a sweep never reaches through one.
+fn folders(store: &Store) -> BTreeSet<PathBuf> {
+    let mut found = BTreeSet::new();
+
+    let real = |path: &Path| {
+        fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink())
+    };
+
+    for workspace in store.sessions.values().filter_map(|session| session.directory.as_deref()) {
+        let attachments = workspace.join("attachments");
+
+        if !real(&attachments) {
+            continue;
+        }
+
+        if crate::worktree::isolated(workspace) {
+            found.insert(attachments);
+            continue;
+        }
+
+        for entry in fs::read_dir(&attachments).into_iter().flatten().flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                found.insert(entry.path());
+            }
+        }
+    }
+
+    found
+}
+
+/// Channel attachments copied into their conversation's folder before the message that names
+/// them is saved. While one is on its way, those folders are not reclaimed, since no stored
+/// message points to its file yet.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Admissions(Arc<AtomicUsize>);
+
+impl Admissions {
+    /// Counts one admission until the returned guard drops. The caller holds the session store
+    /// lock, so no save can reclaim between the count and the copy.
+    pub(crate) fn begin(&self) -> Admission {
+        self.0.fetch_add(1, Ordering::AcqRel);
+
+        Admission(Arc::clone(&self.0))
+    }
+
+    fn idle(&self) -> bool {
+        self.0.load(Ordering::Acquire) == 0
+    }
+}
+
+pub(crate) struct Admission(Arc<AtomicUsize>);
+
+impl Drop for Admission {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 fn reference(uri: &str, retained: &mut BTreeSet<PathBuf>) {
@@ -217,6 +312,26 @@ pub(super) fn archive(
     source: &Path,
     destination: &Path,
 ) -> io::Result<Vec<Content>> {
+    archive_as(content, source, destination, false)
+}
+
+/// Archives a message being admitted, leaving out an attachment that cannot be kept: failing
+/// the message would make the channel read it again, and stall on it for good. Moving stored
+/// media stays strict, since leaving a file out there would lose it.
+pub(super) fn admit(
+    content: Vec<Content>,
+    source: &Path,
+    destination: &Path,
+) -> io::Result<Vec<Content>> {
+    archive_as(content, source, destination, true)
+}
+
+fn archive_as(
+    content: Vec<Content>,
+    source: &Path,
+    destination: &Path,
+    lenient: bool,
+) -> io::Result<Vec<Content>> {
     if source == destination {
         return Ok(content);
     }
@@ -237,18 +352,25 @@ pub(super) fn archive(
 
         if crate::media_file(uri, destination).is_none() {
             if let Some(path) = crate::media_file(uri, source) {
-                let mut bytes = Vec::new();
-                fs::File::open(&path)?.take(crate::MEDIA_LIMIT + 1).read_to_end(&mut bytes)?;
+                match copied(&path, destination) {
+                    Ok(path) => *uri = format!("file://{}", path.display()),
 
-                if bytes.len() as u64 > crate::MEDIA_LIMIT {
-                    return Err(io::Error::new(
-                        io::ErrorKind::FileTooLarge,
-                        "Attachment exceeds the media limit.",
-                    ));
+                    Err(error)
+                        if lenient
+                            && matches!(
+                                error.kind(),
+                                io::ErrorKind::StorageFull | io::ErrorKind::FileTooLarge
+                            ) =>
+                    {
+                        item = Content::Text {
+                            text: "[Attachment omitted because retained media storage is full or \
+                                   the file is too large.]"
+                                .into(),
+                        };
+                    }
+
+                    Err(error) => return Err(error),
                 }
-
-                let path = retain(destination, &bytes, BYTE_LIMIT, FILE_LIMIT)?;
-                *uri = format!("file://{}", path.display());
             } else if uri.starts_with("file://") {
                 item =
                     Content::Text { text: "[Attachment unavailable in this conversation.]".into() };
@@ -259,6 +381,22 @@ pub(super) fn archive(
     }
 
     Ok(output)
+}
+
+/// Copies the attachment at PATH into DESTINATION's retained files, within their limits.
+fn copied(path: &Path, destination: &Path) -> io::Result<PathBuf> {
+    let mut bytes = Vec::new();
+
+    fs::File::open(path)?.take(crate::MEDIA_LIMIT + 1).read_to_end(&mut bytes)?;
+
+    if bytes.len() as u64 > crate::MEDIA_LIMIT {
+        return Err(io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            "Attachment exceeds the media limit.",
+        ));
+    }
+
+    retain(destination, &bytes, BYTE_LIMIT, FILE_LIMIT)
 }
 
 pub(super) fn release(content: &[Content], source: &Path, destination: &Path) {

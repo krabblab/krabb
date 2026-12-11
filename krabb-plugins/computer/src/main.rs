@@ -104,6 +104,9 @@ struct ComputerState {
     session_id: Option<String>,
     last_used: Option<std::time::Instant>,
     display: Option<String>,
+    /// Whether the session opened on the hidden desktop, which it may never leave for the real
+    /// one.
+    isolated: bool,
     #[cfg(target_os = "linux")]
     server: Option<Child>,
     server_group: Option<u32>,
@@ -329,6 +332,7 @@ fn open_hidden(
     state.session_id = Some(session_id.clone());
     state.last_used = Some(std::time::Instant::now());
     state.display = Some(display.clone());
+    state.isolated = true;
 
     Ok(json!({"opened": true, "session_id": session_id, "display": display, "mode": "isolated"}))
 }
@@ -374,6 +378,7 @@ fn open_native(state: &mut ComputerState, owner: &str) -> krabb_core::Result<Val
     state.session_id = Some(session_id.clone());
     state.last_used = Some(std::time::Instant::now());
     state.display = Some(display.clone());
+    state.isolated = false;
 
     Ok(json!({
         "opened": true,
@@ -601,7 +606,7 @@ async fn close(
     owner: &str,
     arguments: &Value,
 ) -> krabb_core::Result<Value> {
-    if owned_display(state, owner, arguments).is_err() {
+    if owned(state, owner, arguments).is_err() {
         return Err(denied("Computer session is unavailable to this Krabb session."));
     }
 
@@ -619,9 +624,13 @@ async fn close(
         state.auth_dir.take().map(fs::remove_dir_all).transpose().map_err(krabb_core::Error::Io);
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    hidden::close();
+    {
+        hidden::close();
+        state.isolated = false;
+    }
 
     state.owner = None;
+
     state.session_id = None;
     state.last_used = None;
     state.display = None;
@@ -636,18 +645,53 @@ async fn close(
     Ok(json!({"closed": true}))
 }
 
-fn owned_display<'a>(
-    state: &'a ComputerState,
-    owner: &str,
-    arguments: &Value,
-) -> krabb_core::Result<&'a str> {
+/// Whether OWNER holds the session ARGUMENTS name, which it may close even when it can no
+/// longer act on it.
+fn owned(state: &ComputerState, owner: &str, arguments: &Value) -> krabb_core::Result<()> {
     if state.owner.as_deref() != Some(owner)
         || state.session_id.as_deref() != arguments["session_id"].as_str()
     {
         return Err(denied("Computer session is unavailable to this Krabb session."));
     }
 
+    Ok(())
+}
+
+fn owned_display<'a>(
+    state: &'a ComputerState,
+    owner: &str,
+    arguments: &Value,
+) -> krabb_core::Result<&'a str> {
+    owned(state, owner, arguments)?;
+
+    acting_display(state, hidden_active())
+}
+
+/// The display STATE's session acts on, refused for a session opened on the hidden desktop
+/// once HIDDEN says that desktop is gone.
+fn acting_display(state: &ComputerState, hidden: bool) -> krabb_core::Result<&str> {
+    // Every desktop call routes to the real desktop once the hidden one is gone, so a session
+    // opened on the hidden one stops here instead.
+    if !reachable(state.isolated, hidden) {
+        return Err(denied("The isolated desktop closed, so open the session again."));
+    }
+
     state.display.as_deref().ok_or_else(|| denied("Computer session is closed."))
+}
+
+/// Whether a hidden desktop is open for the session.
+fn hidden_active() -> bool {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    return hidden::active();
+
+    // Linux isolates on a display of its own and never opens a session as `isolated`.
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    true
+}
+
+/// Whether a session may still act: one opened ISOLATED only while its HIDDEN desktop is open.
+fn reachable(isolated: bool, hidden: bool) -> bool {
+    !isolated || hidden
 }
 
 async fn expire_session(state: &mut ComputerState) -> krabb_core::Result<()> {
@@ -669,9 +713,13 @@ async fn expire_session(state: &mut ComputerState) -> krabb_core::Result<()> {
         state.auth_dir.take().map(fs::remove_dir_all).transpose().map_err(krabb_core::Error::Io);
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    hidden::close();
+    {
+        hidden::close();
+        state.isolated = false;
+    }
 
     state.owner = None;
+
     state.session_id = None;
     state.last_used = None;
     state.display = None;
@@ -1560,6 +1608,43 @@ fn tool_specs() -> Vec<ToolSpec> {
         schema,
     })
     .collect()
+}
+
+#[cfg(test)]
+mod reach {
+    use serde_json::json;
+
+    use super::{ComputerState, acting_display, owned};
+
+    #[test]
+    fn an_isolated_session_never_reaches_the_real_desktop() {
+        assert!(super::reachable(true, true));
+
+        assert!(!super::reachable(true, false));
+        assert!(super::reachable(false, false));
+        assert!(super::reachable(false, true));
+    }
+
+    #[test]
+    fn a_session_that_cannot_act_can_still_be_closed() {
+        let mut state = ComputerState::default();
+        let session = json!({"session_id":"session-a"});
+
+        state.owner = Some("owner-a".into());
+        state.session_id = Some("session-a".into());
+        state.display = Some("1280x800".into());
+        state.isolated = true;
+
+        assert!(acting_display(&state, false).is_err());
+        assert!(owned(&state, "owner-a", &session).is_ok());
+        assert!(owned(&state, "owner-b", &session).is_err());
+
+        assert_eq!(acting_display(&state, true).unwrap(), "1280x800");
+
+        state.isolated = false;
+
+        assert_eq!(acting_display(&state, false).unwrap(), "1280x800");
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
