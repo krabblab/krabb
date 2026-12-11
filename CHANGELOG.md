@@ -66,6 +66,7 @@ Semantic Versioning.
 - On macOS and Windows, admin commands run only for the tools plugin of Krabb's own programs.
 - On a Windows system install, an administrator's terminal no longer starts plugins.
 - File tools refuse `.git` and `.krabb` in every spelling a case-insensitive file system accepts.
+- On a macOS system install, launchd no longer opens the daemon's log file as root.
 - Plugin archives whose owner names look like dates no longer slip past the unpacked size limit.
 
 ## [0.1.0] - 2026-12-05

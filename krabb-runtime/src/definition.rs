@@ -8,7 +8,16 @@ use super::*;
 
 /// Layouts earlier releases wrote, with the executable and environment left blank. Add the
 /// outgoing layout here whenever `service_text` changes.
-const RETIRED: &[&str] = &[];
+const RETIRED: &[&str] = &[
+    // The macOS system service of 0.1.0, which had launchd open its log file as root.
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
+     \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label\
+     </key><string>it.airscript.krabb</string><key>UserName</key><string>_krabb</string><key>\
+     GroupName</key><string>_krabb</string><key>ProgramArguments</key><array><string></string>\
+     </array><key>EnvironmentVariables</key><dict></dict><key>Umask</key><integer>63</integer>\
+     <key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>StandardErrorPath</key><string>\
+     /Library/Logs/Krabb/daemon.log</string></dict></plist>\n",
+];
 
 #[derive(Debug, PartialEq)]
 struct Installed {
@@ -537,6 +546,21 @@ mod tests {
         assert!(variable("1A", "").is_none());
         assert!(variable("", "").is_none());
         assert_eq!(variable("_A1", "x"), Some(("_A1".into(), "x".into())));
+    }
+
+    #[test]
+    fn the_macos_system_service_that_logged_through_launchd_is_refreshed() {
+        let current = crate::system::launchd_daemon("it.airscript.krabb", "/bin/krabb-daemon", "");
+        let account = format!("<string>{}</string>", crate::system::ACCOUNT);
+
+        let older = current.replace(&account, "<string>_krabb</string>").replace(
+            "<key>KeepAlive</key><true/></dict>",
+            "<key>KeepAlive</key><true/><key>StandardErrorPath</key><string>/Library/Logs/\
+                 Krabb/daemon.log</string></dict>",
+        );
+
+        assert!(older.contains("StandardErrorPath"), "{older}");
+        assert_eq!(launchd(&older).unwrap().layout, RETIRED[0]);
     }
 
     #[cfg(target_os = "linux")]

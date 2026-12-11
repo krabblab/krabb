@@ -919,7 +919,9 @@ pub(crate) fn systemd_unit(executable: &str, environment: &str, writable: &str) 
     )
 }
 
-/// The launchd property list of the system service.
+/// The launchd property list of the system service. It names no log file: launchd would open
+/// one as root in the logs folder the service account owns, and the daemon writes its own logs
+/// there after it runs as that account.
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn launchd_daemon(label: &str, executable: &str, environment: &str) -> String {
     format!(
@@ -929,8 +931,7 @@ pub(crate) fn launchd_daemon(label: &str, executable: &str, environment: &str) -
          </string><key>GroupName</key><string>{ACCOUNT}</string><key>ProgramArguments</key>\
          <array><string>{executable}</string></array><key>EnvironmentVariables</key><dict>\
          {environment}</dict><key>Umask</key><integer>63</integer><key>RunAtLoad</key><true/>\
-         <key>KeepAlive</key><true/><key>StandardErrorPath</key><string>/Library/Logs/Krabb/\
-         daemon.log</string></dict></plist>\n"
+         <key>KeepAlive</key><true/></dict></plist>\n"
     )
 }
 
@@ -1075,13 +1076,13 @@ mod tests {
     }
 
     #[test]
-    fn the_launchd_daemon_names_its_account_and_logs() {
+    fn the_launchd_daemon_names_its_account_and_opens_no_log_as_root() {
         let plist = launchd_daemon("ai.krabb", "/usr/local/bin/krabb-daemon", "");
 
         let account = format!("<key>UserName</key><string>{ACCOUNT}</string>");
 
         assert!(plist.contains(&account), "{plist}");
-        assert!(plist.contains("/Library/Logs/Krabb/daemon.log"));
+        assert!(!plist.contains("StandardErrorPath") && !plist.contains("StandardOutPath"));
         assert!(plist.contains("<string>/usr/local/bin/krabb-daemon</string>"));
     }
 }
