@@ -78,14 +78,6 @@ html:hover {
 }
 
 /*
- * The layouts reflow down to 320 px, the width WCAG asks for; narrower screens scroll
- * sideways instead of squeezing the page apart.
- */
-html {
-    min-width: 20rem;
-}
-
-/*
  * The site's own cursors, on pointers that have one. The browser gives links, buttons and
  * fields cursors of its own, so each kind is named here, at zero specificity, so a
  * component's rule still wins.
@@ -211,12 +203,14 @@ main > section + section,
     padding-inline: max(var(--gutter), env(safe-area-inset-left), env(safe-area-inset-right));
 }
 
+/* A word wider than its screen breaks rather than pushing the page sideways. */
 .display {
     font-family: var(--font-display);
     font-weight: 700;
     letter-spacing: -0.035em;
     color: var(--ink);
     margin: 0;
+    overflow-wrap: break-word;
 }
 
 .eyebrow {
