@@ -73,7 +73,7 @@ pub(crate) fn refresh(path: &Path) -> Result<bool, PluginError> {
     };
 
     #[cfg(target_os = "windows")]
-    install(path, &expected)?;
+    install(path, &installable(path, expected)?)?;
 
     #[cfg(not(target_os = "windows"))]
     {
@@ -208,6 +208,30 @@ fn vouched(path: &Path, installed: &Installed) -> bool {
             .all(|(name, value)| !granted(name, value) || known(name, value))
 }
 
+/// DEFINITION when the file at PATH may be installed as it is, else the definition this install
+/// would write, which installing then also puts in the file.
+#[cfg(target_os = "windows")]
+fn installable(path: &Path, definition: String) -> Result<String, PluginError> {
+    // A per-user install keeps its file whatever it says, as before; only the system service's
+    // file can be written by the account it grants access to.
+    let vouched = !krabb_file::system()
+        || parse(&definition).is_some_and(|installed| vouched(path, &installed));
+
+    chosen(definition, vouched, || {
+        Ok(service_text(&crate::daemon_executable()?, &crate::service::service_environment(path)?))
+    })
+}
+
+/// DEFINITION when VOUCHED, else the one REBUILT gives.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn chosen(
+    definition: String,
+    vouched: bool,
+    rebuilt: impl FnOnce() -> Result<String, PluginError>,
+) -> Result<String, PluginError> {
+    if vouched { Ok(definition) } else { rebuilt() }
+}
+
 /// Makes the service manager read the definition file again, such as after a rollback.
 pub(crate) fn reload(path: &Path) -> Result<(), PluginError> {
     #[cfg(target_os = "linux")]
@@ -228,7 +252,7 @@ pub(crate) fn reload(path: &Path) -> Result<(), PluginError> {
     if crate::logon::installed(path) {
         crate::logon::reinstall(path, None)?;
     } else {
-        install(path, &std::fs::read_to_string(path)?)?;
+        install(path, &installable(path, std::fs::read_to_string(path)?)?)?;
         crate::logon::retire(path)?;
     }
 
@@ -558,6 +582,17 @@ mod tests {
         assert_eq!(rewritten(&root.join("missing.service"), &added), None);
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_unvouched_definition_is_replaced_by_the_rebuilt_one() {
+        let kept = chosen("file".into(), true, || panic!("a vouched file is not rebuilt"));
+        let rebuilt = chosen("file".into(), false, || Ok("rebuilt".into()));
+        let failed = chosen("file".into(), false, || Err("no executable".into()));
+
+        assert_eq!(kept.unwrap(), "file");
+        assert_eq!(rebuilt.unwrap(), "rebuilt");
+        assert_eq!(failed.unwrap_err().to_string(), "no executable");
     }
 
     #[cfg(unix)]
