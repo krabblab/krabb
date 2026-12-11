@@ -444,15 +444,25 @@ fn send(state: &State, caller: Caller) -> io::Result<Value> {
     let mut store = state.sessions.lock().map_err(lock)?;
     let created = !store.sessions.contains_key(&session);
 
-    if created {
-        room(state, &mut store, &client)?;
+    // Chosen before the new conversation exists, so the new one is never the one that goes.
+    let mut evict = if created { room(state, &store, &client)? } else { None };
+
+    let mut removed = None;
+
+    // A full host refuses the new conversation, so then room is made first, and a failed
+    // start below cannot bring the removed conversation back.
+    if store.full()
+        && let Some(oldest) = evict.take()
+    {
+        store.remove_deep(&oldest)?;
+        removed = Some(oldest);
     }
 
     store.ensure(&session, &model)?;
 
     let submission = tasks::Submission {
         session: session.clone(),
-        client,
+        client: client.clone(),
         plugin: agent.provider.clone(),
         id,
         text: request.text,
@@ -465,6 +475,23 @@ fn send(state: &State, caller: Caller) -> io::Result<Value> {
     // against the host's limit and no client's, and nothing would ever make room from it.
     if started.is_err() && created {
         store.remove_deep(&session)?;
+    }
+
+    // Removed only once the new message is queued, so a failed send costs no history.
+    if let Some(oldest) = evict.filter(|_| started.is_ok()) {
+        match store.remove_deep(&oldest) {
+            Ok(()) => removed = Some(oldest),
+
+            Err(error) => {
+                warn!(conversation = %oldest, error = %error, "The client's oldest idle conversation stays.")
+            }
+        }
+    }
+
+    drop(store);
+
+    if let Some(oldest) = removed {
+        forget(state, &client, &oldest)?;
     }
 
     let mut started = started?;
@@ -504,39 +531,42 @@ fn queue(
     })
 }
 
-/// Makes room for one more conversation of CLIENT within its `conversations` limit. Unless the
-/// client refuses instead, its own conversation that changed longest ago goes, deleted as a
-/// cleanup deletes it, but only one with no work in progress or results left.
-fn room(state: &State, store: &mut Store, client: &str) -> io::Result<()> {
+/// The conversation of CLIENT that goes to make room for one more within its `conversations`
+/// limit: none while the client is under it, else its own idle conversation that changed
+/// longest ago. A client that refuses instead, or has nothing idle, is refused. One goes per
+/// new conversation, so a client already over its limit keeps its count and its history.
+fn room(state: &State, store: &Store, client: &str) -> io::Result<Option<String>> {
     let config = &state.config.clients[client];
     let principal = Principal::Client(client.to_owned());
     let evicts = config.overflow.unwrap_or_default() == Overflow::Evict;
 
-    loop {
-        let owned =
-            store.sessions.values().filter(|session| own(session, &principal)).collect::<Vec<_>>();
+    let owned =
+        store.sessions.values().filter(|session| own(session, &principal)).collect::<Vec<_>>();
 
-        if owned.len() < crate::remote::conversations(config) {
-            return Ok(());
-        }
-
-        let oldest = owned
-            .into_iter()
-            .filter(|session| evicts && super::requests::idle(store, session))
-            .min_by_key(|session| session.updated)
-            .map(|session| session.id.clone())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, CROWDED))?;
-
-        store.remove_deep(&oldest)?;
-
-        if let Err(error) = crate::state::remove_worktree(&state.home, &oldest) {
-            warn!(conversation = %oldest, error = %error, "The removed conversation's worktree stays.");
-        }
-
-        state.cancels.lock().map_err(lock)?.remove(&oldest);
-
-        info!(client, conversation = %oldest, "Removed the client's oldest idle conversation.");
+    if owned.len() < crate::remote::conversations(config) {
+        return Ok(None);
     }
+
+    owned
+        .into_iter()
+        .filter(|session| evicts && super::requests::idle(store, session))
+        .min_by_key(|session| session.updated)
+        .map(|session| Some(session.id.clone()))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, CROWDED))
+}
+
+/// Clears what a conversation removed for room leaves outside the store, as a cleanup does,
+/// after the sessions lock is released, since removing a worktree can be slow.
+fn forget(state: &State, client: &str, conversation: &str) -> io::Result<()> {
+    if let Err(error) = crate::state::remove_worktree(&state.home, conversation) {
+        warn!(conversation, error = %error, "The removed conversation's worktree stays.");
+    }
+
+    state.cancels.lock().map_err(lock)?.remove(conversation);
+
+    info!(client, conversation, "Removed the client's oldest idle conversation.");
+
+    Ok(())
 }
 
 /// The conversation for one caller, agent, and context. Hashing keeps any context the caller
@@ -1286,6 +1316,13 @@ mod tests {
         state.sessions.lock().unwrap().sessions.contains_key(id)
     }
 
+    fn owned_by(state: &State, client: &str) -> usize {
+        let principal = Principal::Client(client.into());
+        let store = state.sessions.lock().unwrap();
+
+        store.sessions.values().filter(|session| own(session, &principal)).count()
+    }
+
     fn limited(label: &str, overflow: Option<Overflow>) -> State {
         let mut state = fixture(label);
         let alpha = state.config.clients.get_mut("alpha").unwrap();
@@ -1335,6 +1372,39 @@ mod tests {
         assert!(kept(&state, "remote-alpha-new"));
         assert!(kept(&state, "remote-beta-old"));
         assert!(kept(&state, started["conversation"].as_str().unwrap()));
+        assert_eq!(owned_by(&state, "alpha"), 2);
+    }
+
+    #[test]
+    fn a_client_over_its_limit_loses_one_conversation_per_new_one() {
+        let mut state = limited("over", None);
+
+        state.config.clients.get_mut("alpha").unwrap().conversations = Some(10);
+
+        for index in 0..13 {
+            plant(&state, "alpha", &format!("remote-alpha-{index}"), index);
+        }
+
+        start(&state, ALPHA, "request-1").unwrap();
+
+        assert_eq!(owned_by(&state, "alpha"), 13);
+        assert!(!kept(&state, "remote-alpha-0"));
+        assert!((1..13).all(|index| kept(&state, &format!("remote-alpha-{index}"))));
+    }
+
+    #[test]
+    fn a_failed_send_removes_no_conversation_for_room() {
+        let state = limited("unsent", None);
+
+        plant(&state, "alpha", "remote-alpha-old", 1);
+        plant(&state, "alpha", "remote-alpha-new", 2);
+
+        std::fs::remove_dir_all(state.home.join("plugins").join("fixture")).unwrap();
+
+        assert!(start(&state, ALPHA, "request-1").is_err());
+        assert!(kept(&state, "remote-alpha-old"));
+        assert!(kept(&state, "remote-alpha-new"));
+        assert_eq!(owned_by(&state, "alpha"), 2);
     }
 
     #[test]

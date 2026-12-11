@@ -985,12 +985,14 @@ These agents are served by [the MCP plugin](../krabb-plugins/mcp/README.md#servi
 
 ### Conversations
 
-Each context a remote client names is a conversation of its own, and a client keeps at most
-`conversations` of them, 10 by default and at most 100.
+Each context a remote client names is a conversation of its own, and a new one never takes a
+client past `conversations` of them, 10 by default and at most 100. A client already past the
+limit, such as after the limit is lowered, keeps its conversations, and with `evict` each new
+one replaces one old one.
 
 | `overflow` | When A New Context Would Pass The Limit |
 | --- | --- |
-| `evict` (default) | Deletes the client's own conversation that changed longest ago, as `krabb session delete` would. One with a running or queued turn, a pending approval, or a task with work or results left is never deleted. |
+| `evict` (default) | Deletes one: the client's own conversation that changed longest ago, as `krabb session delete` would. One with a running or queued turn, a pending approval, or a task with work or results left is never deleted. |
 | `refuse` | Starts nothing, and the client continues an existing context instead. |
 
 When nothing can make room, the request is refused and says so. Other clients' and channels'
