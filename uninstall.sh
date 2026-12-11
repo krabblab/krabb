@@ -408,8 +408,26 @@ remove "$prefix/bin/.krabb-channel.json"
 # only when this runs as root, and otherwise an administrator removes them.
 rule=/etc/sudoers.d/krabb
 helper=/Library/PrivilegedHelperTools/it.airscript.krabb.elevate
-user=$(id -un 2>/dev/null) || user=''
 admin=''
+
+# Under sudo the account is root, and the rule names the person who ran sudo. Only a plain
+# account name is matched against it.
+user=${SUDO_USER:-$(id -un 2>/dev/null)} || user=''
+
+case "$user" in
+    '' | -* | *[!A-Za-z0-9._-]*) user='' ;;
+esac
+
+# Each line is compared as text, so no character of the name acts as a pattern.
+grants() {
+    while IFS= read -r clause || [ -n "$clause" ]; do
+        case "$clause" in
+            "$1 ALL="*) return 0 ;;
+        esac
+    done < "$2"
+
+    return 1
+}
 
 # Root's helper records the folder of the Krabb it serves, so another installation's stays,
 # with the rule that names it. One installed before Krabb recorded its folder is this one's.
@@ -427,7 +445,7 @@ fi
 # Only root can read the rule, which names one user. Without root, sudo listing a rule that
 # needs no password is the sign it may be there.
 if [ -n "$rule" ] && [ "$(id -u)" = 0 ] && [ -f "$rule" ]; then
-    if [ -n "$user" ] && grep -q "^$user ALL=" "$rule"; then
+    if [ -n "$user" ] && grants "$user" "$rule"; then
         admin="$rule${admin:+ $admin}"
     else
         note kept "$rule, the sudo rule of another user"
