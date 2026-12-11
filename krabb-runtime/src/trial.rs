@@ -149,9 +149,7 @@ fn delegate(root: &Path, path: &Path, id: &str) -> Result<(), PluginError> {
         home.as_os_str(),
     ])?;
 
-    command.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped());
-
-    let mut child = command.spawn()?;
+    let mut child = contain(&mut command).spawn()?;
     let mut input = child.stdin.take().ok_or("The start check took no input.")?;
     let output = child.stdout.take().ok_or("The start check gave no output.")?;
 
@@ -168,24 +166,7 @@ fn delegate(root: &Path, path: &Path, id: &str) -> Result<(), PluginError> {
         let _ = sender.send(read.map(|_| bytes));
     });
 
-    let deadline = std::time::Instant::now() + LIMIT * 2;
-
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break Some(status);
-        }
-
-        if std::time::Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-
-            break None;
-        }
-
-        std::thread::sleep(Duration::from_millis(50));
-    };
-
-    let Some(status) = status else {
+    let Some(status) = finish(&mut child, LIMIT * 2)? else {
         return Err(format!(
             "Plugin {id} did not finish its start check within {} seconds.",
             (LIMIT * 2).as_secs()
@@ -197,6 +178,46 @@ fn delegate(root: &Path, path: &Path, id: &str) -> Result<(), PluginError> {
         receiver.recv_timeout(Duration::from_secs(1)).ok().and_then(Result::ok).unwrap_or_default();
 
     verdict(id, status.success(), &bytes)
+}
+
+/// COMMAND set up for a check run as the service account: in a session of its own, so neither
+/// it nor the plugin it starts holds root's terminal, with only the verdict on stdout read back
+/// and its stderr dropped, since that account controls what it prints.
+#[cfg(unix)]
+fn contain(command: &mut std::process::Command) -> &mut std::process::Command {
+    krabb_process::isolate_session(command)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+}
+
+/// Waits up to LIMIT for CHILD, a session leader from `contain`; past it, ends its whole
+/// process group, so a plugin the check started does not outlive it, and returns `None`.
+#[cfg(unix)]
+fn finish(
+    child: &mut std::process::Child,
+    limit: Duration,
+) -> std::io::Result<Option<std::process::ExitStatus>> {
+    let deadline = std::time::Instant::now() + limit;
+
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+
+        if std::time::Instant::now() >= deadline {
+            if let Some(group) = rustix::process::Pid::from_raw(child.id() as i32) {
+                let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+            }
+
+            let _ = child.kill();
+            let _ = child.wait();
+
+            return Ok(None);
+        }
+
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// The staged manifest and binary beside PATH, opened without following a link and only when
@@ -434,6 +455,62 @@ mod tests {
         let reason = verdict("memory", true, long.as_bytes()).unwrap_err().to_string();
 
         assert!(reason.chars().count() <= REASON_LIMIT + 1, "{}", reason.len());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_check_as_the_account_has_its_own_session_and_no_stderr() {
+        let mut command = std::process::Command::new("sleep");
+
+        command.arg("30");
+
+        let mut child = contain(&mut command).spawn().unwrap();
+
+        assert!(child.stderr.is_none() && child.stdout.is_some() && child.stdin.is_some());
+
+        #[cfg(target_os = "linux")]
+
+        assert_eq!(
+            std::fs::read_link(format!("/proc/{}/fd/2", child.id())).unwrap(),
+            Path::new("/dev/null")
+        );
+
+        let id = rustix::process::Pid::from_raw(child.id() as i32).unwrap();
+        let session = rustix::process::getsid(Some(id)).unwrap();
+
+        assert_eq!(session, id);
+        assert_ne!(session, rustix::process::getsid(None).unwrap());
+
+        assert!(finish(&mut child, Duration::ZERO).unwrap().is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_check_past_its_deadline_ends_with_what_it_started() {
+        let marker = crate::tests::test_root("trial-grandchild");
+        let script = format!("(sleep 1; touch '{}') & sleep 30", marker.display());
+
+        let mut command = std::process::Command::new("sh");
+
+        command.args(["-c", &script]);
+
+        let mut child = contain(&mut command).spawn().unwrap();
+
+        std::thread::sleep(Duration::from_millis(200));
+
+        assert!(finish(&mut child, Duration::from_millis(100)).unwrap().is_none());
+
+        std::thread::sleep(Duration::from_millis(1500));
+
+        assert!(!marker.exists(), "a process the check started outlived it");
+
+        let mut quick = std::process::Command::new("sh");
+
+        quick.args(["-c", "exit 0"]);
+
+        let mut child = contain(&mut quick).spawn().unwrap();
+
+        assert!(finish(&mut child, LIMIT).unwrap().is_some_and(|status| status.success()));
     }
 
     #[cfg(unix)]
