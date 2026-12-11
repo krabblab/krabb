@@ -51,8 +51,11 @@ class Uninstallers(unittest.TestCase):
             stub.chmod(0o755)
 
         # Never root, whoever runs the tests, so no admin file of the machine is ever removed.
-        self.write(stubs / 'id', '#!/bin/sh\ncase "$1" in -u) echo 1000 ;; *) echo tester ;; esac\n')
+        self.write(stubs / 'id',
+                   '#!/bin/sh\ncase "$1" in -u) echo 1000 ;; *) echo tester ;; esac\n')
+
         (stubs / 'id').chmod(0o755)
+
         self.stubs = stubs
 
         for name in ['plugins/echo/bin/krabb-plugin-echo', 'cache/index.json',
@@ -411,6 +414,7 @@ class Uninstallers(unittest.TestCase):
         result = self.run_uninstaller()
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
         self.assertIn('an administrator removes them with `sudo rm -f /etc/sudoers.d/krabb',
                       result.stdout)
 

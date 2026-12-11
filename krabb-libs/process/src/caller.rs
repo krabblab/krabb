@@ -87,6 +87,18 @@ pub fn started(pid: u32, find: &impl Fn(u32) -> Option<Process>, programs: Optio
         })
 }
 
+/// The pipe a Windows admin request with ID offers its command on, or none for an ID that is
+/// not one a request makes: its process, a count, and the time, in digits.
+pub fn channel(id: &str) -> Option<String> {
+    let parts = id.split('-').collect::<Vec<_>>();
+
+    let made = parts.len() == 3
+        && id.len() <= 64
+        && parts.iter().all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+
+    made.then(|| format!(r"\\.\pipe\krabb-elevation-{id}"))
+}
+
 /// The process PID as this system reports it, for `started` and `accepted`.
 pub fn lookup(pid: u32) -> Option<Process> {
     process(pid)
@@ -424,6 +436,17 @@ mod tests {
         let system = "/Library/Application Support/Krabb/run/plugin-images/9-1/krabb-plugin-tools";
 
         assert!(started(2, &table(&[(1, 0, daemon, 1), (2, 1, system, 2)]), None));
+    }
+
+    #[test]
+    fn only_a_request_id_names_a_pipe() {
+        assert_eq!(channel("41-0-17").as_deref(), Some(r"\\.\pipe\krabb-elevation-41-0-17"));
+
+        let long = format!("1-1-{}", "1".repeat(70));
+
+        for id in ["", "41", "41-0", "41-0-", "41-0-1-2", r"41-0-1\..\x", "a-0-1", &long] {
+            assert_eq!(channel(id), None, "{id}");
+        }
     }
 
     #[test]

@@ -171,7 +171,8 @@ come from.
 - `krabb init preset`, run in an administrator terminal from the owner's own account,
   registers a task that runs approved admin commands as SYSTEM, up to the owner's admin
   level. Only the owner's account may start it, and it runs only what the tools plugin that
-  Krabb's own daemon or CLI started asks for.
+  Krabb's own daemon or CLI started asks for. Windows itself names the process that asks,
+  so another process of the account cannot ask in the tools plugin's name.
 - That check holds only where an administrator owns Krabb's folder, as on a system install. On
   a per-user install, the owner's account can change that folder.
 - Commands ask for admin rights as elsewhere: `packages` covers Chocolatey, such as
