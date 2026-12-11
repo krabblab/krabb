@@ -15,7 +15,8 @@ const { id, links, current } = Astro.props;
 {/*
   On small screens the header's links move into this sheet. It is a native popover: the
   browser opens it, closes it on Escape or a tap outside, and tells assistive technology
-  whether it is open, so it needs no script; CSS animates the way in and out.
+  whether it is open; CSS animates the way in and out. The one script closes it when a link
+  is tapped, since a link to a section of the current page loads nothing new.
 */}
 <button type="button" class="burger" popovertarget={id} aria-label="Menu">
     <Icon name="menu" size={22} />
@@ -38,6 +39,16 @@ const { id, links, current } = Astro.props;
         <GitHubLink />
     </div>
 </div>
+
+<script>
+    for (const sheet of document.querySelectorAll<HTMLElement>('.sheet[popover]')) {
+        sheet.addEventListener('click', (event) => {
+            if ((event.target as Element).closest('a[href]')) {
+                sheet.hidePopover();
+            }
+        });
+    }
+</script>
 
 <style>
     .burger {
@@ -72,6 +83,7 @@ const { id, links, current } = Astro.props;
         color: var(--body);
         flex-direction: column;
         gap: 1.75rem;
+        overscroll-behavior: contain;
         transform: translateX(100%);
         transition: transform .38s var(--ease-out), overlay .38s allow-discrete, display .38s allow-discrete;
     }

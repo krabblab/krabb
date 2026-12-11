@@ -47,6 +47,42 @@ test.describe('keyboard', () => {
         await expect(menu).toBeFocused();
     });
 
+    test('closes the menu sheet when a link to this page is tapped', async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 800 });
+        await page.goto('/');
+
+        const sheet = page.locator('#site-menu');
+
+        await page.locator('.burger').click();
+        await expect(sheet).toBeVisible();
+
+        await sheet.getByRole('link', { name: 'Plugins' }).click();
+        await expect(sheet).toBeHidden();
+        await expect(page).toHaveURL(/#capabilities$/);
+    });
+
+    test('holds the page still while the menu sheet or docs drawer is open', async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 800 });
+
+        const overflow = () => page.evaluate(() => getComputedStyle(document.documentElement).overflowY);
+
+        await page.goto('/');
+        await page.locator('.burger').click();
+        await expect(page.locator('#site-menu')).toBeVisible();
+        expect(await overflow()).toBe('hidden');
+        await expect(page.locator('.scrollbar')).toBeHidden();
+
+        await page.keyboard.press('Escape');
+        await expect(page.locator('#site-menu')).toBeHidden();
+        expect(await overflow()).not.toBe('hidden');
+        await expect(page.locator('.scrollbar')).toBeVisible();
+
+        await page.goto('/docs/workflows/');
+        await page.locator('[data-drawer-open]').click();
+        await expect(page.locator('[data-drawer]')).toBeVisible();
+        expect(await overflow()).toBe('hidden');
+    });
+
     test('switches the docs version with the keyboard', async ({ page }) => {
         await page.goto('/docs/workflows/');
 

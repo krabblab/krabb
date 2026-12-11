@@ -85,6 +85,16 @@ html {
     min-width: 20rem;
 }
 
+/* The menu sheet and the docs drawer are modal, so the page under them holds still. */
+html:has(.sheet:popover-open, [data-drawer].open) {
+    overflow: hidden;
+}
+
+/* The drawn scrollbar scrolls by script, which overflow: hidden does not stop. */
+:root.js:has(.sheet:popover-open, [data-drawer].open) .scrollbar:not([hidden]) {
+    display: none;
+}
+
 /*
  * The site's own cursors, on pointers that have one. The browser gives links, buttons and
  * fields cursors of its own, so each kind is named here, at zero specificity, so a
