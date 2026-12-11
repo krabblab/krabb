@@ -12,9 +12,9 @@ export interface Seo {
     description: string;
     /** Site path of this page, with its trailing slash. */
     path: string;
-    /** Site path of its 1200 × 630 Open Graph image. */
-    image: string;
-    imageAlt: string;
+    /** Site path of its 1200 × 630 Open Graph image; pages without one share the home card. */
+    image?: string;
+    imageAlt?: string;
     type?: 'website' | 'article';
     canonical?: string;
     noindex?: boolean;

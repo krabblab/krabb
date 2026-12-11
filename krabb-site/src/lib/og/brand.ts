@@ -1,18 +1,18 @@
 import { h, svgImage, type OgNode } from './node.ts';
 
-/** What the brand card says. */
+/** What the brand card says: a page's kicker, title and summary, or the home card's tagline. */
 export interface BrandText {
-    kicker: string;
-    title: string;
-    summary: string;
+    kicker?: string;
+    title?: string;
+    summary?: string;
+    tagline?: string;
     foot: string;
 }
 
 /*
  * The brand card, after the coral social preview in krabb-assets: coral reads well in both
- * light and dark chat apps, where a dark card can vanish. The page fills in the kicker, title,
- * a line or two of summary and the address, so the card reads at a glance in a feed. The mark, wordmark
- * and the large tone-on-tone K stay fixed.
+ * light and dark chat apps, where a dark card can vanish. The mark, wordmark and the large
+ * tone-on-tone K stay fixed; little text keeps it readable as a small thumbnail.
  */
 const width = 1200;
 const height = 630;
@@ -38,22 +38,34 @@ function backdrop(): OgNode {
     return svgImage(svg, { position: 'absolute', left: 0, top: 0 }, width, height);
 }
 
-function logo(): OgNode {
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="40 28 133 144" width="54" height="58">${mark(slate)}</svg>`;
+/** The mark and wordmark; SCALE 1 is the page cards' size, 2 the home card's. */
+function logo(scale = 1): OgNode {
+    const markWidth = Math.round(54 * scale);
+    const markHeight = Math.round(58 * scale);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="40 28 133 144" width="${markWidth}" height="${markHeight}">${mark(slate)}</svg>`;
 
-    return h('div', { display: 'flex', alignItems: 'center', gap: 16 }, [
-        svgImage(svg, {}, 54, 58),
+    return h('div', { display: 'flex', alignItems: 'center', gap: Math.round(16 * scale) }, [
+        svgImage(svg, {}, markWidth, markHeight),
         h('div', {
             display: 'flex',
             fontFamily: 'Space Grotesk',
             fontWeight: 700,
-            fontSize: 64,
+            fontSize: Math.round(64 * scale),
             lineHeight: 1,
             letterSpacing: '-0.03em',
-            marginTop: -8,
+            marginTop: Math.round(-8 * scale),
             color: slate,
         }, 'krabb'),
     ]);
+}
+
+function foot(text: string): OgNode {
+    return h('div', {
+        display: 'flex',
+        fontFamily: 'Space Grotesk',
+        fontWeight: 500,
+        fontSize: 26,
+    }, text);
 }
 
 /** Titles shrink with their longest word and length, so a long guide name still fits. */
@@ -63,8 +75,11 @@ function titleSize(title: string): number {
     return Math.round(Math.max(64, Math.min(100, 1150 / Math.max(longest, title.length / 1.8))));
 }
 
-/** One or two lines, as on the GitHub card: the first sentence, cut at a word when longer. */
-function lead(summary: string, limit = 76): string {
+/**
+ * The summary's first sentence, cut at a word to fit two lines: a thumbnail has no room for
+ * more, and chat apps print the full description beside it anyway.
+ */
+function lead(summary: string, limit = 66): string {
     const sentence = summary.split(/(?<=\.)\s/)[0] ?? summary;
 
     if (sentence.length <= limit) {
@@ -76,7 +91,39 @@ function lead(summary: string, limit = 76): string {
     return `${cut.slice(0, cut.lastIndexOf(' ')).replace(/[,.:;]$/, '')}…`;
 }
 
+/** The home card, laid out as the GitHub social preview: a large logo, the tagline, the address. */
+function heroTree(tagline: string, address: string): OgNode {
+    return h('div', {
+        position: 'absolute',
+        left,
+        top: 0,
+        bottom: 64,
+        width: 640,
+        display: 'flex',
+        flexDirection: 'column',
+    }, [
+        h('div', { display: 'flex', marginTop: 160 }, [logo(2)]),
+        h('div', {
+            display: 'flex',
+            marginTop: 60,
+            width: 620,
+            fontFamily: 'Space Grotesk',
+            fontWeight: 500,
+            fontSize: 42,
+            lineHeight: 1.25,
+        }, tagline),
+        h('div', { display: 'flex', marginTop: 'auto' }, [foot(address)]),
+    ]);
+}
+
 export function brandTree(text: BrandText): OgNode {
+    if (text.tagline) {
+        return h('div', { width, height, position: 'relative', display: 'flex', background: coral, color: slate }, [
+            backdrop(),
+            heroTree(text.tagline, text.foot),
+        ]);
+    }
+
     return h('div', {
         width,
         height,
@@ -105,31 +152,28 @@ export function brandTree(text: BrandText): OgNode {
                     fontSize: 22,
                     letterSpacing: '0.12em',
                     opacity: 0.8,
-                }, text.kicker),
+                }, text.kicker ?? ''),
                 h('div', {
                     display: 'flex',
                     marginTop: 14,
                     fontFamily: 'Space Grotesk',
                     fontWeight: 700,
-                    fontSize: titleSize(text.title),
+                    fontSize: titleSize(text.title ?? ''),
                     lineHeight: 1,
                     letterSpacing: '-0.04em',
-                }, text.title),
-                h('div', {
+                }, text.title ?? ''),
+                ...(text.summary ? [h('div', {
                     display: 'flex',
                     marginTop: 18,
                     fontFamily: 'Space Grotesk',
                     fontWeight: 500,
                     fontSize: 30,
                     lineHeight: 1.3,
-                }, lead(text.summary)),
+                    maxHeight: 78,
+                    overflow: 'hidden',
+                }, lead(text.summary))] : []),
             ]),
-            h('div', {
-                display: 'flex',
-                fontFamily: 'Space Grotesk',
-                fontWeight: 500,
-                fontSize: 26,
-            }, text.foot),
+            foot(text.foot),
         ]),
     ]);
 }
