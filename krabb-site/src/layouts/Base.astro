@@ -26,7 +26,8 @@ const title = pageTitle(seo.title);
 const description = fitDescription(seo.description);
 const url = absolute(seo.path);
 const canonical = absolute(seo.canonical ?? seo.path);
-const image = absolute(seo.image);
+const image = absolute(seo.image ?? '/og/home.png');
+const imageAlt = seo.image ? seo.imageAlt ?? '' : 'Krabb: self-hostable, open-source agent OS and runtime';
 const type = seo.type ?? 'website';
 const latin = 'U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD';
 
@@ -74,15 +75,18 @@ const inlineJson = (data: unknown): string => JSON.stringify(data).replaceAll('<
 <meta name="description" content={description}>
 <link rel="canonical" href={canonical}>
 {seo.noindex && <meta name="robots" content="noindex">}
-<meta name="theme-color" content="#F4F1EC" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#1E2327" media="(prefers-color-scheme: dark)">
-<script is:inline>(()=>{const d=document.documentElement;d.classList.add('js');if(/^win/i.test(navigator.userAgentData?.platform||navigator.platform||''))d.dataset.os='win';try{const t=localStorage.getItem('krabb-theme');if(t==='light'||t==='dark'){d.classList.add('k-'+t);for(const m of document.querySelectorAll('meta[name=theme-color]'))m.content=t==='dark'?'#1E2327':'#F4F1EC'}}catch(e){}})()</script>
+{/* Coral in both themes: the browser bar carries the brand's most recognizable color. */}
+<meta name="theme-color" content="#FF6F2C">
+<script is:inline>(()=>{const d=document.documentElement;d.classList.add('js');if(/^win/i.test(navigator.userAgentData?.platform||navigator.platform||''))d.dataset.os='win';try{const t=localStorage.getItem('krabb-theme');if(t==='light'||t==='dark')d.classList.add('k-'+t)}catch(e){}})()</script>
 <link rel="preload" href={inter} as="font" type="font/woff2" crossorigin>
 <link rel="preload" href={groteskBold} as="font" type="font/woff2" crossorigin>
 <style is:inline set:html={fonts}></style>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="application-name" content="Krabb">
+<meta name="apple-mobile-web-app-title" content="Krabb">
 <link rel="manifest" href="/site.webmanifest">
 <link rel="alternate" type="application/rss+xml" title="Krabb blog" href="/rss.xml">
 <link rel="alternate" type="text/plain" title="llms.txt" href="/llms.txt">
@@ -97,7 +101,7 @@ const inlineJson = (data: unknown): string => JSON.stringify(data).replaceAll('<
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:type" content="image/png">
-<meta property="og:image:alt" content={seo.imageAlt}>
+<meta property="og:image:alt" content={imageAlt}>
 <meta property="og:site_name" content={site.name}>
 <meta property="og:locale" content={site.locale}>
 {seo.article && (
@@ -112,7 +116,7 @@ const inlineJson = (data: unknown): string => JSON.stringify(data).replaceAll('<
 <meta name="twitter:title" content={seo.title}>
 <meta name="twitter:description" content={description}>
 <meta name="twitter:image" content={image}>
-<meta name="twitter:image:alt" content={seo.imageAlt}>
+<meta name="twitter:image:alt" content={imageAlt}>
 {jsonLd.map((data) => <script type="application/ld+json" is:inline set:html={inlineJson({ '@context': 'https://schema.org', ...data })}></script>)}
 <script type="speculationrules" is:inline set:html={inlineJson(speculation)}></script>
 <slot name="head" />

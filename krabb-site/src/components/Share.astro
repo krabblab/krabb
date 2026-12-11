@@ -1,0 +1,114 @@
+---
+import Icon from './Icon.astro';
+
+interface Props {
+    /** The page's absolute address. */
+    url: string;
+    title: string;
+    /** A short label before the buttons, in the site's small capitals. */
+    label?: string;
+}
+
+const { url, title, label = 'Share' } = Astro.props;
+const link = encodeURIComponent(url);
+const text = encodeURIComponent(title);
+
+// Plain links to each site's own share page: no widget scripts, so no tracking or cookies.
+const targets = [
+    { name: 'X', icon: 'x', href: `https://x.com/intent/post?text=${text}&url=${link}` },
+    { name: 'Bluesky', icon: 'bluesky', href: `https://bsky.app/intent/compose?text=${encodeURIComponent(`${title} ${url}`)}` },
+    { name: 'LinkedIn', icon: 'linkedin', href: `https://www.linkedin.com/sharing/share-offsite/?url=${link}` },
+    { name: 'Reddit', icon: 'reddit', href: `https://www.reddit.com/submit?url=${link}&title=${text}` },
+    { name: 'Hacker News', icon: 'hackernews', href: `https://news.ycombinator.com/submitlink?u=${link}&t=${text}` },
+] as const;
+---
+<div class="share" data-share-url={url} data-share-title={title}>
+    <span class="share-label">{label}</span>
+    <ul class="share-list">
+        <li class="share-native" hidden>
+            <button type="button" class="share-button" data-share aria-label="Share with an app on this device">
+                <Icon name="share" size={17} />
+            </button>
+        </li>
+        <li>
+            <span id="share-url" class="sr-only">{url}</span>
+            <button type="button" class="share-button" data-copy data-copy-icon data-copy-target="#share-url" data-copied="Link copied" data-fallback="Press Ctrl+C to copy" aria-label="Copy the link to this page">
+                <span class="icon-copy"><Icon name="link" size={17} /></span>
+                <span class="icon-done"><Icon name="check" size={17} /></span>
+            </button>
+        </li>
+        {targets.map((target) => (
+            <li>
+                <a class="share-button" href={target.href} target="_blank" rel="noopener noreferrer" aria-label={`Share on ${target.name}`} title={target.name}>
+                    <Icon name={target.icon} size={17} />
+                </a>
+            </li>
+        ))}
+    </ul>
+</div>
+
+<style>
+    .share {
+        display: flex;
+        align-items: center;
+        gap: .75rem;
+    }
+
+    .share-label {
+        font-family: var(--font-mono);
+        font-size: .75rem;
+        letter-spacing: .08em;
+        text-transform: uppercase;
+        color: var(--muted);
+    }
+
+    .share-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: .125rem;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    .share-list li {
+        display: flex;
+        margin: 0;
+    }
+
+    /* Icons alone, with a soft tile on hover: outlines on seven buttons read as clutter. */
+    .share-button {
+        display: grid;
+        place-items: center;
+        width: 2.25rem;
+        height: 2.25rem;
+        border: 0;
+        border-radius: .625rem;
+        background: transparent;
+        color: var(--muted);
+        cursor: var(--cursor-pointer);
+        transition: color .2s ease, background-color .2s ease;
+    }
+
+    .share-button:hover,
+    .share-button:focus-visible {
+        color: var(--coral);
+        background: color-mix(in srgb, var(--coral) 12%, transparent);
+    }
+
+    .icon-copy {
+        display: grid;
+        place-items: center;
+    }
+
+    .icon-done,
+    .share-button[data-done] .icon-copy {
+        display: none;
+    }
+
+    .share-button[data-done] .icon-done {
+        display: grid;
+        place-items: center;
+        color: var(--coral);
+    }
+</style>

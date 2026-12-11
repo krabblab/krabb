@@ -24,7 +24,7 @@ const seo = {
     description: site.description,
     path: '/',
     image: '/og/home.png',
-    imageAlt: `Krabb ${release}${name ? ` ${name}` : ''} release cover with the hooked K and Pinch`,
+    imageAlt: 'Krabb: self-hostable, open-source agent OS and runtime',
     jsonLd: [
         {
             '@type': 'SoftwareApplication',
@@ -42,7 +42,7 @@ const seo = {
             installUrl: `${origin}/docs/workflows/`,
             releaseNotes: `${origin}/changelog/`,
             image: `${origin}/icon-512.png`,
-            screenshot: `${origin}/og/home.png`,
+            screenshot: `${origin}/screenshots/wide.png`,
             isAccessibleForFree: true,
             keywords: 'AI agent, agent runtime, agent OS, self-hosted, Rust, LLM, MCP, A2A, Telegram bot, '
                 + 'single-board computer',
@@ -94,7 +94,7 @@ const seo = {
                     <strong>{releaseLine}</strong> <span class="news-more">Read the post <Arrow /></span>
                 </a>
                 <h1 class="display enter enter-1 hero-title">Own Your <span class="swipe">Agents</span>.</h1>
-                <p class="enter enter-2 hero-lead">A light agent runtime and OS in Rust. From a single-board computer to a big server: your models, your channels, your keys.</p>
+                <p class="enter enter-2 hero-lead">A light agent runtime and OS written in Rust. Runs everywhere: from a single-board computer to a big server. Your models, your channels, your keys.</p>
                 <div class="enter enter-3"><InstallTabs id="hero-install" /></div>
                 <div class="enter enter-4 actions">
                     <div class="actions-buttons">
