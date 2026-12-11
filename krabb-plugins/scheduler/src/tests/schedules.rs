@@ -536,3 +536,51 @@ async fn adding_tasks_never_overwrites_or_evicts_existing_schedules() {
     assert!(error.to_string().contains("already exists"));
     assert_eq!(tasks.lock().unwrap()[&1].text.as_ref(), "task 1");
 }
+
+#[tokio::test]
+async fn adding_refuses_conflicting_or_out_of_range_options_without_saving() {
+    let tasks = tasks();
+
+    call(&tasks, Request::call(1, "add", json!({"id": 1, "name": "taken", "text": "first"})))
+        .await
+        .unwrap();
+
+    let destinations =
+        json!([{"channel": "telegram", "chat": "1", "private": true, "thread": null}]);
+
+    let cases = [
+        (
+            json!({"context": {"destinations": destinations, "message_destination": {"chat": "1"}}}),
+            "not both",
+        ),
+        (json!({"name": "has space"}), "Schedule names must start"),
+        (json!({"name": "taken"}), "already exists"),
+        (json!({"context": {"note": "x".repeat(16 * 1024)}}), "context exceeds 16 KiB"),
+        (
+            json!({"at": now().saturating_add(600), "cron": "0 9 * * *", "zone": "UTC"}),
+            "exact run time or a recurring cron",
+        ),
+        (json!({"at": now()}), "at least five seconds in the future"),
+        (json!({"retries": 6}), "at most five retries"),
+        (json!({"missed": "later"}), "skip, coalesce, or replay"),
+        (json!({"on_failure": "retry"}), "pause or continue"),
+        (json!({"on_failure": "continue"}), "requires a recurring schedule"),
+    ];
+
+    for (index, (overrides, expected)) in cases.into_iter().enumerate() {
+        let mut params = json!({"id": 2, "text": "second"});
+
+        for (key, value) in overrides.as_object().unwrap() {
+            params[key] = value.clone();
+        }
+
+        let error = call(&tasks, Request::call(index as u64 + 2, "add", params))
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains(expected), "{expected}: {error}");
+    }
+
+    assert_eq!(tasks.lock().unwrap().keys().copied().collect::<Vec<_>>(), vec![1]);
+}
