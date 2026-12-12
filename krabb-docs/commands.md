@@ -127,9 +127,6 @@ krabb completion powershell >> $PROFILE
   and only the final structured result to stdout. ACP puts its answer in the result's `text`
   field.
 - Multiline CLI error details stay flush left, for easy reading and copying.
-- **Stable JSON.** With `--json`, a result is one JSON document on stdout and a failure is
-  one `{"error": ...}` document on stderr. A field keeps its name and meaning: new fields may
-  appear, and renaming or removing one follows the [deprecation policy](../DEPRECATIONS.md).
 
 ### Logs
 
@@ -217,6 +214,8 @@ Two commands preview instead of failing:
   or change the terminal.
 - Each command that supports `--json` prints exactly one JSON document, even when it also
   stops or starts the service, as `krabb service uninstall` and `krabb update` do.
+- **JSON fields are stable.** A field keeps its name and meaning: new fields may appear, and
+  renaming or removing one follows the [deprecation policy](../DEPRECATIONS.md).
 - A failure, invalid arguments included, prints one `{"error": ...}` document on standard
   error.
 - CLI results and errors never wrap commands or paths, so they stay whole and copyable in
