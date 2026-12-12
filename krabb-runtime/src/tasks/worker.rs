@@ -708,8 +708,8 @@ async fn execute(
 }
 
 /// The task's intelligence provider, started on demand when it is installed but not running,
-/// as a foreground turn would; one that is gone or cannot start waits for review instead of a
-/// retry that would fail the same way.
+/// as a foreground turn would; one that is gone, detached, or refused its credential waits for
+/// review instead of a retry that would fail the same way.
 async fn provider(context: &Context, id: &str) -> Result<Arc<Live>, PluginError> {
     if crate::binary_at(id, &context.home).is_none() && context.plugins.get(id).await.is_none() {
         return Err(crate::failure::blocked("The task's intelligence provider is not installed."));
@@ -729,10 +729,22 @@ async fn provider(context: &Context, id: &str) -> Result<Arc<Live>, PluginError>
 
         Err(error) => {
             let reason = crate::launch::reason(&error.to_string());
+            let setup =
+                context.plugins.failures.read().await.get(id).is_some_and(|failure| failure.setup);
 
-            return Err(crate::failure::blocked(format!(
-                "The task's intelligence provider did not start: {reason}"
-            )));
+            // A rejected credential fails the same way until someone fixes it; anything else,
+            // such as a slow start under load, retries with backoff.
+            if setup {
+                return Err(crate::failure::blocked(format!(
+                    "The task's intelligence provider did not start: {reason}"
+                )));
+            }
+
+            warn!(plugin = %id, error = %reason, "A task's provider did not start.");
+
+            return Err(krabb_core::failure::Failure::new(krabb_core::failure::Kind::Missing)
+                .error("The task's intelligence provider is unavailable.")
+                .into());
         }
     };
 

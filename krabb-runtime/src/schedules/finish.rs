@@ -361,14 +361,18 @@ mod tests {
 
         let running = reporting(9001, TaskStatus::Queued);
         let mut finished = reporting(9002, TaskStatus::Completed);
+        let mut notifying = reporting(9003, TaskStatus::Reporting);
 
         finished.result = Some("Backup verified.".into());
+        notifying.result = Some("Disk checked.".into());
 
-        let (running_id, finished_id) = (running.id.clone(), finished.id.clone());
+        let (running_id, finished_id, notifying_id) =
+            (running.id.clone(), finished.id.clone(), notifying.id.clone());
 
         store.create("tui-default", "test").unwrap();
         store.enqueue_task(running).unwrap();
         store.enqueue_task(finished).unwrap();
+        store.enqueue_task(notifying).unwrap();
 
         // While its scheduler is installed, the run keeps its conversation.
 
@@ -379,7 +383,7 @@ mod tests {
 
         ended.sort();
 
-        let mut expected = vec![running_id.clone(), finished_id.clone()];
+        let mut expected = vec![running_id.clone(), finished_id.clone(), notifying_id.clone()];
 
         expected.sort();
 
@@ -406,6 +410,12 @@ mod tests {
         assert_eq!(done.status, TaskStatus::Completed);
         assert_eq!(done.result.as_deref(), Some("Backup verified."));
         assert_eq!(done.schedule.as_ref().unwrap().finish.as_ref().unwrap()["status"], "completed");
+
+        // One that was reporting completes rather than waiting on a notice forever.
+        let reported = &store.tasks[&notifying_id];
+
+        assert_eq!(reported.status, TaskStatus::Completed);
+        assert!(!reported.protected());
 
         store.remove("tui-default").unwrap();
 
