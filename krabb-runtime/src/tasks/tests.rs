@@ -347,6 +347,9 @@ async fn each_step_logs_under_its_task_id() {
     let subscriber = tracing_subscriber::registry().with(Spans(Arc::clone(&spans)));
     let _logging = tracing::subscriber::set_default(subscriber);
 
+    // Other tests on other threads may have cached that nobody listens to the span's callsite.
+    tracing::callsite::rebuild_interest_cache();
+
     let fixture = Fixture::new(Principal::Channel("telegram".into()));
     let provider = fixture.provider("continue").await;
     let worker = fixture.start();
@@ -356,9 +359,12 @@ async fn each_step_logs_under_its_task_id() {
 
     provider.stop().await.unwrap();
 
-    // One span per step, each naming the task, so every line it logs carries the ID.
+    // Every step runs in a span naming the task, so every line it logs carries the ID; a slow
+    // run may take more steps than a fast one.
+    let spans = spans.lock().unwrap();
 
-    assert_eq!(*spans.lock().unwrap(), vec![fixture.id.clone(), fixture.id.clone()]);
+    assert!(!spans.is_empty());
+    assert!(spans.iter().all(|task| *task == fixture.id), "{spans:?}");
 }
 
 #[tokio::test]
