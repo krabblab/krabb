@@ -29,12 +29,12 @@ Installed plugins can add commands of their own, which `krabb help` lists. Some 
 - [`krabb export`](#krabb-export)
 - [`krabb validate`](#krabb-validate)
 - [`krabb import`](#krabb-import)
+- [`krabb session`](#krabb-session)
+- [`krabb delivery`](#krabb-delivery)
 - [`krabb schedule`](#krabb-schedule)
 - [`krabb memory`](#krabb-memory)
 - [`krabb tui`](#krabb-tui)
 - [`krabb data`](#krabb-data)
-- [`krabb session`](#krabb-session)
-- [`krabb delivery`](#krabb-delivery)
 
 ## Global Options
 
@@ -750,6 +750,152 @@ krabb import [OPTIONS]
 | `-y, --yes` | Skip the confirmation prompt. |
 | `--force` | Replace existing local state. |
 
+## `krabb session`
+
+Manage durable agent sessions.
+
+```text
+krabb session [OPTIONS] <COMMAND>
+```
+
+### `krabb session new`
+
+Create a durable session.
+
+```text
+krabb session new [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | Session identifier. |
+| `--model <MODEL>` | Model identifier. |
+
+### `krabb session list`
+
+List durable sessions.
+
+```text
+krabb session list [OPTIONS] [PAGE]
+```
+
+| Argument | Description |
+| --- | --- |
+| `<PAGE>` | Page number to display. |
+| `--json` | Print every page as JSON. |
+
+### `krabb session show`
+
+Show a session transcript and metadata.
+
+```text
+krabb session show [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | Session ID, as `krabb session list` shows it. |
+
+### `krabb session fork`
+
+Fork a session into a new session.
+
+```text
+krabb session fork [OPTIONS] <SOURCE> <TARGET>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<SOURCE>` | Source session identifier. |
+| `<TARGET>` | Target session identifier. |
+
+### `krabb session model`
+
+Change the model used by a session.
+
+```text
+krabb session model [OPTIONS] <ID> <MODEL>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | Session identifier. |
+| `<MODEL>` | Model name, or inherit to follow a channel's configured model. |
+
+### `krabb session cancel`
+
+Cancel an active session turn.
+
+```text
+krabb session cancel [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | Session ID, as `krabb session list` shows it. |
+
+### `krabb session delete`
+
+Delete a session and reclaim its worktree.
+
+```text
+krabb session delete [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | Session identifier. |
+| `-y, --yes` | Skip the confirmation prompt. |
+
+## `krabb delivery`
+
+Manage pending channel deliveries.
+
+```text
+krabb delivery [OPTIONS] <COMMAND>
+```
+
+### `krabb delivery list`
+
+List pending and uncertain deliveries.
+
+```text
+krabb delivery list [OPTIONS] [PAGE]
+```
+
+| Argument | Description |
+| --- | --- |
+| `<PAGE>` | Page number to display. |
+| `--json` | Print every page as JSON. |
+
+### `krabb delivery retry`
+
+Retry a delivery explicitly.
+
+```text
+krabb delivery retry [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | Delivery ID, as `krabb delivery list` shows it. |
+| `-y, --yes` | Skip the confirmation prompt. |
+
+### `krabb delivery drop`
+
+Drop one delivery or all matching deliveries without retrying them.
+
+```text
+krabb delivery drop [OPTIONS] [ID]
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | Delivery identifier. |
+| `--all` | Drop every matching pending or uncertain delivery. |
+| `--channel <CHANNEL>` | Limit --all to this channel plugin. |
+| `-y, --yes` | Skip the confirmation prompt. |
+
 ## `krabb schedule`
 
 Schedule and manage autonomous agent tasks.
@@ -901,149 +1047,3 @@ krabb data [OPTIONS] [ARGS]...
 | Argument | Description |
 | --- | --- |
 | `<ARGS>` | The plugin's command and its arguments. Run it with `help` to list them. |
-
-## `krabb session`
-
-Manage durable agent sessions.
-
-```text
-krabb session [OPTIONS] <COMMAND>
-```
-
-### `krabb session new`
-
-Create a durable session.
-
-```text
-krabb session new [OPTIONS] <ID>
-```
-
-| Argument | Description |
-| --- | --- |
-| `<ID>` | Session identifier. |
-| `--model <MODEL>` | Model identifier. |
-
-### `krabb session list`
-
-List durable sessions.
-
-```text
-krabb session list [OPTIONS] [PAGE]
-```
-
-| Argument | Description |
-| --- | --- |
-| `<PAGE>` | Page number to display. |
-| `--json` | Print every page as JSON. |
-
-### `krabb session show`
-
-Show a session transcript and metadata.
-
-```text
-krabb session show [OPTIONS] <ID>
-```
-
-| Argument | Description |
-| --- | --- |
-| `<ID>` | Session ID, as `krabb session list` shows it. |
-
-### `krabb session fork`
-
-Fork a session into a new session.
-
-```text
-krabb session fork [OPTIONS] <SOURCE> <TARGET>
-```
-
-| Argument | Description |
-| --- | --- |
-| `<SOURCE>` | Source session identifier. |
-| `<TARGET>` | Target session identifier. |
-
-### `krabb session model`
-
-Change the model used by a session.
-
-```text
-krabb session model [OPTIONS] <ID> <MODEL>
-```
-
-| Argument | Description |
-| --- | --- |
-| `<ID>` | Session identifier. |
-| `<MODEL>` | Model name, or inherit to follow a channel's configured model. |
-
-### `krabb session cancel`
-
-Cancel an active session turn.
-
-```text
-krabb session cancel [OPTIONS] <ID>
-```
-
-| Argument | Description |
-| --- | --- |
-| `<ID>` | Session ID, as `krabb session list` shows it. |
-
-### `krabb session delete`
-
-Delete a session and reclaim its worktree.
-
-```text
-krabb session delete [OPTIONS] <ID>
-```
-
-| Argument | Description |
-| --- | --- |
-| `<ID>` | Session identifier. |
-| `-y, --yes` | Skip the confirmation prompt. |
-
-## `krabb delivery`
-
-Manage pending channel deliveries.
-
-```text
-krabb delivery [OPTIONS] <COMMAND>
-```
-
-### `krabb delivery list`
-
-List pending and uncertain deliveries.
-
-```text
-krabb delivery list [OPTIONS] [PAGE]
-```
-
-| Argument | Description |
-| --- | --- |
-| `<PAGE>` | Page number to display. |
-| `--json` | Print every page as JSON. |
-
-### `krabb delivery retry`
-
-Retry a delivery explicitly.
-
-```text
-krabb delivery retry [OPTIONS] <ID>
-```
-
-| Argument | Description |
-| --- | --- |
-| `<ID>` | Delivery ID, as `krabb delivery list` shows it. |
-| `-y, --yes` | Skip the confirmation prompt. |
-
-### `krabb delivery drop`
-
-Drop one delivery or all matching deliveries without retrying them.
-
-```text
-krabb delivery drop [OPTIONS] [ID]
-```
-
-| Argument | Description |
-| --- | --- |
-| `<ID>` | Delivery identifier. |
-| `--all` | Drop every matching pending or uncertain delivery. |
-| `--channel <CHANNEL>` | Limit --all to this channel plugin. |
-| `-y, --yes` | Skip the confirmation prompt. |
