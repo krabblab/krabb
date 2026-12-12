@@ -6,7 +6,7 @@ use crate::*;
 pub(crate) enum Command {
     #[command(about = "Create or replace a remote client's bearer token and print it once.")]
     Token {
-        #[arg(help = "The client ID, as in [clients.<id>].")]
+        #[arg(help = "The client ID, as in `[clients.<id>]`.")]
         id: String,
     },
 }
