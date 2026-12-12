@@ -737,11 +737,8 @@ pub(crate) async fn bridge_with_media(
                 transcribe_media(plugins, channel_id, content, active_media, &mut call).await;
 
             // Transcription deletes raw voice files, so their ownership entries go with them.
-            if voice
-                && let Some(workspace) =
-                    workspace.as_deref().filter(|path| !worktree::isolated(path))
-            {
-                storage::prune(&home_root, workspace);
+            if voice && workspace.as_deref().is_some_and(|path| !worktree::isolated(path)) {
+                storage::prune(&home_root);
             }
 
             if content.is_empty() {
