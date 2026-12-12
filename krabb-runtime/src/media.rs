@@ -133,26 +133,34 @@ fn full() -> io::Error {
 
 /// Removes the retained files under the home's media ROOT, and under every conversation's own
 /// attachments folder, that no session in STORE and no DEFERRED event still names.
+/// Returns how many files it removed from conversation folders, which the ownership catalog
+/// may still list.
 pub(super) fn reclaim<'a>(
     root: &Path,
     store: &Store,
     deferred: impl Iterator<Item = &'a serde_json::Value>,
-) -> io::Result<()> {
+) -> io::Result<usize> {
     let retained = live(store, deferred);
 
     sweep(root, &retained)?;
 
     if !store.admissions.idle() {
-        return Ok(());
+        return Ok(0);
     }
 
+    let mut removed = 0;
+
     for folder in folders(store) {
-        if let Err(error) = sweep(&folder, &retained) {
-            tracing::warn!(kind = ?error.kind(), "Conversation attachment cleanup failed.");
+        match sweep(&folder, &retained) {
+            Ok(count) => removed += count,
+
+            Err(error) => {
+                tracing::warn!(kind = ?error.kind(), "Conversation attachment cleanup failed.");
+            }
         }
     }
 
-    Ok(())
+    Ok(removed)
 }
 
 /// The files that a stored, queued, in-flight, compacted, or original message of any session,
@@ -192,12 +200,14 @@ fn live<'a>(
 
 /// Removes Krabb's own `<sha256>.bin` files in ROOT's `pinned` folder that RETAINED lacks.
 /// Links are never followed: a linked `pinned` folder is refused, and only regular files go.
-fn sweep(root: &Path, retained: &BTreeSet<PathBuf>) -> io::Result<()> {
+fn sweep(root: &Path, retained: &BTreeSet<PathBuf>) -> io::Result<usize> {
     let pinned = match directory(root) {
         Ok(pinned) => pinned,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
         Err(error) => return Err(error),
     };
+
+    let mut removed = 0;
 
     for entry in fs::read_dir(&pinned)? {
         let entry = entry?;
@@ -209,10 +219,11 @@ fn sweep(root: &Path, retained: &BTreeSet<PathBuf>) -> io::Result<()> {
 
         if managed && entry.file_type()?.is_file() && !retained.contains(&entry.path()) {
             fs::remove_file(entry.path())?;
+            removed += 1;
         }
     }
 
-    Ok(())
+    Ok(removed)
 }
 
 /// The attachments folders of the workspaces STORE's conversations keep their files in: a
