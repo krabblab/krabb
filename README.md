@@ -18,11 +18,27 @@ Krabb keeps its core provider-neutral and adds capabilities through isolated
 plugins. Native agents use the Krabb runtime. External agents connect through
 ACP, agent collaboration uses A2A, and user interfaces connect through AG-UI.
 
+<p align="center">
+  <img src="krabb-assets/readme/krabb-telegram.svg" width="880" alt="A Telegram chat where Krabb schedules a morning news summary, hears a voice note, and asks before editing your reading list">
+</p>
+
 > Krabb is early software. Commands and configuration may change
 > incompatibly before version 1.0.
 
+## Quick Start
+
+Install Krabb on Linux or macOS, then set it up:
+
+```sh
+curl -fsSL https://krabb.sh/install.sh | sh
+krabb init
+```
+
+[Get Started](#get-started) covers Windows, manual downloads, and each setup step.
+
 ## Table Of Contents
 
+- [Quick Start](#quick-start)
 - [Get Started](#get-started)
 - [Capabilities](#capabilities)
 - [Resources](#resources)
@@ -41,6 +57,10 @@ Install the CLI and daemon on Linux or macOS:
 ```sh
 curl -fsSL https://krabb.sh/install.sh | sh
 ```
+
+<p align="center">
+  <img src="krabb-assets/readme/krabb-install.svg" width="880" alt="A terminal where the install script installs krabb and krabb-daemon, then krabb --help prints the Krabb banner">
+</p>
 
 On Windows, in PowerShell:
 
@@ -75,6 +95,10 @@ Then set it up:
 ```sh
 krabb init
 ```
+
+<p align="center">
+  <img src="krabb-assets/readme/krabb-init.svg" width="880" alt="A terminal where krabb init walks through its six steps: the home, a provider, a security preset, a name, Telegram, and the background service">
+</p>
 
 `krabb init` guides you through six steps: the home, an intelligence provider, a
 security preset, a personality, where you talk to your Krabb, and the background
