@@ -43,4 +43,4 @@ CARGO_BUILD_JOBS=$jobs cargo clippy $selection --all-targets --locked -- -D warn
 # Cargo has no flag for unit tests only that works for packages without a library, so this
 # runs every test of the affected packages.
 # shellcheck disable=SC2086
-CARGO_BUILD_JOBS=$jobs cargo test $selection --locked
+CARGO_BUILD_JOBS=$jobs bash krabb-scripts/scratch.sh cargo test $selection --locked
