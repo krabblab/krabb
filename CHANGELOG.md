@@ -5,6 +5,11 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Scheduled runs recall their conversation's memory and start their provider when needed.
+- Uninstalling a scheduler ends its runs in flight, so their conversation can be deleted.
+
 ## [0.1.1] - 2026-12-11
 
 ### Added

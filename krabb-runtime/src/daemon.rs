@@ -93,7 +93,12 @@ pub(crate) async fn serve_inner(
 
     updates(root, &config.update)?;
 
-    let loaded = sessions_at(root)?;
+    let mut loaded = sessions_at(root)?;
+
+    // A scheduler uninstalled while the daemon was stopped leaves runs no one will accept; they
+    // end here, before the worker could resume them.
+    schedules::finish::end_orphaned(root, &mut loaded);
+
     let workspace = workspace_root_at(root);
     reclaim_worktrees(root, &loaded);
     storage::prune(root, &workspace);

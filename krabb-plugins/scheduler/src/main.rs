@@ -7,7 +7,10 @@ mod storage;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use krabb_core::{
@@ -210,6 +213,7 @@ async fn plugin_main() -> krabb_core::Result<()> {
     prepare_state_directory(path().as_deref())?;
 
     let tasks = load()?;
+    let recovered = Arc::new(AtomicBool::new(false));
 
     serve_with(
         Hello {
@@ -222,14 +226,40 @@ async fn plugin_main() -> krabb_core::Result<()> {
         },
         move |request| {
             let tasks = Arc::clone(&tasks);
-            async move { call(&tasks, request).await }
+            let recovered = Arc::clone(&recovered);
+
+            async move { gated(&tasks, &recovered, request, path().as_deref()).await }
         },
     )
     .await
 }
 
-async fn call(tasks: &Arc<Mutex<Tasks>>, request: Request) -> krabb_core::Result<Option<Response>> {
-    call_at(tasks, request, path().as_deref()).await
+/// Answers REQUEST, but hands out no work until this process has recovered the runs an
+/// earlier one left running, so a restart never claims a run twice or loses one. Only a host
+/// that says it recovers on request is refused; an older one would never recover again.
+async fn gated(
+    tasks: &Arc<Mutex<Tasks>>,
+    recovered: &AtomicBool,
+    request: Request,
+    location: Option<&Path>,
+) -> krabb_core::Result<Option<Response>> {
+    if let Request::Call { id, method, params, .. } = &request
+        && method == "claim"
+        && params["recovery"] == true
+        && !recovered.load(Ordering::Acquire)
+    {
+        return checked_response(*id, json!({"item": null, "recover": true})).map(Some);
+    }
+
+    let recover = matches!(&request, Request::Call { method, .. } if method == "recover");
+
+    let response = call_at(tasks, request, location).await?;
+
+    if recover && response.as_ref().is_some_and(|response| response.error.is_none()) {
+        recovered.store(true, Ordering::Release);
+    }
+
+    Ok(response)
 }
 
 async fn call_at(

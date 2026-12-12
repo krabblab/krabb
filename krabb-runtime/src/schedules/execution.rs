@@ -59,10 +59,7 @@ pub(crate) async fn run_scheduler(
         // Taken before the generation is read, so a restart right after still wakes this loop.
         let mut restarted = scheduler.restarts();
         let generation = scheduler.restart_generation();
-        let needs_recovery =
-            recovered_scheduler.as_ref().is_none_or(|(previous, previous_generation)| {
-                !Arc::ptr_eq(previous, &scheduler) || *previous_generation != generation
-            });
+        let needs_recovery = !recovered(recovered_scheduler.as_ref(), &scheduler);
 
         if needs_recovery {
             let Some(result) = scheduler_call(
@@ -171,6 +168,12 @@ pub(crate) async fn run_scheduler(
                 break;
             };
 
+            // A process that restarted since its recovery recovers again before handing out
+            // work, so a run it held before the restart is never claimed twice or dropped.
+            if !recovered(recovered_scheduler.as_ref(), &scheduler) {
+                break;
+            }
+
             let lease = match schedule_id() {
                 Ok(lease) => lease,
 
@@ -184,10 +187,13 @@ pub(crate) async fn run_scheduler(
                 &scheduler,
                 scheduler_call_id,
                 "claim",
+                // Tells the scheduler this host recovers when asked, so it may refuse a claim
+                // until then; an older host never asks and keeps the earlier behavior.
                 serde_json::json!({
                     "at": unix_seconds(),
                     "since": started_at,
-                    "lease": lease
+                    "lease": lease,
+                    "recovery": true
                 }),
                 &stop,
             )
@@ -199,10 +205,16 @@ pub(crate) async fn run_scheduler(
             scheduler_call_id = scheduler_call_id.saturating_add(1);
 
             let task = match claimed {
-                Ok(response) if response.error.is_none() => response
-                    .result
-                    .and_then(|value| value.get("item").cloned())
-                    .filter(|value| !value.is_null()),
+                Ok(response) if response.error.is_none() => {
+                    let result = response.result.unwrap_or_default();
+
+                    if result["recover"] == true {
+                        recovered_scheduler = None;
+                        break;
+                    }
+
+                    result.get("item").cloned().filter(|value| !value.is_null())
+                }
 
                 Ok(response) => {
                     warn!(plugin = scheduler_id, error = %response.error.map_or_else(|| "Scheduler returned no result.".into(), |error| error.message), "Scheduler task claim failed.");
@@ -348,6 +360,13 @@ async fn claimable(plugins: &Plugins) -> Option<(String, Arc<Live>)> {
     }
 
     Some((id, scheduler))
+}
+
+/// Whether SCHEDULER is the very process, in the same generation, that last recovered.
+fn recovered(last: Option<&(Arc<Live>, u64)>, scheduler: &Arc<Live>) -> bool {
+    last.is_some_and(|(previous, generation)| {
+        Arc::ptr_eq(previous, scheduler) && *generation == scheduler.restart_generation()
+    })
 }
 
 /// Runs one schedule loop per scheduler that serves, so each claims and finishes its own

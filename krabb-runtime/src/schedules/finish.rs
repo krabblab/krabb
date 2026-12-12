@@ -151,6 +151,35 @@ async fn deliver(
     execution::deliver(plugins, sessions, home_root, &report, stop, call).await;
 }
 
+/// Ends the runs of every scheduler the plugin lock no longer records, and returns them. The
+/// lock is read rather than the plugin folders, so a folder that cannot be listed never looks
+/// like an uninstall, and nothing is ended when the lock cannot be read.
+pub(crate) fn end_orphaned(home_root: &Path, store: &mut state::Store) -> Vec<String> {
+    let installed = match crate::load_lock_at(home_root) {
+        Ok(lock) => lock.plugins.into_keys().collect::<Vec<_>>(),
+
+        Err(error) => {
+            warn!(%error, "The plugin lock is unreadable, so runs of uninstalled schedulers wait.");
+            return Vec::new();
+        }
+    };
+
+    match store.end_orphaned_schedule_runs(&installed) {
+        Ok(ended) => {
+            if !ended.is_empty() {
+                info!(runs = ended.len(), "Runs of an uninstalled scheduler were ended.");
+            }
+
+            ended
+        }
+
+        Err(error) => {
+            warn!(%error, "Runs of an uninstalled scheduler could not be ended.");
+            Vec::new()
+        }
+    }
+}
+
 /// How many of SCHEDULER's runs take a slot: a paused one waits for its owner and does not,
 /// while a pausing one still holds a worker.
 pub(crate) fn running(sessions: &Arc<Mutex<state::Store>>, scheduler: &str) -> usize {
@@ -303,6 +332,94 @@ mod tests {
         for status in [TaskStatus::Queued, TaskStatus::Running, TaskStatus::Paused] {
             assert!(params(&run(status)).is_none(), "{status:?}");
         }
+    }
+
+    #[test]
+    fn runs_of_an_uninstalled_scheduler_end_and_free_their_conversation() {
+        let root = crate::tests::test_root("schedule-run-uninstalled");
+        let path = root.join("data/sessions/index.json");
+
+        let _ = std::fs::remove_dir_all(&root);
+
+        std::fs::create_dir_all(&root).unwrap();
+
+        let mut store = state::Store::load(&path).unwrap();
+
+        // Runs that report to a conversation, which a command-line schedule has not.
+        let reporting = |lease, status| {
+            let item = serde_json::json!({"id":42, "run_id":lease, "text":"check the backup",
+                "context":{"origin":{"channel":"tui", "session":"tui-default"}}});
+
+            let workspace = std::env::temp_dir().canonicalize().unwrap();
+            let mut task =
+                crate::tasks::scheduled("scheduler", item, lease, workspace, "codex", "test")
+                    .unwrap();
+
+            task.status = status;
+            task
+        };
+
+        let running = reporting(9001, TaskStatus::Queued);
+        let mut finished = reporting(9002, TaskStatus::Completed);
+        let mut notifying = reporting(9003, TaskStatus::Reporting);
+
+        finished.result = Some("Backup verified.".into());
+        notifying.result = Some("Disk checked.".into());
+
+        let (running_id, finished_id, notifying_id) =
+            (running.id.clone(), finished.id.clone(), notifying.id.clone());
+
+        store.create("tui-default", "test").unwrap();
+        store.enqueue_task(running).unwrap();
+        store.enqueue_task(finished).unwrap();
+        store.enqueue_task(notifying).unwrap();
+
+        // While its scheduler is installed, the run keeps its conversation.
+
+        assert!(store.end_orphaned_schedule_runs(&["scheduler".into()]).unwrap().is_empty());
+        assert!(store.remove("tui-default").is_err());
+
+        let mut ended = store.end_orphaned_schedule_runs(&[]).unwrap();
+
+        ended.sort();
+
+        let mut expected = vec![running_id.clone(), finished_id.clone(), notifying_id.clone()];
+
+        expected.sort();
+
+        assert_eq!(ended, expected);
+
+        // Saved, so a restart does not bring the runs back.
+        drop(store);
+
+        let mut store = state::Store::load(&path).unwrap();
+
+        let stopped = &store.tasks[&running_id];
+
+        assert_eq!(stopped.status, TaskStatus::Cancelled);
+        assert!(!stopped.reporting() && !stopped.protected());
+        assert!(stopped.result.as_deref().is_some_and(|text| text.contains("uninstalled")));
+        assert_eq!(
+            stopped.schedule.as_ref().unwrap().finish.as_ref().unwrap()["status"],
+            "cancelled"
+        );
+
+        // A run that already finished keeps its own outcome.
+        let done = &store.tasks[&finished_id];
+
+        assert_eq!(done.status, TaskStatus::Completed);
+        assert_eq!(done.result.as_deref(), Some("Backup verified."));
+        assert_eq!(done.schedule.as_ref().unwrap().finish.as_ref().unwrap()["status"], "completed");
+
+        // One that was reporting completes rather than waiting on a notice forever.
+        let reported = &store.tasks[&notifying_id];
+
+        assert_eq!(reported.status, TaskStatus::Completed);
+        assert!(!reported.protected());
+
+        store.remove("tui-default").unwrap();
+
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

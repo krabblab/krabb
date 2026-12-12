@@ -452,21 +452,15 @@ async fn execute(
         None => super::policy::validate(task, &context.config, &context.plugins.clients)?,
     }
 
+    // Held from the detached check through the load, so a detach or an uninstall cannot land
+    // in between and see its provider started again.
+    let _boundary = context.plugins.lifecycle.read().await;
+
     if context.plugins.detached.read().await.contains(&task.provider) {
         return Err(crate::failure::blocked("The task's intelligence provider is detached."));
     }
 
-    let provider = context
-        .plugins
-        .get(&task.provider)
-        .await
-        .filter(|provider| provider.supports(Capability::Model))
-        .ok_or_else(|| {
-            krabb_core::failure::Failure::new(krabb_core::failure::Kind::Missing)
-                .error("The task's intelligence provider is unavailable.")
-        })?;
-
-    let _boundary = context.plugins.lifecycle.read().await;
+    let provider = provider(context, &task.provider).await?;
 
     let user = Message {
         id: format!("{}-step-{}", task.id, task.step),
@@ -586,6 +580,25 @@ async fn execute(
         );
     }
 
+    let mut call = task.step.saturating_mul(1_000).saturating_add(1);
+
+    // Every step recalls the memory its conversation may reach, as a turn there would.
+    if conversation {
+        let reach = crate::access::resolve(&context.config, &task.origin).reach();
+        let isolated = worktree::isolated(&task.workspace);
+
+        crate::append_conversation_memory(
+            &context.plugins,
+            &mut messages,
+            &task.origin.scope(),
+            &task.origin.source(),
+            reach,
+            isolated.then_some(task.workspace.as_path()),
+            &mut call,
+        )
+        .await;
+    }
+
     let (sender, mut receiver) = tokio::sync::mpsc::channel(32);
     let updates = Arc::clone(&context.sessions);
     let update_id = task.id.clone();
@@ -620,7 +633,6 @@ async fn execute(
         }
     });
 
-    let mut call = task.step.saturating_mul(1_000).saturating_add(1);
     let mut failed = None;
     let failures = Arc::new(Mutex::new(Vec::new()));
 
@@ -693,6 +705,52 @@ async fn execute(
     }
 
     reply.map(|reply| reply.model)
+}
+
+/// The task's intelligence provider, started on demand when it is installed but not running,
+/// as a foreground turn would; one that is gone, detached, or refused its credential waits for
+/// review instead of a retry that would fail the same way.
+async fn provider(context: &Context, id: &str) -> Result<Arc<Live>, PluginError> {
+    if crate::binary_at(id, &context.home).is_none() && context.plugins.get(id).await.is_none() {
+        return Err(crate::failure::blocked("The task's intelligence provider is not installed."));
+    }
+
+    let loaded = crate::load_absent(
+        &context.home,
+        id,
+        Some(Capability::Model),
+        &context.config,
+        &context.plugins,
+    )
+    .await;
+
+    let provider = match loaded {
+        Ok(provider) => provider,
+
+        Err(error) => {
+            let text = error.to_string();
+            let failure = format!(
+                "The task's intelligence provider did not start: {}",
+                crate::launch::reason(&text)
+            );
+
+            // A rejected credential fails the same way until someone fixes it; anything else,
+            // such as a slow start under load, takes the task's bounded retries.
+            if crate::launch::rejected_credential(&text) {
+                return Err(crate::failure::blocked(failure));
+            }
+
+            return Err(krabb_core::failure::Failure::new(krabb_core::failure::Kind::Transient)
+                .error(failure)
+                .into());
+        }
+    };
+
+    if !provider.supports(Capability::Model) {
+        return Err(crate::failure::blocked("The task's provider cannot run agent turns."));
+    }
+
+    Ok(provider)
 }
 
 /// The schedule's own instructions, and where its result goes when it names destinations.
