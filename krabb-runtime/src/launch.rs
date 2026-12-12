@@ -401,6 +401,10 @@ pub(crate) async fn load_absent(
         return Ok(live);
     }
 
+    if plugins.detached.read().await.contains(id) {
+        return Err(format!("Plugin {id} is detached.").into());
+    }
+
     register(root, id, capability, false, config, plugins).await?;
 
     plugins.get(id).await.ok_or_else(|| format!("Plugin {id} stopped right after loading.").into())

@@ -151,6 +151,35 @@ async fn deliver(
     execution::deliver(plugins, sessions, home_root, &report, stop, call).await;
 }
 
+/// Ends the runs of every scheduler the plugin lock no longer records, and returns them. The
+/// lock is read rather than the plugin folders, so a folder that cannot be listed never looks
+/// like an uninstall, and nothing is ended when the lock cannot be read.
+pub(crate) fn end_orphaned(home_root: &Path, store: &mut state::Store) -> Vec<String> {
+    let installed = match crate::load_lock_at(home_root) {
+        Ok(lock) => lock.plugins.into_keys().collect::<Vec<_>>(),
+
+        Err(error) => {
+            warn!(%error, "The plugin lock is unreadable, so runs of uninstalled schedulers wait.");
+            return Vec::new();
+        }
+    };
+
+    match store.end_orphaned_schedule_runs(&installed) {
+        Ok(ended) => {
+            if !ended.is_empty() {
+                info!(runs = ended.len(), "Runs of an uninstalled scheduler were ended.");
+            }
+
+            ended
+        }
+
+        Err(error) => {
+            warn!(%error, "Runs of an uninstalled scheduler could not be ended.");
+            Vec::new()
+        }
+    }
+}
+
 /// How many of SCHEDULER's runs take a slot: a paused one waits for its owner and does not,
 /// while a pausing one still holds a worker.
 pub(crate) fn running(sessions: &Arc<Mutex<state::Store>>, scheduler: &str) -> usize {
@@ -330,7 +359,7 @@ mod tests {
             task
         };
 
-        let running = reporting(9001, TaskStatus::Running);
+        let running = reporting(9001, TaskStatus::Queued);
         let mut finished = reporting(9002, TaskStatus::Completed);
 
         finished.result = Some("Backup verified.".into());
@@ -376,6 +405,7 @@ mod tests {
 
         assert_eq!(done.status, TaskStatus::Completed);
         assert_eq!(done.result.as_deref(), Some("Backup verified."));
+        assert_eq!(done.schedule.as_ref().unwrap().finish.as_ref().unwrap()["status"], "completed");
 
         store.remove("tui-default").unwrap();
 

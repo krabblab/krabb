@@ -70,9 +70,9 @@ completion in its final response; otherwise the run pauses for review.
   remain. Manual retries can repeat side effects.
 - After a restart, the scheduler hands out no run until the daemon has recovered
   the runs it left in flight, so none runs twice or goes missing.
-- Uninstalling the scheduler ends its runs in flight the next time the daemon
-  starts. They are recorded as cancelled and no longer keep their conversation
-  from being deleted.
+- Uninstalling the scheduler ends its runs in flight. They are cancelled with
+  the reason recorded and, once stopped, no longer keep their conversation from
+  being deleted.
 
 The schedule list shows 20 tasks per page and includes each task's latest
 outcome. Up to 1,000 tasks are retained; new tasks are rejected at the limit.

@@ -784,9 +784,10 @@ impl Store {
     }
 
     /// Ends every scheduled run whose scheduler is not in INSTALLED, since nobody is left to
-    /// accept its outcome: it is cancelled and recorded with the reason, so it no longer keeps
-    /// its conversation from being deleted. A run still observing an external operation is
-    /// left to stop through cancelling, never cut off mid-effect. Returns the ended runs.
+    /// accept its outcome: it is cancelled like any task, and its outcome is recorded with the
+    /// reason, so it stops keeping its conversation from being deleted once it has stopped. A
+    /// running step or an observed operation stops through cancelling, never cut off
+    /// mid-effect. Returns the ended runs.
     pub fn end_orphaned_schedule_runs(
         &mut self,
         installed: &[String],
@@ -813,7 +814,7 @@ impl Store {
                     task.status = if task.observing() {
                         TaskStatus::Cancelling
                     } else {
-                        TaskStatus::Cancelled
+                        task.status.request(krabb_core::task::Action::Cancel).unwrap_or(task.status)
                     };
 
                     task.restart = false;
@@ -821,17 +822,24 @@ impl Store {
                     task.notice = None;
                 }
 
-                task.result.get_or_insert_with(|| ORPHANED.into());
+                let (status, success) = match task.status {
+                    TaskStatus::Completed => ("completed", true),
+                    TaskStatus::Failed => ("failed", false),
+                    _ => ("cancelled", false),
+                };
+
+                let result = task.result.get_or_insert_with(|| ORPHANED.into()).clone();
+
                 task.revision = task.revision.saturating_add(1);
                 task.updated = now();
 
                 if let Some(run) = &mut task.schedule {
                     run.finish = Some(serde_json::json!({
                         "finished": true,
-                        "status": "cancelled",
-                        "success": false,
-                        "cancelled": true,
-                        "result": ORPHANED,
+                        "status": status,
+                        "success": success,
+                        "cancelled": status == "cancelled",
+                        "result": result,
                     }));
                 }
             }

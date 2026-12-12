@@ -234,34 +234,28 @@ async fn plugin_main() -> krabb_core::Result<()> {
     .await
 }
 
-#[cfg(test)]
-async fn call(tasks: &Arc<Mutex<Tasks>>, request: Request) -> krabb_core::Result<Option<Response>> {
-    call_at(tasks, request, path().as_deref()).await
-}
-
 /// Answers REQUEST, but hands out no work until this process has recovered the runs an
-/// earlier one left running, so a restart never claims a run twice or loses one.
+/// earlier one left running, so a restart never claims a run twice or loses one. Only a host
+/// that says it recovers on request is refused; an older one would never recover again.
 async fn gated(
     tasks: &Arc<Mutex<Tasks>>,
     recovered: &AtomicBool,
     request: Request,
     location: Option<&Path>,
 ) -> krabb_core::Result<Option<Response>> {
-    let method = match &request {
-        Request::Call { method, .. } => method.clone(),
-        Request::Note { .. } => String::new(),
-    };
-
-    if let Request::Call { id, .. } = &request
+    if let Request::Call { id, method, params, .. } = &request
         && method == "claim"
+        && params["recovery"] == true
         && !recovered.load(Ordering::Acquire)
     {
         return checked_response(*id, json!({"item": null, "recover": true})).map(Some);
     }
 
+    let recover = matches!(&request, Request::Call { method, .. } if method == "recover");
+
     let response = call_at(tasks, request, location).await?;
 
-    if method == "recover" && response.as_ref().is_some_and(|response| response.error.is_none()) {
+    if recover && response.as_ref().is_some_and(|response| response.error.is_none()) {
         recovered.store(true, Ordering::Release);
     }
 

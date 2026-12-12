@@ -800,9 +800,16 @@ async fn a_fresh_process_hands_out_no_run_until_it_has_recovered() {
 
     call_at(&tasks, Request::call(2, "approve", json!({"id": 10})), None).await.unwrap();
 
-    let claim = || Request::call(3, "claim", json!({"at": 4_102_444_800_u64, "since": 1}));
+    let claim = |recovery| {
+        Request::call(
+            3,
+            "claim",
+            json!({"at": 4_102_444_800_u64, "since": 1, "recovery": recovery}),
+        )
+    };
 
-    let early = gated(&tasks, &recovered, claim(), None).await.unwrap().unwrap().result.unwrap();
+    let early =
+        gated(&tasks, &recovered, claim(true), None).await.unwrap().unwrap().result.unwrap();
 
     assert_eq!(early, json!({"item": null, "recover": true}));
     assert_eq!(tasks.lock().unwrap()[&10].status, "active");
@@ -811,8 +818,26 @@ async fn a_fresh_process_hands_out_no_run_until_it_has_recovered() {
         .await
         .unwrap();
 
-    let claimed = gated(&tasks, &recovered, claim(), None).await.unwrap().unwrap().result.unwrap();
+    let claimed =
+        gated(&tasks, &recovered, claim(true), None).await.unwrap().unwrap().result.unwrap();
 
     assert_eq!(claimed["item"]["id"], 10);
     assert!(claimed.get("recover").is_none());
+}
+
+#[tokio::test]
+async fn an_older_host_that_never_recovers_on_request_still_gets_its_runs() {
+    let tasks = tasks();
+    let recovered = std::sync::atomic::AtomicBool::new(false);
+
+    call_at(&tasks, Request::call(1, "add", json!({"id": 10, "text": "notify", "delay": 1})), None)
+        .await
+        .unwrap();
+
+    call_at(&tasks, Request::call(2, "approve", json!({"id": 10})), None).await.unwrap();
+
+    let claim = Request::call(3, "claim", json!({"at": 4_102_444_800_u64, "since": 1}));
+    let claimed = gated(&tasks, &recovered, claim, None).await.unwrap().unwrap().result.unwrap();
+
+    assert_eq!(claimed["item"]["id"], 10);
 }

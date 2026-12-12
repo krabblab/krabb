@@ -59,10 +59,7 @@ pub(crate) async fn run_scheduler(
         // Taken before the generation is read, so a restart right after still wakes this loop.
         let mut restarted = scheduler.restarts();
         let generation = scheduler.restart_generation();
-        let needs_recovery =
-            recovered_scheduler.as_ref().is_none_or(|(previous, previous_generation)| {
-                !Arc::ptr_eq(previous, &scheduler) || *previous_generation != generation
-            });
+        let needs_recovery = !recovered(recovered_scheduler.as_ref(), &scheduler);
 
         if needs_recovery {
             let Some(result) = scheduler_call(
@@ -190,10 +187,13 @@ pub(crate) async fn run_scheduler(
                 &scheduler,
                 scheduler_call_id,
                 "claim",
+                // Tells the scheduler this host recovers when asked, so it may refuse a claim
+                // until then; an older host never asks and keeps the earlier behavior.
                 serde_json::json!({
                     "at": unix_seconds(),
                     "since": started_at,
-                    "lease": lease
+                    "lease": lease,
+                    "recovery": true
                 }),
                 &stop,
             )
@@ -352,13 +352,6 @@ fn enqueue(
 
 /// The scheduler this loop claims from: the primary, or for an owned loop its scheduler
 /// while it still serves. An owned loop that stops serving keeps finishing what it claimed.
-/// Whether SCHEDULER is the very process, in the same generation, that last recovered.
-fn recovered(last: Option<&(Arc<Live>, u64)>, scheduler: &Arc<Live>) -> bool {
-    last.is_some_and(|(previous, generation)| {
-        Arc::ptr_eq(previous, scheduler) && *generation == scheduler.restart_generation()
-    })
-}
-
 async fn claimable(plugins: &Plugins) -> Option<(String, Arc<Live>)> {
     let (id, scheduler) = plugins.find(Capability::Scheduler).await?;
 
@@ -367,6 +360,13 @@ async fn claimable(plugins: &Plugins) -> Option<(String, Arc<Live>)> {
     }
 
     Some((id, scheduler))
+}
+
+/// Whether SCHEDULER is the very process, in the same generation, that last recovered.
+fn recovered(last: Option<&(Arc<Live>, u64)>, scheduler: &Arc<Live>) -> bool {
+    last.is_some_and(|(previous, generation)| {
+        Arc::ptr_eq(previous, scheduler) && *generation == scheduler.restart_generation()
+    })
 }
 
 /// Runs one schedule loop per scheduler that serves, so each claims and finishes its own

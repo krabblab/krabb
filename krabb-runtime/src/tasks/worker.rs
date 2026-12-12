@@ -452,13 +452,15 @@ async fn execute(
         None => super::policy::validate(task, &context.config, &context.plugins.clients)?,
     }
 
+    // Held from the detached check through the load, so a detach or an uninstall cannot land
+    // in between and see its provider started again.
+    let _boundary = context.plugins.lifecycle.read().await;
+
     if context.plugins.detached.read().await.contains(&task.provider) {
         return Err(crate::failure::blocked("The task's intelligence provider is detached."));
     }
 
     let provider = provider(context, &task.provider).await?;
-
-    let _boundary = context.plugins.lifecycle.read().await;
 
     let user = Message {
         id: format!("{}-step-{}", task.id, task.step),
@@ -706,7 +708,8 @@ async fn execute(
 }
 
 /// The task's intelligence provider, started on demand when it is installed but not running,
-/// as a foreground turn would; a provider that is gone waits for review instead of a retry.
+/// as a foreground turn would; one that is gone or cannot start waits for review instead of a
+/// retry that would fail the same way.
 async fn provider(context: &Context, id: &str) -> Result<Arc<Live>, PluginError> {
     if crate::binary_at(id, &context.home).is_none() && context.plugins.get(id).await.is_none() {
         return Err(crate::failure::blocked("The task's intelligence provider is not installed."));
@@ -725,11 +728,11 @@ async fn provider(context: &Context, id: &str) -> Result<Arc<Live>, PluginError>
         Ok(provider) => provider,
 
         Err(error) => {
-            warn!(plugin = %id, error = %crate::diagnostic(crate::sentence(error.to_string())), "A task's provider did not start.");
+            let reason = crate::launch::reason(&error.to_string());
 
-            return Err(krabb_core::failure::Failure::new(krabb_core::failure::Kind::Missing)
-                .error("The task's intelligence provider is unavailable.")
-                .into());
+            return Err(crate::failure::blocked(format!(
+                "The task's intelligence provider did not start: {reason}"
+            )));
         }
     };
 
