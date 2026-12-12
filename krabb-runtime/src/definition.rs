@@ -84,6 +84,15 @@ pub(crate) fn refresh(path: &Path) -> Result<bool, PluginError> {
     #[cfg(target_os = "windows")]
     install(path, &installable(path, expected)?)?;
 
+    // The 0.1.0 system service logged to the account's state folder; the current definition
+    // logs to a file that `service install` creates, so a refreshed one needs it too.
+    #[cfg(target_os = "macos")]
+    if krabb_file::system() && crate::access::superuser() {
+        let (uid, gid) = crate::system::account()?;
+
+        crate::system::early_logs(uid, gid)?;
+    }
+
     #[cfg(not(target_os = "windows"))]
     {
         secure(path, expected.as_bytes())?;

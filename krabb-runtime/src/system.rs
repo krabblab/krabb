@@ -332,16 +332,19 @@ pub(crate) fn prepare(uid: u32, gid: u32) -> Result<(), PluginError> {
     runtime_entry()?;
 
     #[cfg(target_os = "macos")]
-    early_logs()?;
+    early_logs(uid, gid)?;
 
     Ok(())
 }
 
 /// Creates [`EARLY_LOGS`] owned by root and wheel, readable by everyone, and refuses one anyone
-/// but root could change, where launchd running as root could be led elsewhere.
+/// but root could change, where launchd could be led elsewhere. [`EARLY_LOG`] inside it belongs
+/// to the service account, since launchd opens it as the account the daemon runs as, and the
+/// daemon never starts when that account cannot open it; the account still cannot swap the file
+/// for a link, because only root can change the folder.
 #[cfg(target_os = "macos")]
-fn early_logs() -> Result<(), PluginError> {
-    use std::os::unix::fs::DirBuilderExt;
+pub(crate) fn early_logs(uid: u32, gid: u32) -> Result<(), PluginError> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 
     let folder = Path::new(EARLY_LOGS);
 
@@ -361,6 +364,21 @@ fn early_logs() -> Result<(), PluginError> {
     }
 
     std::os::unix::fs::lchown(folder, Some(0), Some(0))?;
+
+    let log = Path::new(EARLY_LOG);
+    let existing = std::fs::symlink_metadata(log).ok();
+
+    if existing.is_some_and(|metadata| !metadata.is_file()) {
+        return Err(format!(
+            "{} must be a plain file, so the service was not installed.",
+            log.display()
+        )
+        .into());
+    }
+
+    let file = std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(log)?;
+
+    std::os::unix::fs::fchown(&file, Some(uid), Some(gid))?;
 
     Ok(())
 }
