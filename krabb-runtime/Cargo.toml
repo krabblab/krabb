@@ -46,7 +46,6 @@ krabb-plugin-a2a = { path = "../krabb-plugins/a2a" }
 krabb-plugin-runner = { path = "../krabb-plugins/runner" }
 reqwest = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
-tracing-subscriber = { workspace = true }
 
 [[test]]
 name = "baseline"
