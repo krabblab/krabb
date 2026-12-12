@@ -43,8 +43,10 @@ class Scratch(unittest.TestCase):
         self.assertEqual(result.returncode, 7)
         self.assertEqual(list(self.parent.iterdir()), [])
 
-    def test_a_read_only_leftover_is_removed_without_changing_the_status(self):
-        command = 'mkdir -p "$TMPDIR/locked/inner"; chmod 500 "$TMPDIR/locked"'
+    # Root removes locked folders regardless, so only another user proves the cleanup.
+    @unittest.skipIf(getattr(os, 'geteuid', lambda: 1)() == 0, 'root ignores folder modes')
+    def test_a_locked_leftover_is_removed_without_changing_the_status(self):
+        command = 'mkdir -p "$TMPDIR/locked/inner"; chmod 000 "$TMPDIR/locked"'
 
         result = self.run_script('bash', '-c', command)
 

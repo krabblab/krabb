@@ -22,7 +22,7 @@ base=${TMPDIR:-/tmp}
 scratch=$(mktemp -d "${base%/}/k.XXXXXX")
 
 # A folder a failed test left read-only must not turn a green run red.
-trap 'chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch" || true' EXIT
+trap 'chmod -R u+rwx "$scratch" 2>/dev/null || true; rm -rf "$scratch" 2>/dev/null || true' EXIT
 
 # Rust reads TMPDIR on Unix and TMP or TEMP on Windows.
 export TMPDIR=$scratch TMP=$scratch TEMP=$scratch
