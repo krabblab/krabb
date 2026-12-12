@@ -112,6 +112,8 @@ mod process;
 mod progress;
 mod purge;
 mod recovery;
+#[cfg(test)]
+mod reference;
 mod registry;
 mod releases;
 mod remote;

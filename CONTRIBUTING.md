@@ -211,6 +211,9 @@ Steps 1 and 3 rewrite `next`, which its branch rules allow only to maintainers.
   modules or comments that merely restate code.
 - Add deterministic tests and documentation for public behavior, permissions,
   and protocol changes.
+- After changing a command, its arguments, or its help, run `make reference` to rewrite
+  the [Command Reference](krabb-docs/reference.md). A test fails while the page is out of
+  date.
 - Make tests wait for the event they need, such as a change signal or a file a fixture
   writes, never for a fixed sleep. Bound each wait generously, as `PATIENCE` does in
   `krabb-runtime`: coverage builds and loaded runners can be many times slower, and a

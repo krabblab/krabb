@@ -1,71 +1,13 @@
 # Commands
 
-This reference lists every CLI, daemon, plugin, and terminal command, and how each behaves.
+This guide explains how CLI, daemon, plugin, and terminal commands behave.
+
+The [Command Reference](reference.md) lists every built-in command with its arguments and
+options, generated from the CLI. Installed plugins add commands of their own, which
+`krabb help` lists:
 
 ```text
-krabb help
-krabb --version
-krabb init [home] [provider] [preset] [hatch] [channel] [service] [--provider <id>]
-           [--preset <preset>] [--channel <id>|none]
-krabb init --force [-y|--yes] [--json]
-krabb access list [--json]
-krabb access set <global|channel|client> <role> <preset> [--elevation <level>] [-y|--yes] [--json]
-krabb approval list [--json]
-krabb approval approve <id> [--always] [--json]
-krabb approval deny <id> [--json]
-krabb approval allow <place> <tool> (--command <text> | --path <path>) [--json]
-krabb approval rules [--json]
-krabb approval forget <id> [--json]
-krabb hatch [<what to change>...] [--name <text>] [--call <text>] [--personality <text>] [--voice <text>] [--writing <text>] [--work <text>] [--language <text>] [--notes <text>] [-y|--yes] [--json]
-krabb hatch --undo [-y|--yes] [--json]
-krabb doctor [--fix] [--json]
-krabb doctor --bundle <file> [--json]
-krabb config get [<key>] [--json]
-krabb config set <key=value> [--force] [--json]
-krabb worktree setup <channel-or-client> [--client] [-y|--yes] [--force] [--json]
-krabb worktree disable <channel-or-client> [--client] [--force] [--json]
-krabb status [--json]
-krabb version [--json]
-krabb update [<version>|--stable|--unstable] [-y|--yes] [--json]
-krabb update --rollback [-y|--yes] [--json]
-krabb migrate [--finish [-y|--yes]] [--json]
-krabb backup create [--to <folder>] [--offline] [--include-secrets] [--exclude workspace,media] [--json]
-krabb backup list [<page>] [--page-size <n>] [--json]
-krabb backup show <backup> [--json]
-krabb backup verify <backup> [--json]
-krabb backup restore <backup> [-y|--yes] [--json]
-krabb backup remove <backup> [-y|--yes] [--json]
-krabb backup prune [--keep <n>] [-y|--yes] [--json]
-krabb completion <bash|fish|powershell|zsh>
-krabb plugin list [<page>] [--json]
-krabb plugin setup <id> [--no-activate] [--from-env] [--json]
-krabb plugin check <id> [--for <capability>] [--json]
-krabb plugin use <id> --for <capability> [--also] [--json]
 krabb <id> setup [--no-activate] [--from-env] [--json]
-krabb plugin install <id>[@<version>|@latest]... [--source <path-or-url>] [--revision <rev>] [--link] [--unstable] [-y|--yes] [--json]
-krabb plugin versions <id> [--json]
-krabb plugin update [-y|--yes] [--json]
-krabb plugin uninstall <id>... [-y|--yes] [--force] [--json]
-krabb plugin detach <id> [--json]
-krabb plugin attach <id> [--json]
-krabb memory <status|search|list|show|remember|edit|forget|audit|converge|learning|help> [--plugin <id>] [arguments...]
-krabb session new <id> [--model <name>] [--json]
-krabb session list [<page>] [--json]
-krabb session show <id> [--json]
-krabb session fork <source> <target> [--json]
-krabb session model <id> <model> [--json]
-krabb session cancel <id> [--json]
-krabb session delete <id> [-y|--yes] [--json]
-krabb delivery list [<page>] [--json]
-krabb delivery retry <id> [-y|--yes] [--json]
-krabb delivery drop <id> [-y|--yes] [--json]
-krabb delivery drop --all [--channel <id>] [-y|--yes] [--json]
-krabb export [PATH] [--path <PATH>] [--force] [--json]
-krabb validate [--path <PATH>] [--json]
-krabb import [--path <PATH>] [-y|--yes] [--force] [--json]
-krabb service [install [--force]|uninstall [-y|--yes]|status|start|stop] [--json]
-krabb tui [--session <id>] [--model <name>] [--plugin <id>]
-krabb tui --once <prompt> [--session <id>] [--model <name>] [--plugin <id>]
 krabb <plugin-command> [arguments...]
 ```
 
