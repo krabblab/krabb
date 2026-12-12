@@ -1092,6 +1092,7 @@ pub(crate) async fn bridge_with_media(
                     tokio::time::Instant::now() + plugins.config.inference.envelope();
                 let intake = start_intake(offset, call);
 
+                let span = tracing::info_span!("delivery", delivery = %delivery_id);
                 let answer = answer(
                     &provider,
                     plugins,
@@ -1120,6 +1121,7 @@ pub(crate) async fn bridge_with_media(
                     None,
                     None,
                 );
+                let answer = tracing::Instrument::instrument(answer, span);
                 tokio::pin!(answer);
                 let mut output = StreamOutput::new();
                 let mut indicating = true;

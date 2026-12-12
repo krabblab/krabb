@@ -11,13 +11,14 @@ use std::{
 use tracing::{
     Event, Subscriber,
     field::{Field, Visit},
+    span::{Attributes, Id},
 };
 
 use tracing_subscriber::{
     EnvFilter,
     filter::filter_fn,
     fmt::{FmtContext, FormatEvent, FormatFields, format::Writer},
-    layer::{Layer, SubscriberExt},
+    layer::{Context, Layer, SubscriberExt},
     registry::LookupSpan,
     util::SubscriberInitExt,
 };
@@ -38,6 +39,28 @@ pub enum Verbosity {
 
 struct JsonFormat;
 
+/// An open span's fields as JSON, so every log line inside it carries them, such as the task
+/// and delivery a line belongs to.
+struct SpanFields(serde_json::Map<String, serde_json::Value>);
+
+/// Keeps each new span's fields for the JSON format; the text format prints spans itself.
+struct Correlation;
+
+impl<S> Layer<S> for Correlation
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+{
+    fn on_new_span(&self, attributes: &Attributes<'_>, id: &Id, context: Context<'_, S>) {
+        let mut fields = serde_json::Map::new();
+
+        attributes.record(&mut JsonFields(&mut fields));
+
+        if let Some(span) = context.span(id) {
+            span.extensions_mut().insert(SpanFields(fields));
+        }
+    }
+}
+
 impl<S, N> FormatEvent<S, N> for JsonFormat
 where
     S: Subscriber + for<'a> LookupSpan<'a>,
@@ -45,7 +68,7 @@ where
 {
     fn format_event(
         &self,
-        _context: &FmtContext<'_, S, N>,
+        context: &FmtContext<'_, S, N>,
         mut writer: Writer<'_>,
         event: &Event<'_>,
     ) -> fmt::Result {
@@ -58,6 +81,13 @@ where
             ("level".into(), serde_json::json!(metadata.level().as_str())),
             ("target".into(), serde_json::json!(metadata.target())),
         ]);
+
+        // Outer spans first, so an inner span or the event itself wins a shared name.
+        for span in context.event_scope().into_iter().flat_map(|scope| scope.from_root()) {
+            if let Some(SpanFields(spanned)) = span.extensions().get::<SpanFields>() {
+                value.extend(spanned.clone());
+            }
+        }
 
         value.extend(fields);
         writeln!(writer, "{}", serde_json::Value::Object(value))
@@ -207,6 +237,7 @@ fn initialize_with_command_log_enabled(mode: Mode, capture: bool) -> Option<Path
     let initialized = if let Some(filter) = terminal_filter(mode) {
         tracing_subscriber::registry()
             .with(filter_fn(safe_metadata))
+            .with(Correlation)
             .with(file_layer)
             .with(
                 tracing_subscriber::fmt::layer()
@@ -220,6 +251,7 @@ fn initialize_with_command_log_enabled(mode: Mode, capture: bool) -> Option<Path
     } else {
         tracing_subscriber::registry()
             .with(filter_fn(safe_metadata))
+            .with(Correlation)
             .with(file_layer)
             .try_init()
             .is_ok()
@@ -709,6 +741,34 @@ mod tests {
         assert_eq!(event["target"], "krabb_log::tests");
         assert!(event["timestamp"].as_u64().is_some());
         assert!(event["message"].as_str().unwrap().contains("Plugin process started."));
+
+        drop(output);
+
+        // Every line inside a task's or a delivery's span carries its IDs.
+        let spanned = Arc::new(Mutex::new(Vec::new()));
+        use tracing_subscriber::layer::SubscriberExt;
+
+        let subscriber = tracing_subscriber::registry().with(super::Correlation).with(
+            tracing_subscriber::fmt::layer()
+                .event_format(super::JsonFormat)
+                .with_writer(Buffer(Arc::clone(&spanned))),
+        );
+
+        tracing::subscriber::with_default(subscriber, || {
+            let task = tracing::info_span!("task", task = "task-7");
+            let _task = task.enter();
+            let delivery = tracing::info_span!("delivery", delivery = "task-7-update-1");
+            let _delivery = delivery.enter();
+
+            tracing::warn!(plugin = "telegram", "Channel delivery is uncertain.");
+        });
+
+        let spanned = spanned.lock().unwrap();
+        let event: serde_json::Value = serde_json::from_slice(&spanned).unwrap();
+
+        assert_eq!(event["task"], "task-7");
+        assert_eq!(event["delivery"], "task-7-update-1");
+        assert_eq!(event["plugin"], "telegram");
     }
 
     #[tokio::test]

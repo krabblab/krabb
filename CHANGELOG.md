@@ -5,6 +5,10 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Follow one request through the logs by its task or delivery ID.
+
 ## [0.1.1] - 2026-12-11
 
 ### Added

@@ -179,8 +179,12 @@ pub(crate) async fn run(context: Context) {
 
                     let worker_id = id.clone();
 
+                    let span = tracing::info_span!("task", task = %id);
+
                     let handle = workers.spawn(async move {
-                        if let Err(error) = step(&worker, task).await {
+                        let stepped = step(&worker, task);
+
+                        if let Err(error) = tracing::Instrument::instrument(stepped, span).await {
                             warn!(task = %id, error = %diagnostic(error.to_string()),
                                 "Background step could not be committed.");
                         }
