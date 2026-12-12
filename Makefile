@@ -60,11 +60,11 @@ check:
 	CARGO_BUILD_JOBS=$(JOBS) $(CARGO) check --workspace --locked
 
 test:
-	CARGO_BUILD_JOBS=$(JOBS) $(CARGO) test --workspace --no-fail-fast --locked
+	CARGO_BUILD_JOBS=$(JOBS) bash krabb-scripts/scratch.sh $(CARGO) test --workspace --no-fail-fast --locked
 
 coverage:
 	python3 -B -m unittest discover -s krabb-scripts/tests -p '*.py' -v
-	CARGO_BUILD_JOBS=$(JOBS) bash krabb-scripts/coverage.sh "$(COVERAGE_PROFILE)"
+	CARGO_BUILD_JOBS=$(JOBS) bash krabb-scripts/scratch.sh bash krabb-scripts/coverage.sh "$(COVERAGE_PROFILE)"
 
 build:
 	CARGO_BUILD_JOBS=$(JOBS) $(CARGO) build --workspace --locked
