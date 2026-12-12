@@ -179,13 +179,14 @@ pub(crate) async fn run(context: Context) {
 
                     let worker_id = id.clone();
 
-                    let span = tracing::info_span!("task", task = %id);
+                    // At error level, so a filter that keeps warnings keeps the IDs on them.
+                    let span = tracing::error_span!("task", task = %id);
 
                     let handle = workers.spawn(async move {
-                        let stepped = step(&worker, task);
+                        let stepped = tracing::Instrument::instrument(step(&worker, task), span);
 
-                        if let Err(error) = tracing::Instrument::instrument(stepped, span).await {
-                            warn!(task = %id, error = %diagnostic(error.to_string()),
+                        if let Err(error) = stepped.await {
+                            warn!(error = %diagnostic(error.to_string()),
                                 "Background step could not be committed.");
                         }
 

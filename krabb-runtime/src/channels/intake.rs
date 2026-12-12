@@ -267,7 +267,7 @@ async fn deliver(context: &mut Context, stop: &Stop, shutdown: &Stop) -> Result<
 
     context.call += 1;
 
-    let span = tracing::info_span!("delivery", delivery = %delivery.id);
+    let span = tracing::error_span!("delivery", delivery = %delivery.id);
     let sent = bounded(context.channel.call(request), stop, shutdown);
     let response = tracing::Instrument::instrument(sent, span).await;
     let mut store = context.sessions.lock().map_err(|_| crate::state::POISONED)?;
