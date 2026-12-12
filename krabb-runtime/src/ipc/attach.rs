@@ -79,8 +79,8 @@ async fn read(request: &IpcRequest, state: &State) -> io::Result<Vec<Content>> {
     if !content.iter().any(|item| matches!(item, Content::Image { .. })) {
         let _ = std::fs::remove_file(&path);
 
-        if let Some(workspace) = &shared {
-            crate::storage::prune(&state.home, workspace);
+        if shared.is_some() {
+            crate::storage::prune(&state.home);
         }
     }
 

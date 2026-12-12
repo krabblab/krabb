@@ -776,17 +776,25 @@ impl Store {
             save_file(path, bytes)?;
         }
 
-        let root = self.media_root.clone().or_else(|| {
-            session_catalog(path)
-                .then(|| path.parent()?.parent()?.parent().map(|home| home.join("media")))
-                .flatten()
-        });
+        let home = home_of(path);
+        let root = self.media_root.clone().or_else(|| home.as_ref().map(|home| home.join("media")));
 
         if let Some(root) = root {
             // Reclaim only after the new reference set is durable. Failure cannot undo a save.
-            if let Err(error) = super::media::reclaim(&root, self, self.deferred.values().flatten())
-            {
-                tracing::warn!(kind = ?error.kind(), "Retained media cleanup failed.");
+            match super::media::reclaim(&root, self, self.deferred.values().flatten()) {
+                // Files go first and their entries after, so a crash in between leaves only
+                // entries without files, which the next start prunes.
+                Ok(removed) if removed > 0 => {
+                    if let Some(home) = &home {
+                        crate::storage::prune(home);
+                    }
+                }
+
+                Ok(_) => {}
+
+                Err(error) => {
+                    tracing::warn!(kind = ?error.kind(), "Retained media cleanup failed.")
+                }
             }
         }
 
