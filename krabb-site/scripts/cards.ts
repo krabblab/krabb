@@ -32,7 +32,8 @@ function version(path: string): string {
         return known;
     }
 
-    const file = join(dist, path);
+    // Page addresses are percent-encoded; the built file keeps its plain name.
+    const file = join(dist, decodeURIComponent(path));
 
     if (!existsSync(file)) {
         throw new Error(`cards: ${path} is linked but was not built.`);
