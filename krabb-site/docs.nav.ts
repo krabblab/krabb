@@ -11,5 +11,5 @@ export default [
         group: 'Operations',
         slugs: ['storage', 'resources', 'single-board-computers', 'troubleshooting'],
     },
-    { group: 'Reference', slugs: ['license'] },
+    { group: 'Reference', slugs: ['reference', 'license'] },
 ] satisfies NavGroup[];

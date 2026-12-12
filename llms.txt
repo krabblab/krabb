@@ -11,7 +11,8 @@ Install with `curl -fsSL https://krabb.sh/install.sh | sh`, then run `krabb init
 - [README](https://github.com/krabblab/krabb/blob/main/README.md): what Krabb is, capabilities and how to get started
 - [Concepts](https://github.com/krabblab/krabb/blob/main/krabb-docs/concepts.md): agents, plugins, channels, providers and tools
 - [Configuration](https://github.com/krabblab/krabb/blob/main/krabb-docs/configuration.md): settings and how to change them
-- [Commands](https://github.com/krabblab/krabb/blob/main/krabb-docs/commands.md): CLI, daemon, plugin and terminal command reference
+- [Commands](https://github.com/krabblab/krabb/blob/main/krabb-docs/commands.md): how CLI, daemon, plugin and terminal commands behave
+- [Command Reference](https://github.com/krabblab/krabb/blob/main/krabb-docs/reference.md): every built-in command, argument and option, generated from the CLI
 - [Providers](https://github.com/krabblab/krabb/blob/main/krabb-docs/providers.md): hosted models and local inference through any OpenAI-compatible engine
 - [Tools](https://github.com/krabblab/krabb/blob/main/krabb-docs/tools.md): files, Git, shell, browser and MCP tools
 - [Safety](https://github.com/krabblab/krabb/blob/main/krabb-docs/safety.md): approvals, path confinement and sandboxing
