@@ -98,6 +98,20 @@ folder.
 
 ## Provider Errors
 
+A failed reply names its cause and the one step to take, the same in every channel, client,
+and the CLI.
+
+| Cause | Next Step |
+| --- | --- |
+| Missing setup, such as a model that is not found | Find what is missing with `krabb doctor`. |
+| A capability the model does not have | Choose another model with `krabb init provider`. |
+| A refused credential | Sign in to the provider again with `krabb init provider`. |
+| Krabb's own policy | See what is allowed with `/status`. |
+| One of Krabb's token caps | Wait for the cap to reset, or raise it with `krabb config set`. |
+| The provider's plan or credit | Check it with the provider, then try again. |
+| The provider asked to slow down | Wait a moment, then try again. |
+| The provider did not answer | Check the provider with `krabb status`, then try again. |
+
 ### Codex
 
 1. Check that Codex is found: `command -v codex` and `krabb codex status`.

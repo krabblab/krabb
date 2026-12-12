@@ -1328,7 +1328,8 @@ async fn main_with_log(cli: Cli, log_path: Option<PathBuf>) -> ExitCode {
                     message.clone()
                 };
 
-                let display = if debug { display } else { conclude(display) };
+                let next = failure::next_step(error.as_ref());
+                let display = if debug { display } else { conclude(display, next) };
 
                 eprintln!("{}", format_cli_error(&diagnostic(&display)));
 

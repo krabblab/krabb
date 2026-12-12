@@ -5,6 +5,10 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Errors name their cause and the one step that fixes it, in every channel and the CLI.
+
 ## [0.1.1] - 2026-12-11
 
 ### Added
