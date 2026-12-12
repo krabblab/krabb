@@ -51,7 +51,8 @@ fn helper(name: &str, owner: u32) -> PathBuf {
 
     std::fs::create_dir_all(&folder).unwrap();
 
-    let socket = folder.join("session.sock");
+    // Short, so the path stays within the 104-byte Unix socket limit under a long macOS TMPDIR.
+    let socket = folder.join("s.sock");
     let path = socket.clone();
 
     std::thread::spawn(move || serve(&path, owner, &Fake));

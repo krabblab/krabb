@@ -43,6 +43,14 @@ class Scratch(unittest.TestCase):
         self.assertEqual(result.returncode, 7)
         self.assertEqual(list(self.parent.iterdir()), [])
 
+    def test_a_read_only_leftover_is_removed_without_changing_the_status(self):
+        command = 'mkdir -p "$TMPDIR/locked/inner"; chmod 500 "$TMPDIR/locked"'
+
+        result = self.run_script('bash', '-c', command)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(list(self.parent.iterdir()), [])
+
     def test_missing_command_prints_usage(self):
         result = self.run_script()
 

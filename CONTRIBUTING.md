@@ -125,6 +125,7 @@ make build
 ```
 
 This keeps action-flow debugging separate from normal implementation checks.
+
 `make test`, `make coverage`, and `make precommit` run tests inside a scratch
 temporary directory that is removed afterwards; a bare `cargo test` leaves test
 folders in the system temporary directory.
