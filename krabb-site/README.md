@@ -33,7 +33,7 @@ guide in `krabb-docs/` refreshes its `main` page. Drafts show in development.
 
 | Command | What it does |
 | --- | --- |
-| `pnpm build` | Extracts docs versions, builds `dist/`, indexes search, and precompresses files. |
+| `pnpm build` | Extracts docs versions, builds `dist/`, indexes search, versions social image addresses, and precompresses files. |
 | `pnpm check` | Type-checks every `.ts` and `.astro` file with `astro check` and `tsc`. |
 | `pnpm budgets` | Checks `dist/` against `budgets.json`. |
 | `pnpm links` | Fails on any internal link or `#anchor` in `dist/` that points at nothing. |
@@ -64,7 +64,9 @@ Chromium you already have, set `CHROME_PATH` to its binary.
 - Pinch is one SVG drawn from `src/components/pinch/poses.ts`, dressed by
   `src/components/pinch/outfits.ts`; covers are scenes in `src/components/cover/scenes.ts`.
   Both render live on pages and as static 1200 × 630
-  social images, cached by input in `.cache/og/`.
+  social images, cached by input in `.cache/og/`. `scripts/cards.ts` adds each image's hash to
+  its address (`?v=`), since chat apps and social sites keep an image by address and would
+  otherwise show an old card.
 
 ## Extension Points
 
