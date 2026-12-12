@@ -93,7 +93,22 @@ pub(crate) async fn serve_inner(
 
     updates(root, &config.update)?;
 
-    let loaded = sessions_at(root)?;
+    let mut loaded = sessions_at(root)?;
+
+    // Plugins are removed only while the daemon is stopped, so start is where the runs of an
+    // uninstalled scheduler are found, before the worker could resume them.
+    match loaded.end_orphaned_schedule_runs(&installed_at(root)) {
+        Ok(ended) if !ended.is_empty() => {
+            info!(runs = ended.len(), "Runs of an uninstalled scheduler were ended.");
+        }
+
+        Ok(_) => {}
+
+        Err(error) => {
+            warn!(%error, "Runs of an uninstalled scheduler could not be ended.");
+        }
+    }
+
     let workspace = workspace_root_at(root);
     reclaim_worktrees(root, &loaded);
     storage::prune(root, &workspace);

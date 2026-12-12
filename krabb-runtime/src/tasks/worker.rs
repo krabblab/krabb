@@ -456,15 +456,7 @@ async fn execute(
         return Err(crate::failure::blocked("The task's intelligence provider is detached."));
     }
 
-    let provider = context
-        .plugins
-        .get(&task.provider)
-        .await
-        .filter(|provider| provider.supports(Capability::Model))
-        .ok_or_else(|| {
-            krabb_core::failure::Failure::new(krabb_core::failure::Kind::Missing)
-                .error("The task's intelligence provider is unavailable.")
-        })?;
+    let provider = provider(context, &task.provider).await?;
 
     let _boundary = context.plugins.lifecycle.read().await;
 
@@ -586,6 +578,25 @@ async fn execute(
         );
     }
 
+    let mut call = task.step.saturating_mul(1_000).saturating_add(1);
+
+    // Every step recalls the memory its conversation may reach, as a turn there would.
+    if conversation {
+        let reach = crate::access::resolve(&context.config, &task.origin).reach();
+        let isolated = worktree::isolated(&task.workspace);
+
+        crate::append_conversation_memory(
+            &context.plugins,
+            &mut messages,
+            &task.origin.scope(),
+            &task.origin.source(),
+            reach,
+            isolated.then_some(task.workspace.as_path()),
+            &mut call,
+        )
+        .await;
+    }
+
     let (sender, mut receiver) = tokio::sync::mpsc::channel(32);
     let updates = Arc::clone(&context.sessions);
     let update_id = task.id.clone();
@@ -620,7 +631,6 @@ async fn execute(
         }
     });
 
-    let mut call = task.step.saturating_mul(1_000).saturating_add(1);
     let mut failed = None;
     let failures = Arc::new(Mutex::new(Vec::new()));
 
@@ -693,6 +703,41 @@ async fn execute(
     }
 
     reply.map(|reply| reply.model)
+}
+
+/// The task's intelligence provider, started on demand when it is installed but not running,
+/// as a foreground turn would; a provider that is gone waits for review instead of a retry.
+async fn provider(context: &Context, id: &str) -> Result<Arc<Live>, PluginError> {
+    if crate::binary_at(id, &context.home).is_none() && context.plugins.get(id).await.is_none() {
+        return Err(crate::failure::blocked("The task's intelligence provider is not installed."));
+    }
+
+    let loaded = crate::load_absent(
+        &context.home,
+        id,
+        Some(Capability::Model),
+        &context.config,
+        &context.plugins,
+    )
+    .await;
+
+    let provider = match loaded {
+        Ok(provider) => provider,
+
+        Err(error) => {
+            warn!(plugin = %id, error = %crate::diagnostic(crate::sentence(error.to_string())), "A task's provider did not start.");
+
+            return Err(krabb_core::failure::Failure::new(krabb_core::failure::Kind::Missing)
+                .error("The task's intelligence provider is unavailable.")
+                .into());
+        }
+    };
+
+    if !provider.supports(Capability::Model) {
+        return Err(crate::failure::blocked("The task's provider cannot run agent turns."));
+    }
+
+    Ok(provider)
 }
 
 /// The schedule's own instructions, and where its result goes when it names destinations.

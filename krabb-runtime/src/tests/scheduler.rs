@@ -354,6 +354,87 @@ done
 }
 
 #[cfg(unix)]
+#[tokio::test]
+async fn a_scheduler_that_asks_for_recovery_recovers_before_its_next_claim() {
+    let root = test_root("scheduler-recovery-request");
+    let home = root.join("home");
+
+    let _ = fs::remove_dir_all(&root);
+
+    fs::create_dir_all(home.join("data/sessions")).unwrap();
+    fs::create_dir_all(home.join("logs/schedules")).unwrap();
+
+    let log = root.join("scheduler.log");
+
+    // A scheduler process that has not recovered yet answers a claim by asking for recovery.
+    let script = format!(
+        r#"
+claims=0
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\),"method".*/\1/p')
+    case "$line" in
+        *'"method":"hello"'*) printf '%s\n' '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"protocol":{{"major":0,"minor":1}},"id":"scheduler","version":"0.1.0","capabilities":["scheduler"]}}}}' ;;
+        *'"method":"recover"'*) printf '%s\n' recover >> '{log}'; printf '%s\n' '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"recovered":0}}}}' ;;
+        *'"method":"reports"'*) printf '%s\n' '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"items":[]}}}}' ;;
+        *'"method":"claim"'*)
+            claims=$((claims + 1))
+            printf '%s\n' claim >> '{log}'
+            if [ "$claims" = 1 ]; then
+                printf '%s\n' '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"item":null,"recover":true}}}}'
+            else
+                printf '%s\n' '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"item":null}}}}'
+            fi ;;
+        *'"method":"shutdown"'*) printf '%s\n' '{{"jsonrpc":"2.0","id":'"$id"',"result":{{"ok":true}}}}'; exit 0 ;;
+    esac
+done
+"#,
+        log = log.display(),
+    );
+
+    let process = Process::start_with("sh", ["-c", script.as_str()]).await.unwrap();
+    let plugins = registry([process]).await;
+
+    let sessions = Arc::new(Mutex::new(
+        super::super::state::Store::load(home.join("data/sessions/index.json")).unwrap(),
+    ));
+
+    let stop = Arc::new(Stop::new());
+
+    let run = tokio::spawn(super::super::run_scheduler(
+        plugins.clone(),
+        sessions,
+        Arc::clone(&stop),
+        home.clone(),
+        super::super::Config::default(),
+        root.join("workspace"),
+        "codex".into(),
+        "test".into(),
+    ));
+
+    tokio::time::timeout(PATIENCE, async {
+        loop {
+            if fs::read_to_string(&log).is_ok_and(|contents| contents.lines().count() >= 4) {
+                break;
+            }
+
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the scheduler should be recovered again and then claimed from");
+
+    stop.signal();
+    run.await.unwrap();
+
+    let calls = fs::read_to_string(log).unwrap();
+
+    assert_eq!(calls.lines().take(4).collect::<Vec<_>>(), ["recover", "claim", "recover", "claim"]);
+
+    stop_registry(&plugins).await;
+
+    let _ = fs::remove_dir_all(root);
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn scheduled_workspace_locks_serialize_shared_paths_only() {
@@ -374,22 +455,18 @@ async fn scheduled_workspace_locks_serialize_shared_paths_only() {
         .is_err()
     );
 
-    let other = tokio::time::timeout(
-        std::time::Duration::from_millis(20),
-        super::super::lock_workspace(&locks, root.join("other")),
-    )
-    .await
-    .expect("a different workspace should remain available");
+    let other =
+        tokio::time::timeout(PATIENCE, super::super::lock_workspace(&locks, root.join("other")))
+            .await
+            .expect("a different workspace should remain available");
 
     drop(first);
     drop(other);
 
-    let second = tokio::time::timeout(
-        std::time::Duration::from_secs(1),
-        super::super::lock_workspace(&locks, root.join("shared")),
-    )
-    .await
-    .expect("the shared workspace should become available after release");
+    let second =
+        tokio::time::timeout(PATIENCE, super::super::lock_workspace(&locks, root.join("shared")))
+            .await
+            .expect("the shared workspace should become available after release");
 
     drop(second);
 
@@ -507,7 +584,7 @@ done
     let overlap_for_signal = overlap.clone();
 
     let notifier = tokio::spawn(async move {
-        let completed = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let completed = tokio::time::timeout(PATIENCE, async {
             loop {
                 if overlap_for_signal.is_file()
                     && log_dir.join("slow-task-42.jsonl").is_file()
@@ -660,7 +737,7 @@ done
     let observed_sessions = Arc::clone(&sessions);
 
     let notifier = tokio::spawn(async move {
-        let completed = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let completed = tokio::time::timeout(PATIENCE, async {
                 loop {
                     let reported = observed_sessions
                         .lock()
@@ -726,6 +803,175 @@ done
         assert_eq!(run.result.as_deref(), Some("Shell tool available."));
         assert!(!run.reporting());
     }
+
+    stop_registry(&plugins).await;
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_scheduled_run_starts_its_provider_and_recalls_its_conversation_memory() {
+    let scheduler_script = r#"
+claimed=0
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\),"method".*/\1/p')
+    case "$line" in
+        *'"method":"hello"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocol":{"major":0,"minor":1},"id":"scheduler","version":"0.1.0","capabilities":["scheduler"]}}' ;;
+        *'"method":"recover"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"recovered":0}}' ;;
+        *'"method":"reports"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"items":[]}}' ;;
+        *'"method":"report"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"reported":true}}' ;;
+        *'"method":"claim"'*)
+            if [ "$claimed" = 0 ]; then
+                claimed=1
+                printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"item":{"id":42,"name":"plant-check","text":"check the plant","context":{"provider":"codex","model":"test","workspace":"WORKSPACE","origin":{"channel":"tui","session":"tui-default"}}}}}'
+            else
+                printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"item":null}}'
+            fi ;;
+        *'"method":"finish"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"finished":true,"status":"completed"}}' ;;
+        *'"method":"cancelled"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"cancelled":false}}' ;;
+        *'"method":"shutdown"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"ok":true}}'; exit 0 ;;
+    esac
+done
+"#;
+
+    let memory_script = r#"
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\),"method".*/\1/p')
+    case "$line" in
+        *'"method":"hello"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocol":{"major":0,"minor":1},"id":"memory","version":"0.1.0","capabilities":["memory"]}}' ;;
+        *'"method":"index"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"items":[{"key":"plant","summary":"The orchid is watered on Mondays.","scope":"tui:tui-default"}]}}' ;;
+        *'"method":"shutdown"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"ok":true}}'; exit 0 ;;
+    esac
+done
+"#;
+
+    // Installed but never loaded: the run has to start it.
+    let provider_script = r#"#!/bin/sh
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\),"method".*/\1/p')
+    case "$line" in
+        *'"method":"hello"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"protocol":{"major":0,"minor":1},"id":"codex","version":"0.1.0","capabilities":["model"]}}' ;;
+        *'"method":"generate"'*)
+            case "$line" in
+                *'watered on Mondays'*) answer='Memory recalled.' ;;
+                *) answer='Memory missing.' ;;
+            esac
+            printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"text":"","stop":"tool","events":[{"kind":"tool","name":"task_checkpoint","args":{"state":"complete","summary":"'"$answer"'","message":"'"$answer"'"}}]}}' ;;
+        *'"method":"shutdown"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"ok":true}}'; exit 0 ;;
+    esac
+done
+"#;
+
+    let root = test_root("scheduled-provider-memory");
+    let workspace = root.join("workspace");
+    let home = root.join("home");
+    let source = root.join("codex");
+
+    let _ = fs::remove_dir_all(&root);
+
+    fs::create_dir_all(&workspace).unwrap();
+    fs::create_dir_all(source.join("bin")).unwrap();
+
+    crate::init_at(&home).unwrap();
+
+    fs::create_dir_all(home.join("logs/schedules")).unwrap();
+
+    fs::write(
+        source.join("krabb-plugin.toml"),
+        "id='codex'\nversion='0.1.0'\nprotocol={major=0,minor=1}\ncapabilities=['model']\n",
+    )
+    .unwrap();
+
+    let binary = source.join("bin").join(crate::plugin_name("codex"));
+
+    fs::write(&binary, provider_script).unwrap();
+
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    crate::link_at(
+        crate::Source {
+            id: "codex".into(),
+            source: Some(source.display().to_string()),
+            revision: None,
+            version: None,
+            yes: true,
+        },
+        false,
+        &home,
+    )
+    .unwrap();
+
+    let scheduler_script = scheduler_script.replace("WORKSPACE", &workspace.display().to_string());
+
+    let scheduler = Process::start_with("sh", ["-c", &scheduler_script]).await.unwrap();
+    let memory = Process::start_with("sh", ["-c", memory_script]).await.unwrap();
+    let plugins = registry([scheduler, memory]).await;
+
+    assert!(plugins.get("codex").await.is_none());
+
+    let sessions = Arc::new(Mutex::new(
+        super::super::state::Store::load(home.join("data/sessions/index.json")).unwrap(),
+    ));
+
+    sessions.lock().unwrap().create("tui-default", "test").unwrap();
+
+    let stop = Arc::new(Stop::new());
+    let signal = Arc::clone(&stop);
+    let observed = Arc::clone(&sessions);
+
+    let notifier = tokio::spawn(async move {
+        let finished = tokio::time::timeout(PATIENCE, async {
+            loop {
+                let ended = observed.lock().unwrap().tasks.values().any(|task| !task.reporting());
+
+                if ended {
+                    break;
+                }
+
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .is_ok();
+
+        signal.signal();
+
+        let tasks = format!("{:?}", observed.lock().unwrap().tasks);
+
+        assert!(finished, "the scheduled run should finish: {tasks}");
+    });
+
+    let config: super::super::Config = toml::from_str("approval='auto'\n").unwrap();
+    let worker = tasks_worker(&plugins, &sessions, &stop, &home, &config);
+
+    super::super::run_scheduler(
+        plugins.clone(),
+        Arc::clone(&sessions),
+        Arc::clone(&stop),
+        home.clone(),
+        config,
+        workspace.clone(),
+        "codex".into(),
+        "test".into(),
+    )
+    .await;
+
+    notifier.await.unwrap();
+    worker.abort();
+
+    let result = {
+        let store = sessions.lock().unwrap();
+
+        store.tasks.values().next().and_then(|task| task.result.clone())
+    };
+
+    assert_eq!(result.as_deref(), Some("Memory recalled."));
+    assert!(plugins.get("codex").await.is_some(), "the run should have started its provider");
 
     stop_registry(&plugins).await;
 

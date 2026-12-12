@@ -21,6 +21,7 @@ pub(crate) const LIMIT: usize = 64;
 pub(crate) const CHECKPOINT_LIMIT: usize = 32 * 1024;
 const UPDATE_INTERVAL: u64 = 60;
 const NOT_FOUND: &str = "Task not found.";
+const ORPHANED: &str = "The run ended because its scheduler was uninstalled.";
 
 pub(crate) use krabb_core::task::State as TaskStatus;
 
@@ -780,6 +781,63 @@ impl Store {
                 run.finish = Some(finish);
             }
         })
+    }
+
+    /// Ends every scheduled run whose scheduler is not in INSTALLED, since nobody is left to
+    /// accept its outcome: it is cancelled and recorded with the reason, so it no longer keeps
+    /// its conversation from being deleted. A run still observing an external operation is
+    /// left to stop through cancelling, never cut off mid-effect. Returns the ended runs.
+    pub fn end_orphaned_schedule_runs(
+        &mut self,
+        installed: &[String],
+    ) -> std::io::Result<Vec<String>> {
+        let ids = self
+            .tasks
+            .values()
+            .filter(|task| task.reporting())
+            .filter(|task| {
+                task.schedule.as_ref().is_some_and(|run| !installed.contains(&run.scheduler))
+            })
+            .map(|task| task.id.clone())
+            .collect::<Vec<_>>();
+
+        if ids.is_empty() {
+            return Ok(ids);
+        }
+
+        self.change_tasks(|tasks| {
+            for id in &ids {
+                let task = tasks.get_mut(id).unwrap();
+
+                if !task.status.terminal() {
+                    task.status = if task.observing() {
+                        TaskStatus::Cancelling
+                    } else {
+                        TaskStatus::Cancelled
+                    };
+
+                    task.restart = false;
+                    task.deferred = None;
+                    task.notice = None;
+                }
+
+                task.result.get_or_insert_with(|| ORPHANED.into());
+                task.revision = task.revision.saturating_add(1);
+                task.updated = now();
+
+                if let Some(run) = &mut task.schedule {
+                    run.finish = Some(serde_json::json!({
+                        "finished": true,
+                        "status": "cancelled",
+                        "success": false,
+                        "cancelled": true,
+                        "result": ORPHANED,
+                    }));
+                }
+            }
+        })?;
+
+        Ok(ids)
     }
 
     /// Delivers a short update from a running step through the task's notice path. An update

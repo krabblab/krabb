@@ -55,6 +55,8 @@ completion in its final response; otherwise the run pauses for review.
   not wait for an interactive approval while a task runs.
 - Interrupted tasks and uncertain side effects pause for review. They are not
   replayed automatically.
+- A run recalls the memory its conversation may reach, as a turn there would,
+  and starts its provider when it is installed but not running.
 
 ## Timing And Recovery
 
@@ -66,6 +68,11 @@ completion in its final response; otherwise the run pauses for review.
   `--on-failure continue` to skip that occurrence and keep the schedule active.
 - If an action may already have happened, the task pauses even when retries
   remain. Manual retries can repeat side effects.
+- After a restart, the scheduler hands out no run until the daemon has recovered
+  the runs it left in flight, so none runs twice or goes missing.
+- Uninstalling the scheduler ends its runs in flight the next time the daemon
+  starts. They are recorded as cancelled and no longer keep their conversation
+  from being deleted.
 
 The schedule list shows 20 tasks per page and includes each task's latest
 outcome. Up to 1,000 tasks are retained; new tasks are rejected at the limit.

@@ -171,6 +171,12 @@ pub(crate) async fn run_scheduler(
                 break;
             };
 
+            // A process that restarted since its recovery recovers again before handing out
+            // work, so a run it held before the restart is never claimed twice or dropped.
+            if !recovered(recovered_scheduler.as_ref(), &scheduler) {
+                break;
+            }
+
             let lease = match schedule_id() {
                 Ok(lease) => lease,
 
@@ -199,10 +205,16 @@ pub(crate) async fn run_scheduler(
             scheduler_call_id = scheduler_call_id.saturating_add(1);
 
             let task = match claimed {
-                Ok(response) if response.error.is_none() => response
-                    .result
-                    .and_then(|value| value.get("item").cloned())
-                    .filter(|value| !value.is_null()),
+                Ok(response) if response.error.is_none() => {
+                    let result = response.result.unwrap_or_default();
+
+                    if result["recover"] == true {
+                        recovered_scheduler = None;
+                        break;
+                    }
+
+                    result.get("item").cloned().filter(|value| !value.is_null())
+                }
 
                 Ok(response) => {
                     warn!(plugin = scheduler_id, error = %response.error.map_or_else(|| "Scheduler returned no result.".into(), |error| error.message), "Scheduler task claim failed.");
@@ -340,6 +352,13 @@ fn enqueue(
 
 /// The scheduler this loop claims from: the primary, or for an owned loop its scheduler
 /// while it still serves. An owned loop that stops serving keeps finishing what it claimed.
+/// Whether SCHEDULER is the very process, in the same generation, that last recovered.
+fn recovered(last: Option<&(Arc<Live>, u64)>, scheduler: &Arc<Live>) -> bool {
+    last.is_some_and(|(previous, generation)| {
+        Arc::ptr_eq(previous, scheduler) && *generation == scheduler.restart_generation()
+    })
+}
+
 async fn claimable(plugins: &Plugins) -> Option<(String, Arc<Live>)> {
     let (id, scheduler) = plugins.find(Capability::Scheduler).await?;
 

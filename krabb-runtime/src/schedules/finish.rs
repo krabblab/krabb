@@ -306,6 +306,83 @@ mod tests {
     }
 
     #[test]
+    fn runs_of_an_uninstalled_scheduler_end_and_free_their_conversation() {
+        let root = crate::tests::test_root("schedule-run-uninstalled");
+        let path = root.join("data/sessions/index.json");
+
+        let _ = std::fs::remove_dir_all(&root);
+
+        std::fs::create_dir_all(&root).unwrap();
+
+        let mut store = state::Store::load(&path).unwrap();
+
+        // Runs that report to a conversation, which a command-line schedule has not.
+        let reporting = |lease, status| {
+            let item = serde_json::json!({"id":42, "run_id":lease, "text":"check the backup",
+                "context":{"origin":{"channel":"tui", "session":"tui-default"}}});
+
+            let workspace = std::env::temp_dir().canonicalize().unwrap();
+            let mut task =
+                crate::tasks::scheduled("scheduler", item, lease, workspace, "codex", "test")
+                    .unwrap();
+
+            task.status = status;
+            task
+        };
+
+        let running = reporting(9001, TaskStatus::Running);
+        let mut finished = reporting(9002, TaskStatus::Completed);
+
+        finished.result = Some("Backup verified.".into());
+
+        let (running_id, finished_id) = (running.id.clone(), finished.id.clone());
+
+        store.create("tui-default", "test").unwrap();
+        store.enqueue_task(running).unwrap();
+        store.enqueue_task(finished).unwrap();
+
+        // While its scheduler is installed, the run keeps its conversation.
+
+        assert!(store.end_orphaned_schedule_runs(&["scheduler".into()]).unwrap().is_empty());
+        assert!(store.remove("tui-default").is_err());
+
+        let mut ended = store.end_orphaned_schedule_runs(&[]).unwrap();
+
+        ended.sort();
+
+        let mut expected = vec![running_id.clone(), finished_id.clone()];
+
+        expected.sort();
+
+        assert_eq!(ended, expected);
+
+        // Saved, so a restart does not bring the runs back.
+        drop(store);
+
+        let mut store = state::Store::load(&path).unwrap();
+
+        let stopped = &store.tasks[&running_id];
+
+        assert_eq!(stopped.status, TaskStatus::Cancelled);
+        assert!(!stopped.reporting() && !stopped.protected());
+        assert!(stopped.result.as_deref().is_some_and(|text| text.contains("uninstalled")));
+        assert_eq!(
+            stopped.schedule.as_ref().unwrap().finish.as_ref().unwrap()["status"],
+            "cancelled"
+        );
+
+        // A run that already finished keeps its own outcome.
+        let done = &store.tasks[&finished_id];
+
+        assert_eq!(done.status, TaskStatus::Completed);
+        assert_eq!(done.result.as_deref(), Some("Backup verified."));
+
+        store.remove("tui-default").unwrap();
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn a_run_in_flight_survives_a_restart_and_stays_out_of_recovery() {
         let root = crate::tests::test_root("schedule-run-restart");
         let path = root.join("data/sessions/index.json");

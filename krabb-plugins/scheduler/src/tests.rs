@@ -8,8 +8,8 @@ mod schedules;
 mod timing;
 
 use super::{
-    BYTE_LIMIT, LIMIT, TEXT_LIMIT, Task, Tasks, call, call_at, load_at, load_with_legacy_at, next,
-    now, parse_field, path, persist_at, timezone, validate_cron, validate_zone,
+    BYTE_LIMIT, LIMIT, TEXT_LIMIT, Task, Tasks, call, call_at, gated, load_at, load_with_legacy_at,
+    next, now, parse_field, path, persist_at, timezone, validate_cron, validate_zone,
 };
 
 use krabb_core::types::Request;
