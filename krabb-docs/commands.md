@@ -196,6 +196,19 @@ Application logs are stored under `KRABB_HOME/logs/`. They hold Krabb's own mess
 | `KRABB_LOG` or `RUST_LOG` | Filters the logs, such as `KRABB_LOG=trace` for everything. |
 | `KRABB_LOG_FORMAT=json` | Writes JSON logs. |
 
+Lines logged while Krabb works on a background task carry its ID, such as `task-12`, and
+lines logged while it answers a channel message or sends a reply carry the delivery ID.
+Task IDs come from `/task list`. A delivery ID names its channel and message, such as
+`telegram-482`, or begins with the task it reports for, such as `task-12-event-4`, so
+searching for a task's ID also finds its replies. To follow one request:
+
+```sh
+grep 'task-12' "$KRABB_HOME/logs/2026-12-12.log"
+jq 'select(.task == "task-12" or .delivery == "telegram-482")' "$KRABB_HOME/logs/2026-12-12.jsonl"
+```
+
+Plugins' own stderr lines carry the plugin's name, not these IDs.
+
 > [!NOTE]
 > WebSocket transport internals are always kept out of files and stderr, even at debug
 > level, because they can contain credentials and message payloads.

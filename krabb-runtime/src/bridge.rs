@@ -1092,6 +1092,7 @@ pub(crate) async fn bridge_with_media(
                     tokio::time::Instant::now() + plugins.config.inference.envelope();
                 let intake = start_intake(offset, call);
 
+                let span = tracing::error_span!("delivery", delivery = %delivery_id);
                 let answer = answer(
                     &provider,
                     plugins,
@@ -1120,6 +1121,7 @@ pub(crate) async fn bridge_with_media(
                     None,
                     None,
                 );
+                let answer = tracing::Instrument::instrument(answer, span);
                 tokio::pin!(answer);
                 let mut output = StreamOutput::new();
                 let mut indicating = true;
@@ -1156,7 +1158,7 @@ pub(crate) async fn bridge_with_media(
                                         &stop,
                                     ).await {
                                         approvals.lock().await.cancel(&approve);
-                                        warn!(error = %diagnostic(sentence(error.to_string())), "Inline approval failed.");
+                                        warn!(delivery = %delivery_id, error = %diagnostic(sentence(error.to_string())), "Inline approval failed.");
                                     }
 
                                     rhythm.resume(started.elapsed());
@@ -1178,7 +1180,7 @@ pub(crate) async fn bridge_with_media(
                                             &delivery_id, &chat, thread.as_deref(), &mut stream_call,
                                         ).await {
                                         output.disabled = true;
-                                        warn!(error = %diagnostic(sentence(error.to_string())), "Channel streaming paused.");
+                                        warn!(delivery = %delivery_id, error = %diagnostic(sentence(error.to_string())), "Channel streaming paused.");
                                     }
                                 }
                             }
@@ -1190,7 +1192,7 @@ pub(crate) async fn bridge_with_media(
                                 &delivery_id, &chat, thread.as_deref(), &mut stream_call,
                             ).await {
                                 output.disabled = true;
-                                warn!(error = %diagnostic(sentence(error.to_string())), "Channel streaming paused.");
+                                warn!(delivery = %delivery_id, error = %diagnostic(sentence(error.to_string())), "Channel streaming paused.");
                             }
                         }
 
@@ -1307,7 +1309,7 @@ pub(crate) async fn bridge_with_media(
                         return Ok(());
                     }
 
-                    warn!(session = %session_name, error = %diagnostic(sentence(error.to_string())), "Model turn failed.");
+                    warn!(session = %session_name, delivery = %delivery_id, error = %diagnostic(sentence(error.to_string())), "Model turn failed.");
                     let retry = failure::retry(error.as_ref(), provider_failures.saturating_add(1));
                     let mut queued = false;
 
@@ -1488,7 +1490,10 @@ pub(crate) async fn bridge_with_media(
                     return Ok(());
                 },
 
-                result = channel.call(request) => match result {
+                result = tracing::Instrument::instrument(
+                    channel.call(request),
+                    tracing::error_span!("delivery", delivery = %delivery_id),
+                ) => match result {
                     Ok(sent) => sent,
 
                     Err(error) => {
