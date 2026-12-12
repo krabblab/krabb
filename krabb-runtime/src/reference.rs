@@ -12,13 +12,9 @@ plugin they use is installed. [Commands](commands.md) explains how each command 
 /// The docs wrap prose at this many columns.
 const WIDTH: usize = 100;
 
-/// Renders the reference page from the same command tree shell completion uses, plus the
-/// session and delivery commands, which have parsers of their own.
+/// Renders the reference page from the same command tree shell completion uses.
 pub(crate) fn reference() -> String {
-    let mut command = completion::completion_command()
-        .subcommand(SessionCli::command())
-        .subcommand(DeliveryCli::command())
-        .bin_name(NAME);
+    let mut command = completion::completion_command().bin_name(NAME);
 
     command.build();
 

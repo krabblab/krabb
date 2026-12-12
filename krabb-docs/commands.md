@@ -127,6 +127,9 @@ krabb completion powershell >> $PROFILE
   and only the final structured result to stdout. ACP puts its answer in the result's `text`
   field.
 - Multiline CLI error details stay flush left, for easy reading and copying.
+- **Stable JSON.** With `--json`, a result is one JSON document on stdout and a failure is
+  one `{"error": ...}` document on stderr. A field keeps its name and meaning: new fields may
+  appear, and renaming or removing one follows the [deprecation policy](../DEPRECATIONS.md).
 
 ### Logs
 
