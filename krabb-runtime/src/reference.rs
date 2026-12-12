@@ -226,4 +226,12 @@ mod tests {
         assert!(page.contains("\n## `krabb session`\n"));
         assert!(page.contains("\n## `krabb delivery`\n"));
     }
+
+    #[test]
+    fn placeholders_stay_in_code_spans_so_the_site_does_not_read_them_as_tags() {
+        let page = reference();
+        let prose = page.split('`').step_by(2).collect::<String>();
+
+        assert!(!prose.contains('<'), "wrap help placeholders such as <id> in backticks");
+    }
 }

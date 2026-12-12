@@ -264,7 +264,7 @@ krabb client token [OPTIONS] <ID>
 
 | Argument | Description |
 | --- | --- |
-| `<ID>` | The client ID, as in [clients.<id>]. |
+| `<ID>` | The client ID, as in `[clients.<id>]`. |
 
 ## `krabb worktree`
 
