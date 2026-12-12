@@ -151,8 +151,9 @@ pub(crate) fn reply(error: &(dyn std::error::Error + 'static), retrying: bool) -
     let detail = sentence(detail);
     let problem = Problem::from_error(error);
 
-    // Krabb's own reason that already names its next action keeps it instead of a second one.
-    if problem.own() && diagnostics::acts(&detail) {
+    // A reason that already names its next action keeps it instead of a second one. Only
+    // Krabb's own reasons, or a plugin's that names a Krabb command, are trusted to.
+    if (problem.own() && diagnostics::acts(&detail)) || detail.contains("`krabb ") {
         return detail;
     }
 
@@ -165,7 +166,7 @@ pub(crate) fn reply(error: &(dyn std::error::Error + 'static), retrying: bool) -
 enum Problem {
     /// The provider does not have the model.
     Configuration,
-    /// The provider refused the request as it was sent.
+    /// The provider rejected the request.
     Unsupported,
     /// The provider refused the credential.
     Credential,
@@ -223,7 +224,11 @@ impl Problem {
     fn next(self) -> &'static str {
         match self {
             Self::Configuration => "Choose an available model with `krabb init provider`.",
-            Self::Unsupported => "Check the model and its settings with `krabb init provider`.",
+
+            Self::Unsupported => {
+                "Check the model and its settings with `krabb init provider`, then try again."
+            }
+
             Self::Credential => "Sign in to the provider again with `krabb init provider`.",
             Self::Policy => "See what is allowed here with `/status`.",
             Self::Limit => "Raise the limit with `krabb config set`, then try again.",
@@ -428,6 +433,15 @@ mod tests {
             Failure::new(Kind::Denied).error("Fix this at https://example.com.").into();
 
         assert_eq!(reply(own.as_ref(), false), "Approve it with `/approvals`.");
+
+        let codex: PluginError = Failure::new(Kind::Denied)
+            .error("Codex is not signed in, so run `krabb codex login` first.")
+            .into();
+
+        assert_eq!(
+            reply(codex.as_ref(), false),
+            "Codex is not signed in, so run `krabb codex login` first."
+        );
 
         assert_eq!(
             reply(provider.as_ref(), false),

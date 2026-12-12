@@ -99,12 +99,12 @@ folder.
 ## Provider Errors
 
 A failed reply names its cause and the one step to take, the same in every channel, client,
-and the CLI.
+and the CLI. A reason that already names a `krabb` command keeps that command instead.
 
 | Cause | Next Step |
 | --- | --- |
 | The provider does not have the model | Choose an available model with `krabb init provider`. |
-| The provider refused the request as sent | Check the model and its settings with `krabb init provider`. |
+| The provider rejected the request | Check the model and its settings with `krabb init provider`, then try again. |
 | A refused credential | Sign in to the provider again with `krabb init provider`. |
 | Krabb's own policy | See what is allowed here with `/status`. |
 | One of Krabb's token, time, or context limits | Raise the limit with `krabb config set`, then try again. |
