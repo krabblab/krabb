@@ -307,7 +307,11 @@ pub(crate) struct ScheduleArgs {
 
 #[derive(Debug, Args)]
 pub(crate) struct NativePluginCommandArgs {
-    #[arg(allow_hyphen_values = true, trailing_var_arg = true)]
+    #[arg(
+        allow_hyphen_values = true,
+        trailing_var_arg = true,
+        help = "The plugin's command and its arguments. Run it with `help` to list them."
+    )]
     pub(crate) args: Vec<String>,
 }
 
@@ -339,7 +343,11 @@ pub(crate) enum ScheduleCommand {
 
 #[derive(Debug, Args)]
 pub(crate) struct ScheduleValues {
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    #[arg(
+        trailing_var_arg = true,
+        allow_hyphen_values = true,
+        help = "The task and its options. Run `krabb schedule help` to list them."
+    )]
     pub(crate) values: Vec<String>,
 }
 

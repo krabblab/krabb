@@ -117,6 +117,7 @@ precommit:
 
 # The test that checks the page writes it instead when KRABB_REFERENCE is set.
 reference:
-	KRABB_REFERENCE=1 $(CARGO) test -p krabb-runtime --lib -- reference::tests::the_command_reference_matches_the_cli
+	KRABB_REFERENCE=1 CARGO_BUILD_JOBS=$(JOBS) $(CARGO) test -p krabb-runtime --lib --locked \
+		-- --exact reference::tests::the_command_reference_matches_the_cli
 
 gate: fmt loops clippy check test coverage build metrics

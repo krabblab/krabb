@@ -7,31 +7,33 @@ explains how each command behaves.
 ## Table Of Contents
 
 - [Global Options](#global-options)
-- [krabb init](#krabb-init)
-- [krabb hatch](#krabb-hatch)
-- [krabb doctor](#krabb-doctor)
-- [krabb config](#krabb-config)
-- [krabb access](#krabb-access)
-- [krabb approval](#krabb-approval)
-- [krabb client](#krabb-client)
-- [krabb worktree](#krabb-worktree)
-- [krabb workspace](#krabb-workspace)
-- [krabb status](#krabb-status)
-- [krabb version](#krabb-version)
-- [krabb completion](#krabb-completion)
-- [krabb plugin](#krabb-plugin)
-- [krabb ask](#krabb-ask)
-- [krabb service](#krabb-service)
-- [krabb update](#krabb-update)
-- [krabb migrate](#krabb-migrate)
-- [krabb backup](#krabb-backup)
-- [krabb export](#krabb-export)
-- [krabb validate](#krabb-validate)
-- [krabb import](#krabb-import)
-- [krabb schedule](#krabb-schedule)
-- [krabb memory](#krabb-memory)
-- [krabb tui](#krabb-tui)
-- [krabb data](#krabb-data)
+- [`krabb init`](#krabb-init)
+- [`krabb hatch`](#krabb-hatch)
+- [`krabb doctor`](#krabb-doctor)
+- [`krabb config`](#krabb-config)
+- [`krabb access`](#krabb-access)
+- [`krabb approval`](#krabb-approval)
+- [`krabb client`](#krabb-client)
+- [`krabb worktree`](#krabb-worktree)
+- [`krabb workspace`](#krabb-workspace)
+- [`krabb status`](#krabb-status)
+- [`krabb version`](#krabb-version)
+- [`krabb completion`](#krabb-completion)
+- [`krabb plugin`](#krabb-plugin)
+- [`krabb ask`](#krabb-ask)
+- [`krabb service`](#krabb-service)
+- [`krabb update`](#krabb-update)
+- [`krabb migrate`](#krabb-migrate)
+- [`krabb backup`](#krabb-backup)
+- [`krabb export`](#krabb-export)
+- [`krabb validate`](#krabb-validate)
+- [`krabb import`](#krabb-import)
+- [`krabb schedule`](#krabb-schedule)
+- [`krabb memory`](#krabb-memory)
+- [`krabb tui`](#krabb-tui)
+- [`krabb data`](#krabb-data)
+- [`krabb session`](#krabb-session)
+- [`krabb delivery`](#krabb-delivery)
 
 ## Global Options
 
@@ -42,9 +44,15 @@ Every command accepts these options.
 | `--json` | Print the result as JSON. |
 | `--debug` | Show error details. |
 | `--verbose` | Show progress and timing. |
-| `-h, --help` | Print help. |
+| `-h, -H, --help` | Print help. |
 
-## krabb init
+`krabb` alone also takes these options.
+
+| Argument | Description |
+| --- | --- |
+| `-v, -V, --version` | Print version. |
+
+## `krabb init`
 
 Set up Krabb step by step, or run single steps.
 
@@ -61,7 +69,7 @@ krabb init [OPTIONS] [STEP]...
 | `--force` | Reset all Krabb home data and recreate its defaults. |
 | `-y, --yes` | Skip the confirmation prompt. |
 
-## krabb hatch
+## `krabb hatch`
 
 Give your Krabb a name, a personality, and a way of writing.
 
@@ -83,7 +91,7 @@ krabb hatch [OPTIONS] [WISHES]...
 | `--undo` | Restore the previous personality. |
 | `-y, --yes` | Save without the preview and confirmation. |
 
-## krabb doctor
+## `krabb doctor`
 
 Check configuration, plugins, credentials, and local state.
 
@@ -96,7 +104,7 @@ krabb doctor [OPTIONS]
 | `--fix` | Create missing safe local state without overwriting configuration. |
 | `--bundle <FILE>` | Write a redacted diagnostic bundle to FILE for troubleshooting. |
 
-## krabb config
+## `krabb config`
 
 Read or update Krabb configuration.
 
@@ -104,7 +112,7 @@ Read or update Krabb configuration.
 krabb config [OPTIONS] <COMMAND>
 ```
 
-### krabb config get
+### `krabb config get`
 
 Show all settings or one setting.
 
@@ -116,7 +124,7 @@ krabb config get [OPTIONS] [KEY]
 | --- | --- |
 | `<KEY>` | Dotted setting name, such as clients.tui.tools. |
 
-### krabb config set
+### `krabb config set`
 
 Set one setting using KEY=VALUE.
 
@@ -129,7 +137,7 @@ krabb config set [OPTIONS] <KEY=VALUE>
 | `<KEY=VALUE>` | Dotted key and TOML value to set. |
 | `--force` | Restart the running daemon to apply restart-required settings. |
 
-## krabb access
+## `krabb access`
 
 Show or change what each role may do, globally or in one place.
 
@@ -137,7 +145,7 @@ Show or change what each role may do, globally or in one place.
 krabb access [OPTIONS] <COMMAND>
 ```
 
-### krabb access list
+### `krabb access list`
 
 Show what each role may do, globally and per place.
 
@@ -145,7 +153,7 @@ Show what each role may do, globally and per place.
 krabb access list [OPTIONS]
 ```
 
-### krabb access set
+### `krabb access set`
 
 Give a role a preset, and optionally an admin level, globally or in one place.
 
@@ -161,7 +169,7 @@ krabb access set [OPTIONS] <PLACE> <ROLE> <PRESET>
 | `--elevation <ELEVATION>` | none, packages, services, or full. |
 | `-y, --yes` | Skip the confirmation for access above the role's default. |
 
-## krabb approval
+## `krabb approval`
 
 List or forget the actions Krabb may always run without asking.
 
@@ -169,7 +177,7 @@ List or forget the actions Krabb may always run without asking.
 krabb approval [OPTIONS] <COMMAND>
 ```
 
-### krabb approval list
+### `krabb approval list`
 
 List the approvals waiting for an answer.
 
@@ -177,7 +185,7 @@ List the approvals waiting for an answer.
 krabb approval list [OPTIONS]
 ```
 
-### krabb approval approve
+### `krabb approval approve`
 
 Approve a waiting request by its ID.
 
@@ -190,7 +198,7 @@ krabb approval approve [OPTIONS] <ID>
 | `<ID>` | Request ID, as `krabb approval list` shows it. |
 | `--always` | Also save a rule, as Always allow does. |
 
-### krabb approval deny
+### `krabb approval deny`
 
 Deny a waiting request by its ID.
 
@@ -202,7 +210,7 @@ krabb approval deny [OPTIONS] <ID>
 | --- | --- |
 | `<ID>` | Request ID, as `krabb approval list` shows it. |
 
-### krabb approval allow
+### `krabb approval allow`
 
 Save a rule ahead of time for an exact command or path.
 
@@ -217,7 +225,7 @@ krabb approval allow [OPTIONS] <PLACE> <TOOL>
 | `--command <COMMAND>` | The exact command to allow. |
 | `--path <PATH>` | A path, or a folder followed by /** for everything below it. |
 
-### krabb approval rules
+### `krabb approval rules`
 
 List the saved rules.
 
@@ -225,7 +233,7 @@ List the saved rules.
 krabb approval rules [OPTIONS]
 ```
 
-### krabb approval forget
+### `krabb approval forget`
 
 Remove a saved rule by its ID.
 
@@ -237,7 +245,7 @@ krabb approval forget [OPTIONS] <ID>
 | --- | --- |
 | `<ID>` | Rule ID, as `krabb approval rules` shows it. |
 
-## krabb client
+## `krabb client`
 
 Give a remote client, such as an A2A caller, a new bearer token.
 
@@ -245,7 +253,7 @@ Give a remote client, such as an A2A caller, a new bearer token.
 krabb client [OPTIONS] <COMMAND>
 ```
 
-### krabb client token
+### `krabb client token`
 
 Create or replace a remote client's bearer token and print it once.
 
@@ -257,7 +265,7 @@ krabb client token [OPTIONS] <ID>
 | --- | --- |
 | `<ID>` | The client ID, as in [clients.<id>]. |
 
-## krabb worktree
+## `krabb worktree`
 
 Set up optional Git worktrees for channel conversations.
 
@@ -265,7 +273,7 @@ Set up optional Git worktrees for channel conversations.
 krabb worktree [OPTIONS] <COMMAND>
 ```
 
-### krabb worktree setup
+### `krabb worktree setup`
 
 Check the workspace, initialize Git after confirmation, and enable isolation.
 
@@ -280,7 +288,7 @@ krabb worktree setup [OPTIONS] <CHANNEL>
 | `--client` | Treat CHANNEL as a client ID, such as tui. |
 | `-y, --yes` | Enable worktrees, and Git if needed, without asking. |
 
-### krabb worktree disable
+### `krabb worktree disable`
 
 Use the shared workspace for a channel without deleting existing worktrees.
 
@@ -294,7 +302,7 @@ krabb worktree disable [OPTIONS] <CHANNEL>
 | `--force` | Restart the running daemon to apply the change. |
 | `--client` | Treat CHANNEL as a client ID, such as tui. |
 
-## krabb workspace
+## `krabb workspace`
 
 Assign an existing workspace file to global or a channel/client.
 
@@ -307,7 +315,7 @@ krabb workspace [OPTIONS] --owner <OWNER> <PATH>
 | `<PATH>` | Workspace file to assign. |
 | `--owner <OWNER>` | `global`, or a channel or client ID such as telegram or tui. |
 
-## krabb status
+## `krabb status`
 
 Show installation and daemon health.
 
@@ -319,7 +327,7 @@ krabb status [OPTIONS]
 | --- | --- |
 | `--json` | Print the result as JSON. |
 
-## krabb version
+## `krabb version`
 
 Print the Krabb version.
 
@@ -331,7 +339,7 @@ krabb version [OPTIONS]
 | --- | --- |
 | `--json` | Print the result as JSON. |
 
-## krabb completion
+## `krabb completion`
 
 Generate shell completion scripts.
 
@@ -343,7 +351,7 @@ krabb completion [OPTIONS] <SHELL>
 | --- | --- |
 | `<SHELL>` | Shell to generate completions for. One of `bash`, `fish`, `powershell`, `zsh`. |
 
-## krabb plugin
+## `krabb plugin`
 
 Manage installed plugins.
 
@@ -351,7 +359,7 @@ Manage installed plugins.
 krabb plugin [OPTIONS] <COMMAND>
 ```
 
-### krabb plugin setup
+### `krabb plugin setup`
 
 Securely configure an installed plugin's secrets and settings.
 
@@ -365,7 +373,7 @@ krabb plugin setup [OPTIONS] <ID>
 | `--no-activate` | Save without restarting the plugin in the running daemon. |
 | `--from-env` | Read each value from its environment variable instead of asking. |
 
-### krabb plugin check
+### `krabb plugin check`
 
 Test an installed plugin's connection, or its conformance with --for.
 
@@ -378,7 +386,7 @@ krabb plugin check [OPTIONS] <ID>
 | `<ID>` | Plugin ID, such as codex or telegram. |
 | `--for <CAPABILITY>` | Run the conformance suite for a capability. |
 
-### krabb plugin use
+### `krabb plugin use`
 
 Select the primary plugin for a capability, or add one with --also.
 
@@ -392,7 +400,7 @@ krabb plugin use [OPTIONS] --for <CAPABILITY> <ID>
 | `--for <CAPABILITY>` | Capability the plugin serves. |
 | `--also` | Add the plugin next to the primary instead of replacing it. |
 
-### krabb plugin list
+### `krabb plugin list`
 
 List installed plugins.
 
@@ -405,9 +413,11 @@ krabb plugin list [OPTIONS] [PAGE]
 | `<PAGE>` | Page number to display. |
 | `--json` | Print every page as JSON. |
 
-### krabb plugin install
+### `krabb plugin install`
 
 Install and activate one or more plugins.
+
+Also runs as `krabb plugin add`.
 
 ```text
 krabb plugin install [OPTIONS] <ID[@VERSION]>...
@@ -422,7 +432,7 @@ krabb plugin install [OPTIONS] <ID[@VERSION]>...
 | `--unstable` | Install and pin the newest version, pre-releases included. |
 | `-y, --yes` | Skip replacement confirmation. |
 
-### krabb plugin update
+### `krabb plugin update`
 
 Review available plugin updates, or apply them with -y.
 
@@ -435,7 +445,7 @@ krabb plugin update [OPTIONS]
 | `-y, --yes` | Apply the updates listed by the preview. |
 | `--json` | Print the preview or result as JSON. |
 
-### krabb plugin versions
+### `krabb plugin versions`
 
 List the published versions of an official plugin.
 
@@ -447,9 +457,11 @@ krabb plugin versions [OPTIONS] <ID>
 | --- | --- |
 | `<ID>` | Plugin ID, such as codex or telegram. |
 
-### krabb plugin detach
+### `krabb plugin detach`
 
 Detach a plugin from the runtime without uninstalling it.
+
+Also runs as `krabb plugin stop`.
 
 ```text
 krabb plugin detach [OPTIONS] <ID>
@@ -459,9 +471,11 @@ krabb plugin detach [OPTIONS] <ID>
 | --- | --- |
 | `<ID>` | Plugin ID, such as codex or telegram. |
 
-### krabb plugin attach
+### `krabb plugin attach`
 
 Attach an installed plugin to the running daemon.
+
+Also runs as `krabb plugin start`.
 
 ```text
 krabb plugin attach [OPTIONS] <ID>
@@ -471,9 +485,11 @@ krabb plugin attach [OPTIONS] <ID>
 | --- | --- |
 | `<ID>` | Plugin ID, such as codex or telegram. |
 
-### krabb plugin uninstall
+### `krabb plugin uninstall`
 
 Uninstall one or more plugins.
+
+Also runs as `krabb plugin remove`.
 
 ```text
 krabb plugin uninstall [OPTIONS] <ID>...
@@ -485,7 +501,7 @@ krabb plugin uninstall [OPTIONS] <ID>...
 | `-y, --yes` | Skip the confirmation prompt. |
 | `--force` | Purge session/delivery state when removing the last provider or channel plugin. |
 
-## krabb ask
+## `krabb ask`
 
 Send one prompt through an intelligence provider.
 
@@ -500,7 +516,7 @@ krabb ask [OPTIONS] <PROMPT>...
 | `--quote <QUOTE>` | A message to quote as context for the prompt. |
 | `<PROMPT>` | The prompt to send. |
 
-## krabb service
+## `krabb service`
 
 Install, uninstall, and control the native service.
 
@@ -508,7 +524,7 @@ Install, uninstall, and control the native service.
 krabb service [OPTIONS] <COMMAND>
 ```
 
-### krabb service install
+### `krabb service install`
 
 Install the native service definition.
 
@@ -521,7 +537,7 @@ krabb service install [OPTIONS]
 | `--force` | Replace an existing service definition. |
 | `--system` | Install a system service run by its own account, as an administrator. |
 
-### krabb service uninstall
+### `krabb service uninstall`
 
 Uninstall the native service.
 
@@ -533,7 +549,7 @@ krabb service uninstall [OPTIONS]
 | --- | --- |
 | `-y, --yes` | Skip the confirmation prompt. |
 
-### krabb service status
+### `krabb service status`
 
 Show native service status.
 
@@ -541,7 +557,7 @@ Show native service status.
 krabb service status [OPTIONS]
 ```
 
-### krabb service start
+### `krabb service start`
 
 Start the native service.
 
@@ -549,7 +565,7 @@ Start the native service.
 krabb service start [OPTIONS]
 ```
 
-### krabb service stop
+### `krabb service stop`
 
 Stop the native service.
 
@@ -557,7 +573,7 @@ Stop the native service.
 krabb service stop [OPTIONS]
 ```
 
-### krabb service restart
+### `krabb service restart`
 
 Restart the native service.
 
@@ -565,7 +581,7 @@ Restart the native service.
 krabb service restart [OPTIONS]
 ```
 
-## krabb update
+## `krabb update`
 
 Update Krabb and the plugins it needs, or roll back the last update.
 
@@ -575,12 +591,13 @@ krabb update [OPTIONS] [VERSION]
 
 | Argument | Description |
 | --- | --- |
+| `<VERSION>` | Release to install, by default the newest on your channel. |
 | `--rollback` | Restore the retained recovery point. |
 | `--stable` | Follow stable releases from now on, moving when one is newer. |
 | `--unstable` | Follow the newest release, release candidate or stable, from now on. |
 | `-y, --yes` | Apply without a confirmation prompt. |
 
-## krabb migrate
+## `krabb migrate`
 
 Move a home kept in one folder into the folders your OS expects.
 
@@ -593,7 +610,7 @@ krabb migrate [OPTIONS]
 | `--finish` | Delete the old folder once the moved home works. |
 | `-y, --yes` | Delete the old folder without asking. |
 
-## krabb backup
+## `krabb backup`
 
 Back up, verify, or restore the configuration and data.
 
@@ -601,7 +618,7 @@ Back up, verify, or restore the configuration and data.
 krabb backup [OPTIONS] <COMMAND>
 ```
 
-### krabb backup create
+### `krabb backup create`
 
 Back up the configuration and data into a folder.
 
@@ -616,7 +633,7 @@ krabb backup create [OPTIONS]
 | `--include-secrets` | Seal credentials into the backup under a passphrase you type. |
 | `--exclude <PART>` | Leave out large parts: workspace, media. |
 
-### krabb backup verify
+### `krabb backup verify`
 
 Check that a backup is complete and unchanged.
 
@@ -628,7 +645,7 @@ krabb backup verify [OPTIONS] <BACKUP>
 | --- | --- |
 | `<BACKUP>` | The backup's name in the backups folder, or its path. |
 
-### krabb backup restore
+### `krabb backup restore`
 
 Replace this home with a backup.
 
@@ -641,7 +658,7 @@ krabb backup restore [OPTIONS] <BACKUP>
 | `<BACKUP>` | The backup's name in the backups folder, or its path. |
 | `-y, --yes` | Replace the home without asking. |
 
-### krabb backup list
+### `krabb backup list`
 
 List the backups in the backups folder, newest first.
 
@@ -654,7 +671,7 @@ krabb backup list [OPTIONS] [PAGE]
 | `<PAGE>` | The page to show. |
 | `--page-size <N>` | How many backups a page shows. |
 
-### krabb backup show
+### `krabb backup show`
 
 Show what a backup holds, without restoring it.
 
@@ -666,7 +683,7 @@ krabb backup show [OPTIONS] <BACKUP>
 | --- | --- |
 | `<BACKUP>` | The backup's name in the backups folder, or its path. |
 
-### krabb backup remove
+### `krabb backup remove`
 
 Delete one backup from the backups folder.
 
@@ -679,7 +696,7 @@ krabb backup remove [OPTIONS] <BACKUP>
 | `<BACKUP>` | The backup's name in the backups folder, or its path. |
 | `-y, --yes` | Delete without asking. |
 
-### krabb backup prune
+### `krabb backup prune`
 
 Delete all but the newest backups in the backups folder.
 
@@ -692,7 +709,7 @@ krabb backup prune [OPTIONS]
 | `--keep <N>` | How many of the newest backups to keep; 0 keeps all. |
 | `-y, --yes` | Delete without asking. |
 
-## krabb export
+## `krabb export`
 
 Export the local configuration and plugin lock.
 
@@ -706,7 +723,7 @@ krabb export [OPTIONS] [PATH]
 | `--path <PATH>` | Same as PATH, as an option. |
 | `--force` | Overwrite an existing Krabfile. |
 
-## krabb validate
+## `krabb validate`
 
 Validate a Krabfile without changing local state.
 
@@ -718,7 +735,7 @@ krabb validate [OPTIONS]
 | --- | --- |
 | `--path <PATH>` | Read the Krabfile from PATH. |
 
-## krabb import
+## `krabb import`
 
 Import a configuration and plugin lock.
 
@@ -732,7 +749,7 @@ krabb import [OPTIONS]
 | `-y, --yes` | Skip the confirmation prompt. |
 | `--force` | Replace existing local state. |
 
-## krabb schedule
+## `krabb schedule`
 
 Schedule and manage autonomous agent tasks.
 
@@ -740,7 +757,7 @@ Schedule and manage autonomous agent tasks.
 krabb schedule [OPTIONS] [COMMAND]
 ```
 
-### krabb schedule add
+### `krabb schedule add`
 
 Propose a one-time or recurring task.
 
@@ -750,9 +767,9 @@ krabb schedule add [OPTIONS] [VALUES]...
 
 | Argument | Description |
 | --- | --- |
-| `<VALUES>` |  |
+| `<VALUES>` | The task and its options. Run `krabb schedule help` to list them. |
 
-### krabb schedule list
+### `krabb schedule list`
 
 List scheduled tasks.
 
@@ -762,9 +779,9 @@ krabb schedule list [OPTIONS] [VALUES]...
 
 | Argument | Description |
 | --- | --- |
-| `<VALUES>` |  |
+| `<VALUES>` | The task and its options. Run `krabb schedule help` to list them. |
 
-### krabb schedule approve
+### `krabb schedule approve`
 
 Approve and activate a task.
 
@@ -774,9 +791,9 @@ krabb schedule approve [OPTIONS] [VALUES]...
 
 | Argument | Description |
 | --- | --- |
-| `<VALUES>` |  |
+| `<VALUES>` | The task and its options. Run `krabb schedule help` to list them. |
 
-### krabb schedule run
+### `krabb schedule run`
 
 Run an active task now.
 
@@ -786,9 +803,9 @@ krabb schedule run [OPTIONS] [VALUES]...
 
 | Argument | Description |
 | --- | --- |
-| `<VALUES>` |  |
+| `<VALUES>` | The task and its options. Run `krabb schedule help` to list them. |
 
-### krabb schedule retry
+### `krabb schedule retry`
 
 Retry a task paused after failure or skipped while offline.
 
@@ -798,9 +815,9 @@ krabb schedule retry [OPTIONS] [VALUES]...
 
 | Argument | Description |
 | --- | --- |
-| `<VALUES>` |  |
+| `<VALUES>` | The task and its options. Run `krabb schedule help` to list them. |
 
-### krabb schedule pause
+### `krabb schedule pause`
 
 Pause an active task.
 
@@ -810,9 +827,9 @@ krabb schedule pause [OPTIONS] [VALUES]...
 
 | Argument | Description |
 | --- | --- |
-| `<VALUES>` |  |
+| `<VALUES>` | The task and its options. Run `krabb schedule help` to list them. |
 
-### krabb schedule resume
+### `krabb schedule resume`
 
 Resume a paused task.
 
@@ -822,9 +839,9 @@ krabb schedule resume [OPTIONS] [VALUES]...
 
 | Argument | Description |
 | --- | --- |
-| `<VALUES>` |  |
+| `<VALUES>` | The task and its options. Run `krabb schedule help` to list them. |
 
-### krabb schedule cancel
+### `krabb schedule cancel`
 
 Cancel a task.
 
@@ -834,9 +851,9 @@ krabb schedule cancel [OPTIONS] [VALUES]...
 
 | Argument | Description |
 | --- | --- |
-| `<VALUES>` |  |
+| `<VALUES>` | The task and its options. Run `krabb schedule help` to list them. |
 
-### krabb schedule history
+### `krabb schedule history`
 
 Show task execution history.
 
@@ -846,9 +863,9 @@ krabb schedule history [OPTIONS] [VALUES]...
 
 | Argument | Description |
 | --- | --- |
-| `<VALUES>` |  |
+| `<VALUES>` | The task and its options. Run `krabb schedule help` to list them. |
 
-## krabb memory
+## `krabb memory`
 
 Search and manage scoped agent memories.
 
@@ -858,9 +875,9 @@ krabb memory [OPTIONS] [ARGS]...
 
 | Argument | Description |
 | --- | --- |
-| `<ARGS>` |  |
+| `<ARGS>` | The plugin's command and its arguments. Run it with `help` to list them. |
 
-## krabb tui
+## `krabb tui`
 
 Open the Krabb terminal interface.
 
@@ -870,9 +887,9 @@ krabb tui [OPTIONS] [ARGS]...
 
 | Argument | Description |
 | --- | --- |
-| `<ARGS>` |  |
+| `<ARGS>` | The plugin's command and its arguments. Run it with `help` to list them. |
 
-## krabb data
+## `krabb data`
 
 Explore and manage structured SQLite data.
 
@@ -882,4 +899,150 @@ krabb data [OPTIONS] [ARGS]...
 
 | Argument | Description |
 | --- | --- |
-| `<ARGS>` |  |
+| `<ARGS>` | The plugin's command and its arguments. Run it with `help` to list them. |
+
+## `krabb session`
+
+Manage durable agent sessions.
+
+```text
+krabb session [OPTIONS] <COMMAND>
+```
+
+### `krabb session new`
+
+Create a durable session.
+
+```text
+krabb session new [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | Session identifier. |
+| `--model <MODEL>` | Model identifier. |
+
+### `krabb session list`
+
+List durable sessions.
+
+```text
+krabb session list [OPTIONS] [PAGE]
+```
+
+| Argument | Description |
+| --- | --- |
+| `<PAGE>` | Page number to display. |
+| `--json` | Print every page as JSON. |
+
+### `krabb session show`
+
+Show a session transcript and metadata.
+
+```text
+krabb session show [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | Plugin ID, such as codex or telegram. |
+
+### `krabb session fork`
+
+Fork a session into a new session.
+
+```text
+krabb session fork [OPTIONS] <SOURCE> <TARGET>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<SOURCE>` | Source session identifier. |
+| `<TARGET>` | Target session identifier. |
+
+### `krabb session model`
+
+Change the model used by a session.
+
+```text
+krabb session model [OPTIONS] <ID> <MODEL>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | Session identifier. |
+| `<MODEL>` | Model name, or inherit to follow a channel's configured model. |
+
+### `krabb session cancel`
+
+Cancel an active session turn.
+
+```text
+krabb session cancel [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | Plugin ID, such as codex or telegram. |
+
+### `krabb session delete`
+
+Delete a session and reclaim its worktree.
+
+```text
+krabb session delete [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | Session identifier. |
+| `-y, --yes` | Skip the confirmation prompt. |
+
+## `krabb delivery`
+
+Manage pending channel deliveries.
+
+```text
+krabb delivery [OPTIONS] <COMMAND>
+```
+
+### `krabb delivery list`
+
+List pending and uncertain deliveries.
+
+```text
+krabb delivery list [OPTIONS] [PAGE]
+```
+
+| Argument | Description |
+| --- | --- |
+| `<PAGE>` | Page number to display. |
+| `--json` | Print every page as JSON. |
+
+### `krabb delivery retry`
+
+Retry a delivery explicitly.
+
+```text
+krabb delivery retry [OPTIONS] <ID>
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | Plugin ID, such as codex or telegram. |
+| `-y, --yes` | Skip the confirmation prompt. |
+
+### `krabb delivery drop`
+
+Drop one delivery or all matching deliveries without retrying them.
+
+```text
+krabb delivery drop [OPTIONS] [ID]
+```
+
+| Argument | Description |
+| --- | --- |
+| `<ID>` | Delivery identifier. |
+| `--all` | Drop every matching pending or uncertain delivery. |
+| `--channel <CHANNEL>` | Limit --all to this channel plugin. |
+| `-y, --yes` | Skip the confirmation prompt. |
