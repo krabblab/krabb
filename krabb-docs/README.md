@@ -33,7 +33,7 @@ the install command, every `krabb init` step, and the checks. When something fai
 | Guide | Read It To |
 | --- | --- |
 | [Providers](providers.md) | Set up intelligence providers and channels. |
-| [Commands](commands.md) | Find every CLI, daemon, session, service, and plugin command. |
+| [Commands](commands.md) | Learn how CLI, daemon, session, service, and plugin commands behave. |
 | [Tools](tools.md) | See every tool the model can call, grouped by source. |
 | [Krabfile](krabfile.md) | Export and import a Krabb with the portable format. |
 | [Media](media.md) | Check what each channel and client can send and receive. |
@@ -61,5 +61,6 @@ the install command, every `krabb init` step, and the checks. When something fai
 
 | Guide | Read It To |
 | --- | --- |
+| [Command Reference](reference.md) | Look up every built-in command, argument, and option. |
 | [Compatibility](../COMPATIBILITY.md) | Check support per operating system and architecture. |
 | [License](license.md) | Read why Krabb uses Apache-2.0 and how contributions are licensed. |
