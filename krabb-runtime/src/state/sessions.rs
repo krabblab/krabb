@@ -476,11 +476,7 @@ impl Store {
         }
 
         let shared = self.media_root.clone().or_else(|| {
-            self.path
-                .as_ref()
-                .filter(|path| session_catalog(path))
-                .and_then(|path| path.parent()?.parent()?.parent())
-                .map(crate::media_root_at)
+            self.path.as_deref().and_then(home_of).map(|home| crate::media_root_at(&home))
         });
 
         let channel = session.channel.as_deref().unwrap_or("tui");
@@ -517,11 +513,7 @@ impl Store {
 
         if !worktree
             && let Some(directory) = &directory
-            && let Some(home) = self
-                .path
-                .as_ref()
-                .filter(|path| session_catalog(path))
-                .and_then(|path| path.parent()?.parent()?.parent())
+            && let Some(home) = self.path.as_deref().and_then(home_of)
         {
             let content = session
                 .messages
@@ -533,7 +525,7 @@ impl Store {
                 .flat_map(|message| message.content.clone())
                 .collect::<Vec<_>>();
 
-            crate::storage::attachments(home, directory, channel, &content)
+            crate::storage::attachments(&home, directory, channel, &content)
                 .map_err(std::io::Error::other)?;
         }
 
