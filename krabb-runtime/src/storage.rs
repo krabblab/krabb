@@ -2,11 +2,13 @@ use super::*;
 
 const ATTACHMENTS: &str = "attachments";
 
-/// Drops ownership entries for attachments that were deleted, so the catalog stays bounded.
+/// Drops ownership entries for attachments that were deleted, in every workspace, so the
+/// catalog stays bounded.
 ///
 /// Pruning is housekeeping: a busy or unreadable catalog is logged and retried next time.
-pub fn prune(home: &Path, workspace: &Path) {
-    let pruned = krabb_file::Ownership::open(home, workspace)
+pub fn prune(home: &Path) {
+    // The catalog covers every workspace, so any existing folder opens it.
+    let pruned = krabb_file::Ownership::open(home, home)
         .and_then(|mut catalog| catalog.prune(Path::new(ATTACHMENTS)));
 
     match pruned {
@@ -211,12 +213,12 @@ mod tests {
 
         assert_eq!(entries(), 1);
 
-        prune(&home, &workspace);
+        prune(&home);
 
         assert_eq!(entries(), 0);
 
         attachments(&home, &workspace, "telegram", &audio("kept.ogg")).unwrap();
-        prune(&home, &workspace);
+        prune(&home);
 
         assert_eq!(entries(), 1);
         assert!(voice.join("kept.ogg").exists());
@@ -285,6 +287,108 @@ mod tests {
                 );
             }
         }
+
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Two conversations in the shared workspace, the first with one attachment, and its path.
+    fn shared_attachment(home: &Path) -> (state::Store, PathBuf) {
+        init_at(home).unwrap();
+
+        let media = krabb_file::directory(home, Path::new("data/media")).unwrap();
+
+        std::fs::write(media.join("note.txt"), "attachment").unwrap();
+
+        let mut store = state::Store::load(home.join("data/sessions/index.json")).unwrap();
+
+        let message = Message {
+            id: "1".into(),
+            session: "telegram-1".into(),
+            role: Role::User,
+            sender: None,
+            content: vec![Content::File {
+                uri: format!("file://{}", media.join("note.txt").display()),
+                name: "note.txt".into(),
+                mime: None,
+            }],
+        };
+
+        store.ensure("telegram-1", "fixture").unwrap();
+        store.route("telegram-1", "telegram", "1", None, true).unwrap();
+        store.push("telegram-1", message).unwrap();
+        store.storage("telegram-1", Some(&home.join("workspace")), false).unwrap();
+
+        // A second conversation of the channel keeps sharing the workspace's attachments folder.
+        store.ensure("telegram-2", "fixture").unwrap();
+        store.route("telegram-2", "telegram", "2", None, true).unwrap();
+        store.storage("telegram-2", Some(&home.join("workspace")), false).unwrap();
+
+        let Content::File { uri, .. } = &store.sessions["telegram-1"].messages[0].content[0] else {
+            panic!("attachment lost");
+        };
+
+        let path = PathBuf::from(uri.strip_prefix("file://").unwrap());
+
+        (store, path)
+    }
+
+    fn owner(home: &Path, path: &Path) -> Option<String> {
+        let workspace = std::fs::canonicalize(home.join("workspace")).unwrap();
+        let catalog = krabb_file::Ownership::open(home, &workspace).unwrap();
+
+        catalog.owner(path.strip_prefix(&workspace).unwrap()).map(str::to_owned)
+    }
+
+    #[test]
+    fn removing_a_conversation_drops_its_attachment_ownership_at_once() {
+        let home = crate::tests::test_root("attachment-forget");
+        let (mut store, path) = shared_attachment(&home);
+
+        assert_eq!(owner(&home, &path).as_deref(), Some("channels.telegram"));
+
+        store.remove("telegram-1").unwrap();
+
+        assert!(!path.exists());
+        assert_eq!(owner(&home, &path), None);
+
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_crash_after_the_file_went_is_repaired_by_the_start_prune() {
+        let home = crate::tests::test_root("attachment-crash");
+        let (_store, path) = shared_attachment(&home);
+
+        // The process stopped after deleting the file and before forgetting its entry.
+        std::fs::remove_file(&path).unwrap();
+
+        assert!(owner(&home, &path).is_some());
+
+        prune(&home);
+
+        assert_eq!(owner(&home, &path), None);
+
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_dropped_yet_never_keeps_its_file() {
+        let home = crate::tests::test_root("attachment-busy");
+        let (mut store, path) = shared_attachment(&home);
+        let workspace = std::fs::canonicalize(home.join("workspace")).unwrap();
+
+        // Another process holds the catalog, so the entry outlives its file for now.
+        let busy = krabb_file::Ownership::open(&home, &workspace).unwrap();
+
+        store.remove("telegram-1").unwrap();
+        drop(busy);
+
+        assert!(!path.exists());
+        assert!(owner(&home, &path).is_some());
+
+        prune(&home);
+
+        assert_eq!(owner(&home, &path), None);
 
         std::fs::remove_dir_all(home).unwrap();
     }
