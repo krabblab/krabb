@@ -30,7 +30,9 @@ async fn runs_session_commands_without_daemon() {
         .await
         .unwrap();
 
-    session_at(SessionCommand::Show(Id { id: "main".into() }), &root).await.unwrap();
+    session_at(SessionCommand::Show(crate::cli::SessionId { id: "main".into() }), &root)
+        .await
+        .unwrap();
 
     session_at(SessionCommand::Fork(Fork { source: "main".into(), target: "copy".into() }), &root)
         .await
@@ -43,9 +45,15 @@ async fn runs_session_commands_without_daemon() {
     .await
     .unwrap();
 
-    session_at(SessionCommand::Cancel(Id { id: "copy".into() }), &root).await.unwrap();
+    session_at(SessionCommand::Cancel(crate::cli::SessionId { id: "copy".into() }), &root)
+        .await
+        .unwrap();
 
-    assert!(session_at(SessionCommand::Show(Id { id: "missing".into() }), &root).await.is_err());
+    assert!(
+        session_at(SessionCommand::Show(crate::cli::SessionId { id: "missing".into() }), &root)
+            .await
+            .is_err()
+    );
 
     assert!(
         super::super::session_at_json(

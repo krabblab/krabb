@@ -244,6 +244,12 @@ pub(crate) struct PluginUse {
     pub(crate) also: bool,
 }
 
+#[derive(Debug, Args)]
+pub(crate) struct SessionId {
+    #[arg(value_name = "ID", help = "Session ID, as `krabb session list` shows it.")]
+    pub(crate) id: String,
+}
+
 #[derive(Debug, Subcommand)]
 pub(crate) enum SessionCommand {
     #[command(about = "Create a durable session.")]
@@ -251,13 +257,13 @@ pub(crate) enum SessionCommand {
     #[command(about = "List durable sessions.")]
     List(ListOutput),
     #[command(about = "Show a session transcript and metadata.")]
-    Show(Id),
+    Show(SessionId),
     #[command(about = "Fork a session into a new session.")]
     Fork(Fork),
     #[command(about = "Change the model used by a session.")]
     Model(SessionModel),
     #[command(about = "Cancel an active session turn.")]
-    Cancel(Id),
+    Cancel(SessionId),
     #[command(about = "Delete a session and reclaim its worktree.")]
     Delete(SessionDelete),
 }
@@ -273,7 +279,12 @@ pub(crate) enum DeliveryCommand {
 }
 
 #[derive(Debug, Parser)]
-#[command(name = "session", about = "Manage durable agent sessions.", styles = cli_styles())]
+#[command(
+    name = "session",
+    about = "Manage durable agent sessions.",
+    styles = cli_styles(),
+    disable_help_flag = true
+)]
 pub(crate) struct SessionCli {
     #[arg(long, global = true, help = "Print the result as JSON.")]
     pub(crate) json: bool,
@@ -281,12 +292,27 @@ pub(crate) struct SessionCli {
     pub(crate) debug: bool,
     #[arg(long, global = true, hide = true)]
     pub(crate) verbose: bool,
+    #[arg(
+        short = 'h',
+        visible_short_alias = 'H',
+        long = "help",
+        global = true,
+        action = ArgAction::Help,
+        required = false,
+        help = "Print help."
+    )]
+    pub(crate) help: Option<bool>,
     #[command(subcommand)]
     pub(crate) command: SessionCommand,
 }
 
 #[derive(Debug, Parser)]
-#[command(name = "delivery", about = "Manage pending channel deliveries.", styles = cli_styles())]
+#[command(
+    name = "delivery",
+    about = "Manage pending channel deliveries.",
+    styles = cli_styles(),
+    disable_help_flag = true
+)]
 pub(crate) struct DeliveryCli {
     #[arg(long, global = true, help = "Print the result as JSON.")]
     pub(crate) json: bool,
@@ -294,6 +320,16 @@ pub(crate) struct DeliveryCli {
     pub(crate) debug: bool,
     #[arg(long, global = true, hide = true)]
     pub(crate) verbose: bool,
+    #[arg(
+        short = 'h',
+        visible_short_alias = 'H',
+        long = "help",
+        global = true,
+        action = ArgAction::Help,
+        required = false,
+        help = "Print help."
+    )]
+    pub(crate) help: Option<bool>,
     #[command(subcommand)]
     pub(crate) command: DeliveryCommand,
 }
@@ -307,7 +343,11 @@ pub(crate) struct ScheduleArgs {
 
 #[derive(Debug, Args)]
 pub(crate) struct NativePluginCommandArgs {
-    #[arg(allow_hyphen_values = true, trailing_var_arg = true)]
+    #[arg(
+        allow_hyphen_values = true,
+        trailing_var_arg = true,
+        help = "The plugin's command and its arguments. Run it with `help` to list them."
+    )]
     pub(crate) args: Vec<String>,
 }
 
@@ -339,7 +379,11 @@ pub(crate) enum ScheduleCommand {
 
 #[derive(Debug, Args)]
 pub(crate) struct ScheduleValues {
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    #[arg(
+        trailing_var_arg = true,
+        allow_hyphen_values = true,
+        help = "The task and its options. Run `krabb schedule help` to list them."
+    )]
     pub(crate) values: Vec<String>,
 }
 

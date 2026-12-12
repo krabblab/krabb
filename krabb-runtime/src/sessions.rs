@@ -26,7 +26,7 @@ pub(crate) async fn session_command(
         Err(error) => return Err(error.into()),
     };
 
-    let SessionCli { json: command_json, debug, verbose, command } = cli;
+    let SessionCli { json: command_json, debug, verbose, command, .. } = cli;
     let _ = (debug, verbose);
 
     session_at_json(command, root, json || command_json).await
@@ -55,7 +55,7 @@ pub(crate) async fn delivery_command(
         Err(error) => return Err(error.into()),
     };
 
-    let DeliveryCli { json: command_json, debug, verbose, command } = cli;
+    let DeliveryCli { json: command_json, debug, verbose, command, .. } = cli;
     let _ = (debug, verbose);
 
     delivery_at_json(command, root, json || command_json).await
