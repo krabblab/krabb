@@ -2,11 +2,13 @@ use super::*;
 
 const ATTACHMENTS: &str = "attachments";
 
-/// Drops ownership entries for attachments that were deleted, so the catalog stays bounded.
+/// Drops ownership entries for attachments that were deleted, in every workspace, so the
+/// catalog stays bounded.
 ///
 /// Pruning is housekeeping: a busy or unreadable catalog is logged and retried next time.
-pub fn prune(home: &Path, workspace: &Path) {
-    let pruned = krabb_file::Ownership::open(home, workspace)
+pub fn prune(home: &Path) {
+    // The catalog covers every workspace, so any existing folder opens it.
+    let pruned = krabb_file::Ownership::open(home, home)
         .and_then(|mut catalog| catalog.prune(Path::new(ATTACHMENTS)));
 
     match pruned {
@@ -14,12 +16,6 @@ pub fn prune(home: &Path, workspace: &Path) {
         Ok(removed) => tracing::info!(removed, "Stale attachment ownership entries pruned."),
         Err(error) => tracing::warn!(kind = ?error.kind(), "Attachment ownership pruning failed."),
     }
-}
-
-/// Drops ownership entries for deleted attachments in every workspace as soon as Krabb deletes
-/// them, so the catalog does not wait for the next start.
-pub(crate) fn forget(home: &Path) {
-    prune(home, home);
 }
 
 pub fn attachments(
@@ -217,12 +213,12 @@ mod tests {
 
         assert_eq!(entries(), 1);
 
-        prune(&home, &workspace);
+        prune(&home);
 
         assert_eq!(entries(), 0);
 
         attachments(&home, &workspace, "telegram", &audio("kept.ogg")).unwrap();
-        prune(&home, &workspace);
+        prune(&home);
 
         assert_eq!(entries(), 1);
         assert!(voice.join("kept.ogg").exists());
@@ -304,6 +300,7 @@ mod tests {
         std::fs::write(media.join("note.txt"), "attachment").unwrap();
 
         let mut store = state::Store::load(home.join("data/sessions/index.json")).unwrap();
+
         let message = Message {
             id: "1".into(),
             session: "telegram-1".into(),
@@ -358,7 +355,7 @@ mod tests {
     }
 
     #[test]
-    fn a_crash_after_the_file_went_is_repaired_on_the_next_start() {
+    fn a_crash_after_the_file_went_is_repaired_by_the_start_prune() {
         let home = crate::tests::test_root("attachment-crash");
         let (_store, path) = shared_attachment(&home);
 
@@ -367,7 +364,7 @@ mod tests {
 
         assert!(owner(&home, &path).is_some());
 
-        prune(&home, &home.join("workspace"));
+        prune(&home);
 
         assert_eq!(owner(&home, &path), None);
 
@@ -389,7 +386,7 @@ mod tests {
         assert!(!path.exists());
         assert!(owner(&home, &path).is_some());
 
-        prune(&home, &workspace);
+        prune(&home);
 
         assert_eq!(owner(&home, &path), None);
 

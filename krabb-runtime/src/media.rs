@@ -154,6 +154,8 @@ pub(super) fn reclaim<'a>(
         match sweep(&folder, &retained) {
             Ok(count) => removed += count,
 
+            // Files a failed sweep removed before stopping go uncounted; their entries wait for
+            // the next prune, which drops any entry without a file.
             Err(error) => {
                 tracing::warn!(kind = ?error.kind(), "Conversation attachment cleanup failed.");
             }

@@ -72,6 +72,12 @@ pub(super) fn session_catalog(path: &Path) -> bool {
         && path.parent().and_then(Path::file_name).is_some_and(|name| name == "sessions")
 }
 
+/// The home a session catalog at PATH belongs to; a store kept elsewhere, as in tests, has
+/// none.
+pub(super) fn home_of(path: &Path) -> Option<PathBuf> {
+    session_catalog(path).then(|| path.parent()?.parent()?.parent().map(Path::to_path_buf))?
+}
+
 pub(super) fn load_catalog(path: &Path) -> std::io::Result<Store> {
     let Some(bytes) = load_file(path, BYTE_LIMIT)? else {
         let home =

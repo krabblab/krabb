@@ -776,11 +776,8 @@ impl Store {
             save_file(path, bytes)?;
         }
 
-        let root = self.media_root.clone().or_else(|| {
-            session_catalog(path)
-                .then(|| path.parent()?.parent()?.parent().map(|home| home.join("media")))
-                .flatten()
-        });
+        let home = home_of(path);
+        let root = self.media_root.clone().or_else(|| home.as_ref().map(|home| home.join("media")));
 
         if let Some(root) = root {
             // Reclaim only after the new reference set is durable. Failure cannot undo a save.
@@ -788,8 +785,8 @@ impl Store {
                 // Files go first and their entries after, so a crash in between leaves only
                 // entries without files, which the next start prunes.
                 Ok(removed) if removed > 0 => {
-                    if let Some(home) = home_of(path) {
-                        crate::storage::forget(&home);
+                    if let Some(home) = &home {
+                        crate::storage::prune(home);
                     }
                 }
 
@@ -911,9 +908,3 @@ fn reservation_expired(until: Option<u64>, updated: u64, current: u64) -> bool {
 
 #[cfg(test)]
 mod tests;
-
-/// The home a session catalog at PATH belongs to; a store kept elsewhere, as in tests, has
-/// none.
-fn home_of(path: &Path) -> Option<PathBuf> {
-    session_catalog(path).then(|| path.parent()?.parent()?.parent().map(Path::to_path_buf))?
-}

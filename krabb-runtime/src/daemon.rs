@@ -96,7 +96,7 @@ pub(crate) async fn serve_inner(
     let loaded = sessions_at(root)?;
     let workspace = workspace_root_at(root);
     reclaim_worktrees(root, &loaded);
-    storage::prune(root, &workspace);
+    storage::prune(root);
     let sessions = Arc::new(Mutex::new(loaded));
     let pending = Arc::new(AsyncMutex::new(approval::Gate::with_rules(config.rules.clone())?));
     let token = ipc::token()?;
