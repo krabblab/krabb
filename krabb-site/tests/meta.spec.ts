@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
@@ -67,6 +68,17 @@ test('every page has complete Open Graph and Twitter tags with a fitting image',
 
             if (statSync(path).size > 300 * 1024) {
                 problems.push(`${page}: image is over 300 KB`);
+            }
+
+            // Apps keep a link's image by its address, so the address must change with the picture.
+            const hash = createHash('sha256').update(readFileSync(path)).digest('hex').slice(0, 12);
+
+            if (new URL(image).searchParams.get('v') !== hash) {
+                problems.push(`${page}: image address does not carry its hash ${hash}`);
+            }
+
+            if (meta(html, 'twitter:image') !== image) {
+                problems.push(`${page}: twitter:image differs from og:image`);
             }
         }
 
