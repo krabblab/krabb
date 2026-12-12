@@ -489,7 +489,7 @@ pub(crate) fn reason(text: &str) -> String {
     clip(sentence(line), START_FAILURE_LIMIT)
 }
 
-fn rejected_credential(error: &str) -> bool {
+pub(crate) fn rejected_credential(error: &str) -> bool {
     let error = error.to_ascii_lowercase();
     let words =
         error.split(|character: char| !character.is_ascii_alphanumeric()).collect::<Vec<_>>();

@@ -728,22 +728,20 @@ async fn provider(context: &Context, id: &str) -> Result<Arc<Live>, PluginError>
         Ok(provider) => provider,
 
         Err(error) => {
-            let reason = crate::launch::reason(&error.to_string());
-            let setup =
-                context.plugins.failures.read().await.get(id).is_some_and(|failure| failure.setup);
+            let text = error.to_string();
+            let failure = format!(
+                "The task's intelligence provider did not start: {}",
+                crate::launch::reason(&text)
+            );
 
             // A rejected credential fails the same way until someone fixes it; anything else,
-            // such as a slow start under load, retries with backoff.
-            if setup {
-                return Err(crate::failure::blocked(format!(
-                    "The task's intelligence provider did not start: {reason}"
-                )));
+            // such as a slow start under load, takes the task's bounded retries.
+            if crate::launch::rejected_credential(&text) {
+                return Err(crate::failure::blocked(failure));
             }
 
-            warn!(plugin = %id, error = %reason, "A task's provider did not start.");
-
-            return Err(krabb_core::failure::Failure::new(krabb_core::failure::Kind::Missing)
-                .error("The task's intelligence provider is unavailable.")
+            return Err(krabb_core::failure::Failure::new(krabb_core::failure::Kind::Transient)
+                .error(failure)
                 .into());
         }
     };

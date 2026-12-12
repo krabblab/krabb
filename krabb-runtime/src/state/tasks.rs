@@ -810,8 +810,8 @@ impl Store {
             for id in &ids {
                 let task = tasks.get_mut(id).unwrap();
 
-                // A run already reporting has its result, so it completes instead of waiting
-                // on a notice that is cleared below and would never go out.
+                // A run already reporting has its result, so it completes; the cancel below
+                // would leave it reporting for good, keeping its conversation.
                 if task.status == TaskStatus::Reporting {
                     task.status = TaskStatus::Completed;
                 }
