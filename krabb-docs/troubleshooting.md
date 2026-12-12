@@ -103,14 +103,16 @@ and the CLI.
 
 | Cause | Next Step |
 | --- | --- |
-| Missing setup, such as a model that is not found | Find what is missing with `krabb doctor`. |
-| A capability the model does not have | Choose another model with `krabb init provider`. |
+| The provider does not have the model | Choose an available model with `krabb init provider`. |
+| The provider refused the request as sent | Check the model and its settings with `krabb init provider`. |
 | A refused credential | Sign in to the provider again with `krabb init provider`. |
-| Krabb's own policy | See what is allowed with `/status`. |
-| One of Krabb's token caps | Wait for the cap to reset, or raise it with `krabb config set`. |
-| The provider's plan or credit | Check it with the provider, then try again. |
+| Krabb's own policy | See what is allowed here with `/status`. |
+| One of Krabb's token, time, or context limits | Raise the limit with `krabb config set`, then try again. |
+| The provider's plan or credit | Check your plan or credit with the provider, then try again. |
 | The provider asked to slow down | Wait a moment, then try again. |
 | The provider did not answer | Check the provider with `krabb status`, then try again. |
+
+Other failures in the CLI end with how to see their details.
 
 ### Codex
 
