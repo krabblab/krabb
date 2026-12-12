@@ -1,8 +1,9 @@
 # Command Reference
 
 Every built-in `krabb` command, its arguments, and its options, generated from the CLI's own help.
-Installed plugins can add commands of their own, which `krabb help` lists. [Commands](commands.md)
-explains how each command behaves.
+Installed plugins can add commands of their own, which `krabb help` lists. Some commands, such as
+`krabb session` and `krabb schedule`, appear only once the plugin they use is installed.
+[Commands](commands.md) explains how each command behaves.
 
 ## Table Of Contents
 
@@ -945,7 +946,7 @@ krabb session show [OPTIONS] <ID>
 
 | Argument | Description |
 | --- | --- |
-| `<ID>` | Plugin ID, such as codex or telegram. |
+| `<ID>` | Session ID, as `krabb session list` shows it. |
 
 ### `krabb session fork`
 
@@ -983,7 +984,7 @@ krabb session cancel [OPTIONS] <ID>
 
 | Argument | Description |
 | --- | --- |
-| `<ID>` | Plugin ID, such as codex or telegram. |
+| `<ID>` | Session ID, as `krabb session list` shows it. |
 
 ### `krabb session delete`
 
@@ -1029,7 +1030,7 @@ krabb delivery retry [OPTIONS] <ID>
 
 | Argument | Description |
 | --- | --- |
-| `<ID>` | Plugin ID, such as codex or telegram. |
+| `<ID>` | Delivery ID, as `krabb delivery list` shows it. |
 | `-y, --yes` | Skip the confirmation prompt. |
 
 ### `krabb delivery drop`

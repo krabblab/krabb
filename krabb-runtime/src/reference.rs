@@ -6,7 +6,8 @@ const PAGE: &str = "krabb-docs/reference.md";
 
 const LEAD: &str = "Every built-in `krabb` command, its arguments, and its options, generated \
 from the CLI's own help. Installed plugins can add commands of their own, which `krabb help` \
-lists. [Commands](commands.md) explains how each command behaves.";
+lists. Some commands, such as `krabb session` and `krabb schedule`, appear only once the \
+plugin they use is installed. [Commands](commands.md) explains how each command behaves.";
 
 /// The docs wrap prose at this many columns.
 const WIDTH: usize = 100;
