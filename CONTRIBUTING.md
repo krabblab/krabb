@@ -126,6 +126,10 @@ make build
 
 This keeps action-flow debugging separate from normal implementation checks.
 
+`make test`, `make coverage`, and `make precommit` run tests inside a scratch
+temporary directory that is removed afterwards; a bare `cargo test` leaves test
+folders in the system temporary directory.
+
 On GitHub, `main.yml` runs Changes, then Check (formatting, spacing, loops,
 Clippy on the minimum Rust version, documentation, and the Windows GNU target)
 beside Agentskill and Security. Test then runs on six targets, and Build
