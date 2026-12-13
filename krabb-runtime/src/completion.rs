@@ -12,8 +12,11 @@ pub(super) fn completion(shell: CompletionShell) -> std::io::Result<()> {
     output.flush()
 }
 
+/// Every command a person can run, including session and delivery, which have parsers of
+/// their own, so completion and the command reference cover the same tree.
 pub(crate) fn completion_command() -> clap::Command {
-    let mut command = Cli::command();
+    let mut command =
+        Cli::command().subcommand(SessionCli::command()).subcommand(DeliveryCli::command());
 
     for name in ["schedule", "memory", "tui", "data"] {
         command = command.mut_subcommand(name, |subcommand| subcommand.hide(false));

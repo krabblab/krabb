@@ -112,6 +112,8 @@ mod process;
 mod progress;
 mod purge;
 mod recovery;
+#[cfg(test)]
+mod reference;
 mod registry;
 mod releases;
 mod remote;
@@ -629,7 +631,7 @@ impl Drop for SourceRoot {
 
 #[derive(Debug, Args)]
 struct Name {
-    #[arg(value_name = "ID", help = "Plugin ID, such as codex or telegram.")]
+    #[arg(value_name = "ID", help = "Delivery ID, as `krabb delivery list` shows it.")]
     id: String,
     #[arg(short, long, help = "Skip the confirmation prompt.")]
     yes: bool,
