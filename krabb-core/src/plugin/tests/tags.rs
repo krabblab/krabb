@@ -97,6 +97,7 @@ async fn parallel_diagnostics_belong_to_the_call_they_name() {
     assert_eq!(second.0.as_deref(), Some("second"));
 
     // Two calls are open, so a line that names neither belongs to no call.
+
     assert_eq!((first.1, second.1), (None, None));
 }
 
@@ -112,6 +113,7 @@ async fn one_call_owns_the_diagnostics_written_during_it_and_just_after() {
     assert_eq!(unnamed.as_deref(), Some("only"));
 
     // Stderr is read apart from the answer, so a line arriving just after it still counts.
+
     assert_eq!(label(line.tag_of(None)).as_deref(), Some("only"));
 }
 

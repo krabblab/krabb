@@ -217,7 +217,7 @@ impl Line {
         let mut routes = lock(&self.routes);
         let late = routes.late.unwrap_or(LATE);
 
-        // Dropped once stale, so a finished task's span does not stay open on an idle plugin.
+        // Dropped once stale, so a finished task's span does not outlive it once stderr moves on.
         if routes.last.as_ref().is_some_and(|(_, ended, _)| ended.elapsed() > late) {
             routes.last = None;
         }
@@ -549,7 +549,12 @@ async fn route(mut input: impl AsyncBufRead + Unpin, routes: Arc<SyncMutex<Route
                 let full = sender.unread.fetch_add(1, Ordering::Relaxed) >= WAITING;
 
                 if full || sender.frames.send(value).is_err() {
-                    lock(&routes).calls.retain(|(id, _)| *id != call);
+                    let mut routes = lock(&routes);
+
+                    routes.calls.retain(|(id, _)| *id != call);
+
+                    // An earlier call must not claim the stderr of the call that just went.
+                    routes.last = None;
                 }
             }
 
