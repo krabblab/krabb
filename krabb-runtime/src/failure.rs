@@ -148,16 +148,106 @@ pub(crate) fn reply(error: &(dyn std::error::Error + 'static), retrying: bool) -
 
     let Some(detail) = detail else { return routing::ERROR.into() };
 
-    let next = match failure.kind {
-        Kind::Denied | Kind::Missing | Kind::Invalid => {
-            "Check the model connection with `krabb doctor`."
+    let detail = sentence(detail);
+    let problem = Problem::from_error(error);
+
+    // A reason that already names its next action keeps it instead of a second one. Only
+    // Krabb's own reasons, or a plugin's that names a Krabb command, are trusted to.
+    if (problem.own() && diagnostics::acts(&detail)) || detail.contains("`krabb ") {
+        return detail;
+    }
+
+    format!("{detail} {}", problem.next())
+}
+
+/// What a failure asks of the person, so every channel, client, and the CLI give the same
+/// next step for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Problem {
+    /// The provider does not have the model.
+    Configuration,
+    /// The provider rejected the request.
+    Unsupported,
+    /// The provider refused the credential.
+    Credential,
+    /// Krabb's own settings or permissions refused it.
+    Policy,
+    /// One of Krabb's own token, time, or context limits was reached.
+    Limit,
+    /// The provider's plan or credit ran out.
+    Quota,
+    /// The provider asked to slow down.
+    Throttled,
+    /// The provider or its network did not answer.
+    Unavailable,
+    /// Nothing more specific is known.
+    Other,
+}
+
+impl Problem {
+    /// Only typed provider failures and Krabb's own refusals are classified: a host error that
+    /// merely shares an I/O kind, such as an IPC answer or a local file, says nothing about the
+    /// provider.
+    fn from_error(error: &(dyn std::error::Error + 'static)) -> Self {
+        if error.is::<inference::Refused>() || error.is::<accounting::Blocked>() {
+            return Self::Limit;
         }
 
-        Kind::Exhausted => "Raise the limit or wait for it to reset, then retry.",
-        _ => "Please retry.",
-    };
+        match core(error) {
+            Some(krabb_core::Error::Failed { failure, .. }) if failure.validate().is_ok() => {
+                Self::of(failure.kind)
+            }
 
-    format!("{} {next}", sentence(detail))
+            Some(krabb_core::Error::Denied(_)) => Self::Policy,
+            Some(krabb_core::Error::Limit(_)) => Self::Limit,
+            _ => Self::Other,
+        }
+    }
+
+    fn of(kind: Kind) -> Self {
+        match kind {
+            Kind::Missing => Self::Configuration,
+            Kind::Invalid => Self::Unsupported,
+            Kind::Denied => Self::Credential,
+            Kind::Exhausted => Self::Quota,
+            Kind::Throttled => Self::Throttled,
+            Kind::Transient | Kind::TimedOut => Self::Unavailable,
+            Kind::Cancelled | Kind::Uncertain | Kind::Unknown => Self::Other,
+        }
+    }
+
+    /// Krabb's own reasons may name their own fix; a provider's text never replaces Krabb's.
+    fn own(self) -> bool {
+        matches!(self, Self::Policy | Self::Limit)
+    }
+
+    fn next(self) -> &'static str {
+        match self {
+            Self::Configuration => "Choose an available model with `krabb init provider`.",
+
+            Self::Unsupported => {
+                "Check the model and its settings with `krabb init provider`, then try again."
+            }
+
+            Self::Credential => "Sign in to the provider again with `krabb init provider`.",
+            Self::Policy => "See what is allowed here with `/status`.",
+            Self::Limit => "Raise the limit with `krabb config set`, then try again.",
+            Self::Quota => "Check your plan or credit with the provider, then try again.",
+            Self::Throttled => "Wait a moment, then try again.",
+            Self::Unavailable => "Check the provider with `krabb status`, then try again.",
+            Self::Other => "Please try again.",
+        }
+    }
+}
+
+/// The next step for a failure whose cause is known, so the CLI ends with the same advice a
+/// channel would give; none when only a retry is known, or for a policy refusal, whose
+/// `/status` exists only in a conversation.
+pub(crate) fn next_step(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
+    match Problem::from_error(error) {
+        Problem::Other | Problem::Policy => None,
+        problem => Some(problem.next()),
+    }
 }
 
 pub(crate) fn blocked(message: impl Into<String>) -> PluginError {
@@ -264,10 +354,10 @@ mod tests {
 
         assert_eq!(
             reply(answered.as_ref(), false),
-            "The key is invalid. Check the model connection with `krabb doctor`."
+            "The key is invalid. Sign in to the provider again with `krabb init provider`."
         );
 
-        assert_eq!(reply(throttled.as_ref(), false), "Slow down. Please retry.");
+        assert_eq!(reply(throttled.as_ref(), false), "Slow down. Wait a moment, then try again.");
         assert_eq!(reply(throttled.as_ref(), true), "Slow down. I will retry automatically.");
         assert_eq!(reply(unknown.as_ref(), false), routing::ERROR);
         assert_eq!(reply(host.as_ref(), false), routing::ERROR);
@@ -286,13 +376,89 @@ mod tests {
 
         assert_eq!(
             reply(stored.as_ref(), false),
-            "The task's remaining allowance cannot cover a renewal. Raise the limit or wait for \
-             it to reset, then retry."
+            "The task's remaining allowance cannot cover a renewal. Raise the limit with \
+             `krabb config set`, then try again."
         );
 
         assert_eq!(retry(expired.as_ref(), TIMEOUT_LIMIT + 1), Retry::Never);
         assert_eq!(retry(stopped.as_ref(), TIMEOUT_LIMIT + 1), Retry::Restart);
         assert_eq!(retry(host.as_ref(), RETRY_LIMIT + 1), Retry::Never);
+    }
+
+    #[test]
+    fn each_kind_of_failure_gives_its_own_next_step() {
+        let failed = |kind| -> PluginError { Failure::new(kind).error("It failed.").into() };
+        let budget: PluginError = Box::new(accounting::Blocked("Budget is used.".into()));
+        let limit: PluginError = krabb_core::Error::Limit("Too many tokens.".into()).into();
+        let protocol: PluginError = krabb_core::Error::Protocol("Bad frame.".into()).into();
+
+        let cases = [
+            (failed(Kind::Missing), Problem::Configuration),
+            (failed(Kind::Invalid), Problem::Unsupported),
+            (failed(Kind::Denied), Problem::Credential),
+            (blocked("Tools are disabled."), Problem::Policy),
+            (budget, Problem::Limit),
+            (limit, Problem::Limit),
+            (failed(Kind::Exhausted), Problem::Quota),
+            (failed(Kind::Throttled), Problem::Throttled),
+            (failed(Kind::Transient), Problem::Unavailable),
+            (failed(Kind::TimedOut), Problem::Unavailable),
+            (protocol, Problem::Other),
+        ];
+
+        for (error, problem) in &cases {
+            assert_eq!(Problem::from_error(error.as_ref()), *problem, "{error}");
+        }
+    }
+
+    #[test]
+    fn host_errors_that_share_an_io_kind_get_no_provider_advice() {
+        let kinds = [
+            std::io::ErrorKind::PermissionDenied,
+            std::io::ErrorKind::NotFound,
+            std::io::ErrorKind::InvalidData,
+        ];
+
+        for kind in kinds {
+            let error: PluginError = std::io::Error::new(kind, "Unknown session.").into();
+
+            assert_eq!(next_step(error.as_ref()), None, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn only_krabbs_own_reason_may_replace_its_next_step() {
+        let own: PluginError = blocked("Approve it with `/approvals`.");
+        let provider: PluginError =
+            Failure::new(Kind::Denied).error("Fix this at https://example.com.").into();
+
+        assert_eq!(reply(own.as_ref(), false), "Approve it with `/approvals`.");
+
+        let codex: PluginError = Failure::new(Kind::Denied)
+            .error("Codex is not signed in, so run `krabb codex login` first.")
+            .into();
+
+        assert_eq!(
+            reply(codex.as_ref(), false),
+            "Codex is not signed in, so run `krabb codex login` first."
+        );
+
+        assert_eq!(
+            reply(provider.as_ref(), false),
+            "Fix this at https://example.com. Sign in to the provider again with \
+             `krabb init provider`."
+        );
+    }
+
+    #[test]
+    fn the_cli_gives_the_same_next_step_as_a_channel() {
+        let denied: PluginError = Failure::new(Kind::Denied).error("The key is invalid.").into();
+        let host: PluginError = blocked("Tools are disabled.");
+        let unknown: PluginError = "Something broke.".into();
+
+        assert!(reply(denied.as_ref(), false).ends_with(next_step(denied.as_ref()).unwrap()));
+        assert_eq!(next_step(host.as_ref()), None);
+        assert_eq!(next_step(unknown.as_ref()), None);
     }
 
     #[test]
