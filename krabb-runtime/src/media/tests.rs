@@ -761,7 +761,12 @@ fn a_removed_conversations_attachments_go_once_no_conversation_names_them() {
     store.sessions.get_mut("main").unwrap().directory = Some(kept.clone());
     store.sessions.get_mut("main").unwrap().messages.push(naming(&named));
 
+    // Another process holding the catalog, such as the tools plugin, neither blocks the sweep
+    // nor is blocked by it.
+    let held = krabb_file::Ownership::open(&fixture.0, &kept).unwrap();
+
     reclaim(Some(&fixture.0), &fixture.media(), &store, std::iter::empty()).unwrap();
+    drop(held);
 
     assert!(!orphan.exists(), "no conversation names it any more");
     assert!(named.is_file(), "a remaining conversation still names it");

@@ -270,22 +270,22 @@ fn folders(store: &Store, home: Option<&Path>) -> BTreeSet<PathBuf> {
     found
 }
 
-/// The workspaces HOME's ownership catalog lists. Sweeping is housekeeping, so a busy or
-/// unreadable catalog skips them until the next save.
+/// The workspaces HOME's ownership catalog lists. Sweeping is housekeeping, so an unreadable
+/// catalog skips them until the next save.
 fn catalogued(home: &Path) -> BTreeSet<PathBuf> {
-    // Opening the catalog creates its folder and lock, which a home without one does not need.
-    if !home.join("data/workspaces/files.json").is_file() {
-        return BTreeSet::new();
-    }
-
-    match krabb_file::Ownership::open(home, home) {
-        Ok(catalog) => catalog.roots().map(Path::to_path_buf).collect(),
+    let roots = match krabb_file::Ownership::roots(home) {
+        Ok(roots) => roots,
 
         Err(error) => {
             tracing::debug!(kind = ?error.kind(), "Catalogued attachment folders skipped.");
-            BTreeSet::new()
+            return BTreeSet::new();
         }
-    }
+    };
+
+    // Roots are stored canonical, so one that now resolves elsewhere was replaced by a link.
+    let unmoved = |root: &PathBuf| fs::canonicalize(root).is_ok_and(|real| real == *root);
+
+    roots.into_iter().filter(unmoved).collect()
 }
 
 /// Channel attachments copied into their conversation's folder before the message that names
