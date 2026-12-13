@@ -11,6 +11,8 @@ Semantic Versioning.
 
 ### Fixed
 
+- Scheduled runs recall their conversation's memory and start their provider when needed.
+- Uninstalling a scheduler ends its runs in flight, so their conversation can be deleted.
 - `krabb export --path krabb.toml` works with a bare file name, instead of failing and leaving a stray file behind.
 
 ## [0.1.4] - 2026-12-23
