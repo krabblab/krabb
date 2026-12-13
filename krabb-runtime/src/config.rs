@@ -2,6 +2,8 @@
 
 use super::*;
 
+pub(crate) mod moves;
+
 /// Saves one configuration value without disturbing the rest of the file, and rejects a
 /// result the host could not load.
 /// Reads a `config set` value as TOML, and a plain word such as `prompt` as text, so the
