@@ -1,4 +1,5 @@
 mod admission;
+mod frames;
 mod parallel;
 mod routes;
 mod supervision;

@@ -4,6 +4,8 @@
 
 use super::*;
 
+use tokio::io::AsyncWriteExt;
+
 /// Frames one call may leave unread; a call that falls further behind ends, so a slow reader
 /// never holds up the other calls on the line.
 const WAITING: usize = 1_024;
@@ -153,12 +155,24 @@ impl Line {
         })
     }
 
+    /// Writes VALUE as one frame. The write runs on its own task, so a call dropped mid-write,
+    /// such as a paused task's, never leaves half a frame for the next call to be glued onto.
     pub(super) async fn write(&self, value: &impl serde::Serialize) -> Result<()> {
-        let mut output = self.output.lock().await;
-        let output =
-            output.as_mut().ok_or_else(|| Error::Protocol("Plugin input is closed.".into()))?;
+        let frame = jsonl::frame(value)?;
+        let output = Arc::clone(&self.output);
 
-        jsonl::write(output, value).await
+        let written = tokio::spawn(async move {
+            let mut output = output.lock().await;
+            let output =
+                output.as_mut().ok_or_else(|| Error::Protocol("Plugin input is closed.".into()))?;
+
+            output.write_all(&frame).await?;
+            output.flush().await?;
+
+            Ok(())
+        });
+
+        written.await.map_err(|error| Error::Protocol(format!("Plugin write failed: {error}.")))?
     }
 
     /// Calls the plugin within LIMIT, as `Process::call_full_timeout_async` does, forwarding
