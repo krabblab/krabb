@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::plugin::{Line, Tag, diagnostic, named_call};
+use crate::plugin::{Line, Tag, named_call, prefixed};
 
 tokio::task_local! {
     static LABEL: String;
@@ -40,6 +40,9 @@ fn plugin(concurrent: bool) -> Line {
     let line = Line::start(BufReader::new(host_read), host_write, concurrent);
 
     line.tag_calls(Arc::new(|| LABEL.try_with(|label| Arc::new(label.clone()) as Tag).ok()));
+
+    // Wide enough that a slow runner never ages a just-ended call out mid-test.
+    line.widen(Duration::from_secs(30));
 
     line
 }
@@ -135,11 +138,25 @@ async fn untagged_lines_and_unknown_calls_get_no_tag() {
 
 #[test]
 fn diagnostics_name_their_call_only_when_there_is_one() {
-    assert_eq!(diagnostic(Some(42), "slow reply"), "[call 42] slow reply");
-    assert_eq!(diagnostic(None, "slow reply"), "slow reply");
+    assert_eq!(prefixed(Some(42), "slow reply"), "[call 42] slow reply");
+    assert_eq!(prefixed(None, "slow reply"), "slow reply");
 
     assert_eq!(named_call("[call 42] slow reply"), (Some(42), "slow reply"));
     assert_eq!(named_call("slow reply"), (None, "slow reply"));
     assert_eq!(named_call("[call x] slow reply"), (None, "[call x] slow reply"));
     assert_eq!(named_call("[call 42]"), (None, "[call 42]"));
+}
+
+#[tokio::test]
+async fn a_finished_call_stops_owning_lines_after_the_grace_period() {
+    let line = plugin(false);
+
+    line.widen(Duration::ZERO);
+
+    greet(&line).await;
+    generate(&line, 2, "done").await;
+
+    tokio::time::sleep(Duration::from_millis(5)).await;
+
+    assert!(line.tag_of(None).is_none());
 }

@@ -349,6 +349,9 @@ pub(crate) fn capture_plugin_stderr(
     tokio::spawn(async move {
         let mut pending = Vec::new();
 
+        // The call a line split at the limit named, so its later pieces keep it.
+        let mut continued = None;
+
         while let Some(chunk) = stderr.recv().await {
             for byte in &chunk {
                 if pending.len() < DIAGNOSTIC_LIMIT {
@@ -356,21 +359,30 @@ pub(crate) fn capture_plugin_stderr(
                 }
 
                 if *byte == b'\n' || pending.len() == DIAGNOSTIC_LIMIT {
-                    log_plugin_diagnostic(&plugin, &line, &pending);
+                    let call = log_plugin_diagnostic(&plugin, &line, &pending, continued);
+
+                    continued = (*byte != b'\n').then_some(call).flatten();
                     pending.clear();
                 }
             }
         }
 
         if !pending.is_empty() {
-            log_plugin_diagnostic(&plugin, &line, &pending);
+            log_plugin_diagnostic(&plugin, &line, &pending, continued);
         }
     });
 }
 
-fn log_plugin_diagnostic(plugin: &str, line: &krabb_core::plugin::Line, bytes: &[u8]) {
+/// Logs one stderr line, returning the call it named, or CONTINUED for the rest of a split line.
+fn log_plugin_diagnostic(
+    plugin: &str,
+    line: &krabb_core::plugin::Line,
+    bytes: &[u8],
+    continued: Option<u64>,
+) -> Option<u64> {
     let text = String::from_utf8_lossy(bytes);
-    let (call, text) = krabb_core::plugin::named_call(text.trim());
+    let (named, text) = krabb_core::plugin::named_call(text.trim());
+    let call = named.or(continued);
     let diagnostic = redact_diagnostic(text);
 
     let span = line.tag_of(call).and_then(|tag| tag.downcast_ref::<tracing::Span>().cloned());
@@ -379,6 +391,8 @@ fn log_plugin_diagnostic(plugin: &str, line: &krabb_core::plugin::Line, bytes: &
         Some(span) => span.in_scope(|| tracing::debug!(plugin, diagnostic, "Plugin stderr.")),
         None => tracing::debug!(plugin, diagnostic, "Plugin stderr."),
     }
+
+    call
 }
 
 pub(crate) async fn load_plugin(

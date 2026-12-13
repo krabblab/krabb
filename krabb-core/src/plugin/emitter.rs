@@ -37,8 +37,8 @@ impl Emitter {
     }
 
     /// MESSAGE as the stderr line `diagnose` writes.
-    pub fn diagnostic(&self, message: impl std::fmt::Display) -> String {
-        diagnostic::diagnostic(self.origin, &message.to_string())
+    pub(crate) fn diagnostic(&self, message: impl std::fmt::Display) -> String {
+        diagnostic::prefixed(self.origin, &message.to_string())
     }
 
     pub async fn event(&mut self, event: Value) -> Result<()> {

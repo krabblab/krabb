@@ -149,9 +149,8 @@ grep 'task-12' "$KRABB_HOME/logs/2026-12-12.log"
 jq 'select(.task == "task-12" or .delivery == "telegram-482")' "$KRABB_HOME/logs/2026-12-12.jsonl"
 ```
 
-Plugins' own stderr lines carry the plugin's name, and the task or delivery ID of the call they
-were written during. A line no single call can own, such as one written while a plugin serves
-two calls at once without naming either, carries only the plugin's name.
+Plugin stderr lines carry the plugin's name. They also carry the task or delivery ID of their
+call, unless two calls could own the line.
 
 > [!NOTE]
 > WebSocket transport internals are always kept out of files and stderr, even at debug

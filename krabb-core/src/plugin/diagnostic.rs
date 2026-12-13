@@ -4,7 +4,7 @@
 const OPEN: &str = "[call ";
 
 /// MESSAGE as one stderr line, naming CALL when there is one.
-pub fn diagnostic(call: Option<u64>, message: &str) -> String {
+pub fn prefixed(call: Option<u64>, message: &str) -> String {
     match call {
         Some(call) => format!("{OPEN}{call}] {message}"),
         None => message.to_owned(),

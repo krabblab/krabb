@@ -55,6 +55,8 @@ struct Routes {
     tagger: Option<Tagger>,
     /// The call that ended last, when, and its tag, for stderr that arrives after the answer.
     last: Option<(u64, std::time::Instant, Tag)>,
+    /// How long `last` still owns stderr: `LATE`, which tests widen to stay apart from timing.
+    late: Option<Duration>,
 }
 
 /// The frames for one call, which stops receiving them when dropped and asks the plugin to
@@ -88,10 +90,11 @@ impl Drop for Frames {
     fn drop(&mut self) {
         let mut routes = lock(&self.routes);
 
-        let ended = routes.calls.iter().position(|(id, _)| *id == self.id);
+        if let Some(index) = routes.calls.iter().position(|(id, _)| *id == self.id) {
+            let tag = routes.calls.remove(index).1.tag;
 
-        if let Some(tag) = ended.and_then(|index| routes.calls.remove(index).1.tag) {
-            routes.last = Some((self.id, std::time::Instant::now(), tag));
+            // An untagged call clears it too, so an older call never claims this call's lines.
+            routes.last = tag.map(|tag| (self.id, std::time::Instant::now(), tag));
         }
 
         routes.requests.retain(|_, call| *call != self.id);
@@ -211,13 +214,15 @@ impl Line {
     /// in flight, or else the call that just ended. A line two calls could own gets none, since
     /// an untagged diagnostic is better than one that points at the wrong call.
     pub fn tag_of(&self, call: Option<u64>) -> Option<Tag> {
-        let routes = lock(&self.routes);
+        let mut routes = lock(&self.routes);
+        let late = routes.late.unwrap_or(LATE);
 
-        let recent = routes
-            .last
-            .as_ref()
-            .filter(|(_, ended, _)| ended.elapsed() <= LATE)
-            .map(|(id, _, tag)| (*id, tag));
+        // Dropped once stale, so a finished task's span does not stay open on an idle plugin.
+        if routes.last.as_ref().is_some_and(|(_, ended, _)| ended.elapsed() > late) {
+            routes.last = None;
+        }
+
+        let recent = routes.last.as_ref().map(|(id, _, tag)| (*id, tag));
 
         if let Some(call) = call {
             let open = routes.calls.iter().find(|(id, _)| *id == call);
@@ -232,6 +237,11 @@ impl Line {
             ([], Some((_, tag))) => Some(tag.clone()),
             _ => None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn widen(&self, late: Duration) {
+        lock(&self.routes).late = Some(late);
     }
 
     /// Whether the plugin's output has ended, so the process needs a restart.

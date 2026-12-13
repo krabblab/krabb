@@ -32,7 +32,7 @@ mod line;
 mod process;
 mod server;
 
-pub use diagnostic::{diagnostic, named_call};
+pub use diagnostic::{named_call, prefixed};
 pub use line::{Line, Tag, Tagger};
 
 pub use server::{

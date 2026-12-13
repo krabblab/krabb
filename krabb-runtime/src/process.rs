@@ -205,6 +205,7 @@ impl Cleanup {
                 Err(_) if process.inner.line().ended() => {
                     process.context.invalidate();
                     process.inner.restart().await?;
+                    process.recapture();
                 }
 
                 Err(_) => {}
@@ -334,6 +335,7 @@ impl Drop for Call {
             if let Some(process) = process.as_mut() {
                 process.context.invalidate();
                 let result = process.inner.restart().await;
+                process.recapture();
 
                 if let Some(containers) = &process.containers {
                     // Retain the request lock and turn until detached commands are gone.
@@ -660,17 +662,22 @@ impl Process {
         self.calls = None;
         let result = self.inner.restart().await;
 
-        if let Some(plugin) = &self.diagnostics
-            && let Some(stderr) = self.inner.take_stderr()
-        {
-            super::launch::capture_plugin_stderr(plugin.clone(), stderr, self.inner.line());
-        }
+        self.recapture();
 
         if let Some(containers) = &self.containers {
             containers.clear().await?;
         }
 
         result
+    }
+
+    /// Logs a restarted plugin's stderr again, through its new line, on every restart path.
+    fn recapture(&mut self) {
+        if let Some(plugin) = &self.diagnostics
+            && let Some(stderr) = self.inner.take_stderr()
+        {
+            super::launch::capture_plugin_stderr(plugin.clone(), stderr, self.inner.line());
+        }
     }
 
     /// Stops the process but keeps its image, so a failed replacement can restart it.
