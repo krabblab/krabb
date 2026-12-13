@@ -211,9 +211,13 @@ Krabb is free, and it stays that way, but keeping it going is not. CI runners fo
 platform, the real hardware each release is measured on, the domain, and the hosting all
 cost money every month, and so does the time of the people who build and maintain it.
 
-If Krabb is useful to you or your organization, please consider sponsoring it. Sponsorship
-keeps releases steady, pays for testing on more hardware, and lets the people behind Krabb
-keep working on it without worrying about its costs.
+If Krabb gives you or your organization something of value, please consider giving a little
+back to the people who made it. Open source lives on that exchange: you gave us your trust
+by running Krabb, and sponsoring is how that trust keeps it going. It keeps releases steady,
+pays for testing on more hardware, and lets the people behind Krabb keep working on it
+without worrying about its costs.
+
+There is no amount too small. Even a single dollar is a lot for us, and every sponsor counts.
 
 - [GitHub Sponsors](https://github.com/sponsors/airscripts)
 - [Ko-fi](https://ko-fi.com/airscript)
