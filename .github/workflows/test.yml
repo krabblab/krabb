@@ -156,7 +156,10 @@ jobs:
         env:
           KRABB_COVERAGE_PACKAGE_MIN: ${{ matrix.coverage_package_min }}
           KRABB_COVERAGE_RUNTIME_MIN: ${{ matrix.coverage_runtime_min }}
-          KRABB_COVERAGE_BADGE: ${{ matrix.badge && 'coverage.json' || '' }}
+          # Only main publishes the badge, so other runs skip its extra reports.
+          KRABB_COVERAGE_BADGE: >-
+            ${{ matrix.badge && github.event_name == 'push' && github.ref == 'refs/heads/main'
+            && 'coverage.json' || '' }}
 
         run: bash krabb-scripts/coverage.sh "${{ matrix.coverage_profile }}"
 

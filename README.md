@@ -94,10 +94,8 @@ each one needs, and where Krabb keeps its data.
 
 ## For Agents
 
-Rather not set it up by hand? Paste this into Claude Code, Codex, or another coding agent
-that can run commands. It installs Krabb, runs every step that needs no secret, and leaves
-each API key and token for you to type in your own terminal, so none of them pass through
-the chat. An agent can also fetch the same prompt itself, with
+Rather not set it up by hand? Paste this prompt into Claude Code, Codex, or another coding
+agent; it keeps every API key and token out of the chat. An agent can also fetch it with
 `curl -fsSL https://krabb.sh/agents.txt` or, on Windows, `irm https://krabb.sh/agents.txt`.
 
 ```text
@@ -107,17 +105,19 @@ machine. Follow these rules:
 1. Read https://krabb.sh/llms.txt first for how Krabb works.
 2. Fetch the installer (https://krabb.sh/install.sh, or install.ps1 on Windows),
    read it, tell me in two lines what it does, then run it.
-3. Ask me which security preset I want: restricted (the default, Krabb only
-   chats) or standard (it may edit files in its workspace and asks before
-   anything else). Then run `krabb init home preset --preset <my choice>`.
+3. Ask me which security preset I want: restricted (the safest: Krabb only
+   chats) or standard (the owner's default: it may edit files in its workspace
+   and asks before anything else). Then run
+   `krabb init home preset --preset <my choice>`.
 4. Never ask me for an API key, a bot token, or any other secret in this chat.
-   Setup reads secrets only from a real terminal, so tell me to run
-   `krabb init provider channel service` in my own terminal, where I pick a
-   provider and a channel and type their keys. Wait until I say it is done.
+   Setup reads secrets only from a real terminal, so tell me to run `krabb init`
+   in my own terminal. It skips the steps already done and asks me for a
+   provider, a personality, a channel, and the background service. Wait until I
+   say it is done.
 5. Run `krabb doctor` and `krabb status`, and explain any problem with the next
    step they name.
-6. If I chose Terminal, send a test message with `krabb tui --once "Hello"` and
-   show me the reply.
+6. If I chose Terminal and `krabb status` shows the service running, send a test
+   message with `krabb tui --once "Hello"` and show me the reply.
 
 Do not change files outside what the installer and `krabb init` create.
 ```

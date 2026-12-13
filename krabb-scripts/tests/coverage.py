@@ -192,13 +192,17 @@ exit 0
         self.assertIn('No selected package has a coverage gate', result.stdout)
         self.assertFalse((self.root / 'calls').exists())
 
-    def summarizing_cargo(self, fail=''):
+    def summarizing_cargo(self, fail='', unreadable=''):
         """A cargo that passes each gate and reports 10 lines per package, 9 of them covered."""
+
         cargo = self.root / 'cargo fixture'
 
         cargo.write_text(f'''#!/usr/bin/env bash
 printf '%s\\n' "$*" >> calls
 if [[ -n "{fail}" && "$*" == *"-p {fail}"* && "$*" != *report* ]]; then
+    exit 1
+fi
+if [[ -n "{unreadable}" && "$*" == *"report"*"-p {unreadable} "* ]]; then
     exit 1
 fi
 while (( $# )); do
@@ -222,11 +226,13 @@ done
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
         badge = json.loads((self.root / 'coverage.json').read_text())
+
         reports = [line for line in (self.root / 'calls').read_text().splitlines()
                    if line.startswith('llvm-cov report')]
 
         self.assertEqual(badge, {'schemaVersion': 1, 'label': 'Coverage', 'message': '90.0%',
                                  'color': 'brightgreen'})
+
         self.assertIn('-p krabb-test --output-path', reports[-1])
         self.assertTrue(all('--exclude-from-report' not in line for line in reports))
 
@@ -244,6 +250,16 @@ done
         failed = self.run_command(['bash', str(SCRIPT), 'full'])
 
         self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
+        self.assertFalse((self.root / 'coverage.json').exists())
+
+    def test_a_report_that_cannot_be_read_drops_the_badge_but_keeps_the_gates(self):
+        self.summarizing_cargo(unreadable='krabb-core')
+
+        result = self.run_command(['bash', str(SCRIPT), 'full'])
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Dropping the badge: krabb-core', result.stderr)
+        self.assertIn('All package tests and coverage gates passed.', result.stdout)
         self.assertFalse((self.root / 'coverage.json').exists())
 
 

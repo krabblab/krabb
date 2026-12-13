@@ -55,7 +55,7 @@ function pieces(command: string): { parts: string[]; tail: string } {
                     data-copy-icon
                     data-copied="Copied"
                     data-fallback="Press Ctrl+C to copy"
-                    aria-label={'windows' in entry ? 'Copy the command that fetches the setup prompt for your coding agent' : `Copy the ${entry.label} install command`}
+                    aria-label={entry.key === 'agent' ? 'Copy the command that fetches the setup prompt for your coding agent' : `Copy the ${entry.label} install command`}
                 >
                     <span class="icon-copy"><Icon name="copy" size={18} /></span>
                     <span class="icon-done"><Icon name="check" size={18} /></span>

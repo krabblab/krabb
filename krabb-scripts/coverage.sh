@@ -139,9 +139,11 @@ for package in "${packages[@]}"; do
     if "$cargo_command" llvm-cov clean --workspace --locked && \
         "$cargo_command" llvm-cov --no-fail-fast --fail-under-lines "$threshold" \
         --locked "${package_args[@]}"; then
-        if [[ -n "$summaries" ]]; then
-            "$cargo_command" llvm-cov report --json --summary-only --locked -p "$package" \
-                --output-path "$summaries/$package.json"
+        # A badge that cannot be counted is dropped; it must never stop the gates themselves.
+        if [[ -n "$summaries" ]] && ! "$cargo_command" llvm-cov report --json --summary-only \
+            --locked -p "$package" --output-path "$summaries/$package.json"; then
+            printf '[coverage] Dropping the badge: %s could not be summarized.\n' "$package" >&2
+            summaries=
         fi
 
         continue
@@ -180,10 +182,12 @@ for summary in summaries:
     covered += lines['covered']
 
 percent = 100 * covered / count if count else 0.0
-color = 'brightgreen' if percent >= 90 else 'green' if percent >= 80 else 'yellow' if percent >= 70 else 'red'
+colors = [(90, 'brightgreen'), (80, 'green'), (70, 'yellow'), (0, 'red')]
+color = next(name for floor, name in colors if percent >= floor)
+endpoint = {'schemaVersion': 1, 'label': 'Coverage', 'message': f'{percent:.1f}%', 'color': color}
 
 with open(badge, 'w', encoding='utf-8') as file:
-    json.dump({'schemaVersion': 1, 'label': 'Coverage', 'message': f'{percent:.1f}%', 'color': color}, file)
+    json.dump(endpoint, file)
     file.write('\n')
 
 print(f'[coverage] Workspace line coverage: {percent:.1f}% ({covered} of {count} lines).')
