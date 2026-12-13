@@ -59,7 +59,7 @@ function codeBlock(pre: Element): Element {
 /** Back-to-back shell and PowerShell blocks become the design's platform tabs. */
 function platformTabs(unix: Element, windows: Element, id: number): Element {
     const tabs = [
-        { key: 'unix', label: 'Linux and macOS', pre: unix },
+        { key: 'unix', label: 'Linux/macOS', pre: unix },
         { key: 'win', label: 'Windows', pre: windows },
     ];
 

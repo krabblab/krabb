@@ -165,7 +165,7 @@ test.describe('keyboard', () => {
         await expect(page.locator('#hero-install-agent-panel .cmd')).toHaveText('irm https://krabb.sh/agents.txt');
     });
 
-    test('macOS and Linux visitors land on the Linux and macOS tab', async ({ page }) => {
+    test('macOS and Linux visitors land on the Linux/macOS tab', async ({ page }) => {
         await page.addInitScript(() => {
             Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
             Object.defineProperty(navigator, 'userAgentData', { get: () => ({ platform: 'macOS' }) });

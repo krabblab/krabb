@@ -3,7 +3,7 @@
 export const install = [
     {
         key: 'unix',
-        label: 'Linux and macOS',
+        label: 'Linux/macOS',
         command: 'curl -fsSL https://krabb.sh/install.sh | sh',
     },
     {
