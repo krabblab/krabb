@@ -182,8 +182,8 @@ Retained media is bounded to 64 MiB and 1,024 files per media folder. Storage ch
 retained attachment references, and host state stays under `data/`.
 
 A retained attachment that no conversation, queued message, task, or deferred message names
-any longer is removed after the next save, in each workspace a conversation uses, so deleting
-chats frees room for new attachments. Krabb removes only the files it named itself and never
+any longer is removed after the next save, in every workspace that holds attachments, even
+one whose last conversation was deleted, so deleting chats frees room for new attachments. Krabb removes only the files it named itself and never
 follows a link.
 
 ## Schedules

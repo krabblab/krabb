@@ -67,6 +67,11 @@ impl Ownership {
             .filter_map(|(path, owner)| path.to_str().map(|path| (path, owner.as_str())))
     }
 
+    /// Every workspace the catalog holds entries for, including ones no conversation uses now.
+    pub fn roots(&self) -> impl Iterator<Item = &Path> {
+        self.catalog.roots.keys().map(Path::new)
+    }
+
     pub fn owner(&self, path: &Path) -> Option<&str> {
         self.catalog.roots.get(&self.root)?.get(path).map(String::as_str)
     }
