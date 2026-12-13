@@ -126,6 +126,10 @@ make build
 
 This keeps action-flow debugging separate from normal implementation checks.
 
+`make test`, `make coverage`, and `make precommit` run tests inside a scratch
+temporary directory that is removed afterwards; a bare `cargo test` leaves test
+folders in the system temporary directory.
+
 On GitHub, `main.yml` runs Changes, then Check (formatting, spacing, loops,
 Clippy on the minimum Rust version, documentation, and the Windows GNU target)
 beside Agentskill and Security. Test then runs on six targets, and Build
@@ -211,6 +215,9 @@ Steps 1 and 3 rewrite `next`, which its branch rules allow only to maintainers.
   modules or comments that merely restate code.
 - Add deterministic tests and documentation for public behavior, permissions,
   and protocol changes.
+- After changing a command, its arguments, or its help, run `make reference` to rewrite
+  the [Command Reference](krabb-docs/reference.md). A test fails while the page is out of
+  date.
 - Make tests wait for the event they need, such as a change signal or a file a fixture
   writes, never for a fixed sleep. Bound each wait generously, as `PATIENCE` does in
   `krabb-runtime`: coverage builds and loaded runners can be many times slower, and a

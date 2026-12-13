@@ -4,6 +4,17 @@ Brand assets for Krabb and Krabblab. `brand/svg/` holds the sources and `brand/p
 raster exports. `mascot/` holds Pinch, the Krabb mascot, in each of its twelve moods. See
 [DESIGN.md](../DESIGN.md) for when to use each file and for the brand and mascot rules.
 
+## README Demos
+
+`readme/` holds the animated demos the README shows. Add them unchanged: optimizers such as
+SVGO can break their animations and embedded fonts.
+
+| Demo | File |
+| --- | --- |
+| Talking with Krabb on Telegram | `readme/krabb-telegram.svg` |
+| Installing Krabb and its help | `readme/krabb-install.svg` |
+| The six steps of `krabb init` | `readme/krabb-init.svg` |
+
 ## Mascot
 
 The site's Pinch component draws these files; regenerate them with `pnpm mascot` in

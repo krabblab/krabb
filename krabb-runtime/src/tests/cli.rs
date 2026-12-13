@@ -579,6 +579,8 @@ fn cli_parses_completion_shells_and_generates_commands() {
         assert!(output.contains("setup"), "plugin setup missing from {name} completion");
         assert!(output.contains("worktree"), "worktree missing from {name} completion");
         assert!(output.contains("no-activate"), "setup options missing from {name} completion");
+        assert!(output.contains("session"), "session missing from {name} completion");
+        assert!(output.contains("delivery"), "delivery missing from {name} completion");
     }
 
     assert!(Cli::try_parse_from(["krabb", "completion", "nu"]).is_err());
