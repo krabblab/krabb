@@ -24,7 +24,7 @@ function pieces(command: string): { parts: string[]; tail: string } {
 }
 ---
 <div class="install" data-tabs data-code>
-    <div class="install-bar js-only" role="tablist" aria-label="Platform">
+    <div class="install-bar js-only" role="tablist" aria-label="How to install">
         {install.map((entry, index) => (
             <button
                 type="button"
@@ -46,9 +46,27 @@ function pieces(command: string): { parts: string[]; tail: string } {
         >
             <p class="tab-label">{entry.label}</p>
             <div class="install-row">
-                <span class="prompt" aria-hidden="true">›</span>
-                <code class="cmd">{pieces(entry.command).parts.map((part, index) => <>{index > 0 && <wbr />}{part}</>)}{pieces(entry.command).tail && <>{' '}<span class="keep">{pieces(entry.command).tail}</span></>}</code>
-                <button type="button" class="copy install-copy" data-copy data-copy-icon data-copied="Copied" data-fallback="Press Ctrl+C to copy" aria-label={`Copy the ${entry.label} install command`}>
+                {'prompt' in entry ? (
+                    <>
+                        <span class="prompt" aria-hidden="true">✦</span>
+                        <p class="cmd">{entry.command}</p>
+                    </>
+                ) : (
+                    <>
+                        <span class="prompt" aria-hidden="true">›</span>
+                        <code class="cmd">{pieces(entry.command).parts.map((part, index) => <>{index > 0 && <wbr />}{part}</>)}{pieces(entry.command).tail && <>{' '}<span class="keep">{pieces(entry.command).tail}</span></>}</code>
+                    </>
+                )}
+                <button
+                    type="button"
+                    class="copy install-copy"
+                    data-copy
+                    data-copy-icon
+                    data-copy-url={'prompt' in entry ? entry.prompt : undefined}
+                    data-copied="Copied"
+                    data-fallback="Press Ctrl+C to copy"
+                    aria-label={'prompt' in entry ? 'Copy the setup prompt for your coding agent' : `Copy the ${entry.label} install command`}
+                >
                     <span class="icon-copy"><Icon name="copy" size={18} /></span>
                     <span class="icon-done"><Icon name="check" size={18} /></span>
                 </button>
@@ -84,6 +102,17 @@ function pieces(command: string): { parts: string[]; tail: string } {
         font-weight: 600;
         cursor: var(--cursor-pointer);
         transition: color .2s ease, box-shadow .25s ease;
+    }
+
+    /* Three tabs do not fit one line on the narrowest phones, so they share it and wrap. */
+    @media (max-width: 26rem) {
+        .install-bar [role="tab"] {
+            flex: 1 1 0;
+            min-width: 0;
+            padding: .5rem;
+            white-space: normal;
+            line-height: 1.25;
+        }
     }
 
     .install-bar [role="tab"]:focus-visible {
@@ -127,6 +156,12 @@ function pieces(command: string): { parts: string[]; tail: string } {
 
     .keep {
         white-space: nowrap;
+    }
+
+    /* The agent tab describes what its button copies, so it reads as text, not a command. */
+    p.cmd {
+        margin: 0;
+        font-family: var(--font-body);
     }
 
     .install-copy {

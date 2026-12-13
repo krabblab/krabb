@@ -123,6 +123,18 @@ test.describe('keyboard', () => {
         await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('install.ps1 | iex');
     });
 
+    test('copies the whole agent setup prompt from the For Agents tab', async ({ page, context }) => {
+        await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+        await page.goto('/');
+        await page.locator('#hero-install-agent').click();
+        await page.locator('#hero-install-agent-panel button[data-copy]').click();
+
+        const copied = () => page.evaluate(() => navigator.clipboard.readText());
+
+        await expect.poll(copied).toContain('Install and set up Krabb');
+        expect(await copied()).toContain('Do not change files outside');
+    });
+
     test('copies the PowerShell block from a docs Windows tab', async ({ page, context }) => {
         await context.grantPermissions(['clipboard-read', 'clipboard-write']);
         await page.goto('/docs/workflows/');

@@ -11,6 +11,12 @@ export const install = [
         label: 'Windows',
         command: 'irm https://krabb.sh/install.ps1 | iex',
     },
+    {
+        key: 'agent',
+        label: 'For Agents',
+        command: 'Copy the setup prompt, then paste it into your coding agent.',
+        prompt: '/agents.txt',
+    },
 ] as const;
 
 export const stats = [

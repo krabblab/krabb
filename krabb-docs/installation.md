@@ -5,6 +5,7 @@ Install Krabb, set it up, and send your first message.
 ## Table Of Contents
 
 - [Before You Start](#before-you-start)
+- [Set Up With An Agent](#set-up-with-an-agent)
 - [Install](#install)
 - [Set Up](#set-up)
 - [Say Hello](#say-hello)
@@ -16,7 +17,8 @@ Install Krabb, set it up, and send your first message.
 You need:
 
 - Linux, macOS, or Windows, on x86_64 or ARM64. A Raspberry Pi works too, as
-  [Single-Board Computers](single-board-computers.md) shows.
+  [Single-Board Computers](single-board-computers.md) shows. A platform is experimental
+  until its row in [Compatibility](../COMPATIBILITY.md) is complete.
 - A model for Krabb to think with. Pick one now:
 
 | You Have | Choose In Setup | Setup Asks For |
@@ -30,11 +32,45 @@ You need:
 - Optionally, a chat app to talk in. The terminal needs nothing. For Telegram, Discord,
   Slack, WhatsApp, or Signal, create the bot or account first, as
   [Channels](providers.md#channels) shows for each one.
+- Any software your choices need, since Krabb does not install it: Ollama or another local
+  server for local models, the Codex CLI for Codex sign-in, `signal-cli` for Signal, and
+  Docker or Podman for sandboxed shell commands.
 
 > [!TIP]
 > If you are unsure, take a hosted provider: it needs only a key and runs on any machine. A
 > local model keeps conversations at home but needs the memory and CPU in
 > [Resources](resources.md).
+
+## Set Up With An Agent
+
+Rather not set it up by hand? Paste this into Claude Code, Codex, or another coding agent
+that can run commands. It installs Krabb, runs every step that needs no secret, and leaves
+each API key and token for you to type in your own terminal, so none of them pass through
+the chat.
+
+```text
+Install and set up Krabb (https://krabb.sh), a self-hosted agent runtime, on this
+machine. Follow these rules:
+
+1. Read https://krabb.sh/llms.txt first for how Krabb works.
+2. Fetch the installer (https://krabb.sh/install.sh, or install.ps1 on Windows),
+   read it, tell me in two lines what it does, then run it.
+3. Ask me which security preset I want: restricted (the default, Krabb only
+   chats) or standard (it may edit files in its workspace and asks before
+   anything else). Then run `krabb init home preset --preset <my choice>`.
+4. Never ask me for an API key, a bot token, or any other secret in this chat.
+   Setup reads secrets only from a real terminal, so tell me to run
+   `krabb init provider channel service` in my own terminal, where I pick a
+   provider and a channel and type their keys. Wait until I say it is done.
+5. Run `krabb doctor` and `krabb status`, and explain any problem with the next
+   step they name.
+6. If I chose Terminal, send a test message with `krabb tui --once "Hello"` and
+   show me the reply.
+
+Do not change files outside what the installer and `krabb init` create.
+```
+
+To set it up yourself, follow the steps below.
 
 ## Install
 
@@ -63,10 +99,29 @@ krabb version
 > `~/.zshrc` or `~/.bashrc`, then open a new terminal. On Windows, the installer adds it for
 > you.
 
-> [!NOTE]
-> Krabb's Windows build is not code-signed, so Windows 11's Smart App Control blocks it, and
-> the installer stops on a PC where it is on. Use Krabb in WSL with the Linux command above,
-> or on a PC where Smart App Control is off (Windows Security, App & browser control).
+### Smart App Control
+
+Krabb's Windows build is not code-signed yet, so Windows 11's Smart App Control blocks it,
+and the installer stops on a PC where it is on. Use Krabb in WSL with the Linux command
+above, or on a PC where Smart App Control is off (Windows Security, App & browser control).
+
+### Manual Download
+
+To install without running a script, download the archive for your platform from
+[GitHub Releases](https://github.com/krabblab/krabb/releases) and follow
+[Manual Download](workflows.md#manual-download). Archives are named
+`krabb-core-v<version>-<target>`, with these targets:
+
+- Linux: `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` (`.tar.gz`)
+- macOS: `x86_64-apple-darwin`, `aarch64-apple-darwin` (`.tar.gz`)
+- Windows: `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc` (`.zip`)
+
+### Updates And Pinned Installs
+
+Once Krabb is installed, update it with `krabb update`; the installer refuses to install
+over it. A clean install starts with [uninstalling](workflows.md#uninstall), which keeps
+your home. To install one exact release, as in CI, use its
+[pinned installer](workflows.md#pinned-installs).
 
 ## Set Up
 
@@ -135,3 +190,4 @@ krabb doctor
 | Add another provider or channel | [Providers](providers.md) |
 | Decide what Krabb may do | [Safety](safety.md) and [Access](access.md) |
 | Learn every command | [Commands](commands.md) |
+| See where Krabb keeps its data | [Storage](storage.md) |

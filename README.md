@@ -102,11 +102,13 @@ machine. Follow these rules:
 1. Read https://krabb.sh/llms.txt first for how Krabb works.
 2. Fetch the installer (https://krabb.sh/install.sh, or install.ps1 on Windows),
    read it, tell me in two lines what it does, then run it.
-3. Run `krabb init home preset --preset standard --yes`.
+3. Ask me which security preset I want: restricted (the default, Krabb only
+   chats) or standard (it may edit files in its workspace and asks before
+   anything else). Then run `krabb init home preset --preset <my choice>`.
 4. Never ask me for an API key, a bot token, or any other secret in this chat.
-   Setup reads secrets only from a real terminal. Ask me which provider and
-   channel I want, then tell me to run `krabb init provider channel service`
-   in my own terminal, and wait until I say it is done.
+   Setup reads secrets only from a real terminal, so tell me to run
+   `krabb init provider channel service` in my own terminal, where I pick a
+   provider and a channel and type their keys. Wait until I say it is done.
 5. Run `krabb doctor` and `krabb status`, and explain any problem with the next
    step they name.
 6. If I chose Terminal, send a test message with `krabb tui --once "Hello"` and
