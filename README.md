@@ -1,8 +1,8 @@
 # Krabb
 
 [![Checks](https://img.shields.io/github/actions/workflow/status/krabblab/krabb/main.yml?branch=main&label=Checks)](https://github.com/krabblab/krabb/actions/workflows/main.yml?query=branch%3Amain)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-1E2327.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/rust-2024-FF6F2C.svg)](https://www.rust-lang.org/)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-1E2327.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-2024-FF6F2C.svg)](https://www.rust-lang.org/)
 
 ![Krabb: a self-hostable, open-source agent runtime and OS](krabb-assets/brand/png/krabb-social-preview-coral-1280x640.png)
 
