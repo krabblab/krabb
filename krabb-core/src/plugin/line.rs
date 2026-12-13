@@ -8,11 +8,23 @@ use super::*;
 /// never holds up the other calls on the line.
 const WAITING: usize = 1_024;
 
-/// Where a call's frames go, and how many of them it has not read yet.
+/// How long after a call ends its plugin's stderr is still attributed to it, since stderr is
+/// read apart from the answer and a line written just before answering can arrive after it.
+const LATE: Duration = Duration::from_millis(500);
+
+/// What the host attaches to each call when it opens, such as the task it belongs to, so the
+/// plugin's stderr lines can be traced back to that call.
+pub type Tag = Arc<dyn std::any::Any + Send + Sync>;
+
+/// Makes the tag of each call as it opens, on the task that makes the call.
+pub type Tagger = Arc<dyn Fn() -> Option<Tag> + Send + Sync>;
+
+/// Where a call's frames go, how many of them it has not read yet, and its tag.
 #[derive(Clone)]
 struct Sender {
     frames: mpsc::UnboundedSender<Value>,
     unread: Arc<AtomicUsize>,
+    tag: Option<Tag>,
 }
 
 /// The key a plugin that runs calls in parallel adds to each event and host request, naming the
@@ -39,6 +51,10 @@ struct Routes {
     requests: BTreeMap<u64, u64>,
     /// Why the plugin's output ended, once it has.
     ended: Option<String>,
+    /// Makes each new call's tag, once the host asks for tags.
+    tagger: Option<Tagger>,
+    /// The call that ended last, when, and its tag, for stderr that arrives after the answer.
+    last: Option<(u64, std::time::Instant, Tag)>,
 }
 
 /// The frames for one call, which stops receiving them when dropped and asks the plugin to
@@ -72,7 +88,12 @@ impl Drop for Frames {
     fn drop(&mut self) {
         let mut routes = lock(&self.routes);
 
-        routes.calls.retain(|(id, _)| *id != self.id);
+        let ended = routes.calls.iter().position(|(id, _)| *id == self.id);
+
+        if let Some(tag) = ended.and_then(|index| routes.calls.remove(index).1.tag) {
+            routes.last = Some((self.id, std::time::Instant::now(), tag));
+        }
+
         routes.requests.retain(|_, call| *call != self.id);
 
         if self.done || routes.ended.is_some() {
@@ -140,8 +161,9 @@ impl Line {
 
         let (frames, receiver) = mpsc::unbounded_channel();
         let unread = Arc::new(AtomicUsize::new(0));
+        let tag = routes.tagger.as_ref().and_then(|tagger| tagger());
 
-        routes.calls.push((id, Sender { frames, unread: Arc::clone(&unread) }));
+        routes.calls.push((id, Sender { frames, unread: Arc::clone(&unread), tag }));
 
         Ok(Frames {
             id,
@@ -178,6 +200,38 @@ impl Line {
         Cfut: Future<Output = Result<Response>>,
     {
         self.exchange(request, Some(limit), note, move |request, _| call(request), inbound).await
+    }
+
+    /// Tags every call opened from now on with what TAGGER makes on the calling task.
+    pub fn tag_calls(&self, tagger: Tagger) {
+        lock(&self.routes).tagger = Some(tagger);
+    }
+
+    /// The tag of the call a stderr line belongs to: the call it names, or else the only call
+    /// in flight, or else the call that just ended. A line two calls could own gets none, since
+    /// an untagged diagnostic is better than one that points at the wrong call.
+    pub fn tag_of(&self, call: Option<u64>) -> Option<Tag> {
+        let routes = lock(&self.routes);
+
+        let recent = routes
+            .last
+            .as_ref()
+            .filter(|(_, ended, _)| ended.elapsed() <= LATE)
+            .map(|(id, _, tag)| (*id, tag));
+
+        if let Some(call) = call {
+            let open = routes.calls.iter().find(|(id, _)| *id == call);
+            let open = open.and_then(|(_, sender)| sender.tag.clone());
+
+            return open
+                .or_else(|| recent.filter(|(id, _)| *id == call).map(|(_, tag)| tag.clone()));
+        }
+
+        match (routes.calls.as_slice(), recent) {
+            ([(_, only)], None) => only.tag.clone(),
+            ([], Some((_, tag))) => Some(tag.clone()),
+            _ => None,
+        }
     }
 
     /// Whether the plugin's output has ended, so the process needs a restart.

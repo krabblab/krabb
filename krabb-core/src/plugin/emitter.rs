@@ -30,6 +30,17 @@ impl Emitter {
         params
     }
 
+    /// Writes MESSAGE to stderr, naming the host call this emitter serves when the host asked
+    /// for parallel calls, so the host logs it with that call's task or delivery.
+    pub fn diagnose(&self, message: impl std::fmt::Display) {
+        eprintln!("{}", self.diagnostic(message));
+    }
+
+    /// MESSAGE as the stderr line `diagnose` writes.
+    pub fn diagnostic(&self, message: impl std::fmt::Display) -> String {
+        diagnostic::diagnostic(self.origin, &message.to_string())
+    }
+
     pub async fn event(&mut self, event: Value) -> Result<()> {
         if self.events.fetch_add(1, Ordering::Relaxed) >= EVENTS {
             return Err(Error::Limit("plugin emitted too many events".into()));
