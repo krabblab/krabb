@@ -639,17 +639,24 @@ fn plugin_uninstall_ids_require_unique_valid_identifiers() {
 #[test]
 fn failures_without_their_own_next_action_point_to_debug_output() {
     assert_eq!(
-        super::super::conclude("Session was not found.".into()),
+        super::super::conclude("Session was not found.".into(), None),
         "Session was not found.\nRun the command again as `krabb --debug <command>` for details."
     );
 
     let own = "Plugin echo is not installed.\nInstall it with `krabb plugin install echo`.";
 
-    assert_eq!(super::super::conclude(own.into()), own);
+    assert_eq!(super::super::conclude(own.into(), None), own);
 
     let link = "The release is broken.\nReport it at https://github.com/krabblab/krabb/issues.";
 
-    assert_eq!(super::super::conclude(link.into()), link);
+    assert_eq!(super::super::conclude(link.into(), None), link);
+
+    // A known kind of failure ends with its own step instead of the generic one.
+
+    assert_eq!(
+        super::super::conclude("The key is invalid.".into(), Some("Sign in again.")),
+        "The key is invalid.\nSign in again."
+    );
 }
 
 #[test]

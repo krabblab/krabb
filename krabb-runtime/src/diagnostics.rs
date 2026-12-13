@@ -31,10 +31,15 @@ pub(crate) fn acts(line: &str) -> bool {
     line.contains('`') || line.contains("https://")
 }
 
-/// A failure that names no next action of its own ends with the generic one.
-pub(crate) fn conclude(message: String) -> String {
+/// A failure that names no next action of its own ends with NEXT, the step its kind calls
+/// for, or else with the generic one.
+pub(crate) fn conclude(message: String, next: Option<&str>) -> String {
     if message.lines().last().is_some_and(acts) {
         return message;
+    }
+
+    if let Some(next) = next {
+        return format!("{message}\n{next}");
     }
 
     // Right after `krabb`, the flag works for plugin commands too, which take their own options.
