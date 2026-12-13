@@ -1,12 +1,12 @@
 # Krabb
 
+[![Release](https://img.shields.io/github/v/release/krabblab/krabb?label=Release&color=B8480B)](https://github.com/krabblab/krabb/releases)
 [![Checks](https://img.shields.io/github/actions/workflow/status/krabblab/krabb/main.yml?branch=main&label=Checks)](https://github.com/krabblab/krabb/actions/workflows/main.yml?query=branch%3Amain)
 [![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrabblab%2Fkrabb%2Fbadges%2Fcoverage.json)](https://github.com/krabblab/krabb/actions/workflows/main.yml?query=branch%3Amain)
-[![Release](https://img.shields.io/github/v/release/krabblab/krabb?label=Release&color=FF6F2C)](https://github.com/krabblab/krabb/releases)
 [![Docs](https://img.shields.io/badge/Docs-krabb.sh-1E2327)](https://krabb.sh/docs/)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-1E2327.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/Rust-2024-FF6F2C.svg)](https://www.rust-lang.org/)
-[![Sponsor](https://img.shields.io/badge/Sponsor-%E2%99%A5-FF6F2C)](https://github.com/sponsors/airscripts)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-1E2327)](LICENSE)
+[![Rust: 2024](https://img.shields.io/badge/Rust-2024-1E2327)](https://www.rust-lang.org/)
+[![Sponsor: Give Back](https://img.shields.io/badge/Sponsor-Give%20Back-B8480B)](https://github.com/sponsors/airscripts)
 
 ![Krabb: a self-hostable, open-source agent runtime and OS](krabb-assets/brand/png/krabb-social-preview-coral-1280x640.png)
 
