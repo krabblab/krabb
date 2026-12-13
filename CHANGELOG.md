@@ -5,6 +5,10 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Follow one request through the logs by its task or delivery ID.
+
 ### Fixed
 
 - Scheduled runs recall their conversation's memory and start their provider when needed.
