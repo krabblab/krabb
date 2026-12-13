@@ -1,6 +1,6 @@
 # Krabb
 
-[![Main](https://github.com/krabblab/krabb/actions/workflows/main.yml/badge.svg?branch=main)](https://github.com/krabblab/krabb/actions/workflows/main.yml)
+[![Main](https://github.com/krabblab/krabb/actions/workflows/main.yml/badge.svg?branch=main)](https://github.com/krabblab/krabb/actions/workflows/main.yml?query=branch%3Amain)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-1E2327.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-2024-FF6F2C.svg)](https://www.rust-lang.org/)
 
