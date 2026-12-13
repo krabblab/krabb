@@ -227,7 +227,7 @@ impl Config {
         self.concurrency.validate()?;
         selection::validate(self.provider.as_deref(), self.model.as_deref())?;
         composition::validate(&self.plugins)?;
-        shares::validate(&self.shares)?;
+        shares::validate(&self.secrets.shared)?;
 
         for (id, channel) in &self.channels {
             if !valid(id) {
@@ -260,9 +260,9 @@ impl Config {
             return Err("The Krabb name must contain 1–64 visible characters.".into());
         }
 
-        match self.update.as_str() {
+        match self.updates.plugins.as_str() {
             "off" | "check" | "prompt" | "auto" => Ok(()),
-            value => Err(format!("Unsupported update mode: {value}.")),
+            value => Err(format!("Unsupported plugin update mode: {value}.")),
         }?;
 
         match self.approval.as_str() {
@@ -270,15 +270,20 @@ impl Config {
             value => Err(format!("Unsupported approval mode: {value}.")),
         }?;
 
-        if let Some(timezone) = &self.scheduler.timezone {
+        for timezone in [&self.timezone, &self.schedules.timezone].into_iter().flatten() {
             jiff::tz::TimeZone::get(timezone)
-                .map_err(|_| format!("Scheduler timezone is invalid: {timezone}."))?;
+                .map_err(|_| format!("Timezone is invalid: {timezone}."))?;
         }
 
-        match self.scheduler.missed.as_str() {
+        match self.schedules.missed.as_str() {
             "skip" | "coalesce" => Ok(()),
             value => Err(format!("Unsupported scheduler missed-run policy: {value}.")),
         }
+    }
+
+    /// The timezone schedules run in: their own, or else the person's.
+    pub(crate) fn schedule_timezone(&self) -> Option<&String> {
+        self.schedules.timezone.as_ref().or(self.timezone.as_ref())
     }
 
     pub(crate) fn approval_mode(&self) -> ApprovalMode {

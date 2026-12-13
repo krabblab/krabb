@@ -686,7 +686,7 @@ pub(crate) fn parse_schedule_add(
 
     let config: Config = load_config_at(root)?;
 
-    let timezone = timezone.or_else(|| config.scheduler.timezone.clone());
+    let timezone = timezone.or_else(|| config.schedule_timezone().cloned());
 
     let at = at_input
         .as_deref()
@@ -715,7 +715,7 @@ pub(crate) fn parse_schedule_add(
         return Err("Failure policy continue requires a recurring schedule.".into());
     }
 
-    if cron.is_some() && missed.is_none() && config.scheduler.missed == "replay" {
+    if cron.is_some() && missed.is_none() && config.schedules.missed == "replay" {
         return Err("The global missed-run policy cannot be replay, so choose it per schedule \
                    with --missed replay."
             .into());

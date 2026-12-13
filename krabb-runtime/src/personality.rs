@@ -120,13 +120,13 @@ pub(crate) fn permitted(config: &Config, grant: &access::Grant) -> bool {
         return grant.role == access::Role::Owner;
     }
 
-    grant.role >= config.hatch.unwrap_or(MINIMUM)
+    grant.role >= config.personality.role.unwrap_or(MINIMUM)
 }
 
 /// Why GRANT's role, under presets or roles, may not change the personality, with the setting
 /// that allows it.
 pub(crate) fn refusal(config: &Config, grant: &access::Grant) -> String {
-    let minimum = config.hatch.unwrap_or(MINIMUM);
+    let minimum = config.personality.role.unwrap_or(MINIMUM);
 
     format!(
         "The {role} role cannot change Krabb's personality here, since it needs the {minimum} \

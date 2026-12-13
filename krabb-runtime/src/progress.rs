@@ -29,15 +29,15 @@ pub(crate) enum Updates {
     Frequent,
 }
 
-/// The `updates` setting of a channel or client, falling back to the top-level default.
+/// The `progress` setting of a channel or client, falling back to the top-level default.
 pub(crate) fn setting(config: &Config, channel: &str) -> Updates {
     let own = match sharing::principal(channel) {
-        sharing::Principal::Channel(id) => config.channels.get(&id).and_then(|value| value.updates),
-        sharing::Principal::Client(id) => config.clients.get(&id).and_then(|value| value.updates),
+        sharing::Principal::Channel(id) => config.channels.get(&id).and_then(|value| value.progress),
+        sharing::Principal::Client(id) => config.clients.get(&id).and_then(|value| value.progress),
         sharing::Principal::Agent(_) => None,
     };
 
-    own.unwrap_or(config.updates)
+    own.unwrap_or(config.progress)
 }
 
 /// The silence before the next update, or none when no further update may follow.

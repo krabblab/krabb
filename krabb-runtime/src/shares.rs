@@ -78,7 +78,7 @@ pub(crate) fn check(
 }
 
 fn accepted(config: &Config, name: &str) -> bool {
-    config.shares.iter().any(|share| share == EVERY || share == name)
+    config.secrets.shared.iter().any(|share| share == EVERY || share == name)
 }
 
 #[cfg(test)]
