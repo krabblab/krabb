@@ -155,16 +155,17 @@ impl Line {
         })
     }
 
-    /// Writes VALUE as one frame. The write runs on its own task, so a call dropped mid-write,
-    /// such as a paused task's, never leaves half a frame for the next call to be glued onto.
+    /// Writes VALUE as one frame. Waiting for the input stays with the caller, so a call given
+    /// up on while it waits is never sent. Once the input is held, the write runs on its own
+    /// task, so a call dropped mid-write, such as a paused task's, never leaves half a frame
+    /// for the next call to be glued onto, and a cancel note queues behind its request.
     pub(super) async fn write(&self, value: &impl serde::Serialize) -> Result<()> {
         let frame = jsonl::frame(value)?;
-        let output = Arc::clone(&self.output);
+        let mut held = Arc::clone(&self.output).lock_owned().await;
 
         let written = tokio::spawn(async move {
-            let mut output = output.lock().await;
             let output =
-                output.as_mut().ok_or_else(|| Error::Protocol("Plugin input is closed.".into()))?;
+                held.as_mut().ok_or_else(|| Error::Protocol("Plugin input is closed.".into()))?;
 
             output.write_all(&frame).await?;
             output.flush().await?;

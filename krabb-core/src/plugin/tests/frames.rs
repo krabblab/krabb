@@ -16,7 +16,7 @@ use tokio::io::{AsyncWrite, DuplexStream};
 struct Stalling {
     inner: DuplexStream,
     stall: Arc<AtomicBool>,
-    waiting: bool,
+    stalled: bool,
 }
 
 impl AsyncWrite for Stalling {
@@ -25,8 +25,8 @@ impl AsyncWrite for Stalling {
         context: &mut Context<'_>,
         bytes: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        if self.waiting {
-            self.waiting = false;
+        if self.stalled {
+            self.stalled = false;
 
             let waker = context.waker().clone();
 
@@ -39,7 +39,7 @@ impl AsyncWrite for Stalling {
         }
 
         if bytes.len() > 1 && self.stall.swap(false, Ordering::SeqCst) {
-            self.waiting = true;
+            self.stalled = true;
 
             let half = bytes.len() / 2;
 
@@ -64,7 +64,7 @@ impl AsyncWrite for Stalling {
     }
 }
 
-async fn answer(_: Request) -> crate::Result<()> {
+async fn ignore(_: Request) -> crate::Result<()> {
     Ok(())
 }
 
@@ -72,7 +72,8 @@ async fn refuse(request: Request) -> crate::Result<Response> {
     Err(crate::Error::Protocol(format!("unexpected host request {:?}", request.id())))
 }
 
-#[tokio::test]
+// A paused clock makes the steps below happen in order on any runner.
+#[tokio::test(start_paused = true)]
 async fn a_call_dropped_mid_frame_never_swallows_the_next_call() {
     let (output, plugin_output) = duplex(64 * 1024);
     let (input, plugin_input) = duplex(64 * 1024);
@@ -91,13 +92,13 @@ async fn a_call_dropped_mid_frame_never_swallows_the_next_call() {
     ));
 
     let stall = Arc::new(AtomicBool::new(false));
-    let input = Stalling { inner: input, stall: Arc::clone(&stall), waiting: false };
+    let input = Stalling { inner: input, stall: Arc::clone(&stall), stalled: false };
     let line = Line::start(BufReader::new(output), input, true);
 
     let greeting =
         Request::call(1, "hello", json!({"protocol": Protocol::CURRENT, "parallel": true}));
 
-    line.call(greeting, Duration::from_secs(2), answer, refuse, None).await.unwrap();
+    line.call(greeting, Duration::from_secs(2), ignore, refuse, None).await.unwrap();
 
     stall.store(true, Ordering::SeqCst);
 
@@ -108,7 +109,7 @@ async fn a_call_dropped_mid_frame_never_swallows_the_next_call() {
     let dropped = tokio::spawn(async move {
         let request = Request::call(2, "generate", json!({"label": "dropped"}));
 
-        first.call(request, Duration::from_secs(2), answer, refuse, None).await
+        first.call(request, Duration::from_secs(2), ignore, refuse, None).await
     });
 
     tokio::time::sleep(Duration::from_millis(20)).await;
@@ -117,7 +118,7 @@ async fn a_call_dropped_mid_frame_never_swallows_the_next_call() {
     let next = tokio::spawn(async move {
         let request = Request::call(3, "generate", json!({"label": "next"}));
 
-        second.call(request, Duration::from_secs(2), answer, refuse, None).await
+        second.call(request, Duration::from_secs(2), ignore, refuse, None).await
     });
 
     tokio::time::sleep(Duration::from_millis(20)).await;

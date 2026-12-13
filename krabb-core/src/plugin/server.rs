@@ -631,7 +631,7 @@ where
             Ok(None) => break,
 
             Err(Error::Json(error)) => {
-                eprintln!("Skipped a host frame that is not valid JSON: {error}");
+                eprintln!("Skipped a host frame that is not a valid request: {error}");
                 continue;
             }
 
