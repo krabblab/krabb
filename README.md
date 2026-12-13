@@ -1,8 +1,12 @@
 # Krabb
 
-[![Main](https://github.com/krabblab/krabb/actions/workflows/main.yml/badge.svg)](https://github.com/krabblab/krabb/actions/workflows/main.yml)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-1E2327.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/rust-2024-FF6F2C.svg)](https://www.rust-lang.org/)
+[![Release](https://img.shields.io/github/v/release/krabblab/krabb?label=Release&color=B8480B)](https://github.com/krabblab/krabb/releases)
+[![Checks](https://img.shields.io/github/actions/workflow/status/krabblab/krabb/main.yml?branch=main&label=Checks)](https://github.com/krabblab/krabb/actions/workflows/main.yml?query=branch%3Amain)
+[![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrabblab%2Fkrabb%2Fbadges%2Fcoverage.json)](https://github.com/krabblab/krabb/actions/workflows/main.yml?query=branch%3Amain)
+[![Docs](https://img.shields.io/badge/Docs-krabb.sh-1E2327)](https://krabb.sh/docs/)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-1E2327)](LICENSE)
+[![Rust: 2024](https://img.shields.io/badge/Rust-2024-1E2327)](https://www.rust-lang.org/)
+[![Sponsor: Give Back](https://img.shields.io/badge/Sponsor-Give%20Back-EA4AAA)](https://github.com/sponsors/airscripts)
 
 ![Krabb: a self-hostable, open-source agent runtime and OS](krabb-assets/brand/png/krabb-social-preview-coral-1280x640.png)
 
@@ -18,57 +22,54 @@ Krabb keeps its core provider-neutral and adds capabilities through isolated
 plugins. Native agents use the Krabb runtime. External agents connect through
 ACP, agent collaboration uses A2A, and user interfaces connect through AG-UI.
 
+<p align="center">
+  <img src="krabb-assets/readme/krabb-telegram.svg" width="880" alt="A Telegram chat where Krabb schedules a morning news summary, hears a voice note, and asks before editing your reading list">
+</p>
+
 > Krabb is early software. Commands and configuration may change
 > incompatibly before version 1.0.
 
 ## Table Of Contents
 
 - [Get Started](#get-started)
+- [For Agents](#for-agents)
 - [Capabilities](#capabilities)
 - [Resources](#resources)
 - [Documentation](#documentation)
 - [Development](#development)
 - [Acknowledgements](#acknowledgements)
-- [Support And License](#support-and-license)
+- [Support](#support)
+- [Sponsor](#sponsor)
+- [License](#license)
 
 ## Get Started
 
-Krabb builds for Linux, macOS, and Windows on x86_64 and aarch64. A platform is
-experimental until its row in [COMPATIBILITY.md](COMPATIBILITY.md) is complete.
+Krabb runs on Linux, macOS, and Windows, on x86_64 and aarch64. Install it with one
+command on any of them.
 
-Install the CLI and daemon on Linux or macOS:
+Linux / macOS:
 
 ```sh
 curl -fsSL https://krabb.sh/install.sh | sh
 ```
 
-On Windows, in PowerShell:
+Windows, in PowerShell:
 
 ```powershell
 irm https://krabb.sh/install.ps1 | iex
 ```
 
+<p align="center">
+  <img src="krabb-assets/readme/krabb-install.svg" width="880" alt="A terminal where the install script installs krabb and krabb-daemon, then krabb --help prints the Krabb banner">
+</p>
+
 > [!NOTE]
-> Krabb's Windows build is not code-signed, so Windows 11's Smart App Control blocks it, and
-> the installer stops on a PC where it is on. Use Krabb in WSL with the Linux installer
-> above, or on a PC where Smart App Control is off (Windows Security, App & browser control).
+> The Windows build is not code-signed yet, so Windows 11 blocks it while Smart App Control
+> is on. [Running Krabb with Smart App Control](krabb-docs/installation.md#smart-app-control)
+> shows what to do.
 
-The installer puts `krabb` and `krabb-daemon` in `~/.local/bin`, or
-`%LOCALAPPDATA%\Krabb\bin` on Windows, where it is also added to your `PATH`. If your
-shell then reports `command not found: krabb`, add the line the installer printed to
-your shell profile, such as `~/.zshrc`, and open a new terminal. Once Krabb is installed,
-update it with `krabb update`; the installer refuses to install over it, and a clean
-install starts with [uninstalling](krabb-docs/workflows.md#uninstall), which keeps your
-home. To install one exact release, as in CI, use its [pinned installer](krabb-docs/workflows.md#pinned-installs).
-
-To install without running a script, download the archive for your platform from
-[GitHub Releases](https://github.com/krabblab/krabb/releases) and follow
-[Manual Download](krabb-docs/workflows.md#manual-download). Archives are named
-`krabb-core-v<version>-<target>`, with these targets:
-
-- Linux: `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` (`.tar.gz`)
-- macOS: `x86_64-apple-darwin`, `aarch64-apple-darwin` (`.tar.gz`)
-- Windows: `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc` (`.zip`)
+The [installation guide](krabb-docs/installation.md) covers manual downloads, pinned
+installs, and updates on every platform.
 
 Then set it up:
 
@@ -76,56 +77,50 @@ Then set it up:
 krabb init
 ```
 
-`krabb init` guides you through six steps: the home, an intelligence provider, a
-security preset, a personality, where you talk to your Krabb, and the background
-service. Run only the steps you need, such as `krabb init provider`, and run it again
-any time to continue or change one. `krabb status` lists each plugin's state and the
-next command to run.
+<p align="center">
+  <img src="krabb-assets/readme/krabb-init.svg" width="880" alt="A terminal where krabb init walks through its six steps: the home, a provider, a security preset, a name, Telegram, and the background service">
+</p>
 
-If you chose Terminal during `krabb init`, send your first message once the service
-is running:
-
-```sh
-krabb tui
-```
-
-`krabb tui --once "Hello"` sends one message and prints the reply. With a channel
-such as Telegram, send your bot a direct message; groups first need an `allow`
-entry in the [channel policy](krabb-docs/configuration.md#channel-policy).
-
-Remote inference sends your conversation to a hosted provider and needs an account
-with a key or sign-in. Local inference runs a model on a server you control, with Ollama
-or any OpenAI-compatible engine, such as llama.cpp, vLLM, or LM Studio. It keeps
-conversations off hosted services and needs the memory and CPU described in the
-[resource guide](krabb-docs/resources.md).
-
-| Provider | Inference | What setup asks for |
-| --- | --- | --- |
-| OpenAI, Anthropic, Gemini, OpenRouter | Remote | The provider's API key |
-| Codex | Remote | `krabb codex login` with the Codex CLI installed |
-| Ollama | Local or remote | The local server address, such as `http://127.0.0.1:11434`; an API key for Ollama Cloud |
-| Local Server | Local | Nothing when a server runs on its usual port; otherwise its address |
-
-Telegram and Discord need a bot token, Slack needs bot and app tokens, Signal
-needs a registered or linked `signal-cli` account, and WhatsApp needs Meta Cloud
-API credentials and a public HTTPS callback; the
-[channel setup guides](krabb-docs/providers.md#channels) cover each platform.
-Some plugins need software Krabb does not install: local inference needs Ollama or another
-local server, Codex sign-in needs the Codex CLI, Signal needs `signal-cli`, and sandboxed
-shell tools need Docker or Podman.
+`krabb init` walks through six steps: the home, a provider, a security preset, a
+personality, where you talk to your Krabb, and the background service. Run one step again
+any time, such as `krabb init provider`. If you chose Terminal, say hello with `krabb tui`;
+with a channel such as Telegram, send your bot a direct message.
 
 Krabb acts under host policy, not on the model's word: shell commands are off by default,
-a security preset decides what each role may run unasked, and with the default presets
-anything else waits for your approval. File access stays inside the workspace, and shell
-commands can run in a Docker or Podman sandbox. The [safety guide](krabb-docs/safety.md)
-explains each limit.
+and with the default presets anything risky waits for your approval. The
+[safety guide](krabb-docs/safety.md) explains each limit, and the
+[installation guide](krabb-docs/installation.md) covers every provider and channel, what
+each one needs, and where Krabb keeps its data.
 
-The [installation guide](krabb-docs/installation.md) walks through each setup step, and
-[Workflows](krabb-docs/workflows.md) covers backups and upgrades. To remove Krabb, run the
-[uninstall script](krabb-docs/workflows.md#uninstall); it keeps your data unless you
-purge it. [Storage](krabb-docs/storage.md) lists where
-Krabb keeps its data, and [Troubleshooting](krabb-docs/troubleshooting.md) helps
-when a reply does not arrive.
+## For Agents
+
+Rather not set it up by hand? Paste this prompt into Claude Code, Codex, or another coding
+agent; it keeps every API key and token out of the chat. An agent can also fetch it with
+`curl -fsSL https://krabb.sh/agents.txt` or, on Windows, `irm https://krabb.sh/agents.txt`.
+
+```text
+Install and set up Krabb (https://krabb.sh), a self-hosted agent runtime, on this
+machine. Follow these rules:
+
+1. Read https://krabb.sh/llms.txt first for how Krabb works.
+2. Fetch the installer (https://krabb.sh/install.sh, or install.ps1 on Windows),
+   read it, tell me in two lines what it does, then run it.
+3. Ask me which security preset I want: restricted (the safest: Krabb only
+   chats) or standard (the owner's default: it may edit files in its workspace
+   and asks before anything else). Then run
+   `krabb init home preset --preset <my choice>`.
+4. Never ask me for an API key, a bot token, or any other secret in this chat.
+   Setup reads secrets only from a real terminal, so tell me to run `krabb init`
+   in my own terminal. It skips the steps already done and asks me for a
+   provider, a personality, a channel, and the background service. Wait until I
+   say it is done.
+5. Run `krabb doctor` and `krabb status`, and explain any problem with the next
+   step they name.
+6. If I chose Terminal and `krabb status` shows the service running, send a test
+   message with `krabb tui --once "Hello"` and show me the reply.
+
+Do not change files outside what the installer and `krabb init` create.
+```
 
 ## Capabilities
 
@@ -212,10 +207,34 @@ Krabb exists thanks to the people and projects that shaped it.
 - My [sponsors](https://github.com/sponsors/airscripts), the best supporters out there. A huge
   thanks to each of you.
 
-## Support And License
+## Support
 
 Run `krabb doctor` for local diagnostics. Read [support](SUPPORT.md) before
 reporting an issue and [security](SECURITY.md) before reporting a vulnerability.
+
+## Sponsor
+
+Krabb is free, and it stays that way, but keeping it going is not. CI runners for every
+platform, the real hardware each release is measured on, the domain, and the hosting all
+cost money every month, and so does the time of the people who build and maintain it.
+
+If Krabb gives you or your organization something of value, please consider giving a little
+back to the people who made it. Open source lives on that exchange: you gave us your trust
+by running Krabb, and sponsoring is how that trust keeps it going. It keeps releases steady,
+pays for testing on more hardware, and lets the people behind Krabb keep working on it
+without worrying about its costs.
+
+There is no amount too small. Even a single dollar is a lot for us, and every sponsor counts.
+
+- [GitHub Sponsors](https://github.com/sponsors/airscripts)
+- [Ko-fi](https://ko-fi.com/airscript)
+
+> [!NOTE]
+> An open foundation for Krabb on Open Collective is planned, so sponsorship can be
+> managed and spent in the open.
+
+## License
+
 Krabb's code is licensed under [Apache-2.0](LICENSE). The Krabb name and brand assets are
 trademarks: forks are welcome under a name of their own, as the
 [trademark policy](TRADEMARK.md) explains. Official Krabb comes from this repository, its

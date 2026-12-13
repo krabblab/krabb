@@ -67,6 +67,8 @@ jobs:
             target: x86_64-unknown-linux-gnu
             coverage: true
             coverage_profile: full
+            # One full Linux run stands for the workspace in the README's coverage badge.
+            badge: true
             coverage_package_min: 80
             coverage_runtime_min: 80
 
@@ -154,8 +156,22 @@ jobs:
         env:
           KRABB_COVERAGE_PACKAGE_MIN: ${{ matrix.coverage_package_min }}
           KRABB_COVERAGE_RUNTIME_MIN: ${{ matrix.coverage_runtime_min }}
+          # Only main publishes the badge, so other runs skip its extra reports.
+          KRABB_COVERAGE_BADGE: >-
+            ${{ matrix.badge && github.event_name == 'push' && github.ref == 'refs/heads/main'
+            && 'coverage.json' || '' }}
 
         run: bash krabb-scripts/coverage.sh "${{ matrix.coverage_profile }}"
+
+      - if: matrix.badge && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        name: Upload Coverage Badge
+        uses: actions/upload-artifact@v7
+
+        with:
+          name: coverage-badge
+          path: coverage.json
+          retention-days: 1
+          if-no-files-found: error
 
       - if: matrix.coverage == false
         name: Run Workspace Tests

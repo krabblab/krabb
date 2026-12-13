@@ -45,6 +45,8 @@ Text must reach 4.5:1 against its background.
 
 Brand files live in `krabb-assets/brand/`. SVGs in `svg/` are the sources; PNGs in `png/`
 are exports for places that need raster images. Each PNG has the SVG's name plus its size.
+The README demos live in `krabb-assets/readme/`: animated SVGs added as they are, never
+optimized, since optimizers can break their animations and embedded fonts.
 
 | Asset | Files | Use |
 | --- | --- | --- |
@@ -60,6 +62,7 @@ are exports for places that need raster images. Each PNG has the SVG's name plus
 | GitHub avatar, slate | `krabblab-avatar-dark.svg`, `krabblab-avatar-dark-512.png` | Alternative avatar where Coral clashes. |
 | Social preview, coral | `krabb-social-preview-coral.svg`, `krabb-social-preview-coral-1280x640.png` | Repository social preview and the README cover. |
 | Social preview, dark | `krabb-social-preview-dark.svg`, `krabb-social-preview-dark-1280x640.png` | Alternative cover for dark contexts. |
+| README demos | `readme/krabb-telegram.svg`, `readme/krabb-install.svg`, `readme/krabb-init.svg` | README demos. |
 
 Logo PNGs are 512 pixels tall and as wide as the wordmark needs. Recompress new PNG
 exports losslessly before adding them.
