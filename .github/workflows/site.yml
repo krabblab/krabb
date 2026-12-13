@@ -67,8 +67,9 @@ jobs:
     runs-on: ubuntu-latest
 
     # One group per job, so a new push stops the old run's job without stopping its siblings.
+    # The event is in the group, so a refresh from next does not cancel a push's checks on main.
     concurrency:
-      group: site-${{ github.ref }}-build
+      group: site-${{ github.ref }}-${{ github.event_name }}-build
       cancel-in-progress: true
 
     steps:
@@ -163,7 +164,7 @@ jobs:
     runs-on: ubuntu-latest
 
     concurrency:
-      group: site-${{ github.ref }}-test
+      group: site-${{ github.ref }}-${{ github.event_name }}-test
       cancel-in-progress: true
 
     steps:
@@ -244,7 +245,7 @@ jobs:
     runs-on: ubuntu-latest
 
     concurrency:
-      group: site-${{ github.ref }}-lighthouse
+      group: site-${{ github.ref }}-${{ github.event_name }}-lighthouse
       cancel-in-progress: true
 
     steps:

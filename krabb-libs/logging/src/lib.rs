@@ -11,13 +11,14 @@ use std::{
 use tracing::{
     Event, Subscriber,
     field::{Field, Visit},
+    span::{Attributes, Id},
 };
 
 use tracing_subscriber::{
     EnvFilter,
     filter::filter_fn,
     fmt::{FmtContext, FormatEvent, FormatFields, format::Writer},
-    layer::{Layer, SubscriberExt},
+    layer::{Context, Layer, SubscriberExt},
     registry::LookupSpan,
     util::SubscriberInitExt,
 };
@@ -38,6 +39,31 @@ pub enum Verbosity {
 
 struct JsonFormat;
 
+const RESERVED: [&str; 4] = ["timestamp", "level", "target", "message"];
+
+/// An open span's fields as JSON, so every log line inside it carries them, such as the task
+/// and delivery a line belongs to.
+struct SpanFields(serde_json::Map<String, serde_json::Value>);
+
+/// Keeps each new span's fields for the JSON format; the text format prints spans itself.
+/// Span fields never replace a line's own timestamp, level, target, or message.
+struct Correlation;
+
+impl<S> Layer<S> for Correlation
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+{
+    fn on_new_span(&self, attributes: &Attributes<'_>, id: &Id, context: Context<'_, S>) {
+        let mut fields = serde_json::Map::new();
+
+        attributes.record(&mut JsonFields(&mut fields));
+
+        if let Some(span) = context.span(id) {
+            span.extensions_mut().insert(SpanFields(fields));
+        }
+    }
+}
+
 impl<S, N> FormatEvent<S, N> for JsonFormat
 where
     S: Subscriber + for<'a> LookupSpan<'a>,
@@ -45,7 +71,7 @@ where
 {
     fn format_event(
         &self,
-        _context: &FmtContext<'_, S, N>,
+        context: &FmtContext<'_, S, N>,
         mut writer: Writer<'_>,
         event: &Event<'_>,
     ) -> fmt::Result {
@@ -58,6 +84,15 @@ where
             ("level".into(), serde_json::json!(metadata.level().as_str())),
             ("target".into(), serde_json::json!(metadata.target())),
         ]);
+
+        // Outer spans first, so an inner span or the event itself wins a shared name.
+        for span in context.event_scope().into_iter().flat_map(|scope| scope.from_root()) {
+            if let Some(SpanFields(spanned)) = span.extensions().get::<SpanFields>() {
+                let named = spanned.iter().filter(|(name, _)| !RESERVED.contains(&name.as_str()));
+
+                value.extend(named.map(|(name, field)| (name.clone(), field.clone())));
+            }
+        }
 
         value.extend(fields);
         writeln!(writer, "{}", serde_json::Value::Object(value))
@@ -198,9 +233,10 @@ fn initialize_with_command_log_enabled(mode: Mode, capture: bool) -> Option<Path
             .with_ansi(false)
             .boxed(),
 
-        Format::Json => {
-            tracing_subscriber::fmt::layer().event_format(JsonFormat).with_writer(writer).boxed()
-        }
+        // Behind the file filter, so only the spans this log keeps are recorded.
+        Format::Json => Correlation
+            .and_then(tracing_subscriber::fmt::layer().event_format(JsonFormat).with_writer(writer))
+            .boxed(),
     }
     .with_filter(file_filter);
 
@@ -665,31 +701,65 @@ mod tests {
         );
     }
 
+    /// Collects what a log layer writes, so a test can read it back.
+    #[derive(Clone)]
+    struct Buffer(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Buffer {
+        fn write(&mut self, value: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(value);
+            Ok(value.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::writer::MakeWriter<'a> for Buffer {
+        type Writer = Self;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    #[test]
+    fn json_lines_carry_the_ids_of_their_spans() {
+        use std::sync::{Arc, Mutex};
+        use tracing_subscriber::layer::{Layer, SubscriberExt};
+
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let layer = super::Correlation.and_then(
+            tracing_subscriber::fmt::layer()
+                .event_format(super::JsonFormat)
+                .with_writer(Buffer(Arc::clone(&output))),
+        );
+
+        tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
+            let task = tracing::error_span!("task", task = "task-7", message = "spoofed");
+            let _task = task.enter();
+            let delivery = tracing::error_span!("delivery", delivery = "task-7-event-1");
+            let _delivery = delivery.enter();
+
+            tracing::warn!(plugin = "telegram", "Channel delivery is uncertain.");
+        });
+
+        let output = output.lock().unwrap();
+        let event: serde_json::Value = serde_json::from_slice(&output).unwrap();
+
+        assert_eq!(event["task"], "task-7");
+        assert_eq!(event["delivery"], "task-7-event-1");
+        assert_eq!(event["plugin"], "telegram");
+
+        // A span cannot replace the line's own message.
+
+        assert_eq!(event["message"], "Channel delivery is uncertain.");
+    }
+
     #[test]
     fn json_format_emits_structured_application_log_fields() {
         use std::sync::{Arc, Mutex};
-
-        #[derive(Clone)]
-        struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-        impl std::io::Write for Buffer {
-            fn write(&mut self, value: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().unwrap().extend_from_slice(value);
-                Ok(value.len())
-            }
-
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-
-        impl<'a> tracing_subscriber::fmt::writer::MakeWriter<'a> for Buffer {
-            type Writer = Self;
-
-            fn make_writer(&'a self) -> Self::Writer {
-                self.clone()
-            }
-        }
 
         let output = Arc::new(Mutex::new(Vec::new()));
         let subscriber = tracing_subscriber::fmt()

@@ -21,6 +21,7 @@ pub(crate) const LIMIT: usize = 64;
 pub(crate) const CHECKPOINT_LIMIT: usize = 32 * 1024;
 const UPDATE_INTERVAL: u64 = 60;
 const NOT_FOUND: &str = "Task not found.";
+const ORPHANED: &str = "The run ended because its scheduler was uninstalled.";
 
 pub(crate) use krabb_core::task::State as TaskStatus;
 
@@ -780,6 +781,77 @@ impl Store {
                 run.finish = Some(finish);
             }
         })
+    }
+
+    /// Ends every scheduled run whose scheduler is not in INSTALLED, since nobody is left to
+    /// accept its outcome: it is cancelled like any task, and its outcome is recorded with the
+    /// reason, so it stops keeping its conversation from being deleted once it has stopped. A
+    /// running step or an observed operation stops through cancelling, never cut off
+    /// mid-effect. Returns the ended runs.
+    pub fn end_orphaned_schedule_runs(
+        &mut self,
+        installed: &[String],
+    ) -> std::io::Result<Vec<String>> {
+        let ids = self
+            .tasks
+            .values()
+            .filter(|task| task.reporting())
+            .filter(|task| {
+                task.schedule.as_ref().is_some_and(|run| !installed.contains(&run.scheduler))
+            })
+            .map(|task| task.id.clone())
+            .collect::<Vec<_>>();
+
+        if ids.is_empty() {
+            return Ok(ids);
+        }
+
+        self.change_tasks(|tasks| {
+            for id in &ids {
+                let task = tasks.get_mut(id).unwrap();
+
+                // A run already reporting has its result, so it completes; the cancel below
+                // would leave it reporting for good, keeping its conversation.
+                if task.status == TaskStatus::Reporting {
+                    task.status = TaskStatus::Completed;
+                }
+
+                if !task.status.terminal() {
+                    task.status = if task.observing() {
+                        TaskStatus::Cancelling
+                    } else {
+                        task.status.request(krabb_core::task::Action::Cancel).unwrap_or(task.status)
+                    };
+
+                    task.restart = false;
+                    task.deferred = None;
+                    task.notice = None;
+                }
+
+                let (status, success) = match task.status {
+                    TaskStatus::Completed => ("completed", true),
+                    TaskStatus::Failed => ("failed", false),
+                    _ => ("cancelled", false),
+                };
+
+                let result = task.result.get_or_insert_with(|| ORPHANED.into()).clone();
+
+                task.revision = task.revision.saturating_add(1);
+                task.updated = now();
+
+                if let Some(run) = &mut task.schedule {
+                    run.finish = Some(serde_json::json!({
+                        "finished": true,
+                        "status": status,
+                        "success": success,
+                        "cancelled": status == "cancelled",
+                        "result": result,
+                    }));
+                }
+            }
+        })?;
+
+        Ok(ids)
     }
 
     /// Delivers a short update from a running step through the task's notice path. An update
