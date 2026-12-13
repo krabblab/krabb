@@ -172,6 +172,22 @@ pub(super) async fn uninstall(request: &IpcRequest, state: &State) -> IpcRespons
             }
         };
 
+        // An uninstalled scheduler leaves runs no one will accept, so they end now rather than
+        // at the next start.
+        let ended = match state.sessions.lock() {
+            Ok(mut store) => crate::schedules::finish::end_orphaned(&state.home, &mut store),
+
+            // The plugin is already removed; its runs end at the next start instead.
+            Err(_) => {
+                tracing::warn!(plugin = %id, "{}", crate::state::POISONED);
+                Vec::new()
+            }
+        };
+
+        for task in ended {
+            state.plugins.tasks.cancel(&task);
+        }
+
         Ok::<_, crate::PluginError>(json!({
             "id": id, "version": version, "status": "uninstalled",
             "unloaded": unloaded, "purged": purged, "revoked": revoked,
