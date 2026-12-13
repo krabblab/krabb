@@ -379,6 +379,46 @@ pub(crate) async fn load_plugin(
 
     let _loading = plugins.loading.lock().await;
 
+    register(root, id, capability, force, config, plugins).await
+}
+
+/// Returns ID's running process, loading it first when it is not running. The check and the
+/// load share the loading lock, so two callers never start it twice and replace a copy at work.
+pub(crate) async fn load_absent(
+    root: &Path,
+    id: &str,
+    capability: Option<Capability>,
+    config: &Config,
+    plugins: &Plugins,
+) -> Result<Arc<Live>, Box<dyn std::error::Error + Send + Sync>> {
+    if !valid(id) {
+        return Err(format!("Invalid plugin ID: {id}.").into());
+    }
+
+    let _loading = plugins.loading.lock().await;
+
+    if let Some(live) = plugins.get(id).await {
+        return Ok(live);
+    }
+
+    if plugins.detached.read().await.contains(id) {
+        return Err(format!("Plugin {id} is detached.").into());
+    }
+
+    register(root, id, capability, false, config, plugins).await?;
+
+    plugins.get(id).await.ok_or_else(|| format!("Plugin {id} stopped right after loading.").into())
+}
+
+/// Starts ID and registers it; the caller holds the loading lock.
+async fn register(
+    root: &Path,
+    id: &str,
+    capability: Option<Capability>,
+    force: bool,
+    config: &Config,
+    plugins: &Plugins,
+) -> Result<Hello, Box<dyn std::error::Error + Send + Sync>> {
     let launched = match binary_at(id, root) {
         Some(path) => launch(root, path, id, capability, force, config).await,
         None => Err(format!("Plugin binary was not found: {id}.").into()),
@@ -449,7 +489,7 @@ pub(crate) fn reason(text: &str) -> String {
     clip(sentence(line), START_FAILURE_LIMIT)
 }
 
-fn rejected_credential(error: &str) -> bool {
+pub(crate) fn rejected_credential(error: &str) -> bool {
     let error = error.to_ascii_lowercase();
     let words =
         error.split(|character: char| !character.is_ascii_alphanumeric()).collect::<Vec<_>>();
