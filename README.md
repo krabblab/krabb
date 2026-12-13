@@ -28,12 +28,15 @@ ACP, agent collaboration uses A2A, and user interfaces connect through AG-UI.
 ## Table Of Contents
 
 - [Get Started](#get-started)
+- [For Agents](#for-agents)
 - [Capabilities](#capabilities)
 - [Resources](#resources)
 - [Documentation](#documentation)
 - [Development](#development)
 - [Acknowledgements](#acknowledgements)
-- [Support And License](#support-and-license)
+- [Support](#support)
+- [Sponsor](#sponsor)
+- [License](#license)
 
 ## Get Started
 
@@ -66,13 +69,18 @@ personality, where you talk to your Krabb, and the background service. Run one s
 any time, such as `krabb init provider`. If you chose Terminal, say hello with `krabb tui`;
 with a channel such as Telegram, send your bot a direct message.
 
-<details>
-<summary><b>Set up with your coding agent</b></summary>
+Krabb acts under host policy, not on the model's word: shell commands are off by default,
+and with the default presets anything risky waits for your approval. The
+[safety guide](krabb-docs/safety.md) explains each limit, and the
+[installation guide](krabb-docs/installation.md) covers every provider and channel, what
+each one needs, and where Krabb keeps its data.
 
-<br>
+## For Agents
 
-Paste this into Claude Code, Codex, or another coding agent that can run commands. It
-installs Krabb and leaves every API key and token for you to type in your own terminal.
+Rather not set it up by hand? Paste this into Claude Code, Codex, or another coding agent
+that can run commands. It installs Krabb, runs every step that needs no secret, and leaves
+each API key and token for you to type in your own terminal, so none of them pass through
+the chat.
 
 ```text
 Install and set up Krabb (https://krabb.sh), a self-hosted agent runtime, on this
@@ -93,14 +101,6 @@ machine. Follow these rules:
 
 Do not change files outside what the installer and `krabb init` create.
 ```
-
-</details>
-
-Krabb acts under host policy, not on the model's word: shell commands are off by default,
-and with the default presets anything risky waits for your approval. The
-[safety guide](krabb-docs/safety.md) explains each limit, and the
-[installation guide](krabb-docs/installation.md) covers every provider and channel, what
-each one needs, and where Krabb keeps its data.
 
 ## Capabilities
 
@@ -187,10 +187,30 @@ Krabb exists thanks to the people and projects that shaped it.
 - My [sponsors](https://github.com/sponsors/airscripts), the best supporters out there. A huge
   thanks to each of you.
 
-## Support And License
+## Support
 
 Run `krabb doctor` for local diagnostics. Read [support](SUPPORT.md) before
 reporting an issue and [security](SECURITY.md) before reporting a vulnerability.
+
+## Sponsor
+
+Krabb is free, and it stays that way, but keeping it going is not. CI runners for every
+platform, the real hardware each release is measured on, the domain, and the hosting all
+cost money every month, and so does the time of the people who build and maintain it.
+
+If Krabb is useful to you or your organization, please consider sponsoring it. Sponsorship
+keeps releases steady, pays for testing on more hardware, and lets the people behind Krabb
+keep working on it without worrying about its costs.
+
+- [GitHub Sponsors](https://github.com/sponsors/airscripts)
+- [Ko-fi](https://ko-fi.com/airscript)
+
+> [!NOTE]
+> An open foundation for Krabb on Open Collective is planned, so sponsorship can be
+> managed and spent in the open.
+
+## License
+
 Krabb's code is licensed under [Apache-2.0](LICENSE). The Krabb name and brand assets are
 trademarks: forks are welcome under a name of their own, as the
 [trademark policy](TRADEMARK.md) explains. Official Krabb comes from this repository, its
