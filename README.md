@@ -40,19 +40,31 @@ ACP, agent collaboration uses A2A, and user interfaces connect through AG-UI.
 
 ## Get Started
 
-Install Krabb on Linux or macOS:
+Krabb runs on Linux, macOS, and Windows, on x86_64 and aarch64. Install it with one
+command on any of them.
+
+Linux and macOS:
 
 ```sh
 curl -fsSL https://krabb.sh/install.sh | sh
+```
+
+Windows, in PowerShell:
+
+```powershell
+irm https://krabb.sh/install.ps1 | iex
 ```
 
 <p align="center">
   <img src="krabb-assets/readme/krabb-install.svg" width="880" alt="A terminal where the install script installs krabb and krabb-daemon, then krabb --help prints the Krabb banner">
 </p>
 
-On Windows, run `irm https://krabb.sh/install.ps1 | iex` in PowerShell. Smart App Control
-blocks the unsigned Windows build; the [installation guide](krabb-docs/installation.md#windows)
-explains what to do, along with manual downloads, pinned installs, and updates.
+> [!NOTE]
+> The Windows build is not code-signed yet, so Windows 11's Smart App Control blocks it;
+> the [installation guide](krabb-docs/installation.md#windows) shows what to do.
+
+The [installation guide](krabb-docs/installation.md) covers manual downloads, pinned
+installs, and updates on every platform.
 
 Then set it up:
 
