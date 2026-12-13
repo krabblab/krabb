@@ -6,7 +6,7 @@
 [![Docs](https://img.shields.io/badge/Docs-krabb.sh-1E2327)](https://krabb.sh/docs/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-1E2327)](LICENSE)
 [![Rust: 2024](https://img.shields.io/badge/Rust-2024-1E2327)](https://www.rust-lang.org/)
-[![Sponsor: Give Back](https://img.shields.io/badge/Sponsor-Give%20Back-B8480B)](https://github.com/sponsors/airscripts)
+[![Sponsor: Give Back](https://img.shields.io/badge/Sponsor-Give%20Back-EA4AAA)](https://github.com/sponsors/airscripts)
 
 ![Krabb: a self-hostable, open-source agent runtime and OS](krabb-assets/brand/png/krabb-social-preview-coral-1280x640.png)
 
