@@ -785,3 +785,40 @@ fn saving_sweeps_the_central_media_folder_where_krabb_keeps_it() {
 
     assert!(!unnamed.exists(), "the save swept data/media, not the legacy media folder");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_catalogued_workspace_replaced_by_a_link_is_never_swept_through_it() {
+    let fixture = Fixture::new();
+    let workspace = fixture.0.join("workspace");
+    let outside = fixture.0.join("outside");
+    let moved = fixture.0.join("moved");
+    let catalogued = retained(&workspace.join("attachments/telegram"), 4);
+    let reached = retained(&outside.join("attachments/telegram"), 5);
+
+    let mut catalog = krabb_file::Ownership::open(&fixture.0, &workspace).unwrap();
+
+    catalog.assign(catalogued.strip_prefix(&workspace).unwrap(), "telegram").unwrap();
+    drop(catalog);
+
+    fs::rename(&workspace, &moved).unwrap();
+    std::os::unix::fs::symlink(&outside, &workspace).unwrap();
+
+    reclaim(Some(&fixture.0), &fixture.media(), &Store::default(), std::iter::empty()).unwrap();
+
+    assert!(reached.is_file());
+}
+
+#[test]
+fn an_unreadable_catalog_skips_only_the_catalogued_workspaces() {
+    let fixture = Fixture::new();
+    let catalog = fixture.0.join("data/workspaces/files.json");
+    let central = retained(&fixture.media(), 6);
+
+    fs::create_dir_all(catalog.parent().unwrap()).unwrap();
+    fs::write(&catalog, "not json").unwrap();
+
+    reclaim(Some(&fixture.0), &fixture.media(), &Store::default(), std::iter::empty()).unwrap();
+
+    assert!(!central.exists(), "the central folder is still swept");
+}
