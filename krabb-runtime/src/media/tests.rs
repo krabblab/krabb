@@ -651,7 +651,6 @@ fn a_full_conversation_store_omits_the_attachment_and_keeps_the_message() {
 }
 
 /// Writes a retained file named after BYTE's digest into FOLDER's `pinned` folder.
-#[cfg(unix)]
 fn retained(folder: &Path, byte: u8) -> PathBuf {
     let pinned = folder.join("pinned");
     let path = pinned.join(format!("{}.bin", crate::hex_digest(Sha256::digest([byte]))));
