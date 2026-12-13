@@ -1,5 +1,6 @@
 """Coverage gates must use current mappings and preserve genuine failures."""
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -190,6 +191,60 @@ exit 0
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('No selected package has a coverage gate', result.stdout)
         self.assertFalse((self.root / 'calls').exists())
+
+    def summarizing_cargo(self, fail=''):
+        """A cargo that passes each gate and reports 10 lines per package, 9 of them covered."""
+        cargo = self.root / 'cargo fixture'
+
+        cargo.write_text(f'''#!/usr/bin/env bash
+printf '%s\\n' "$*" >> calls
+if [[ -n "{fail}" && "$*" == *"-p {fail}"* && "$*" != *report* ]]; then
+    exit 1
+fi
+while (( $# )); do
+    if [[ "$1" == --output-path ]]; then
+        printf '{{"data":[{{"totals":{{"lines":{{"count":10,"covered":9}}}}}}]}}' > "$2"
+    fi
+    shift
+done
+''')
+
+        cargo.chmod(0o700)
+
+        self.env['CARGO'] = str(cargo)
+        self.env['KRABB_COVERAGE_BADGE'] = str(self.root / 'coverage.json')
+
+    def test_a_full_run_writes_the_workspace_coverage_badge(self):
+        self.summarizing_cargo()
+
+        result = self.run_command(['bash', str(SCRIPT), 'full'])
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        badge = json.loads((self.root / 'coverage.json').read_text())
+        reports = [line for line in (self.root / 'calls').read_text().splitlines()
+                   if line.startswith('llvm-cov report')]
+
+        self.assertEqual(badge, {'schemaVersion': 1, 'label': 'Coverage', 'message': '90.0%',
+                                 'color': 'brightgreen'})
+        self.assertIn('-p krabb-test --output-path', reports[-1])
+        self.assertTrue(all('--exclude-from-report' not in line for line in reports))
+
+    def test_a_partial_or_failed_run_writes_no_badge(self):
+        self.summarizing_cargo()
+
+        platform = self.gate()
+
+        self.assertEqual(platform.returncode, 0, platform.stdout + platform.stderr)
+        self.assertIn('Skipping the badge', platform.stdout)
+        self.assertFalse((self.root / 'coverage.json').exists())
+
+        self.summarizing_cargo(fail='krabb-core')
+
+        failed = self.run_command(['bash', str(SCRIPT), 'full'])
+
+        self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
+        self.assertFalse((self.root / 'coverage.json').exists())
 
 
 if __name__ == '__main__':

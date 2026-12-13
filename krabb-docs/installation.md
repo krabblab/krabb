@@ -46,7 +46,8 @@ You need:
 Rather not set it up by hand? Paste this into Claude Code, Codex, or another coding agent
 that can run commands. It installs Krabb, runs every step that needs no secret, and leaves
 each API key and token for you to type in your own terminal, so none of them pass through
-the chat.
+the chat. An agent can also fetch the same prompt itself, with
+`curl -fsSL https://krabb.sh/agents.txt` or, on Windows, `irm https://krabb.sh/agents.txt`.
 
 ```text
 Install and set up Krabb (https://krabb.sh), a self-hosted agent runtime, on this

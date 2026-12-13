@@ -57,6 +57,7 @@ coverage_profile=${1:-full}
 selection=${KRABB_COVERAGE_PACKAGES:-}
 package_threshold=${KRABB_COVERAGE_PACKAGE_MIN:-}
 runtime_threshold=${KRABB_COVERAGE_RUNTIME_MIN:-}
+badge=${KRABB_COVERAGE_BADGE:-}
 
 case "$coverage_profile" in
     full)
@@ -100,6 +101,18 @@ if [[ -n "$selection" ]]; then
     packages=("${selected[@]}")
 fi
 
+# The badge stands for the whole workspace, so a partial or platform run never writes one.
+if [[ -n "$badge" && ( -n "$selection" || "$coverage_profile" != full ) ]]; then
+    printf '[coverage] Skipping the badge: only a full run of every package writes it.\n'
+    badge=
+fi
+
+summaries=
+if [[ -n "$badge" ]]; then
+    summaries=$(mktemp -d)
+    trap 'rm -rf "$summaries"' EXIT
+fi
+
 printf '[coverage] package line threshold: %s%%\n' "$package_threshold"
 printf '[coverage] runtime line threshold: %s%%\n' "$runtime_threshold"
 printf '[coverage] profile: %s\n' "$coverage_profile"
@@ -126,6 +139,11 @@ for package in "${packages[@]}"; do
     if "$cargo_command" llvm-cov clean --workspace --locked && \
         "$cargo_command" llvm-cov --no-fail-fast --fail-under-lines "$threshold" \
         --locked "${package_args[@]}"; then
+        if [[ -n "$summaries" ]]; then
+            "$cargo_command" llvm-cov report --json --summary-only --locked -p "$package" \
+                --output-path "$summaries/$package.json"
+        fi
+
         continue
     else
         status=$?
@@ -145,3 +163,29 @@ if (( ${#failures[@]} > 0 )); then
 fi
 
 printf '[coverage] All package tests and coverage gates passed.\n'
+
+if [[ -n "$summaries" ]]; then
+    python3 - "$badge" "$summaries"/*.json <<'PY'
+import json
+import sys
+
+badge, *summaries = sys.argv[1:]
+count = covered = 0
+
+for summary in summaries:
+    with open(summary, encoding='utf-8') as file:
+        lines = json.load(file)['data'][0]['totals']['lines']
+
+    count += lines['count']
+    covered += lines['covered']
+
+percent = 100 * covered / count if count else 0.0
+color = 'brightgreen' if percent >= 90 else 'green' if percent >= 80 else 'yellow' if percent >= 70 else 'red'
+
+with open(badge, 'w', encoding='utf-8') as file:
+    json.dump({'schemaVersion': 1, 'label': 'Coverage', 'message': f'{percent:.1f}%', 'color': color}, file)
+    file.write('\n')
+
+print(f'[coverage] Workspace line coverage: {percent:.1f}% ({covered} of {count} lines).')
+PY
+fi

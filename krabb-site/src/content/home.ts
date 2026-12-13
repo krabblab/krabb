@@ -14,8 +14,8 @@ export const install = [
     {
         key: 'agent',
         label: 'For Agents',
-        command: 'Copy the setup prompt, then paste it into your coding agent.',
-        prompt: '/agents.txt',
+        command: 'curl -fsSL https://krabb.sh/agents.txt',
+        windows: 'irm https://krabb.sh/agents.txt',
     },
 ] as const;
 

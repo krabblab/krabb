@@ -123,16 +123,21 @@ test.describe('keyboard', () => {
         await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('install.ps1 | iex');
     });
 
-    test('copies the whole agent setup prompt from the For Agents tab', async ({ page, context }) => {
+    test('copies the command that fetches the agent setup prompt', async ({ page, context, request }) => {
         await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+        await page.addInitScript(() => {
+            Object.defineProperty(navigator, 'platform', { get: () => 'Linux x86_64' });
+            Object.defineProperty(navigator, 'userAgentData', { get: () => ({ platform: 'Linux' }) });
+        });
         await page.goto('/');
         await page.locator('#hero-install-agent').click();
         await page.locator('#hero-install-agent-panel button[data-copy]').click();
 
-        const copied = () => page.evaluate(() => navigator.clipboard.readText());
+        await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('curl -fsSL https://krabb.sh/agents.txt');
 
-        await expect.poll(copied).toContain('Install and set up Krabb');
-        expect(await copied()).toContain('Do not change files outside');
+        const prompt = await request.get('/agents.txt');
+
+        expect(await prompt.text()).toContain('Install and set up Krabb');
     });
 
     test('copies the PowerShell block from a docs Windows tab', async ({ page, context }) => {
@@ -157,6 +162,7 @@ test.describe('keyboard', () => {
         await expect(page.locator('#hero-install-win')).toHaveAttribute('aria-selected', 'true');
         await expect(page.locator('#hero-install-win-panel')).toBeVisible();
         await expect(page.locator('#hero-install-unix-panel')).toBeHidden();
+        await expect(page.locator('#hero-install-agent-panel .cmd')).toHaveText('irm https://krabb.sh/agents.txt');
     });
 
     test('macOS and Linux visitors land on the Linux and macOS tab', async ({ page }) => {

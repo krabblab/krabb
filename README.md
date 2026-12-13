@@ -1,6 +1,7 @@
 # Krabb
 
 [![Checks](https://img.shields.io/github/actions/workflow/status/krabblab/krabb/main.yml?branch=main&label=Checks)](https://github.com/krabblab/krabb/actions/workflows/main.yml?query=branch%3Amain)
+[![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrabblab%2Fkrabb%2Fbadges%2Fcoverage.json)](https://github.com/krabblab/krabb/actions/workflows/main.yml?query=branch%3Amain)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-1E2327.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2024-FF6F2C.svg)](https://www.rust-lang.org/)
 
@@ -93,7 +94,8 @@ each one needs, and where Krabb keeps its data.
 Rather not set it up by hand? Paste this into Claude Code, Codex, or another coding agent
 that can run commands. It installs Krabb, runs every step that needs no secret, and leaves
 each API key and token for you to type in your own terminal, so none of them pass through
-the chat.
+the chat. An agent can also fetch the same prompt itself, with
+`curl -fsSL https://krabb.sh/agents.txt` or, on Windows, `irm https://krabb.sh/agents.txt`.
 
 ```text
 Install and set up Krabb (https://krabb.sh), a self-hosted agent runtime, on this
