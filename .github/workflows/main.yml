@@ -98,6 +98,41 @@ jobs:
     if: github.event_name != 'pull_request'
     uses: ./.github/workflows/baseline.yml
 
+  # Only this job may write, and it runs no repository code: it publishes the badge file alone.
+  badge:
+    name: Badge
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download Coverage Badge
+        uses: actions/download-artifact@v8
+
+        with:
+          name: coverage-badge
+
+      # One commit on an orphan branch, replaced on every push, so it never grows.
+      - name: Publish Coverage Badge
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+        run: |
+          git init -q badges
+          mv coverage.json badges/
+          cd badges
+
+          git checkout -q --orphan badges
+          git add coverage.json
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -qm 'ci: coverage badge'
+          remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push -qf "$remote" badges
+
   integration:
     name: Integration
     needs: test

@@ -3,13 +3,19 @@
 export const install = [
     {
         key: 'unix',
-        label: 'Linux and macOS',
+        label: 'Linux / macOS',
         command: 'curl -fsSL https://krabb.sh/install.sh | sh',
     },
     {
         key: 'win',
         label: 'Windows',
         command: 'irm https://krabb.sh/install.ps1 | iex',
+    },
+    {
+        key: 'agent',
+        label: 'For Agents',
+        command: 'curl -fsSL https://krabb.sh/agents.txt',
+        windows: 'irm https://krabb.sh/agents.txt',
     },
 ] as const;
 
