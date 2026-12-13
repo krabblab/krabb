@@ -26,7 +26,8 @@ const TAIL: u64 = 2 * 1024 * 1024;
 
 /// The settings, by the last part of their name, a bundle shows as they are; others show only
 /// that they are set, since names, IDs, and addresses can identify people.
-const SHOWN: &[&str] = &["provider", "model", "update", "approval", "shell", "tools", "preset"];
+const SHOWN: &[&str] =
+    &["provider", "model", "plugins", "progress", "approval", "shell", "tools", "preset"];
 
 /// Writes the bundle for ROOT's home to PATH, and returns what it holds.
 pub(crate) async fn write(root: &Path, path: &Path) -> Result<Value, Error> {

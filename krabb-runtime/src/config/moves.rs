@@ -100,6 +100,21 @@ fn relocate(table: &mut dyn TableLike, step: &Move) -> bool {
     true
 }
 
+/// The moves TEXT still needs, as a hint for a configuration that no longer loads, such as one
+/// edited by hand from older instructions after its home was normalized.
+pub(crate) fn hint(text: &str) -> Option<String> {
+    let document = text.parse::<DocumentMut>().ok()?;
+    let table = document.as_table();
+
+    let pending = MOVES
+        .iter()
+        .filter(|step| find(table, step.from).is_some_and(|item| !step.text || item.is_str()))
+        .map(|step| format!("`{}` is now `{}`", step.from, step.to))
+        .collect::<Vec<_>>();
+
+    (!pending.is_empty()).then(|| format!("Configuration keys moved: {}.", pending.join(", ")))
+}
+
 fn find<'a>(table: &'a dyn TableLike, path: &str) -> Option<&'a Item> {
     let (parents, key) = split(path);
     let mut current = table;

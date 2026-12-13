@@ -141,12 +141,15 @@ mod tests {
         let secrets = names(&["KRABB_TELEGRAM_TOKEN", "KRABB_RELAY_TOKEN"]);
 
         for shares in [names(&["KRABB_TELEGRAM_TOKEN"]), names(&[EVERY])] {
-            let config = Config { shares, ..Config::default() };
+            let config = Config { secrets: SecretsConfig { shared: shares }, ..Config::default() };
 
             assert!(check(&config, &installed, "relay", false, &secrets, &[]).is_ok());
         }
 
-        let other = Config { shares: names(&["KRABB_OTHER_TOKEN"]), ..Config::default() };
+        let other = Config {
+            secrets: SecretsConfig { shared: names(&["KRABB_OTHER_TOKEN"]) },
+            ..Config::default()
+        };
 
         assert!(check(&other, &installed, "relay", false, &secrets, &[]).is_err());
     }

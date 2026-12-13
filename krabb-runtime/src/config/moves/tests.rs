@@ -89,3 +89,12 @@ fn comments_and_other_keys_survive_a_move() {
     assert!(text.contains("# my agent"));
     assert!(text.contains("name = \"Crab\""));
 }
+
+#[test]
+fn a_configuration_with_old_keys_names_where_they_went() {
+    let hint = super::hint("update = \"off\"\n[scheduler]\nmissed = \"skip\"\n").unwrap();
+
+    assert!(hint.contains("`update` is now `updates.plugins`"));
+    assert!(hint.contains("`scheduler.missed` is now `schedules.missed`"));
+    assert_eq!(super::hint("[updates]\nplugins = \"off\"\n"), None);
+}

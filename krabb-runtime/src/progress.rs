@@ -32,7 +32,10 @@ pub(crate) enum Updates {
 /// The `progress` setting of a channel or client, falling back to the top-level default.
 pub(crate) fn setting(config: &Config, channel: &str) -> Updates {
     let own = match sharing::principal(channel) {
-        sharing::Principal::Channel(id) => config.channels.get(&id).and_then(|value| value.progress),
+        sharing::Principal::Channel(id) => {
+            config.channels.get(&id).and_then(|value| value.progress)
+        }
+
         sharing::Principal::Client(id) => config.clients.get(&id).and_then(|value| value.progress),
         sharing::Principal::Agent(_) => None,
     };

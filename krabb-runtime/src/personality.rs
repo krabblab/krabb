@@ -186,7 +186,11 @@ mod tests {
 
     #[test]
     fn ignores_the_minimum_role_without_presets_or_roles() {
-        let config = Config { hatch: Some(access::Role::Member), ..Config::default() };
+        let config = Config {
+            personality: PersonalityConfig { role: Some(access::Role::Member) },
+            ..Config::default()
+        };
+
         let member = grant(access::Role::Member, access::Preset::Standard, true);
 
         assert!(!permitted(&config, &member));
@@ -210,7 +214,11 @@ mod tests {
 
     #[test]
     fn follows_the_minimum_role_and_the_presets_once_lowered() {
-        let config = Config { hatch: Some(access::Role::Member), ..Config::default() };
+        let config = Config {
+            personality: PersonalityConfig { role: Some(access::Role::Member) },
+            ..Config::default()
+        };
+
         let member = grant(access::Role::Member, access::Preset::Hardened, false);
         let guest = grant(access::Role::Guest, access::Preset::Hardened, false);
         let barred = grant(access::Role::Member, access::Preset::Restricted, false);
