@@ -44,7 +44,7 @@ ACP, agent collaboration uses A2A, and user interfaces connect through AG-UI.
 Krabb runs on Linux, macOS, and Windows, on x86_64 and aarch64. Install it with one
 command on any of them.
 
-Linux/macOS:
+Linux / macOS:
 
 ```sh
 curl -fsSL https://krabb.sh/install.sh | sh
