@@ -60,8 +60,9 @@ irm https://krabb.sh/install.ps1 | iex
 </p>
 
 > [!NOTE]
-> The Windows build is not code-signed yet, so Windows 11's Smart App Control blocks it;
-> the [installation guide](krabb-docs/installation.md#windows) shows what to do.
+> The Windows build is not code-signed yet, so Windows 11 blocks it while Smart App Control
+> is on. [Running Krabb with Smart App Control](krabb-docs/installation.md#smart-app-control)
+> shows what to do.
 
 The [installation guide](krabb-docs/installation.md) covers manual downloads, pinned
 installs, and updates on every platform.
