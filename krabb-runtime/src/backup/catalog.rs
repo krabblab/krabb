@@ -252,8 +252,8 @@ fn details(backup: &Listed) -> Vec<String> {
     };
 
     vec![
-        format!("Made on {} by Krabb {}", printable(created), printable(version)),
-        format!("{} files, {}", backup.files, bytes(backup.bytes)),
+        format!("Made on {} by Krabb {}", moment(created), printable(version)),
+        format!("{}, {}", files(backup.files), bytes(backup.bytes)),
         includes,
     ]
 }
@@ -287,11 +287,11 @@ pub(crate) fn show(path: &Path) -> Result<(String, Value), Error> {
     let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
 
     let heading = format!(
-        "Backup {} from Krabb {}, made on {}: {} files, {}",
+        "Backup {} from Krabb {}, made on {}: {}, {}",
         printable(&name),
         printable(&manifest.version),
-        printable(&manifest.created),
-        manifest.files.len(),
+        moment(&manifest.created),
+        files(manifest.files.len()),
         bytes(total)
     );
 
@@ -592,6 +592,20 @@ pub(crate) fn take(data: &Path, path: &Path) -> io::Result<Option<crate::DaemonL
     }
 
     crate::lock_at(&folder, &lock_name(&name.to_string_lossy())).map(Some)
+}
+
+/// When a manifest's CREATED time was, in UTC as task and schedule times read; a time that does
+/// not parse is shown as written, since an older or edited manifest may hold one.
+pub(crate) fn moment(created: &str) -> String {
+    match created.parse::<jiff::Timestamp>().map(|time| u64::try_from(time.as_second())) {
+        Ok(Ok(seconds)) => krabb_date::format_datetime(seconds),
+        _ => printable(created),
+    }
+}
+
+/// COUNT files, in the singular for one.
+pub(crate) fn files(count: usize) -> String {
+    if count == 1 { "1 file".into() } else { format!("{count} files") }
 }
 
 /// TEXT with control characters replaced, since backup names and manifests can come from

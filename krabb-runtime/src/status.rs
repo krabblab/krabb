@@ -192,7 +192,7 @@ fn backup_line(value: &Value) -> Option<String> {
     // A backup being written or without a readable manifest has no time yet, so its name and
     // state stand in.
     let latest = match newest["created"].as_str() {
-        Some(created) => created.to_owned(),
+        Some(created) => crate::backup::catalog::moment(created),
 
         None => format!(
             "{}, {}",

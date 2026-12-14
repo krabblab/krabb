@@ -906,8 +906,8 @@ fn under(relative: &Path, prefix: &Path) -> bool {
 fn created(path: &Path, manifest: &Manifest) -> (String, Value) {
     let size = manifest.files.iter().map(|entry| entry.size).sum::<u64>();
     let mut lines = vec![format!(
-        "Backed up {} files ({}) to {}.",
-        manifest.files.len(),
+        "Backed up {} ({}) to {}.",
+        catalog::files(manifest.files.len()),
         bytes(size),
         path.display()
     )];
@@ -935,11 +935,11 @@ fn created(path: &Path, manifest: &Manifest) -> (String, Value) {
 
 fn verified(path: &Path, manifest: &Manifest) -> (String, Value) {
     let text = format!(
-        "The backup at {} is complete: {} files from Krabb {}, made {}.",
+        "The backup at {} is complete: {} from Krabb {}, made {}.",
         path.display(),
-        manifest.files.len(),
+        catalog::files(manifest.files.len()),
         manifest.version,
-        manifest.created
+        catalog::moment(&manifest.created)
     );
 
     (
@@ -1012,11 +1012,15 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
         manifest.plugins.iter().filter(|plugin| !manifest.offline && plugin.official).count();
 
     let question = format!(
-        "Replace this home with the backup from {} ({} files{}{})?{}",
-        manifest.created,
-        manifest.files.len(),
+        "Replace this home with the backup from {} ({}{}{})?{}",
+        catalog::moment(&manifest.created),
+        catalog::files(manifest.files.len()),
         if manifest.sealed { ", credentials" } else { "" },
-        if reinstall > 0 { format!(", {reinstall} plugins to download") } else { String::new() },
+        match reinstall {
+            0 => String::new(),
+            1 => ", 1 plugin to download".into(),
+            _ => format!(", {reinstall} plugins to download"),
+        },
         if used { " A safety backup of the current home is made first." } else { "" },
     );
 
@@ -1293,8 +1297,11 @@ async fn reinstall_plugins(layout: &Layout, manifest: &Manifest) -> Vec<String> 
 }
 
 fn restored(manifest: &Manifest, safety: Option<&Path>, missing: &[String]) -> (String, Value) {
-    let mut lines =
-        vec![format!("Restored {} files from {}.", manifest.files.len(), manifest.created)];
+    let mut lines = vec![format!(
+        "Restored {} from {}.",
+        catalog::files(manifest.files.len()),
+        catalog::moment(&manifest.created)
+    )];
 
     if let Some(safety) = safety {
         lines.push(format!("The home as it was is kept in {}.", safety.display()));
