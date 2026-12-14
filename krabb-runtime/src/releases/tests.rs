@@ -218,3 +218,27 @@ fn file_release_bases_name_a_local_folder_on_every_system() {
 
     assert_eq!(super::local("file://D:/releases"), Some(PathBuf::from("D:/releases")));
 }
+
+#[test]
+fn a_pinned_line_takes_its_own_newest_release() {
+    let root = super::super::temp("krabb-release-line").unwrap();
+    let asset = |version: &str| format!("krabb-core-v{version}-x86_64-unknown-linux-gnu.tar.gz");
+
+    let list = serde_json::json!([
+        {"tag_name": "v0.3.0", "assets": [{"name": asset("0.3.0")}]},
+        {"tag_name": "v0.2.4", "assets": [{"name": asset("0.2.4")}]},
+        {"tag_name": "v0.2.3", "assets": [{"name": asset("0.2.3")}]},
+        {"tag_name": "v0.20.0", "assets": [{"name": asset("0.20.0")}]}
+    ]);
+
+    fs::write(root.join("releases.json"), list.to_string()).unwrap();
+
+    let location = format!("file://{}", root.join("releases.json").display());
+    let on = |line: &'static str| move |version: &str| crate::autoupdate::pinned(version, line);
+    let newest = |line| super::newest_matching(&location, "linux", "x86_64", false, &on(line));
+
+    assert_eq!(newest("0.2").unwrap().as_deref(), Some("0.2.4"));
+    assert_eq!(newest("0.4").unwrap(), None);
+
+    let _ = fs::remove_dir_all(root);
+}

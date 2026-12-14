@@ -111,6 +111,7 @@ pub(crate) fn status_with(
         "capabilities": composition::summary(&config.plugins, &lock),
         "access": access,
         "recovery": upgrade::recovery(root),
+        "updates": crate::autoupdate::command::status(root, &config),
         "recovered": upgrade::outcome(root),
     }))
 }
@@ -465,6 +466,10 @@ pub(crate) fn status_text(value: &serde_json::Value, installed: usize) -> String
             if value["recovery"]["accepted"] == true { "kept" } else { "update unfinished" };
 
         parts.push((format!("Recovery point: Krabb {from} ({state})"), Vec::new()));
+    }
+
+    if let Some(line) = crate::autoupdate::command::line(&value["updates"]) {
+        parts.push((line, Vec::new()));
     }
 
     if let Some(recovered) = recovered(value) {

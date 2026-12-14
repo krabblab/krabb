@@ -12,15 +12,18 @@ fn default_is_safe() {
     assert!(Config { name: "\n".into(), ..Config::default() }.validate().is_err());
 
     assert!(
-        Config { updates: crate::UpdatesConfig { plugins: "unsafe".into() }, ..Config::default() }
-            .validate()
-            .is_err()
+        Config {
+            updates: crate::UpdatesConfig { plugins: "unsafe".into(), ..Default::default() },
+            ..Config::default()
+        }
+        .validate()
+        .is_err()
     );
 
     for update in ["off", "check", "auto"] {
         assert!(
             Config {
-                updates: crate::UpdatesConfig { plugins: update.into() },
+                updates: crate::UpdatesConfig { plugins: update.into(), ..Default::default() },
                 ..Config::default()
             }
             .validate()
