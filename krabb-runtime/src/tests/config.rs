@@ -5,15 +5,27 @@ fn default_is_safe() {
     let config = Config::default();
 
     assert_eq!(config.name, "Krabb");
-    assert_eq!(config.update, "prompt");
+    assert_eq!(config.updates.plugins, "prompt");
     assert_eq!(config.approval, "prompt");
     assert_eq!(config.approval_mode(), super::super::ApprovalMode::Prompt);
     assert!(config.validate().is_ok());
     assert!(Config { name: "\n".into(), ..Config::default() }.validate().is_err());
-    assert!(Config { update: "unsafe".into(), ..Config::default() }.validate().is_err());
+
+    assert!(
+        Config { updates: crate::UpdatesConfig { plugins: "unsafe".into() }, ..Config::default() }
+            .validate()
+            .is_err()
+    );
 
     for update in ["off", "check", "auto"] {
-        assert!(Config { update: update.into(), ..Config::default() }.validate().is_ok());
+        assert!(
+            Config {
+                updates: crate::UpdatesConfig { plugins: update.into() },
+                ..Config::default()
+            }
+            .validate()
+            .is_ok()
+        );
     }
 
     for approval in ["off", "prompt", "auto"] {
@@ -37,7 +49,7 @@ fn krabfile_validation_reports_the_first_error() {
     assert_eq!(file.validate().unwrap_err(), "unsupported version 0.2 (expected 0.1)");
 
     file.version = KRABFILE_VERSION.into();
-    file.config.update = "invalid".into();
+    file.config.updates.plugins = "invalid".into();
 
     assert!(file.validate().unwrap_err().starts_with("configuration:"));
 
@@ -237,7 +249,7 @@ fn config_deserializes_with_defaults() {
     )
     .unwrap();
 
-    assert_eq!(config.update, "prompt");
+    assert_eq!(config.updates.plugins, "prompt");
     assert_eq!(config.approval, "prompt");
     assert_eq!(config.channels["telegram"].allow, vec!["123"]);
     assert!(config.channels["telegram"].tools.is_none());
@@ -261,12 +273,12 @@ fn config_deserializes_with_defaults() {
     assert_eq!(channel_shell.channels["telegram"].shell, Some(true));
 
     let schedule: Config =
-        toml::from_str("[scheduler]\ntimezone = \"Europe/Rome\"\nmissed = \"coalesce\"\n").unwrap();
+        toml::from_str("timezone = \"Europe/Rome\"\n[schedules]\nmissed = \"coalesce\"\n").unwrap();
 
     assert!(schedule.validate().is_ok());
 
     let invalid_schedule: Config =
-        toml::from_str("[scheduler]\ntimezone = \"Mars/Olympus\"\nmissed = \"replay\"\n").unwrap();
+        toml::from_str("[schedules]\ntimezone = \"Mars/Olympus\"\nmissed = \"replay\"\n").unwrap();
 
     assert!(invalid_schedule.validate().is_err());
 
@@ -417,4 +429,42 @@ fn config_values_accept_plain_words_as_text() {
     assert_eq!(super::super::setting_value("true").unwrap().as_bool(), Some(true));
     assert_eq!(super::super::setting_value("42").unwrap().as_integer(), Some(42));
     assert!(super::super::setting_value("two words").is_err());
+}
+
+#[test]
+fn a_krabfile_exported_before_keys_moved_still_reads() {
+    let path = std::env::temp_dir().join(format!("krabb-old-krabfile-{}.toml", std::process::id()));
+
+    fs::write(
+        &path,
+        "version = \"0.1\"\nplugins = []\n\n[config]\nupdate = \"off\"\nupdates = \"frequent\"\n",
+    )
+    .unwrap();
+
+    let file = super::super::read_krabfile(&path).unwrap();
+    let _ = fs::remove_file(&path);
+
+    assert_eq!(file.config.updates.plugins, "off");
+    assert_eq!(file.config.progress, crate::progress::Updates::Frequent);
+}
+
+#[test]
+fn a_home_not_yet_migrated_still_loads_and_saves_with_moved_keys() {
+    let root = super::test_root("unmigrated-config");
+
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("config.toml"), "update = \"off\"\nhatch = \"member\"\n").unwrap();
+
+    let config = super::super::load_config_at(&root).unwrap();
+
+    assert_eq!(config.updates.plugins, "off");
+    assert_eq!(config.personality.role, Some(crate::access::Role::Member));
+
+    super::super::config::save_setting(&root, "approval", "auto".into()).unwrap();
+
+    let saved = fs::read_to_string(root.join("config.toml")).unwrap();
+    let _ = fs::remove_dir_all(&root);
+
+    assert!(saved.contains("[updates]") && saved.contains("[personality]"), "{saved}");
+    assert!(!saved.contains("hatch"), "{saved}");
 }

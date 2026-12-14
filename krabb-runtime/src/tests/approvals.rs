@@ -875,8 +875,8 @@ async fn personality_changes_need_the_minimum_role_before_any_prompt() {
 
     fs::create_dir_all(&workspace).unwrap();
 
-    for (hatch, prompted) in [("", false), ("hatch = 'member'\n", true)] {
-        let config: Config = toml::from_str(&format!("{hatch}{base}")).unwrap();
+    for (role, prompted) in [("", false), ("[personality]\nrole = 'member'\n", true)] {
+        let config: Config = toml::from_str(&format!("{base}{role}")).unwrap();
         let plugins = Plugins { config: Arc::new(config), ..Plugins::default() };
 
         approving_channels(&plugins).await;
@@ -952,7 +952,7 @@ async fn personality_changes_need_the_minimum_role_before_any_prompt() {
         if prompted {
             assert_eq!(text, "The request was denied. No changes were made.");
         } else {
-            assert!(text.contains("`krabb config set hatch=member`"), "{text}");
+            assert!(text.contains("`krabb config set personality.role=member`"), "{text}");
         }
     }
 

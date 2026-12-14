@@ -17,8 +17,10 @@ guessing which rules apply.
 version = "0.1"
 
 [config]
-update = "prompt"          # off, check, prompt, or auto
 approval = "prompt"         # off, prompt (default), or auto
+
+[config.updates]
+plugins = "prompt"          # off, check, prompt, or auto
 
 [config.clients.tui]
 tools = true               # on by default for the terminal client
