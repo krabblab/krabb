@@ -9,7 +9,7 @@ export default [
     { group: 'Security', slugs: ['safety', 'access', 'authentication', 'sharing', 'security'] },
     {
         group: 'Operations',
-        slugs: ['storage', 'resources', 'single-board-computers', 'troubleshooting'],
+        slugs: ['storage', 'resources', 'single-board-computers', 'webhooks', 'troubleshooting'],
     },
     { group: 'Reference', slugs: ['reference', 'license'] },
 ] satisfies NavGroup[];

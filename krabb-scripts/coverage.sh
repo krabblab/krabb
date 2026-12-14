@@ -10,6 +10,7 @@ packages=(
     krabb-openai
     krabb-date
     krabb-http
+    krabb-webhook
     krabb-text
     krabb-file
     krabb-migrations
