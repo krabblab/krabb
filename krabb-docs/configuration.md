@@ -322,7 +322,7 @@ interrupted, or the daemon restarts, the task waits for a decision instead of ru
 | Channel | Use |
 | --- | --- |
 | Telegram, Discord | `prompt`, for interactive approval. |
-| Slack, Signal, WhatsApp | These cannot show approval prompts, so under `prompt` they run no mutating tool. |
+| Slack, Signal, WhatsApp, LINE | These cannot show approval prompts, so under `prompt` they run no mutating tool. |
 | A channel whose plugin is not loaded | Runs no mutating tool under `prompt` either. |
 
 > [!WARNING]
@@ -623,6 +623,9 @@ selections also resolve through that adapter, and explicit names take precedence
 | `KRABB_WHATSAPP_PHONE` | WhatsApp phone number ID. |
 | `KRABB_WHATSAPP_LISTEN` | The local WhatsApp webhook listener. |
 | `KRABB_WHATSAPP_GRAPH_URL` | The versioned Graph API base. |
+| `KRABB_LINE_TOKEN` | LINE channel access token. |
+| `KRABB_LINE_SECRET` | LINE channel secret, which signs webhook requests. |
+| `KRABB_LINE_LISTEN` | The local LINE webhook listener. Default: `127.0.0.1:8791`. |
 | `KRABB_SIGNAL_ACCOUNT` | The Signal account managed by signal-cli. |
 | `KRABB_SIGNAL_COMMAND` | An optional signal-cli executable. |
 | `KRABB_SLACK_BOT_TOKEN` | Slack bot token. |
@@ -692,14 +695,16 @@ model = "default"
 | Command | Saves | Notes |
 | --- | --- | --- |
 | `krabb whatsapp setup` | The phone number ID, the versioned Graph API base, and the listener address, beside the three secrets. | The daemon supplies them on activation and restart, so service-file edits are not needed. The listener defaults to `127.0.0.1:8787`: press Enter at its prompt to accept it. |
+| `krabb line setup` | The channel access token and channel secret, in encrypted storage, and the listener address. | The listener defaults to `127.0.0.1:8791`, a port no other plugin uses. |
 | `krabb slack setup` | Both Slack tokens and the `KRABB_SLACK_CHANNELS` conversation list, in encrypted storage, then reloads the plugin. | The list is required for Socket Mode and history polling, DMs included. Service files need changes only to remove an existing environment override. |
 | `krabb signal setup` | The account identifier of an already registered or linked `signal-cli` account, then activates the plugin. | The daemon must run as the account data's OS user and be able to run `signal-cli`. The optional `KRABB_SIGNAL_COMMAND` override belongs in the daemon environment, not in a setup prompt. |
 
 - Nonempty environment variables stay overrides.
-- WhatsApp still needs a public HTTPS callback URL routed to the listener, and a WABA app
-  subscription.
+- WhatsApp and LINE still need a public HTTPS address routed to their listener, as
+  [Webhooks](webhooks.md) explains. WhatsApp also needs a WABA app subscription.
 
 Setup guides: [WhatsApp](../krabb-plugins/channels/whatsapp/README.md#setup),
+[LINE](../krabb-plugins/channels/line/README.md#setup),
 [Slack](../krabb-plugins/channels/slack/README.md#setup), and
 [Signal](../krabb-plugins/channels/signal/README.md#setup), which covers linking, native
 ARM64 builds, direct messages, groups, and troubleshooting.

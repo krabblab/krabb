@@ -44,7 +44,7 @@ the TUI are all process plugins you install independently.
 
 | Area | Supported |
 | --- | --- |
-| Channels | Telegram, Discord, Slack, WhatsApp, and Signal. |
+| Channels | Telegram, Discord, Slack, WhatsApp, Signal, and LINE. |
 | Intelligence | OpenAI, Anthropic, Gemini, OpenRouter, Codex, Ollama Local and Cloud, and local inference servers. |
 | Protocols | ACP, A2A, AG-UI, and MCP. |
 | Clients | A full terminal UI. |

@@ -1,0 +1,34 @@
+id = "line"
+version = "0.1.0"
+capabilities = ["channel"]
+permissions = ["network", "filesystem"]
+secrets = ["KRABB_LINE_TOKEN", "KRABB_LINE_SECRET"]
+check = true
+
+[[settings]]
+name = "KRABB_LINE_LISTEN"
+default = "127.0.0.1:8791"
+
+[protocol]
+major = 0
+minor = 3
+
+[typing]
+lifetime = 20
+
+[setup.KRABB_LINE_TOKEN]
+label = "Channel access token"
+help = "The long-lived channel access token, under Messaging API in the LINE Developers Console."
+url = "https://developers.line.biz/console/"
+required = true
+
+[setup.KRABB_LINE_SECRET]
+label = "Channel secret"
+help = "The channel secret, under Basic settings in the LINE Developers Console."
+url = "https://developers.line.biz/console/"
+required = true
+
+[setup.KRABB_LINE_LISTEN]
+label = "Webhook listener"
+help = "Local address for the webhook listener behind your HTTPS tunnel or proxy."
+kind = "address"
