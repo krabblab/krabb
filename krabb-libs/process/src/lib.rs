@@ -74,7 +74,7 @@ pub use appcontainer::{helper as confined, sandbox_key};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{CREATE_SUSPENDED, DETACHED, HIDDEN, TerminalJob, Utf8Console, contain};
+pub use windows::{CREATE_SUSPENDED, DETACHED, HIDDEN, TerminalJob, UNBOUND, Utf8Console, contain};
 
 #[cfg(windows)]
 pub mod service;

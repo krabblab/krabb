@@ -1035,6 +1035,55 @@ startup checks:
 - Updates are staged before activation, and a failed health check or lock write keeps the
   previous plugin active.
 
+### Scheduled Updates
+
+Krabb asks GitHub for the newest release about every six hours, sending nothing about you,
+and shows it in `krabb status`. It
+installs one on its own only when you opt in:
+
+```toml
+[updates]
+krabb = "auto"             # off, check (default), or auto
+window = "03:00-05:00"     # local time, may cross midnight
+pin = "0.2"                # optional: stay on the 0.2 releases
+wait = 10                  # minutes to wait for replies and task steps
+notify = "telegram"        # optional: one channel ID, or "tui"
+```
+
+| Setting | Effect |
+| --- | --- |
+| `krabb = "off"` | Never checks. `krabb update --check` still looks when you ask. |
+| `krabb = "check"` (default) | Checks, and reports a newer release. |
+| `krabb = "auto"` | Checks, and updates Krabb and the plugins it needs in the window. |
+| `window` | The daily span updates may start in. |
+| `timezone` | The window's timezone, which overrides the top-level `timezone`. Without either, the machine's. |
+| `pin` | A release line, such as `0.2`. A newer line is reported, and waits for you. |
+| `wait` | How long an update waits for replies and task steps in flight, from 1 to 1440 minutes. |
+| `notify` | Where outcomes go besides status, doctor, and the logs: your private chat in that channel, or the latest TUI conversation. Without it, they stay local. |
+
+The release channel is the one you follow, which `krabb update --stable` and `--unstable`
+choose. `updates.plugins` keeps choosing how plugins update when the daemon starts.
+
+- Checks space themselves out with some randomness, and a failed check waits longer each time,
+  up to a day.
+- A window tries once. If Krabb was asleep or offline through it, the update waits for the
+  next window, and missed windows never run later.
+- A window starting in an hour daylight saving skips opens when the clock resumes, and a
+  repeated hour opens it once.
+- A scheduled update is `krabb update` itself: the same download checks, recovery point,
+  health checks, and rollback.
+- Before stopping Krabb, it waits up to `wait` minutes for replies and task steps to finish.
+  If work is still running, the update waits for the next window.
+- An update that asks for new permissions, capabilities, or secrets waits for you. Run
+  `krabb update` to review and approve it.
+- After a failed update, Krabb restores the previous version and scheduled updates stop until
+  you run `krabb update` or `krabb update --resume`.
+- Installations whose files this account cannot write, such as package-manager installs,
+  are not updated on a schedule.
+
+Control scheduled updates with `krabb update --pause`, `--resume`, and `--snooze 3d`. Update
+now with `krabb update`. Turn them off with `krabb config set updates.krabb=check`.
+
 ## State And Recovery
 
 Session transcripts, queued turns, leases, delivery outboxes, and deduplication records are

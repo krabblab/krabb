@@ -597,6 +597,10 @@ krabb update [OPTIONS] [VERSION]
 | `--stable` | Follow stable releases from now on, moving when one is newer. |
 | `--unstable` | Follow the newest release, release candidate or stable, from now on. |
 | `-y, --yes` | Apply without a confirmation prompt. |
+| `--check` | Look for a newer release without installing it. |
+| `--pause` | Pause scheduled updates until --resume. |
+| `--resume` | Resume scheduled updates, also after a failed or held one. |
+| `--snooze <DURATION>` | Skip scheduled updates for a while, such as 3d. |
 
 ## `krabb migrate`
 
