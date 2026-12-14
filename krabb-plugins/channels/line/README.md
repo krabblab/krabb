@@ -46,8 +46,8 @@ refuses push messages, and Krabb reports the failed delivery.
 ## What It Supports
 
 - Private chats, groups, and multi-person chats.
-- Text, images, voice messages, audio, and files. Videos are noted but not read yet, and stickers arrive as
-  their keywords, since LINE gives bots no sticker image.
+- Text, images, voice messages, audio, and files. Videos are noted but not read yet, and
+  stickers arrive as their keywords, since LINE gives bots no sticker image.
 - Text replies, with Markdown shown as plain text.
 - The loading animation while Krabb works, in private chats only, since LINE shows it nowhere
   else.
