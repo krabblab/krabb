@@ -6,6 +6,7 @@ members = [
     "krabb-libs/desktop",
     "krabb-libs/http",
     "krabb-libs/text",
+    "krabb-libs/webhook",
     "krabb-libs/logging",
     "krabb-libs/file",
     "krabb-libs/migrations",
@@ -62,6 +63,7 @@ debug = false
 [workspace.dependencies]
 krabb-openai = { path = "krabb-libs/openai" }
 krabb-text = { path = "krabb-libs/text" }
+krabb-webhook = { path = "krabb-libs/webhook" }
 krabb-test = { path = "krabb-libs/test" }
 base64 = "0.23"
 krabb-bridge = { path = "krabb-libs/bridge" }

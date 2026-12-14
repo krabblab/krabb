@@ -3,11 +3,14 @@ mod persistence;
 mod replies;
 
 use super::{
-    App, BODY_LIMIT, HEADER_LIMIT, INBOX_BYTES_LIMIT, Inbox, MEDIA_LIMIT, MEDIA_TTL, QUEUE_LIMIT,
-    Request, allowed_url, call, challenge_with, chunks, cleanup_media, cleanup_media_with_limits,
-    collect, constant_time, env, graph, graph_url, handle_http_with, http_error_response, media_at,
-    media_ref, media_root, normalize, phone, send_media_at, token, validate_graph_url, verify_with,
+    App, BODY_LIMIT, HEADER_LIMIT, Inbox, MEDIA_LIMIT, MEDIA_TTL, QUEUE_LIMIT, Request,
+    allowed_url, call, challenge_with, chunks, cleanup_media, cleanup_media_with_limits, collect,
+    env, graph, graph_url, handle_http_with, media_at, media_ref, media_root, normalize, phone,
+    send_media_at, token, validate_graph_url, verify_with,
 };
+
+use krabb_webhook::BYTES_LIMIT as INBOX_BYTES_LIMIT;
+use krabb_webhook::signature::{constant_time, hex};
 
 use futures_util::stream;
 use ring::hmac;
@@ -118,7 +121,7 @@ fn validates_webhook_challenges_and_signatures() {
 
     let body = b"payload";
     let key = hmac::Key::new(hmac::HMAC_SHA256, b"secret");
-    let signature = format!("sha256={}", super::hex(hmac::sign(&key, body).as_ref()));
+    let signature = format!("sha256={}", hex(hmac::sign(&key, body).as_ref()));
 
     assert!(verify_with(body, Some(&signature), "secret").is_ok());
     assert!(verify_with(body, Some("sha256=bad"), "secret").is_err());
@@ -156,7 +159,7 @@ fn rejects_inboxes_over_the_persistence_limit() {
     let event = json!({"text": "x".repeat(INBOX_BYTES_LIMIT)});
 
     assert!(inbox.stage([event]).is_err());
-    assert!(inbox.pending.is_empty());
+    assert!(inbox.waiting() == 0);
 }
 
 #[test]
@@ -164,7 +167,7 @@ fn rejects_events_over_the_frame_limit_during_staging() {
     let mut inbox = Inbox::default();
 
     assert!(inbox.stage([json!({"text": "x".repeat(krabb_core::jsonl::MAX)})]).is_err());
-    assert!(inbox.pending.is_empty());
+    assert!(inbox.waiting() == 0);
 }
 
 #[test]
@@ -174,7 +177,7 @@ fn stages_message_ids_idempotently_before_capacity_checks() {
 
     inbox.stage([json!({"id": "message-1"})]).unwrap();
 
-    assert_eq!(inbox.pending.len(), QUEUE_LIMIT);
+    assert_eq!(inbox.waiting(), QUEUE_LIMIT);
     assert!(inbox.stage([json!({"id": "new-message"})]).is_err());
 }
 
@@ -187,7 +190,7 @@ fn retains_message_ids_after_acknowledgement() {
     inbox.acknowledge(1).unwrap();
     inbox.stage([event]).unwrap();
 
-    assert!(inbox.pending.is_empty());
+    assert!(inbox.waiting() == 0);
 }
 
 #[tokio::test]
@@ -309,12 +312,12 @@ async fn accepts_authenticated_webhooks_and_rejects_bad_methods() {
 
     let body = br#"{"entry":[{"changes":[{"value":{"messages":[{"id":"m","from":"1","type":"text","text":{"body":"hi"}}]}}]}]}"#;
     let key = hmac::Key::new(hmac::HMAC_SHA256, b"secret");
-    let signature = format!("sha256={}", super::hex(hmac::sign(&key, body).as_ref()));
+    let signature = format!("sha256={}", hex(hmac::sign(&key, body).as_ref()));
     let server_app = app.clone();
 
     let server = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
-        handle_http_with(&mut stream, &server_app, Some("secret"), Some("verify")).await.unwrap()
+        handle_http_with(&mut stream, &server_app, Some("secret"), Some("verify")).await
     });
 
     let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
@@ -329,7 +332,7 @@ async fn accepts_authenticated_webhooks_and_rejects_bad_methods() {
     client.write_all(body).await.unwrap();
 
     assert_eq!(server.await.unwrap(), (200, "OK".into()));
-    assert_eq!(app.queue.lock().await.pending.len(), 1);
+    assert_eq!(app.queue.lock().await.waiting(), 1);
 
     let Some(listener) = loopback_listener().await else {
         return;
@@ -347,7 +350,7 @@ async fn accepts_authenticated_webhooks_and_rejects_bad_methods() {
 
     client.write_all(b"PUT / HTTP/1.1\r\nContent-Length: 0\r\n\r\n").await.unwrap();
 
-    assert!(server.await.unwrap().is_err());
+    assert_eq!(server.await.unwrap().0, 400);
 }
 
 #[tokio::test]
@@ -375,7 +378,7 @@ async fn bounds_webhook_headers_and_total_request_size() {
 
     client.write_all(request.as_bytes()).await.unwrap();
 
-    assert_eq!(http_error_response(server.await.unwrap().unwrap_err()).0, 400);
+    assert_eq!(server.await.unwrap().0, 400);
 
     let Some(listener) = loopback_listener().await else {
         return;
@@ -398,7 +401,7 @@ async fn bounds_webhook_headers_and_total_request_size() {
 
     client.write_all(request.as_bytes()).await.unwrap();
 
-    assert_eq!(http_error_response(server.await.unwrap().unwrap_err()).0, 400);
+    assert_eq!(server.await.unwrap().0, 400);
 }
 
 #[tokio::test]
@@ -418,7 +421,7 @@ async fn reports_full_webhook_queue_as_retryable() {
 
     let body = br#"{"entry":[{"changes":[{"value":{"messages":[{"id":"m","from":"1","type":"text","text":{"body":"hi"}}]}}]}]}"#;
     let key = hmac::Key::new(hmac::HMAC_SHA256, b"secret");
-    let signature = format!("sha256={}", super::hex(hmac::sign(&key, body).as_ref()));
+    let signature = format!("sha256={}", hex(hmac::sign(&key, body).as_ref()));
     let server_app = app.clone();
 
     let server = tokio::spawn(async move {
@@ -437,9 +440,7 @@ async fn reports_full_webhook_queue_as_retryable() {
     client.write_all(request.as_bytes()).await.unwrap();
     client.write_all(body).await.unwrap();
 
-    let response = server.await.unwrap().unwrap_err();
-
-    assert_eq!(http_error_response(response).0, 503);
+    assert_eq!(server.await.unwrap().0, 503);
 }
 
 #[tokio::test]
@@ -483,7 +484,7 @@ async fn bounds_poll_responses_and_retains_unframeable_events() {
 
     assert!(serde_json::to_vec(&response).unwrap().len() < krabb_core::jsonl::MAX);
     assert_eq!(response.result.unwrap()["events"].as_array().unwrap().len(), 1);
-    assert_eq!(app.queue.lock().await.pending.len(), 2);
+    assert_eq!(app.queue.lock().await.waiting(), 2);
 
     let app = App {
         client: test_client(),
@@ -496,7 +497,7 @@ async fn bounds_poll_responses_and_retains_unframeable_events() {
     let error = call(&app, Request::call(1, "poll", json!({}))).await.unwrap_err();
 
     assert!(error.to_string().contains("frame limit"));
-    assert_eq!(app.queue.lock().await.pending.len(), 2);
+    assert_eq!(app.queue.lock().await.waiting(), 2);
 }
 
 #[tokio::test]

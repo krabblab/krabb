@@ -25,10 +25,9 @@ curl -fsSL https://krabb.sh/install.sh | sh -s -- whatsapp
 | `KRABB_WHATSAPP_GRAPH_URL` | Versioned Graph API base from Meta's request example. |
 | `KRABB_WHATSAPP_LISTEN` | Press Enter for `127.0.0.1:8787`. |
 
-For a temporary HTTPS address, see [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
-For ongoing use, keep a stable public callback URL. A plain browser visit or
-`curl` to the callback returns 400 without Meta's verification parameters;
-that alone does not mean the listener is broken.
+[Webhooks](../../../krabb-docs/webhooks.md) explains how to give the listener a public
+HTTPS address, with a tunnel or a reverse proxy, and what it checks. For ongoing use, keep
+a stable callback URL.
 
 If WhatsApp is already running, save the values and restart to release its listener:
 

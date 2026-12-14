@@ -55,6 +55,7 @@ the install command, every `krabb init` step, and the checks. When something fai
 | [Storage](storage.md) | Find the home layout, ownership, retention, and custom paths. |
 | [Resources](resources.md) | Size memory and CPU for a minimal setup. |
 | [Single-Board Computers](single-board-computers.md) | Run Krabb on a Raspberry Pi or another small board. |
+| [Webhooks](webhooks.md) | Give webhook channels, such as WhatsApp, a public HTTPS address. |
 | [Troubleshooting](troubleshooting.md) | Diagnose common failures. |
 
 ## Reference
