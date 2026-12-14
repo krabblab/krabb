@@ -305,6 +305,7 @@ and [OpenRouter server tools](https://openrouter.ai/docs/guides/features/server-
 | `whatsapp` | Cloud API webhook receive and Graph API send | `KRABB_WHATSAPP_TOKEN`, `KRABB_WHATSAPP_APP_SECRET`, `KRABB_WHATSAPP_VERIFY` |
 | `signal` | Managed signal-cli receive and send | `KRABB_SIGNAL_ACCOUNT` |
 | `slack` | Web API polling and Socket Mode credentials | `KRABB_SLACK_BOT_TOKEN`, `KRABB_SLACK_APP_TOKEN` |
+| `line` | Messaging API webhook receive, reply and push send | `KRABB_LINE_TOKEN`, `KRABB_LINE_SECRET` |
 
 Channel plugins own polling cursors, provider limits, message chunking and edits, and
 attachment normalization. They never decide whether a sender is authorized: that decision
@@ -321,6 +322,7 @@ in their handshake, and render supported formatting at the platform boundary.
 | Signal | signal-cli text styles. |
 | Slack | Structured rich-text blocks. |
 | Discord, WhatsApp | Their own markup. |
+| LINE | Plain text, since LINE shows no formatting. |
 | Plugins without Markdown support | A plain-text fallback. |
 
 - Emphasis, links, code, lists, headings, and quotes keep their supported presentation, and
@@ -344,6 +346,7 @@ documentation for accounts, apps, permissions, and tokens.
 | WhatsApp | [Setup](../krabb-plugins/channels/whatsapp/README.md#setup) | [Meta Cloud API](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started) |
 | Signal | [Setup](../krabb-plugins/channels/signal/README.md#setup) | [signal-cli installation and account setup](https://github.com/AsamK/signal-cli#usage) |
 | Slack | [Setup](../krabb-plugins/channels/slack/README.md#setup) | [Slack Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/) |
+| LINE | [Setup](../krabb-plugins/channels/line/README.md#setup) | [LINE Messaging API](https://developers.line.biz/en/docs/messaging-api/getting-started/) |
 
 1. Run `krabb <id> setup` as the same OS user as the daemon. It saves the declared secrets
    and settings in encrypted storage, and asks for activation.
@@ -367,7 +370,7 @@ and activation.
 | --- | --- |
 | Signal | An independently installed `signal-cli` with a registered or linked account. |
 | Slack | Its external app configured. |
-| WhatsApp | A public HTTPS webhook proxy. |
+| WhatsApp, LINE | A public HTTPS address for the webhook, as [Webhooks](webhooks.md) explains. |
 
 > [!NOTE]
 > The daemon currently sends generated Discord and WhatsApp replies as text, even though their

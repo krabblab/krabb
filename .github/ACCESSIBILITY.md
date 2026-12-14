@@ -24,7 +24,7 @@ with a standard such as WCAG.
   gives structured output for tools and scripts.
 - **Terminal interface:** `krabb tui` is keyboard-driven. `krabb tui --once
   "prompt"` prints one reply as plain text without the full-screen interface.
-- **Chat channels:** Telegram, WhatsApp, Discord, Slack, and Signal let you use
+- **Chat channels:** Telegram, WhatsApp, Discord, Slack, Signal, and LINE let you use
   Krabb from the apps and assistive technology you already have.
 
 ## What Works Today

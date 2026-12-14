@@ -28,7 +28,7 @@ pub(crate) async fn resolve_media(
     mut content: Vec<Content>,
     call: &mut u64,
 ) -> Vec<Content> {
-    if !matches!(channel_id, "telegram" | "discord" | "whatsapp" | "signal" | "slack") {
+    if !matches!(channel_id, "telegram" | "discord" | "whatsapp" | "signal" | "slack" | "line") {
         return content;
     }
 
@@ -305,6 +305,7 @@ pub(crate) fn media_uri(uri: &str, channel_id: &str) -> bool {
         "whatsapp" => uri.starts_with("whatsapp://media/"),
         "signal" => uri.starts_with("signal://attachment/"),
         "slack" => uri.starts_with("slack://file/"),
+        "line" => uri.starts_with("line://content/"),
         _ => false,
     }
 }

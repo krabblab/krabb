@@ -102,7 +102,8 @@ mod tests {
 
     #[test]
     fn communication_context_distinguishes_terminal_and_messaging() {
-        for channel in ["tui", "cli", "telegram", "discord", "slack", "whatsapp", "signal"] {
+        for channel in ["tui", "cli", "telegram", "discord", "slack", "whatsapp", "signal", "line"]
+        {
             let source = crate::sharing::principal(channel);
             let message = context("session", &source);
             let Content::Text { text } = &message.content[0] else { panic!() };
