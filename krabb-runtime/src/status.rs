@@ -136,29 +136,32 @@ fn backups(root: &Path, config: &Config) -> Value {
     serde_json::json!({"count": listed.len(), "newest": newest, "keep": config.backups.keep})
 }
 
-/// The most a sessions index is read for its task states.
-const INDEX_LIMIT: u64 = 64 * 1024 * 1024;
-
 #[derive(serde::Deserialize)]
-struct Index {
+struct TaskIndex {
     #[serde(default)]
-    jobs: BTreeMap<String, Job>,
+    jobs: BTreeMap<String, TaskEntry>,
 }
 
 #[derive(serde::Deserialize)]
-struct Job {
-    #[serde(default)]
-    status: String,
+struct TaskEntry {
+    status: krabb_core::task::State,
 }
 
 /// How many unfinished tasks are in each state. The index is parsed, never loaded as the
 /// store, since loading runs restart recovery and saves, which would race a running daemon.
 fn tasks(root: &Path) -> Value {
-    let path = root.join("data/sessions/index.json");
+    // A home the daemon has not opened since the catalog arrived keeps its tasks in the older
+    // single file, with the same `jobs` shape.
+    let read = |path: PathBuf| krabb_file::load(path, crate::state::BYTE_LIMIT);
 
-    let index = match krabb_file::load(&path, INDEX_LIMIT) {
-        Ok(Some(bytes)) => serde_json::from_slice::<Index>(&bytes).ok(),
-        Ok(None) => Some(Index { jobs: BTreeMap::new() }),
+    let bytes = match read(root.join("data/sessions/index.json")) {
+        Ok(None) => read(root.join("sessions.json")),
+        found => found,
+    };
+
+    let index = match bytes {
+        Ok(Some(bytes)) => serde_json::from_slice::<TaskIndex>(&bytes).ok(),
+        Ok(None) => Some(TaskIndex { jobs: BTreeMap::new() }),
         Err(_) => None,
     };
 
@@ -166,10 +169,10 @@ fn tasks(root: &Path) -> Value {
 
     let mut counts = BTreeMap::<String, u64>::new();
 
-    for job in index.jobs.values() {
-        if !matches!(job.status.as_str(), "completed" | "cancelled" | "failed") {
-            *counts.entry(job.status.clone()).or_default() += 1;
-        }
+    for entry in index.jobs.values().filter(|entry| !entry.status.terminal()) {
+        let state = serde_json::to_value(entry.status).unwrap_or_default();
+
+        *counts.entry(state.as_str().unwrap_or_default().to_owned()).or_default() += 1;
     }
 
     serde_json::json!(counts)
@@ -192,7 +195,7 @@ fn backup_line(value: &Value) -> Option<String> {
         Some(created) => created.to_owned(),
 
         None => format!(
-            "{} ({})",
+            "{}, {}",
             newest["name"].as_str().unwrap_or("unknown"),
             newest["status"].as_str().unwrap_or("unknown")
         ),
@@ -761,7 +764,7 @@ mod tests {
 
         assert_eq!(
             backup_line(&busy).as_deref(),
-            Some("Backups: 2, latest b (busy) (newest 7 kept)")
+            Some("Backups: 2, latest b, busy (newest 7 kept)")
         );
 
         let tasks = serde_json::json!({"paused": 1, "running": 2});
@@ -807,5 +810,12 @@ mod tests {
         krabb_file::save(&path, "not json").unwrap();
 
         assert_eq!(tasks(&root), Value::Null);
+
+        let older = crate::tests::test_root("status-tasks-older");
+
+        krabb_file::save(older.join("sessions.json"), r#"{"jobs": {"a": {"status": "blocked"}}}"#)
+            .unwrap();
+
+        assert_eq!(tasks(&older), serde_json::json!({"blocked": 1}));
     }
 }

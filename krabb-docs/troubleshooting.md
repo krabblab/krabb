@@ -34,7 +34,7 @@ Use these checks to diagnose installation, channel, tool, and provider problems.
 | A plugin integrity failure | Reinstall or update the plugin. |
 | No backup yet | `krabb backup create`. |
 | A damaged newest backup | `krabb backup verify <backup>` names what is missing; make a new backup. |
-| An unreadable backups folder | Give the user Krabb runs as read access to the `backups` folder in the data folder. |
+| An unreadable backups folder | Let the user that runs Krabb read the `backups` folder in the data folder. |
 
 > [!WARNING]
 > `krabb init --force` erases all Krabb home data: configuration, plugins, sessions, and
