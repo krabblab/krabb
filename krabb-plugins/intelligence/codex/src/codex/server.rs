@@ -260,7 +260,7 @@ impl Server {
             }
 
             if value.get("method").is_none() {
-                self.steered(&value);
+                self.steered(&value, emitter);
                 continue;
             }
 
@@ -414,7 +414,7 @@ impl Server {
 
     /// Notes when Codex refused tool images, such as an older release without `turn/steer`: the
     /// turn goes on without them, and only the log can say why.
-    fn steered(&mut self, response: &Value) {
+    fn steered(&mut self, response: &Value, emitter: &Emitter) {
         let Some(id) = response["id"].as_u64().filter(|id| self.steers.remove(id)) else {
             return;
         };
@@ -422,7 +422,8 @@ impl Server {
         if let Some(message) = response["error"]["message"].as_str() {
             let message = message.chars().take(300).collect::<String>();
 
-            eprintln!("Codex did not take the tool images of request {id}: {message}");
+            emitter
+                .diagnose(format!("Codex did not take the tool images of request {id}: {message}"));
         }
     }
 
