@@ -128,7 +128,7 @@ fn config(root: &Path) -> Value {
         return json!({"present": false});
     };
 
-    match text.parse::<toml::Table>() {
+    match crate::config::moves::normalized(text).parse::<toml::Table>() {
         Ok(table) => json!({"present": true, "values": masked(&toml::Value::Table(table), "")}),
         Err(_) => json!({"present": true, "valid": false}),
     }

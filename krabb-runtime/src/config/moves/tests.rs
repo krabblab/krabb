@@ -102,3 +102,11 @@ fn a_configuration_with_old_keys_names_where_they_went() {
 
     assert!(channel.contains("`updates` is now `progress`"));
 }
+
+#[test]
+fn an_invalid_configuration_points_at_the_file_as_written() {
+    let error = crate::config::parse("update = \"off\"\nname = 7\n").unwrap_err().to_string();
+
+    assert!(error.contains("line 2"), "{error}");
+    assert!(error.contains("`update` is now `updates.plugins`"), "{error}");
+}

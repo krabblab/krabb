@@ -21,6 +21,29 @@ pub(crate) fn setting_value(raw: &str) -> Result<toml_edit::Value, toml_edit::To
     }
 }
 
+/// Reads TEXT, a whole configuration, as written or with its old keys moved, so a home whose
+/// file the migration has not reached yet, such as one whose binary an installer replaced, still
+/// works. An error points at the file as written, and says where any old key went.
+pub(crate) fn parse(text: &str) -> Result<Config, PluginError> {
+    let error = match toml::from_str(text) {
+        Ok(config) => return Ok(config),
+        Err(error) => error,
+    };
+
+    if let Ok(config) = toml::from_str(&moves::normalized(text.to_owned())) {
+        return Ok(config);
+    }
+
+    Err(described(error, text))
+}
+
+fn described(error: toml::de::Error, text: &str) -> PluginError {
+    match moves::hint(text) {
+        Some(hint) => format!("{error}\n{hint}").into(),
+        None => error.into(),
+    }
+}
+
 pub(crate) fn save_setting(
     root: &Path,
     key: &str,
@@ -64,7 +87,8 @@ pub(crate) fn save_setting(
     table[parts[parts.len() - 1]] = toml_edit::Item::Value(value);
 
     let rendered = document.to_string();
-    let config: Config = toml::from_str(&rendered)?;
+    let config: Config = toml::from_str(&rendered).map_err(|error| described(error, &rendered))?;
+
     config.validate().map_err(|error| -> PluginError { error.into() })?;
     secure(&path, rendered.as_bytes())?;
     info!(key, "Configuration value saved.");
@@ -81,7 +105,7 @@ pub(crate) async fn config_command(
 
     match command {
         ConfigCommand::Get(args) => {
-            let config: toml::Value = toml::from_str(&text)?;
+            let config: toml::Value = toml::from_str(&moves::normalized(text))?;
             let value = args.key.as_deref().map_or(Some(&config), |key| {
                 key.split('.').try_fold(&config, |value, part| value.get(part))
             });
