@@ -97,8 +97,9 @@ pub(crate) fn check(root: &Path, json: bool) -> Result<(), PluginError> {
         Some(version) => println!(
             "Krabb {version} is available on the {} channel, and you run {VERSION}.\nIt updates \
              krabb, krabb-daemon, and the plugins it needs, and restarts Krabb.\nPreview and \
-             apply it with `krabb update`.",
-            channel.as_str()
+             apply it with `{}`.",
+            channel.as_str(),
+            super::command(&version, config.updates.pin.as_deref())
         ),
 
         None => {

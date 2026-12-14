@@ -272,3 +272,9 @@ fn a_version_already_installed_starts_nothing() {
 
     assert_eq!(attempted, 0);
 }
+
+#[test]
+fn a_pinned_home_is_told_the_version_to_install() {
+    assert_eq!(super::command("0.2.3", Some("0.2")), "krabb update 0.2.3");
+    assert_eq!(super::command("0.3.0", None), "krabb update");
+}

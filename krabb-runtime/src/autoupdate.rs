@@ -140,7 +140,8 @@ fn check(home: &Path, config: &Config, now: u64) -> Record {
 
         (Ok(_), Some(version)) if config.updates.krabb == "check" => {
             let text = format!(
-                "Krabb {version} is available, and you run {VERSION}. Update with `krabb update`."
+                "Krabb {version} is available, and you run {VERSION}. Update with `{}`.",
+                command(version, pin)
             );
 
             if let Err(error) = record::report(home, Kind::Available, version, &text) {
@@ -168,16 +169,30 @@ pub(crate) fn find(
 ) -> Result<Found, crate::PluginError> {
     let prereleases = channel.prereleases();
     let newer = |version: &String| releases::compare(version, VERSION).is_gt();
-    let newest = releases::latest(prereleases)?.filter(newer);
 
     let Some(line) = pin else {
-        return Ok(Found { installable: newest, beyond: None });
+        return Ok(Found {
+            installable: releases::latest(prereleases)?.filter(newer),
+            beyond: None,
+        });
     };
 
     let installable = releases::latest_on(prereleases, line)?.filter(newer);
+
+    // A newer line is only news, so failing to learn of it never fails the check.
+    let newest = releases::latest(prereleases).ok().flatten().filter(newer);
     let beyond = newest.filter(|version| !pinned(version, line));
 
     Ok(Found { installable, beyond })
+}
+
+/// The command that installs VERSION. A manual update leaves a pin's line, so a pinned home
+/// names the version.
+pub(crate) fn command(version: &str, pin: Option<&str>) -> String {
+    match pin {
+        Some(_) => format!("krabb update {version}"),
+        None => "krabb update".to_owned(),
+    }
 }
 
 /// Starts the scheduled update when a window is open and nothing holds it, once per window.
