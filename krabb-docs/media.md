@@ -19,19 +19,19 @@ the same way, so a row reads the same across columns.
 | 📝 | Krabb skips it, and is told what was skipped and why. |
 | n/a | The platform does not offer it. |
 
-| Input | Telegram | WhatsApp | Discord | Slack | Signal | TUI |
-| --- | --- | --- | --- | --- | --- | --- |
-| Text | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Photo or image | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Ctrl+V, Alt+V, or file |
-| Image sent as a file | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ file |
-| GIF | ✅ first frame | 📝 sent as video | ✅ upload or GIF picker | ✅ upload or GIPHY | 📝 sent as video | ✅ file |
-| Sticker | ✅ | ✅ | ✅ (Lottie 📝) | n/a | ✅ | n/a |
-| Voice note | ✅ | ✅ | ✅ | ✅ | ✅ | n/a |
-| Audio file | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ file |
-| PDF | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ file |
-| Text or code file | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ file |
-| Video | 📝 | 📝 | 📝 | 📝 | 📝 | 📝 |
-| Other files (office, archives) | 📝 | 📝 | 📝 | 📝 | 📝 | 📝 |
+| Input | Telegram | WhatsApp | Discord | Slack | Signal | LINE | TUI |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Text | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Photo or image | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ Ctrl+V, Alt+V, or file |
+| Image sent as a file | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ file |
+| GIF | ✅ first frame | 📝 sent as video | ✅ upload or GIF picker | ✅ upload or GIPHY | 📝 sent as video | ✅ first frame | ✅ file |
+| Sticker | ✅ | ✅ | ✅ (Lottie 📝) | n/a | ✅ | 📝 keywords | n/a |
+| Voice note | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | n/a |
+| Audio file | ✅ | ✅ | ✅ | ✅ | ✅ | 📝 sent as a file | ✅ file |
+| PDF | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ file |
+| Text or code file | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ file |
+| Video | 📝 | 📝 | 📝 | 📝 | 📝 | 📝 | 📝 |
+| Other files (office, archives) | 📝 | 📝 | 📝 | 📝 | 📝 | 📝 | 📝 |
 
 ## What Each Input Needs
 
@@ -72,12 +72,12 @@ attachment.
 
 Krabb replies with text on every channel and client.
 
-| Output | Telegram | WhatsApp | Discord | Slack | Signal | TUI |
-| --- | --- | --- | --- | --- | --- | --- |
-| Text | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Files and images | v0.3 | v0.3 | v0.3 | v0.3 | v0.3 | v0.3 |
-| Voice replies | v0.3 | v0.3 | v0.3 | v0.3 | v0.3 | v0.3 |
-| Generated images or video | v0.3 | v0.3 | v0.3 | v0.3 | v0.3 | v0.3 |
+| Output | Telegram | WhatsApp | Discord | Slack | Signal | LINE | TUI |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Text | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Files and images | v0.3 | v0.3 | v0.3 | v0.3 | v0.3 | v0.3 | v0.3 |
+| Voice replies | v0.3 | v0.3 | v0.3 | v0.3 | v0.3 | v0.3 | v0.3 |
+| Generated images or video | v0.3 | v0.3 | v0.3 | v0.3 | v0.3 | v0.3 | v0.3 |
 
 ## Planned
 
