@@ -3,6 +3,7 @@ mod frames;
 mod parallel;
 mod routes;
 mod supervision;
+mod tags;
 mod teardown;
 
 use super::{Emitter, Process, binary_name, serve_io, serve_io_events, serve_io_events_concurrent};
