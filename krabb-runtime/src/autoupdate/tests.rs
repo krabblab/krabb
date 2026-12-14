@@ -1,0 +1,229 @@
+use super::record::{Hold, Kind};
+use super::*;
+
+fn home(label: &str) -> PathBuf {
+    let root = crate::tests::test_root(label);
+
+    std::fs::create_dir_all(&root).unwrap();
+    root
+}
+
+#[test]
+fn a_pin_names_a_release_line() {
+    assert!(pinned("0.2.3", "0.2"));
+    assert!(pinned("0.2.0-rc.1", "0.2.0"));
+    assert!(pinned("0.2", "0.2"));
+    assert!(!pinned("0.20.1", "0.2"));
+    assert!(!pinned("0.3.0", "0.2"));
+}
+
+#[test]
+fn failed_checks_back_off_up_to_a_day() {
+    assert!((BACKOFF..2 * BACKOFF).contains(&backoff(1)));
+    assert!((2 * BACKOFF..3 * BACKOFF).contains(&backoff(2)));
+    assert!((BACKOFF_LIMIT..BACKOFF_LIMIT + BACKOFF).contains(&backoff(40)));
+}
+
+#[test]
+fn an_outcome_is_recorded_once_per_version_and_holds_what_needs_a_person() {
+    let root = home("update-outcomes");
+
+    record::report(&root, Kind::Approval, "0.3.0", "Needs approval.").unwrap();
+    record::change(&root, |record| record.outcome.as_mut().unwrap().reported = true).unwrap();
+    record::report(&root, Kind::Approval, "0.3.0", "Needs approval.").unwrap();
+
+    let held = record::load(&root);
+
+    assert_eq!(held.held, Some(Hold::Approval));
+    assert!(held.outcome.as_ref().unwrap().reported, "a repeat is not reported again");
+    assert!(held.waiting(0).unwrap().contains("approve"));
+
+    record::report(&root, Kind::Updated, "0.3.0", "Updated.").unwrap();
+
+    let updated = record::load(&root);
+    let _ = std::fs::remove_dir_all(&root);
+
+    assert_eq!(updated.held, None);
+    assert_eq!(updated.waiting(0), None);
+}
+
+#[test]
+fn snoozing_and_pausing_hold_scheduled_updates() {
+    let paused = Record { paused: true, ..Record::default() };
+    let snoozed = Record { snoozed: 100, ..Record::default() };
+
+    assert!(paused.waiting(0).unwrap().contains("--resume"));
+    assert!(snoozed.waiting(50).unwrap().contains("snoozed"));
+    assert_eq!(snoozed.waiting(100), None);
+}
+
+fn scheduled(window: &str) -> Config {
+    toml::from_str(&format!(
+        "timezone = \"Europe/Rome\"\n[updates]\nkrabb = \"auto\"\nwindow = \"{window}\"\n"
+    ))
+    .unwrap()
+}
+
+fn rome(text: &str) -> u64 {
+    let zone = jiff::tz::TimeZone::get("Europe/Rome").unwrap();
+
+    let at = text.parse::<jiff::civil::DateTime>().unwrap().to_zoned_datetime(zone).unwrap();
+
+    u64::try_from(at.timestamp().as_second()).unwrap()
+}
+
+#[test]
+fn outside_its_window_an_update_waits_for_the_next_one() {
+    let root = home("update-outside");
+    let record = Record { available: Some("9.0.0".into()), ..Record::default() };
+
+    let wait = run(&root, &scheduled("03:00-05:00"), &record, rome("2026-06-01T12:00"));
+    let attempted = record::load(&root).attempted;
+    let _ = std::fs::remove_dir_all(&root);
+
+    assert_eq!(wait, 15 * 3_600);
+    assert_eq!(attempted, 0);
+}
+
+#[test]
+fn a_window_tries_once_and_missed_windows_never_replay() {
+    let root = home("update-once");
+    let config = scheduled("03:00-05:00");
+    let opened = rome("2026-06-01T03:00");
+
+    // Already tried in this window: a daemon waking from sleep inside it does not try again.
+    let record = Record { available: Some("9.0.0".into()), attempted: opened, ..Record::default() };
+
+    let wait = run(&root, &config, &record, rome("2026-06-01T04:00"));
+
+    assert_eq!(wait, 23 * 3_600);
+    assert_eq!(record::load(&root).attempted, 0, "nothing new was recorded");
+
+    // Waking days later, after every window passed, waits for the next one.
+    let late = run(&root, &config, &record, rome("2026-06-05T12:00"));
+    let _ = std::fs::remove_dir_all(&root);
+
+    assert_eq!(late, 15 * 3_600);
+}
+
+#[test]
+fn a_held_update_does_not_start_in_its_window() {
+    let root = home("update-held");
+
+    let record =
+        Record { available: Some("9.0.0".into()), held: Some(Hold::Failed), ..Record::default() };
+
+    run(&root, &scheduled("03:00-05:00"), &record, rome("2026-06-01T03:30"));
+
+    let attempted = record::load(&root).attempted;
+    let _ = std::fs::remove_dir_all(&root);
+
+    assert_eq!(attempted, 0);
+}
+
+#[test]
+fn a_pinned_line_reports_a_newer_release_instead_of_installing_it() {
+    let root = home("update-pinned");
+    let mut config = scheduled("03:00-05:00");
+
+    config.updates.pin = Some("0.2".into());
+
+    let record = Record { available: Some("0.3.0".into()), ..Record::default() };
+
+    run(&root, &config, &record, rome("2026-06-01T03:30"));
+
+    let saved = record::load(&root);
+    let _ = std::fs::remove_dir_all(&root);
+
+    assert_eq!(saved.attempted, 0);
+    assert_eq!(saved.outcome.unwrap().kind, Kind::Pinned);
+}
+
+#[test]
+fn an_open_window_starts_the_update_once() {
+    let root = home("update-open");
+    let record = Record { available: Some("9.0.0".into()), ..Record::default() };
+
+    run(&root, &scheduled("03:00-05:00"), &record, rome("2026-06-01T03:30"));
+
+    let attempted = record::load(&root).attempted;
+    let _ = std::fs::remove_dir_all(&root);
+
+    assert_eq!(attempted, rome("2026-06-01T03:00"));
+}
+
+#[test]
+fn update_settings_are_checked() {
+    let valid = |text: &str| toml::from_str::<Config>(text).unwrap().validate();
+
+    assert!(valid("[updates]\nkrabb = \"auto\"\npin = \"0.2\"\nnotify = \"tui\"\n").is_ok());
+    assert!(valid("[updates]\nkrabb = \"sometimes\"\n").is_err());
+    assert!(valid("[updates]\nwindow = \"3am\"\n").is_err());
+    assert!(valid("[updates]\nwait = 0\n").is_err());
+    assert!(valid("[updates]\npin = \"latest\"\n").is_err());
+    assert!(valid("[updates]\nnotify = \"telegram\"\n").is_err());
+    assert!(valid("[updates]\ntimezone = \"Mars/Olympus\"\n").is_err());
+}
+
+#[test]
+fn status_says_what_scheduled_updates_will_do() {
+    let mut value =
+        serde_json::json!({"mode": "auto", "window": "03:00-05:00", "available": "9.0.0"});
+
+    assert_eq!(command::line(&value).unwrap(), "Updates: Krabb 9.0.0 installs in 03:00-05:00");
+
+    value["waiting"] = "paused until `krabb update --resume`".into();
+
+    assert!(command::line(&value).unwrap().ends_with("paused until `krabb update --resume`"));
+
+    let quiet = serde_json::json!({"mode": "check", "window": "03:00-05:00"});
+
+    assert_eq!(command::line(&quiet), None);
+}
+
+#[test]
+fn a_notice_goes_to_the_owners_private_chat_in_the_named_channel_only() {
+    let root = home("update-notice");
+    let mut store = state::Store::load(root.join("data/sessions/index.json")).unwrap();
+
+    for (id, chat, private) in
+        [("telegram-7", "7", true), ("telegram-9", "9", true), ("telegram-g", "7", false)]
+    {
+        store.ensure(id, "model").unwrap();
+
+        let session = store.sessions.get_mut(id).unwrap();
+
+        session.channel = Some("telegram".into());
+        session.chat = Some(chat.into());
+        session.private = private;
+    }
+
+    let config: Config =
+        toml::from_str("[channels.telegram]\nowner = \"7\"\n[updates]\nnotify = \"telegram\"\n")
+            .unwrap();
+
+    let outcome = record::Outcome {
+        kind: Kind::Updated,
+        version: "9.0.0".into(),
+        text: "Krabb updated itself to 9.0.0 in its window.".into(),
+        at: 1,
+        reported: false,
+    };
+
+    let sessions = Mutex::new(store);
+
+    notice::send(&config, &sessions, "telegram", &outcome);
+    notice::send(&config, &sessions, "telegram", &outcome);
+
+    let store = sessions.into_inner().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+
+    assert_eq!(store.outbox.len(), 1, "one message, sent once");
+
+    assert_eq!(
+        (store.outbox[0].channel.as_str(), store.outbox[0].chat.as_str()),
+        ("telegram", "7")
+    );
+
+    assert!(store.outbox[0].private);
+}

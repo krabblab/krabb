@@ -18,6 +18,12 @@ pub const HIDDEN: u32 = windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 pub const DETACHED: u32 = windows_sys::Win32::System::Threading::CREATE_NO_WINDOW
     | windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
 
+/// Starts a detached process outside the job its parent runs in, so stopping the service that
+/// started it, which ends that job, leaves it running.
+#[cfg(windows)]
+pub const UNBOUND: u32 =
+    DETACHED | windows_sys::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB;
+
 #[cfg(windows)]
 impl TerminalJob {
     pub fn new() -> io::Result<Self> {

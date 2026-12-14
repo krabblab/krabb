@@ -301,7 +301,11 @@ impl Config {
             value => Err(format!("Unsupported approval mode: {value}.")),
         }?;
 
-        for timezone in [&self.timezone, &self.schedules.timezone].into_iter().flatten() {
+        self.validate_updates()?;
+
+        let timezones = [&self.timezone, &self.schedules.timezone, &self.updates.timezone];
+
+        for timezone in timezones.into_iter().flatten() {
             jiff::tz::TimeZone::get(timezone)
                 .map_err(|_| format!("Timezone is invalid: {timezone}."))?;
         }
@@ -315,6 +319,47 @@ impl Config {
     /// The timezone schedules run in: their own, or else the person's.
     pub(crate) fn schedule_timezone(&self) -> Option<&String> {
         self.schedules.timezone.as_ref().or(self.timezone.as_ref())
+    }
+
+    /// The timezone scheduled updates keep their window in: their own, the person's, or else
+    /// the machine's.
+    pub(crate) fn update_timezone(&self) -> jiff::tz::TimeZone {
+        self.updates
+            .timezone
+            .as_ref()
+            .or(self.timezone.as_ref())
+            .and_then(|name| jiff::tz::TimeZone::get(name).ok())
+            .unwrap_or_else(jiff::tz::TimeZone::system)
+    }
+
+    fn validate_updates(&self) -> Result<(), String> {
+        let updates = &self.updates;
+
+        if !matches!(updates.krabb.as_str(), "off" | "check" | "auto") {
+            return Err(format!("Unsupported Krabb update mode: {}.", updates.krabb));
+        }
+
+        crate::autoupdate::window::Window::parse(&updates.window)?;
+
+        if !(1..=1_440).contains(&updates.wait) {
+            return Err("The update wait is from 1 to 1440 minutes.".into());
+        }
+
+        let line = |pin: &String| {
+            !pin.is_empty() && pin.split('.').all(|part| part.parse::<u64>().is_ok())
+        };
+
+        if let Some(pin) = updates.pin.as_ref().filter(|pin| !line(pin)) {
+            return Err(format!("The update pin {pin} is not a release line, such as 0.2."));
+        }
+
+        match updates.notify.as_deref() {
+            Some(target) if target != "tui" && !self.channels.contains_key(target) => Err(format!(
+                "Update notices go to {target}, which is not a configured channel or `tui`."
+            )),
+
+            _ => Ok(()),
+        }
     }
 
     pub(crate) fn approval_mode(&self) -> ApprovalMode {

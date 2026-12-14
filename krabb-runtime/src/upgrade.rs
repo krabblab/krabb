@@ -19,6 +19,9 @@ use std::time::Duration;
 
 use clap::Args;
 
+use crate::autoupdate::command::Control;
+use crate::autoupdate::record::{self, Kind};
+
 use super::*;
 
 const READY: Duration = Duration::from_secs(60);
@@ -70,6 +73,34 @@ pub(super) struct Options {
     start: bool,
     #[arg(long, hide = true, conflicts_with_all = ["version", "rollback", "finish"])]
     inspect: bool,
+    #[arg(
+        long,
+        conflicts_with_all = ["version", "rollback", "stable", "unstable", "yes"],
+        help = "Look for a newer release without installing it."
+    )]
+    check: bool,
+    #[arg(
+        long,
+        conflicts_with_all = ["version", "rollback", "stable", "unstable", "check", "resume"],
+        help = "Pause scheduled updates until --resume."
+    )]
+    pause: bool,
+    #[arg(
+        long,
+        conflicts_with_all = ["version", "rollback", "stable", "unstable", "check", "snooze"],
+        help = "Resume scheduled updates, also after a failed or held one."
+    )]
+    resume: bool,
+    #[arg(
+        long,
+        value_name = "DURATION",
+        conflicts_with_all = ["version", "rollback", "stable", "unstable", "check", "pause"],
+        help = "Skip scheduled updates for a while, such as 3d."
+    )]
+    snooze: Option<String>,
+    /// Marks the update the daemon starts in its window, which never accepts new authority.
+    #[arg(long, hide = true, requires = "yes", conflicts_with_all = ["version", "rollback"])]
+    scheduled: bool,
 }
 
 /// Where update staging, recovery points, and the intent root acts on live: root's own folder on
@@ -99,6 +130,22 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
             .ok_or_else(|| format!("{name} is not a channel Krabb can follow."))?;
 
         return crate::branch::adopt(root, channel, options.source.as_deref());
+    }
+
+    if options.check {
+        return crate::autoupdate::command::check(root, json);
+    }
+
+    let control = if options.pause {
+        Some(Control::Pause)
+    } else if options.resume {
+        Some(Control::Resume)
+    } else {
+        options.snooze.map(Control::Snooze)
+    };
+
+    if let Some(control) = control {
+        return crate::autoupdate::command::control(root, control, json);
     }
 
     ensure_real_directory(root)?;
@@ -154,7 +201,42 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
         None
     };
 
-    update(root, options.version, switch, options.yes, json).await
+    if !options.scheduled {
+        return update(
+            root,
+            options.version,
+            switch,
+            Run { yes: options.yes, scheduled: false },
+            json,
+        )
+        .await;
+    }
+
+    let started = crate::now();
+    let result = update(root, None, None, Run { yes: true, scheduled: true }, json).await;
+
+    // An update that failed before recording why, such as a download error, tries next window.
+    if let Err(error) = &result {
+        let recorded = record::load(root).outcome.is_some_and(|outcome| outcome.at >= started);
+
+        if !recorded {
+            let text = format!(
+                "The scheduled update did not run: {}\nIt tries again in the next window.",
+                sentence(error.to_string())
+            );
+
+            let _ = record::report(root, Kind::Deferred, "", &text);
+        }
+    }
+
+    result
+}
+
+/// How an update was asked for: confirmed ahead with YES, or started by the schedule.
+#[derive(Clone, Copy)]
+struct Run {
+    yes: bool,
+    scheduled: bool,
 }
 
 /// When the retained recovery point was taken, if there is one.
@@ -219,10 +301,12 @@ async fn update(
     root: &Path,
     requested: Option<String>,
     switch: Option<crate::channel::Channel>,
-    yes: bool,
+    run: Run,
     json: bool,
 ) -> Result<(), PluginError> {
     use crate::channel::{Channel, Record};
+
+    let yes = run.yes;
 
     // An interrupted update is settled first, so this one starts from a working installation.
     interrupted::before_update(root, &home_service(root), json).await?;
@@ -230,6 +314,13 @@ async fn update(
     let record = crate::channel::current()?;
 
     if let Some(branch) = record.channel.branch() {
+        if run.scheduled {
+            let text = "Scheduled updates follow releases, and this Krabb builds from a branch.\n\
+                        Update it with `krabb update`.";
+
+            return record::report(root, Kind::Refused, branch, text).map_err(Into::into);
+        }
+
         if switch.is_some() || requested.is_some() {
             return Err(crate::branch::leaving(&record).into());
         }
@@ -314,7 +405,33 @@ async fn update(
         std::cmp::Ordering::Greater => {}
     }
 
-    install(root, version, None, yes, json).await
+    if run.scheduled && !pinned(root, &version)? {
+        return Ok(());
+    }
+
+    install(root, version, None, run, json).await
+}
+
+/// Whether the scheduled update may install VERSION under the configured pin, recording why
+/// not when it may not.
+fn pinned(root: &Path, version: &str) -> Result<bool, PluginError> {
+    let config = load_config_at(root)?;
+
+    let Some(pin) = config.updates.pin.as_deref() else {
+        return Ok(true);
+    };
+
+    if crate::autoupdate::pinned(version, pin) {
+        return Ok(true);
+    }
+
+    let text = format!(
+        "Krabb {version} is out, and scheduled updates stay on {pin}. Update with `krabb update \
+         {version}` when you are ready."
+    );
+
+    record::report(root, Kind::Pinned, version, &text)?;
+    Ok(false)
 }
 
 /// Moves a mainline or next installation to the newest commit of its branch that builds on the
@@ -372,7 +489,7 @@ async fn update_from_source(
 
     let version = build.version.clone();
 
-    install(root, version, Some(build), yes, json).await
+    install(root, version, Some(build), Run { yes, scheduled: false }, json).await
 }
 
 /// Stages VERSION, downloaded or built from a branch, previews it, and applies it in one
@@ -381,9 +498,10 @@ async fn install(
     root: &Path,
     version: String,
     build: Option<crate::branch::Build>,
-    yes: bool,
+    run: Run,
     json: bool,
 ) -> Result<(), PluginError> {
+    let yes = run.yes;
     // A branch update repeats as plain `krabb update`, which follows the branch.
     let retried = build.is_none().then_some(version.as_str());
 
@@ -420,7 +538,21 @@ async fn install(
     }
 
     for binary in &binaries {
-        stage::writable(binary)?;
+        match stage::writable(binary) {
+            // Files another account or a package manager owns are theirs to update.
+            Err(error) if run.scheduled => {
+                let text = format!(
+                    "Scheduled updates cannot update this installation: {}\nUpdate Krabb the \
+                     way it was installed.",
+                    sentence(error.to_string())
+                );
+
+                return record::report(root, Kind::Refused, &version, &text).map_err(Into::into);
+            }
+
+            written => written?,
+        }
+
         stage::sweep(binary);
     }
 
@@ -489,9 +621,35 @@ async fn install(
         println!("{}\n", preview.text);
     }
 
+    // A person approves new authority by running the update themselves; the schedule never does.
+    if run.scheduled && !preview.widened.is_empty() {
+        let text = format!(
+            "Krabb {to} asks for new access, so it waits for you:\n{}\nReview and approve it \
+             with `krabb update`.",
+            preview.widened.join("\n")
+        );
+
+        return record::report(root, Kind::Approval, &version, &text).map_err(Into::into);
+    }
+
     if !confirm_action(yes, json, "Apply this update?")? {
         print_cancelled("Update", json);
         return Ok(());
+    }
+
+    if running && !drain(root, json).await? {
+        if run.scheduled {
+            let text = format!(
+                "Krabb {to} waits for the next window, since work was still running when this \
+                 one ended."
+            );
+
+            return record::report(root, Kind::Deferred, &version, &text).map_err(Into::into);
+        }
+
+        if !json {
+            eprintln!("Work still running pauses now, and resumes after the update.");
+        }
     }
 
     interrupted::clear_outcome(root)?;
@@ -593,6 +751,16 @@ async fn install(
 
         staged.discard();
 
+        // The schedule stops after a failed activation, so it never retries in a loop.
+        if run.scheduled {
+            let text = format!(
+                "The scheduled update to {to} failed, and Krabb {from} was restored: {failure}\n\
+                 Scheduled updates wait until you run `krabb update` or `krabb update --resume`."
+            );
+
+            let _ = record::report(root, Kind::Failed, &version, &text);
+        }
+
         return Err(match snapshot::restore(root, &point, &service, json).await {
             Ok(()) => ending(
                 &format!("The update to {to} failed, so Krabb {from} was restored.\n{failure}"),
@@ -617,6 +785,7 @@ async fn install(
 
     snapshot::accept(root, &mut point)?;
     staged.discard();
+    settle(root, &version, run.scheduled);
 
     if !json {
         println!(
@@ -672,6 +841,60 @@ async fn install(
     }
 
     Ok(())
+}
+
+/// Records a finished update: a scheduled one is reported, and any update clears what held the
+/// schedule, since the version that held it is installed.
+fn settle(root: &Path, version: &str, scheduled: bool) {
+    let saved = if scheduled {
+        let text = format!("Krabb updated itself to {version} in its window.");
+
+        record::report(root, Kind::Updated, version, &text)
+    } else {
+        record::change(root, |record| record.held = None).map(drop)
+    };
+
+    let cleared = record::change(root, |record| record.available = None);
+
+    if let Err(error) = saved.and(cleared.map(drop)) {
+        warn!(%error, "The update was not recorded for scheduled updates.");
+    }
+}
+
+/// Waits up to the configured minutes for replies and task steps in flight, and says whether
+/// they finished. A daemon from before this check reports nothing, so nothing waits for it.
+async fn drain(root: &Path, json: bool) -> Result<bool, PluginError> {
+    let minutes = load_config_at(root)?.updates.wait;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(minutes * 60);
+    let mut told = false;
+
+    loop {
+        let Ok(Some(busy)) = control_at("update.busy", serde_json::json!({}), root).await else {
+            return Ok(true);
+        };
+
+        let turns = busy["turns"].as_u64().unwrap_or_default();
+        let steps = busy["steps"].as_u64().unwrap_or_default();
+
+        if turns + steps == 0 {
+            return Ok(true);
+        }
+
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(false);
+        }
+
+        if !told && !json {
+            eprintln!(
+                "Waiting up to {minutes} minutes for {turns} replies and {steps} task steps to \
+                 finish..."
+            );
+
+            told = true;
+        }
+
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
 }
 
 /// What happened to plugins that refresh from their own sources after the host update.
@@ -879,7 +1102,7 @@ fn shares(account: &Path, daemon: &Path) -> bool {
         .is_some_and(|theirs| Some(theirs) == same(daemon))
 }
 
-fn running() -> Result<bool, PluginError> {
+pub(crate) fn running() -> Result<bool, PluginError> {
     Ok(matches!(service_manager_state()?, ServiceState::Active | ServiceState::Starting))
 }
 
@@ -921,6 +1144,8 @@ fn rollback_command(root: &Path) -> String {
 struct Preview {
     text: String,
     value: serde_json::Value,
+    /// Each new permission, capability, or secret a plugin asks for, for a person to approve.
+    widened: Vec<String>,
 }
 
 fn preview(
@@ -934,6 +1159,7 @@ fn preview(
 ) -> Preview {
     let mut rows = vec![format!("krabb and krabb-daemon: {from} → {to}")];
     let mut plugins = Vec::new();
+    let mut widened = Vec::new();
 
     for (id, manifest) in &staged.manifests {
         let Some(entry) = lock.plugins.get(id) else {
@@ -974,6 +1200,19 @@ fn preview(
 
         for change in &changes {
             rows.push(format!("{id} {change}"));
+        }
+
+        for (label, before, after) in [
+            ("permissions", &entry.permissions, &manifest.permissions),
+            ("capabilities", &entry.capabilities, &manifest.capabilities),
+            ("secrets", &entry.variables, &manifest.variables),
+        ] {
+            let added = after.iter().filter(|value| !before.contains(value)).cloned();
+            let added = added.collect::<Vec<_>>();
+
+            if !added.is_empty() {
+                widened.push(format!("{id} {label}: adds {}", added.join(", ")));
+            }
         }
 
         let migration = staged.migrations.get(id);
@@ -1071,7 +1310,7 @@ fn preview(
         "definition": definition,
     });
 
-    Preview { text, value }
+    Preview { text, value, widened }
 }
 
 /// The source an unpinned plugin refreshes from after an update, when it is not an official

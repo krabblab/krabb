@@ -234,6 +234,7 @@ pub(crate) use removal::{remove, remove_at};
 pub(crate) use restart::service_for;
 pub(crate) use restart::{home_service, restart_service, serves, service_managed};
 
+mod autoupdate;
 mod schema;
 mod selection;
 mod service;
@@ -752,16 +753,40 @@ impl Default for Config {
     }
 }
 
-/// Software updates: how plugins update when the daemon starts.
+/// Software updates: how plugins update when the daemon starts, and how Krabb itself updates
+/// on a schedule.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct UpdatesConfig {
     plugins: String,
+    /// `off`, `check`, or `auto`, which installs in the window.
+    krabb: String,
+    /// The daily span of local time scheduled updates start in.
+    window: String,
+    /// The window's timezone, when it differs from the person's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timezone: Option<String>,
+    /// A release line scheduled updates stay on, such as `0.2`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pin: Option<String>,
+    /// Minutes an update waits for replies and task steps in flight.
+    wait: u64,
+    /// The one place outcomes go besides status, doctor, and logs: a channel ID or `tui`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notify: Option<String>,
 }
 
 impl Default for UpdatesConfig {
     fn default() -> Self {
-        Self { plugins: "prompt".into() }
+        Self {
+            plugins: "prompt".into(),
+            krabb: "check".into(),
+            window: "03:00-05:00".into(),
+            timezone: None,
+            pin: None,
+            wait: 10,
+            notify: None,
+        }
     }
 }
 

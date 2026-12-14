@@ -1,0 +1,244 @@
+//! Scheduled updates: periodic release checks, and updates run in the maintenance window
+//! through the same transaction as `krabb update`.
+
+pub(crate) mod command;
+mod launch;
+mod notice;
+pub(crate) mod record;
+pub(crate) mod window;
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tracing::{info, warn};
+
+use crate::{Config, VERSION, releases, state};
+
+use record::{Kind, Record};
+use window::Window;
+
+/// How often a release check runs, give or take JITTER, so homes never check together.
+const EVERY: u64 = 6 * 3_600;
+const JITTER: u64 = 30 * 60;
+
+/// The first wait after a failed check, doubled on each failure up to a day.
+const BACKOFF: u64 = 15 * 60;
+const BACKOFF_LIMIT: u64 = 24 * 3_600;
+
+/// The longest the loop sleeps, so settings changed while it sleeps apply within the hour.
+const NAP: u64 = 3_600;
+
+pub(crate) async fn run_loop(
+    home: PathBuf,
+    sessions: Arc<Mutex<state::Store>>,
+    stop: Arc<crate::Stop>,
+) {
+    loop {
+        let (home, sessions) = (home.clone(), Arc::clone(&sessions));
+        let wait = tokio::task::spawn_blocking(move || tick(&home, &sessions, crate::now()))
+            .await
+            .unwrap_or(NAP);
+
+        tokio::select! {
+            _ = stop.notified() => return,
+
+            _ = tokio::time::sleep(Duration::from_secs(wait.max(60))) => {}
+        }
+    }
+}
+
+/// One pass: report the last outcome, check for a release when due, and start a scheduled
+/// update inside an open window. Returns how many seconds to sleep.
+fn tick(home: &Path, sessions: &Mutex<state::Store>, now: u64) -> u64 {
+    let config = match crate::load_config_at(home) {
+        Ok(config) => config,
+
+        Err(error) => {
+            warn!(%error, "Scheduled updates wait for a configuration that loads.");
+            return NAP;
+        }
+    };
+
+    report(home, &config, sessions);
+
+    if config.updates.krabb == "off" {
+        return NAP;
+    }
+
+    let mut record = record::load(home);
+
+    if now >= record.next_check {
+        record = check(home, &config, now);
+    }
+
+    let until_check = record.next_check.saturating_sub(now);
+
+    if config.updates.krabb != "auto" {
+        return until_check.min(NAP);
+    }
+
+    let until_window = run(home, &config, &record, now);
+
+    until_check.min(until_window).min(NAP)
+}
+
+/// Checks the channel for a newer release and records what it found, spacing failed checks.
+fn check(home: &Path, config: &Config, now: u64) -> Record {
+    let channel = crate::channel::current().map(|record| record.channel);
+
+    // Builds from a branch follow commits, not releases, and update by hand.
+    let found = match channel {
+        Ok(channel) if channel.branch().is_some() => Ok(None),
+        Ok(channel) => releases::latest(channel.prereleases()).map_err(|error| error.to_string()),
+        Err(error) => Err(error.to_string()),
+    };
+
+    let newer = |version: &String| releases::compare(version, VERSION).is_gt();
+
+    let changed = record::change(home, |record| match &found {
+        Ok(latest) => {
+            record.available = latest.clone().filter(newer);
+            record.checked = now;
+            record.failures = 0;
+            record.next_check = now + EVERY - JITTER + spread(2 * JITTER);
+        }
+
+        Err(_) => {
+            record.failures = record.failures.saturating_add(1);
+            record.next_check = now + backoff(record.failures);
+        }
+    });
+
+    let record = changed.unwrap_or_else(|error| {
+        warn!(%error, "The scheduled update record could not be saved.");
+        record::load(home)
+    });
+
+    match (&found, &record.available) {
+        (Err(error), _) => {
+            warn!(%error, failures = record.failures, "Update check failed, and it will retry later.");
+        }
+
+        (Ok(_), Some(version)) if config.updates.krabb == "check" => {
+            let text = format!(
+                "Krabb {version} is available, and you run {VERSION}. Update with `krabb update`."
+            );
+
+            if let Err(error) = record::report(home, Kind::Available, version, &text) {
+                warn!(%error, "The available update could not be recorded.");
+            }
+        }
+
+        (Ok(_), _) => {}
+    }
+
+    record
+}
+
+/// Starts the scheduled update when a window is open and nothing holds it, once per window.
+/// Returns how many seconds until the next window opens.
+fn run(home: &Path, config: &Config, record: &Record, now: u64) -> u64 {
+    let Ok(window) = Window::parse(&config.updates.window) else {
+        return NAP;
+    };
+
+    let zone = config.update_timezone();
+    let instant =
+        jiff::Timestamp::from_second(now.try_into().unwrap_or(i64::MAX)).unwrap_or_default();
+
+    let next = window
+        .next(instant, &zone)
+        .map_or(NAP, |start| u64::try_from(start.as_second()).unwrap_or(now).saturating_sub(now));
+
+    let Some(version) = &record.available else {
+        return next;
+    };
+
+    if let Some(reason) = record.waiting(now) {
+        info!(%version, reason, "A scheduled update waits.");
+        return next;
+    }
+
+    if let Some(pin) = config.updates.pin.as_deref().filter(|pin| !pinned(version, pin)) {
+        let text = format!(
+            "Krabb {version} is out, and scheduled updates stay on {pin}. Update with `krabb update \
+             {version}` when you are ready."
+        );
+
+        let _ = record::report(home, Kind::Pinned, version, &text);
+        return next;
+    }
+
+    let Some((start, _)) = window.around(instant, &zone) else {
+        return next;
+    };
+
+    let opened = u64::try_from(start.as_second()).unwrap_or_default();
+
+    // Each window tries once, so a deferred or refused update waits for the next one.
+    if record.attempted == opened {
+        return next;
+    }
+
+    if let Err(error) = record::change(home, |record| record.attempted = opened) {
+        warn!(%error, "The scheduled update was not started, since its attempt could not be saved.");
+        return next;
+    }
+
+    match launch::start(home) {
+        Ok(()) => info!(%version, "Scheduled update started."),
+        Err(error) => warn!(%error, %version, "The scheduled update could not start."),
+    }
+
+    next
+}
+
+/// Logs the last outcome once, and sends it to the one configured target.
+fn report(home: &Path, config: &Config, sessions: &Mutex<state::Store>) {
+    let record = record::load(home);
+
+    let Some(outcome) = record.outcome.filter(|outcome| !outcome.reported) else {
+        return;
+    };
+
+    match outcome.kind {
+        Kind::Updated | Kind::Available => info!(version = %outcome.version, "{}", outcome.text),
+        _ => warn!(version = %outcome.version, "{}", outcome.text),
+    }
+
+    if let Some(target) = config.updates.notify.as_deref() {
+        notice::send(config, sessions, target, &outcome);
+    }
+
+    let _ = record::change(home, |record| {
+        if let Some(saved) = record.outcome.as_mut().filter(|saved| saved.at == outcome.at) {
+            saved.reported = true;
+        }
+    });
+}
+
+/// Whether VERSION is on the release line PIN names, such as `0.2` for every 0.2 release.
+pub(crate) fn pinned(version: &str, pin: &str) -> bool {
+    version == pin || version.strip_prefix(pin).is_some_and(|rest| rest.starts_with(['.', '-']))
+}
+
+fn backoff(failures: u32) -> u64 {
+    let doubled = BACKOFF.saturating_mul(1 << failures.saturating_sub(1).min(16));
+
+    doubled.min(BACKOFF_LIMIT) + spread(BACKOFF)
+}
+
+/// A random number of seconds below SPAN.
+fn spread(span: u64) -> u64 {
+    let mut bytes = [0; 8];
+
+    if getrandom::fill(&mut bytes).is_err() || span == 0 {
+        return 0;
+    }
+
+    u64::from_le_bytes(bytes) % span
+}
+
+#[cfg(test)]
+mod tests;
