@@ -216,6 +216,14 @@ fn inspect(root: &Path) -> Result<Inspection, Box<dyn std::error::Error + Send +
     }
 
     let missing = requirement::missing(root, &lock);
+    let backup = backup_check(root);
+
+    let backups = match &backup {
+        Some(Backup::None) => serde_json::json!({"status": "none"}),
+        Some(Backup::Damaged(name)) => serde_json::json!({"status": "damaged", "newest": name}),
+        Some(Backup::Unreadable) => serde_json::json!({"status": "unreadable"}),
+        None => serde_json::json!({"status": "ok"}),
+    };
 
     let healthy = doctor_healthy(
         config_present,
@@ -259,6 +267,8 @@ fn inspect(root: &Path) -> Result<Inspection, Box<dyn std::error::Error + Send +
             "klaw_instructions_present": klaw_instructions_present,
         },
 
+        "backups": backups,
+
         "protocol": {
             "major": Protocol::CURRENT.major,
             "minor": Protocol::CURRENT.minor,
@@ -276,6 +286,7 @@ fn inspect(root: &Path) -> Result<Inspection, Box<dyn std::error::Error + Send +
         unranked,
         missing,
         held: crate::autoupdate::record::held(root),
+        backup,
     };
 
     let installed = lock.plugins.len();
@@ -302,6 +313,32 @@ struct Checks {
     missing: BTreeMap<String, String>,
     /// Why scheduled updates wait for a person, after a failed update or for new access.
     held: Option<String>,
+    /// What is wrong with the home's backups, when anything is.
+    backup: Option<Backup>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Backup {
+    None,
+    /// The newest backup is missing files or has no readable manifest.
+    Damaged(String),
+    /// The backups folder could not be listed, such as for missing permission.
+    Unreadable,
+}
+
+fn backup_check(root: &Path) -> Option<Backup> {
+    use crate::backup::catalog::{Status, listed};
+
+    let Ok(backups) = listed(krabb_file::Layout::of(root).data()) else {
+        return Some(Backup::Unreadable);
+    };
+
+    let Some(newest) = backups.first() else {
+        return Some(Backup::None);
+    };
+
+    matches!(newest.status, Status::Damaged | Status::Unreadable)
+        .then(|| Backup::Damaged(newest.name.clone()))
 }
 
 /// The check as the plugin tree layout, ending with the one command to run next.
@@ -400,6 +437,29 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
         parts.push(format!("Scheduled updates: {reason}"));
     }
 
+    let backup = match &checks.backup {
+        Some(Backup::None) => Some((
+            "Backups: none yet".to_owned(),
+            "Back up Krabb with `krabb backup create`.".to_owned(),
+        )),
+
+        Some(Backup::Damaged(name)) => Some((
+            format!("Backups: the newest, {name}, is damaged"),
+            format!("Find what is wrong with `krabb backup verify {name}`."),
+        )),
+
+        Some(Backup::Unreadable) => Some((
+            "Backups: the backups folder could not be read".to_owned(),
+            "Check that this user can read the backups folder in the data folder.".to_owned(),
+        )),
+
+        None => None,
+    };
+
+    if let Some((line, _)) = &backup {
+        parts.push(line.clone());
+    }
+
     let owner = checks.unranked.first().map(|id| {
         format!("Name yourself the owner with `krabb config set channels.{id}.owner <your ID>`.")
     });
@@ -414,6 +474,8 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
         None if checks.sudo == Some(Status::Missing) => ADD,
 
         None if checks.held.is_some() => "Review the waiting update with `krabb update`.",
+
+        None if let Some((_, next)) = &backup => next.as_str(),
 
         None => "Check that the runtime and plugins are running with `krabb status`.",
     };
@@ -438,6 +500,7 @@ mod tests {
             unranked: Vec::new(),
             missing: BTreeMap::new(),
             held: None,
+            backup: None,
         };
 
         let protocol = format!("{}.{}", Protocol::CURRENT.major, Protocol::CURRENT.minor);
@@ -502,5 +565,40 @@ mod tests {
         assert!(text.starts_with("The local installation needs repair\n"), "{text}");
         assert!(text.contains("├─ Workspace: missing\n"), "{text}");
         assert!(text.ends_with("\n\nRestore the missing local state with `krabb doctor --fix`."));
+    }
+
+    #[test]
+    fn a_missing_or_damaged_backup_is_named_with_its_next_step() {
+        let base = Checks {
+            configuration: true,
+            plugins: true,
+            workspace: true,
+            krab: true,
+            klaw: true,
+            preset: Some(Some("standard".into())),
+            sudo: None,
+            unranked: Vec::new(),
+            missing: BTreeMap::new(),
+            held: None,
+            backup: Some(Backup::None),
+        };
+
+        let none = doctor_text(Path::new("/home/owner/.krabb"), &base, 0, true);
+
+        assert!(none.contains("Backups: none yet"), "{none}");
+        assert!(none.ends_with("Back up Krabb with `krabb backup create`."), "{none}");
+
+        let damaged = Checks { backup: Some(Backup::Damaged("krabb-1".into())), ..base };
+        let text = doctor_text(Path::new("/home/owner/.krabb"), &damaged, 0, true);
+
+        assert!(text.contains("Backups: the newest, krabb-1, is damaged"), "{text}");
+        assert!(text.ends_with("`krabb backup verify krabb-1`."), "{text}");
+    }
+
+    #[test]
+    fn the_backup_check_reads_the_backups_folder() {
+        let root = crate::tests::test_root("doctor-backups");
+
+        assert_eq!(backup_check(&root), Some(Backup::None));
     }
 }

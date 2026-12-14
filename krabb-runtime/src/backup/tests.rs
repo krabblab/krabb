@@ -814,6 +814,18 @@ async fn restore_names_the_reason_the_home_could_not_be_locked() {
     let _ = fs::remove_dir_all(backup);
 }
 
+#[test]
+fn backup_times_and_counts_read_as_sentences() {
+    let created = "2026-12-14T07:48:04.635599803Z";
+
+    assert_eq!(catalog::moment(created), "2026-12-14 07:48:04 UTC");
+    assert_eq!(catalog::moment("yesterday\n"), "yesterday ", "an unparsed time stays readable");
+
+    assert_eq!(catalog::files(1), "1 file");
+    assert_eq!(catalog::files(0), "0 files");
+    assert_eq!(catalog::files(4), "4 files");
+}
+
 const SERVERS: &str = "data/plugins/mcp/servers.json";
 
 fn servers(home: &Path) -> Value {

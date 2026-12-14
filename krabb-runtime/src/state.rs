@@ -51,7 +51,7 @@ pub const POISONED: &str = "Session lock is poisoned.";
 const WORK_SESSION_LIMIT: usize = 1_000;
 const SEEN_LIMIT: usize = 10_000;
 const SEEN_KEY_LIMIT: usize = 4 * 1024;
-const BYTE_LIMIT: u64 = 32 * 1024 * 1024;
+pub(crate) const BYTE_LIMIT: u64 = 32 * 1024 * 1024;
 pub const TUI_RESERVATION_TTL: u64 = krabb_core::session::RESERVATION_TTL_SECONDS;
 
 // Half the record limit, leaving room for a compacted copy of recent history.

@@ -239,7 +239,9 @@ Two commands preview instead of failing:
 ## Status And Health
 
 `krabb status` prints installation health, the runtime state, intelligence, channels, the
-version, and the installed plugin count.
+version, and the installed plugin count. It also shows the latest backup, how many tasks are
+unfinished in each state, and the concurrency limits in effect, which follow the CPU's cores
+unless `[concurrency]` sets them.
 
 | Daemon | Capability Lists |
 | --- | --- |
@@ -296,6 +298,9 @@ is the next action, and `--json` lists each plugin's `next`.
 | --- | --- |
 | `intelligence`, `channels` | Capability objects, each with a `status` and a `plugins` array. |
 | `plugin_states` | Each plugin's `id`, `state`, `reason` (why it failed to start, or `null`), and `next` step, which is `null` when ready. |
+| `backups` | The `count` of backups, the `newest` one's `name`, `created` time, and `status`, and how many retention will `keep`; `null` when the backups folder cannot be read. |
+| `tasks` | Unfinished tasks counted by state, such as `{"running": 1, "paused": 2}`; `null` when the sessions index cannot be read. |
+| `concurrency` | The effective `workers`, `schedules`, and `calls` limits. |
 
 > [!IMPORTANT]
 > The former `messaging` key is now `channels`. Update scripts that read it.
