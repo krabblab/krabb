@@ -113,7 +113,78 @@ pub(crate) fn status_with(
         "recovery": upgrade::recovery(root),
         "updates": crate::autoupdate::command::status(root, &config),
         "recovered": upgrade::outcome(root),
+        "backups": backups(root, &config),
+        "tasks": tasks(root),
+        "concurrency": {
+            "workers": config.concurrency.workers(),
+            "schedules": config.concurrency.schedules(),
+            "calls": config.concurrency.calls(),
+        },
     }))
+}
+
+/// How many backups the home has, its newest, and how many retention keeps.
+fn backups(root: &Path, config: &Config) -> Value {
+    let Ok(listed) = crate::backup::catalog::listed(krabb_file::Layout::of(root).data()) else {
+        return Value::Null;
+    };
+
+    let newest = listed.first().map(|backup| {
+        serde_json::json!({"name": backup.name, "created": backup.created, "status": backup.status})
+    });
+
+    serde_json::json!({"count": listed.len(), "newest": newest, "keep": config.backups.keep})
+}
+
+/// How many unfinished tasks are in each state; finished ones are history, not status.
+fn tasks(root: &Path) -> Value {
+    let Ok(store) = crate::sessions_at(root) else { return Value::Null };
+
+    let mut counts = serde_json::Map::new();
+
+    for task in store.tasks.values().filter(|task| !task.status.terminal()) {
+        let state = serde_json::to_value(task.status).unwrap_or_default();
+        let name = state.as_str().unwrap_or("unknown").to_owned();
+        let count = counts.entry(name).or_insert(Value::from(0));
+
+        *count = Value::from(count.as_u64().unwrap_or(0) + 1);
+    }
+
+    counts.into()
+}
+
+fn backup_line(value: &Value) -> Option<String> {
+    let count = value["count"].as_u64()?;
+    let keep = value["keep"].as_u64().unwrap_or(0);
+
+    let Some(created) = value["newest"]["created"].as_str() else {
+        return Some("Backups: none yet".into());
+    };
+
+    let kept = if keep == 0 { "all kept".to_owned() } else { format!("newest {keep} kept") };
+
+    Some(format!("Backups: {count}, latest {created} ({kept})"))
+}
+
+fn task_line(value: &Value) -> Option<String> {
+    let counts = value.as_object().filter(|counts| !counts.is_empty())?;
+
+    let parts = counts
+        .iter()
+        .map(|(state, count)| format!("{} {}", count, state.replace('_', " ")))
+        .collect::<Vec<_>>();
+
+    Some(format!("Tasks: {}", parts.join(", ")))
+}
+
+fn concurrency_line(value: &Value) -> Option<String> {
+    let workers = value["workers"].as_u64()?;
+    let schedules = value["schedules"].as_u64()?;
+    let calls = value["calls"].as_u64()?;
+
+    Some(format!(
+        "Concurrency: {workers} steps per class, {schedules} scheduled runs, {calls} model calls"
+    ))
 }
 
 /// Each role's effective preset and admin level, globally and in each place with its own
@@ -472,6 +543,16 @@ pub(crate) fn status_text(value: &serde_json::Value, installed: usize) -> String
         parts.push((line, Vec::new()));
     }
 
+    let lines = [
+        backup_line(&value["backups"]),
+        task_line(&value["tasks"]),
+        concurrency_line(&value["concurrency"]),
+    ];
+
+    for line in lines.into_iter().flatten() {
+        parts.push((line, Vec::new()));
+    }
+
     if let Some(recovered) = recovered(value) {
         let line = if recovered.finished() {
             format!("Interrupted update: finished, Krabb {} kept", recovered.to)
@@ -619,4 +700,48 @@ fn advice(detail: &str) -> (String, Option<&'static str>) {
     };
 
     (problem.into(), Some(next))
+}
+
+#[cfg(test)]
+mod lines {
+    use super::*;
+
+    #[test]
+    fn backups_tasks_and_concurrency_read_as_one_line_each() {
+        let none = serde_json::json!({"count": 0, "newest": null, "keep": 7});
+        let some = serde_json::json!({"count": 3, "newest": {"created": "2026-12-12"}, "keep": 7});
+        let all = serde_json::json!({"count": 1, "newest": {"created": "2026-12-12"}, "keep": 0});
+
+        assert_eq!(backup_line(&none).as_deref(), Some("Backups: none yet"));
+        assert_eq!(
+            backup_line(&some).as_deref(),
+            Some("Backups: 3, latest 2026-12-12 (newest 7 kept)")
+        );
+
+        assert_eq!(backup_line(&all).as_deref(), Some("Backups: 1, latest 2026-12-12 (all kept)"));
+        assert_eq!(backup_line(&Value::Null), None);
+
+        let tasks = serde_json::json!({"paused": 1, "running": 2});
+
+        assert_eq!(task_line(&tasks).as_deref(), Some("Tasks: 1 paused, 2 running"));
+        assert_eq!(task_line(&serde_json::json!({})), None);
+
+        let limits = serde_json::json!({"workers": 4, "schedules": 2, "calls": 3});
+
+        assert_eq!(
+            concurrency_line(&limits).as_deref(),
+            Some("Concurrency: 4 steps per class, 2 scheduled runs, 3 model calls")
+        );
+    }
+
+    #[test]
+    fn status_reports_backups_unfinished_tasks_and_limits() {
+        let root = crate::tests::test_root("status-surfaces");
+        let value = status_with(&root, None).unwrap();
+
+        assert_eq!(value["backups"]["count"], 0);
+        assert_eq!(value["backups"]["keep"], 7);
+        assert!(value["concurrency"]["workers"].as_u64().is_some_and(|workers| workers > 0));
+        assert_eq!(value["tasks"], serde_json::json!({}), "no unfinished tasks");
+    }
 }

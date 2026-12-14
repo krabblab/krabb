@@ -32,6 +32,8 @@ Use these checks to diagnose installation, channel, tool, and provider problems.
 | A missing home, default configuration, plugins folder, workspace, or instruction file | `krabb doctor --fix` creates the safe defaults, without overwriting existing configuration or instructions. |
 | Invalid configuration | Correct it by hand. |
 | A plugin integrity failure | Reinstall or update the plugin. |
+| No backup yet | `krabb backup create`. |
+| A damaged newest backup | `krabb backup verify <backup>` names what is missing; make a new backup. |
 
 > [!WARNING]
 > `krabb init --force` erases all Krabb home data: configuration, plugins, sessions, and

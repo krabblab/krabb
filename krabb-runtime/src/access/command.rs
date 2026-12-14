@@ -46,6 +46,7 @@ pub(crate) fn run(command: Command, root: &Path, json: bool) -> Result<(), Plugi
                             "role": grant.role, "preset": grant.preset,
                             "elevation": grant.elevation, "visibility": grant.visibility,
                             "files": grant.files, "limit": mark(grant, confined),
+                            "search": search(&config, place, grant),
                         }))
                         .collect::<Vec<_>>()})
                     })
@@ -258,6 +259,17 @@ fn places(config: &Config) -> Vec<(String, Vec<Grant>)> {
     places
 }
 
+/// Whether the provider's own web search may run for GRANT's role in PLACE.
+fn search(config: &Config, place: &str, grant: &Grant) -> bool {
+    let source = match place.split_once('.') {
+        Some(("channels", id)) => Some(crate::sharing::Principal::Channel(id.into())),
+        Some(("clients", id)) => Some(crate::sharing::Principal::Client(id.into())),
+        _ => None,
+    };
+
+    super::searches(config, source.as_ref(), Some(grant))
+}
+
 fn listing(config: &Config, places: &[(String, Vec<Grant>)]) -> String {
     listing_with(config, places, confined())
 }
@@ -287,11 +299,12 @@ fn listing_with(config: &Config, places: &[(String, Vec<Grant>)], confined: bool
 
         for grant in grants {
             text.push_str(&format!(
-                "\n  {:<6}  {:<12}  admin {:<8}  sees {:<11}  {}",
+                "\n  {:<6}  {:<12}  admin {:<8}  sees {:<11}  search {:<3}  {}",
                 grant.role.name(),
                 grant.preset.name(),
                 grant.elevation.name(),
                 grant.visibility.name(),
+                if search(config, place, grant) { "on" } else { "off" },
                 files(grant, confined)
             ));
         }

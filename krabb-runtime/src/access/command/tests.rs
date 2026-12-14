@@ -35,19 +35,28 @@ fn the_list_shows_every_role_in_every_place() {
     let text = listing_with(&config, &places(&config), true);
 
     assert!(text.starts_with(
-        "Access by role\nglobal\n  owner   standard      admin none      sees chat         files \
-         workspace (enforced)"
+        "Access by role\nglobal\n  owner   standard      admin none      sees chat         \
+         search on   files workspace (enforced)"
     ));
 
     assert!(text.contains("channels.telegram\n  owner"));
-    assert!(text.contains("  admin   loose         admin packages  sees chat         files home"));
 
-    assert!(
-        text.contains("  member  hardened      admin none      sees chat         files folder")
-    );
+    assert!(text.contains(
+        "  admin   loose         admin packages  sees chat         search on   files home"
+    ));
+
+    assert!(text.contains(
+        "  member  hardened      admin none      sees chat         search off  files folder"
+    ));
 
     assert!(text.contains("  guest   restricted") && text.contains("no files"));
     assert!(!text.contains("advisory"));
+
+    let quiet = self::config("preset = 'standard'\n[channels.telegram]\nsearch = false\n");
+    let quiet = listing_with(&quiet, &places(&quiet), true);
+    let telegram = quiet.split("channels.telegram").nth(1).unwrap_or_default();
+
+    assert!(telegram.contains("search off") && !telegram.contains("search on"));
 
     let advisory = listing_with(&config, &places(&config), false);
 

@@ -362,7 +362,7 @@ asking first. Admin commands also need a sudoers rule for Krabb's user, which
 
 | Command | Does |
 | --- | --- |
-| `krabb access list` | Shows each role's preset, admin level, visibility, and files level, marked enforced, advisory, or unconfined, globally and per channel and client. |
+| `krabb access list` | Shows each role's preset, admin level, visibility, whether the provider's own web search may run, and files level, marked enforced, advisory, or unconfined, globally and per channel and client. |
 | `krabb access set <place> <role> <preset>` | Saves a role, with `--elevation` for an admin level. Restart the service to apply it. |
 | `/access <role> <preset>` | In a chat, the owner sets a role for that channel or client. Add an admin level as a third word. `/access` alone shows each role's preset and admin level there. |
 | `krabb init preset` | Chooses a preset and offers the sudoers rule for the owner's admin level, or on Windows, in an administrator terminal, registers the admin task. |
