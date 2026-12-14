@@ -258,13 +258,15 @@ For each role, the first of these that is set wins:
 
 ## Enforced And Advisory
 
-`krabb access list` marks each role's file limit:
+`krabb access list` ends each role's Files line with how its limit holds:
 
 | Mark | Meaning |
 | --- | --- |
-| `enforced` | A container or the OS sandbox (Landlock on Linux, the macOS sandbox) holds the shell to the limit. |
-| `advisory` | No container or OS sandbox is available, so commands can open any file Krabb's user can. |
-| `unconfined` | The role has `system` files and `full` admin rights, so the shell runs without limits. |
+| enforced by a sandbox | A container or the OS sandbox (Landlock on Linux, the macOS sandbox) holds the shell to the limit. |
+| advisory, no sandbox | No container or OS sandbox is available, so commands can open any file Krabb's user can. |
+| unconfined | The role has `system` files and `full` admin rights, so the shell runs without limits. |
+
+In `krabb access list --json`, each role's `limit` field holds `enforced`, `advisory`, or `unconfined`.
 
 Krabb itself always enforces visibility. File limits are enforced by the OS sandbox on
 Linux, macOS, and Windows, or by a configured container.
@@ -362,7 +364,7 @@ asking first. Admin commands also need a sudoers rule for Krabb's user, which
 
 | Command | Does |
 | --- | --- |
-| `krabb access list` | Shows each role's preset, admin level, visibility, and files level, marked enforced, advisory, or unconfined, globally and per channel and client. |
+| `krabb access list` | Shows each role's preset, admin level, visibility, whether the provider's own web search may run, and files level, marked enforced, advisory, or unconfined, globally and per channel and client. |
 | `krabb access set <place> <role> <preset>` | Saves a role, with `--elevation` for an admin level. Restart the service to apply it. |
 | `/access <role> <preset>` | In a chat, the owner sets a role for that channel or client. Add an admin level as a third word. `/access` alone shows each role's preset and admin level there. |
 | `krabb init preset` | Chooses a preset and offers the sudoers rule for the owner's admin level, or on Windows, in an administrator terminal, registers the admin task. |
