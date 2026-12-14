@@ -70,7 +70,7 @@ fn token(root: &Path, id: &str) -> Result<String, PluginError> {
 
     // The edited file must still be a valid configuration before it replaces the old one.
     let rendered = document.to_string();
-    let config: Config = toml::from_str(&rendered)?;
+    let config = crate::config::parse(&rendered)?;
 
     config.validate().map_err(|error| -> PluginError { error.into() })?;
     secure(crate::home::at(root, "config.toml"), rendered.as_bytes())?;

@@ -777,7 +777,15 @@ pub(super) fn parse_schedule_add(input: &str, home: &str) -> Result<(Value, Stri
     let configured_timezone = std::fs::read_to_string(located(home, "config.toml"))
         .ok()
         .and_then(|source| toml::from_str::<toml::Value>(&source).ok())
-        .and_then(|config| config.get("scheduler")?.get("timezone")?.as_str().map(str::to_owned));
+        .and_then(|config| {
+            // Schedules may override the person's timezone, as the host reads it. The old
+            // `scheduler` place still counts until the home's next migration moves it.
+            let own = config.get("schedules").and_then(|table| table.get("timezone"));
+            let old = config.get("scheduler").and_then(|table| table.get("timezone"));
+            let zone = own.or_else(|| config.get("timezone")).or(old)?;
+
+            zone.as_str().map(str::to_owned)
+        });
 
     let timezone = timezone.or(configured_timezone);
 
@@ -791,7 +799,7 @@ pub(super) fn parse_schedule_add(input: &str, home: &str) -> Result<(Value, Stri
     }
 
     if cron.is_some() && timezone.is_none() {
-        return Err("Cron schedules need --timezone or scheduler.timezone in config.toml.".into());
+        return Err("Cron schedules need --timezone or timezone in config.toml.".into());
     }
 
     let delay = after.or_else(|| every.filter(|_| at.is_none()));

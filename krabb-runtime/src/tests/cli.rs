@@ -707,7 +707,7 @@ fn init_preserves_existing_state_and_force_resets_the_home() {
 
     super::super::init_at_with_force(&root, true).unwrap();
 
-    assert!(fs::read_to_string(root.join("config.toml")).unwrap().contains("update = \"prompt\""));
+    assert!(fs::read_to_string(root.join("config.toml")).unwrap().contains("plugins = \"prompt\""));
 
     assert!(!root.join("plugins/keep").exists());
     assert!(!root.join("sessions.json").exists());
@@ -761,10 +761,13 @@ fn doctor_fix_creates_only_missing_safe_state() {
     assert!(root.join("data/system/KLAW.md").is_file());
 
     fs::write(root.join("data/system/KRAB.md"), "custom identity").unwrap();
-    fs::write(root.join("config.toml"), "update = 'auto'\n").unwrap();
+    fs::write(root.join("config.toml"), "[updates]\nplugins = 'auto'\n").unwrap();
     super::super::doctor_at(&root, true, false).unwrap();
 
-    assert_eq!(fs::read_to_string(root.join("config.toml")).unwrap(), "update = 'auto'\n");
+    assert_eq!(
+        fs::read_to_string(root.join("config.toml")).unwrap(),
+        "[updates]\nplugins = 'auto'\n"
+    );
 
     assert_eq!(fs::read_to_string(root.join("data/system/KRAB.md")).unwrap(), "custom identity");
 

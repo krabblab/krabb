@@ -97,7 +97,7 @@ While a long reply or task runs, short updates appear above the answer. Krabb's 
 updates stay in the conversation. A host line such as "Still working: 4 pages read"
 shows as System, gives way to the next one, and leaves when the reply is complete.
 The reply stays one message under Krabb's name whatever arrives while it streams.
-Set `updates = "frequent"` or `"off"` under `[clients.tui]` to change how often
+Set `progress = "frequent"` or `"off"` under `[clients.tui]` to change how often
 updates appear.
 
 Attach images, PDFs, text or code files, and audio with `/attach <path>` or by

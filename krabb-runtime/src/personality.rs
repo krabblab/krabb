@@ -120,18 +120,18 @@ pub(crate) fn permitted(config: &Config, grant: &access::Grant) -> bool {
         return grant.role == access::Role::Owner;
     }
 
-    grant.role >= config.hatch.unwrap_or(MINIMUM)
+    grant.role >= config.personality.role.unwrap_or(MINIMUM)
 }
 
 /// Why GRANT's role, under presets or roles, may not change the personality, with the setting
 /// that allows it.
 pub(crate) fn refusal(config: &Config, grant: &access::Grant) -> String {
-    let minimum = config.hatch.unwrap_or(MINIMUM);
+    let minimum = config.personality.role.unwrap_or(MINIMUM);
 
     format!(
         "The {role} role cannot change Krabb's personality here, since it needs the {minimum} \
          role or higher, so nothing changed. The owner can allow it with `krabb config set \
-         hatch={role}`.",
+         personality.role={role}`.",
         role = grant.role,
     )
 }
@@ -186,7 +186,11 @@ mod tests {
 
     #[test]
     fn ignores_the_minimum_role_without_presets_or_roles() {
-        let config = Config { hatch: Some(access::Role::Member), ..Config::default() };
+        let config = Config {
+            personality: PersonalityConfig { role: Some(access::Role::Member) },
+            ..Config::default()
+        };
+
         let member = grant(access::Role::Member, access::Preset::Standard, true);
 
         assert!(!permitted(&config, &member));
@@ -205,12 +209,16 @@ mod tests {
 
         assert!(!permitted(&config, &member));
         assert!(!offered(&config, &member, ApprovalMode::Prompt, true, false));
-        assert!(refusal(&config, &member).contains("`krabb config set hatch=member`"));
+        assert!(refusal(&config, &member).contains("`krabb config set personality.role=member`"));
     }
 
     #[test]
     fn follows_the_minimum_role_and_the_presets_once_lowered() {
-        let config = Config { hatch: Some(access::Role::Member), ..Config::default() };
+        let config = Config {
+            personality: PersonalityConfig { role: Some(access::Role::Member) },
+            ..Config::default()
+        };
+
         let member = grant(access::Role::Member, access::Preset::Hardened, false);
         let guest = grant(access::Role::Guest, access::Preset::Hardened, false);
         let barred = grant(access::Role::Member, access::Preset::Restricted, false);

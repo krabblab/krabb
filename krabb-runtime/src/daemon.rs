@@ -91,7 +91,7 @@ pub(crate) async fn serve_inner(
         .validate()
         .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { error.into() })?;
 
-    updates(root, &config.update)?;
+    updates(root, &config.updates.plugins)?;
 
     let mut loaded = sessions_at(root)?;
 
