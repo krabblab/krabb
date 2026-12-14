@@ -1259,7 +1259,7 @@ with the `personality_change` tool and replies with a summary.
 | Setup | Who May Change the Personality |
 | --- | --- |
 | Without presets or roles | Only the owner. The conversation's approval mode decides whether Krabb asks first, and only the owner answers on a channel. |
-| With roles | Admins and the owner, or the roles from `hatch` up. Each role's preset decides whether Krabb asks first, as for settings changes, and a role answers the requests of its own and lower roles. See [Access](access.md#personality-changes). |
+| With roles | Admins and the owner, or the roles from `personality.role` up. Each role's preset decides whether Krabb asks first, as for settings changes, and a role answers the requests of its own and lower roles. See [Access](access.md#personality-changes). |
 
 ### The Background Service
 

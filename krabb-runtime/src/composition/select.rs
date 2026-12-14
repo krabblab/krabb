@@ -7,7 +7,7 @@ use serde_json::json;
 use tracing::{info, warn};
 
 use super::{Choice, Table, describe, installed, validate, validate_installed};
-use crate::{Config, PluginError, control_at, load_config_text, load_lock_at, secure};
+use crate::{PluginError, control_at, load_config_text, load_lock_at, secure};
 
 pub(crate) const RELOAD: &str = "config.plugins.reload";
 
@@ -49,7 +49,7 @@ pub(crate) async fn run(
     }
 
     let text = load_config_text(root)?;
-    let config: Config = text.as_deref().map(toml::from_str).transpose()?.unwrap_or_default();
+    let config = text.as_deref().map(crate::config::parse).transpose()?.unwrap_or_default();
     let mut table = config.plugins.clone();
     let previous = installed(&capability, &table, &lock).primary.map(str::to_owned);
     let choice = table.entry(name.to_owned()).or_default();
@@ -172,7 +172,7 @@ pub(crate) async fn hold(
     };
 
     let text = load_config_text(root)?;
-    let config: Config = text.as_deref().map(toml::from_str).transpose()?.unwrap_or_default();
+    let config = text.as_deref().map(crate::config::parse).transpose()?.unwrap_or_default();
     let mut table = config.plugins.clone();
     let mut notices = Vec::new();
 
@@ -231,7 +231,7 @@ pub(crate) async fn hold(
 /// was, since another plugin now serves them.
 pub(crate) async fn forget(root: &Path, id: &str) -> Result<Vec<String>, PluginError> {
     let text = load_config_text(root)?;
-    let config: Config = text.as_deref().map(toml::from_str).transpose()?.unwrap_or_default();
+    let config = text.as_deref().map(crate::config::parse).transpose()?.unwrap_or_default();
     let mut table = config.plugins.clone();
     let mut notices = Vec::new();
 
@@ -261,7 +261,7 @@ pub(crate) async fn forget(root: &Path, id: &str) -> Result<Vec<String>, PluginE
 /// daemon. A daemon that refuses it gets the previous file back.
 async fn save(root: &Path, text: Option<&str>, table: &Table) -> Result<bool, PluginError> {
     let rendered = render(text.unwrap_or_default(), table)?;
-    let config: Config = toml::from_str(&rendered)?;
+    let config = crate::config::parse(&rendered)?;
 
     config.validate()?;
 
@@ -296,6 +296,9 @@ async fn save(root: &Path, text: Option<&str>, table: &Table) -> Result<bool, Pl
 
 fn render(text: &str, table: &Table) -> Result<String, PluginError> {
     let mut document = text.parse::<toml_edit::DocumentMut>()?;
+
+    // Written with its keys moved, since the old names no longer load.
+    crate::config::moves::normalize(document.as_table_mut());
 
     if table.is_empty() {
         document.remove("plugins");
@@ -337,6 +340,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_home_not_yet_migrated_keeps_its_selection_working() {
+        let root = crate::tests::test_root("forget-unmigrated");
+
+        std::fs::create_dir_all(&root).unwrap();
+
+        std::fs::write(
+            root.join("config.toml"),
+            "update = \"off\"\n\n[plugins.memory]\nprimary = \"zep\"\n",
+        )
+        .unwrap();
+
+        let notices = forget(&root, "zep").await.unwrap();
+        let text = std::fs::read_to_string(root.join("config.toml")).unwrap();
+        let config: crate::Config = toml::from_str(&text).unwrap();
+
+        assert_eq!(notices.len(), 1);
+        assert_eq!(config.updates.plugins, "off");
+    }
+
+    #[tokio::test]
     async fn removing_the_primary_drops_it_and_says_what_serves_next() {
         let root = crate::tests::test_root("forget");
 
@@ -350,7 +373,7 @@ mod tests {
 
         let notices = forget(&root, "zep").await.unwrap();
         let text = std::fs::read_to_string(root.join("config.toml")).unwrap();
-        let config: Config = toml::from_str(&text).unwrap();
+        let config: crate::Config = toml::from_str(&text).unwrap();
 
         assert_eq!(notices.len(), 1);
         assert!(notices[0].contains("zep was the memory plugin"), "{notices:?}");
@@ -371,7 +394,7 @@ mod tests {
             "{text}"
         );
 
-        let config: Config = toml::from_str(&text).unwrap();
+        let config: crate::Config = toml::from_str(&text).unwrap();
 
         assert_eq!(config.plugins, table);
         assert_eq!(render(&text, &Table::new()).unwrap(), "# mine\nname = \"Krabb\"\n");

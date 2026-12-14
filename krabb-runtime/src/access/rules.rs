@@ -215,6 +215,9 @@ fn edit(
     let text = crate::load_config_text(root)?.ok_or("Configuration was not found.")?;
     let mut document = text.parse::<toml_edit::DocumentMut>()?;
 
+    // Written with its keys moved, since the old names no longer load.
+    crate::config::moves::normalize(document.as_table_mut());
+
     if !document.contains_key("rules") {
         document["rules"] = toml_edit::Item::ArrayOfTables(toml_edit::ArrayOfTables::new());
     }
@@ -232,7 +235,7 @@ fn edit(
     }
 
     let rendered = document.to_string();
-    let config: Config = toml::from_str(&rendered)?;
+    let config = crate::config::parse(&rendered)?;
 
     config.validate().map_err(|error| -> PluginError { error.into() })?;
     crate::secure(&path, rendered.as_bytes())?;

@@ -202,7 +202,7 @@ Updates:
 - Never follow the final answer, and are never saved as the answer.
 - Stop after 5 per turn or step.
 
-The `updates` setting chooses `quiet`, `frequent`, or `off`. See
+The `progress` setting chooses `quiet`, `frequent`, or `off`. See
 [Configuration](configuration.md#channel-policy), and
 [Inference And Background Work](../krabb-handbook/runtime.md#inference-and-background-work)
 for deadlines, admission, and background execution.

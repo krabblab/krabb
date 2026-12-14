@@ -47,10 +47,11 @@ Once presets or roles are configured, only admins and the owner may ask Krabb in
 change its personality. Other roles are not offered the `personality_change` tool and are
 refused if they call it.
 
-- `hatch` sets the lowest role that may, such as `krabb config set hatch=member`.
+- `personality.role` sets the lowest role that may, such as
+  `krabb config set personality.role=member`.
 - The role's preset still decides whether the change asks first, and a role answers the
   requests of its own and lower roles.
-- Without presets or roles, only the owner may, whatever `hatch` says.
+- Without presets or roles, only the owner may, whatever `personality.role` says.
 
 ## Presets
 
