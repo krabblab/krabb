@@ -131,11 +131,12 @@ fn full() -> io::Error {
     io::Error::new(io::ErrorKind::StorageFull, "Retained media storage limit reached.")
 }
 
-/// Removes the retained files under the home's media ROOT, and under every conversation's own
-/// attachments folder, that no session in STORE and no DEFERRED event still names.
-/// Returns how many files it removed from conversation folders, which the ownership catalog
-/// may still list.
+/// Removes the retained files under the home's media ROOT, and under the attachments folder of
+/// every workspace a conversation uses or HOME's ownership catalog lists, that no session in
+/// STORE and no DEFERRED event still names. Returns how many files it removed from conversation
+/// folders, which the ownership catalog may still list.
 pub(super) fn reclaim<'a>(
+    home: Option<&Path>,
     root: &Path,
     store: &Store,
     deferred: impl Iterator<Item = &'a serde_json::Value>,
@@ -150,7 +151,7 @@ pub(super) fn reclaim<'a>(
 
     let mut removed = 0;
 
-    for folder in folders(store) {
+    for folder in folders(store, home) {
         match sweep(&folder, &retained) {
             Ok(count) => removed += count,
 
@@ -231,14 +232,23 @@ fn sweep(root: &Path, retained: &BTreeSet<PathBuf>) -> io::Result<usize> {
 /// The attachments folders of the workspaces STORE's conversations keep their files in: a
 /// worktree's own, or one per channel or client in a shared workspace. Linked folders are left
 /// out, so a sweep never reaches through one.
-fn folders(store: &Store) -> BTreeSet<PathBuf> {
+fn folders(store: &Store, home: Option<&Path>) -> BTreeSet<PathBuf> {
     let mut found = BTreeSet::new();
 
     let real = |path: &Path| {
         fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink())
     };
 
-    for workspace in store.sessions.values().filter_map(|session| session.directory.as_deref()) {
+    let mut workspaces = store
+        .sessions
+        .values()
+        .filter_map(|session| session.directory.clone())
+        .collect::<BTreeSet<_>>();
+
+    // A workspace whose last conversation was removed is known only to the catalog.
+    workspaces.extend(home.map(catalogued).unwrap_or_default());
+
+    for workspace in &workspaces {
         let attachments = workspace.join("attachments");
 
         if !real(&attachments) {
@@ -258,6 +268,24 @@ fn folders(store: &Store) -> BTreeSet<PathBuf> {
     }
 
     found
+}
+
+/// The workspaces HOME's ownership catalog lists. Sweeping is housekeeping, so an unreadable
+/// catalog skips them until the next save.
+fn catalogued(home: &Path) -> BTreeSet<PathBuf> {
+    let roots = match krabb_file::Ownership::roots(home) {
+        Ok(roots) => roots,
+
+        Err(error) => {
+            tracing::debug!(kind = ?error.kind(), "Catalogued attachment folders skipped.");
+            return BTreeSet::new();
+        }
+    };
+
+    // Roots are stored canonical, so one that now resolves elsewhere was replaced by a link.
+    let unmoved = |root: &PathBuf| fs::canonicalize(root).is_ok_and(|real| real == *root);
+
+    roots.into_iter().filter(unmoved).collect()
 }
 
 /// Channel attachments copied into their conversation's folder before the message that names

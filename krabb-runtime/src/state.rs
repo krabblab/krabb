@@ -779,11 +779,13 @@ impl Store {
         }
 
         let home = home_of(path);
-        let root = self.media_root.clone().or_else(|| home.as_ref().map(|home| home.join("media")));
+        let root = self.media_root.clone().or_else(|| home.as_deref().map(crate::media_root_at));
 
         if let Some(root) = root {
+            let deferred = self.deferred.values().flatten();
+
             // Reclaim only after the new reference set is durable. Failure cannot undo a save.
-            match super::media::reclaim(&root, self, self.deferred.values().flatten()) {
+            match super::media::reclaim(home.as_deref(), &root, self, deferred) {
                 // Files go first and their entries after, so a crash in between leaves only
                 // entries without files, which the next start prunes.
                 Ok(removed) if removed > 0 => {
