@@ -23,7 +23,7 @@ pub(super) fn send(
         return;
     };
 
-    let id = format!("update-{:?}-{}", outcome.kind, outcome.version).to_lowercase();
+    let id = format!("update-{:?}-{}-{}", outcome.kind, outcome.version, outcome.at).to_lowercase();
 
     if let Err(error) = store.host_notice(&session, &id, &outcome.text) {
         warn!(%error, target, "The update notice could not be sent.");

@@ -693,8 +693,13 @@ fn dispatch(request: &IpcRequest, state: &State) -> io::Result<IpcResponse> {
         // What an update waits for before it stops Krabb: replies being written, and task steps
         // whose effect a restart could leave unknown.
         "update.busy" => {
-            let turns = state.cancels.lock().map_err(lock)?.len();
             let sessions = state.sessions.lock().map_err(lock)?;
+
+            let turns = sessions
+                .sessions
+                .values()
+                .filter(|session| session.inflight.is_some() || session.status == "working")
+                .count();
 
             let steps = sessions
                 .tasks

@@ -196,7 +196,7 @@ pub(crate) async fn serve_inner(
 
     let storage_task = tokio::spawn(storage::maintain(root.to_owned(), Arc::clone(&stop)));
 
-    let watch_task = tokio::spawn(crate::autoupdate::run_loop(
+    let update_task = tokio::spawn(crate::autoupdate::run_loop(
         root.to_owned(),
         Arc::clone(&sessions),
         Arc::clone(&stop),
@@ -238,7 +238,7 @@ pub(crate) async fn serve_inner(
     let deadline = tokio::time::Instant::now() + SHUTDOWN_LIMIT;
 
     finish("storage maintenance", storage_task, deadline).await;
-    finish("scheduled updates", watch_task, deadline).await;
+    finish("scheduled updates", update_task, deadline).await;
     finish("the scheduler", scheduler_task, deadline).await;
     finish("background tasks", worker, deadline).await;
     finish("local IPC", ipc_task, deadline).await;

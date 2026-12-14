@@ -11,7 +11,7 @@ pub(super) fn start(home: &Path) -> std::io::Result<()> {
     }
 
     let krabb = executable()?;
-    let spawned = prepared(unbound(&krabb), home).spawn();
+    let spawned = prepared(unbound(&krabb, home), home).spawn();
 
     // A job that forbids breaking away refuses the unbound start; a detached one still runs.
     #[cfg(windows)]
@@ -40,6 +40,20 @@ fn prepared(mut command: Command, home: &Path) -> Command {
     command
 }
 
+/// systemd-run, when systemd runs this daemon as the account's service, by its usual paths
+/// rather than PATH.
+#[cfg(target_os = "linux")]
+fn transient() -> Option<&'static Path> {
+    if std::env::var_os("INVOCATION_ID").is_none() || krabb_file::system() {
+        return None;
+    }
+
+    ["/usr/bin/systemd-run", "/bin/systemd-run"]
+        .into_iter()
+        .map(Path::new)
+        .find(|path| path.is_file())
+}
+
 /// The krabb command beside this daemon.
 fn executable() -> std::io::Result<PathBuf> {
     let current = std::env::current_exe()?;
@@ -60,14 +74,28 @@ fn executable() -> std::io::Result<PathBuf> {
 /// A command for PROGRAM that outlives the service: a transient systemd unit when systemd runs
 /// the daemon, which stops the whole service group otherwise, and a new process group or job
 /// elsewhere, which launchd and Windows leave running.
-fn unbound(program: &Path) -> Command {
+fn unbound(program: &Path, home: &Path) -> Command {
     #[cfg(target_os = "linux")]
-    if std::env::var_os("INVOCATION_ID").is_some() && !krabb_file::system() {
-        let mut command = Command::new("systemd-run");
+    if let Some(systemd) = transient() {
+        let mut command = Command::new(systemd);
 
-        command.args(["--user", "--collect", "--quiet", "--"]).arg(program);
+        command.args(["--user", "--collect", "--quiet"]);
+
+        // A transient unit starts from systemd's environment, not this one, so it is told
+        // which home to update.
+        for (name, value) in crate::home::child_variables(home) {
+            let mut setting = std::ffi::OsString::from(format!("--setenv={name}="));
+
+            setting.push(value);
+            command.arg(setting);
+        }
+
+        command.arg("--").arg(program);
         return command;
     }
+
+    #[cfg(not(target_os = "linux"))]
+    let _ = home;
 
     #[cfg_attr(not(any(unix, windows)), allow(unused_mut))]
     let mut command = Command::new(program);

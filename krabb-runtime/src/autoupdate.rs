@@ -26,6 +26,10 @@ const JITTER: u64 = 30 * 60;
 const BACKOFF: u64 = 15 * 60;
 const BACKOFF_LIMIT: u64 = 24 * 3_600;
 
+/// How soon the pass after a daemon start comes back, for the outcome of the update that
+/// restarted it.
+const SETTLE: u64 = 2 * 60;
+
 /// The longest the loop sleeps, so settings changed while it sleeps apply within the hour.
 const NAP: u64 = 3_600;
 
@@ -34,11 +38,19 @@ pub(crate) async fn run_loop(
     sessions: Arc<Mutex<state::Store>>,
     stop: Arc<crate::Stop>,
 ) {
+    // An update finishes recording its outcome after the new daemon starts, so the first pass
+    // after a start comes back soon to send it.
+    let mut first = true;
+
     loop {
         let (home, sessions) = (home.clone(), Arc::clone(&sessions));
         let wait = tokio::task::spawn_blocking(move || tick(&home, &sessions, crate::now()))
             .await
             .unwrap_or(NAP);
+
+        let wait = if first { wait.min(SETTLE) } else { wait };
+
+        first = false;
 
         tokio::select! {
             _ = stop.notified() => return,
@@ -78,7 +90,7 @@ fn tick(home: &Path, sessions: &Mutex<state::Store>, now: u64) -> u64 {
         return until_check.min(NAP);
     }
 
-    let until_window = run(home, &config, &record, now);
+    let until_window = start(home, &config, &record, now);
 
     until_check.min(until_window).min(NAP)
 }
@@ -87,17 +99,35 @@ fn tick(home: &Path, sessions: &Mutex<state::Store>, now: u64) -> u64 {
 fn check(home: &Path, config: &Config, now: u64) -> Record {
     let channel = crate::channel::current().map(|record| record.channel);
 
-    // Builds from a branch follow commits, not releases, and update by hand.
+    let pin = config.updates.pin.as_deref();
+
+    // Builds from a branch follow commits, not releases, and update by hand. A pinned home
+    // installs the newest release on its line, and hears about a newer line.
     let found = match channel {
-        Ok(channel) if channel.branch().is_some() => Ok(None),
-        Ok(channel) => releases::latest(channel.prereleases()).map_err(|error| error.to_string()),
+        Ok(channel) if channel.branch().is_some() => Ok((None, None)),
+
+        Ok(channel) => {
+            let prereleases = channel.prereleases();
+
+            let found = releases::latest(prereleases).and_then(|newest| {
+                let on_line = match pin {
+                    Some(line) => releases::latest_on(prereleases, line)?,
+                    None => newest.clone(),
+                };
+
+                Ok((on_line, newest))
+            });
+
+            found.map_err(|error| error.to_string())
+        }
+
         Err(error) => Err(error.to_string()),
     };
 
     let newer = |version: &String| releases::compare(version, VERSION).is_gt();
 
     let changed = record::change(home, |record| match &found {
-        Ok(latest) => {
+        Ok((latest, _)) => {
             record.available = latest.clone().filter(newer);
             record.checked = now;
             record.failures = 0;
@@ -114,6 +144,14 @@ fn check(home: &Path, config: &Config, now: u64) -> Record {
         warn!(%error, "The scheduled update record could not be saved.");
         record::load(home)
     });
+
+    let beyond = found.as_ref().ok().and_then(|(_, newest)| newest.clone()).filter(newer);
+
+    if let (Some(newest), Some(line)) = (beyond, pin)
+        && !pinned(&newest, line)
+    {
+        let _ = record::report(home, Kind::Pinned, &newest, &held_back(&newest, line));
+    }
 
     match (&found, &record.available) {
         (Err(error), _) => {
@@ -138,7 +176,7 @@ fn check(home: &Path, config: &Config, now: u64) -> Record {
 
 /// Starts the scheduled update when a window is open and nothing holds it, once per window.
 /// Returns how many seconds until the next window opens.
-fn run(home: &Path, config: &Config, record: &Record, now: u64) -> u64 {
+fn start(home: &Path, config: &Config, record: &Record, now: u64) -> u64 {
     let Ok(window) = Window::parse(&config.updates.window) else {
         return NAP;
     };
@@ -157,16 +195,6 @@ fn run(home: &Path, config: &Config, record: &Record, now: u64) -> u64 {
 
     if let Some(reason) = record.waiting(now) {
         info!(%version, reason, "A scheduled update waits.");
-        return next;
-    }
-
-    if let Some(pin) = config.updates.pin.as_deref().filter(|pin| !pinned(version, pin)) {
-        let text = format!(
-            "Krabb {version} is out, and scheduled updates stay on {pin}. Update with `krabb update \
-             {version}` when you are ready."
-        );
-
-        let _ = record::report(home, Kind::Pinned, version, &text);
         return next;
     }
 
@@ -216,6 +244,14 @@ fn report(home: &Path, config: &Config, sessions: &Mutex<state::Store>) {
             saved.reported = true;
         }
     });
+}
+
+/// Why VERSION waits for a person: it leaves the release line PIN.
+pub(crate) fn held_back(version: &str, pin: &str) -> String {
+    format!(
+        "Krabb {version} is out, and scheduled updates stay on {pin}. Update with `krabb update \
+         {version}` when you are ready."
+    )
 }
 
 /// Whether VERSION is on the release line PIN names, such as `0.2` for every 0.2 release.

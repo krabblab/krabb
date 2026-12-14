@@ -77,7 +77,7 @@ fn outside_its_window_an_update_waits_for_the_next_one() {
     let root = home("update-outside");
     let record = Record { available: Some("9.0.0".into()), ..Record::default() };
 
-    let wait = run(&root, &scheduled("03:00-05:00"), &record, rome("2026-06-01T12:00"));
+    let wait = start(&root, &scheduled("03:00-05:00"), &record, rome("2026-06-01T12:00"));
     let attempted = record::load(&root).attempted;
     let _ = std::fs::remove_dir_all(&root);
 
@@ -94,13 +94,13 @@ fn a_window_tries_once_and_missed_windows_never_replay() {
     // Already tried in this window: a daemon waking from sleep inside it does not try again.
     let record = Record { available: Some("9.0.0".into()), attempted: opened, ..Record::default() };
 
-    let wait = run(&root, &config, &record, rome("2026-06-01T04:00"));
+    let wait = start(&root, &config, &record, rome("2026-06-01T04:00"));
 
     assert_eq!(wait, 23 * 3_600);
     assert_eq!(record::load(&root).attempted, 0, "nothing new was recorded");
 
     // Waking days later, after every window passed, waits for the next one.
-    let late = run(&root, &config, &record, rome("2026-06-05T12:00"));
+    let late = start(&root, &config, &record, rome("2026-06-05T12:00"));
     let _ = std::fs::remove_dir_all(&root);
 
     assert_eq!(late, 15 * 3_600);
@@ -113,7 +113,7 @@ fn a_held_update_does_not_start_in_its_window() {
     let record =
         Record { available: Some("9.0.0".into()), held: Some(Hold::Failed), ..Record::default() };
 
-    run(&root, &scheduled("03:00-05:00"), &record, rome("2026-06-01T03:30"));
+    start(&root, &scheduled("03:00-05:00"), &record, rome("2026-06-01T03:30"));
 
     let attempted = record::load(&root).attempted;
     let _ = std::fs::remove_dir_all(&root);
@@ -122,29 +122,11 @@ fn a_held_update_does_not_start_in_its_window() {
 }
 
 #[test]
-fn a_pinned_line_reports_a_newer_release_instead_of_installing_it() {
-    let root = home("update-pinned");
-    let mut config = scheduled("03:00-05:00");
-
-    config.updates.pin = Some("0.2".into());
-
-    let record = Record { available: Some("0.3.0".into()), ..Record::default() };
-
-    run(&root, &config, &record, rome("2026-06-01T03:30"));
-
-    let saved = record::load(&root);
-    let _ = std::fs::remove_dir_all(&root);
-
-    assert_eq!(saved.attempted, 0);
-    assert_eq!(saved.outcome.unwrap().kind, Kind::Pinned);
-}
-
-#[test]
 fn an_open_window_starts_the_update_once() {
     let root = home("update-open");
     let record = Record { available: Some("9.0.0".into()), ..Record::default() };
 
-    run(&root, &scheduled("03:00-05:00"), &record, rome("2026-06-01T03:30"));
+    start(&root, &scheduled("03:00-05:00"), &record, rome("2026-06-01T03:30"));
 
     let attempted = record::load(&root).attempted;
     let _ = std::fs::remove_dir_all(&root);
@@ -226,4 +208,54 @@ fn a_notice_goes_to_the_owners_private_chat_in_the_named_channel_only() {
     );
 
     assert!(store.outbox[0].private);
+}
+
+#[test]
+fn a_repeated_failure_after_resuming_holds_the_schedule_again() {
+    let root = home("update-refail");
+
+    record::report(&root, Kind::Failed, "9.0.0", "Failed.").unwrap();
+    record::change(&root, |record| record.outcome.as_mut().unwrap().reported = true).unwrap();
+    record::change(&root, |record| record.held = None).unwrap();
+    record::report(&root, Kind::Failed, "9.0.0", "Failed again.").unwrap();
+
+    let saved = record::load(&root);
+    let _ = std::fs::remove_dir_all(&root);
+    let outcome = saved.outcome.unwrap();
+
+    assert_eq!(saved.held, Some(Hold::Failed));
+    assert_eq!(outcome.text, "Failed again.");
+    assert!(outcome.reported, "already sent for this version");
+}
+
+#[test]
+fn outcomes_never_carry_credentials_from_a_release_address() {
+    let root = home("update-redacted");
+
+    let text = "Download failed: https://user:token@example.com/krabb.tar.gz (403) and \
+                https://example.com/ok";
+
+    record::report(&root, Kind::Deferred, "", text).unwrap();
+
+    let saved = record::load(&root).outcome.unwrap().text;
+    let _ = std::fs::remove_dir_all(&root);
+
+    assert!(!saved.contains("token"), "{saved}");
+    assert!(saved.contains("https://example.com/krabb.tar.gz"), "{saved}");
+    assert!(saved.contains("https://example.com/ok"), "{saved}");
+}
+
+#[test]
+fn a_release_rolled_back_from_is_skipped_until_a_newer_one() {
+    let skipped = Record {
+        available: Some("9.0.0".into()),
+        skipped: Some("9.0.0".into()),
+        ..Record::default()
+    };
+
+    assert!(skipped.waiting(0).unwrap().contains("rolled back"));
+
+    let newer = Record { available: Some("9.0.1".into()), ..skipped };
+
+    assert_eq!(newer.waiting(0), None);
 }

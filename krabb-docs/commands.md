@@ -548,8 +548,9 @@ See [Release Channels](workflows.md#release-channels).
 
 ### Checks And Scheduled Updates
 
-`krabb update --check` looks for a newer release without installing it, and says what an
-update would change and whether Krabb restarts. `krabb status` shows the last result, which
+`krabb update --check` looks for a newer release without installing it, and says what it
+updates and whether Krabb restarts. `krabb update` previews the details before it applies
+anything. `krabb status` shows the last result, which
 Krabb refreshes on its own about every six hours.
 
 With `updates.krabb = "auto"`, Krabb runs this same update in its maintenance window. See
@@ -563,7 +564,8 @@ With `updates.krabb = "auto"`, Krabb runs this same update in its maintenance wi
 
 Before stopping a running service, any update waits up to `updates.wait` minutes for replies
 and task steps in flight. A manual update then goes ahead, and work still running pauses and
-resumes after it. A scheduled one waits for the next window.
+resumes after it. A scheduled one waits for the next window, so a reply waiting for your
+approval holds it until you answer.
 
 ### Plugins In An Update
 

@@ -20,6 +20,8 @@ pub(crate) struct Record {
     pub paused: bool,
     pub snoozed: u64,
     pub held: Option<Hold>,
+    /// The release a person rolled back from, which the schedule never installs again.
+    pub skipped: Option<String>,
     /// When the window last tried opened, so each window tries once and missed ones never replay.
     pub attempted: u64,
     pub outcome: Option<Outcome>,
@@ -76,9 +78,38 @@ impl Record {
             None => {}
         }
 
+        let skipped =
+            self.available.as_ref().filter(|version| self.skipped.as_ref() == Some(version));
+
+        if let Some(version) = skipped {
+            return Some(format!("skipping {version}, which you rolled back from"));
+        }
+
         (self.snoozed > now)
             .then(|| format!("snoozed until {}", krabb_date::format_datetime_local(self.snoozed)))
     }
+}
+
+/// TEXT without the credentials a release address may carry, such as `user:token@`, since
+/// outcomes go to a chat.
+fn redacted(text: &str) -> String {
+    let mut rest = text;
+    let mut clean = String::with_capacity(text.len());
+
+    while let Some(scheme) = rest.find("://") {
+        let (head, tail) = rest.split_at(scheme + 3);
+        let host = tail.find(['/', ' ', '\n']).unwrap_or(tail.len());
+
+        clean.push_str(head);
+
+        match tail[..host].rfind('@') {
+            Some(at) => rest = &tail[at + 1..],
+            None => rest = tail,
+        }
+    }
+
+    clean.push_str(rest);
+    clean
 }
 
 /// Why scheduled updates wait for a person, if they do: after a failed update or for new access.
@@ -122,18 +153,12 @@ pub(crate) fn change(root: &Path, change: impl FnOnce(&mut Record)) -> std::io::
     Ok(record)
 }
 
-/// Records what a scheduled update did. The same outcome for the same version is reported once.
+/// Records what a scheduled update did. The same outcome for the same version is sent once,
+/// though it still holds the schedule and keeps its latest time and text.
 pub(crate) fn report(root: &Path, kind: Kind, version: &str, text: &str) -> std::io::Result<()> {
+    let text = redacted(text);
+
     change(root, |record| {
-        let repeated = record
-            .outcome
-            .as_ref()
-            .is_some_and(|outcome| outcome.kind == kind && outcome.version == version);
-
-        if repeated {
-            return;
-        }
-
         record.held = match kind {
             Kind::Failed => Some(Hold::Failed),
             Kind::Approval => Some(Hold::Approval),
@@ -141,13 +166,12 @@ pub(crate) fn report(root: &Path, kind: Kind, version: &str, text: &str) -> std:
             _ => record.held,
         };
 
-        record.outcome = Some(Outcome {
-            kind,
-            version: version.to_owned(),
-            text: text.to_owned(),
-            at: crate::now(),
-            reported: false,
+        let reported = record.outcome.as_ref().is_some_and(|outcome| {
+            outcome.reported && outcome.kind == kind && outcome.version == version
         });
+
+        record.outcome =
+            Some(Outcome { kind, version: version.to_owned(), text, at: crate::now(), reported });
     })
     .map(drop)
 }

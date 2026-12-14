@@ -1034,7 +1034,8 @@ startup checks:
 
 ### Scheduled Updates
 
-Krabb looks for a newer release about every six hours and shows it in `krabb status`. It
+Krabb asks GitHub for the newest release about every six hours, sending nothing about you,
+and shows it in `krabb status`. It
 installs one on its own only when you opt in:
 
 ```toml

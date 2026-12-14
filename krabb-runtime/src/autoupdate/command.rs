@@ -145,8 +145,13 @@ pub(crate) fn line(value: &serde_json::Value) -> Option<String> {
 
 /// What scheduled updates saw and why they wait, for status and JSON output.
 pub(crate) fn summary(record: &Record, now: u64) -> serde_json::Value {
+    // An installation that moved some other way, such as the install script, is not offered
+    // what it already runs.
+    let available =
+        record.available.as_ref().filter(|version| releases::compare(version, VERSION).is_gt());
+
     json!({
-        "available": record.available,
+        "available": available,
         "checked": (record.checked > 0).then_some(record.checked),
         "waiting": record.waiting(now),
         "outcome": record.outcome.as_ref().map(|outcome| json!({

@@ -182,10 +182,17 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
             return Err(interrupted::BUSY.into());
         };
 
+        let from = snapshot::load(root)?.map(|point| point.to);
+
         snapshot::rollback(root, &service, options.yes || moved, json).await?;
 
         // A cancelled rollback keeps its recovery point, and with it what status reports.
         if snapshot::load(root)?.is_none() {
+            // The schedule leaves the release a person just left, until a newer one is out.
+            if let Err(error) = record::change(root, |record| record.skipped = from) {
+                warn!(%error, "Scheduled updates could not note the release rolled back from.");
+            }
+
             interrupted::clear_intent(root)?;
             interrupted::clear_outcome(root)?;
         }
@@ -361,10 +368,18 @@ async fn update(
         Some(version) => version,
 
         None => {
-            let latest = releases::latest(channel.prereleases());
+            // The schedule stays on the pinned release line; a person may leave it.
+            let pin = run.scheduled.then(|| load_config_at(root)).transpose()?;
+            let pin = pin.and_then(|config| config.updates.pin);
+
+            let latest = match &pin {
+                Some(line) => releases::latest_on(channel.prereleases(), line),
+                None => releases::latest(channel.prereleases()),
+            };
 
             match latest.map_err(|error| unchanged(error, None))? {
                 Some(version) => version,
+                None if pin.is_some() => return Ok(()),
                 None => return wait_for_stable(json),
             }
         }
@@ -405,33 +420,7 @@ async fn update(
         std::cmp::Ordering::Greater => {}
     }
 
-    if run.scheduled && !pinned(root, &version)? {
-        return Ok(());
-    }
-
     install(root, version, None, run, json).await
-}
-
-/// Whether the scheduled update may install VERSION under the configured pin, recording why
-/// not when it may not.
-fn pinned(root: &Path, version: &str) -> Result<bool, PluginError> {
-    let config = load_config_at(root)?;
-
-    let Some(pin) = config.updates.pin.as_deref() else {
-        return Ok(true);
-    };
-
-    if crate::autoupdate::pinned(version, pin) {
-        return Ok(true);
-    }
-
-    let text = format!(
-        "Krabb {version} is out, and scheduled updates stay on {pin}. Update with `krabb update \
-         {version}` when you are ready."
-    );
-
-    record::report(root, Kind::Pinned, version, &text)?;
-    Ok(false)
 }
 
 /// Moves a mainline or next installation to the newest commit of its branch that builds on the
@@ -851,7 +840,11 @@ fn settle(root: &Path, version: &str, scheduled: bool) {
 
         record::report(root, Kind::Updated, version, &text)
     } else {
-        record::change(root, |record| record.held = None).map(drop)
+        record::change(root, |record| {
+            record.held = None;
+            record.skipped = None;
+        })
+        .map(drop)
     };
 
     let cleared = record::change(root, |record| record.available = None);
@@ -1189,24 +1182,22 @@ fn preview(
 
         rows.push(format!("{id}: {} → {}{pin}", entry.version, manifest.version));
 
-        let changes = [
+        let authority = [
             ("permissions", &entry.permissions, &manifest.permissions),
             ("capabilities", &entry.capabilities, &manifest.capabilities),
             ("secrets", &entry.variables, &manifest.variables),
-        ]
-        .into_iter()
-        .filter_map(|(label, before, after)| change(label, before, after))
-        .collect::<Vec<_>>();
+        ];
+
+        let changes = authority
+            .iter()
+            .filter_map(|(label, before, after)| change(label, before, after))
+            .collect::<Vec<_>>();
 
         for change in &changes {
             rows.push(format!("{id} {change}"));
         }
 
-        for (label, before, after) in [
-            ("permissions", &entry.permissions, &manifest.permissions),
-            ("capabilities", &entry.capabilities, &manifest.capabilities),
-            ("secrets", &entry.variables, &manifest.variables),
-        ] {
+        for (label, before, after) in authority {
             let added = after.iter().filter(|value| !before.contains(value)).cloned();
             let added = added.collect::<Vec<_>>();
 
