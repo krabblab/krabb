@@ -453,8 +453,9 @@ impl Process {
         let shutdown = self.call(Request::call(9_999, "shutdown", serde_json::json!({})));
         let _ = timeout(Duration::from_secs(2), shutdown).await;
 
-        // Closing stdin lets a plugin blocked on its input reader exit without the grace wait.
-        self.line.close().await;
+        // Closing stdin lets a plugin blocked on its input reader exit without the grace wait. A
+        // plugin that stopped reading can hold a write forever, so stopping never waits on it.
+        let _ = timeout(Duration::from_secs(2), self.line.close()).await;
 
         let _ = timeout(Duration::from_secs(2), self.tree.child.wait()).await;
 

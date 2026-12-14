@@ -534,7 +534,11 @@ async fn read_frames<R>(
                 return;
             }
 
-            Err(Error::Json(_)) => continue,
+            // One bad frame must not end the plugin, but a call lost with it must leave a trace.
+            Err(Error::Json(error)) => {
+                eprintln!("Skipped a host frame that is not valid JSON: {error}");
+                continue;
+            }
 
             Err(error) => {
                 let _ = incoming.send(Incoming::Error(error)).await;
@@ -625,7 +629,12 @@ where
         let request = match jsonl::read::<Request>(&mut input, FRAME).await {
             Ok(Some(request)) => request,
             Ok(None) => break,
-            Err(Error::Json(_)) => continue,
+
+            Err(Error::Json(error)) => {
+                eprintln!("Skipped a host frame that is not a valid request: {error}");
+                continue;
+            }
+
             Err(error) => return Err(error),
         };
 

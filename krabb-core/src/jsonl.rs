@@ -27,18 +27,29 @@ where
     Ok(Some(serde_json::from_str(line.trim_end())?))
 }
 
+/// VALUE as one frame, its newline included, so it can go out in a single write.
+pub fn frame<T>(value: &T) -> Result<Vec<u8>>
+where
+    T: serde::Serialize,
+{
+    let mut frame = serde_json::to_vec(value)?;
+
+    if frame.len().saturating_add(1) > MAX {
+        return Err(Error::Protocol(format!("Frame exceeds {MAX} bytes.")));
+    }
+
+    frame.push(b'\n');
+
+    Ok(frame)
+}
+
 pub async fn write<T>(output: &mut (impl AsyncWrite + Unpin), value: &T) -> Result<()>
 where
     T: serde::Serialize,
 {
-    let line = serde_json::to_string(value)?;
+    let frame = frame(value)?;
 
-    if line.len().saturating_add(1) > MAX {
-        return Err(Error::Protocol(format!("Frame exceeds {MAX} bytes.")));
-    }
-
-    output.write_all(line.as_bytes()).await?;
-    output.write_all(b"\n").await?;
+    output.write_all(&frame).await?;
     output.flush().await?;
     Ok(())
 }
