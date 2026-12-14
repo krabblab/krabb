@@ -1,17 +1,19 @@
 # Webhooks
 
-Some channels, such as WhatsApp, deliver messages by calling an HTTPS address you give them.
+WhatsApp and LINE deliver messages by calling an HTTPS address you give them.
 Their plugins listen on a local address and need a public HTTPS address that forwards to it.
 
 ## What The Listener Does
 
 Every webhook channel uses the same listener:
 
-- It listens on a local address, `127.0.0.1` with the channel's port by default.
+- It listens on a local address: `127.0.0.1:8787` for WhatsApp and `127.0.0.1:8788` for
+  LINE by default.
 - It reads at most 16 KiB of headers and a bounded body, and gives each request 10 seconds.
 - It checks each request's signature with the channel's secret. Unsigned or badly signed
   requests get 400 and are logged by their reason, never their content.
 - It answers the provider's verification handshake, such as Meta's verification token.
+  LINE's **Verify** button sends a signed request with no messages, which gets 200.
 - It saves verified messages before it answers 200, so a crash never loses one. Krabb
   removes each one after it has it.
 - It drops a message it already received, so a provider's retry never repeats a reply.
@@ -44,6 +46,7 @@ the certificate for you:
 ```text
 krabb.example.com {
     reverse_proxy /whatsapp* 127.0.0.1:8787
+    reverse_proxy /line* 127.0.0.1:8788
 }
 ```
 
@@ -60,5 +63,6 @@ Forward the request unchanged: the signature covers the exact body.
 
 ## Change The Address
 
-Each channel's setup asks for its listen address, such as `KRABB_WHATSAPP_LISTEN`. Use
+Each channel's setup asks for its listen address: `KRABB_WHATSAPP_LISTEN` or
+`KRABB_LINE_LISTEN`. Use
 another port when one is taken, and restart the channel so it listens there.

@@ -736,6 +736,7 @@ pub(crate) fn env_for(
         "KRABB_WHATSAPP_PHONE",
         "KRABB_WHATSAPP_LISTEN",
         "KRABB_WHATSAPP_GRAPH_URL",
+        "KRABB_LINE_LISTEN",
         "KRABB_PLAYWRIGHT_MODULE",
         "KRABB_PLAYWRIGHT_BROWSERS_PATH",
         "KRABB_NODE",
@@ -957,6 +958,13 @@ pub(crate) fn ready_with(
                     || file_credential_at(credentials, key, &["KRABB_WHATSAPP_PHONE"]))
                 && (env_nonempty("KRABB_WHATSAPP_GRAPH_URL")
                     || file_credential_at(credentials, key, &["KRABB_WHATSAPP_GRAPH_URL"]))
+        }
+
+        "line" => {
+            (env_nonempty("KRABB_LINE_TOKEN")
+                || file_credential_at(credentials, key, &["KRABB_LINE_TOKEN"]))
+                && (env_nonempty("KRABB_LINE_SECRET")
+                    || file_credential_at(credentials, key, &["KRABB_LINE_SECRET"]))
         }
 
         _ => binary_at(id, &home()).is_some(),

@@ -407,7 +407,7 @@ The same commands work in every channel and client, with or without a command me
 | --- | --- |
 | Telegram, Discord | Type them as messages, or pick them from the command menu. |
 | Slack | Use `/krabb <command>`, since Slack reserves short names such as `/status`. |
-| Signal, WhatsApp | No menu. Typed commands work the same way. |
+| Signal, WhatsApp, LINE | No menu. Typed commands work the same way. |
 
 | Command | Effect |
 | --- | --- |
