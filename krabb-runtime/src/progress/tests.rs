@@ -160,8 +160,8 @@ fn the_tool_is_offered_only_on_thoughtful_turns_and_task_steps_with_updates_on()
 #[test]
 fn channels_and_clients_override_the_top_level_setting() {
     let config: Config = toml::from_str(
-        "updates = \"frequent\"\n[channels.telegram]\nupdates = \"off\"\n[clients.tui]\n\
-            updates = \"quiet\"\n",
+        "progress = \"frequent\"\n[channels.telegram]\nprogress = \"off\"\n[clients.tui]\n\
+            progress = \"quiet\"\n",
     )
     .unwrap();
 
@@ -169,11 +169,11 @@ fn channels_and_clients_override_the_top_level_setting() {
     assert_eq!(setting(&config, "tui"), Updates::Quiet);
     assert_eq!(setting(&config, "discord"), Updates::Frequent);
     assert_eq!(setting(&Config::default(), "telegram"), Updates::Quiet);
-    assert!(toml::from_str::<Config>("updates = \"loud\"\n").is_err());
+    assert!(toml::from_str::<Config>("progress = \"loud\"\n").is_err());
 
     let saved = toml::to_string(&Config::default()).unwrap();
 
-    assert!(saved.contains("updates = \"quiet\""), "{saved}");
+    assert!(saved.contains("progress = \"quiet\""), "{saved}");
     assert!(toml::from_str::<Config>(&saved).is_ok());
 }
 

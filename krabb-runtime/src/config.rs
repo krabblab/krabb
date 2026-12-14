@@ -2,6 +2,8 @@
 
 use super::*;
 
+pub(crate) mod moves;
+
 /// Saves one configuration value without disturbing the rest of the file, and rejects a
 /// result the host could not load.
 /// Reads a `config set` value as TOML, and a plain word such as `prompt` as text, so the
@@ -16,6 +18,32 @@ pub(crate) fn setting_value(raw: &str) -> Result<toml_edit::Value, toml_edit::To
     match raw.parse::<toml_edit::Value>() {
         Err(_) if word => Ok(toml_edit::Value::from(raw)),
         parsed => parsed,
+    }
+}
+
+/// Reads TEXT, a whole configuration, as written or with its old keys moved, so a home whose
+/// file the migration has not reached yet, such as one whose binary an installer replaced, still
+/// works. An error names what is still wrong once old keys moved, and says where they went.
+pub(crate) fn parse(text: &str) -> Result<Config, PluginError> {
+    let written = match toml::from_str(text) {
+        Ok(config) => return Ok(config),
+        Err(error) => error,
+    };
+
+    let normalized = moves::normalized(text.to_owned());
+
+    if normalized == text {
+        return Err(written.into());
+    }
+
+    // The moved file's own error, since the written one may only name a key that moved.
+    toml::from_str(&normalized).map_err(|error| described(error, text))
+}
+
+fn described(error: toml::de::Error, text: &str) -> PluginError {
+    match moves::hint(text) {
+        Some(hint) => format!("{error}\n{hint}").into(),
+        None => error.into(),
     }
 }
 
@@ -43,6 +71,10 @@ pub(crate) fn save_setting(
     }
 
     let mut document = text.parse::<toml_edit::DocumentMut>()?;
+
+    // A home not yet migrated is saved with its keys moved, as the migration would.
+    moves::normalize(document.as_table_mut());
+
     let mut table = document.as_table_mut();
 
     for part in &parts[..parts.len() - 1] {
@@ -58,7 +90,8 @@ pub(crate) fn save_setting(
     table[parts[parts.len() - 1]] = toml_edit::Item::Value(value);
 
     let rendered = document.to_string();
-    let config: Config = toml::from_str(&rendered)?;
+    let config: Config = toml::from_str(&rendered).map_err(|error| described(error, &rendered))?;
+
     config.validate().map_err(|error| -> PluginError { error.into() })?;
     secure(&path, rendered.as_bytes())?;
     info!(key, "Configuration value saved.");
@@ -75,7 +108,7 @@ pub(crate) async fn config_command(
 
     match command {
         ConfigCommand::Get(args) => {
-            let config: toml::Value = toml::from_str(&text)?;
+            let config: toml::Value = toml::from_str(&moves::normalized(text))?;
             let value = args.key.as_deref().map_or(Some(&config), |key| {
                 key.split('.').try_fold(&config, |value, part| value.get(part))
             });
@@ -225,7 +258,7 @@ impl Config {
         self.concurrency.validate()?;
         selection::validate(self.provider.as_deref(), self.model.as_deref())?;
         composition::validate(&self.plugins)?;
-        shares::validate(&self.shares)?;
+        shares::validate(&self.secrets.shared)?;
 
         for (id, channel) in &self.channels {
             if !valid(id) {
@@ -258,9 +291,9 @@ impl Config {
             return Err("The Krabb name must contain 1–64 visible characters.".into());
         }
 
-        match self.update.as_str() {
+        match self.updates.plugins.as_str() {
             "off" | "check" | "prompt" | "auto" => Ok(()),
-            value => Err(format!("Unsupported update mode: {value}.")),
+            value => Err(format!("Unsupported plugin update mode: {value}.")),
         }?;
 
         match self.approval.as_str() {
@@ -268,15 +301,20 @@ impl Config {
             value => Err(format!("Unsupported approval mode: {value}.")),
         }?;
 
-        if let Some(timezone) = &self.scheduler.timezone {
+        for timezone in [&self.timezone, &self.schedules.timezone].into_iter().flatten() {
             jiff::tz::TimeZone::get(timezone)
-                .map_err(|_| format!("Scheduler timezone is invalid: {timezone}."))?;
+                .map_err(|_| format!("Timezone is invalid: {timezone}."))?;
         }
 
-        match self.scheduler.missed.as_str() {
+        match self.schedules.missed.as_str() {
             "skip" | "coalesce" => Ok(()),
             value => Err(format!("Unsupported scheduler missed-run policy: {value}.")),
         }
+    }
+
+    /// The timezone schedules run in: their own, or else the person's.
+    pub(crate) fn schedule_timezone(&self) -> Option<&String> {
+        self.schedules.timezone.as_ref().or(self.timezone.as_ref())
     }
 
     pub(crate) fn approval_mode(&self) -> ApprovalMode {

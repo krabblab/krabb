@@ -349,6 +349,9 @@ pub(crate) fn read_krabfile(
         }
     })?;
 
+    // A Krabfile exported before a key moved still applies, as the home it came from would.
+    let source = normalized(source);
+
     toml::from_str(&source).map_err(|error: toml::de::Error| {
         let location = error.span().map(|span| toml_position(&source, span.start));
         let location = location
@@ -357,6 +360,20 @@ pub(crate) fn read_krabfile(
         format!("Krabfile at {} is invalid{}: {}.", path.display(), location, error.message())
             .into()
     })
+}
+
+/// SOURCE with its configuration's moved keys in their new places.
+fn normalized(source: String) -> String {
+    let Ok(mut document) = source.parse::<toml_edit::DocumentMut>() else {
+        return source;
+    };
+
+    let moved = document
+        .get_mut("config")
+        .and_then(toml_edit::Item::as_table_like_mut)
+        .is_some_and(crate::config::moves::normalize);
+
+    if moved { document.to_string() } else { source }
 }
 
 pub(crate) fn validate_krabfile_spec(
