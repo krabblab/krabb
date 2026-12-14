@@ -2,162 +2,89 @@
 
 use super::*;
 
-#[cfg(not(test))]
-pub(super) async fn webhook_loop(listener: TcpListener, app: App) {
-    let connections = Arc::new(Semaphore::new(CONNECTION_LIMIT));
+/// Meta's webhook: a `hub.challenge` handshake and `X-Hub-Signature-256` signatures, with the
+/// secrets it is given.
+pub(super) struct Meta {
+    pub(super) secret: Option<String>,
+    pub(super) verify: Option<String>,
+}
 
-    loop {
-        let Ok((mut stream, _)) = listener.accept().await else { continue };
+impl Provider for Meta {
+    fn name(&self) -> &str {
+        "WhatsApp"
+    }
 
-        let Ok(permit) = connections.clone().try_acquire_owned() else {
-            continue;
+    fn handshake(&self, request: &krabb_webhook::Request) -> Option<Result<Answer, Rejection>> {
+        if request.method != "GET" {
+            return None;
+        }
+
+        let Some(expected) = self.verify.as_deref() else {
+            return Some(Err("Webhook verification token is missing.".into()));
         };
 
-        let app = app.clone();
+        let line = format!("GET {}", request.target);
 
-        tokio::spawn(async move {
-            let _permit = permit;
-            let secret = app_secret().ok();
-            let verify = verify_token().ok();
-            let response =
-                handle_http_with(&mut stream, &app, secret.as_deref(), verify.as_deref())
-                    .await
-                    .unwrap_or_else(http_error_response);
+        Some(challenge_with(&line, expected).map_err(Rejection::from))
+    }
 
-            let body = response.1.as_bytes();
-            let header = format!(
-                "HTTP/1.1 {}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                response.0,
-                body.len()
-            );
+    fn verify(&self, request: &krabb_webhook::Request) -> Result<(), Rejection> {
+        let secret = self.secret.as_deref().ok_or("Webhook secret is missing.")?;
 
-            let _ = timeout(REQUEST_TIMEOUT, async {
-                stream.write_all(header.as_bytes()).await?;
-                stream.write_all(body).await
-            })
-            .await;
-        });
+        verify_with(&request.body, request.header("X-Hub-Signature-256"), secret)
+            .map_err(Rejection::from)
+    }
+
+    fn events(&self, payload: &Value) -> Vec<Value> {
+        normalize(payload)
     }
 }
 
+/// Meta's webhook with the secrets configured when each request arrives, so a rotated secret
+/// applies at once.
+#[cfg(not(test))]
+pub(super) struct Configured;
+
+#[cfg(not(test))]
+impl Configured {
+    fn now() -> Meta {
+        Meta { secret: app_secret().ok(), verify: verify_token().ok() }
+    }
+}
+
+#[cfg(not(test))]
+impl Provider for Configured {
+    fn name(&self) -> &str {
+        "WhatsApp"
+    }
+
+    fn handshake(&self, request: &krabb_webhook::Request) -> Option<Result<Answer, Rejection>> {
+        Self::now().handshake(request)
+    }
+
+    fn verify(&self, request: &krabb_webhook::Request) -> Result<(), Rejection> {
+        Self::now().verify(request)
+    }
+
+    fn events(&self, payload: &Value) -> Vec<Value> {
+        normalize(payload)
+    }
+}
+
+#[cfg(test)]
 pub(super) async fn handle_http_with(
     stream: &mut (impl tokio::io::AsyncRead + Unpin),
     app: &App,
     secret: Option<&str>,
     verify: Option<&str>,
-) -> Result<(u16, String), HttpError> {
-    timeout(REQUEST_TIMEOUT, handle_http_inner(stream, app, secret, verify))
-        .await
-        .map_err(|_| HttpError::Invalid("Webhook request timed out.".into()))?
+) -> Answer {
+    let provider = Meta { secret: secret.map(str::to_owned), verify: verify.map(str::to_owned) };
+
+    krabb_webhook::handle(stream, &provider, &app.queue, limits()).await
 }
 
-async fn handle_http_inner(
-    stream: &mut (impl tokio::io::AsyncRead + Unpin),
-    app: &App,
-    secret: Option<&str>,
-    verify: Option<&str>,
-) -> Result<(u16, String), HttpError> {
-    let mut bytes = Vec::new();
-
-    let mut buffer = [0_u8; 4096];
-    let header_end;
-
-    loop {
-        let count = stream.read(&mut buffer).await.map_err(|error| error.to_string())?;
-
-        if count == 0 {
-            return Err("Webhook request was incomplete.".into());
-        }
-
-        bytes.extend_from_slice(&buffer[..count]);
-
-        if let Some(position) = bytes.windows(4).position(|value| value == b"\r\n\r\n") {
-            header_end = position + 4;
-
-            if header_end > HEADER_LIMIT {
-                return Err("Webhook headers were too large.".into());
-            }
-
-            break;
-        }
-
-        if bytes.len() > HEADER_LIMIT {
-            return Err("Webhook headers were too large.".into());
-        }
-    }
-
-    let header =
-        std::str::from_utf8(&bytes[..header_end]).map_err(|_| "Webhook headers were invalid.")?;
-
-    let mut lines = header.split("\r\n");
-    let request = lines.next().ok_or("Webhook request was invalid.")?.to_owned();
-    let mut length = 0_usize;
-    let mut signature = None;
-
-    for line in lines {
-        let Some((name, value)) = line.split_once(':') else { continue };
-
-        if name.eq_ignore_ascii_case("Content-Length") {
-            length = value.trim().parse().map_err(|_| "Webhook length was invalid.")?;
-        } else if name.eq_ignore_ascii_case("X-Hub-Signature-256") {
-            signature = Some(value.trim().to_owned());
-        }
-    }
-
-    let request_end = header_end.checked_add(length).ok_or("Webhook request was too large.")?;
-
-    if request_end > BODY_LIMIT {
-        return Err("Webhook request was too large.".into());
-    }
-
-    while bytes.len() < request_end {
-        let remaining = request_end - bytes.len();
-        let read_limit = remaining.min(buffer.len());
-
-        let count =
-            stream.read(&mut buffer[..read_limit]).await.map_err(|error| error.to_string())?;
-
-        if count == 0 {
-            return Err("Webhook body was incomplete.".into());
-        }
-
-        bytes.extend_from_slice(&buffer[..count]);
-    }
-
-    let body = &bytes[header_end..header_end + length];
-
-    if request.starts_with("GET ") {
-        return challenge_with(&request, verify.ok_or("Webhook verification token is missing.")?)
-            .map_err(HttpError::from);
-    }
-
-    if !request.starts_with("POST ") {
-        return Err("Webhook method is not supported.".into());
-    }
-
-    verify_with(body, signature.as_deref(), secret.ok_or("Webhook secret is missing.")?)?;
-
-    let value: Value = serde_json::from_slice(body).map_err(|_| "Webhook JSON was invalid.")?;
-    let events = normalize(&value);
-    let mut queue = app.queue.lock().await;
-
-    match queue.stage(events) {
-        Ok(()) => {}
-
-        Err(InboxStageError::TooLarge) => {
-            return Err(HttpError::Invalid("Webhook event exceeds the JSONL frame limit.".into()));
-        }
-
-        Err(InboxStageError::Full) => {
-            return Err(HttpError::Retryable("WhatsApp webhook queue is full.".into()));
-        }
-
-        Err(InboxStageError::Store(error)) => {
-            return Err(HttpError::Retryable(error.to_string()));
-        }
-    }
-
-    Ok((200, "OK".into()))
+pub(super) fn limits() -> Limits {
+    Limits { header: HEADER_LIMIT, body: BODY_LIMIT, time: REQUEST_TIMEOUT }
 }
 
 pub(super) fn challenge_with(request: &str, expected: &str) -> Result<(u16, String), String> {
@@ -193,28 +120,7 @@ pub(super) fn verify_with(
     signature: Option<&str>,
     secret: &str,
 ) -> Result<(), String> {
-    let signature = signature.ok_or("Webhook signature is missing.")?;
-    let encoded = signature.strip_prefix("sha256=").ok_or("Webhook signature is invalid.")?;
-    let expected = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes()), body);
-    let expected = hex(expected.as_ref());
-
-    if !constant_time(expected.as_bytes(), encoded.as_bytes()) {
-        return Err("Webhook signature is invalid.".into());
-    }
-
-    Ok(())
-}
-
-pub(super) fn constant_time(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-
-    left.iter().zip(right).fold(0_u8, |value, (left, right)| value | (left ^ right)) == 0
-}
-
-pub(super) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    signature::hex_sha256(body, signature, "sha256=", secret)
 }
 
 pub(super) fn normalize(value: &Value) -> Vec<Value> {

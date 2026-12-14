@@ -19,8 +19,9 @@ use krabb_core::{
 };
 
 use futures_util::StreamExt;
+use krabb_webhook::{Answer, Limits, Provider, Rejection, signature};
+#[cfg(test)]
 use ring::hmac;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use std::{
@@ -30,14 +31,13 @@ use std::{
     sync::Arc,
 };
 
-use tokio::{
-    io::AsyncReadExt,
-    sync::Mutex,
-    time::{Duration, timeout},
-};
+use tokio::{sync::Mutex, time::Duration};
 
 #[cfg(not(test))]
-use tokio::{io::AsyncWriteExt, net::TcpListener, sync::Semaphore};
+use tokio::net::TcpListener;
+
+#[cfg(test)]
+use tokio::io::AsyncReadExt;
 
 use inbox::*;
 use media::*;
@@ -47,39 +47,12 @@ use webhook::*;
 const BODY_LIMIT: usize = krabb_core::jsonl::MAX / 2;
 const HEADER_LIMIT: usize = 16 * 1024;
 const MEDIA_LIMIT: usize = 4 * 1024 * 1024;
-const QUEUE_LIMIT: usize = 256;
-const MESSAGE_ID_LIMIT: usize = 1024;
-const INBOX_BYTES_LIMIT: usize = 16 * 1024 * 1024;
+#[cfg(test)]
+const QUEUE_LIMIT: usize = krabb_webhook::QUEUE_LIMIT;
 const MEDIA_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const MEDIA_CACHE_LIMIT: u64 = 64 * 1024 * 1024;
 const MEDIA_CACHE_FILES: usize = 256;
-#[cfg(not(test))]
-const CONNECTION_LIMIT: usize = 64;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-#[derive(Debug)]
-enum HttpError {
-    Invalid(String),
-    Retryable(String),
-}
-
-impl From<&str> for HttpError {
-    fn from(error: &str) -> Self {
-        Self::Invalid(error.into())
-    }
-}
-
-impl From<String> for HttpError {
-    fn from(error: String) -> Self {
-        Self::Invalid(error)
-    }
-}
-
-fn http_error_response(error: HttpError) -> (u16, String) {
-    match error {
-        HttpError::Invalid(error) => (400, error),
-        HttpError::Retryable(error) => (503, error),
-    }
-}
 
 #[derive(Clone)]
 struct App {
@@ -87,34 +60,7 @@ struct App {
     queue: Arc<Mutex<Inbox>>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
-struct Pending {
-    sequence: u64,
-    event: Value,
-}
-
-#[derive(Clone, Deserialize, Serialize)]
-struct Inbox {
-    #[serde(default = "inbox_version")]
-    version: u8,
-    #[serde(default = "first_sequence")]
-    next_sequence: u64,
-    #[serde(default)]
-    pending: Vec<Pending>,
-    #[serde(default)]
-    message_ids: Vec<String>,
-}
-
-impl Default for Inbox {
-    fn default() -> Self {
-        Self {
-            version: inbox_version(),
-            next_sequence: first_sequence(),
-            pending: Vec::new(),
-            message_ids: Vec::new(),
-        }
-    }
-}
+use krabb_webhook::Inbox;
 
 #[cfg(not(test))]
 #[tokio::main]
@@ -228,7 +174,9 @@ async fn listen_for_webhooks(app: App) -> krabb_core::Result<()> {
         krabb_core::Error::Denied(format!("WhatsApp webhook listener failed: {error}."))
     })?;
 
-    tokio::spawn(async move { webhook_loop(listener, app).await });
+    let provider = Arc::new(Configured);
+
+    tokio::spawn(krabb_webhook::serve(listener, provider, app.queue, limits()));
 
     Ok(())
 }
