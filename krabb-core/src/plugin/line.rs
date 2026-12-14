@@ -10,11 +10,23 @@ use tokio::io::AsyncWriteExt;
 /// never holds up the other calls on the line.
 const WAITING: usize = 1_024;
 
-/// Where a call's frames go, and how many of them it has not read yet.
+/// How long after a call ends its plugin's stderr is still attributed to it, since stderr is
+/// read apart from the answer and a line written just before answering can arrive after it.
+const LATE: Duration = Duration::from_millis(500);
+
+/// What the host attaches to each call when it opens, such as the task it belongs to, so the
+/// plugin's stderr lines can be traced back to that call.
+pub type Tag = Arc<dyn std::any::Any + Send + Sync>;
+
+/// Makes the tag of each call as it opens, on the task that makes the call.
+pub type Tagger = Arc<dyn Fn() -> Option<Tag> + Send + Sync>;
+
+/// Where a call's frames go, how many of them it has not read yet, and its tag.
 #[derive(Clone)]
 struct Sender {
     frames: mpsc::UnboundedSender<Value>,
     unread: Arc<AtomicUsize>,
+    tag: Option<Tag>,
 }
 
 /// The key a plugin that runs calls in parallel adds to each event and host request, naming the
@@ -41,6 +53,12 @@ struct Routes {
     requests: BTreeMap<u64, u64>,
     /// Why the plugin's output ended, once it has.
     ended: Option<String>,
+    /// Makes each new call's tag, once the host asks for tags.
+    tagger: Option<Tagger>,
+    /// The call that ended last, when, and its tag, for stderr that arrives after the answer.
+    last: Option<(u64, std::time::Instant, Tag)>,
+    /// How long `last` still owns stderr: `LATE`, which tests widen to stay apart from timing.
+    late: Option<Duration>,
 }
 
 /// The frames for one call, which stops receiving them when dropped and asks the plugin to
@@ -74,7 +92,13 @@ impl Drop for Frames {
     fn drop(&mut self) {
         let mut routes = lock(&self.routes);
 
-        routes.calls.retain(|(id, _)| *id != self.id);
+        if let Some(index) = routes.calls.iter().position(|(id, _)| *id == self.id) {
+            let tag = routes.calls.remove(index).1.tag;
+
+            // An untagged call clears it too, so an older call never claims this call's lines.
+            routes.last = tag.map(|tag| (self.id, std::time::Instant::now(), tag));
+        }
+
         routes.requests.retain(|_, call| *call != self.id);
 
         if self.done || routes.ended.is_some() {
@@ -142,8 +166,9 @@ impl Line {
 
         let (frames, receiver) = mpsc::unbounded_channel();
         let unread = Arc::new(AtomicUsize::new(0));
+        let tag = routes.tagger.as_ref().and_then(|tagger| tagger());
 
-        routes.calls.push((id, Sender { frames, unread: Arc::clone(&unread) }));
+        routes.calls.push((id, Sender { frames, unread: Arc::clone(&unread), tag }));
 
         Ok(Frames {
             id,
@@ -193,6 +218,45 @@ impl Line {
         Cfut: Future<Output = Result<Response>>,
     {
         self.exchange(request, Some(limit), note, move |request, _| call(request), inbound).await
+    }
+
+    /// Tags every call opened from now on with what TAGGER makes on the calling task.
+    pub fn tag_calls(&self, tagger: Tagger) {
+        lock(&self.routes).tagger = Some(tagger);
+    }
+
+    /// The tag of the call a stderr line belongs to: the call it names, or else the only call
+    /// in flight, or else the call that just ended. A line two calls could own gets none, since
+    /// an untagged diagnostic is better than one that points at the wrong call.
+    pub fn tag_of(&self, call: Option<u64>) -> Option<Tag> {
+        let mut routes = lock(&self.routes);
+        let late = routes.late.unwrap_or(LATE);
+
+        // Dropped once stale, so a finished task's span does not outlive it once stderr moves on.
+        if routes.last.as_ref().is_some_and(|(_, ended, _)| ended.elapsed() > late) {
+            routes.last = None;
+        }
+
+        let recent = routes.last.as_ref().map(|(id, _, tag)| (*id, tag));
+
+        if let Some(call) = call {
+            let open = routes.calls.iter().find(|(id, _)| *id == call);
+            let open = open.and_then(|(_, sender)| sender.tag.clone());
+
+            return open
+                .or_else(|| recent.filter(|(id, _)| *id == call).map(|(_, tag)| tag.clone()));
+        }
+
+        match (routes.calls.as_slice(), recent) {
+            ([(_, only)], None) => only.tag.clone(),
+            ([], Some((_, tag))) => Some(tag.clone()),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn widen(&self, late: Duration) {
+        lock(&self.routes).late = Some(late);
     }
 
     /// Whether the plugin's output has ended, so the process needs a restart.
@@ -500,7 +564,12 @@ async fn route(mut input: impl AsyncBufRead + Unpin, routes: Arc<SyncMutex<Route
                 let full = sender.unread.fetch_add(1, Ordering::Relaxed) >= WAITING;
 
                 if full || sender.frames.send(value).is_err() {
-                    lock(&routes).calls.retain(|(id, _)| *id != call);
+                    let mut routes = lock(&routes);
+
+                    routes.calls.retain(|(id, _)| *id != call);
+
+                    // An earlier call must not claim the stderr of the call that just went.
+                    routes.last = None;
                 }
             }
 
