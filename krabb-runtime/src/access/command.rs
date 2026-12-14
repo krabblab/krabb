@@ -1,5 +1,6 @@
 //! `krabb access`: shows and changes what each role may do, globally or in one place.
 
+use krabb_text::tree::format_tree;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -282,42 +283,52 @@ fn confined() -> bool {
     )
 }
 
-/// The listing, with each role's file limit marked enforced when CONFINED, that is when a
-/// container or OS sandbox holds the shell to it, and advisory otherwise.
+/// The listing as one tree with a branch per place and a line per role, each role's file limit
+/// marked enforced when CONFINED, that is when a container or OS sandbox holds the shell to it,
+/// and advisory otherwise.
 fn listing_with(config: &Config, places: &[(String, Vec<Grant>)], confined: bool) -> String {
-    let mut text = String::from("Access by role");
+    let legacy = super::legacy(config);
 
-    if super::legacy(config) {
+    let branches = places
+        .iter()
+        .map(|(place, grants)| {
+            let roles = grants.iter().map(|grant| role_line(config, place, grant, confined));
+
+            (place.clone(), roles.collect())
+        })
+        .collect::<Vec<_>>();
+
+    let mut text = format!("Access by role\n{}", format_tree(&branches));
+
+    // The sandbox is the same for every place, so the warning is said once under the tree.
+    if !confined && !legacy {
         text.push_str(
-            "\nNo preset is set, so tools follow the older settings until one is.\nChoose one with \
-             `krabb init preset`.",
+            "\n\nFile limits are advisory: no container or OS sandbox is available, so commands \
+             can open any file this user can.",
         );
     }
 
-    for (place, grants) in places {
-        text.push_str(&format!("\n{place}"));
-
-        for grant in grants {
-            text.push_str(&format!(
-                "\n  {:<6}  {:<12}  admin {:<8}  sees {:<11}  search {:<3}  {}",
-                grant.role.name(),
-                grant.preset.name(),
-                grant.elevation.name(),
-                grant.visibility.name(),
-                if search(config, place, grant) { "on" } else { "off" },
-                files(grant, confined)
-            ));
-        }
-
-        if !confined && !super::legacy(config) {
-            text.push_str(
-                "\n  File limits are advisory: no container or OS sandbox is available, so \
-                 commands can open any file this user can.",
-            );
-        }
+    if legacy {
+        text.push_str(
+            "\n\nNo preset is set, so tools follow the older settings until one is.\nChoose one \
+             with `krabb init preset`.",
+        );
     }
 
     text
+}
+
+/// GRANT's line in PLACE: its preset, admin level, visibility, provider search, and files.
+fn role_line(config: &Config, place: &str, grant: &Grant, confined: bool) -> String {
+    format!(
+        "{}: {}, admin {}, sees {}, search {}, {}",
+        grant.role.name(),
+        grant.preset.name(),
+        grant.elevation.name(),
+        grant.visibility.name(),
+        if search(config, place, grant) { "on" } else { "off" },
+        files(grant, confined)
+    )
 }
 
 /// GRANT's file limit and whether anything holds the shell to it.

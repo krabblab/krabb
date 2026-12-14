@@ -35,21 +35,14 @@ fn the_list_shows_every_role_in_every_place() {
     let text = listing_with(&config, &places(&config), true);
 
     assert!(text.starts_with(
-        "Access by role\nglobal\n  owner   standard      admin none      sees chat         \
-         search on   files workspace (enforced)"
+        "Access by role\n├─ global\n│  ├─ owner: standard, admin none, sees chat, search on, \
+         files workspace (enforced)\n"
     ));
 
-    assert!(text.contains("channels.telegram\n  owner"));
-
-    assert!(text.contains(
-        "  admin   loose         admin packages  sees chat         search on   files home"
-    ));
-
-    assert!(text.contains(
-        "  member  hardened      admin none      sees chat         search off  files folder"
-    ));
-
-    assert!(text.contains("  guest   restricted") && text.contains("no files"));
+    assert!(text.contains("\n\n└─ channels.telegram\n   ├─ owner: standard"));
+    assert!(text.contains("   ├─ admin: loose, admin packages, sees chat, search on, files home"));
+    assert!(text.contains("member: hardened, admin none, sees chat, search off, files folder"));
+    assert!(text.contains("└─ guest: restricted, admin none, sees chat, search off, no files"));
     assert!(!text.contains("advisory"));
 
     let quiet = self::config("preset = 'standard'\n[channels.telegram]\nsearch = false\n");
@@ -61,7 +54,8 @@ fn the_list_shows_every_role_in_every_place() {
     let advisory = listing_with(&config, &places(&config), false);
 
     assert!(advisory.contains("files workspace (advisory)"));
-    assert!(advisory.contains("File limits are advisory"));
+    assert_eq!(advisory.matches("File limits are advisory").count(), 1, "said once");
+    assert!(advisory.ends_with("commands can open any file this user can."));
 
     let open = self::config(
         "preset = 'standard'\n[roles]\nowner = { preset = 'standard', files = 'system', \
@@ -72,7 +66,7 @@ fn the_list_shows_every_role_in_every_place() {
 
     let legacy = Config::default();
 
-    assert!(listing(&legacy, &places(&legacy)).contains("krabb init preset"));
+    assert!(listing(&legacy, &places(&legacy)).ends_with("Choose one with `krabb init preset`."));
 }
 
 #[test]
