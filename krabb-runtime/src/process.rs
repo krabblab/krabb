@@ -205,6 +205,7 @@ impl Cleanup {
                 Err(_) if process.inner.line().ended() => {
                     process.context.invalidate();
                     process.inner.restart().await?;
+                    process.recapture();
                 }
 
                 Err(_) => {}
@@ -334,6 +335,7 @@ impl Drop for Call {
             if let Some(process) = process.as_mut() {
                 process.context.invalidate();
                 let result = process.inner.restart().await;
+                process.recapture();
 
                 if let Some(containers) = &process.containers {
                     // Retain the request lock and turn until detached commands are gone.
@@ -660,17 +662,22 @@ impl Process {
         self.calls = None;
         let result = self.inner.restart().await;
 
-        if let Some(plugin) = &self.diagnostics
-            && let Some(stderr) = self.inner.take_stderr()
-        {
-            super::launch::capture_plugin_stderr(plugin.clone(), stderr);
-        }
+        self.recapture();
 
         if let Some(containers) = &self.containers {
             containers.clear().await?;
         }
 
         result
+    }
+
+    /// Logs a restarted plugin's stderr again, through its new line, on every restart path.
+    fn recapture(&mut self) {
+        if let Some(plugin) = &self.diagnostics
+            && let Some(stderr) = self.inner.take_stderr()
+        {
+            super::launch::capture_plugin_stderr(plugin.clone(), stderr, self.inner.line());
+        }
     }
 
     /// Stops the process but keeps its image, so a failed replacement can restart it.
@@ -793,6 +800,78 @@ for line in sys.stdin:
     else: result = {}
     print(json.dumps({'jsonrpc':'2.0','id':request['id'],'result':result}),flush=True)
 "#;
+
+    /// A plugin that writes a diagnostic to stderr while it serves `generate`.
+    const NOISY: &str = r#"
+import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    if request['method'] == 'hello':
+        result = {'id':'fixture','version':'0.1.0','protocol':{'major':0,'minor':1},
+                  'capabilities':[]}
+    elif request['method'] == 'generate':
+        print('still thinking', file=sys.stderr, flush=True)
+        result = {}
+    else: break
+    print(json.dumps({'jsonrpc':'2.0','id':request['id'],'result':result}),flush=True)
+"#;
+
+    /// Records the spans each plugin diagnostic was logged in, innermost last.
+    #[derive(Clone, Default)]
+    struct Diagnostics(std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>);
+
+    impl<S> tracing_subscriber::Layer<S> for Diagnostics
+    where
+        S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+    {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            context: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            if !event.metadata().fields().iter().any(|field| field.name() == "diagnostic") {
+                return;
+            }
+
+            let spans = context
+                .event_scope(event)
+                .into_iter()
+                .flat_map(|scope| scope.from_root())
+                .map(|span| span.name().to_owned())
+                .collect();
+
+            self.0.lock().unwrap().push(spans);
+        }
+    }
+
+    #[tokio::test]
+    async fn plugin_diagnostics_are_logged_under_the_task_that_made_the_call() {
+        use tracing_subscriber::layer::SubscriberExt;
+
+        let diagnostics = Diagnostics::default();
+        let subscriber = tracing_subscriber::registry().with(diagnostics.clone());
+        let _default = tracing::subscriber::set_default(subscriber);
+
+        let mut process = Process::start_with("python3", ["-u", "-c", NOISY]).await.unwrap();
+        let stderr = process.take_stderr().unwrap();
+
+        super::super::launch::capture_plugin_stderr("fixture".into(), stderr, process.line());
+
+        let call = process.call(Request::call(2, "generate", serde_json::json!({})));
+        let span = tracing::error_span!("task", task = "task-9");
+
+        tracing::Instrument::instrument(call, span).await.unwrap();
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+
+        while diagnostics.0.lock().unwrap().is_empty() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        assert_eq!(*diagnostics.0.lock().unwrap(), [vec!["task".to_owned()]]);
+
+        process.stop().await.unwrap();
+    }
 
     #[tokio::test]
     async fn restarted_plugins_keep_their_stderr_captured() {
