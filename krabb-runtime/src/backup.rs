@@ -6,7 +6,7 @@
 //! copied with `--offline`. Credentials stay out unless `--include-secrets` seals them under a
 //! passphrase, since their key lives in this machine's keyring.
 
-mod catalog;
+pub(crate) mod catalog;
 mod seal;
 
 #[cfg(test)]
@@ -202,15 +202,17 @@ pub(crate) async fn run(command: Command, json: bool) -> Result<(), Error> {
 
     match command {
         Command::Create(args) => {
-            let manifest = create_here(&layout, args).await?;
+            let manifest = create_here(&layout, args, json).await?;
 
             report(json, &created(&manifest.0, &manifest.1))
         }
 
         Command::Verify(args) => {
             let path = catalog::find(layout.data(), &args.path)?;
+            let progress = crate::terminal::progress("Verifying the backup...", json);
             let manifest = verify(&path)?;
 
+            drop(progress);
             report(json, &verified(&path, &manifest))
         }
 
@@ -270,8 +272,15 @@ fn report(json: bool, (text, value): &(String, Value)) -> Result<(), Error> {
 }
 
 /// Backs up LAYOUT's home, through the daemon when it runs so its writes wait for the copy.
-async fn create_here(layout: &Layout, args: CreateArgs) -> Result<(PathBuf, Manifest), Error> {
+async fn create_here(
+    layout: &Layout,
+    args: CreateArgs,
+    json: bool,
+) -> Result<(PathBuf, Manifest), Error> {
     let passphrase = if args.include_secrets { Some(passphrase(true)?) } else { None };
+
+    // It starts after the passphrase prompt, which it would otherwise draw over.
+    let progress = crate::terminal::progress("Backing up Krabb...", json);
 
     // The daemon runs in its own folder, so a relative path must mean the same place to both.
     let destination = match &args.to {
@@ -296,6 +305,8 @@ async fn create_here(layout: &Layout, args: CreateArgs) -> Result<(PathBuf, Mani
     if let Some(passphrase) = passphrase {
         add_secrets(layout.data(), &destination, &mut manifest, &passphrase)?;
     }
+
+    drop(progress);
 
     // A failed prune never undoes a good backup, which is kept whatever its name says.
     match crate::load_config_at(layout.data()) {
@@ -895,8 +906,8 @@ fn under(relative: &Path, prefix: &Path) -> bool {
 fn created(path: &Path, manifest: &Manifest) -> (String, Value) {
     let size = manifest.files.iter().map(|entry| entry.size).sum::<u64>();
     let mut lines = vec![format!(
-        "Backed up {} files ({}) to {}.",
-        manifest.files.len(),
+        "Backed up {} ({}) to {}.",
+        catalog::files(manifest.files.len()),
         bytes(size),
         path.display()
     )];
@@ -924,11 +935,11 @@ fn created(path: &Path, manifest: &Manifest) -> (String, Value) {
 
 fn verified(path: &Path, manifest: &Manifest) -> (String, Value) {
     let text = format!(
-        "The backup at {} is complete: {} files from Krabb {}, made {}.",
+        "The backup at {} is complete: {} from Krabb {}, made {}.",
         path.display(),
-        manifest.files.len(),
+        catalog::files(manifest.files.len()),
         manifest.version,
-        manifest.created
+        catalog::moment(&manifest.created)
     );
 
     (
@@ -1001,11 +1012,15 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
         manifest.plugins.iter().filter(|plugin| !manifest.offline && plugin.official).count();
 
     let question = format!(
-        "Replace this home with the backup from {} ({} files{}{})?{}",
-        manifest.created,
-        manifest.files.len(),
+        "Replace this home with the backup from {} ({}{}{})?{}",
+        catalog::moment(&manifest.created),
+        catalog::files(manifest.files.len()),
         if manifest.sealed { ", credentials" } else { "" },
-        if reinstall > 0 { format!(", {reinstall} plugins to download") } else { String::new() },
+        match reinstall {
+            0 => String::new(),
+            1 => ", 1 plugin to download".into(),
+            _ => format!(", {reinstall} plugins to download"),
+        },
         if used { " A safety backup of the current home is made first." } else { "" },
     );
 
@@ -1022,6 +1037,9 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
     } else {
         None
     };
+
+    // It starts after the confirmation and passphrase prompts, which it would draw over.
+    let progress = crate::terminal::progress("Restoring the backup...", json);
 
     let safety = if used {
         let destination = default_destination(layout.data());
@@ -1063,6 +1081,9 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
     crate::schema::migrate(layout.data()).map_err(|error| {
         format!("The backup was restored, but its home could not be updated: {error}")
     })?;
+
+    // Each reinstalled plugin draws its own progress line, which this one would garble.
+    drop(progress);
 
     let missing = reinstall_plugins(layout, &manifest).await;
 
@@ -1276,8 +1297,11 @@ async fn reinstall_plugins(layout: &Layout, manifest: &Manifest) -> Vec<String> 
 }
 
 fn restored(manifest: &Manifest, safety: Option<&Path>, missing: &[String]) -> (String, Value) {
-    let mut lines =
-        vec![format!("Restored {} files from {}.", manifest.files.len(), manifest.created)];
+    let mut lines = vec![format!(
+        "Restored {} from {}.",
+        catalog::files(manifest.files.len()),
+        catalog::moment(&manifest.created)
+    )];
 
     if let Some(safety) = safety {
         lines.push(format!("The home as it was is kept in {}.", safety.display()));
