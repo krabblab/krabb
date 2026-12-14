@@ -97,38 +97,18 @@ fn tick(home: &Path, sessions: &Mutex<state::Store>, now: u64) -> u64 {
 
 /// Checks the channel for a newer release and records what it found, spacing failed checks.
 fn check(home: &Path, config: &Config, now: u64) -> Record {
-    let channel = crate::channel::current().map(|record| record.channel);
-
     let pin = config.updates.pin.as_deref();
 
-    // Builds from a branch follow commits, not releases, and update by hand. A pinned home
-    // installs the newest release on its line, and hears about a newer line.
-    let found = match channel {
-        Ok(channel) if channel.branch().is_some() => Ok((None, None)),
-
-        Ok(channel) => {
-            let prereleases = channel.prereleases();
-
-            let found = releases::latest(prereleases).and_then(|newest| {
-                let on_line = match pin {
-                    Some(line) => releases::latest_on(prereleases, line)?,
-                    None => newest.clone(),
-                };
-
-                Ok((on_line, newest))
-            });
-
-            found.map_err(|error| error.to_string())
-        }
-
+    // Builds from a branch follow commits, not releases, and update by hand.
+    let found = match crate::channel::current().map(|record| record.channel) {
+        Ok(channel) if channel.branch().is_some() => Ok(Found::default()),
+        Ok(channel) => find(channel, pin).map_err(|error| error.to_string()),
         Err(error) => Err(error.to_string()),
     };
 
-    let newer = |version: &String| releases::compare(version, VERSION).is_gt();
-
     let changed = record::change(home, |record| match &found {
-        Ok((latest, _)) => {
-            record.available = latest.clone().filter(newer);
+        Ok(found) => {
+            record.available = found.installable.clone();
             record.checked = now;
             record.failures = 0;
             record.next_check = now + EVERY - JITTER + spread(2 * JITTER);
@@ -145,11 +125,11 @@ fn check(home: &Path, config: &Config, now: u64) -> Record {
         record::load(home)
     });
 
-    let beyond = found.as_ref().ok().and_then(|(_, newest)| newest.clone()).filter(newer);
+    // One outcome per check, so the record's one slot never alternates and resends: a newer
+    // line is news only while the pinned line has nothing to install.
+    let beyond = found.as_ref().ok().and_then(|found| found.beyond.clone());
 
-    if let (Some(newest), Some(line)) = (beyond, pin)
-        && !pinned(&newest, line)
-    {
+    if let (Some(newest), Some(line), None) = (beyond, pin, &record.available) {
         let _ = record::report(home, Kind::Pinned, &newest, &held_back(&newest, line));
     }
 
@@ -174,6 +154,32 @@ fn check(home: &Path, config: &Config, now: u64) -> Record {
     record
 }
 
+/// What a check found: the newest release this home may install, and a newer one past its pin.
+#[derive(Default)]
+pub(crate) struct Found {
+    pub installable: Option<String>,
+    pub beyond: Option<String>,
+}
+
+/// Looks for releases newer than this Krabb on CHANNEL, keeping a pinned home on its line.
+pub(crate) fn find(
+    channel: crate::channel::Channel,
+    pin: Option<&str>,
+) -> Result<Found, crate::PluginError> {
+    let prereleases = channel.prereleases();
+    let newer = |version: &String| releases::compare(version, VERSION).is_gt();
+    let newest = releases::latest(prereleases)?.filter(newer);
+
+    let Some(line) = pin else {
+        return Ok(Found { installable: newest, beyond: None });
+    };
+
+    let installable = releases::latest_on(prereleases, line)?.filter(newer);
+    let beyond = newest.filter(|version| !pinned(version, line));
+
+    Ok(Found { installable, beyond })
+}
+
 /// Starts the scheduled update when a window is open and nothing holds it, once per window.
 /// Returns how many seconds until the next window opens.
 fn start(home: &Path, config: &Config, record: &Record, now: u64) -> u64 {
@@ -189,7 +195,11 @@ fn start(home: &Path, config: &Config, record: &Record, now: u64) -> u64 {
         .next(instant, &zone)
         .map_or(NAP, |start| u64::try_from(start.as_second()).unwrap_or(now).saturating_sub(now));
 
-    let Some(version) = &record.available else {
+    // An installation that moved some other way already runs what was found.
+    let available =
+        record.available.as_ref().filter(|version| releases::compare(version, VERSION).is_gt());
+
+    let Some(version) = available else {
         return next;
     };
 

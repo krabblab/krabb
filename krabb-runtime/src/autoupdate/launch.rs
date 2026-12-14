@@ -40,6 +40,22 @@ fn prepared(mut command: Command, home: &Path) -> Command {
     command
 }
 
+/// What the download needs from the service's environment: proxies, certificates, and a
+/// release source the owner chose.
+#[cfg(target_os = "linux")]
+const CARRIED: &[&str] = &[
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "KRABB_RELEASE_BASE",
+    "KRABB_RELEASE_LIST",
+];
+
 /// systemd-run, when systemd runs this daemon as the account's service, by its usual paths
 /// rather than PATH.
 #[cfg(target_os = "linux")]
@@ -57,6 +73,7 @@ fn transient() -> Option<&'static Path> {
 /// The krabb command beside this daemon.
 fn executable() -> std::io::Result<PathBuf> {
     let current = std::env::current_exe()?;
+
     let name = if cfg!(windows) { "krabb.exe" } else { "krabb" };
 
     let sibling = current.parent().unwrap_or(Path::new(".")).join(name);
@@ -88,6 +105,11 @@ fn unbound(program: &Path, home: &Path) -> Command {
 
             setting.push(value);
             command.arg(setting);
+        }
+
+        // A bare name copies the value systemd-run inherited, for the download to work as here.
+        for name in CARRIED.iter().filter(|name| std::env::var_os(name).is_some()) {
+            command.arg(format!("--setenv={name}"));
         }
 
         command.arg("--").arg(program);

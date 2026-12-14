@@ -67,8 +67,9 @@ pub(crate) fn check(root: &Path, json: bool) -> Result<(), PluginError> {
         .into());
     }
 
-    let latest = releases::latest(channel.prereleases())?;
-    let available = latest.clone().filter(|version| releases::compare(version, VERSION).is_gt());
+    let config = crate::load_config_at(root)?;
+    let found = super::find(channel, config.updates.pin.as_deref())?;
+    let available = found.installable;
     let now = crate::now();
 
     record::change(root, |record| {
@@ -83,6 +84,7 @@ pub(crate) fn check(root: &Path, json: bool) -> Result<(), PluginError> {
                 "current": VERSION,
                 "channel": channel.as_str(),
                 "available": available,
+                "pinned": found.beyond,
                 "scope": ["krabb", "krabb-daemon", "plugins"],
                 "restart": crate::upgrade::running().unwrap_or(false),
             }))?
@@ -102,6 +104,10 @@ pub(crate) fn check(root: &Path, json: bool) -> Result<(), PluginError> {
         None => {
             println!("Krabb {VERSION} is the newest release on the {} channel.", channel.as_str())
         }
+    }
+
+    if let (Some(newest), Some(line)) = (&found.beyond, &config.updates.pin) {
+        println!("{}", super::held_back(newest, line));
     }
 
     Ok(())

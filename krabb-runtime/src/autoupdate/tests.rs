@@ -259,3 +259,16 @@ fn a_release_rolled_back_from_is_skipped_until_a_newer_one() {
 
     assert_eq!(newer.waiting(0), None);
 }
+
+#[test]
+fn a_version_already_installed_starts_nothing() {
+    let root = home("update-installed");
+    let record = Record { available: Some(VERSION.into()), ..Record::default() };
+
+    start(&root, &scheduled("03:00-05:00"), &record, rome("2026-06-01T03:30"));
+
+    let attempted = record::load(&root).attempted;
+    let _ = std::fs::remove_dir_all(&root);
+
+    assert_eq!(attempted, 0);
+}
