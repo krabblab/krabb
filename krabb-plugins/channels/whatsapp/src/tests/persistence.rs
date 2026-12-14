@@ -1,5 +1,6 @@
 use crate::*;
 use krabb_test::inbox::{Blocked, isolated};
+use krabb_webhook::signature::hex;
 
 async fn webhook(app: &App, id: &str) -> (u16, String) {
     let body = json!({"entry": [{"changes": [{"value": {"messages": [{
@@ -17,9 +18,7 @@ async fn webhook(app: &App, id: &str) -> (u16, String) {
         body
     );
 
-    handle_http_with(&mut request.as_bytes(), app, Some("fixture-secret"), None)
-        .await
-        .unwrap_or_else(http_error_response)
+    handle_http_with(&mut request.as_bytes(), app, Some("fixture-secret"), None).await
 }
 
 #[tokio::test]
