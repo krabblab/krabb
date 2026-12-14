@@ -3,16 +3,16 @@
 
 use super::*;
 
-/// The entry of `shares` that accepts every shared secret.
+/// The entry of `secrets.shared` that accepts every shared secret.
 pub(crate) const EVERY: &str = "*";
 
-/// The most names `shares` lists.
+/// The most names `secrets.shared` lists.
 const LIMIT: usize = 64;
 
-/// Checks the owner's `shares` list: `*`, or variable names a plugin could declare.
+/// Checks the owner's `secrets.shared` list: `*`, or variable names a plugin could declare.
 pub(crate) fn validate(shares: &[String]) -> Result<(), String> {
     if shares.len() > LIMIT {
-        return Err(format!("List at most {LIMIT} shared secrets in `shares`."));
+        return Err(format!("List at most {LIMIT} shared secrets in `secrets.shared`."));
     }
 
     let named = |name: &String| {
@@ -24,7 +24,7 @@ pub(crate) fn validate(shares: &[String]) -> Result<(), String> {
 
     match shares.iter().find(|name| *name != EVERY && !named(name)) {
         Some(name) => Err(format!(
-            "`shares` lists {name}, which is not a KRABB_ variable name.\nList the shared \
+            "`secrets.shared` lists {name}, which is not a KRABB_ variable name.\nList the shared \
              secret's name, or \"*\" to accept every share."
         )),
 
@@ -40,7 +40,7 @@ pub(crate) fn official(entry: &Entry) -> bool {
 
 /// Refuses plugin ID, whose manifest declares SECRETS and SETTINGS, when one of them is a
 /// secret another plugin in LOCK also declares, unless both are official, which OFFICIAL says
-/// of ID, or the owner accepts the share in `shares`.
+/// of ID, or the owner accepts the share in `secrets.shared`.
 pub(crate) fn check(
     config: &Config,
     lock: &Lock,
@@ -69,7 +69,8 @@ pub(crate) fn check(
             return Err(format!(
                 "Plugin {id} declares the secret {name}, which plugin {other} also declares, so \
                  it would receive {other}'s value.\nIf both may hold it, add \"{name}\" to \
-                 `shares` in config.toml, such as `krabb config set 'shares=[\"{name}\"]'`."
+                 `secrets.shared` in config.toml, such as \
+                 `krabb config set 'secrets.shared=[\"{name}\"]'`."
             ));
         }
     }
@@ -78,7 +79,7 @@ pub(crate) fn check(
 }
 
 fn accepted(config: &Config, name: &str) -> bool {
-    config.shares.iter().any(|share| share == EVERY || share == name)
+    config.secrets.shared.iter().any(|share| share == EVERY || share == name)
 }
 
 #[cfg(test)]
@@ -113,7 +114,7 @@ mod tests {
 
         assert!(error.contains("KRABB_TELEGRAM_TOKEN"), "{error}");
         assert!(error.contains("plugin telegram"), "{error}");
-        assert!(error.contains("`shares`"), "{error}");
+        assert!(error.contains("`secrets.shared`"), "{error}");
 
         let setting = setup::Setting { name: "KRABB_TELEGRAM_TOKEN".into(), default: None };
 
@@ -141,12 +142,15 @@ mod tests {
         let secrets = names(&["KRABB_TELEGRAM_TOKEN", "KRABB_RELAY_TOKEN"]);
 
         for shares in [names(&["KRABB_TELEGRAM_TOKEN"]), names(&[EVERY])] {
-            let config = Config { shares, ..Config::default() };
+            let config = Config { secrets: SecretsConfig { shared: shares }, ..Config::default() };
 
             assert!(check(&config, &installed, "relay", false, &secrets, &[]).is_ok());
         }
 
-        let other = Config { shares: names(&["KRABB_OTHER_TOKEN"]), ..Config::default() };
+        let other = Config {
+            secrets: SecretsConfig { shared: names(&["KRABB_OTHER_TOKEN"]) },
+            ..Config::default()
+        };
 
         assert!(check(&other, &installed, "relay", false, &secrets, &[]).is_err());
     }

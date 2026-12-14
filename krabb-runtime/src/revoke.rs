@@ -140,7 +140,7 @@ fn grants(root: &Path, id: &str) -> Result<usize, PluginError> {
     }
 
     let rendered = document.to_string();
-    let config: Config = toml::from_str(&rendered)?;
+    let config = crate::config::parse(&rendered)?;
 
     config.validate().map_err(|error| -> PluginError { error.into() })?;
     secure(crate::home::at(root, "config.toml"), rendered.as_bytes())?;
