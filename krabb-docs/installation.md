@@ -30,7 +30,7 @@ You need:
 | llama.cpp, vLLM, LM Studio, or another OpenAI-compatible server | Local Server | Nothing when it runs on its usual port: press Enter at each question |
 
 - Optionally, a chat app to talk in. The terminal needs nothing. For Telegram, Discord,
-  Slack, WhatsApp, or Signal, create the bot or account first, as
+  Slack, WhatsApp, Signal, or LINE, create the bot or account first, as
   [Channels](providers.md#channels) shows for each one.
 - Any software your choices need, since Krabb does not install it: Ollama or another local
   server for local models, the Codex CLI for Codex sign-in, `signal-cli` for Signal, and

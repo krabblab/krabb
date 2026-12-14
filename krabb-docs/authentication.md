@@ -142,7 +142,7 @@ KRABB_TELEGRAM_TOKEN="$TOKEN" krabb telegram setup --from-env --json
 
 ### Connection Tests
 
-Telegram, Discord, Slack, WhatsApp, Signal, OpenAI, Anthropic, Gemini, OpenRouter, Ollama,
+Telegram, Discord, Slack, WhatsApp, Signal, LINE, OpenAI, Anthropic, Gemini, OpenRouter, Ollama,
 and Codex then test the connection with the saved values, and report
 `Connection test passed.`
 
@@ -152,6 +152,7 @@ and Codex then test the connection with the saved values, and report
 | Codex | The Codex CLI is signed in. |
 | Signal | `signal-cli` lists the account. |
 | WhatsApp | The Graph API accepts the token for the phone number ID. |
+| LINE | The Messaging API accepts the channel access token. |
 
 - A failed test explains what was rejected, and the values stay saved so you can rerun
   setup.
@@ -168,6 +169,7 @@ writes the usual error document to standard error.
 | Plugin | Also Asks For |
 | --- | --- |
 | WhatsApp | The phone number ID, the versioned Graph API URL, and the listener address (default `127.0.0.1:8787`). |
+| LINE | The listener address (default `127.0.0.1:8791`). |
 | Ollama | The API key and host (default `https://ollama.com`, or `http://127.0.0.1:11434` for a local server), then thinking mode (default `false`) and context length (default `auto`). |
 | OpenAI and Codex | A context budget: `auto` uses the documented model-family catalog, or enter a token count greater than one for your deployment. |
 

@@ -34,6 +34,7 @@ members = [
     "krabb-plugins/channels/slack",
     "krabb-plugins/channels/telegram",
     "krabb-plugins/channels/whatsapp",
+    "krabb-plugins/channels/line",
     "krabb-plugins/sqlite",
     "krabb-plugins/scheduler",
     "krabb-plugins/tools",

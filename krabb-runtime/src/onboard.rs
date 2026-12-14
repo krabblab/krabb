@@ -84,13 +84,14 @@ const PROVIDERS: [Offer; 8] = [
 ];
 
 /// Places to talk to a Krabb: the terminal client first, then chat channels.
-const PLACES: [Offer; 6] = [
+const PLACES: [Offer; 7] = [
     offer("Terminal", "tui"),
     offer("Telegram", "telegram"),
     offer("Discord", "discord"),
     offer("Slack", "slack"),
     offer("WhatsApp", "whatsapp"),
     offer("Signal", "signal"),
+    offer("LINE", "line"),
 ];
 
 /// Plugins a place installs with it, without a question, so its first chat can already act.
