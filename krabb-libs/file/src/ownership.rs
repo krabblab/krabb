@@ -27,6 +27,21 @@ impl Drop for Ownership {
 }
 
 impl Ownership {
+    /// Every workspace root HOME's catalog holds entries for, read without its lock, so
+    /// readers never make writers wait. The catalog is replaced whole, so a read sees one
+    /// version of it. A home without a catalog has none.
+    pub fn roots(home: &Path) -> io::Result<Vec<PathBuf>> {
+        let path = std::fs::canonicalize(home)?.join("data/workspaces/files.json");
+
+        let Some(bytes) = crate::load(&path, 16 * 1024 * 1024)? else {
+            return Ok(Vec::new());
+        };
+
+        let catalog: Catalog = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+
+        Ok(catalog.roots.into_keys().map(PathBuf::from).collect())
+    }
+
     pub fn open(home: &Path, root: &Path) -> io::Result<Self> {
         let directory = crate::directory(home, Path::new("data/workspaces"))?;
         let lock_path = directory.join("files.lock");
