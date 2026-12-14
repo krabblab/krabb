@@ -40,11 +40,9 @@ fn private_text(id: &str, text: &str) -> Value {
 }
 
 fn signed_request(body: &str, signature: &str) -> Vec<u8> {
-    format!(
-        "POST /callback HTTP/1.1\r\nContent-Length: {}\r\nx-line-signature: {signature}\r\n\r\n{body}",
-        body.len()
-    )
-    .into_bytes()
+    let headers = format!("Content-Length: {}\r\nx-line-signature: {signature}", body.len());
+
+    format!("POST /callback HTTP/1.1\r\n{headers}\r\n\r\n{body}").into_bytes()
 }
 
 fn sign(body: &str) -> String {
@@ -96,7 +94,12 @@ fn groups_rooms_and_media_normalize_with_their_chat() {
     let image = webhook::normalize(&delivery(
         "e1",
         group,
-        json!({"id": "m2", "type": "image", "contentProvider": {"type": "line"}, "quotedMessageId": "m0"}),
+        json!({
+            "id": "m2",
+            "type": "image",
+            "contentProvider": {"type": "line"},
+            "quotedMessageId": "m0",
+        }),
     ))
     .unwrap();
 
@@ -369,4 +372,44 @@ async fn calls_that_need_the_token_name_it_when_it_is_missing() {
     let missing = call(&app, Request::call(9, "media", json!({}))).await.unwrap_err();
 
     assert!(missing.to_string().contains("media.uri is required."));
+}
+
+#[tokio::test]
+async fn a_retried_delivery_skips_the_batch_that_went_out_as_a_reply() {
+    let (base, server) = responses(vec![
+        (200, r#"{"sentMessages":[{"id":"s1"}]}"#.into()),
+        (500, "{}".into()),
+        (200, r#"{"sentMessages":[{"id":"s6"}]}"#.into()),
+    ])
+    .await;
+
+    let app = app(&base);
+
+    let content: Vec<Value> =
+        (2..=6).map(|part| json!({"kind": "text", "text": format!("part {part}")})).collect();
+
+    let params = json!({"delivery": "d1", "chat": "U1", "text": "part 1", "content": content});
+
+    app.tokens.remember("U1", "reply-token", Instant::now());
+
+    assert!(outbound::send(&app, &params, "token").await.is_err(), "the push failed");
+    assert!(outbound::send(&app, &params, "token").await.is_ok());
+
+    let requests = server.await.unwrap();
+
+    assert!(requests[2].headers.contains("/v2/bot/message/push"));
+    assert_eq!(requests[2].body["messages"].as_array().unwrap().len(), 1, "only the sixth part");
+}
+
+#[tokio::test]
+async fn a_reply_refused_for_its_content_is_not_pushed() {
+    let (base, server) = responses(vec![(400, r#"{"message":"Invalid message"}"#.into())]).await;
+    let app = app(&base);
+
+    app.tokens.remember("U1", "reply-token", Instant::now());
+
+    let params = json!({"delivery": "d1", "chat": "U1", "text": "hello"});
+
+    assert!(outbound::send(&app, &params, "token").await.is_err());
+    assert_eq!(server.await.unwrap().len(), 1);
 }

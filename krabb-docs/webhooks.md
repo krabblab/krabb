@@ -7,7 +7,7 @@ Their plugins listen on a local address and need a public HTTPS address that for
 
 Every webhook channel uses the same listener:
 
-- It listens on a local address: `127.0.0.1:8787` for WhatsApp and `127.0.0.1:8788` for
+- It listens on a local address: `127.0.0.1:8787` for WhatsApp and `127.0.0.1:8791` for
   LINE by default.
 - It reads at most 16 KiB of headers and a bounded body, and gives each request 10 seconds.
 - It checks each request's signature with the channel's secret. Unsigned or badly signed
@@ -46,7 +46,7 @@ the certificate for you:
 ```text
 krabb.example.com {
     reverse_proxy /whatsapp* 127.0.0.1:8787
-    reverse_proxy /line* 127.0.0.1:8788
+    reverse_proxy /line* 127.0.0.1:8791
 }
 ```
 

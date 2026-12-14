@@ -57,7 +57,7 @@ impl Provider for Line {
 
 #[cfg(not(test))]
 pub(crate) async fn listen(app: App) -> krabb_core::Result<()> {
-    let address = std::env::var("KRABB_LINE_LISTEN").unwrap_or_else(|_| "127.0.0.1:8788".into());
+    let address = std::env::var("KRABB_LINE_LISTEN").unwrap_or_else(|_| "127.0.0.1:8791".into());
 
     let listener = tokio::net::TcpListener::bind(&address).await.map_err(|error| {
         krabb_core::Error::Denied(format!("LINE webhook listener failed: {error}."))
@@ -76,16 +76,16 @@ pub(crate) fn normalize(delivery: &Value) -> Option<Value> {
         return None;
     }
 
-    let id = identifier(&delivery["webhookEventId"])?;
+    let id = field(&delivery["webhookEventId"])?;
     let message = &delivery["message"];
-    let message_id = identifier(&message["id"])?;
+    let message_id = field(&message["id"])?;
     let source = &delivery["source"];
-    let sender = identifier(&source["userId"])?;
+    let sender = field(&source["userId"])?;
 
     let (chat, private) = match source["type"].as_str()? {
         "user" => (sender, true),
-        "group" => (identifier(&source["groupId"])?, false),
-        "room" => (identifier(&source["roomId"])?, false),
+        "group" => (field(&source["groupId"])?, false),
+        "room" => (field(&source["roomId"])?, false),
         _ => return None,
     };
 
@@ -93,7 +93,7 @@ pub(crate) fn normalize(delivery: &Value) -> Option<Value> {
     let hosted = message["contentProvider"]["type"].as_str().is_none_or(|kind| kind == "line");
     let mut text = String::new();
 
-    let content = match message["type"].as_str()? {
+    let mut content = match message["type"].as_str()? {
         "text" => {
             text = message["text"].as_str().unwrap_or_default().into();
             vec![]
@@ -120,8 +120,6 @@ pub(crate) fn normalize(delivery: &Value) -> Option<Value> {
 
         _ => return None,
     };
-
-    let mut content = content;
 
     if !text.is_empty() {
         content.insert(0, json!({"kind": "text", "text": text}));
@@ -155,13 +153,13 @@ fn sticker(message: &Value) -> String {
     }
 }
 
-/// VALUE as an ID safe in URIs and file names: LINE's IDs are short and alphanumeric.
-pub(crate) fn identifier(value: &Value) -> Option<&str> {
-    value.as_str().filter(|value| {
-        !value.is_empty()
-            && value.len() <= 128
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
-    })
+fn field(value: &Value) -> Option<&str> {
+    value.as_str().and_then(identifier)
+}
+
+/// VALUE when it is safe in URIs and file names: LINE's IDs are short and alphanumeric.
+pub(crate) fn identifier(value: &str) -> Option<&str> {
+    let safe = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
+
+    (!value.is_empty() && value.len() <= 128 && value.bytes().all(safe)).then_some(value)
 }

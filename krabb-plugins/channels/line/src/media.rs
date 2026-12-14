@@ -20,7 +20,7 @@ pub(crate) async fn fetch(
 ) -> krabb_core::Result<Value> {
     let id = uri
         .strip_prefix("line://content/")
-        .and_then(|id| webhook::identifier(&Value::from(id)).map(str::to_owned))
+        .and_then(webhook::identifier)
         .ok_or_else(|| krabb_core::Error::Denied("LINE media URI is invalid.".into()))?;
 
     trim(root, CACHE_LIMIT, CACHE_FILES)?;

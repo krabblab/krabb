@@ -23,7 +23,7 @@ curl -fsSL https://krabb.sh/install.sh | sh -s -- line
 | --- | --- |
 | `KRABB_LINE_TOKEN` | The long-lived channel access token. |
 | `KRABB_LINE_SECRET` | The channel secret, which signs each webhook request. |
-| `KRABB_LINE_LISTEN` | Press Enter for `127.0.0.1:8788`. |
+| `KRABB_LINE_LISTEN` | Press Enter for `127.0.0.1:8791`. |
 
 To use Krabb in groups, allow the account to join them under **Messaging API**, then add an
 `allow` entry in [channel policy](../../../krabb-docs/configuration.md#channel-policy).
@@ -46,7 +46,7 @@ refuses push messages, and Krabb reports the failed delivery.
 ## What It Supports
 
 - Private chats, groups, and multi-person chats.
-- Text, images, voice messages, audio, and files. Videos are reported, and stickers arrive as
+- Text, images, voice messages, audio, and files. Videos are noted but not read yet, and stickers arrive as
   their keywords, since LINE gives bots no sticker image.
 - Text replies, with Markdown shown as plain text.
 - The loading animation while Krabb works, in private chats only, since LINE shows it nowhere

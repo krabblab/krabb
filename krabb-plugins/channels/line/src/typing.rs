@@ -15,7 +15,7 @@ pub(crate) async fn send(app: &App, params: &Value, token: &str) -> krabb_core::
 
     let chat = params["chat"]
         .as_str()
-        .filter(|chat| webhook::identifier(&Value::from(*chat)).is_some())
+        .and_then(webhook::identifier)
         .ok_or_else(|| krabb_core::Error::Denied("typing.chat is invalid.".into()))?;
 
     let response = app

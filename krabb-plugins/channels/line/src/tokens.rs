@@ -13,9 +13,14 @@ pub(crate) const FRESH: Duration = Duration::from_secs(50);
 /// The most chats remembered at once, so a busy bot's memory stays bounded.
 const CHATS: usize = 1024;
 
+/// How long a delivery that went out as a reply is remembered, so the host's retry of the same
+/// delivery does not push the replied part again.
+const REPLIED: Duration = Duration::from_secs(60 * 60);
+
 #[derive(Default)]
 pub(crate) struct Tokens {
     chats: Mutex<HashMap<String, (String, Instant)>>,
+    replied: Mutex<HashMap<String, Instant>>,
 }
 
 impl Tokens {
@@ -38,5 +43,23 @@ impl Tokens {
         let (token, received) = chats.remove(chat)?;
 
         (received.elapsed() < FRESH).then_some(token)
+    }
+
+    /// Records that DELIVERY's first batch went out as a reply.
+    pub(crate) fn replied(&self, delivery: &str) {
+        let mut replied = self.replied.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        replied.retain(|_, at| at.elapsed() < REPLIED);
+
+        if replied.len() < CHATS {
+            replied.insert(delivery.into(), Instant::now());
+        }
+    }
+
+    /// Whether DELIVERY's first batch already went out as a reply.
+    pub(crate) fn was_replied(&self, delivery: &str) -> bool {
+        let replied = self.replied.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        replied.get(delivery).is_some_and(|at| at.elapsed() < REPLIED)
     }
 }

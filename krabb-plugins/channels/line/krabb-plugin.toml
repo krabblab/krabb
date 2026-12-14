@@ -7,7 +7,7 @@ check = true
 
 [[settings]]
 name = "KRABB_LINE_LISTEN"
-default = "127.0.0.1:8788"
+default = "127.0.0.1:8791"
 
 [protocol]
 major = 0

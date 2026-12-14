@@ -169,7 +169,7 @@ writes the usual error document to standard error.
 | Plugin | Also Asks For |
 | --- | --- |
 | WhatsApp | The phone number ID, the versioned Graph API URL, and the listener address (default `127.0.0.1:8787`). |
-| LINE | The listener address (default `127.0.0.1:8788`). |
+| LINE | The listener address (default `127.0.0.1:8791`). |
 | Ollama | The API key and host (default `https://ollama.com`, or `http://127.0.0.1:11434` for a local server), then thinking mode (default `false`) and context length (default `auto`). |
 | OpenAI and Codex | A context budget: `auto` uses the documented model-family catalog, or enter a token count greater than one for your deployment. |
 

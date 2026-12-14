@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 
 use super::*;
 
-/// LINE allows 5,000 characters per text message; the margin covers UTF-16 counting.
-const TEXT_LIMIT: usize = 4_000;
+/// LINE allows 5,000 UTF-16 units per text message, and no character takes more than two.
+const TEXT_LIMIT: usize = 2_500;
 
 /// LINE takes at most five messages per reply or push.
 const BATCH: usize = 5;
@@ -15,7 +15,7 @@ const BATCH: usize = 5;
 pub(crate) async fn send(app: &App, params: &Value, token: &str) -> krabb_core::Result<Value> {
     let chat = params["chat"]
         .as_str()
-        .and_then(|chat| webhook::identifier(&Value::from(chat)).map(str::to_owned))
+        .and_then(webhook::identifier)
         .ok_or_else(|| krabb_core::Error::Denied("send.chat is invalid.".into()))?;
 
     let texts = texts(params)?;
@@ -28,7 +28,10 @@ pub(crate) async fn send(app: &App, params: &Value, token: &str) -> krabb_core::
     let mut batches = texts.chunks(BATCH).enumerate();
     let mut references = Vec::new();
 
-    if let Some(reply) = app.tokens.take(&chat)
+    // A retry of a delivery whose first batch went out as a reply sends only the rest.
+    if !delivery.is_empty() && app.tokens.was_replied(delivery) {
+        batches.next();
+    } else if let Some(reply) = app.tokens.take(chat)
         && let Some((index, batch)) = batches.next()
     {
         let sent = match post(
@@ -40,10 +43,16 @@ pub(crate) async fn send(app: &App, params: &Value, token: &str) -> krabb_core::
         )
         .await
         {
-            Ok(sent) => sent,
+            Ok(sent) => {
+                if !delivery.is_empty() {
+                    app.tokens.replied(delivery);
+                }
 
-            // An expired token is refused before anything is sent, so a push cannot repeat it.
-            Err(Refused::Token) => push(app, token, &chat, delivery, index, batch).await?,
+                sent
+            }
+
+            // A refused token sends nothing, so pushing the same batch cannot repeat it.
+            Err(Refused::Token) => push(app, token, chat, delivery, index, batch).await?,
             Err(Refused::Other(error)) => return Err(error),
         };
 
@@ -51,7 +60,7 @@ pub(crate) async fn send(app: &App, params: &Value, token: &str) -> krabb_core::
     }
 
     for (index, batch) in batches {
-        let sent = push(app, token, &chat, delivery, index, batch).await?;
+        let sent = push(app, token, chat, delivery, index, batch).await?;
 
         references.extend(referenced(&sent, batch));
     }
@@ -85,7 +94,8 @@ fn texts(params: &Value) -> krabb_core::Result<Vec<String>> {
     Ok(texts)
 }
 
-/// SOURCE without Markdown markers, which LINE shows literally, in parts that fit a message.
+/// SOURCE without emphasis markers, which LINE would show literally, in parts that fit a
+/// message. Code and quotes keep their readable plain-text markers.
 pub(crate) fn plain(source: &str) -> Vec<String> {
     let syntax = krabb_text::Syntax {
         bold: "",
@@ -121,10 +131,11 @@ async fn push(
     index: usize,
     batch: &[String],
 ) -> krabb_core::Result<Value> {
-    let key = retry_key(delivery, index);
+    // Without a delivery ID there is nothing stable to derive a key from, so none is sent.
+    let key = (!delivery.is_empty()).then(|| retry_key(delivery, index));
     let body = json!({"to": chat, "messages": messages(batch)});
 
-    post(app, "push", token, Some(&key), body).await.map_err(Refused::into_error)
+    post(app, "push", token, key.as_deref(), body).await.map_err(Refused::into_error)
 }
 
 /// A UUID that stays the same when the host retries DELIVERY, so LINE sends batch INDEX once.
@@ -187,7 +198,16 @@ async fn post(
     }
 
     if status == 400 && kind == "reply" {
-        return Err(Refused::Token);
+        let bytes = media::collect(response, RESPONSE_LIMIT, "LINE response").await;
+        let text = String::from_utf8_lossy(bytes.as_deref().unwrap_or_default()).to_lowercase();
+
+        if text.contains("reply token") {
+            return Err(Refused::Token);
+        }
+
+        let error = krabb_http::status(reqwest::StatusCode::BAD_REQUEST, None, "LINE");
+
+        return Err(Refused::Other(error));
     }
 
     if !response.status().is_success() {
