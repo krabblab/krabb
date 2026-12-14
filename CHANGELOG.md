@@ -9,7 +9,12 @@ Semantic Versioning.
 
 - Errors name their cause and the one step that fixes it, in every channel and the CLI.
 - Follow one request through the logs by its task or delivery ID.
+- Krabb can update itself in a maintenance window you choose.
 - Talk to Krabb on LINE, in private chats and groups.
+
+### Changed
+
+- Settings are grouped by topic, and updating moves yours to their new names for you.
 
 ### Fixed
 

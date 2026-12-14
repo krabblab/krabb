@@ -329,6 +329,13 @@ fn staging_verifies_the_host_and_moves_plugins_it_cannot_load() {
         assert!(preview.text.contains(row), "{row}\n{}", preview.text);
     }
 
+    // Only additions need a person: a removed permission never holds a scheduled update.
+
+    assert_eq!(
+        preview.widened,
+        ["echo permissions: adds network", "echo secrets: adds KRABB_ECHO_KEY"]
+    );
+
     assert_eq!(preview.value["kept"], serde_json::json!(["codex"]));
 
     assert_eq!(preview.value["refresh"], serde_json::json!(["tui"]));
@@ -936,6 +943,18 @@ fn update_options_parse_versions_and_rollback() {
 
     assert!(parse(&["krabb", "update", "0.2.0", "--rollback"]).is_err());
     assert!(parse(&["krabb", "update", "--start"]).is_err());
+
+    assert!(matches!(
+        parse(&["krabb", "update", "--snooze", "3d"]).unwrap(),
+        crate::Command::Update(Options { snooze: Some(_), .. })
+    ));
+
+    // The schedule's own run is always confirmed ahead and never names a version.
+
+    assert!(parse(&["krabb", "update", "--scheduled"]).is_err());
+    assert!(parse(&["krabb", "update", "0.2.0", "--yes", "--scheduled"]).is_err());
+    assert!(parse(&["krabb", "update", "--check", "--yes"]).is_err());
+    assert!(parse(&["krabb", "update", "--pause", "--resume"]).is_err());
 }
 
 #[test]

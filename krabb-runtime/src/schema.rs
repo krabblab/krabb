@@ -12,6 +12,11 @@ static STEPS: &[Step] = &[
         paths: &["config.toml"],
         apply: crate::access::migration::apply,
     },
+    Step {
+        name: "Move configuration keys into their groups",
+        paths: &["config.toml"],
+        apply: crate::config::moves::apply,
+    },
 ];
 
 static REGISTRY: Registry = Registry::new(STEPS);

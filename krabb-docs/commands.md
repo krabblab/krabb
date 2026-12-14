@@ -149,7 +149,8 @@ grep 'task-12' "$KRABB_HOME/logs/2026-12-12.log"
 jq 'select(.task == "task-12" or .delivery == "telegram-482")' "$KRABB_HOME/logs/2026-12-12.jsonl"
 ```
 
-Plugins' own stderr lines carry the plugin's name, not these IDs.
+Plugin stderr lines carry the plugin's name. They also carry the task or delivery ID of their
+call, unless two calls could own the line.
 
 > [!NOTE]
 > WebSocket transport internals are always kept out of files and stderr, even at debug
@@ -524,6 +525,8 @@ A new conversation it starts begins after its current reply.
 ```sh
 krabb update [<version>|--stable|--unstable] [-y|--yes]
 krabb update --rollback [-y|--yes]
+krabb update --check
+krabb update --pause|--resume|--snooze <DURATION>
 ```
 
 `krabb update` moves the CLI and daemon forward to one release on the channel Krabb follows,
@@ -543,6 +546,27 @@ the newest one unless a version is given.
   reinstall.
 
 See [Release Channels](workflows.md#release-channels).
+
+### Checks And Scheduled Updates
+
+`krabb update --check` looks for a newer release without installing it, and says what it
+updates and whether Krabb restarts. `krabb update` previews the details before it applies
+anything. `krabb status` shows the last result, which
+Krabb refreshes on its own about every six hours.
+
+With `updates.krabb = "auto"`, Krabb runs this same update in its maintenance window. See
+[Scheduled Updates](configuration.md#scheduled-updates).
+
+| Command | Effect |
+| --- | --- |
+| `--pause` | Stops scheduled updates until `--resume`. |
+| `--resume` | Starts them again, also after a failed update or one waiting for new access. |
+| `--snooze <DURATION>` | Skips them for a while, such as `3d` or `12h`. |
+
+Before stopping a running service, any update waits up to `updates.wait` minutes for replies
+and task steps in flight. A manual update then goes ahead, and work still running pauses and
+resumes after it. A scheduled one waits for the next window, so a reply waiting for your
+approval holds it until you answer.
 
 ### Plugins In An Update
 
@@ -1240,7 +1264,7 @@ with the `personality_change` tool and replies with a summary.
 | Setup | Who May Change the Personality |
 | --- | --- |
 | Without presets or roles | Only the owner. The conversation's approval mode decides whether Krabb asks first, and only the owner answers on a channel. |
-| With roles | Admins and the owner, or the roles from `hatch` up. Each role's preset decides whether Krabb asks first, as for settings changes, and a role answers the requests of its own and lower roles. See [Access](access.md#personality-changes). |
+| With roles | Admins and the owner, or the roles from `personality.role` up. Each role's preset decides whether Krabb asks first, as for settings changes, and a role answers the requests of its own and lower roles. See [Access](access.md#personality-changes). |
 
 ### The Background Service
 

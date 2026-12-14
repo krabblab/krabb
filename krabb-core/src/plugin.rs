@@ -26,12 +26,14 @@ use crate::{
     types::{Hello, Protocol, Request, Response},
 };
 
+mod diagnostic;
 mod emitter;
 mod line;
 mod process;
 mod server;
 
-pub use line::Line;
+pub use diagnostic::{named_call, prefixed};
+pub use line::{Line, Tag, Tagger};
 
 pub use server::{
     serve, serve_events, serve_events_concurrent, serve_events_parallel, serve_io, serve_io_events,

@@ -297,7 +297,7 @@ impl Verified {
         process.typing = manifest.typing;
 
         if let Some(stderr) = process.take_stderr() {
-            capture_plugin_stderr(expected.clone(), stderr);
+            capture_plugin_stderr(expected.clone(), stderr, process.line());
         }
 
         process.diagnostics = Some(expected.clone());
@@ -333,36 +333,66 @@ impl Verified {
     }
 }
 
+/// Logs PLUGIN's stderr, each line under the task or delivery of the call it belongs to, which
+/// LINE tells from the calls it tags with the span they were made in.
 pub(crate) fn capture_plugin_stderr(
     plugin: String,
     mut stderr: tokio::sync::mpsc::Receiver<Vec<u8>>,
+    line: krabb_core::plugin::Line,
 ) {
     const DIAGNOSTIC_LIMIT: usize = 8 * 1024;
 
+    line.tag_calls(std::sync::Arc::new(|| {
+        Some(std::sync::Arc::new(tracing::Span::current()) as krabb_core::plugin::Tag)
+    }));
+
     tokio::spawn(async move {
-        let mut line = Vec::new();
+        let mut pending = Vec::new();
+
+        // The call a line split at the limit named, so its later pieces keep it.
+        let mut continued = None;
 
         while let Some(chunk) = stderr.recv().await {
             for byte in &chunk {
-                if line.len() < DIAGNOSTIC_LIMIT {
-                    line.push(*byte);
+                if pending.len() < DIAGNOSTIC_LIMIT {
+                    pending.push(*byte);
                 }
 
-                if *byte == b'\n' || line.len() == DIAGNOSTIC_LIMIT {
-                    let diagnostic = String::from_utf8_lossy(&line);
-                    let diagnostic = redact_diagnostic(diagnostic.trim());
-                    tracing::debug!(plugin = %plugin, diagnostic, "Plugin stderr.");
-                    line.clear();
+                if *byte == b'\n' || pending.len() == DIAGNOSTIC_LIMIT {
+                    let call = log_plugin_diagnostic(&plugin, &line, &pending, continued);
+
+                    continued = (*byte != b'\n').then_some(call).flatten();
+                    pending.clear();
                 }
             }
         }
 
-        if !line.is_empty() {
-            let diagnostic = String::from_utf8_lossy(&line);
-            let diagnostic = redact_diagnostic(diagnostic.trim());
-            tracing::debug!(plugin = %plugin, diagnostic, "Plugin stderr.");
+        if !pending.is_empty() {
+            log_plugin_diagnostic(&plugin, &line, &pending, continued);
         }
     });
+}
+
+/// Logs one stderr line, returning the call it named, or CONTINUED for the rest of a split line.
+fn log_plugin_diagnostic(
+    plugin: &str,
+    line: &krabb_core::plugin::Line,
+    bytes: &[u8],
+    continued: Option<u64>,
+) -> Option<u64> {
+    let text = String::from_utf8_lossy(bytes);
+    let (named, text) = krabb_core::plugin::named_call(text.trim());
+    let call = named.or(continued);
+    let diagnostic = redact_diagnostic(text);
+
+    let span = line.tag_of(call).and_then(|tag| tag.downcast_ref::<tracing::Span>().cloned());
+
+    match span {
+        Some(span) => span.in_scope(|| tracing::debug!(plugin, diagnostic, "Plugin stderr.")),
+        None => tracing::debug!(plugin, diagnostic, "Plugin stderr."),
+    }
+
+    call
 }
 
 pub(crate) async fn load_plugin(
@@ -773,9 +803,9 @@ pub(crate) fn env_for(
     if manifest.id == "scheduler" {
         values.retain(|(name, _)| name != "KRABB_HOME");
         values.push(("KRABB_HOME".into(), root.display().to_string()));
-        values.push(("KRABB_MISSED_RUNS".into(), config.scheduler.missed.clone()));
+        values.push(("KRABB_MISSED_RUNS".into(), config.schedules.missed.clone()));
 
-        if let Some(timezone) = &config.scheduler.timezone {
+        if let Some(timezone) = config.schedule_timezone() {
             values.push(("KRABB_TIMEZONE".into(), timezone.clone()));
         }
     }

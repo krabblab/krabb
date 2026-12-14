@@ -67,8 +67,8 @@ Add `--force` to restart a running daemon and apply restart-required settings.
 
 ```toml
 name = "Krabb"
-update = "prompt"
 approval = "prompt"
+timezone = "Europe/Rome"
 provider = "openrouter"
 model = "default"
 
@@ -106,9 +106,11 @@ max_seconds = 86400
 [concurrency]
 preset = "standard"
 
-[scheduler]
-timezone = "Europe/Rome"
+[schedules]
 missed = "skip"
+
+[updates]
+plugins = "prompt"
 
 [backups]
 keep = 7
@@ -122,13 +124,17 @@ keep = 7
 | Setting | Default |
 | --- | --- |
 | `name`, the displayed name for Krabb, 1 to 64 visible characters | `Krabb` |
-| `update` | `prompt` |
+| `updates.plugins` | `prompt` |
 | `approval` | `prompt` |
 | Shell execution | Off. |
 | Visibility | Exports nothing. |
 | Conversations | The plain workspace with ownership filtering. Git worktrees are an explicit opt-in. |
 
 Unknown update and approval modes fail validation before the daemon starts.
+
+Settings are grouped by topic, such as `[updates]` or `[schedules]`. When a setting moves to
+a new place, the next update moves it in your `config.toml` for you, and a configuration
+written with an old name says where it went.
 
 ### TUI Theme
 
@@ -137,13 +143,14 @@ foreground color, which can improve contrast in terminals with unusual palettes.
 is on by default. Change it with `krabb config set clients.tui.theme=false`, then relaunch
 `krabb tui`.
 
-### Scheduler
+### Schedules
 
 | Setting | Effect |
 | --- | --- |
-| `timezone` | The default for cron expressions. Without it, a cron schedule is refused until it names a timezone, so the agent asks you for one. |
-| `missed = "skip"` (default) | Skips occurrences that came due while the daemon was offline. |
-| `missed = "coalesce"` | Runs once for the missed period. |
+| `timezone` | Where you are, as an IANA name such as `Europe/Rome`. It is the default for cron expressions. Without it, a cron schedule is refused until it names a timezone, so the agent asks you for one. |
+| `schedules.timezone` | Overrides `timezone` for schedules only. |
+| `schedules.missed = "skip"` (default) | Skips occurrences that came due while the daemon was offline. |
+| `schedules.missed = "coalesce"` | Runs once for the missed period. |
 
 - A task may opt into bounded `replay` when it is created.
 - Explicitly requested schedules become active right after any configured approval step.
@@ -511,10 +518,12 @@ would receive its value. Installing, updating, or starting such a plugin is refu
 error names the variable and the other plugin.
 
 - Official plugins may share a secret with each other.
-- `shares` accepts a share the owner trusts, by variable name, or `"*"` for every share.
+- `secrets.shared` accepts a share the owner trusts, by variable name, or `"*"` for every
+  share.
 
 ```toml
-shares = ["KRABB_OPENAI_KEY"]
+[secrets]
+shared = ["KRABB_OPENAI_KEY"]
 ```
 
 ### Codex Sign-In
@@ -737,7 +746,7 @@ See [Search](providers.md#search).
 
 ### Progress Updates
 
-`updates` sets how often long work reports progress:
+`progress` sets how often long work reports progress:
 
 | Value | Effect |
 | --- | --- |
@@ -749,13 +758,13 @@ Set it at top level, under a channel, or under a client. A channel or client val
 the top-level one. Scheduled runs send no updates.
 
 ```toml
-updates = "quiet"
+progress = "quiet"
 
 [channels.telegram]
-updates = "frequent"
+progress = "frequent"
 
 [clients.tui]
-updates = "off"
+progress = "off"
 ```
 
 ## Roles And Presets
@@ -776,11 +785,12 @@ A role takes a bare preset, or a table that may also set:
 | `files` | `folder`, `workspace`, `home`, `system` |
 | `elevation` | `none`, `packages`, `services`, `full` |
 
-The top-level `hatch` names the lowest role that may change Krabb's personality from a chat,
+`personality.role` names the lowest role that may change Krabb's personality from a chat,
 `admin` by default. See [Personality Changes](access.md#personality-changes).
 
 ```toml
-hatch = "member"
+[personality]
+role = "member"
 
 [roles]
 member = "standard"
@@ -1012,8 +1022,8 @@ overflow = "refuse"
 
 ## Update Policy
 
-Plugin sources and hashes are stored in `plugins.lock`. The `update` setting controls startup
-checks:
+Plugin sources and hashes are stored in `plugins.lock`. The `updates.plugins` setting controls
+startup checks:
 
 | Mode | Effect |
 | --- | --- |
@@ -1026,6 +1036,55 @@ checks:
 - Archive sources need HTTPS and a `#sha256=` fragment.
 - Updates are staged before activation, and a failed health check or lock write keeps the
   previous plugin active.
+
+### Scheduled Updates
+
+Krabb asks GitHub for the newest release about every six hours, sending nothing about you,
+and shows it in `krabb status`. It
+installs one on its own only when you opt in:
+
+```toml
+[updates]
+krabb = "auto"             # off, check (default), or auto
+window = "03:00-05:00"     # local time, may cross midnight
+pin = "0.2"                # optional: stay on the 0.2 releases
+wait = 10                  # minutes to wait for replies and task steps
+notify = "telegram"        # optional: one channel ID, or "tui"
+```
+
+| Setting | Effect |
+| --- | --- |
+| `krabb = "off"` | Never checks. `krabb update --check` still looks when you ask. |
+| `krabb = "check"` (default) | Checks, and reports a newer release. |
+| `krabb = "auto"` | Checks, and updates Krabb and the plugins it needs in the window. |
+| `window` | The daily span updates may start in. |
+| `timezone` | The window's timezone, which overrides the top-level `timezone`. Without either, the machine's. |
+| `pin` | A release line, such as `0.2`. A newer line is reported, and waits for you. |
+| `wait` | How long an update waits for replies and task steps in flight, from 1 to 1440 minutes. |
+| `notify` | Where outcomes go besides status, doctor, and the logs: your private chat in that channel, or the latest TUI conversation. Without it, they stay local. |
+
+The release channel is the one you follow, which `krabb update --stable` and `--unstable`
+choose. `updates.plugins` keeps choosing how plugins update when the daemon starts.
+
+- Checks space themselves out with some randomness, and a failed check waits longer each time,
+  up to a day.
+- A window tries once. If Krabb was asleep or offline through it, the update waits for the
+  next window, and missed windows never run later.
+- A window starting in an hour daylight saving skips opens when the clock resumes, and a
+  repeated hour opens it once.
+- A scheduled update is `krabb update` itself: the same download checks, recovery point,
+  health checks, and rollback.
+- Before stopping Krabb, it waits up to `wait` minutes for replies and task steps to finish.
+  If work is still running, the update waits for the next window.
+- An update that asks for new permissions, capabilities, or secrets waits for you. Run
+  `krabb update` to review and approve it.
+- After a failed update, Krabb restores the previous version and scheduled updates stop until
+  you run `krabb update` or `krabb update --resume`.
+- Installations whose files this account cannot write, such as package-manager installs,
+  are not updated on a schedule.
+
+Control scheduled updates with `krabb update --pause`, `--resume`, and `--snooze 3d`. Update
+now with `krabb update`. Turn them off with `krabb config set updates.krabb=check`.
 
 ## State And Recovery
 

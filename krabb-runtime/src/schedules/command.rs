@@ -428,7 +428,7 @@ Notes:
   Use seconds (60s), minutes (5m), hours (2h), days (1d), weeks (1w), months
   (1mo), or years (1y); written units such as "1 month" also work. Months are
   30 days and years are 365 days. Quote --at values containing spaces. Local
-  --at values use --timezone, scheduler.timezone, or the machine's timezone.
+  --at values use --timezone, timezone in config.toml, or the machine's timezone.
   Choose --after or --at for a one-time task,
   --cron for cron recurrence, or --every for a fixed interval. Fixed intervals
   start after one interval unless --after or --at sets the first run. Cron needs
@@ -686,7 +686,7 @@ pub(crate) fn parse_schedule_add(
 
     let config: Config = load_config_at(root)?;
 
-    let timezone = timezone.or_else(|| config.scheduler.timezone.clone());
+    let timezone = timezone.or_else(|| config.schedule_timezone().cloned());
 
     let at = at_input
         .as_deref()
@@ -698,7 +698,7 @@ pub(crate) fn parse_schedule_add(
     }
 
     if cron.is_some() && timezone.is_none() {
-        return Err("Cron schedules need a timezone.\nSet scheduler.timezone in config.toml or \
+        return Err("Cron schedules need a timezone.\nSet timezone in config.toml or \
                    pass --timezone."
             .into());
     }
@@ -715,7 +715,7 @@ pub(crate) fn parse_schedule_add(
         return Err("Failure policy continue requires a recurring schedule.".into());
     }
 
-    if cron.is_some() && missed.is_none() && config.scheduler.missed == "replay" {
+    if cron.is_some() && missed.is_none() && config.schedules.missed == "replay" {
         return Err("The global missed-run policy cannot be replay, so choose it per schedule \
                    with --missed replay."
             .into());
