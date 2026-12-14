@@ -104,9 +104,9 @@ fn a_configuration_with_old_keys_names_where_they_went() {
 }
 
 #[test]
-fn an_invalid_configuration_points_at_the_file_as_written() {
+fn an_invalid_configuration_names_its_real_error_and_the_moved_keys() {
     let error = crate::config::parse("update = \"off\"\nname = 7\n").unwrap_err().to_string();
 
-    assert!(error.contains("line 2"), "{error}");
+    assert!(error.contains("name = 7"), "{error}");
     assert!(error.contains("`update` is now `updates.plugins`"), "{error}");
 }

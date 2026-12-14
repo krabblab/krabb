@@ -23,18 +23,21 @@ pub(crate) fn setting_value(raw: &str) -> Result<toml_edit::Value, toml_edit::To
 
 /// Reads TEXT, a whole configuration, as written or with its old keys moved, so a home whose
 /// file the migration has not reached yet, such as one whose binary an installer replaced, still
-/// works. An error points at the file as written, and says where any old key went.
+/// works. An error names what is still wrong once old keys moved, and says where they went.
 pub(crate) fn parse(text: &str) -> Result<Config, PluginError> {
-    let error = match toml::from_str(text) {
+    let written = match toml::from_str(text) {
         Ok(config) => return Ok(config),
         Err(error) => error,
     };
 
-    if let Ok(config) = toml::from_str(&moves::normalized(text.to_owned())) {
-        return Ok(config);
+    let normalized = moves::normalized(text.to_owned());
+
+    if normalized == text {
+        return Err(written.into());
     }
 
-    Err(described(error, text))
+    // The moved file's own error, since the written one may only name a key that moved.
+    toml::from_str(&normalized).map_err(|error| described(error, text))
 }
 
 fn described(error: toml::de::Error, text: &str) -> PluginError {
