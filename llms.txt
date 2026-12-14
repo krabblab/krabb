@@ -1,6 +1,6 @@
 # Krabb
 
-> Krabb is a free, open-source agent OS and runtime: self-host it anywhere, compose freely and plug into everything you already use. One small Rust daemon plus the plugins you choose runs your AI agents on Linux, macOS or Windows, from a small single-board computer to a large server. It works with OpenAI, Anthropic, Gemini, OpenRouter, Codex, Ollama and any OpenAI-compatible engine, reaches you on Telegram, Signal, Discord, Slack, WhatsApp or the terminal, and speaks MCP, ACP, A2A and AG-UI. Apache-2.0, no telemetry.
+> Krabb is a free, open-source agent OS and runtime: self-host it anywhere, compose freely and plug into everything you already use. One small Rust daemon plus the plugins you choose runs your AI agents on Linux, macOS or Windows, from a small single-board computer to a large server. It works with OpenAI, Anthropic, Gemini, OpenRouter, Codex, Ollama and any OpenAI-compatible engine, reaches you on Telegram, Signal, Discord, Slack, WhatsApp, LINE or the terminal, and speaks MCP, ACP, A2A and AG-UI. Apache-2.0, no telemetry.
 
 Krabb is not an assistant app. It is the layer underneath: a runtime and agent operating system where every provider, channel and tool is an optional plugin that runs as its own process, with permissions enforced by the host. Inspired by OpenClaw, and complementary to it.
 

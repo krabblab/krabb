@@ -29,7 +29,7 @@ const presets = [
 
 const places: [string, string][] = [
     ['Terminal', 'tui'], ['Telegram', 'telegram'], ['Discord', 'discord'],
-    ['Slack', 'slack'], ['WhatsApp', 'whatsapp'], ['Signal', 'signal'],
+    ['Slack', 'slack'], ['WhatsApp', 'whatsapp'], ['Signal', 'signal'], ['LINE', 'line'],
 ];
 
 const hint = '↑/↓ to move, Enter to choose';
