@@ -32,12 +32,13 @@ interface Body {
 // Angles in degrees, spread so labels never collide: channels inside, your agents in the
 // middle, and peers outside.
 const bodies: Body[] = [
-    { id: 'telegram', label: 'Telegram', orbit: 0, angle: 200 },
-    { id: 'discord', label: 'Discord', orbit: 0, angle: 255 },
-    { id: 'slack', label: 'Slack', orbit: 0, angle: 310 },
-    { id: 'whatsapp', label: 'WhatsApp', orbit: 0, angle: 20 },
-    { id: 'signal', label: 'Signal', orbit: 0, angle: 75 },
-    { id: 'terminal', label: 'Terminal', orbit: 0, angle: 135 },
+    { id: 'telegram', label: 'Telegram', orbit: 0, angle: 190 },
+    { id: 'discord', label: 'Discord', orbit: 0, angle: 242 },
+    { id: 'slack', label: 'Slack', orbit: 0, angle: 294 },
+    { id: 'line', label: 'LINE', orbit: 0, angle: 346 },
+    { id: 'whatsapp', label: 'WhatsApp', orbit: 0, angle: 34 },
+    { id: 'signal', label: 'Signal', orbit: 0, angle: 86 },
+    { id: 'terminal', label: 'Terminal', orbit: 0, angle: 138 },
     { id: 'research', label: 'Research', orbit: 1, angle: 228 },
     { id: 'ops', label: 'Ops', orbit: 1, angle: 292 },
     { id: 'support', label: 'Support', orbit: 1, angle: 345 },
@@ -66,6 +67,7 @@ const links: [string, string, Kind[]][] = [
     ['discord', 'core', ['message']],
     ['slack', 'core', ['message', 'memory']],
     ['whatsapp', 'core', ['message']],
+    ['line', 'core', ['message']],
     ['signal', 'core', ['message']],
     ['terminal', 'core', ['message', 'data']],
     ['research', 'core', ['context', 'memory']],
