@@ -617,7 +617,7 @@ krabb migrate [OPTIONS]
 
 ## `krabb backup`
 
-Back up, verify, or restore the configuration and data.
+Back up, verify, restore, list, and remove copies of the configuration and data.
 
 ```text
 krabb backup [OPTIONS] <COMMAND>
