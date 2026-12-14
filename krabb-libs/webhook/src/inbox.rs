@@ -116,6 +116,7 @@ impl Inbox {
     }
 
     /// An in-memory inbox already holding EVENTS, as if each had been staged.
+    #[doc(hidden)]
     pub fn with_events(events: impl IntoIterator<Item = Value>) -> Self {
         let mut inbox = Self::default();
 

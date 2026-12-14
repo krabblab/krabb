@@ -4,17 +4,25 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 
+pub(crate) const INCOMPLETE: &str = "Webhook request was incomplete.";
+const UNREADABLE: &str = "Webhook request could not be read.";
+
 /// How much a request may hold, and how long it may take to arrive.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub header: usize,
-    pub body: usize,
+    /// The whole request, headers included.
+    pub request: usize,
     pub time: Duration,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { header: 16 * 1024, body: krabb_core::jsonl::MAX / 2, time: Duration::from_secs(10) }
+        Self {
+            header: 16 * 1024,
+            request: krabb_core::jsonl::MAX / 2,
+            time: Duration::from_secs(10),
+        }
     }
 }
 
@@ -69,23 +77,6 @@ impl Request {
             .find(|(header, _)| header.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_str())
     }
-
-    /// The decoded query pairs of the target.
-    pub fn query(&self) -> Vec<(String, String)> {
-        let Some((_, query)) = self.target.split_once('?') else {
-            return Vec::new();
-        };
-
-        query
-            .split('&')
-            .filter(|pair| !pair.is_empty())
-            .map(|pair| {
-                let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-
-                (decoded(key), decoded(value))
-            })
-            .collect()
-    }
 }
 
 /// Reads one request from STREAM within LIMITS.
@@ -107,10 +98,10 @@ async fn unbounded(
     let mut buffer = [0_u8; 4096];
 
     let header_end = loop {
-        let count = stream.read(&mut buffer).await.map_err(|error| error.to_string())?;
+        let count = stream.read(&mut buffer).await.map_err(|_| UNREADABLE)?;
 
         if count == 0 {
-            return Err("Webhook request was incomplete.".into());
+            return Err(INCOMPLETE.into());
         }
 
         bytes.extend_from_slice(&buffer[..count]);
@@ -152,13 +143,13 @@ async fn unbounded(
 
     let request_end = header_end.checked_add(length).ok_or("Webhook request was too large.")?;
 
-    if request_end > limits.body {
+    if request_end > limits.request {
         return Err("Webhook request was too large.".into());
     }
 
     while bytes.len() < request_end {
         let wanted = (request_end - bytes.len()).min(buffer.len());
-        let count = stream.read(&mut buffer[..wanted]).await.map_err(|error| error.to_string())?;
+        let count = stream.read(&mut buffer[..wanted]).await.map_err(|_| UNREADABLE)?;
 
         if count == 0 {
             return Err("Webhook body was incomplete.".into());
@@ -170,36 +161,4 @@ async fn unbounded(
     let body = bytes[header_end..request_end].to_vec();
 
     Ok(Request { method, target, headers, body })
-}
-
-/// TEXT with `+` and percent escapes decoded, as form-encoded query values are.
-fn decoded(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut output = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-
-    while index < bytes.len() {
-        let escaped = bytes.get(index + 1..index + 3).and_then(|hex| {
-            std::str::from_utf8(hex).ok().and_then(|hex| u8::from_str_radix(hex, 16).ok())
-        });
-
-        match (bytes[index], escaped) {
-            (b'%', Some(byte)) => {
-                output.push(byte);
-                index += 3;
-            }
-
-            (b'+', _) => {
-                output.push(b' ');
-                index += 1;
-            }
-
-            (byte, _) => {
-                output.push(byte);
-                index += 1;
-            }
-        }
-    }
-
-    String::from_utf8_lossy(&output).into_owned()
 }

@@ -17,17 +17,9 @@ impl Provider for Fixture {
     }
 
     fn handshake(&self, request: &Request) -> Option<Result<Answer, Rejection>> {
-        (request.method == "GET").then(|| {
-            let query = request.query();
-            let value = |key: &str| query.iter().find(|(name, _)| name == key).map(|(_, v)| v);
-
-            match value("hub.verify_token") {
-                Some(token) if token == "verify" => {
-                    Ok((200, value("hub.challenge").cloned().unwrap_or_default()))
-                }
-
-                _ => Err("Webhook verification failed.".into()),
-            }
+        (request.method == "GET").then(|| match request.target.as_str() {
+            "/hook?verify" => Ok((200, "challenge".into())),
+            _ => Err("Webhook verification failed.".into()),
         })
     }
 
@@ -123,7 +115,7 @@ async fn malformed_requests_are_refused() {
 #[tokio::test]
 async fn oversized_requests_are_refused_before_their_body_is_read() {
     let inbox = Mutex::new(Inbox::default());
-    let limits = Limits { header: 64, body: 128, ..Limits::default() };
+    let limits = Limits { header: 64, request: 128, ..Limits::default() };
 
     let long_header = format!("POST /hook HTTP/1.1\r\nX-Padding: {}\r\n\r\n", "x".repeat(128));
     let (_, reason) = answer(long_header.as_bytes(), &inbox, limits).await;
@@ -154,10 +146,10 @@ async fn a_slow_request_times_out() {
 #[tokio::test]
 async fn a_handshake_answers_with_its_challenge() {
     let inbox = Mutex::new(Inbox::default());
-    let good = b"GET /hook?hub.mode=subscribe&hub.verify_token=verify&hub.challenge=a+b%21 HTTP/1.1\r\n\r\n";
-    let bad = b"GET /hook?hub.verify_token=wrong HTTP/1.1\r\n\r\n";
+    let good = b"GET /hook?verify HTTP/1.1\r\n\r\n";
+    let bad = b"GET /hook?wrong HTTP/1.1\r\n\r\n";
 
-    assert_eq!(answer(good, &inbox, Limits::default()).await, (200, "a b!".into()));
+    assert_eq!(answer(good, &inbox, Limits::default()).await, (200, "challenge".into()));
     assert_eq!(answer(bad, &inbox, Limits::default()).await.0, 400);
 }
 
@@ -265,8 +257,5 @@ fn an_event_too_large_for_one_frame_is_refused() {
     assert!(matches!(inbox.stage([large]), Err(StageError::TooLarge)));
     assert_eq!(inbox.waiting(), 0);
 
-    let request = Request { target: "/hook".into(), ..Request::default() };
-
-    assert!(request.query().is_empty());
     assert_eq!(Rejection::Retryable("busy".into()).reply(), (503, "busy".into()));
 }

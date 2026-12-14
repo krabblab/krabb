@@ -84,7 +84,7 @@ pub(super) async fn handle_http_with(
 }
 
 pub(super) fn limits() -> Limits {
-    Limits { header: HEADER_LIMIT, body: BODY_LIMIT, time: REQUEST_TIMEOUT }
+    Limits { header: HEADER_LIMIT, request: BODY_LIMIT, time: REQUEST_TIMEOUT }
 }
 
 pub(super) fn challenge_with(request: &str, expected: &str) -> Result<(u16, String), String> {
@@ -108,7 +108,10 @@ pub(super) fn challenge_with(request: &str, expected: &str) -> Result<(u16, Stri
         }
     }
 
-    if mode.as_deref() == Some("subscribe") && token.as_deref() == Some(expected) {
+    let matches =
+        token.is_some_and(|token| signature::constant_time(token.as_bytes(), expected.as_bytes()));
+
+    if mode.as_deref() == Some("subscribe") && matches {
         return Ok((200, challenge.unwrap_or_default()));
     }
 

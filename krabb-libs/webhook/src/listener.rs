@@ -9,7 +9,7 @@ use tokio::sync::{Mutex, Semaphore};
 
 use crate::{Answer, Inbox, Limits, Rejection, Request, StageError};
 
-/// The most connections served at once; more wait in the kernel's backlog.
+/// The most connections served at once; more wait in the kernel's backlog until one ends.
 const CONNECTIONS: usize = 64;
 
 /// What one channel's provider adds to the shared listener.
@@ -41,11 +41,9 @@ pub async fn serve<P: Provider>(
     let connections = Arc::new(Semaphore::new(CONNECTIONS));
 
     loop {
-        let Ok((mut stream, _)) = listener.accept().await else { continue };
+        let Ok(permit) = Arc::clone(&connections).acquire_owned().await else { return };
 
-        let Ok(permit) = Arc::clone(&connections).try_acquire_owned() else {
-            continue;
-        };
+        let Ok((mut stream, _)) = listener.accept().await else { continue };
 
         let (provider, inbox) = (Arc::clone(&provider), Arc::clone(&inbox));
 
@@ -72,7 +70,11 @@ pub async fn handle(
     };
 
     answered.unwrap_or_else(|rejection| {
-        eprintln!("{} webhook request refused: {}", provider.name(), rejection.reason());
+        // A connection that sent nothing, such as a port scan, is not worth a log line.
+        if rejection.reason() != crate::http::INCOMPLETE {
+            eprintln!("{} webhook request refused: {}", provider.name(), rejection.reason());
+        }
+
         rejection.reply()
     })
 }
@@ -109,7 +111,11 @@ async fn accept(
             Err(Rejection::Retryable(format!("{} webhook queue is full.", provider.name())))
         }
 
-        Err(StageError::Store(error)) => Err(Rejection::Retryable(error.to_string())),
+        // The sender learns only to retry; the cause, which names local paths, stays in the log.
+        Err(StageError::Store(error)) => {
+            eprintln!("{} webhook event was not saved: {error}", provider.name());
+            Err(Rejection::Retryable("Webhook event could not be saved.".into()))
+        }
     }
 }
 
