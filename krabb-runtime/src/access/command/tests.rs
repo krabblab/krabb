@@ -35,25 +35,30 @@ fn the_list_shows_every_role_in_every_place() {
     let text = listing_with(&config, &places(&config), true);
 
     assert!(text.starts_with(
-        "Access by role\n├─ global\n│  ├─ owner: standard, admin none, sees chat, search on, \
-         files workspace (enforced)\n"
+        "Global access\n├─ owner: standard preset\n│  ├─ Files: the shared workspace, enforced \
+         by a sandbox\n│  ├─ Admin rights: none\n│  ├─ Sees: this conversation only\n│  └─ \
+         Provider search: allowed\n\n"
     ));
 
-    assert!(text.contains("\n\n└─ channels.telegram\n   ├─ owner: standard"));
-    assert!(text.contains("   ├─ admin: loose, admin packages, sees chat, search on, files home"));
-    assert!(text.contains("member: hardened, admin none, sees chat, search off, files folder"));
-    assert!(text.contains("└─ guest: restricted, admin none, sees chat, search off, no files"));
+    let telegram = text.split("\n\nAccess in channels.telegram\n").nth(1).unwrap_or_default();
+
+    assert!(telegram.starts_with("├─ owner: standard preset"));
+    assert!(telegram.contains("├─ admin: loose preset\n│  ├─ Files: the workspace, and reading"));
+    assert!(telegram.contains("│  ├─ Admin rights: system packages\n"));
+    assert!(telegram.contains("├─ member: hardened preset\n│  ├─ Files: the conversation's own"));
+    assert!(telegram.contains("└─ guest: restricted preset\n   ├─ Files: none\n"));
+    assert!(telegram.ends_with("   └─ Provider search: not allowed"));
     assert!(!text.contains("advisory"));
 
     let quiet = self::config("preset = 'standard'\n[channels.telegram]\nsearch = false\n");
     let quiet = listing_with(&quiet, &places(&quiet), true);
     let telegram = quiet.split("channels.telegram").nth(1).unwrap_or_default();
 
-    assert!(telegram.contains("search off") && !telegram.contains("search on"));
+    assert!(telegram.contains("search: not allowed") && !telegram.contains("search: allowed"));
 
     let advisory = listing_with(&config, &places(&config), false);
 
-    assert!(advisory.contains("files workspace (advisory)"));
+    assert!(advisory.contains("Files: the shared workspace, advisory, no sandbox"));
     assert_eq!(advisory.matches("File limits are advisory").count(), 1, "said once");
     assert!(advisory.ends_with("commands can open any file this user can."));
 
@@ -62,7 +67,10 @@ fn the_list_shows_every_role_in_every_place() {
          elevation = 'full' }\n",
     );
 
-    assert!(listing_with(&open, &places(&open), true).contains("files system (unconfined)"));
+    assert!(
+        listing_with(&open, &places(&open), true)
+            .contains("Files: the workspace, and reading the whole filesystem, unconfined")
+    );
 
     let legacy = Config::default();
 

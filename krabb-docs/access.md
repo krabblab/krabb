@@ -258,13 +258,15 @@ For each role, the first of these that is set wins:
 
 ## Enforced And Advisory
 
-`krabb access list` marks each role's file limit:
+`krabb access list` ends each role's Files line with how its limit holds:
 
 | Mark | Meaning |
 | --- | --- |
-| `enforced` | A container or the OS sandbox (Landlock on Linux, the macOS sandbox) holds the shell to the limit. |
-| `advisory` | No container or OS sandbox is available, so commands can open any file Krabb's user can. |
-| `unconfined` | The role has `system` files and `full` admin rights, so the shell runs without limits. |
+| enforced by a sandbox | A container or the OS sandbox (Landlock on Linux, the macOS sandbox) holds the shell to the limit. |
+| advisory, no sandbox | No container or OS sandbox is available, so commands can open any file Krabb's user can. |
+| unconfined | The role has `system` files and `full` admin rights, so the shell runs without limits. |
+
+In `krabb access list --json`, each role's `limit` field holds `enforced`, `advisory`, or `unconfined`.
 
 Krabb itself always enforces visibility. File limits are enforced by the OS sandbox on
 Linux, macOS, and Windows, or by a configured container.

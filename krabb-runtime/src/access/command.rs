@@ -4,7 +4,7 @@ use krabb_text::tree::format_tree;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::{Elevation, Files, Grant, Preset, Role, RoleSetting, Scope, layered};
+use super::{Elevation, Files, Grant, Preset, Role, RoleSetting, Scope, Visibility, layered};
 use crate::{Config, PluginError};
 
 #[derive(Debug, clap::Subcommand)]
@@ -283,24 +283,31 @@ fn confined() -> bool {
     )
 }
 
-/// The listing as one tree with a branch per place and a line per role, each role's file limit
-/// marked enforced when CONFINED, that is when a container or OS sandbox holds the shell to it,
-/// and advisory otherwise.
+/// The listing: a tree per place with a branch per role and a labeled line per setting, each
+/// role's file limit marked enforced when CONFINED, that is when a container or OS sandbox holds
+/// the shell to it, and advisory otherwise.
 fn listing_with(config: &Config, places: &[(String, Vec<Grant>)], confined: bool) -> String {
     let legacy = super::legacy(config);
 
-    let branches = places
+    let sections = places
         .iter()
         .map(|(place, grants)| {
-            let roles = grants.iter().map(|grant| role_line(config, place, grant, confined));
+            let roles = grants
+                .iter()
+                .map(|grant| {
+                    let label = format!("{}: {} preset", grant.role.name(), grant.preset.name());
 
-            (place.clone(), roles.collect())
+                    (label, settings(config, place, grant, confined))
+                })
+                .collect::<Vec<_>>();
+
+            format!("{}\n{}", heading(place), format_tree(&roles))
         })
         .collect::<Vec<_>>();
 
-    let mut text = format!("Access by role\n{}", format_tree(&branches));
+    let mut text = sections.join("\n\n");
 
-    // The sandbox is the same for every place, so the warning is said once under the tree.
+    // The sandbox is the same for every place, so the warning is said once under the trees.
     if !confined && !legacy {
         text.push_str(
             "\n\nFile limits are advisory: no container or OS sandbox is available, so commands \
@@ -318,25 +325,42 @@ fn listing_with(config: &Config, places: &[(String, Vec<Grant>)], confined: bool
     text
 }
 
-/// GRANT's line in PLACE: its preset, admin level, visibility, provider search, and files.
-fn role_line(config: &Config, place: &str, grant: &Grant, confined: bool) -> String {
-    format!(
-        "{}: {}, admin {}, sees {}, search {}, {}",
-        grant.role.name(),
-        grant.preset.name(),
-        grant.elevation.name(),
-        grant.visibility.name(),
-        if search(config, place, grant) { "on" } else { "off" },
-        files(grant, confined)
-    )
+fn heading(place: &str) -> String {
+    if place == "global" { "Global access".into() } else { format!("Access in {place}") }
 }
 
-/// GRANT's file limit and whether anything holds the shell to it.
+/// GRANT's settings in PLACE, one labeled line each, in words rather than setting values.
+fn settings(config: &Config, place: &str, grant: &Grant, confined: bool) -> Vec<String> {
+    let search = if search(config, place, grant) { "allowed" } else { "not allowed" };
+
+    vec![
+        format!("Files: {}", files(grant, confined)),
+        format!("Admin rights: {}", rights(grant.elevation)),
+        format!("Sees: {}", sees(grant.visibility)),
+        format!("Provider search: {search}"),
+    ]
+}
+
+/// GRANT's file reach and whether anything holds the shell to it.
 fn files(grant: &Grant, confined: bool) -> String {
-    match (grant.files, mark(grant, confined)) {
-        (Some(files), Some(mark)) => format!("files {files} ({mark})"),
-        _ => "no files".into(),
-    }
+    let (Some(files), Some(mark)) = (grant.files, mark(grant, confined)) else {
+        return "none".into();
+    };
+
+    let reach = match files {
+        Files::Folder => "the conversation's own folder",
+        Files::Workspace => "the shared workspace",
+        Files::Home => "the workspace, and reading the home folder",
+        Files::System => "the workspace, and reading the whole filesystem",
+    };
+
+    let mark = match mark {
+        "enforced" => "enforced by a sandbox",
+        "advisory" => "advisory, no sandbox",
+        other => other,
+    };
+
+    format!("{reach}, {mark}")
 }
 
 /// Whether GRANT's file limit is enforced, advisory, or lifted, or none without file tools.
@@ -348,6 +372,27 @@ fn mark(grant: &Grant, confined: bool) -> Option<&'static str> {
         _ if confined => "enforced",
         _ => "advisory",
     })
+}
+
+fn rights(elevation: Elevation) -> &'static str {
+    match elevation {
+        Elevation::None => "none",
+        Elevation::Packages => "system packages",
+        Elevation::Services => "system packages and services",
+        Elevation::Full => "any admin command",
+    }
+}
+
+fn sees(visibility: Visibility) -> &'static str {
+    match visibility {
+        Visibility::Chat => "this conversation only",
+
+        Visibility::Integration => {
+            "conversations in the same channel or client, and shared sources"
+        }
+
+        Visibility::All => "every conversation and source, except those in their own worktree",
+    }
 }
 
 /// The configuration key that holds ROLE's setting in PLACE.
