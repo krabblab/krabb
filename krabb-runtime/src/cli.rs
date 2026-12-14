@@ -128,7 +128,9 @@ pub(crate) enum Command {
     #[command(about = "Move a home kept in one folder into the folders your OS expects.")]
     Migrate(migrate::Args),
 
-    #[command(about = "Back up, verify, or restore the configuration and data.")]
+    #[command(
+        about = "Back up, verify, restore, list, and remove copies of the configuration and data."
+    )]
     Backup {
         #[command(subcommand)]
         command: backup::Command,
