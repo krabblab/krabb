@@ -38,6 +38,7 @@ plugins and do not have separate manual checks.
 | Computer   | [x]    |
 | Discord    | [x]    |
 | Gemini     | [x]    |
+| LINE       | [ ]    |
 | Local      | [x]    |
 | MCP        | [x]    |
 | Memory     | [x]    |
