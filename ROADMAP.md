@@ -717,6 +717,17 @@ responsibility for the outcome and minimizing human coordination effort.
 - Expose task graphs, agent health, resource consumption, and intervention controls
   through the shared API. Cancelling delegated work must not stop an independent
   agent's unrelated tasks. Test overlapping objectives and shared-agent workloads.
+- Lease shared resources that only one agent can use at a time, such as a desktop
+  session, a browser profile, a device, or a folder, through one generic mechanism.
+  Wait in the scheduler for a busy resource, expire abandoned leases, and avoid
+  deadlocks; give an agent its own isolated copy of a shared folder, such as a Git
+  worktree, and report conflicts when its changes come back.
+- Keep shared memory consistent as many agents write to it: versions, authority,
+  expiry, conflict flags, deduplication, an optional review queue, and corrections
+  that reach the summaries built on a record.
+- Let the owner approve an objective once within explicit allowed and forbidden
+  actions, spending and time limits, and an expiry. Ask only outside those bounds,
+  never lift the fixed rules, and never let delegation widen the grant.
 
 Acceptance: an Orchestrator completes a multi-step objective with Executors and
 Subexecutors using different providers, survives a worker/daemon restart, respects
@@ -753,6 +764,13 @@ through explicit authority, without assuming control of remote runtimes.
 - Keep remote execution and charging under the remote authority. Apply local
   admission and spending limits where enforceable and expose limits of external
   accounting. Do not copy remote secrets or assume remote agents share local storage.
+- Let independently started sessions of external agents, such as Claude Code, Codex,
+  or Gemini CLI, register with Krabb, read only the context their grants allow, and
+  write decisions and outcomes back with provenance, deduplication, and offline
+  recovery, while keeping their own interfaces.
+- Carry each piece of content's origin and trust level through delegation, memory,
+  and summaries, so untrusted content never gains authority. Test adversarial
+  injections in CI and document that prompt injection is reduced, not eliminated.
 
 Acceptance: two independent Orchestrators and an external agent exchange durable
 work, expose only granted descendants/data, and recover from disconnection without
@@ -787,6 +805,16 @@ the same daemon-owned agent, task, approval, and artifact state.
 - Add category-specific `krabb clients`, `krabb intelligence`, and `krabb channels`
   workflows on shared lifecycle infrastructure, retaining existing command aliases
   through migration. Separate client app installation, server integration, and pairing.
+- Define workflows that combine fixed steps, such as a tool call or a sandboxed
+  script, with agent steps: sequential and parallel steps, dependencies, typed
+  branches, events, approvals, and per-step retries and timeouts, running as durable
+  tasks rather than on a separate engine.
+- Show each task's steps with bounded, redacted inputs and outputs. Replay a failure
+  from recorded provider and tool responses without calling providers or repeating
+  side effects, branch new work from a checkpoint, and offer dry runs.
+- Offer an optional exporter for OpenTelemetry and Prometheus-compatible metrics to
+  the owner's own observability stack. Keep it off by default, send nothing to the
+  project, and export no message content unless the owner turns it on.
 
 Acceptance: the same authorized work can be started in TUI and observed or resumed
 in web/desktop clients without a second runtime, duplicate actions, or state divergence.
@@ -821,6 +849,14 @@ to extend and release independently using established contracts and packaging.
 - Publish shared manifests, SDK/contracts, conformance fixtures, capability schemas,
   and a minimal Hello Krabb starter. Support non-Rust implementations over the
   protocol and test malformed or incompatible implementations at the host boundary.
+- Publish the protocol as versioned, machine-readable schemas, and build official
+  plugin SDKs for Rust, Go, Python, and TypeScript on them, with idiomatic APIs and
+  shared conformance fixtures in CI. Add CLI commands to scaffold, run locally, and
+  check a plugin, and a guide to choosing between plugins, agent protocols, the host
+  API, and workflows.
+- Import instruction files, memories, and history summaries from other agents' local
+  files with a preview, consent, provenance, secret filtering, and deduplication, and
+  export Krabb's own knowledge in a portable format.
 - Extend v0.2 artifact metadata into an official/community catalog with pinned
   sources, immutable versions, digests, compatibility ranges, maintainers, permission
   declarations, provenance, and clear trust/review status. Support private catalogs
@@ -864,6 +900,11 @@ and multiple machines, without making distributed infrastructure mandatory.
   across hosts. Bound distributed queues; use leases/fencing and durable ownership
   to prevent split-brain task execution. Define behavior during partitions rather
   than assuming every host or provider is always reachable.
+- Pair the owner's other devices as execution nodes with their own identities.
+  Advertise capabilities such as a GPU or local folders without granting them, place
+  tasks by requirement or affinity, and keep their tasks safe while a node is offline.
+- Apply a Krabfile as desired state: preview the changes, apply idempotently, report
+  drift, roll back a failed apply, and keep secrets as references.
 - Support consistent backup/export and verified restore or relocation of an agent,
   including identity, configuration, grants, history, and artifacts. Rebind platform
   credentials explicitly where portability is unavailable; prevent two active owners.
