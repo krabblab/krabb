@@ -86,8 +86,8 @@ fn a_key_already_at_its_new_place_wins() {
 fn comments_and_other_keys_survive_a_move() {
     let (_, text) = moved("# my agent\nname = \"Crab\"\nupdate = \"off\"\n");
 
-    assert!(text.contains("# my agent"));
-    assert!(text.contains("name = \"Crab\""));
+    assert!(text.starts_with("# my agent\nname = \"Crab\"\n"), "{text}");
+    assert_eq!(parsed(&text), parsed("name = \"Crab\"\n[updates]\nplugins = \"off\"\n"));
 }
 
 #[test]
@@ -97,4 +97,8 @@ fn a_configuration_with_old_keys_names_where_they_went() {
     assert!(hint.contains("`update` is now `updates.plugins`"));
     assert!(hint.contains("`scheduler.missed` is now `schedules.missed`"));
     assert_eq!(super::hint("[updates]\nplugins = \"off\"\n"), None);
+
+    let channel = super::hint("[channels.telegram]\nupdates = \"off\"\n").unwrap();
+
+    assert!(channel.contains("`updates` is now `progress`"));
 }

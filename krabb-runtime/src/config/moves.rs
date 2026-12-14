@@ -54,6 +54,16 @@ pub(crate) fn apply(root: &Path) -> std::io::Result<()> {
     crate::secure(&path, document.to_string().as_bytes())
 }
 
+/// TEXT, a whole configuration, with its old keys moved, so every reader understands a home
+/// whose file has not been migrated yet, such as one whose binary was replaced by an installer.
+pub(crate) fn normalized(text: String) -> String {
+    let Ok(mut document) = text.parse::<DocumentMut>() else {
+        return text;
+    };
+
+    if normalize(document.as_table_mut()) { document.to_string() } else { text }
+}
+
 /// Moves every old key in TABLE, a whole configuration. Returns whether anything changed.
 pub(crate) fn normalize(table: &mut dyn TableLike) -> bool {
     let mut changed = false;
@@ -83,9 +93,7 @@ pub(crate) fn normalize(table: &mut dyn TableLike) -> bool {
 
 /// Moves STEP's key within TABLE. A key already at the new place wins, as the newer setting.
 fn relocate(table: &mut dyn TableLike, step: &Move) -> bool {
-    let movable = find(table, step.from).is_some_and(|item| !step.text || item.is_str());
-
-    if !movable {
+    if !movable(table, step) {
         return false;
     }
 
@@ -108,11 +116,26 @@ pub(crate) fn hint(text: &str) -> Option<String> {
 
     let pending = MOVES
         .iter()
-        .filter(|step| find(table, step.from).is_some_and(|item| !step.text || item.is_str()))
+        .filter(|step| places(table, step).any(|place| movable(place, step)))
         .map(|step| format!("`{}` is now `{}`", step.from, step.to))
         .collect::<Vec<_>>();
 
     (!pending.is_empty()).then(|| format!("Configuration keys moved: {}.", pending.join(", ")))
+}
+
+/// The scopes STEP applies in: the top level, and each channel and client for a shared key.
+fn places<'a>(table: &'a dyn TableLike, step: &Move) -> impl Iterator<Item = &'a dyn TableLike> {
+    let groups = ["channels", "clients"].into_iter().filter(|_| step.shared);
+
+    let nested = groups
+        .filter_map(|group| table.get(group).and_then(Item::as_table_like))
+        .flat_map(|places| places.iter().filter_map(|(_, place)| place.as_table_like()));
+
+    std::iter::once(table).chain(nested)
+}
+
+fn movable(table: &dyn TableLike, step: &Move) -> bool {
+    find(table, step.from).is_some_and(|item| !step.text || item.is_str())
 }
 
 fn find<'a>(table: &'a dyn TableLike, path: &str) -> Option<&'a Item> {

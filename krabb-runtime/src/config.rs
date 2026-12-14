@@ -45,6 +45,10 @@ pub(crate) fn save_setting(
     }
 
     let mut document = text.parse::<toml_edit::DocumentMut>()?;
+
+    // A home not yet migrated is saved with its keys moved, as the migration would.
+    moves::normalize(document.as_table_mut());
+
     let mut table = document.as_table_mut();
 
     for part in &parts[..parts.len() - 1] {

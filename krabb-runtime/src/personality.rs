@@ -131,7 +131,7 @@ pub(crate) fn refusal(config: &Config, grant: &access::Grant) -> String {
     format!(
         "The {role} role cannot change Krabb's personality here, since it needs the {minimum} \
          role or higher, so nothing changed. The owner can allow it with `krabb config set \
-         hatch={role}`.",
+         personality.role={role}`.",
         role = grant.role,
     )
 }
@@ -209,7 +209,7 @@ mod tests {
 
         assert!(!permitted(&config, &member));
         assert!(!offered(&config, &member, ApprovalMode::Prompt, true, false));
-        assert!(refusal(&config, &member).contains("`krabb config set hatch=member`"));
+        assert!(refusal(&config, &member).contains("`krabb config set personality.role=member`"));
     }
 
     #[test]

@@ -447,3 +447,24 @@ fn a_krabfile_exported_before_keys_moved_still_reads() {
     assert_eq!(file.config.updates.plugins, "off");
     assert_eq!(file.config.progress, crate::progress::Updates::Frequent);
 }
+
+#[test]
+fn a_home_not_yet_migrated_still_loads_and_saves_with_moved_keys() {
+    let root = super::test_root("unmigrated-config");
+
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("config.toml"), "update = \"off\"\nhatch = \"member\"\n").unwrap();
+
+    let config = super::super::load_config_at(&root).unwrap();
+
+    assert_eq!(config.updates.plugins, "off");
+    assert_eq!(config.personality.role, Some(crate::access::Role::Member));
+
+    super::super::config::save_setting(&root, "approval", "auto".into()).unwrap();
+
+    let saved = fs::read_to_string(root.join("config.toml")).unwrap();
+    let _ = fs::remove_dir_all(&root);
+
+    assert!(saved.contains("[updates]") && saved.contains("[personality]"), "{saved}");
+    assert!(!saved.contains("hatch"), "{saved}");
+}

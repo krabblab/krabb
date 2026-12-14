@@ -953,7 +953,7 @@ async fn personality_changes_need_the_minimum_role_before_any_prompt() {
         if prompted {
             assert_eq!(text, "The request was denied. No changes were made.");
         } else {
-            assert!(text.contains("`krabb config set hatch=member`"), "{text}");
+            assert!(text.contains("`krabb config set personality.role=member`"), "{text}");
         }
     }
 

@@ -404,7 +404,7 @@ async fn call_at(
                 params["zone"].as_str().or(configured_zone.as_deref()).unwrap_or("UTC").to_owned();
 
             if cron.is_some() && params["zone"].as_str().is_none() && configured_zone.is_none() {
-                return Err(krabb_core::Error::Denied("A timezone is required for cron schedules, so ask the user or configure scheduler.timezone.".into()));
+                return Err(krabb_core::Error::Denied("A timezone is required for cron schedules, so ask the user or configure timezone.".into()));
             }
 
             validate_zone(&zone)?;

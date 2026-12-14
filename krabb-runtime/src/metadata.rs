@@ -26,12 +26,16 @@ pub(crate) fn load_config_text(root: &Path) -> Result<Option<String>, PluginErro
 
 pub(crate) fn load_config_at(root: &Path) -> Result<Config, PluginError> {
     match load_config_text(root)? {
-        Some(text) => toml::from_str(&text).map_err(|error| -> PluginError {
-            match crate::config::moves::hint(&text) {
-                Some(hint) => format!("{error}\n{hint}").into(),
-                None => error.into(),
-            }
-        }),
+        Some(text) => {
+            let text = crate::config::moves::normalized(text);
+
+            toml::from_str(&text).map_err(|error| -> PluginError {
+                match crate::config::moves::hint(&text) {
+                    Some(hint) => format!("{error}\n{hint}").into(),
+                    None => error.into(),
+                }
+            })
+        }
 
         None => Ok(Config::default()),
     }

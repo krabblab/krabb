@@ -685,7 +685,7 @@ pub(crate) struct Config {
     approval: String,
     tools: bool,
     progress: progress::Updates,
-    /// Where the person is, for schedules and update windows unless they set their own.
+    /// Where the person is, for schedules unless they set their own.
     #[serde(skip_serializing_if = "Option::is_none")]
     timezone: Option<String>,
     #[serde(default)]
