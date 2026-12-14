@@ -129,7 +129,7 @@ pub(crate) enum Command {
     Migrate(migrate::Args),
 
     #[command(
-        about = "Back up, verify, restore, list, and remove backups of the configuration and data."
+        about = "Back up, verify, restore, list, and remove copies of the configuration and data."
     )]
     Backup {
         #[command(subcommand)]

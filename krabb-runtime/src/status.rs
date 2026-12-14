@@ -136,34 +136,69 @@ fn backups(root: &Path, config: &Config) -> Value {
     serde_json::json!({"count": listed.len(), "newest": newest, "keep": config.backups.keep})
 }
 
-/// How many unfinished tasks are in each state; finished ones are history, not status.
+/// The most a sessions index is read for its task states.
+const INDEX_LIMIT: u64 = 64 * 1024 * 1024;
+
+#[derive(serde::Deserialize)]
+struct Index {
+    #[serde(default)]
+    jobs: BTreeMap<String, Job>,
+}
+
+#[derive(serde::Deserialize)]
+struct Job {
+    #[serde(default)]
+    status: String,
+}
+
+/// How many unfinished tasks are in each state. The index is parsed, never loaded as the
+/// store, since loading runs restart recovery and saves, which would race a running daemon.
 fn tasks(root: &Path) -> Value {
-    let Ok(store) = crate::sessions_at(root) else { return Value::Null };
+    let path = root.join("data/sessions/index.json");
 
-    let mut counts = serde_json::Map::new();
+    let index = match krabb_file::load(&path, INDEX_LIMIT) {
+        Ok(Some(bytes)) => serde_json::from_slice::<Index>(&bytes).ok(),
+        Ok(None) => Some(Index { jobs: BTreeMap::new() }),
+        Err(_) => None,
+    };
 
-    for task in store.tasks.values().filter(|task| !task.status.terminal()) {
-        let state = serde_json::to_value(task.status).unwrap_or_default();
-        let name = state.as_str().unwrap_or("unknown").to_owned();
-        let count = counts.entry(name).or_insert(Value::from(0));
+    let Some(index) = index else { return Value::Null };
 
-        *count = Value::from(count.as_u64().unwrap_or(0) + 1);
+    let mut counts = BTreeMap::<String, u64>::new();
+
+    for job in index.jobs.values() {
+        if !matches!(job.status.as_str(), "completed" | "cancelled" | "failed") {
+            *counts.entry(job.status.clone()).or_default() += 1;
+        }
     }
 
-    counts.into()
+    serde_json::json!(counts)
 }
 
 fn backup_line(value: &Value) -> Option<String> {
     let count = value["count"].as_u64()?;
     let keep = value["keep"].as_u64().unwrap_or(0);
 
-    let Some(created) = value["newest"]["created"].as_str() else {
+    if count == 0 {
         return Some("Backups: none yet".into());
-    };
+    }
 
+    let newest = &value["newest"];
     let kept = if keep == 0 { "all kept".to_owned() } else { format!("newest {keep} kept") };
 
-    Some(format!("Backups: {count}, latest {created} ({kept})"))
+    // A backup being written or without a readable manifest has no time yet, so its name and
+    // state stand in.
+    let latest = match newest["created"].as_str() {
+        Some(created) => created.to_owned(),
+
+        None => format!(
+            "{} ({})",
+            newest["name"].as_str().unwrap_or("unknown"),
+            newest["status"].as_str().unwrap_or("unknown")
+        ),
+    };
+
+    Some(format!("Backups: {count}, latest {latest} ({kept})"))
 }
 
 fn task_line(value: &Value) -> Option<String> {
@@ -183,7 +218,7 @@ fn concurrency_line(value: &Value) -> Option<String> {
     let calls = value["calls"].as_u64()?;
 
     Some(format!(
-        "Concurrency: {workers} steps per class, {schedules} scheduled runs, {calls} model calls"
+        "Concurrency: {workers} steps at once, {schedules} scheduled runs, {calls} model calls"
     ))
 }
 
@@ -703,7 +738,7 @@ fn advice(detail: &str) -> (String, Option<&'static str>) {
 }
 
 #[cfg(test)]
-mod lines {
+mod tests {
     use super::*;
 
     #[test]
@@ -721,6 +756,14 @@ mod lines {
         assert_eq!(backup_line(&all).as_deref(), Some("Backups: 1, latest 2026-12-12 (all kept)"));
         assert_eq!(backup_line(&Value::Null), None);
 
+        let busy =
+            serde_json::json!({"count": 2, "newest": {"name": "b", "status": "busy"}, "keep": 7});
+
+        assert_eq!(
+            backup_line(&busy).as_deref(),
+            Some("Backups: 2, latest b (busy) (newest 7 kept)")
+        );
+
         let tasks = serde_json::json!({"paused": 1, "running": 2});
 
         assert_eq!(task_line(&tasks).as_deref(), Some("Tasks: 1 paused, 2 running"));
@@ -730,7 +773,7 @@ mod lines {
 
         assert_eq!(
             concurrency_line(&limits).as_deref(),
-            Some("Concurrency: 4 steps per class, 2 scheduled runs, 3 model calls")
+            Some("Concurrency: 4 steps at once, 2 scheduled runs, 3 model calls")
         );
     }
 
@@ -743,5 +786,26 @@ mod lines {
         assert_eq!(value["backups"]["keep"], 7);
         assert!(value["concurrency"]["workers"].as_u64().is_some_and(|workers| workers > 0));
         assert_eq!(value["tasks"], serde_json::json!({}), "no unfinished tasks");
+    }
+
+    #[test]
+    fn tasks_are_counted_from_the_index_without_changing_it() {
+        let root = crate::tests::test_root("status-tasks");
+        let path = root.join("data/sessions/index.json");
+        let text = r#"{"version": 1, "jobs": {
+            "a": {"status": "running", "inflight": true},
+            "b": {"status": "paused"},
+            "c": {"status": "completed"},
+            "d": {"status": "running"}
+        }}"#;
+
+        krabb_file::save(&path, text).unwrap();
+
+        assert_eq!(tasks(&root), serde_json::json!({"paused": 1, "running": 2}));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "status never rewrites it");
+
+        krabb_file::save(&path, "not json").unwrap();
+
+        assert_eq!(tasks(&root), Value::Null);
     }
 }

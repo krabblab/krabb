@@ -220,6 +220,7 @@ fn inspect(root: &Path) -> Result<Inspection, Box<dyn std::error::Error + Send +
     let backups = match &backup {
         Some(Backup::None) => serde_json::json!({"status": "none"}),
         Some(Backup::Damaged(name)) => serde_json::json!({"status": "damaged", "newest": name}),
+        Some(Backup::Unreadable) => serde_json::json!({"status": "unreadable"}),
         None => serde_json::json!({"status": "ok"}),
     };
 
@@ -320,12 +321,16 @@ enum Backup {
     None,
     /// The newest backup is missing files or has no readable manifest.
     Damaged(String),
+    /// The backups folder could not be listed, such as for missing permission.
+    Unreadable,
 }
 
 fn backup_check(root: &Path) -> Option<Backup> {
     use crate::backup::catalog::{Status, listed};
 
-    let backups = listed(krabb_file::Layout::of(root).data()).ok()?;
+    let Ok(backups) = listed(krabb_file::Layout::of(root).data()) else {
+        return Some(Backup::Unreadable);
+    };
 
     let Some(newest) = backups.first() else {
         return Some(Backup::None);
@@ -431,25 +436,28 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
         parts.push(format!("Scheduled updates: {reason}"));
     }
 
-    match &checks.backup {
-        Some(Backup::None) => parts.push("Backups: none yet".into()),
-
-        Some(Backup::Damaged(name)) => {
-            parts.push(format!("Backups: the newest, {name}, is damaged"))
-        }
-
-        None => {}
-    }
-
     let backup = match &checks.backup {
-        Some(Backup::None) => Some("Back up Krabb with `krabb backup create`.".to_owned()),
+        Some(Backup::None) => Some((
+            "Backups: none yet".to_owned(),
+            "Back up Krabb with `krabb backup create`.".to_owned(),
+        )),
 
-        Some(Backup::Damaged(name)) => {
-            Some(format!("Find what is wrong with `krabb backup verify {name}`."))
-        }
+        Some(Backup::Damaged(name)) => Some((
+            format!("Backups: the newest, {name}, is damaged"),
+            format!("Find what is wrong with `krabb backup verify {name}`."),
+        )),
+
+        Some(Backup::Unreadable) => Some((
+            "Backups: the backups folder could not be read".to_owned(),
+            "Check that this user can read the backups folder in the data folder.".to_owned(),
+        )),
 
         None => None,
     };
+
+    if let Some((line, _)) = &backup {
+        parts.push(line.clone());
+    }
 
     let owner = checks.unranked.first().map(|id| {
         format!("Name yourself the owner with `krabb config set channels.{id}.owner <your ID>`.")
@@ -466,7 +474,7 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
 
         None if checks.held.is_some() => "Review the waiting update with `krabb update`.",
 
-        None if backup.is_some() => backup.as_deref().unwrap_or_default(),
+        None if let Some((_, next)) = &backup => next.as_str(),
 
         None => "Check that the runtime and plugins are running with `krabb status`.",
     };

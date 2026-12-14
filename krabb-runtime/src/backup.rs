@@ -1078,9 +1078,11 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
         format!("The backup was restored, but its home could not be updated: {error}")
     })?;
 
+    // Each reinstalled plugin draws its own progress line, which this one would garble.
+    drop(progress);
+
     let missing = reinstall_plugins(layout, &manifest).await;
 
-    drop(progress);
     report(json, &restored(&manifest, safety.as_deref(), &missing))
 }
 

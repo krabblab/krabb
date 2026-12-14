@@ -297,7 +297,7 @@ is the next action, and `--json` lists each plugin's `next`.
 | `intelligence`, `channels` | Capability objects, each with a `status` and a `plugins` array. |
 | `plugin_states` | Each plugin's `id`, `state`, `reason` (why it failed to start, or `null`), and `next` step, which is `null` when ready. |
 | `backups` | The `count` of backups, the `newest` one's `name`, `created` time, and `status`, and how many retention will `keep`; `null` when the backups folder cannot be read. |
-| `tasks` | Unfinished tasks counted by state, such as `{"running": 1, "paused": 2}`. |
+| `tasks` | Unfinished tasks counted by state, such as `{"running": 1, "paused": 2}`; `null` when the sessions index cannot be read. |
 | `concurrency` | The effective `workers`, `schedules`, and `calls` limits. |
 
 > [!IMPORTANT]
