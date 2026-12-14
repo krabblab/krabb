@@ -562,6 +562,10 @@ command   run a manifest-registered CLI command
 - `serve_events_concurrent` in `krabb-core` does all of this, and `serve_events_parallel` sets
   a lower limit, such as 1 for a local engine.
 - The host sends `cancel` with the call's ID when it stops waiting for one.
+- A stderr line that starts with `[call <id>] ` belongs to that call, so the host logs it with
+  the call's task or delivery ID. `Emitter::diagnose` writes this prefix when the host asked
+  for parallel calls. Without a prefix, the host attributes a line only when one call could
+  own it.
 - A model plugin changes files and runs commands only through Krabb's tools, which hold the
   workspace for the change.
 

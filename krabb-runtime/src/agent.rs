@@ -64,7 +64,7 @@ pub(crate) async fn agent_request(
             selected_workspace(&params, &workspace)?;
             let (cancel, cancelled) = tokio::sync::oneshot::channel();
             let mut cancel_guard = ModelStreamCancellation(Some(cancel));
-            let response = tokio::spawn(async move {
+            let response = tokio::spawn(tracing::Instrument::in_current_span(async move {
                 let mut model = model.lock().await;
                 let Some(provider) = model.as_mut() else {
                     return Ok(Response::fail(
@@ -203,7 +203,7 @@ pub(crate) async fn agent_request(
                 }
 
                 Ok(response)
-            })
+            }))
             .await
             .map_err(|error| {
                 krabb_core::Error::Protocol(format!("Model stream task failed: {error}."))
