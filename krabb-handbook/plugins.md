@@ -605,6 +605,7 @@ Channels may implement `typing`, with the same chat, channel, and thread routing
 | --- | --- |
 | Discord, Signal | Direct and group conversations. |
 | WhatsApp | Also marks the incoming message as read. |
+| LINE | The loading animation in private chats. Groups and a stop return `false`, since LINE has no way to end it early. |
 | Slack | Assistant status in DM threads, when the app has access to that API. Ordinary channels and unthreaded messages return `false`, without sending a placeholder message. |
 
 ### Channel Formatting
