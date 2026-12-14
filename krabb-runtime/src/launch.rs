@@ -802,9 +802,9 @@ pub(crate) fn env_for(
     if manifest.id == "scheduler" {
         values.retain(|(name, _)| name != "KRABB_HOME");
         values.push(("KRABB_HOME".into(), root.display().to_string()));
-        values.push(("KRABB_MISSED_RUNS".into(), config.scheduler.missed.clone()));
+        values.push(("KRABB_MISSED_RUNS".into(), config.schedules.missed.clone()));
 
-        if let Some(timezone) = &config.scheduler.timezone {
+        if let Some(timezone) = config.schedule_timezone() {
             values.push(("KRABB_TIMEZONE".into(), timezone.clone()));
         }
     }

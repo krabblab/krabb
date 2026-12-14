@@ -680,23 +680,26 @@ pub(crate) struct Config {
     provider: Option<String>,
     model: Option<String>,
     name: String,
-    update: String,
     #[serde(default)]
     shell: bool,
     approval: String,
     tools: bool,
-    updates: progress::Updates,
+    progress: progress::Updates,
+    /// Where the person is, for schedules unless they set their own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timezone: Option<String>,
+    #[serde(default)]
+    updates: UpdatesConfig,
     #[serde(skip_serializing_if = "Option::is_none")]
     preset: Option<access::Preset>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     roles: BTreeMap<access::Role, access::RoleSetting>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     rules: Vec<access::rules::Rule>,
-    /// The lowest role that may change the personality from a chat once roles are configured.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    hatch: Option<access::Role>,
+    #[serde(default, skip_serializing_if = "PersonalityConfig::is_default")]
+    personality: PersonalityConfig,
     #[serde(default)]
-    scheduler: SchedulerConfig,
+    schedules: SchedulesConfig,
     inference: inference::Config,
     #[serde(default)]
     operations: operations::Config,
@@ -714,9 +717,8 @@ pub(crate) struct Config {
     plugins: composition::Table,
     #[serde(default, skip_serializing_if = "backup::Retention::is_default")]
     backups: backup::Retention,
-    /// Secret variables plugins may declare alongside another plugin, or `*` for any.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    shares: Vec<String>,
+    #[serde(default, skip_serializing_if = "SecretsConfig::is_default")]
+    secrets: SecretsConfig,
 }
 
 impl Default for Config {
@@ -725,16 +727,17 @@ impl Default for Config {
             provider: None,
             model: None,
             name: "Krabb".into(),
-            update: "prompt".into(),
             shell: false,
             approval: "prompt".into(),
             tools: false,
-            updates: progress::Updates::default(),
+            progress: progress::Updates::default(),
+            timezone: None,
+            updates: UpdatesConfig::default(),
             preset: None,
             roles: BTreeMap::new(),
             rules: Vec::new(),
-            hatch: None,
-            scheduler: SchedulerConfig::default(),
+            personality: PersonalityConfig::default(),
+            schedules: SchedulesConfig::default(),
             inference: inference::Config::default(),
             operations: operations::Config::default(),
             concurrency: concurrency::Config::default(),
@@ -744,21 +747,64 @@ impl Default for Config {
             agents: BTreeMap::new(),
             plugins: BTreeMap::new(),
             backups: backup::Retention::default(),
-            shares: Vec::new(),
+            secrets: SecretsConfig::default(),
         }
+    }
+}
+
+/// Software updates: how plugins update when the daemon starts.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct UpdatesConfig {
+    plugins: String,
+}
+
+impl Default for UpdatesConfig {
+    fn default() -> Self {
+        Self { plugins: "prompt".into() }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+struct PersonalityConfig {
+    /// The lowest role that may change the personality from a chat once roles are configured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: Option<access::Role>,
+}
+
+impl PersonalityConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+struct SecretsConfig {
+    /// Secret variables plugins may declare alongside another plugin, or `*` for any.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    shared: Vec<String>,
+}
+
+impl SecretsConfig {
+    fn is_default(&self) -> bool {
+        self.shared.is_empty()
     }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 #[serde(deny_unknown_fields)]
-struct SchedulerConfig {
+struct SchedulesConfig {
+    /// Overrides the top-level timezone for schedules only.
+    #[serde(skip_serializing_if = "Option::is_none")]
     timezone: Option<String>,
     #[serde(default = "skip_missed")]
     missed: String,
 }
 
-impl Default for SchedulerConfig {
+impl Default for SchedulesConfig {
     fn default() -> Self {
         Self { timezone: None, missed: skip_missed() }
     }
@@ -788,7 +834,7 @@ struct ClientConfig {
     #[serde(default)]
     approval: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    updates: Option<progress::Updates>,
+    progress: Option<progress::Updates>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     preset: Option<access::Preset>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -822,7 +868,7 @@ impl Default for ClientConfig {
             worktree: false,
             visibility: None,
             approval: None,
-            updates: None,
+            progress: None,
             preset: None,
             roles: BTreeMap::new(),
             agents: Vec::new(),
@@ -875,7 +921,7 @@ struct ChannelConfig {
     #[serde(default)]
     approval: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    updates: Option<progress::Updates>,
+    progress: Option<progress::Updates>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tools: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
