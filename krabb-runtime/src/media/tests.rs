@@ -282,11 +282,11 @@ fn retained_media_preserves_deferred_references_and_ignores_unmanaged_files() {
     let deferred = serde_json::json!({"items": [image, null, 1]});
     let store = Store::default();
 
-    reclaim(&fixture.media(), &store, std::iter::once(&deferred)).unwrap();
+    reclaim(None, &fixture.media(), &store, std::iter::once(&deferred)).unwrap();
 
     assert!(pinned.is_file());
 
-    reclaim(&fixture.media(), &store, std::iter::empty()).unwrap();
+    reclaim(None, &fixture.media(), &store, std::iter::empty()).unwrap();
 
     assert!(!pinned.exists());
     assert!(unrelated.is_file());
@@ -302,12 +302,12 @@ fn original_task_input_keeps_its_media_after_messages_are_trimmed() {
     store.ensure("main", "model").unwrap();
     store.sessions.get_mut("main").unwrap().original = Some(message("original", image));
 
-    reclaim(&fixture.media(), &store, std::iter::empty()).unwrap();
+    reclaim(None, &fixture.media(), &store, std::iter::empty()).unwrap();
 
     assert!(pinned.is_file());
 
     store.sessions.get_mut("main").unwrap().original = None;
-    reclaim(&fixture.media(), &store, std::iter::empty()).unwrap();
+    reclaim(None, &fixture.media(), &store, std::iter::empty()).unwrap();
 
     assert!(!pinned.exists());
 }
@@ -372,7 +372,7 @@ fn retained_media_rejects_symlinked_storage_without_touching_target() {
     let result = pin(vec![image], &fixture.media());
 
     assert!(matches!(&result[0], Content::Text { text } if text.contains("unavailable")));
-    assert!(reclaim(&fixture.media(), &Store::default(), std::iter::empty()).is_err());
+    assert!(reclaim(None, &fixture.media(), &Store::default(), std::iter::empty()).is_err());
     assert_eq!(fs::read_dir(outside).unwrap().count(), 0);
 }
 
@@ -651,7 +651,6 @@ fn a_full_conversation_store_omits_the_attachment_and_keeps_the_message() {
 }
 
 /// Writes a retained file named after BYTE's digest into FOLDER's `pinned` folder.
-#[cfg(unix)]
 fn retained(folder: &Path, byte: u8) -> PathBuf {
     let pinned = folder.join("pinned");
     let path = pinned.join(format!("{}.bin", crate::hex_digest(Sha256::digest([byte]))));
@@ -703,12 +702,12 @@ fn conversation_attachments_no_message_names_are_reclaimed() {
 
     let admission = store.admissions.begin();
 
-    reclaim(&fixture.media(), &store, std::iter::empty()).unwrap();
+    reclaim(None, &fixture.media(), &store, std::iter::empty()).unwrap();
 
     assert!(unnamed.is_file() && isolated.is_file(), "an admission on its way waits");
 
     drop(admission);
-    reclaim(&fixture.media(), &store, std::iter::empty()).unwrap();
+    reclaim(None, &fixture.media(), &store, std::iter::empty()).unwrap();
 
     assert!(named.is_file());
     assert!(!unnamed.exists() && !isolated.exists());
@@ -733,7 +732,92 @@ fn a_linked_conversation_pinned_folder_is_refused() {
     store.ensure("main", "model").unwrap();
     store.sessions.get_mut("main").unwrap().directory = Some(workspace);
 
-    reclaim(&fixture.media(), &store, std::iter::empty()).unwrap();
+    reclaim(None, &fixture.media(), &store, std::iter::empty()).unwrap();
 
     assert!(linked.is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_removed_conversations_attachments_go_once_no_conversation_names_them() {
+    let fixture = Fixture::new();
+    let removed = fixture.0.join("removed");
+    let kept = fixture.0.join("kept");
+    let orphan = retained(&removed.join("attachments/telegram"), 1);
+    let named = retained(&kept.join("attachments/telegram"), 2);
+
+    // Only the catalog still knows the workspace whose last conversation was removed.
+    for file in [&orphan, &named] {
+        let workspace = file.ancestors().nth(4).unwrap();
+        let mut catalog = krabb_file::Ownership::open(&fixture.0, workspace).unwrap();
+
+        catalog.assign(file.strip_prefix(workspace).unwrap(), "telegram").unwrap();
+    }
+
+    let mut store = Store::default();
+
+    store.ensure("main", "model").unwrap();
+    store.sessions.get_mut("main").unwrap().directory = Some(kept.clone());
+    store.sessions.get_mut("main").unwrap().messages.push(naming(&named));
+
+    // Another process holding the catalog, such as the tools plugin, neither blocks the sweep
+    // nor is blocked by it.
+    let held = krabb_file::Ownership::open(&fixture.0, &kept).unwrap();
+
+    reclaim(Some(&fixture.0), &fixture.media(), &store, std::iter::empty()).unwrap();
+    drop(held);
+
+    assert!(!orphan.exists(), "no conversation names it any more");
+    assert!(named.is_file(), "a remaining conversation still names it");
+}
+
+#[test]
+fn saving_sweeps_the_central_media_folder_where_krabb_keeps_it() {
+    let fixture = Fixture::new();
+    let central = fixture.0.join("data/media");
+    let unnamed = retained(&central, 3);
+
+    let mut store = Store::load(fixture.catalog()).unwrap();
+
+    store.create("main", "local").unwrap();
+    store.save().unwrap();
+
+    assert!(!unnamed.exists(), "the save swept data/media, not the legacy media folder");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_catalogued_workspace_replaced_by_a_link_is_never_swept_through_it() {
+    let fixture = Fixture::new();
+    let workspace = fixture.0.join("workspace");
+    let outside = fixture.0.join("outside");
+    let moved = fixture.0.join("moved");
+    let catalogued = retained(&workspace.join("attachments/telegram"), 4);
+    let reached = retained(&outside.join("attachments/telegram"), 5);
+
+    let mut catalog = krabb_file::Ownership::open(&fixture.0, &workspace).unwrap();
+
+    catalog.assign(catalogued.strip_prefix(&workspace).unwrap(), "telegram").unwrap();
+    drop(catalog);
+
+    fs::rename(&workspace, &moved).unwrap();
+    std::os::unix::fs::symlink(&outside, &workspace).unwrap();
+
+    reclaim(Some(&fixture.0), &fixture.media(), &Store::default(), std::iter::empty()).unwrap();
+
+    assert!(reached.is_file());
+}
+
+#[test]
+fn an_unreadable_catalog_skips_only_the_catalogued_workspaces() {
+    let fixture = Fixture::new();
+    let catalog = fixture.0.join("data/workspaces/files.json");
+    let central = retained(&fixture.media(), 6);
+
+    fs::create_dir_all(catalog.parent().unwrap()).unwrap();
+    fs::write(&catalog, "not json").unwrap();
+
+    reclaim(Some(&fixture.0), &fixture.media(), &Store::default(), std::iter::empty()).unwrap();
+
+    assert!(!central.exists(), "the central folder is still swept");
 }
