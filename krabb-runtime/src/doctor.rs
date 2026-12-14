@@ -274,6 +274,7 @@ fn inspect(root: &Path) -> Result<Inspection, Box<dyn std::error::Error + Send +
         sudo,
         unranked,
         missing,
+        held: crate::autoupdate::record::held(root),
     };
 
     let installed = lock.plugins.len();
@@ -298,6 +299,8 @@ struct Checks {
     unranked: Vec<String>,
     /// The install help of a program each plugin needs that is not on this shell's PATH.
     missing: BTreeMap<String, String>,
+    /// Why scheduled updates wait for a person, after a failed update or for new access.
+    held: Option<String>,
 }
 
 /// The check as the plugin tree layout, ending with the one command to run next.
@@ -392,6 +395,10 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
         ));
     }
 
+    if let Some(reason) = &checks.held {
+        parts.push(format!("Scheduled updates: {reason}"));
+    }
+
     let owner = checks.unranked.first().map(|id| {
         format!("Name yourself the owner with `krabb config set channels.{id}.owner <your ID>`.")
     });
@@ -404,6 +411,8 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
         None if owner.is_some() => owner.as_deref().unwrap_or_default(),
 
         None if checks.sudo == Some(Status::Missing) => ADD,
+
+        None if checks.held.is_some() => "Review the waiting update with `krabb update`.",
 
         None => "Check that the runtime and plugins are running with `krabb status`.",
     };
@@ -427,6 +436,7 @@ mod tests {
             sudo: None,
             unranked: Vec::new(),
             missing: BTreeMap::new(),
+            held: None,
         };
 
         let protocol = format!("{}.{}", Protocol::CURRENT.major, Protocol::CURRENT.minor);

@@ -58,6 +58,32 @@ impl Store {
         self.append_notice(id, message)
     }
 
+    /// Posts a host message in conversation SESSION, and sends it too when the conversation is
+    /// in a channel. ID names it, so the same notice is sent once.
+    pub fn host_notice(&mut self, session: &str, id: &str, text: &str) -> std::io::Result<()> {
+        let conversation = self.sessions.get(session).ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::NotFound, "The conversation was not found.")
+        })?;
+
+        let target = conversation.channel.clone().zip(conversation.chat.clone());
+        let (private, thread) = (conversation.private, conversation.thread.clone());
+
+        let message = Message {
+            id: format!("{id}-at-{}", now()),
+            session: session.into(),
+            role: Role::Assistant,
+            sender: Some(krabb_core::types::SYSTEM.into()),
+            content: vec![Content::Text { text: text.into() }],
+        };
+
+        self.append_notice(session, message)?;
+
+        match target {
+            Some((channel, chat)) => self.queue_delivery(id, channel, chat, private, thread, text),
+            None => Ok(()),
+        }
+    }
+
     pub fn queue_delivery(
         &mut self,
         id: impl Into<String>,

@@ -50,6 +50,21 @@ pub(super) fn latest(prereleases: bool) -> Result<Option<String>, Error> {
         .or_else(|error| newest_from(LIST, os, arch, false).map_err(|_| error))
 }
 
+/// The newest release on the release LINE, such as `0.2`, that publishes the host for this
+/// target, for scheduled updates pinned to that line. None when the line has none yet.
+pub(super) fn latest_on(prereleases: bool, line: &str) -> Result<Option<String>, Error> {
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    let on = |version: &str| crate::autoupdate::pinned(version, line);
+
+    if let Some(base) = base() {
+        return latest_from(Some(&base), os, arch).map(|version| Some(version).filter(|v| on(v)));
+    }
+
+    let configured = std::env::var("KRABB_RELEASE_LIST").ok().filter(|list| !list.is_empty());
+
+    newest_matching(configured.as_deref().unwrap_or(LIST), os, arch, prereleases, &on)
+}
+
 /// The newest release in the GitHub release list at LIST that publishes the host for this
 /// target, pre-releases included with PRERELEASES; None when the list has no stable release.
 fn newest_from(
@@ -57,6 +72,16 @@ fn newest_from(
     os: &str,
     arch: &str,
     prereleases: bool,
+) -> Result<Option<String>, Error> {
+    newest_matching(list, os, arch, prereleases, &|_| true)
+}
+
+fn newest_matching(
+    list: &str,
+    os: &str,
+    arch: &str,
+    prereleases: bool,
+    wanted: &dyn Fn(&str) -> bool,
 ) -> Result<Option<String>, Error> {
     let (target, extension) = target(os, arch).ok_or_else(|| unsupported(os, arch))?;
 
@@ -101,7 +126,7 @@ fn newest_from(
 
     Ok(versions
         .into_iter()
-        .filter(|version| prereleases || stable(version))
+        .filter(|version| (prereleases || stable(version)) && wanted(version))
         .max_by(|left, right| compare(left, right))
         .map(str::to_owned))
 }
