@@ -127,7 +127,7 @@ Do not change files outside what the installer and `krabb init` create.
 | Capability | Description | Plugins |
 | --- | --- | --- |
 | Intelligence | Connects Krabb to the models it thinks with. | OpenAI, Anthropic, Gemini, OpenRouter, Codex, Ollama, Local Server |
-| Channels | Connects Krabb to chat channels for receiving and sending messages. | Telegram, Discord, WhatsApp, Signal, Slack |
+| Channels | Connects Krabb to chat channels for receiving and sending messages. | Telegram, Discord, WhatsApp, Signal, Slack, LINE |
 | Agent Interoperability | Connects external agents and local agent clients. | ACP, AG-UI, A2A |
 | Tools | Provides filesystem, Git, shell, browser, and desktop operations under [host policy](krabb-docs/safety.md). | Tools, Browser, Computer |
 | MCP | Connects MCP servers to the model, and serves named agents to MCP clients. | MCP |

@@ -285,6 +285,7 @@ fn manifests_declare_typing_indicators_compatibly() {
         ("slack", 120, true),
         ("signal", 15, true),
         ("whatsapp", 25, false),
+        ("line", 20, false),
     ] {
         let text = fs::read_to_string(channels.join(id).join("krabb-plugin.toml")).unwrap();
         let manifest: Manifest = toml::from_str(&text).unwrap();

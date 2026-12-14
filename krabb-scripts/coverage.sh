@@ -36,6 +36,7 @@ packages=(
     krabb-plugin-slack
     krabb-plugin-telegram
     krabb-plugin-whatsapp
+    krabb-plugin-line
     krabb-plugin-sqlite
     krabb-plugin-scheduler
     krabb-plugin-tools
