@@ -13,11 +13,13 @@ run-name: >-
 # published are skipped with a notice, and a run with nothing new ends after Plan.
 #
 # Plan decides what to build, Package builds it once per target, Install and Update test
-# exactly those archives, Update starting from the previous release people have, and Publish
-# pushes the plugins and then the Krabb release only when both pass. Image then publishes the
-# release's container image and Helm chart. A dry run, with the publish option cleared, runs
-# the same stages from any branch and publishes nothing. Every Sunday a dry run from main
-# builds Krabb and tests installing, updating, and containerizing it, even when nothing is new.
+# exactly those archives, Update starting from the previous release people have, Distribution
+# builds it as the package managers do, and Publish pushes the plugins and then the Krabb
+# release only when all pass. Image then publishes the release's container image and Helm
+# chart, and Channels updates the package managers after a stable release. A dry run, with the
+# publish option cleared, runs the same stages from any branch and publishes nothing. Every
+# Sunday a dry run from main builds Krabb and tests installing, updating, containerizing, and
+# packaging it, even when nothing is new.
 
 on:
   schedule:
@@ -147,6 +149,13 @@ jobs:
       targets: ${{ needs.plan.outputs.targets }}
       version: ${{ needs.plan.outputs.candidate }}
 
+  # A release the package managers cannot build is never published either.
+  distribution:
+    name: Distribution
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/distribution.yml
+
   # A release whose archives do not install and run on every target is never published.
   install:
     name: Install
@@ -173,13 +182,13 @@ jobs:
   # builds nothing, so it is rebuilt without them.
   publish:
     name: Publish
-    needs: [plan, install, update, image]
+    needs: [plan, install, update, image, distribution]
     if: >-
       ${{ !cancelled() && needs.plan.result == 'success' &&
           needs.plan.outputs.publish == 'true' &&
           (needs.plan.outputs.build != 'true' ||
            (needs.install.result == 'success' && needs.update.result == 'success' &&
-            needs.image.result == 'success')) }}
+            needs.image.result == 'success' && needs.distribution.result == 'success')) }}
 
     permissions:
       contents: write
@@ -231,3 +240,26 @@ jobs:
 
     secrets:
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+
+  # A stable release updates the package managers: a pull request for the tap and the bucket,
+  # and the AUR and winget once their secrets exist.
+  channels:
+    name: Channels
+    needs: [plan, publish]
+    if: >-
+      ${{ !cancelled() && needs.publish.result == 'success' &&
+          needs.plan.outputs.publish == 'true' && needs.plan.outputs.release == 'true' &&
+          needs.plan.outputs.prerelease != 'true' }}
+
+    permissions:
+      contents: write
+      pull-requests: write
+
+    uses: ./.github/workflows/channels.yml
+
+    with:
+      version: ${{ needs.plan.outputs.version }}
+
+    secrets:
+      AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}

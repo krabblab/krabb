@@ -87,7 +87,24 @@ class MainTests(unittest.TestCase):
                 mock.patch('builtins.print') as printed:
             self.assertEqual(changes.main([]), 0)
 
-        printed.assert_called_once_with('code=true\npackages=\ncargo=--workspace')
+        printed.assert_called_once_with(
+            'code=true\npackages=\ncargo=--workspace\ndistribution=true',
+        )
+
+    def test_package_manager_builds_run_only_when_their_files_change(self):
+        for changed, expected in [
+            (['krabb-core/src/lib.rs'], 'distribution=false'),
+            (['krabb-distribution/nix/package.nix'], 'distribution=true'),
+            (['flake.nix'], 'distribution=true'),
+        ]:
+            with mock.patch.dict('os.environ', {}, clear=True), \
+                    mock.patch.object(changes, 'changes', return_value=changed), \
+                    mock.patch.object(changes, 'workspace',
+                                      return_value=({'krabb-core': 'krabb-core'}, {})), \
+                    mock.patch('builtins.print') as printed:
+                self.assertEqual(changes.main(['HEAD^1']), 0)
+
+            self.assertIn(expected, printed.call_args.args[0])
 
     def test_cargo_flags_follow_the_selection(self):
         self.assertEqual(changes.cargo(None), '--workspace')

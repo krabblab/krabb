@@ -2,12 +2,14 @@
 """Select the workspace packages that a change can affect, so CI tests only those.
 
 changes.py [--local] [BASE]
-    Compare BASE with HEAD and print `code`, `packages`, and `cargo` as GitHub outputs (to
+    Compare BASE with HEAD and print `code`, `packages`, `cargo`, and `distribution` as
+    GitHub outputs (to
     $GITHUB_OUTPUT when it is set). `code=false` means only documentation or assets
     changed. `packages` is a JSON array of the changed packages and every package that
     depends on them, or empty when every package must run. `cargo` holds the matching
-    Cargo selection: `-p` flags, `--workspace`, or nothing when no code changed. Without
-    BASE, every package runs.
+    Cargo selection: `-p` flags, `--workspace`, or nothing when no code changed.
+    `distribution=true` means the package manager files changed, so their builds run. Without
+    BASE, every package and every build runs.
 
     With --local, compare the working tree, including staged, unstaged, and new files,
     with the merge base of BASE and HEAD, for checks before a commit or push.
@@ -30,6 +32,12 @@ INERT_DIRECTORIES = (
 
 INERT_ROOT = {'LICENSE', 'NOTICE', 'CITATION.cff'}
 INERT_NAMES = {'README.md', 'AGENTS.md', 'AGENTS.reference.md', 'CHANGELOG.md'}
+
+# The package manager files, whose builds run only when they change.
+DISTRIBUTION = (
+    'flake.nix', 'flake.lock', 'Formula/', 'bucket/', 'krabb-distribution/',
+    'krabb-scripts/channels.py', '.github/workflows/distribution.yml',
+)
 
 # The runtime's tests read every official plugin manifest.
 MANIFEST = 'krabb-plugin.toml'
@@ -158,9 +166,12 @@ def main(arguments):
         return 2
 
     packages = None
+    distribution = True
 
     if arguments:
-        packages = select(changes(arguments[0], local), *workspace())
+        changed = changes(arguments[0], local)
+        packages = select(changed, *workspace())
+        distribution = any(path.startswith(DISTRIBUTION) for path in changed)
 
     code = packages != []
 
@@ -168,6 +179,7 @@ def main(arguments):
         f'code={str(code).lower()}',
         f'packages={json.dumps(packages) if packages else ""}',
         f'cargo={cargo(packages)}',
+        f'distribution={str(distribution).lower()}',
     ]
 
     target = os.environ.get('GITHUB_OUTPUT')

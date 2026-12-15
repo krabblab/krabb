@@ -1,0 +1,194 @@
+name: Channels
+
+# Called by Release after a stable release publishes, or run by hand to retry: renders the
+# package manager files for the release and proposes them to main, then updates the AUR and
+# winget when their secrets exist. Without a secret, that channel is skipped with a notice.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "The stable Krabb version that was released"
+        required: true
+        type: string
+
+    secrets:
+      AUR_SSH_KEY:
+        required: false
+
+      WINGET_TOKEN:
+        required: false
+
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The stable Krabb version that was released"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    name: Render
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Render The Files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KRABB_VERSION: ${{ inputs.version }}
+
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$KRABB_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version '$KRABB_VERSION' is not a stable release version."
+            exit 1
+          fi
+
+          gh release download "v$KRABB_VERSION" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
+
+          source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/archive/refs/tags/v$KRABB_VERSION.tar.gz"
+          digest=$(curl -fsSL --retry 3 "$source" | sha256sum | cut -d ' ' -f 1)
+
+          python3 krabb-scripts/channels.py "$KRABB_VERSION" "$RUNNER_TEMP/SHA256SUMS" "$digest"
+
+      - name: Upload The Files
+        uses: actions/upload-artifact@v7
+
+        with:
+          name: krabb-channels
+          retention-days: 7
+          include-hidden-files: true
+
+          path: |
+            Formula/
+            bucket/
+            krabb-distribution/aur/
+            krabb-distribution/winget/
+
+      # The tap and the bucket read main, so the update reaches people once the owner merges it.
+      - name: Propose The Update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KRABB_VERSION: ${{ inputs.version }}
+
+        run: |
+          set -euo pipefail
+
+          if git diff --quiet; then
+            echo "The package manager files already name Krabb $KRABB_VERSION."
+            exit 0
+          fi
+
+          branch="channels/v$KRABB_VERSION"
+          git switch -q -c "$branch"
+          git add -A
+
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -qm "chore: package managers install krabb $KRABB_VERSION"
+
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push -q "$remote" "$branch"
+
+          body="Updates the Homebrew formula, the Scoop manifest, the winget manifests, and the"
+          body+=" AUR packages to Krabb $KRABB_VERSION, as krabb-scripts/channels.py renders them."
+
+          gh pr create --base main --head "$branch" --body "$body" \
+            --title "chore: package managers install krabb $KRABB_VERSION"
+
+  aur:
+    name: AUR
+    needs: render
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download The Files
+        uses: actions/download-artifact@v8
+
+        with:
+          name: krabb-channels
+
+      # The first push creates each package on the AUR.
+      - name: Push The Packages
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+          KRABB_VERSION: ${{ inputs.version }}
+
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$AUR_SSH_KEY" ]]; then
+            echo "::notice title=AUR skipped::The AUR_SSH_KEY secret is not set."
+            exit 0
+          fi
+
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          trap 'rm -f ~/.ssh/aur' EXIT
+          ssh-keyscan -t ed25519 aur.archlinux.org >> ~/.ssh/known_hosts 2> /dev/null
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur -o IdentitiesOnly=yes"
+
+          for package in krabb krabb-bin; do
+            git clone -q "ssh://aur@aur.archlinux.org/$package.git" "$RUNNER_TEMP/$package"
+            cp "krabb-distribution/aur/$package"/{PKGBUILD,.SRCINFO} "$RUNNER_TEMP/$package/"
+
+            cd "$RUNNER_TEMP/$package"
+            git add PKGBUILD .SRCINFO
+
+            if git diff --cached --quiet; then
+              echo "$package already builds Krabb $KRABB_VERSION."
+            else
+              git -c user.name='github-actions[bot]' \
+                -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+                commit -qm "Krabb $KRABB_VERSION"
+              git push -q origin HEAD:master
+            fi
+
+            cd "$GITHUB_WORKSPACE"
+          done
+
+  winget:
+    name: winget
+    needs: render
+    runs-on: windows-latest
+
+    steps:
+      - name: Download The Files
+        uses: actions/download-artifact@v8
+
+        with:
+          name: krabb-channels
+
+      # wingetcreate opens the pull request on winget-pkgs from the token owner's fork.
+      - name: Submit The Manifests
+        shell: pwsh
+
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          if (-not $env:WINGET_TOKEN) {
+            Write-Output "::notice title=winget skipped::The WINGET_TOKEN secret is not set."
+            exit 0
+          }
+
+          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
+          .\wingetcreate.exe submit --token $env:WINGET_TOKEN krabb-distribution/winget
