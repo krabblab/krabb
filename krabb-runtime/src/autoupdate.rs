@@ -38,9 +38,9 @@ pub(crate) async fn run_loop(
     sessions: Arc<Mutex<state::Store>>,
     stop: Arc<crate::Stop>,
 ) {
-    let during = Arc::clone(&stop);
+    let signal = Arc::clone(&stop);
 
-    paced(stop, move || tick(&home, &sessions, &during, crate::now())).await;
+    paced(stop, move || tick(&home, &sessions, &signal, crate::now())).await;
 }
 
 /// Runs PASS, then sleeps for the seconds it returns, until STOP.
@@ -52,14 +52,20 @@ async fn paced(stop: Arc<crate::Stop>, pass: impl Fn() -> u64 + Send + Sync + 's
     let mut first = true;
 
     loop {
-        let next = Arc::clone(&pass);
+        // A pass on a daemon that is already stopping would only post notices and check the
+        // network while plugins shut down.
+        if stop.is_signaled() {
+            return;
+        }
 
-        // A release check waits on the network and cannot be interrupted, so a stop leaves it to
+        let pass = Arc::clone(&pass);
+
+        // A pass may wait on a release check, which cannot be interrupted, so a stop leaves it to
         // finish on its own instead of holding the daemon until the check returns.
         let wait = tokio::select! {
             _ = stop.notified() => return,
 
-            wait = tokio::task::spawn_blocking(move || next()) => wait.unwrap_or(NAP),
+            wait = tokio::task::spawn_blocking(move || pass()) => wait.unwrap_or(NAP),
         };
 
         let wait = if first { wait.min(SETTLE) } else { wait };

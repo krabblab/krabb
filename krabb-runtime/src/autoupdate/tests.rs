@@ -307,3 +307,20 @@ async fn a_stop_never_waits_for_a_release_check() {
 
     stopped.expect("the loop waited for the check").unwrap();
 }
+
+#[tokio::test]
+async fn a_stopped_daemon_starts_no_pass() {
+    let stop = Arc::new(crate::Stop::new());
+    let passes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&passes);
+
+    stop.signal();
+
+    paced(stop, move || {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        NAP
+    })
+    .await;
+
+    assert_eq!(passes.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
