@@ -94,6 +94,7 @@ mod live;
 mod locks;
 pub(crate) mod logging;
 mod logon;
+mod managed;
 mod manifest;
 mod media;
 mod messaging;

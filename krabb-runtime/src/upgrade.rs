@@ -148,6 +148,10 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
         return crate::autoupdate::command::control(root, control, json);
     }
 
+    if let Some(manager) = crate::managed::current() {
+        return Err(manager.refusal().into());
+    }
+
     ensure_real_directory(root)?;
 
     // Moving the home back leaves the service naming the folder it moves from, until the
