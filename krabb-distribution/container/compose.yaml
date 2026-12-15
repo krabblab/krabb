@@ -17,6 +17,12 @@ services:
     tmpfs:
       - /tmp
 
+    # Krabb needs no capabilities, and nothing inside may gain privileges it did not start with.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
     volumes:
       - home:/data
 

@@ -210,7 +210,7 @@ jobs:
 
   # A published Krabb release publishes its image and Helm chart, after the same test.
   publish-image:
-    name: Image
+    name: Publish Image
     needs: [plan, package, publish]
     if: >-
       ${{ !cancelled() && needs.publish.result == 'success' &&

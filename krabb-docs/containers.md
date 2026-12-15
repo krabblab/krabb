@@ -27,7 +27,7 @@ upgrades.
 | User | `krabb`, UID and GID `10001`, never root. |
 | Root filesystem | Works read-only. Only `/data` and `/tmp` need to be writable. |
 | Home | `/data`, a volume. |
-| Build | Reproducible: the same release always builds the same image. |
+| Build | Reproducible, from a pinned base and pinned packages. |
 
 Tags follow the install [channels](installation.md):
 
@@ -76,6 +76,7 @@ read-only root, and a `/tmp` of its own.
 
 ```sh
 docker run -d --name krabb --read-only --tmpfs /tmp -v krabb-home:/data \
+    --cap-drop ALL --security-opt no-new-privileges \
     --stop-timeout 60 --restart unless-stopped ghcr.io/krabblab/krabb:stable
 docker exec -it krabb krabb init home provider preset hatch channel
 docker restart krabb
@@ -160,6 +161,7 @@ you start with `docker exec`.
 
 ```sh
 docker run -d --name krabb --read-only --tmpfs /tmp -v krabb-home:/data \
+    --cap-drop ALL --security-opt no-new-privileges \
     -v ./telegram-token:/run/secrets/telegram:ro \
     -e KRABB_TELEGRAM_TOKEN_FILE=/run/secrets/telegram ghcr.io/krabblab/krabb:stable
 ```
@@ -194,6 +196,9 @@ The Helm chart keeps them inside the cluster unless you turn on `ingress.enabled
   ```sh
   docker compose pull && docker compose up -d
   ```
+
+  The quadlet follows its tag on its own once you run
+  `systemctl --user enable --now podman-auto-update.timer`.
 
 - **Back up** with Krabb's own backup, which stays inside the home volume. Copy it out to keep
   it elsewhere.

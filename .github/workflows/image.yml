@@ -131,10 +131,13 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # Two builds from scratch must match byte for byte, or the image is not reproducible.
-      # Attestations record when and how each build ran, so they are left out here. Pull
+      # Attestations record when and how each build ran, so they are left out here. It runs
+      # once per image: for a release in its test, and for a branch before it publishes. Pull
       # requests skip it, because each build from scratch reads the slow Debian snapshot.
       - name: Build Twice And Compare
-        if: inputs.publish || inputs.source == 'release'
+        if: >-
+          (inputs.source == 'release' && !inputs.publish) ||
+          (inputs.source == 'build' && inputs.publish)
         run: |
           set -euo pipefail
 

@@ -15,10 +15,12 @@ AutoUpdate=registry
 
 ReadOnly=true
 Tmpfs=/tmp
+DropCapability=all
+NoNewPrivileges=true
 Volume=krabb-home:/data
 
 # Settings that are not secret, one per line, such as:
-# Environment=KRABB_LOG=debug
+# Environment=TZ=Europe/Rome
 
 # Keys come from Podman secrets, so their values never sit in this file. Create one with
 # `printf '%s' "$TOKEN" | podman secret create krabb-telegram-token -`, then name it here.

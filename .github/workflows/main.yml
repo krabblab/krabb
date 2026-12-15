@@ -146,7 +146,7 @@ jobs:
 
   # Pushes to main and next publish their image under the branch's name, after the same test.
   publish-image:
-    name: Image
+    name: Publish Image
     needs: build
     if: github.event_name == 'push'
 
