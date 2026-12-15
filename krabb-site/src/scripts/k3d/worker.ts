@@ -25,9 +25,11 @@ uniform float shade;
 uniform float sweep;
 uniform float pixel;
 uniform float fillet;
+uniform float pinch;
 out vec4 color;
 
 const vec2 center = vec2(105.0, 100.0);
+const vec2 joint = vec2(78.0, 100.0);
 const float away = 343.4;
 const vec3 base = vec3(1.0, 0.435, 0.173);
 
@@ -36,6 +38,14 @@ float segment(vec2 p, vec2 a, vec2 b, float r) {
     vec2 ba = b - a;
     float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
     return length(pa - ba * h) - r;
+}
+
+// P seen from an arm turned by ANGLE around the joint, which turns the arm itself by ANGLE.
+vec2 arm(vec2 p, float angle) {
+    float c = cos(angle);
+    float s = sin(angle);
+    vec2 d = p - joint;
+    return joint + vec2(c * d.x + s * d.y, c * d.y - s * d.x);
 }
 
 // A smooth minimum fills the corner where the arms meet the stem with a fillet.
@@ -47,8 +57,10 @@ float blend(float a, float b, float k) {
 float mark(vec2 p) {
     p += center;
     float stem = segment(p, vec2(55.0, 43.0), vec2(55.0, 157.0), 15.0);
-    float upper = min(segment(p, vec2(78.0, 100.0), vec2(136.0, 42.0), 13.0), segment(p, vec2(136.0, 42.0), vec2(160.0, 70.0), 13.0));
-    float lower = min(segment(p, vec2(78.0, 100.0), vec2(136.0, 158.0), 13.0), segment(p, vec2(136.0, 158.0), vec2(160.0, 130.0), 13.0));
+    vec2 u = arm(p, -pinch);
+    vec2 l = arm(p, pinch);
+    float upper = min(segment(u, vec2(78.0, 100.0), vec2(136.0, 42.0), 13.0), segment(u, vec2(136.0, 42.0), vec2(160.0, 70.0), 13.0));
+    float lower = min(segment(l, vec2(78.0, 100.0), vec2(136.0, 158.0), 13.0), segment(l, vec2(136.0, 158.0), vec2(160.0, 130.0), 13.0));
     return blend(stem, min(upper, lower), max(fillet, 0.001));
 }
 
@@ -74,8 +86,9 @@ void main() {
     vec3 origin = eye * turn;
     vec3 heading = ray * turn;
 
-    // Clip the ray to the K's box first: most of the canvas is empty and costs nothing.
-    vec3 box = vec3(70.5, 75.0, depth + 1.0);
+    // Clip the ray to the K's box first: most of the canvas is empty and costs nothing. It is
+    // taller than the mark at rest, so an open arm still fits.
+    vec3 box = vec3(70.5, 81.0, depth + 1.0);
     vec3 inverse = 1.0 / heading;
     vec3 near = (vec3(2.5, 0.0, 0.0) - box - origin) * inverse;
     vec3 far = (vec3(2.5, 0.0, 0.0) + box - origin) * inverse;
@@ -153,6 +166,28 @@ const fullFillet = 12;
 const sweepTime = 450;
 const growStart = 250;
 const growTime = 700;
+
+// The arms' pinch at the flat marks' tempo, though it starts once the K has grown rather than in
+// step with them: the fraction of the beat and the lower arm's angle in degrees there, as the
+// CSS keyframes have it. The upper arm mirrors the lower one.
+const beat = 4000;
+const pinchKeys: [number, number][] = [[0, 0], [0.78, 0], [0.86, 9], [0.92, -2], [1, 0]];
+
+/** The lower arm's angle in radians AFTER milliseconds into the pinch, which starts at rest. */
+function pinchAt(after: number): number {
+    if (after <= 0) {
+        return 0;
+    }
+
+    const at = (after % beat) / beat;
+    const index = pinchKeys.findIndex(([key]) => key > at);
+    const [fromAt, from] = pinchKeys[index - 1] ?? [0, 0];
+    const [toAt, to] = pinchKeys[index] ?? [1, 0];
+    const x = (at - fromAt) / (toAt - fromAt);
+    const smooth = x * x * (3 - 2 * x);
+
+    return ((from + (to - from) * smooth) * Math.PI) / 180;
+}
 
 const ease = (x: number): number => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2);
 const clamp = (x: number): number => Math.min(1, Math.max(0, x));
@@ -272,6 +307,7 @@ const render = (time: number, elapsed: number): void => {
     gl.uniform1f(uniform('depth'), flatDepth + (fullDepth - flatDepth) * grown);
     gl.uniform1f(uniform('shade'), grown);
     gl.uniform1f(uniform('fillet'), fullFillet * grown);
+    gl.uniform1f(uniform('pinch'), pinchAt(elapsed - growStart - growTime));
     gl.uniform1f(uniform('sweep'), elapsed > 0 && elapsed < sweepTime ? sweep : -1);
     gl.uniformMatrix3fv(uniform('turn'), false, turnMatrix(pitch - reveal * 0.35, yaw - reveal));
     gl.clearColor(0, 0, 0, 0);

@@ -21,6 +21,8 @@ export interface SiteConfig {
     url: string;
     locale: string;
     repo: string;
+    /** The Krabblab organization on GitHub, where the open collective works in the open. */
+    org: string;
     branch: string;
     /** The branch the coming minor release grows on; its docs show as Next. */
     next: string;
@@ -46,6 +48,7 @@ export const site = {
     url: 'https://krabb.sh',
     locale: 'en_US',
     repo,
+    org: 'https://github.com/krabblab',
     branch: 'main',
     next: 'next',
 
