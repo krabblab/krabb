@@ -129,7 +129,11 @@ and scheduled updates only report new releases.
 The `.deb` and `.rpm` files are on each release's page on
 [GitHub Releases](https://github.com/krabblab/krabb/releases), for `amd64` (`x86_64`) and
 `arm64` (`aarch64`). No package sets up a service: run
-`krabb service install` after setup, as for any install. To run Krabb in Docker, Podman, or
+`krabb service install` after setup, as for any install. The service keeps running the
+version it started with until it restarts, so after the manager updates Krabb, run
+`krabb service restart`; `krabb status` says when the running daemon is an older build.
+Krabb saves a recovery point before it moves your home to a newer layout, and an older
+Krabb refuses a home it cannot read instead of changing it. To run Krabb in Docker, Podman, or
 Kubernetes instead, see [Containers](containers.md).
 
 ### Manual Download

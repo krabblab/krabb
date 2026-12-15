@@ -701,6 +701,12 @@ pub(crate) fn daemon_executable() -> std::io::Result<PathBuf> {
 
     let sibling = current.parent().unwrap_or(Path::new(".")).join(name);
 
+    // A package manager replaces its versioned folder on upgrade, so the service names the
+    // link it keeps on PATH.
+    if sibling.is_file() && crate::managed::current().is_some() {
+        return Ok(crate::managed::lasting(&sibling));
+    }
+
     if sibling.is_file() {
         return Ok(sibling);
     }

@@ -79,6 +79,25 @@ pub(crate) fn current() -> Option<Manager> {
     in_folder(executable.parent()?)
 }
 
+/// A path to BINARY that survives the manager's upgrades. Homebrew, Nix, and Scoop keep each
+/// version in its own folder, which the next upgrade removes, and link the current one onto
+/// PATH, so a service runs the link that leads to BINARY instead of BINARY itself.
+pub(crate) fn lasting(binary: &Path) -> std::path::PathBuf {
+    lasting_on(binary, &std::env::var_os("PATH").unwrap_or_default())
+}
+
+/// [`lasting`], searching the folders in PATH.
+fn lasting_on(binary: &Path, path: &std::ffi::OsStr) -> std::path::PathBuf {
+    let (Some(name), Ok(target)) = (binary.file_name(), std::fs::canonicalize(binary)) else {
+        return binary.to_owned();
+    };
+
+    std::env::split_paths(path)
+        .map(|folder| folder.join(name))
+        .find(|link| std::fs::canonicalize(link).is_ok_and(|resolved| resolved == target))
+        .unwrap_or_else(|| binary.to_owned())
+}
+
 /// Cargo installs into `<root>/bin` and records what it installed in `<root>/.crates2.json`.
 fn cargo_installed(folder: &Path) -> bool {
     let Some(root) = folder.parent().filter(|_| folder.ends_with("bin")) else {
@@ -154,6 +173,30 @@ mod tests {
 
         assert!(winget_installed(&winget));
         assert!(!winget_installed(&bin));
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn services_run_the_link_on_path_that_outlives_an_upgrade() {
+        let root = super::super::temp("krabb-managed-link").unwrap();
+        let cellar = root.join("Cellar/krabb/0.2.0/bin");
+        let linked = root.join("bin");
+
+        fs::create_dir_all(&cellar).unwrap();
+        fs::create_dir_all(&linked).unwrap();
+        fs::write(cellar.join("krabb-daemon"), b"daemon").unwrap();
+
+        let daemon = cellar.join("krabb-daemon");
+
+        let path = std::env::join_paths([root.join("elsewhere"), linked.clone()]).unwrap();
+
+        assert_eq!(lasting_on(&daemon, &path), daemon);
+
+        std::os::unix::fs::symlink(&daemon, linked.join("krabb-daemon")).unwrap();
+
+        assert_eq!(lasting_on(&daemon, &path), linked.join("krabb-daemon"));
 
         let _ = fs::remove_dir_all(root);
     }
