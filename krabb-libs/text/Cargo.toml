@@ -1,11 +1,15 @@
 [package]
-name = "krabb-text"
+name = "krabb-libs-text-zmmzf54v"
 description = "Bounded text parsing and formatting primitives for Krabb channels and clients"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish = false
+repository.workspace = true
+
+[lib]
+name = "krabb_text"
+path = "src/lib.rs"
 
 [dependencies]
 pulldown-cmark = { version = "0.13", default-features = false }

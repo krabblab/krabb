@@ -12,9 +12,12 @@ changes = importlib.util.module_from_spec(SPEC)
 
 SPEC.loader.exec_module(changes)
 
+RUNTIME = changes.MANIFEST_READER
+CORE = 'krabb-core-zmmzf54v'
+
 MEMBERS = {
     'krabb-core': 'krabb-core',
-    'krabb-runtime': 'krabb-runtime',
+    RUNTIME: 'krabb-runtime',
     'krabb': 'krabb',
     'krabb-http': 'krabb-libs/http',
     'krabb-plugin-slack': 'krabb-plugins/channels/slack',
@@ -24,8 +27,8 @@ MEMBERS = {
 DEPENDENCIES = {
     'krabb-core': set(),
     'krabb-http': {'krabb-core'},
-    'krabb-runtime': {'krabb-core'},
-    'krabb': {'krabb-runtime'},
+    RUNTIME: {'krabb-core'},
+    'krabb': {RUNTIME},
     'krabb-plugin-slack': {'krabb-core', 'krabb-http'},
     'krabb-plugin-tools': {'krabb-core'},
 }
@@ -49,7 +52,7 @@ class SelectTests(unittest.TestCase):
         ), [])
 
     def test_a_package_selects_itself_and_its_dependents(self):
-        self.assertEqual(select('krabb-runtime/src/daemon.rs'), ['krabb', 'krabb-runtime'])
+        self.assertEqual(select('krabb-runtime/src/daemon.rs'), ['krabb', RUNTIME])
         self.assertEqual(select('krabb-libs/http/src/lib.rs'), ['krabb-http', 'krabb-plugin-slack'])
         self.assertEqual(select('krabb-core/src/lib.rs'), sorted(MEMBERS))
 
@@ -59,11 +62,11 @@ class SelectTests(unittest.TestCase):
     def test_a_plugin_manifest_also_selects_the_runtime_that_reads_it(self):
         self.assertEqual(
             select('krabb-plugins/channels/slack/krabb-plugin.toml'),
-            ['krabb', 'krabb-plugin-slack', 'krabb-runtime'],
+            ['krabb', 'krabb-plugin-slack', RUNTIME],
         )
 
     def test_markdown_that_a_crate_compiles_is_code(self):
-        self.assertEqual(select('krabb-runtime/src/templates/KRAB.md'), ['krabb', 'krabb-runtime'])
+        self.assertEqual(select('krabb-runtime/src/templates/KRAB.md'), ['krabb', RUNTIME])
 
     def test_shared_files_select_every_package(self):
         for path in (
@@ -132,7 +135,7 @@ class MainTests(unittest.TestCase):
         members, dependencies = changes.workspace()
 
         self.assertEqual(members['krabb-plugin-slack'], 'krabb-plugins/channels/slack')
-        self.assertIn('krabb-core', dependencies['krabb-runtime'])
+        self.assertIn(CORE, dependencies[RUNTIME])
 
 
 if __name__ == '__main__':

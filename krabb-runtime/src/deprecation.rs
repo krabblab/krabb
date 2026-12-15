@@ -10,8 +10,10 @@ pub(crate) struct Bridge {
 }
 
 /// Every bridge in the code; DEPRECATIONS.md lists the same ones.
-pub(crate) const BRIDGES: &[Bridge] =
-    &[Bridge { what: "The `mainline` channel name", removed_in: "0.3.0" }];
+pub(crate) const BRIDGES: &[Bridge] = &[
+    Bridge { what: "The `mainline` channel name", removed_in: "0.3.0" },
+    Bridge { what: "The empty `krabb-daemon` package for source builds", removed_in: "0.3.0" },
+];
 
 mod tests {
     use super::*;

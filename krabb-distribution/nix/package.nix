@@ -29,8 +29,6 @@ rustPlatform.buildRustPackage {
   cargoBuildFlags = [
     "-p"
     "krabb"
-    "-p"
-    "krabb-daemon"
   ];
 
   # The workspace tests run in Krabb's own CI; this build only packages the binaries.

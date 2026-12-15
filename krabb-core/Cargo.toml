@@ -1,12 +1,16 @@
 [package]
-name = "krabb-core"
+name = "krabb-core-zmmzf54v"
 description = "Small, provider-neutral agent kernel and plugin protocol"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
-publish = false
+repository.workspace = true
+
+[lib]
+name = "krabb_core"
+path = "src/lib.rs"
 
 [dependencies]
 serde.workspace = true
@@ -15,11 +19,11 @@ thiserror.workspace = true
 tokio.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-krabb-process = { path = "../krabb-libs/process" }
+krabb-process.workspace = true
 rustix = { version = "1.1.4", default-features = false, features = ["process", "std"] }
 
 [target.'cfg(windows)'.dependencies]
-krabb-process = { path = "../krabb-libs/process" }
+krabb-process.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

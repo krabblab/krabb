@@ -109,6 +109,29 @@ Krabb's Windows build is not code-signed yet, so Windows 11's Smart App Control 
 and the installer stops on a PC where it is on. Use Krabb in WSL with the Linux command
 above, or on a PC where Smart App Control is off (Windows Security, App & browser control).
 
+### Package Managers
+
+Each stable release also reaches these package managers. A package manager's Krabb updates
+through that manager, so `krabb update` names its command instead of replacing the binaries,
+and scheduled updates only report new releases.
+
+| Manager | Install | Update |
+| --- | --- | --- |
+| Homebrew (macOS, Linux) | `brew tap krabblab/krabb https://github.com/krabblab/krabb`, then `brew install krabblab/krabb/krabb` | `brew upgrade krabb` |
+| Scoop (Windows) | `scoop bucket add krabb https://github.com/krabblab/krabb`, then `scoop install krabb/krabb` | `scoop update krabb` |
+| winget (Windows) | `winget install Krabblab.Krabb` | `winget upgrade Krabblab.Krabb` |
+| AUR (Arch Linux) | `krabb-bin`, or `krabb` to build it, with your AUR helper | Your AUR helper |
+| Nix | `nix profile install github:krabblab/krabb` | `nix profile upgrade krabb` |
+| Cargo | `cargo install krabb --locked`, or `cargo binstall krabb` for the release build | The same command |
+| Debian, Ubuntu | `sudo apt install ./krabb_<version>_<arch>.deb` from the release | The next release's `.deb` |
+| Fedora, RHEL, openSUSE | `sudo dnf install ./krabb-<version>-1.<arch>.rpm` from the release | The next release's `.rpm` |
+
+The `.deb` and `.rpm` files are on each release's page on
+[GitHub Releases](https://github.com/krabblab/krabb/releases), for `amd64` (`x86_64`) and
+`arm64` (`aarch64`). No package sets up a service: run
+`krabb service install` after setup, as for any install. To run Krabb in Docker, Podman, or
+Kubernetes instead, see [Containers](containers.md).
+
 ### Manual Download
 
 To install without running a script, download the archive for your platform from

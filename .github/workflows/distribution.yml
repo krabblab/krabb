@@ -1,7 +1,7 @@
 name: Distribution
 
-# Builds Krabb the way the package managers do, on their own systems: Nix from the flake, on
-# pull requests that change the package manager files and before every release.
+# Builds Krabb the way the package managers do: Nix from the flake, and Cargo from the crates
+# as crates.io would serve them, on pull requests that change those files and before releases.
 
 on:
   workflow_call:
@@ -35,3 +35,43 @@ jobs:
           ./result/bin/krabb --version | grep -qF "$version"
           test -x ./result/bin/krabb-daemon
           grep -qF '"by": "Nix"' ./result/share/krabb/krabb.managed
+
+  # What `cargo install krabb` gets: each crate as crates.io would serve it, built on its own.
+  cargo:
+    name: Cargo
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+        with:
+          persist-credentials: false
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100
+
+        with:
+          toolchain: "1.100"
+
+      - name: Package The Crates
+        run: |
+          set -euo pipefail
+          crates=$(cargo metadata --no-deps --format-version 1 --locked |
+            jq -r '.packages[] | select(.publish == null) | "-p " + .name')
+          # shellcheck disable=SC2086
+          cargo package --locked $crates
+
+      - name: Install From Source
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/cargo"
+          cargo install --locked --path krabb --root "$root"
+          "$root/bin/krabb" --version | grep -qF "$(bash krabb-scripts/version.sh)"
+          test -x "$root/bin/krabb-daemon"
+
+          # Cargo owns these binaries, so `krabb update` names Cargo instead of replacing them.
+          export KRABB_HOME="$RUNNER_TEMP/home"
+          output=$("$root/bin/krabb" update 2>&1 || true)
+          grep -qF 'Cargo manages this Krabb.' <<<"$output" || { echo "$output"; exit 1; }

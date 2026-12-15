@@ -3,20 +3,19 @@ set -euo pipefail
 
 packages=(
     krabb
-    krabb-core
-    krabb-bridge
+    krabb-core-zmmzf54v
+    krabb-libs-bridge-zmmzf54v
     krabb-desktop
-    krabb-log
+    krabb-libs-log-zmmzf54v
     krabb-openai
-    krabb-date
+    krabb-libs-date-zmmzf54v
     krabb-http
     krabb-webhook
-    krabb-text
-    krabb-file
-    krabb-migrations
-    krabb-process
-    krabb-runtime
-    krabb-daemon
+    krabb-libs-text-zmmzf54v
+    krabb-libs-file-zmmzf54v
+    krabb-libs-migrations-zmmzf54v
+    krabb-libs-process-zmmzf54v
+    krabb-runtime-zmmzf54v
     krabb-plugin-anthropic
     krabb-plugin-acp
     krabb-plugin-a2a
@@ -47,12 +46,12 @@ packages=(
     krabb-test
 )
 
+# Each package runs after the ones it depends on, so the runtime runs before krabb.
 platform_packages=(
+    krabb-core-zmmzf54v
+    krabb-libs-file-zmmzf54v
+    krabb-runtime-zmmzf54v
     krabb
-    krabb-core
-    krabb-file
-    krabb-runtime
-    krabb-daemon
 )
 
 coverage_profile=${1:-full}
@@ -125,7 +124,7 @@ for package in "${packages[@]}"; do
     printf '[coverage] %s\n' "$package"
 
     threshold=$package_threshold
-    if [[ "$package" == krabb-runtime ]]; then
+    if [[ "$package" == krabb-runtime-zmmzf54v ]]; then
         threshold=$runtime_threshold
     fi
 

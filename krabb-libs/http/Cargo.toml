@@ -9,7 +9,7 @@ authors.workspace = true
 publish = false
 
 [dependencies]
-krabb-core = { path = "../../krabb-core" }
+krabb-core.workspace = true
 krabb-date.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true

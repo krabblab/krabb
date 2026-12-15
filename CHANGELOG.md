@@ -13,6 +13,7 @@ Semantic Versioning.
 - Krabb can update itself in a maintenance window you choose.
 - Talk to Krabb on LINE, in private chats and groups.
 - Run Krabb with Docker, Podman, Compose, or Kubernetes from the official image.
+- Install Krabb with Homebrew, Scoop, winget, the AUR, Nix, Cargo, or a `.deb` or `.rpm`.
 
 ### Changed
 

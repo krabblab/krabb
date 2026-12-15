@@ -41,7 +41,7 @@ DISTRIBUTION = (
 
 # The runtime's tests read every official plugin manifest.
 MANIFEST = 'krabb-plugin.toml'
-MANIFEST_READER = 'krabb-runtime'
+MANIFEST_READER = 'krabb-runtime-zmmzf54v'
 
 
 def inert(path):
