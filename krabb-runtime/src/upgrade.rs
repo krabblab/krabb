@@ -62,7 +62,7 @@ pub(super) struct Options {
     /// The branch an installer of the retired edge channel names, read to map its channel.
     #[arg(long, hide = true, requires = "adopt")]
     branch: Option<String>,
-    /// The clone a mainline or next installer built from, which Krabb keeps.
+    /// The clone a main or next installer built from, which Krabb keeps.
     #[arg(long, hide = true, value_name = "DIRECTORY", requires = "adopt")]
     source: Option<PathBuf>,
     #[arg(short, long, help = "Apply without a confirmation prompt.")]
@@ -423,7 +423,7 @@ async fn update(
     install(root, version, None, run, json).await
 }
 
-/// Moves a mainline or next installation to the newest commit of its branch that builds on the
+/// Moves a main or next installation to the newest commit of its branch that builds on the
 /// installed one, building Krabb and its plugins from it.
 async fn update_from_source(
     root: &Path,

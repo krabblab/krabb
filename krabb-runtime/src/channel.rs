@@ -1,11 +1,12 @@
 //! The release channel an installation follows: stable and unstable take published releases,
-//! while mainline and next build the `main` and `next` branches on this machine.
+//! while main and next build the `main` and `next` branches on this machine.
 //!
 //! The installer records the channel beside the binaries, so it belongs to the installation and
 //! survives updates, which replace only the binaries. An installation from before the record
 //! follows the channel its version implies. Channels never mix: stable and unstable switch
-//! between each other with `krabb update`, while mainline and next, which build from a clone, are
-//! left only by reinstalling. The retired edge channel reads as mainline or next by its branch.
+//! between each other with `krabb update`, while main and next, which build from a clone, are
+//! left only by reinstalling. The retired edge channel reads as main or next by its branch, and
+//! main's old name, mainline, still reads as main.
 
 use std::path::{Path, PathBuf};
 
@@ -30,7 +31,7 @@ pub(crate) enum Channel {
     /// The newest release, release candidate or stable.
     Unstable,
     /// Builds of `main`, the current release line, made on this machine.
-    Mainline,
+    Main,
     /// Builds of `next`, the coming release, made on this machine.
     Next,
 }
@@ -40,18 +41,21 @@ impl Channel {
         match self {
             Self::Stable => "stable",
             Self::Unstable => "unstable",
-            Self::Mainline => "mainline",
+            Self::Main => "main",
             Self::Next => "next",
         }
     }
 
     /// The channel NAME means. The retired edge channel built any branch, so it reads by
-    /// BRANCH: `main` as mainline and `next` as next; any other branch has no channel now.
+    /// BRANCH: `main` as main and `next` as next; any other branch has no channel now.
     pub(crate) fn named(name: &str, branch: Option<&str>) -> Option<Self> {
+        #[allow(deprecated)]
+        let name = renamed(name);
+
         match (name, branch) {
             ("stable", None) => Some(Self::Stable),
             ("unstable", None) => Some(Self::Unstable),
-            ("mainline", None) | ("edge", Some("main")) => Some(Self::Mainline),
+            ("main", None) | ("edge", Some("main")) => Some(Self::Main),
             ("next", None) | ("edge", Some("next")) => Some(Self::Next),
             _ => None,
         }
@@ -60,7 +64,7 @@ impl Channel {
     /// The branch a channel builds on this machine; published channels build none.
     pub(crate) fn branch(self) -> Option<&'static str> {
         match self {
-            Self::Mainline => Some("main"),
+            Self::Main => Some("main"),
             Self::Next => Some("next"),
             Self::Stable | Self::Unstable => None,
         }
@@ -76,6 +80,14 @@ impl Channel {
         self != Self::Stable
     }
 }
+
+/// The current name of a channel NAME names. Main was called mainline until 0.2.
+#[deprecated(since = "0.2.0", note = "the mainline channel is called main")]
+fn renamed(name: &str) -> &str {
+    if name == "mainline" { "main" } else { name }
+}
+
+krabb_bridge::bridge!("The `mainline` channel name", removed_in: "0.3.0");
 
 impl Serialize for Channel {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -143,15 +155,23 @@ pub(crate) fn read_at(path: &Path, version: &str) -> Result<Record, PluginError>
     let saved: Saved = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
 
     if let Some(channel) = Channel::named(&saved.channel, saved.branch.as_deref()) {
-        return Ok(Record { channel });
+        let record = Record { channel };
+
+        // An installation from before the rename keeps its channel under the new name. The
+        // record is rewritten best effort, because reading the old name works either way.
+        if saved.channel != channel.as_str() && saved.channel != "edge" {
+            let _ = krabb_file::save(path, serde_json::to_vec_pretty(&record)?);
+        }
+
+        return Ok(record);
     }
 
     // Edge built any branch; only main and next have a channel now.
     match (saved.channel.as_str(), saved.branch) {
         ("edge", Some(branch)) => Err(format!(
             "Krabb follows the retired edge channel on {branch}. Builds from source now follow \
-             main, as mainline, or next.\n{}",
-            reinstall(&[("KRABB_CHANNEL", "mainline")])
+             main or next.\n{}",
+            reinstall(&[("KRABB_CHANNEL", "main")])
         )
         .into()),
         _ => Err(invalid().into()),
@@ -244,13 +264,13 @@ mod tests {
     }
 
     #[test]
-    fn an_edge_record_on_main_or_next_reads_as_mainline_or_next() {
+    fn an_edge_record_on_main_or_next_reads_as_main_or_next() {
         let folder = crate::archive::temp("krabb-channel").unwrap();
         let path = path_in(&folder);
 
         std::fs::write(&path, r#"{"channel":"edge","branch":"main"}"#).unwrap();
 
-        assert_eq!(read_at(&path, "0.1.0").unwrap().channel, Channel::Mainline);
+        assert_eq!(read_at(&path, "0.1.0").unwrap().channel, Channel::Main);
 
         std::fs::write(&path, r#"{"channel":"edge","branch":"next"}"#).unwrap();
 
@@ -262,10 +282,7 @@ mod tests {
         let error = read_at(&path, "0.1.0").unwrap_err().to_string();
 
         assert!(error.contains("retired edge channel on feature/approvals"), "{error}");
-        assert!(
-            error.contains("KRABB_CHANNEL=mainline") || error.contains("'mainline'"),
-            "{error}"
-        );
+        assert!(error.contains("KRABB_CHANNEL=main") || error.contains("'main'"), "{error}");
 
         let _ = std::fs::remove_dir_all(&folder);
     }
@@ -293,23 +310,37 @@ mod tests {
 
     #[test]
     fn source_channels_build_their_branch_and_published_ones_none() {
-        assert_eq!(Channel::Mainline.branch(), Some("main"));
+        assert_eq!(Channel::Main.branch(), Some("main"));
         assert_eq!(Channel::Next.branch(), Some("next"));
         assert_eq!(Channel::Stable.branch(), None);
         assert!(!Channel::Unstable.local());
         assert_eq!(
-            serde_json::to_string(&Record { channel: Channel::Mainline }).unwrap(),
-            r#"{"channel":"mainline"}"#
+            serde_json::to_string(&Record { channel: Channel::Main }).unwrap(),
+            r#"{"channel":"main"}"#
         );
     }
 
     #[test]
     fn the_edge_channel_names_only_main_and_next() {
-        assert_eq!(Channel::named("edge", Some("main")), Some(Channel::Mainline));
+        assert_eq!(Channel::named("edge", Some("main")), Some(Channel::Main));
         assert_eq!(Channel::named("edge", Some("next")), Some(Channel::Next));
         assert_eq!(Channel::named("edge", Some("feature")), None);
         assert_eq!(Channel::named("edge", None), None);
         assert_eq!(Channel::named("mainline", Some("main")), None);
+    }
+
+    #[test]
+    fn a_mainline_record_reads_as_main_and_is_rewritten() {
+        let folder = crate::archive::temp("krabb-channel").unwrap();
+        let path = path_in(&folder);
+
+        std::fs::write(&path, r#"{"channel":"mainline"}"#).unwrap();
+
+        assert_eq!(read_at(&path, "0.1.0").unwrap().channel, Channel::Main);
+        assert!(std::fs::read_to_string(&path).unwrap().contains(r#""channel": "main""#));
+        assert_eq!(Channel::named("mainline", None), Some(Channel::Main));
+
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

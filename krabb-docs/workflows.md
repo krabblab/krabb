@@ -247,7 +247,7 @@ commit it was built from, such as `krabb 0.1.0-rc.9 (1a2b3c4) on unstable`.
 | --- | --- | --- |
 | stable | Stable releases only. | The default. |
 | unstable | The newest release, release candidate or stable. | `KRABB_CHANNEL=unstable` |
-| mainline | Builds of `main`, the current release line, on this machine. | `KRABB_CHANNEL=mainline` |
+| main | Builds of `main`, the current release line, on this machine. | `KRABB_CHANNEL=main` |
 | next | Builds of `next`, the coming release, on this machine. | `KRABB_CHANNEL=next` |
 
 - Updates only move forward on the channel Krabb follows, and official plugins follow it
@@ -258,9 +258,9 @@ commit it was built from, such as `krabb 0.1.0-rc.9 (1a2b3c4) on unstable`.
 - To run an older version, uninstall Krabb, which keeps your home, and install that version
   with `KRABB_VERSION`.
 
-#### Mainline And Next
+#### Main And Next
 
-Mainline and next are for trying fixes and features before they are published: mainline
+Main and next are for trying fixes and features before they are published: main
 builds `main`, with the fixes for the current release, and next builds `next`, with the
 coming release. On a machine without Krabb, set `KRABB_CHANNEL` to one of them:
 
@@ -278,12 +278,14 @@ instead of its newest one.
 - Official plugins build from the same clone and commit, so they always match Krabb.
 - `krabb update` fetches the branch and installs its newest commit when it builds on the
   installed one. After a rebase or a force push, the branch counts as diverged.
-- Mainline and next never move to another channel, and the published channels never move to
+- Main and next never move to another channel, and the published channels never move to
   them. Uninstall Krabb and install it again from the channel you want, keeping your home.
-- An installation from the retired edge channel on `main` or `next` becomes mainline or next.
+- An installation from the retired edge channel on `main` or `next` becomes main or next.
+- Main was called mainline until 0.2. An installation on mainline becomes main by itself, and
+  `KRABB_CHANNEL=mainline` still installs main until 0.3.
 
 > [!WARNING]
-> CI does not test mainline and next installations. They are a testing tool.
+> CI does not test main and next installations. They are a testing tool.
 
 ### Manual Download
 

@@ -17,6 +17,7 @@ Semantic Versioning.
 ### Changed
 
 - Settings are grouped by topic, and updating moves yours to their new names for you.
+- The mainline channel is now called main, and installations on it move over by themselves.
 
 ### Fixed
 

@@ -5,8 +5,8 @@ usage() {
     printf '%s\n' 'Usage: install.sh [PLUGIN[@VERSION]]'
     printf '%s\n' 'Install Krabb core from a release, or one official plugin from the plugin index.'
     printf '%s\n' \
-        'Environment: KRABB_CHANNEL (stable, unstable, mainline, or next), KRABB_VERSION,' \
-        'KRABB_REF (a commit, for mainline or next),' \
+        'Environment: KRABB_CHANNEL (stable, unstable, main, or next), KRABB_VERSION,' \
+        'KRABB_REF (a commit, for main or next),' \
         'KRABB_RELEASE_BASE (core), KRABB_PREFIX, KRABB_BIN.'
 }
 
@@ -77,19 +77,25 @@ uninstaller=https://krabb.sh/uninstall.sh
 # path settles that once it knows the version.
 channel=${KRABB_CHANNEL:-stable}
 
-# Mainline builds main, the current release line, and next builds the coming release.
+# Main builds main, the current release line, and next builds the coming release. Main was
+# called mainline until 0.2, so that name still installs it.
+if [ "$channel" = mainline ]; then
+    info 'The mainline channel is now called main, so KRABB_CHANNEL=main installs it.'
+    channel=main
+fi
+
 case "$channel" in
     stable | unstable) branch='' ;;
-    mainline) branch=main ;;
+    main) branch=main ;;
     next) branch=next ;;
     edge)
-        die 'The edge channel is now mainline, which builds main, and next; set KRABB_CHANNEL' \
+        die 'The edge channel is now main and next, which build those branches; set KRABB_CHANNEL' \
             'to one of them.' ;;
-    *) die "KRABB_CHANNEL '$channel' is not a channel; use stable, unstable, mainline, or next." ;;
+    *) die "KRABB_CHANNEL '$channel' is not a channel; use stable, unstable, main, or next." ;;
 esac
 
 [ -n "$branch" ] || [ -z "${KRABB_REF:-}" ] || \
-    die 'KRABB_REF chooses the commit mainline or next builds; set KRABB_CHANNEL to one of them.'
+    die 'KRABB_REF chooses the commit main or next builds; set KRABB_CHANNEL to one of them.'
 [ -z "$branch" ] || [ -z "${KRABB_VERSION:-}" ] || \
     die "$channel builds from source, so leave KRABB_VERSION unset."
 
@@ -211,8 +217,15 @@ if [ -n "$branch" ]; then
     status=0
     "$prefix/bin/krabb" update --adopt "$channel" --source "$source" 2>"$tmp/adopt" || status=$?
 
-    # A commit from before mainline and next rejects their names as a usage error, exit 2, and
-    # knows them as the edge channel on their branch; any other answer is shown as it is.
+    # Main was called mainline until 0.2, so a commit from before then knows only that name.
+    if [ "$status" -ne 0 ] && [ "$channel" = main ]; then
+        status=0
+        "$prefix/bin/krabb" update --adopt mainline --source "$source" 2>"$tmp/adopt" ||
+            status=$?
+    fi
+
+    # A commit from before the main and next channels rejects their names as a usage error,
+    # exit 2, and knows them as the edge channel on their branch; any other answer is shown.
     if [ "$status" -eq 2 ]; then
         status=0
         "$prefix/bin/krabb" update --adopt edge --branch "$branch" --source "$source" ||

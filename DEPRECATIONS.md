@@ -99,6 +99,7 @@ make sure the release cannot ship until someone has.
 
 | Bridge | Deprecated in | Removed in |
 | --- | --- | --- |
+| The `mainline` channel name | 0.2.0 | 0.3.0 |
 
 ## Home Schema Floor
 

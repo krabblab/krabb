@@ -303,10 +303,11 @@ class Installers(unittest.TestCase):
         cases = [
             ({'KRABB_CHANNEL': 'nightly'}, "KRABB_CHANNEL 'nightly' is not a channel"),
             ({'KRABB_REF': '1a2b3c4'}, 'set KRABB_CHANNEL to one of them'),
-            ({'KRABB_CHANNEL': 'mainline'}, 'leave KRABB_VERSION unset'),
+            ({'KRABB_CHANNEL': 'main'}, 'main builds from source'),
+            ({'KRABB_CHANNEL': 'mainline'}, 'main builds from source'),
             ({'KRABB_CHANNEL': 'next'}, 'leave KRABB_VERSION unset'),
-            ({'KRABB_CHANNEL': 'edge'}, 'The edge channel is now mainline'),
-            ({'KRABB_CHANNEL': 'mainline', 'KRABB_VERSION': '', 'KRABB_REF': 'main'},
+            ({'KRABB_CHANNEL': 'edge'}, 'The edge channel is now main and next'),
+            ({'KRABB_CHANNEL': 'main', 'KRABB_VERSION': '', 'KRABB_REF': 'main'},
              "'main' is not a commit"),
         ]
 

@@ -3,8 +3,8 @@ $ErrorActionPreference = "Stop"
 function Show-Usage {
     Write-Output "Usage: install.ps1 [PLUGIN[@VERSION]]"
     Write-Output "Install Krabb core from a release, or one official plugin from the plugin index."
-    Write-Output "Environment: KRABB_CHANNEL (stable, unstable, mainline, or next),"
-    Write-Output "KRABB_VERSION, KRABB_REF (a commit, for mainline or next), KRABB_RELEASE_BASE"
+    Write-Output "Environment: KRABB_CHANNEL (stable, unstable, main, or next),"
+    Write-Output "KRABB_VERSION, KRABB_REF (a commit, for main or next), KRABB_RELEASE_BASE"
     Write-Output "(core), KRABB_PREFIX (such as C:\Program Files\Krabb for"
     Write-Output "a system service), KRABB_BIN, and KRABB_KEEP_PATH=1 to leave the user PATH unchanged."
 }
@@ -76,22 +76,27 @@ $uninstaller = "https://krabb.sh/uninstall.ps1"
 # settles that once it knows the version.
 $channel = if ($env:KRABB_CHANNEL) { $env:KRABB_CHANNEL } else { "stable" }
 
-# Mainline builds main, the current release line, and next builds the coming release.
-$branches = @{ "mainline" = "main"; "next" = "next" }
+# Main builds main, the current release line, and next builds the coming release. Main was
+# called mainline until 0.2, so that name still installs it.
+$branches = @{ "main" = "main"; "next" = "next" }
 
+if ($channel -ceq "mainline") {
+    Write-Install "The mainline channel is now called main, so KRABB_CHANNEL=main installs it."
+    $channel = "main"
+}
 if ($channel -ceq "edge") {
-    Stop-Install ("The edge channel is now mainline, which builds main, and next; set " +
+    Stop-Install ("The edge channel is now main and next, which build those branches; set " +
         "KRABB_CHANNEL to one of them.")
 }
-if ($channel -cnotin @("stable", "unstable", "mainline", "next")) {
-    Stop-Install ("KRABB_CHANNEL '$channel' is not a channel; use stable, unstable, mainline, " +
+if ($channel -cnotin @("stable", "unstable", "main", "next")) {
+    Stop-Install ("KRABB_CHANNEL '$channel' is not a channel; use stable, unstable, main, " +
         "or next.")
 }
 
 $branch = $branches[$channel]
 
 if (-not $branch -and $env:KRABB_REF) {
-    Stop-Install ("KRABB_REF chooses the commit mainline or next builds; set KRABB_CHANNEL " +
+    Stop-Install ("KRABB_REF chooses the commit main or next builds; set KRABB_CHANNEL " +
         "to one of them.")
 }
 if ($branch -and $env:KRABB_VERSION) {
@@ -215,8 +220,15 @@ function Install-FromSource([string] $Tmp) {
             ForEach-Object { "$_" }) -join "`n"
         $status = $LASTEXITCODE
 
-        # A commit from before mainline and next rejects their names as a usage error, exit 2,
-        # and knows them as the edge channel on their branch; any other answer is shown.
+        # Main was called mainline until 0.2, so a commit from before then knows only that name.
+        if ($status -ne 0 -and $channel -ceq "main") {
+            $answer = (& $krabb update --adopt mainline --source $source 2>&1 |
+                ForEach-Object { "$_" }) -join "`n"
+            $status = $LASTEXITCODE
+        }
+
+        # A commit from before the main and next channels rejects their names as a usage error,
+        # exit 2, and knows them as the edge channel on their branch; any other answer is shown.
         if ($status -eq 2) {
             & $krabb update --adopt edge --branch $branch --source $source
             $status = $LASTEXITCODE

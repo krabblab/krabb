@@ -1,4 +1,4 @@
-//! Mainline and next: Krabb built on this machine from the `main` or `next` branch, never
+//! Main and next: Krabb built on this machine from the `main` or `next` branch, never
 //! published.
 //!
 //! Such an installation keeps a clone of the repository in its cache folder and builds Krabb and
@@ -65,7 +65,7 @@ fn take_over(root: &Path) {
     let _ = std::fs::remove_dir_all(&retired);
 }
 
-/// Whether this installation builds a branch: mainline or next.
+/// Whether this installation builds a branch: main or next.
 pub(crate) fn current() -> bool {
     crate::channel::current().is_ok_and(|record| record.channel.local())
 }
@@ -87,7 +87,7 @@ pub(crate) fn leaving(record: &crate::channel::Record) -> String {
     format!(
         "Krabb follows the {channel} channel, which builds from source, and it never moves to \
          another channel by itself.\nTo leave it, reinstall Krabb with KRABB_CHANNEL set to \
-         stable, unstable, mainline, or next.\n{}",
+         stable, unstable, main, or next.\n{}",
         crate::channel::reinstall(&[("KRABB_CHANNEL", "stable")])
     )
 }
@@ -102,7 +102,7 @@ fn refusal(
     clone: bool,
 ) -> Option<String> {
     if !channel.local() && clone {
-        return Some("Only mainline and next keep a clone.".to_string());
+        return Some("Only main and next keep a clone.".to_string());
     }
 
     let recorded = recorded?;
@@ -136,7 +136,7 @@ pub(crate) fn diverged(channel: crate::channel::Channel, branch: &str) -> String
 /// root would run Git and Cargo inside a tree that account controls.
 fn allowed() -> Result<(), PluginError> {
     if krabb_file::system() {
-        return Err("Mainline and next build as the person who runs them, so they are not \
+        return Err("Main and next build as the person who runs them, so they are not \
                     available for a system install; install Krabb for yourself to use them."
             .into());
     }
@@ -144,7 +144,7 @@ fn allowed() -> Result<(), PluginError> {
     Ok(())
 }
 
-/// Records the channel an installer installed. A mainline or next installer also hands over the
+/// Records the channel an installer installed. A main or next installer also hands over the
 /// clone it built from, which Krabb keeps for its updates and plugins.
 pub(crate) fn adopt(
     root: &Path,
@@ -253,7 +253,7 @@ pub(crate) fn tools() -> Result<(), PluginError> {
     }
 
     Err(format!(
-        "Mainline and next build Krabb on this machine, which needs {}.\nInstall it, then try \
+        "Main and next build Krabb on this machine, which needs {}.\nInstall it, then try \
          again.",
         missing.join(" and ")
     )
@@ -388,7 +388,7 @@ pub(crate) fn resolve_plugin(root: &Path, id: &str) -> Result<SourceRoot, Plugin
     let channel = crate::channel::current()?.channel;
 
     let Some(branch) = channel.branch() else {
-        return Err("Only a mainline or next installation builds plugins from its clone.".into());
+        return Err("Only a main or next installation builds plugins from its clone.".into());
     };
 
     let Some(commit) = crate::commit() else {
@@ -594,17 +594,17 @@ mod tests {
     fn adopting_never_moves_an_installation_between_release_lines() {
         use crate::channel::{Channel, Record};
 
-        let mainline = Record { channel: Channel::Mainline };
+        let main = Record { channel: Channel::Main };
         let stable = Record { channel: Channel::Stable };
 
         assert_eq!(refusal(None, Channel::Next, true), None);
-        assert_eq!(refusal(Some(&mainline), Channel::Mainline, true), None);
+        assert_eq!(refusal(Some(&main), Channel::Main, true), None);
         assert_eq!(refusal(Some(&stable), Channel::Unstable, false), None);
 
         assert!(refusal(None, Channel::Stable, true).unwrap().contains("keep a clone"));
-        assert!(refusal(Some(&mainline), Channel::Next, true).is_some());
-        assert!(refusal(Some(&mainline), Channel::Stable, false).is_some());
-        assert!(refusal(Some(&stable), Channel::Mainline, true).unwrap().contains("uninstall"));
+        assert!(refusal(Some(&main), Channel::Next, true).is_some());
+        assert!(refusal(Some(&main), Channel::Stable, false).is_some());
+        assert!(refusal(Some(&stable), Channel::Main, true).unwrap().contains("uninstall"));
     }
 
     #[test]
@@ -648,9 +648,9 @@ mod tests {
         assert!(text.contains("KRABB_CHANNEL"));
         assert!(text.contains("keeps your home"));
 
-        let diverged = diverged(crate::channel::Channel::Mainline, "main");
+        let diverged = diverged(crate::channel::Channel::Main, "main");
 
         assert!(diverged.contains("on main"));
-        assert!(diverged.contains("mainline"));
+        assert!(diverged.contains("KRABB_CHANNEL=main") || diverged.contains("'main'"));
     }
 }
