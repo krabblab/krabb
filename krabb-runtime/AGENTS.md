@@ -22,8 +22,8 @@ safe updates.
 ## Quick Start
 
 ```bash
-cargo test --locked -p krabb-runtime
-cargo clippy --locked -p krabb-runtime --all-targets -- -D warnings
+cargo test --locked -p krabb-runtime-zmmzf54v
+cargo clippy --locked -p krabb-runtime-zmmzf54v --all-targets -- -D warnings
 ```
 
 ## Implementation Conventions

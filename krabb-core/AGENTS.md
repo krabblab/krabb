@@ -23,8 +23,8 @@ belong to `krabb-runtime`.
 ## Quick Start
 
 ```bash
-cargo test -p krabb-core
-cargo clippy -p krabb-core --all-targets -- -D warnings
+cargo test -p krabb-core-zmmzf54v
+cargo clippy -p krabb-core-zmmzf54v --all-targets -- -D warnings
 ```
 
 ## Implementation Conventions
