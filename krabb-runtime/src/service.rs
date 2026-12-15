@@ -699,7 +699,14 @@ pub(crate) fn daemon_executable() -> std::io::Result<PathBuf> {
 
     let name = if cfg!(windows) { "krabb-daemon.exe" } else { "krabb-daemon" };
 
-    let sibling = current.parent().unwrap_or(Path::new(".")).join(name);
+    let mut sibling = current.parent().unwrap_or(Path::new(".")).join(name);
+
+    // winget starts Krabb through a link in its own folder, away from the daemon.
+    if !sibling.is_file()
+        && let Ok(resolved) = std::fs::canonicalize(&current)
+    {
+        sibling = resolved.parent().unwrap_or(Path::new(".")).join(name);
+    }
 
     // A package manager replaces its versioned folder on upgrade, so the service names the
     // link it keeps on PATH.

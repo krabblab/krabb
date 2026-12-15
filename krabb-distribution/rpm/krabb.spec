@@ -18,15 +18,13 @@ Krabb answers in your terminal and your chat apps, with the model you choose.
 cd %{krabb_unpacked}
 install -Dm755 -t %{buildroot}%{_bindir} bin/krabb bin/krabb-daemon
 install -Dm644 -t %{buildroot}%{_licensedir}/krabb LICENSE NOTICE
-install -d %{buildroot}%{_datadir}/krabb
+install -d %{buildroot}%{_prefix}/lib/krabb
 
-printf '{"by": "The rpm package", "update": "%s"}\n' \
-    'sudo dnf install ./krabb-<version>-1.%{_target_cpu}.rpm' \
-    > %{buildroot}%{_datadir}/krabb/krabb.managed
+printf '{"by": "The rpm package", "update": ""}\n' > %{buildroot}%{_prefix}/lib/krabb/krabb.managed
 
 %files
 %{_bindir}/krabb
 %{_bindir}/krabb-daemon
-%{_datadir}/krabb
+%{_prefix}/lib/krabb
 %license %{_licensedir}/krabb/LICENSE
 %license %{_licensedir}/krabb/NOTICE

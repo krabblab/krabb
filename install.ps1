@@ -105,8 +105,18 @@ if (-not $branch -and $env:KRABB_REPOSITORY) {
     Stop-Install ("KRABB_REPOSITORY is the repository main or next builds from; set " +
         "KRABB_CHANNEL to one of them.")
 }
-# Git would read an address that starts with a dash as an option.
-if ($repository.StartsWith("-")) {
+# The same addresses Krabb accepts when it records the repository, checked before a long build.
+# Git would read one that starts with a dash as an option, and a password in the address would
+# be saved, printed, and logged.
+if ($repository -match '^(https|ssh)://[^/]*:[^/]*@') {
+    Stop-Install "KRABB_REPOSITORY must not hold a password; give Git a credential helper instead."
+}
+
+$scp = $repository -match '^[^:/]*@[^:/]*:.'
+$rooted = $repository -match '^([A-Za-z]:[\\/]|\\\\)'
+
+if ($repository.StartsWith("-") -or $repository -match '\p{Cc}' -or
+    -not ($repository -match '^(https|ssh|file)://.' -or $scp -or $rooted)) {
     Stop-Install "KRABB_REPOSITORY '$repository' is not a repository address."
 }
 if ($branch -and $env:KRABB_VERSION) {
@@ -230,8 +240,9 @@ function Install-FromSource([string] $Tmp) {
             ForEach-Object { "$_" }) -join "`n"
         $status = $LASTEXITCODE
 
-        # Main was called mainline until 0.2, so a commit from before then knows only that name.
-        if ($status -ne 0 -and $channel -ceq "main") {
+        # Main was called mainline until 0.2, so a commit from before then rejects the name as a
+        # usage error, exit 2, and knows only mainline. Any other failure is the answer to show.
+        if ($status -eq 2 -and $channel -ceq "main") {
             $answer = (& $krabb update --adopt mainline --source $source 2>&1 |
                 ForEach-Object { "$_" }) -join "`n"
             $status = $LASTEXITCODE

@@ -35,11 +35,9 @@ package="$work/package"
 
 install -Dm755 -t "$package/usr/bin" "$unpacked/bin/krabb" "$unpacked/bin/krabb-daemon"
 install -Dm644 -t "$package/usr/share/doc/krabb" "$unpacked/LICENSE" "$unpacked/NOTICE"
-install -d "$package/usr/share/krabb" "$package/DEBIAN"
+install -d "$package/usr/lib/krabb" "$package/DEBIAN"
 
-update="sudo apt install ./krabb_<version>_$architecture.deb"
-printf '{"by": "The deb package", "update": "%s"}\n' "$update" \
-    > "$package/usr/share/krabb/krabb.managed"
+printf '{"by": "The deb package", "update": ""}\n' > "$package/usr/lib/krabb/krabb.managed"
 
 cat > "$package/DEBIAN/control" <<CONTROL
 Package: krabb

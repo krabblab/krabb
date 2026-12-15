@@ -101,10 +101,23 @@ esac
     die 'KRABB_REPOSITORY is the repository main or next builds from; set KRABB_CHANNEL to one of' \
         'them.'
 
-# Git would read an address that starts with a dash as an option.
-case "$repository" in
-    -* | '') die "KRABB_REPOSITORY '$repository' is not a repository address." ;;
+# The same addresses Krabb accepts when it records the repository, checked before a long build.
+# Git would read one that starts with a dash as an option, and a password in the address would
+# be saved, printed, and logged.
+authority=${repository#*://}
+case "${repository%%://*}://${authority%%/*}" in
+    https://*:*@* | ssh://*:*@*)
+        die 'KRABB_REPOSITORY must not hold a password; give Git a credential helper instead.' ;;
 esac
+
+case "$repository" in
+    -* | *[[:cntrl:]]*) valid=false ;;
+    https://?* | ssh://?* | file://?* | /*) valid=true ;;
+    *@*:?*) case "${repository%%:*}" in */*) valid=false ;; *@*) valid=true ;; esac ;;
+    *) valid=false ;;
+esac
+
+[ "$valid" = true ] || die "KRABB_REPOSITORY '$repository' is not a repository address."
 [ -z "$branch" ] || [ -z "${KRABB_VERSION:-}" ] || \
     die "$channel builds from source, so leave KRABB_VERSION unset."
 
@@ -226,8 +239,9 @@ if [ -n "$branch" ]; then
     status=0
     "$prefix/bin/krabb" update --adopt "$channel" --source "$source" 2>"$tmp/adopt" || status=$?
 
-    # Main was called mainline until 0.2, so a commit from before then knows only that name.
-    if [ "$status" -ne 0 ] && [ "$channel" = main ]; then
+    # Main was called mainline until 0.2, so a commit from before then rejects the name as a
+    # usage error, exit 2, and knows only mainline. Any other failure is the answer to show.
+    if [ "$status" -eq 2 ] && [ "$channel" = main ]; then
         status=0
         "$prefix/bin/krabb" update --adopt mainline --source "$source" 2>"$tmp/adopt" ||
             status=$?

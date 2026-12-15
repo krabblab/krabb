@@ -1,8 +1,11 @@
-//! Installations a package manager owns. Homebrew, Scoop, winget, the AUR, Nix, deb and rpm
-//! packages, and the container image place `krabb.managed` beside the binaries or in
-//! `<prefix>/share/krabb/`, naming the manager and its update command; `cargo install` is
-//! recognized by the record Cargo keeps in its install root. Krabb never replaces binaries a manager owns, since the manager would undo
-//! it or refuse its next update, so updates point at the manager instead.
+//! Installations a package manager owns. Homebrew, Scoop, the AUR, Nix, deb and rpm packages,
+//! and the container image place `krabb.managed` beside the binaries or in
+//! `<prefix>/lib/krabb/`, naming the manager and its update command. Cargo and winget are
+//! recognized by where they install. Krabb never replaces binaries a manager owns, since the
+//! manager would undo it or refuse its next update, so updates point at the manager instead.
+//!
+//! The marker stays out of `<prefix>/share/krabb/`, which is Krabb's own data folder for the
+//! default `~/.local` prefix: anything Krabb writes there could silently stop its updates.
 
 use std::path::Path;
 
@@ -13,7 +16,9 @@ use crate::*;
 /// The marker's file name beside the binaries.
 const FILE: &str = "krabb.managed";
 
-const LIMIT: u64 = 4 * 1024;
+/// A marker holds two short strings, and Cargo's record one entry per installed crate.
+const MARKER_LIMIT: u64 = 4 * 1024;
+const CARGO_LIMIT: u64 = 16 * 1024 * 1024;
 
 /// The package manager that owns this installation, and how to update through it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -65,13 +70,13 @@ pub(crate) fn in_folder(folder: &Path) -> Option<Manager> {
     }
 }
 
-/// The marker beside the binaries in FOLDER, or in the prefix's share folder; None when
-/// neither exists.
+/// The marker beside the binaries in FOLDER, or in the prefix's lib folder; None when neither
+/// exists.
 fn marker(folder: &Path) -> Option<std::io::Result<Vec<u8>>> {
-    let shared = folder.parent().map(|prefix| prefix.join("share").join("krabb").join(FILE));
+    let shared = folder.parent().map(|prefix| prefix.join("lib").join("krabb").join(FILE));
 
     for path in [Some(folder.join(FILE)), shared].into_iter().flatten() {
-        match read_bounded(&path, LIMIT) {
+        match read_bounded(&path, MARKER_LIMIT) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             read => return Some(read),
         }
@@ -86,12 +91,19 @@ pub(crate) fn restart() -> Option<String> {
 }
 
 /// The manager of this installation, if one owns it. Managers link their binaries onto PATH,
-/// so the marker is looked for where the link leads.
+/// so the marker is looked for where the link leads. The daemon asks on every update check,
+/// and the answer cannot change while it runs.
 pub(crate) fn current() -> Option<Manager> {
-    let executable = std::env::current_exe().ok()?;
-    let executable = std::fs::canonicalize(&executable).unwrap_or(executable);
+    static CURRENT: std::sync::OnceLock<Option<Manager>> = std::sync::OnceLock::new();
 
-    in_folder(executable.parent()?)
+    CURRENT
+        .get_or_init(|| {
+            let executable = std::env::current_exe().ok()?;
+            let executable = std::fs::canonicalize(&executable).unwrap_or(executable);
+
+            in_folder(executable.parent()?)
+        })
+        .clone()
 }
 
 /// A path to BINARY that survives the manager's upgrades. Homebrew, Nix, and Scoop keep each
@@ -119,7 +131,7 @@ fn cargo_installed(folder: &Path) -> bool {
         return false;
     };
 
-    read_bounded(&root.join(".crates2.json"), 16 * 1024 * 1024)
+    read_bounded(&root.join(".crates2.json"), CARGO_LIMIT)
         .is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains("\"krabb "))
 }
 
@@ -184,14 +196,21 @@ mod tests {
         );
 
         fs::remove_file(bin.join(FILE)).unwrap();
-        fs::create_dir_all(root.join("share/krabb")).unwrap();
+        fs::create_dir_all(root.join("lib/krabb")).unwrap();
         fs::write(
-            root.join("share/krabb").join(FILE),
+            root.join("lib/krabb").join(FILE),
             r#"{"by":"Nix","update":"nix profile upgrade krabb"}"#,
         )
         .unwrap();
 
         assert_eq!(in_folder(&bin).unwrap().by, "Nix");
+
+        // Krabb's own data folder under the default `~/.local` prefix.
+        fs::remove_dir_all(root.join("lib")).unwrap();
+        fs::create_dir_all(root.join("share/krabb")).unwrap();
+        fs::write(root.join("share/krabb").join(FILE), "{}").unwrap();
+
+        assert_eq!(in_folder(&bin), None);
 
         let winget = Path::new("Users/me/AppData/Local/Microsoft/WinGet/Packages")
             .join("Krabblab.Krabb_Microsoft.Winget.Source_8wekyb3d8bbwe/krabb-v0.2.0/bin");

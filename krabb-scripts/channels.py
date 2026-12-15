@@ -44,8 +44,7 @@ def marker(by, update):
 
 
 def assets(version, sums):
-    """Each target's archive in a release: its file name, folder, address and digest. Releases
-    before 0.2 name Krabb's archive krabb-core-v…."""
+    """Each target's archive in a release: its file name, folder, address and digest."""
 
     listed = {}
 
@@ -58,17 +57,14 @@ def assets(version, sums):
     found = {}
 
     for key, (target, extension) in TARGETS.items():
-        for prefix in ('krabb', 'krabb-core'):
-            folder = f'{prefix}-v{version}-{target}'
-            name = f'{folder}.{extension}'
+        folder = f'krabb-v{version}-{target}'
+        name = f'{folder}.{extension}'
 
-            if name in listed:
-                url = f'{REPOSITORY}/releases/download/v{version}/{name}'
-                found[key] = {'name': name, 'folder': folder, 'url': url, 'sha256': listed[name]}
-
-                break
-        else:
+        if name not in listed:
             raise Failure(f'Release {version} has no Krabb archive for {target}.')
+
+        url = f'{REPOSITORY}/releases/download/v{version}/{name}'
+        found[key] = {'name': name, 'folder': folder, 'url': url, 'sha256': listed[name]}
 
     return found
 
@@ -106,7 +102,7 @@ class Krabb < Formula
 
   def install
     bin.install "bin/krabb", "bin/krabb-daemon"
-    (share/"krabb/krabb.managed").write "{managed}\\n"
+    (lib/"krabb/krabb.managed").write "{managed}\\n"
   end
 
   test do
@@ -135,8 +131,8 @@ def scoop(version, found):
         },
         'bin': 'bin\\krabb.exe',
         'post_install': [
-            'New-Item -ItemType Directory -Force "$dir\\share\\krabb" | Out-Null',
-            f"Set-Content -Encoding ascii \"$dir\\share\\krabb\\krabb.managed\" '{managed}'",
+            'New-Item -ItemType Directory -Force "$dir\\lib\\krabb" | Out-Null',
+            f"Set-Content -Encoding ascii \"$dir\\lib\\krabb\\krabb.managed\" '{managed}'",
         ],
     }
 
@@ -157,7 +153,9 @@ def winget(version, found):
                 f'    InstallerSha256: {asset["sha256"].upper()}\n'
                 f'    NestedInstallerFiles:\n'
                 f'      - RelativeFilePath: {asset["folder"]}\\bin\\krabb.exe\n'
-                f'        PortableCommandAlias: krabb\n')
+                f'        PortableCommandAlias: krabb\n'
+                f'      - RelativeFilePath: {asset["folder"]}\\bin\\krabb-daemon.exe\n'
+                f'        PortableCommandAlias: krabb-daemon\n')
 
     common = f'PackageIdentifier: {identifier}\nPackageVersion: {version}\n'
 
@@ -210,7 +208,7 @@ def pkgbuild(name, version, sources, package, makedepends=(), build=''):
     text = '\n'.join(lines) + '\n' + build + f'''
 package() {{
 {package}
-    install -Dm644 /dev/stdin "$pkgdir/usr/share/krabb/krabb.managed" <<'MARKER'
+    install -Dm644 /dev/stdin "$pkgdir/usr/lib/krabb/krabb.managed" <<'MARKER'
 {managed}
 MARKER
 }}
@@ -228,6 +226,9 @@ MARKER
 
     for architecture, (source, digest) in sources.items():
         suffix = f'_{architecture}' if architecture else ''
+
+        # The AUR shows .SRCINFO as written, without expanding the PKGBUILD's variables.
+        source = source.replace('$pkgver', version)
 
         info += [f'\tsource{suffix} = {source}', f'\tsha256sums{suffix} = {digest}']
 
@@ -278,6 +279,10 @@ build() {
 def render(version, sums, source_sha256, root=ROOT):
     if not VERSION.fullmatch(version):
         raise Failure(f'{version} is not a stable release version.')
+
+    # Older releases ignore krabb.managed and would replace binaries the manager owns.
+    if tuple(int(part) for part in version.split('.')) < (0, 2, 0):
+        raise Failure(f'Krabb {version} cannot be packaged; package managers start at 0.2.0.')
 
     if not DIGEST.fullmatch(source_sha256):
         raise Failure('The source archive digest is not a SHA-256 digest.')

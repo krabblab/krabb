@@ -329,6 +329,14 @@ class Installers(unittest.TestCase):
             ({'KRABB_REPOSITORY': 'https://example.com/fork'}, 'set KRABB_CHANNEL to one of'),
             ({'KRABB_CHANNEL': 'next', 'KRABB_VERSION': '', 'KRABB_REPOSITORY': '-u'},
              "KRABB_REPOSITORY '-u' is not a repository address"),
+            ({'KRABB_CHANNEL': 'next', 'KRABB_VERSION': '', 'KRABB_REPOSITORY': 'fork'},
+             "KRABB_REPOSITORY 'fork' is not a repository address"),
+            ({'KRABB_CHANNEL': 'next', 'KRABB_VERSION': '',
+              'KRABB_REPOSITORY': 'http://example.com/fork'},
+             'is not a repository address'),
+            ({'KRABB_CHANNEL': 'next', 'KRABB_VERSION': '',
+              'KRABB_REPOSITORY': 'https://me:token@example.com/fork'},
+             'must not hold a password'),
         ]
 
         for env, message in cases:

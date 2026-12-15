@@ -34,7 +34,7 @@ jobs:
           version=$(bash krabb-scripts/version.sh)
           ./result/bin/krabb --version | grep -qF "$version"
           test -x ./result/bin/krabb-daemon
-          grep -qF '"by": "Nix"' ./result/share/krabb/krabb.managed
+          grep -qF '"by": "Nix"' ./result/lib/krabb/krabb.managed
 
   # What `cargo install krabb` gets: each crate as crates.io would serve it, built on its own.
   cargo:

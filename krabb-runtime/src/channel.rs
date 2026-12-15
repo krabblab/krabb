@@ -99,11 +99,21 @@ impl Serialize for Channel {
 /// only reading needs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Record {
+    #[serde(serialize_with = "recorded")]
     pub channel: Channel,
     /// The repository main and next build from, when it is not the official one, such as a
     /// fork or a private mirror.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repository: Option<String>,
+}
+
+/// Main under the name Krabb 0.1 reads, so a rollback to a 0.1 build still reads the record
+/// this version saved. Reading takes both names; 0.3 saves `main` with the mainline bridge gone.
+fn recorded<S: serde::Serializer>(channel: &Channel, serializer: S) -> Result<S::Ok, S::Error> {
+    match channel {
+        Channel::Main => serializer.serialize_str("mainline"),
+        channel => channel.serialize(serializer),
+    }
 }
 
 /// A record as saved, before its channel is read.
@@ -170,15 +180,7 @@ pub(crate) fn read_at(path: &Path, version: &str) -> Result<Record, PluginError>
     }
 
     if let Some(channel) = Channel::named(&saved.channel, saved.branch.as_deref()) {
-        let record = Record { channel, repository: saved.repository };
-
-        // An installation from before the rename keeps its channel under the new name. The
-        // record is rewritten best effort, because reading the old name works either way.
-        if saved.channel != channel.as_str() && saved.channel != "edge" {
-            let _ = krabb_file::save(path, serde_json::to_vec_pretty(&record)?);
-        }
-
-        return Ok(record);
+        return Ok(Record { channel, repository: saved.repository });
     }
 
     // Edge built any branch; only main and next have a channel now.
@@ -201,7 +203,17 @@ pub(crate) fn valid_repository(repository: &str) -> bool {
         .split_once(':')
         .is_some_and(|(host, path)| host.contains('@') && !host.contains('/') && !path.is_empty());
 
-    !repository.starts_with('-')
+    // A password would be saved in the record and printed by `krabb version` and status.
+    let password = schemes.iter().any(|scheme| {
+        repository.strip_prefix(scheme).is_some_and(|rest| {
+            let authority = rest.split('/').next().unwrap_or_default();
+
+            authority.split_once('@').is_some_and(|(user, _)| user.contains(':'))
+        })
+    });
+
+    !password
+        && !repository.starts_with('-')
         && !repository.chars().any(char::is_control)
         && (schemes.iter().any(|scheme| repository.starts_with(scheme))
             || scp
@@ -345,8 +357,8 @@ mod tests {
         assert_eq!(Channel::Stable.branch(), None);
         assert!(!Channel::Unstable.local());
         assert_eq!(
-            serde_json::to_string(&Record { channel: Channel::Main, repository: None }).unwrap(),
-            r#"{"channel":"main"}"#
+            serde_json::to_string(&Record { channel: Channel::Next, repository: None }).unwrap(),
+            r#"{"channel":"next"}"#
         );
     }
 
@@ -360,15 +372,20 @@ mod tests {
     }
 
     #[test]
-    fn a_mainline_record_reads_as_main_and_is_rewritten() {
+    fn main_is_saved_under_the_name_krabb_0_1_reads() {
         let folder = crate::archive::temp("krabb-channel").unwrap();
         let path = path_in(&folder);
 
         std::fs::write(&path, r#"{"channel":"mainline"}"#).unwrap();
 
         assert_eq!(read_at(&path, "0.1.0").unwrap().channel, Channel::Main);
-        assert!(std::fs::read_to_string(&path).unwrap().contains(r#""channel": "main""#));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"channel":"mainline"}"#);
         assert_eq!(Channel::named("mainline", None), Some(Channel::Main));
+
+        let record = Record { channel: Channel::Main, repository: None };
+
+        assert_eq!(serde_json::to_string(&record).unwrap(), r#"{"channel":"mainline"}"#);
+        assert_eq!(serde_json::to_string(&Channel::Main).unwrap(), r#""main""#);
 
         let _ = std::fs::remove_dir_all(&folder);
     }
@@ -403,13 +420,23 @@ mod tests {
         for valid in [
             "https://github.com/someone/krabb",
             "ssh://git@example.com/krabb.git",
+            "ssh://git@example.com:2222/krabb.git",
+            "https://someone@github.com/someone/krabb",
             "git@github.com:someone/krabb.git",
             "file:///srv/krabb",
         ] {
             assert!(valid_repository(valid), "{valid}");
         }
 
-        for invalid in ["-u", "ext::sh -c x", "http://example.com/krabb", "relative/path", ""] {
+        for invalid in [
+            "-u",
+            "ext::sh -c x",
+            "http://example.com/krabb",
+            "relative/path",
+            "",
+            "https://someone:token@github.com/someone/krabb",
+            "ssh://git:secret@example.com/krabb.git",
+        ] {
             assert!(!valid_repository(invalid), "{invalid}");
         }
 

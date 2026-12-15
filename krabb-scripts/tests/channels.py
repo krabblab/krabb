@@ -66,6 +66,9 @@ class Rendering(unittest.TestCase):
 
         self.assertIn(f'InstallerSha256: {"5" * 64}', installer.read_text())
 
+        # A service runs the daemon through the link winget keeps across upgrades.
+        self.assertIn('PortableCommandAlias: krabb-daemon', installer.read_text())
+
         binary = (root / 'krabb-distribution/aur/krabb-bin/PKGBUILD').read_text()
 
         self.assertIn('cd "krabb-v0.2.0-$CARCH-unknown-linux-gnu"', binary)
@@ -73,15 +76,14 @@ class Rendering(unittest.TestCase):
 
         source = (root / 'krabb-distribution/aur/krabb/.SRCINFO').read_text()
 
-        self.assertIn('\tsource = krabb-$pkgver.tar.gz::', source)
+        self.assertIn('\tsource = krabb-0.2.0.tar.gz::', source)
+        self.assertNotIn('$pkgver', source)
         self.assertIn(f'\tsha256sums = {"a" * 64}', source)
         self.assertIn('\tmakedepends = cargo', source)
 
-    def test_releases_before_the_rename_use_the_old_archive_names(self):
-        root = self.render(sums('0.1.1', prefix='krabb-core'), version='0.1.1')
-
-        self.assertIn('krabb-core-v0.1.1-x86_64-apple-darwin.tar.gz',
-                      (root / 'Formula' / 'krabb.rb').read_text())
+    def test_releases_before_the_managed_marker_are_refused(self):
+        with self.assertRaisesRegex(channels.Failure, 'start at 0.2.0'):
+            self.render(sums('0.1.1', prefix='krabb-core'), version='0.1.1')
 
     def test_every_package_marks_its_binaries_as_managed(self):
         root = self.render(sums('0.2.0'))
@@ -92,7 +94,7 @@ class Rendering(unittest.TestCase):
         for package in ['krabb', 'krabb-bin']:
             text = (root / 'krabb-distribution/aur' / package / 'PKGBUILD').read_text()
 
-            self.assertIn('/usr/share/krabb/krabb.managed', text)
+            self.assertIn('/usr/lib/krabb/krabb.managed', text)
 
     def test_incomplete_releases_and_bad_versions_are_refused(self):
         partial = '\n'.join(sums('0.2.0').splitlines()[1:])
@@ -101,6 +103,8 @@ class Rendering(unittest.TestCase):
             with self.assertRaises(channels.Failure):
                 self.render(text, version=version)
 
+    # The files arrive with the first release that can be packaged, 0.2.0.
+    @unittest.skipUnless((ROOT / 'Formula' / 'krabb.rb').exists(), 'no release rendered yet')
     def test_the_committed_files_match_the_script(self):
         formula = (ROOT / 'Formula' / 'krabb.rb').read_text()
         scoop = json.loads((ROOT / 'bucket' / 'krabb.json').read_text())
@@ -179,7 +183,7 @@ class LinuxPackages(unittest.TestCase):
                                  capture_output=True, check=True).stdout
 
         for path in ['./usr/bin/krabb', './usr/bin/krabb-daemon',
-                     './usr/share/krabb/krabb.managed']:
+                     './usr/lib/krabb/krabb.managed']:
             self.assertIn(path, listing)
 
         control = subprocess.run(['dpkg-deb', '-f', str(package), 'Depends'], text=True,
@@ -196,7 +200,7 @@ class LinuxPackages(unittest.TestCase):
         listing = subprocess.run(['rpm', '-qpl', str(out / 'krabb-0.2.0-1.x86_64.rpm')],
                                  text=True, capture_output=True, check=True).stdout
 
-        for path in ['/usr/bin/krabb', '/usr/bin/krabb-daemon', '/usr/share/krabb/krabb.managed']:
+        for path in ['/usr/bin/krabb', '/usr/bin/krabb-daemon', '/usr/lib/krabb/krabb.managed']:
             self.assertIn(path, listing)
 
 

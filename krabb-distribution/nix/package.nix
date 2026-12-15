@@ -36,8 +36,8 @@ rustPlatform.buildRustPackage {
 
   # Nix owns these binaries, so `krabb update` points at Nix instead of replacing them.
   postInstall = ''
-    mkdir -p "$out/share/krabb"
-    echo '{"by": "Nix", "update": "nix profile upgrade krabb"}' > "$out/share/krabb/krabb.managed"
+    mkdir -p "$out/lib/krabb"
+    echo '{"by": "Nix", "update": "nix profile upgrade krabb"}' > "$out/lib/krabb/krabb.managed"
   '';
 
   meta = {

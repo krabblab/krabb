@@ -90,12 +90,20 @@ jobs:
         run: |
           set -euo pipefail
 
-          if git diff --quiet; then
+          # The first release adds the files, which a plain diff would not count.
+          if [[ -z "$(git status --porcelain)" ]]; then
             echo "The package manager files already name Krabb $KRABB_VERSION."
             exit 0
           fi
 
           branch="channels/v$KRABB_VERSION"
+
+          # Running this again after a failure must not stop at the proposal already made.
+          if [[ -n "$(gh pr list --head "$branch" --state open --json number --jq '.[]')" ]]; then
+            echo "The update to Krabb $KRABB_VERSION is already proposed."
+            exit 0
+          fi
+
           git switch -q -c "$branch"
           git add -A
 
@@ -104,10 +112,12 @@ jobs:
             commit -qm "chore: package managers install krabb $KRABB_VERSION"
 
           remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          git push -q "$remote" "$branch"
+          git push -q --force "$remote" "$branch"
 
           body="Updates the Homebrew formula, the Scoop manifest, the winget manifests, and the"
           body+=" AUR packages to Krabb $KRABB_VERSION, as krabb-scripts/channels.py renders them."
+          body+=" Pull requests opened by GitHub Actions start no checks: close and reopen this"
+          body+=" one to run them."
 
           gh pr create --base main --head "$branch" --body "$body" \
             --title "chore: package managers install krabb $KRABB_VERSION"
@@ -128,6 +138,7 @@ jobs:
       - name: Push The Packages
         env:
           AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+          AUR_HOST_KEY: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN
           KRABB_VERSION: ${{ inputs.version }}
 
         run: |
@@ -142,8 +153,12 @@ jobs:
           printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur
           chmod 600 ~/.ssh/aur
           trap 'rm -f ~/.ssh/aur' EXIT
-          ssh-keyscan -t ed25519 aur.archlinux.org >> ~/.ssh/known_hosts 2> /dev/null
-          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur -o IdentitiesOnly=yes"
+
+          # The key the AUR publishes on its home page, so a forged host never sees a push.
+          printf '%s\n' "aur.archlinux.org $AUR_HOST_KEY" > ~/.ssh/aur_known_hosts
+
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/aur_known_hosts"
 
           for package in krabb krabb-bin; do
             git clone -q "ssh://aur@aur.archlinux.org/$package.git" "$RUNNER_TEMP/$package"
@@ -182,6 +197,8 @@ jobs:
 
         env:
           WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          WINGETCREATE: https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe
+          WINGETCREATE_SHA256: 63d980ba79e97042395bd6eb5992c2db9e01e9e7a8a22958a95c288f27310413
 
         run: |
           $ErrorActionPreference = "Stop"
@@ -191,7 +208,13 @@ jobs:
             exit 0
           }
 
-          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
+          # The token goes to this program, so it is a fixed release checked by its digest.
+          Invoke-WebRequest $env:WINGETCREATE -OutFile wingetcreate.exe
+
+          if ((Get-FileHash wingetcreate.exe -Algorithm SHA256).Hash -ne $env:WINGETCREATE_SHA256) {
+            throw "wingetcreate.exe does not match its pinned digest."
+          }
+
           .\wingetcreate.exe submit --token $env:WINGET_TOKEN krabb-distribution/winget
 
   # A crates.io release is permanent, so it waits for the owner's approval in the crates-io
@@ -229,10 +252,26 @@ jobs:
       - name: Publish The Crates
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          KRABB_VERSION: ${{ inputs.version }}
 
+        # crates.io refuses a version twice, so a run after a partial publish skips those.
         run: |
           set -euo pipefail
-          crates=$(cargo metadata --no-deps --format-version 1 --locked |
-            jq -r '.packages[] | select(.publish == null) | "-p " + .name')
-          # shellcheck disable=SC2086
-          cargo publish --locked $crates
+          names=$(cargo metadata --no-deps --format-version 1 --locked |
+            jq -r '.packages[] | select(.publish == null) | .name')
+
+          crates=()
+
+          for name in $names; do
+            url="https://crates.io/api/v1/crates/$name/$KRABB_VERSION"
+
+            if curl -fsS -o /dev/null -A "krabb-release ($GITHUB_REPOSITORY)" "$url"; then
+              echo "$name $KRABB_VERSION is already on crates.io."
+            else
+              crates+=(-p "$name")
+            fi
+          done
+
+          if (( ${#crates[@]} )); then
+            cargo publish --locked "${crates[@]}"
+          fi
