@@ -728,6 +728,13 @@ responsibility for the outcome and minimizing human coordination effort.
 - Let the owner approve an objective once within explicit allowed and forbidden
   actions, spending and time limits, and an expiry. Ask only outside those bounds,
   never lift the fixed rules, and never let delegation widen the grant.
+- Record every unit of consumption once, with the agent, task, and objective it
+  served, and whether it was measured, estimated, or unknown. Roll delegated work up
+  without double counting, and never show an estimate or a subscription as a charge.
+- Share each provider account's concurrency and rate limits across all agents that
+  use it: back off together on throttling, queue fairly, and show saturation.
+- Evaluate every authorization through one documented order of fixed rules, presets,
+  and grants, in which a deny wins, and explain which rule decided it.
 
 Acceptance: an Orchestrator completes a multi-step objective with Executors and
 Subexecutors using different providers, survives a worker/daemon restart, respects
@@ -815,6 +822,10 @@ the same daemon-owned agent, task, approval, and artifact state.
 - Offer an optional exporter for OpenTelemetry and Prometheus-compatible metrics to
   the owner's own observability stack. Keep it off by default, send nothing to the
   project, and export no message content unless the owner turns it on.
+- Publish one versioned event stream with stable IDs, correlation, and resumable
+  cursors, with at-least-once delivery and bounded handling of slow subscribers.
+- Accept idempotency keys on every mutating host API operation, report each
+  operation's state after a disconnect, and refuse changes made against stale versions.
 
 Acceptance: the same authorized work can be started in TUI and observed or resumed
 in web/desktop clients without a second runtime, duplicate actions, or state divergence.
@@ -903,6 +914,8 @@ and multiple machines, without making distributed infrastructure mandatory.
 - Pair the owner's other devices as execution nodes with their own identities.
   Advertise capabilities such as a GPU or local folders without granting them, place
   tasks by requirement or affinity, and keep their tasks safe while a node is offline.
+- Match tasks to eligible agents by stated requirements, filtered deterministically
+  by grants, health, load, and budget, and explain when no agent fits.
 - Apply a Krabfile as desired state: preview the changes, apply idempotently, report
   drift, roll back a failed apply, and keep secrets as references.
 - Support consistent backup/export and verified restore or relocation of an agent,
