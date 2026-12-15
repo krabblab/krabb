@@ -8,7 +8,8 @@ name: krabb
 
 services:
   krabb:
-    image: ghcr.io/krabblab/krabb:stable
+    # Set KRABB_IMAGE to pin a version, such as ghcr.io/krabblab/krabb:0.2.0.
+    image: ${KRABB_IMAGE:-ghcr.io/krabblab/krabb:stable}
     restart: unless-stopped
 
     # The root stays read-only, so the home volume and /tmp are the only writable places.

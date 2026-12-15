@@ -14,7 +14,8 @@ run-name: >-
 #
 # Plan decides what to build, Package builds it once per target, Install and Update test
 # exactly those archives, Update starting from the previous release people have, and Publish
-# pushes the plugins and then the Krabb release only when both pass. A dry run, with the
+# pushes the plugins and then the Krabb release only when both pass. Image then publishes the
+# release's container image and Helm chart. A dry run, with the
 # publish option cleared, runs the same stages from any branch and publishes nothing. Every
 # Sunday a dry run from main builds Krabb and tests installing and updating it, even when
 # nothing is new.
@@ -193,3 +194,29 @@ jobs:
       version: ${{ needs.plan.outputs.version }}
       prerelease: ${{ needs.plan.outputs.prerelease == 'true' }}
       targets: ${{ needs.plan.outputs.targets }}
+
+  # The container image and Helm chart follow the release they were built from, so they are
+  # published only once that release is. Dry runs and plugin-only releases test the image
+  # built from the same archives and publish nothing.
+  image:
+    name: Image
+    needs: [plan, package, publish]
+    if: >-
+      ${{ !cancelled() && needs.package.result == 'success' &&
+          (needs.publish.result == 'success' || needs.plan.outputs.publish != 'true') }}
+
+    permissions:
+      contents: read
+      packages: write
+
+    uses: ./.github/workflows/image.yml
+
+    with:
+      source: release
+      artifact: krabb-release-*-unknown-linux-gnu
+      version: ${{ needs.package.outputs.version }}
+      prerelease: ${{ needs.plan.outputs.prerelease == 'true' }}
+      publish: ${{ needs.publish.result == 'success' && needs.plan.outputs.release == 'true' }}
+
+    secrets:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

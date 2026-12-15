@@ -4,7 +4,8 @@
 Usage: installers.py VERSION DIRECTORY
 
 The install scripts are stamped with VERSION, so a copy fetched from a release installs that
-release unless KRABB_VERSION names another one. The uninstall scripts are copied unchanged.
+release unless KRABB_VERSION names another one. The uninstall scripts, the Compose file, and
+the Podman quadlet are copied unchanged.
 """
 
 import hashlib
@@ -21,7 +22,21 @@ STAMPS = {
     'install.ps1': ('$stamp = ""', '$stamp = "{}"'),
     'uninstall.sh': None,
     'uninstall.ps1': None,
+    'compose.yaml': None,
+    'krabb.container': None,
 }
+
+# Attached files that live outside the repository root, by their attached name.
+SOURCES = {
+    'compose.yaml': 'krabb-distribution/container/compose.yaml',
+    'krabb.container': 'krabb-distribution/container/krabb.container',
+}
+
+
+def source(name, root=ROOT):
+    """The repository file attached as NAME."""
+
+    return root / SOURCES.get(name, name)
 
 
 class Failure(Exception):
@@ -59,7 +74,7 @@ def write(version, directory, root=ROOT):
     sums = []
 
     for name in STAMPS:
-        text = (root / name).read_bytes().decode().replace('\r\n', '\n')
+        text = source(name, root).read_bytes().decode().replace('\r\n', '\n')
         content = stamp(text, name, version).encode()
 
         (directory / name).write_bytes(content)
