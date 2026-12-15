@@ -31,10 +31,12 @@ COPY --chmod=0755 ${TARGETARCH}/krabb ${TARGETARCH}/krabb-daemon /usr/local/bin/
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/krabb-entrypoint
 
 # Everything Krabb writes lives in the home volume. The OS keyring is absent here, so the
-# credentials key is a file in the home too.
+# credentials key is a file in the home too. Logs also go to the output, where container
+# runtimes collect them.
 ENV KRABB_HOME=/data \
     HOME=/data \
     KRABB_KEYRING=0 \
+    KRABB_LOG_STDERR=1 \
     KRABB_WHATSAPP_LISTEN=0.0.0.0:8787 \
     KRABB_LINE_LISTEN=0.0.0.0:8791
 
