@@ -58,9 +58,11 @@ const name = codename(release);
 </footer>
 
 <style>
+    /* A coral glow from the bottom-right corner fades into the page, as on the organization profile. */
     .site-footer {
         border-top: 1px solid var(--line);
         overflow: hidden;
+        background-image: radial-gradient(100% 100% at 100% 100%, rgb(255 111 44 / .2), rgb(255 111 44 / 0));
     }
 
     /* The about block leads; the three link columns share a row under it, or beside it when wide. */
