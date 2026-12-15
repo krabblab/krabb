@@ -244,6 +244,22 @@ jobs:
           tag=${TAGS%% *}
           docker run --rm --platform linux/arm64 "$IMAGE:$tag" krabb version
 
+      - name: Publish The Helm Chart
+        if: inputs.publish && inputs.source == 'release'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KRABB_VERSION: ${{ inputs.version }}
+
+        run: |
+          set -euo pipefail
+          printf '%s' "$GITHUB_TOKEN" |
+              helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+          helm package krabb-distribution/helm/krabb --version "$KRABB_VERSION" \
+              --app-version "$KRABB_VERSION" --destination "$RUNNER_TEMP/chart"
+          helm push "$RUNNER_TEMP/chart/krabb-$KRABB_VERSION.tgz" \
+              "oci://ghcr.io/${GITHUB_REPOSITORY,,}/charts"
+
       # Docker Hub gets the same image GHCR has, copied rather than rebuilt. The copy waits
       # for the krabblab namespace and its token, and is skipped until both exist.
       - name: Copy To Docker Hub
@@ -260,22 +276,8 @@ jobs:
           fi
 
           printf '%s' "$DOCKERHUB_TOKEN" | docker login docker.io -u krabblab --password-stdin
+          trap 'docker logout docker.io' EXIT
 
           for tag in $TAGS; do
               docker buildx imagetools create --tag "docker.io/krabblab/krabb:$tag" "$IMAGE:$tag"
           done
-
-          docker logout docker.io
-
-      - name: Publish The Helm Chart
-        if: inputs.publish && inputs.source == 'release'
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          KRABB_VERSION: ${{ inputs.version }}
-
-        run: |
-          set -euo pipefail
-          printf '%s' "$GITHUB_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          helm package krabb-distribution/helm/krabb --version "$KRABB_VERSION" \
-              --app-version "$KRABB_VERSION" --destination "$RUNNER_TEMP/chart"
-          helm push "$RUNNER_TEMP/chart/krabb-$KRABB_VERSION.tgz" "oci://ghcr.io/${GITHUB_REPOSITORY,,}/charts"

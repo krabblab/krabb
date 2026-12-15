@@ -169,16 +169,17 @@ jobs:
       targets: ${{ needs.package.outputs.targets }}
       version: ${{ needs.package.outputs.version }}
 
-  # Publishes only what Plan found new, after both tests pass; a stale plugin index alone
+  # Publishes only what Plan found new, after every test passes; a stale plugin index alone
   # builds nothing, so it is rebuilt without them.
   publish:
     name: Publish
-    needs: [plan, install, update]
+    needs: [plan, install, update, image]
     if: >-
       ${{ !cancelled() && needs.plan.result == 'success' &&
           needs.plan.outputs.publish == 'true' &&
           (needs.plan.outputs.build != 'true' ||
-           (needs.install.result == 'success' && needs.update.result == 'success')) }}
+           (needs.install.result == 'success' && needs.update.result == 'success' &&
+            needs.image.result == 'success')) }}
 
     permissions:
       contents: write
@@ -194,14 +195,12 @@ jobs:
       prerelease: ${{ needs.plan.outputs.prerelease == 'true' }}
       targets: ${{ needs.plan.outputs.targets }}
 
-  # Dry runs and plugin-only releases test the image built from the release archives, with no
-  # right to publish it.
+  # A release whose image does not build, start, and stop cleanly is never published. The test
+  # has no right to publish, and the image is published only after the release is.
   image:
     name: Image
-    needs: [plan, package]
-    if: >-
-      ${{ !cancelled() && needs.package.result == 'success' &&
-          (needs.plan.outputs.publish != 'true' || needs.plan.outputs.release != 'true') }}
+    needs: package
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
     uses: ./.github/workflows/image.yml
 
     with:

@@ -3,7 +3,8 @@ One daemon owns one home, and two daemons on the same home would corrupt it, so 
 runs exactly one replica and refuses any other count.
 */ -}}
 {{- if and (hasKey .Values "replicas") (ne (int .Values.replicas) 1) }}
-{{- fail "Krabb runs one daemon per home, so it runs exactly one replica. Install the chart again under another name for a second home." }}
+{{- fail (printf "%s %s" "Krabb runs one daemon per home, so it runs exactly one replica."
+    "Install the chart again under another name for a second home.") }}
 {{- end }}
 apiVersion: apps/v1
 kind: StatefulSet
@@ -40,6 +41,8 @@ spec:
         runAsUser: 10001
         runAsGroup: 10001
         fsGroup: 10001
+        # Ownership is fixed only when it is wrong, so a large home does not slow each start.
+        fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
 

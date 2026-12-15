@@ -1,8 +1,9 @@
 # A Podman quadlet that runs the Krabb daemon from the official image under systemd.
 # Guide: https://github.com/krabblab/krabb/blob/main/krabb-docs/containers.md
 #
-# Copy it to ~/.config/containers/systemd/ for your user, or to /etc/containers/systemd/
-# for the system, then run `systemctl --user daemon-reload` and `systemctl --user start krabb`.
+# Copy it to ~/.config/containers/systemd/ for your user, then run
+# `systemctl --user daemon-reload` and `systemctl --user start krabb`. For the whole system,
+# copy it to /etc/containers/systemd/ and leave out `--user`.
 
 [Unit]
 Description=Krabb agent runtime and OS

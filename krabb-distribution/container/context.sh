@@ -9,7 +9,8 @@
 #       binaries a CI build produced.
 #
 # OUT gets the Dockerfile's inputs: amd64/ and arm64/ with both binaries, plus the
-# launcher and health check. A missing architecture is left out, and docker builds only those present.
+# launcher and health check. A missing architecture is left out, which only a test build
+# tolerates.
 
 set -euo pipefail
 

@@ -26,7 +26,7 @@ STAMPS = {
     'krabb.container': None,
 }
 
-# Attached files that live outside the repository root, by their attached name.
+# Attached files kept below the repository root, by their attached name.
 SOURCES = {
     'compose.yaml': 'krabb-distribution/container/compose.yaml',
     'krabb.container': 'krabb-distribution/container/krabb.container',

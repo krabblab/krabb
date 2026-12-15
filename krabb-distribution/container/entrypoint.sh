@@ -3,9 +3,9 @@
 # here, and the binaries they run live in /usr/local/lib/krabb. Every command, including
 # one started with `docker exec`, passes through here, so all of them see the same keys.
 #
-# A `KRABB_<NAME>_FILE` variable is read into `KRABB_<NAME>` first, so Docker, Podman, and
-# Kubernetes secrets mounted as files reach Krabb without their values sitting in the
-# container's definition.
+# A `KRABB_<NAME>_FILE` variable is read into `KRABB_<NAME>` first, replacing any value it
+# had, so Docker, Podman, and Kubernetes secrets mounted as files reach Krabb without their
+# values sitting in the container's definition.
 
 set -eu
 
@@ -19,7 +19,10 @@ case "$name" in
         ;;
 esac
 
-for variable in $(env | sed -n 's/^\(KRABB_[A-Z0-9_]*\)_FILE=.*/\1/p'); do
+# Variables are read NUL-separated, so a value spanning lines cannot pose as a name.
+names=$(env -0 | sed -zn 's/^\(KRABB_[A-Z0-9_]*\)_FILE=.*/\1/p' | tr '\0' '\n')
+
+for variable in $names; do
     path=$(printenv "${variable}_FILE")
 
     if [ ! -r "$path" ]; then

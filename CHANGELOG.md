@@ -12,7 +12,7 @@ Semantic Versioning.
 - `krabb status` shows the latest backup, unfinished tasks, and concurrency limits.
 - Krabb can update itself in a maintenance window you choose.
 - Talk to Krabb on LINE, in private chats and groups.
-- Run Krabb with Docker, Podman, Compose, or Kubernetes from the official image and Helm chart.
+- Run Krabb with Docker, Podman, Compose, or Kubernetes from the official image.
 
 ### Changed
 

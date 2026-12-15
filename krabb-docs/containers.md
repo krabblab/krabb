@@ -188,8 +188,8 @@ The Helm chart keeps them inside the cluster unless you turn on `ingress.enabled
 
 ## Upgrade, Back Up, And Logs
 
-- **Upgrade** by pulling the new image and starting it again. Krabb's own updater leaves the
-  image alone.
+- **Upgrade** by pulling the new image and starting it again. `krabb update` cannot replace
+  the binaries on the image's read-only root, so it refuses.
 
   ```sh
   docker compose pull && docker compose up -d
