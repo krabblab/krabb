@@ -20,6 +20,9 @@ const LIMIT: u64 = 4 * 1024;
 pub(crate) struct Manager {
     pub by: String,
     pub update: String,
+    /// How the manager restarts the daemon, when it runs it, as a container runtime does.
+    #[serde(default)]
+    pub restart: String,
 }
 
 impl Manager {
@@ -35,20 +38,27 @@ impl Manager {
 /// The manager of the installation whose binaries are in FOLDER, if one owns it. An unreadable
 /// marker still means a manager owns it, so Krabb never replaces its binaries.
 pub(crate) fn in_folder(folder: &Path) -> Option<Manager> {
-    let unknown = || Manager { by: "A package manager".to_owned(), update: String::new() };
+    let unknown = || Manager {
+        by: "A package manager".to_owned(),
+        update: String::new(),
+        restart: String::new(),
+    };
 
     match marker(folder) {
         Some(Ok(bytes)) => Some(serde_json::from_slice(&bytes).unwrap_or_else(|_| unknown())),
         Some(Err(_)) => Some(unknown()),
 
-        None if cargo_installed(folder) => {
-            Some(Manager { by: "Cargo".to_owned(), update: "cargo install krabb".to_owned() })
-        }
+        None if cargo_installed(folder) => Some(Manager {
+            by: "Cargo".to_owned(),
+            update: "cargo install krabb".to_owned(),
+            restart: String::new(),
+        }),
 
         // winget unpacks portable packages into its own folder and cannot add a marker.
         None if winget_installed(folder) => Some(Manager {
             by: "winget".to_owned(),
             update: "winget upgrade Krabblab.Krabb".to_owned(),
+            restart: String::new(),
         }),
 
         None => None,
@@ -68,6 +78,11 @@ fn marker(folder: &Path) -> Option<std::io::Result<Vec<u8>>> {
     }
 
     None
+}
+
+/// How the manager that runs this installation's daemon restarts it, if one does.
+pub(crate) fn restart() -> Option<String> {
+    current().map(|manager| manager.restart).filter(|restart| !restart.is_empty())
 }
 
 /// The manager of this installation, if one owns it. Managers link their binaries onto PATH,
@@ -143,7 +158,17 @@ mod tests {
 
         assert_eq!(in_folder(&bin).unwrap().update, "cargo install krabb");
 
+        fs::write(
+            bin.join(FILE),
+            r#"{"by":"Docker","update":"docker compose pull","restart":"docker compose restart"}"#,
+        )
+        .unwrap();
+
+        assert_eq!(in_folder(&bin).unwrap().restart, "docker compose restart");
+
         fs::write(bin.join(FILE), r#"{"by":"Homebrew","update":"brew upgrade krabb"}"#).unwrap();
+
+        assert_eq!(in_folder(&bin).unwrap().restart, "");
 
         assert_eq!(
             in_folder(&bin).unwrap().refusal(),
