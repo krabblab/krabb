@@ -1570,6 +1570,7 @@ fn version(json: bool) {
     let name = record.as_ref().map(|record| record.channel.as_str());
     // Scripts read the branch a source build follows, as before the channels were renamed.
     let branch = record.as_ref().and_then(|record| record.channel.branch());
+    let repository = record.as_ref().and_then(|record| record.repository.as_deref());
 
     if json {
         println!(
@@ -1580,6 +1581,7 @@ fn version(json: bool) {
                 "commit": commit(),
                 "channel": name,
                 "branch": branch,
+                "repository": repository,
             }))
             .expect("serializing version JSON cannot fail")
         );
@@ -1589,9 +1591,10 @@ fn version(json: bool) {
 
     let label = version_label();
 
-    match name {
-        Some(name) => println!("{NAME} {label} on {name}"),
-        None => println!("{NAME} {label}"),
+    match (name, repository) {
+        (Some(name), Some(repository)) => println!("{NAME} {label} on {name} from {repository}"),
+        (Some(name), None) => println!("{NAME} {label} on {name}"),
+        (None, _) => println!("{NAME} {label}"),
     }
 }
 

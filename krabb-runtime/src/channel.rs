@@ -100,6 +100,10 @@ impl Serialize for Channel {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Record {
     pub channel: Channel,
+    /// The repository main and next build from, when it is not the official one, such as a
+    /// fork or a private mirror.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
 }
 
 /// A record as saved, before its channel is read.
@@ -108,6 +112,8 @@ struct Saved {
     channel: String,
     #[serde(default)]
     branch: Option<String>,
+    #[serde(default)]
+    repository: Option<String>,
 }
 
 impl Record {
@@ -115,7 +121,12 @@ impl Record {
     pub(crate) fn implied(version: &str) -> Self {
         let channel = if releases::stable(version) { Channel::Stable } else { Channel::Unstable };
 
-        Self { channel }
+        Self { channel, repository: None }
+    }
+
+    /// The repository this installation builds from.
+    pub(crate) fn repository(&self) -> &str {
+        self.repository.as_deref().unwrap_or(crate::branch::REPOSITORY)
     }
 }
 
@@ -154,8 +165,12 @@ pub(crate) fn read_at(path: &Path, version: &str) -> Result<Record, PluginError>
 
     let saved: Saved = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
 
+    if saved.repository.as_deref().is_some_and(|repository| !valid_repository(repository)) {
+        return Err(invalid().into());
+    }
+
     if let Some(channel) = Channel::named(&saved.channel, saved.branch.as_deref()) {
-        let record = Record { channel };
+        let record = Record { channel, repository: saved.repository };
 
         // An installation from before the rename keeps its channel under the new name. The
         // record is rewritten best effort, because reading the old name works either way.
@@ -176,6 +191,21 @@ pub(crate) fn read_at(path: &Path, version: &str) -> Result<Record, PluginError>
         .into()),
         _ => Err(invalid().into()),
     }
+}
+
+/// Whether REPOSITORY is an address Git can clone that cannot be read as an option: an
+/// https://, ssh://, or file:// URL, an scp-style `user@host:path`, or an absolute path.
+pub(crate) fn valid_repository(repository: &str) -> bool {
+    let schemes = ["https://", "ssh://", "file://"];
+    let scp = repository
+        .split_once(':')
+        .is_some_and(|(host, path)| host.contains('@') && !host.contains('/') && !path.is_empty());
+
+    !repository.starts_with('-')
+        && !repository.chars().any(char::is_control)
+        && (schemes.iter().any(|scheme| repository.starts_with(scheme))
+            || scp
+            || Path::new(repository).is_absolute())
 }
 
 /// This installation's channel.
@@ -315,7 +345,7 @@ mod tests {
         assert_eq!(Channel::Stable.branch(), None);
         assert!(!Channel::Unstable.local());
         assert_eq!(
-            serde_json::to_string(&Record { channel: Channel::Main }).unwrap(),
+            serde_json::to_string(&Record { channel: Channel::Main, repository: None }).unwrap(),
             r#"{"channel":"main"}"#
         );
     }
@@ -341,6 +371,49 @@ mod tests {
         assert_eq!(Channel::named("mainline", None), Some(Channel::Main));
 
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_custom_repository_is_recorded_and_checked() {
+        let folder = crate::archive::temp("krabb-channel-repository").unwrap();
+        let path = path_in(&folder);
+        let fork = "https://example.com/someone/krabb";
+
+        std::fs::write(&path, format!(r#"{{"channel":"next","repository":"{fork}"}}"#)).unwrap();
+
+        let record = read_at(&path, "0.2.0").unwrap();
+
+        assert_eq!(record.repository(), fork);
+
+        assert_eq!(
+            serde_json::to_value(&record).unwrap(),
+            serde_json::json!({ "channel": "next", "repository": fork })
+        );
+
+        std::fs::write(&path, r#"{"channel":"next","repository":"--upload-pack=x"}"#).unwrap();
+
+        assert!(read_at(&path, "0.2.0").unwrap_err().to_string().contains("is invalid"));
+        assert_eq!(Record::implied("0.2.0").repository(), crate::branch::REPOSITORY);
+
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn repositories_are_addresses_git_cannot_read_as_options() {
+        for valid in [
+            "https://github.com/someone/krabb",
+            "ssh://git@example.com/krabb.git",
+            "git@github.com:someone/krabb.git",
+            "file:///srv/krabb",
+        ] {
+            assert!(valid_repository(valid), "{valid}");
+        }
+
+        for invalid in ["-u", "ext::sh -c x", "http://example.com/krabb", "relative/path", ""] {
+            assert!(!valid_repository(invalid), "{invalid}");
+        }
+
+        assert!(valid_repository(&std::env::temp_dir().join("krabb").to_string_lossy()));
     }
 
     #[test]

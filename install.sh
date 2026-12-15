@@ -7,6 +7,7 @@ usage() {
     printf '%s\n' \
         'Environment: KRABB_CHANNEL (stable, unstable, main, or next), KRABB_VERSION,' \
         'KRABB_REF (a commit, for main or next),' \
+        'KRABB_REPOSITORY (a fork or mirror for main or next to build from),' \
         'KRABB_RELEASE_BASE (core), KRABB_PREFIX, KRABB_BIN.'
 }
 
@@ -70,7 +71,7 @@ if [ "$plugin" != core ]; then
     exit 0
 fi
 
-repository=https://github.com/krabblab/krabb
+repository=${KRABB_REPOSITORY:-https://github.com/krabblab/krabb}
 uninstaller=https://krabb.sh/uninstall.sh
 
 # A pinned release candidate implies the unstable channel unless one is named; the release
@@ -96,6 +97,14 @@ esac
 
 [ -n "$branch" ] || [ -z "${KRABB_REF:-}" ] || \
     die 'KRABB_REF chooses the commit main or next builds; set KRABB_CHANNEL to one of them.'
+[ -n "$branch" ] || [ -z "${KRABB_REPOSITORY:-}" ] || \
+    die 'KRABB_REPOSITORY is the repository main or next builds from; set KRABB_CHANNEL to one of' \
+        'them.'
+
+# Git would read an address that starts with a dash as an option.
+case "$repository" in
+    -* | '') die "KRABB_REPOSITORY '$repository' is not a repository address." ;;
+esac
 [ -z "$branch" ] || [ -z "${KRABB_VERSION:-}" ] || \
     die "$channel builds from source, so leave KRABB_VERSION unset."
 

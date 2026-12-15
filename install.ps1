@@ -4,7 +4,8 @@ function Show-Usage {
     Write-Output "Usage: install.ps1 [PLUGIN[@VERSION]]"
     Write-Output "Install Krabb core from a release, or one official plugin from the plugin index."
     Write-Output "Environment: KRABB_CHANNEL (stable, unstable, main, or next),"
-    Write-Output "KRABB_VERSION, KRABB_REF (a commit, for main or next), KRABB_RELEASE_BASE"
+    Write-Output "KRABB_VERSION, KRABB_REF (a commit, for main or next), KRABB_REPOSITORY"
+    Write-Output "(a fork or mirror for main or next to build from), KRABB_RELEASE_BASE"
     Write-Output "(core), KRABB_PREFIX (such as C:\Program Files\Krabb for"
     Write-Output "a system service), KRABB_BIN, and KRABB_KEEP_PATH=1 to leave the user PATH unchanged."
 }
@@ -70,6 +71,7 @@ if ($plugin -ne "core") {
 }
 
 $repository = "https://github.com/krabblab/krabb"
+if ($env:KRABB_REPOSITORY) { $repository = $env:KRABB_REPOSITORY }
 $uninstaller = "https://krabb.sh/uninstall.ps1"
 
 # A pinned release candidate implies the unstable channel unless one is named; the release path
@@ -98,6 +100,14 @@ $branch = $branches[$channel]
 if (-not $branch -and $env:KRABB_REF) {
     Stop-Install ("KRABB_REF chooses the commit main or next builds; set KRABB_CHANNEL " +
         "to one of them.")
+}
+if (-not $branch -and $env:KRABB_REPOSITORY) {
+    Stop-Install ("KRABB_REPOSITORY is the repository main or next builds from; set " +
+        "KRABB_CHANNEL to one of them.")
+}
+# Git would read an address that starts with a dash as an option.
+if ($repository.StartsWith("-")) {
+    Stop-Install "KRABB_REPOSITORY '$repository' is not a repository address."
 }
 if ($branch -and $env:KRABB_VERSION) {
     Stop-Install "$channel builds from source, so leave KRABB_VERSION unset."

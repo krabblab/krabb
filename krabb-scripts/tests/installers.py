@@ -326,6 +326,9 @@ class Installers(unittest.TestCase):
             ({'KRABB_CHANNEL': 'edge'}, 'The edge channel is now main and next'),
             ({'KRABB_CHANNEL': 'main', 'KRABB_VERSION': '', 'KRABB_REF': 'main'},
              "'main' is not a commit"),
+            ({'KRABB_REPOSITORY': 'https://example.com/fork'}, 'set KRABB_CHANNEL to one of'),
+            ({'KRABB_CHANNEL': 'next', 'KRABB_VERSION': '', 'KRABB_REPOSITORY': '-u'},
+             "KRABB_REPOSITORY '-u' is not a repository address"),
         ]
 
         for env, message in cases:

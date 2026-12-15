@@ -10,8 +10,8 @@ use std::process::{Command, Stdio};
 
 use crate::*;
 
-/// The repository branch builds come from; other repositories come later.
-const REPOSITORY: &str = "https://github.com/krabblab/krabb";
+/// The repository branch builds come from, unless the installation records another.
+pub(crate) const REPOSITORY: &str = "https://github.com/krabblab/krabb";
 
 /// How an installed plugin records that a branch build makes it.
 const SCHEME: &str = "branch:";
@@ -160,7 +160,7 @@ pub(crate) fn adopt(
     }
 
     if !channel.local() {
-        return crate::channel::save(&Record { channel });
+        return crate::channel::save(&Record { channel, repository: None });
     }
 
     allowed()?;
@@ -177,9 +177,10 @@ pub(crate) fn adopt(
         .map_err(|_| format!("{} is not a clone of the repository.", clone.display()))?;
 
     let same = std::fs::canonicalize(&kept).is_ok_and(|kept| kept == clone);
+    let repository = cloned_from(&clone)?;
 
     if !same {
-        keep(&clone, &kept)?;
+        keep(&clone, &kept, repository.as_deref().unwrap_or(REPOSITORY))?;
     }
 
     // The installer built inside its clone; Krabb builds beside it, so later builds reuse that.
@@ -193,12 +194,28 @@ pub(crate) fn adopt(
         }
     }
 
-    crate::channel::save(&Record { channel })
+    crate::channel::save(&Record { channel, repository })
+}
+
+/// The repository the installer cloned CLONE from, or None for the official one. It is read
+/// once, here: updates fetch from the recorded address, never from the clone's remote.
+fn cloned_from(clone: &Path) -> Result<Option<String>, PluginError> {
+    let origin = git(Some(clone), &["remote", "get-url", "origin"])?;
+
+    if !crate::channel::valid_repository(&origin) {
+        return Err(format!("{origin} is not a repository address Krabb can follow.").into());
+    }
+
+    let official = |address: &str| {
+        address.trim_end_matches('/').trim_end_matches(".git").eq_ignore_ascii_case(REPOSITORY)
+    };
+
+    Ok((!official(&origin)).then_some(origin))
 }
 
 /// Moves the installer's clone to KEPT, replacing an older one; build output stays behind when
 /// the folders sit on different drives, since a later build recreates it.
-fn keep(clone: &Path, kept: &Path) -> Result<(), PluginError> {
+fn keep(clone: &Path, kept: &Path, repository: &str) -> Result<(), PluginError> {
     if !clone.join(".git").is_dir() {
         return Err(format!("{} is not a clone of the repository.", clone.display()).into());
     }
@@ -223,7 +240,7 @@ fn keep(clone: &Path, kept: &Path) -> Result<(), PluginError> {
             "--filter=blob:none",
             "--no-checkout",
             "--",
-            REPOSITORY,
+            repository,
             &path_text(kept)?,
         ],
     )?;
@@ -267,6 +284,8 @@ pub(crate) fn fetch(root: &Path, branch: &str) -> Result<String, PluginError> {
     take_over(root);
 
     let clone = folders(root).clone;
+    let record = crate::channel::current()?;
+    let repository = record.repository();
 
     if !clone.join(".git").is_dir() {
         krabb_migrations::recovery::remove(&clone)?;
@@ -283,7 +302,7 @@ pub(crate) fn fetch(root: &Path, branch: &str) -> Result<String, PluginError> {
                 "--filter=blob:none",
                 "--no-checkout",
                 "--",
-                REPOSITORY,
+                repository,
                 &path_text(&clone)?,
             ],
         )?;
@@ -291,8 +310,8 @@ pub(crate) fn fetch(root: &Path, branch: &str) -> Result<String, PluginError> {
 
     let refspec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
 
-    // The official repository by address, whatever remote the installer's clone recorded.
-    git(Some(&clone), &["fetch", "--quiet", "--filter=blob:none", "--", REPOSITORY, &refspec])
+    // The recorded repository by address, whatever remote the clone holds.
+    git(Some(&clone), &["fetch", "--quiet", "--filter=blob:none", "--", repository, &refspec])
         .map_err(|error| format!("Could not fetch {branch}: {}", sentence(error.to_string())))?;
 
     resolve(&clone, &format!("refs/remotes/origin/{branch}"))
@@ -594,8 +613,8 @@ mod tests {
     fn adopting_never_moves_an_installation_between_release_lines() {
         use crate::channel::{Channel, Record};
 
-        let main = Record { channel: Channel::Main };
-        let stable = Record { channel: Channel::Stable };
+        let main = Record { channel: Channel::Main, repository: None };
+        let stable = Record { channel: Channel::Stable, repository: None };
 
         assert_eq!(refusal(None, Channel::Next, true), None);
         assert_eq!(refusal(Some(&main), Channel::Main, true), None);
@@ -605,6 +624,29 @@ mod tests {
         assert!(refusal(Some(&main), Channel::Next, true).is_some());
         assert!(refusal(Some(&main), Channel::Stable, false).is_some());
         assert!(refusal(Some(&stable), Channel::Main, true).unwrap().contains("uninstall"));
+    }
+
+    #[test]
+    fn adopting_records_where_the_installer_cloned_from() {
+        let clone = crate::archive::temp("krabb-branch-origin").unwrap();
+
+        git(Some(&clone), &["init", "--quiet"]).unwrap();
+        git(Some(&clone), &["remote", "add", "origin", "https://github.com/krabblab/krabb.git"])
+            .unwrap();
+
+        assert_eq!(cloned_from(&clone).unwrap(), None);
+
+        let fork = "git@example.com:someone/krabb.git";
+
+        git(Some(&clone), &["remote", "set-url", "origin", fork]).unwrap();
+
+        assert_eq!(cloned_from(&clone).unwrap().as_deref(), Some(fork));
+
+        git(Some(&clone), &["remote", "set-url", "origin", "relative/krabb"]).unwrap();
+
+        assert!(cloned_from(&clone).unwrap_err().to_string().contains("not a repository address"));
+
+        let _ = std::fs::remove_dir_all(&clone);
     }
 
     #[test]
@@ -640,7 +682,8 @@ mod tests {
 
     #[test]
     fn leaving_a_branch_build_gives_the_reinstall_commands() {
-        let record = crate::channel::Record { channel: crate::channel::Channel::Next };
+        let record =
+            crate::channel::Record { channel: crate::channel::Channel::Next, repository: None };
 
         let text = leaving(&record);
 

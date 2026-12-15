@@ -341,7 +341,7 @@ async fn update(
 
     // The switch holds even when nothing newer is out yet, so the next update follows it.
     if let Some(channel) = switch.filter(|channel| *channel != record.channel) {
-        crate::channel::save(&Record { channel })?;
+        crate::channel::save(&Record { channel, repository: None })?;
 
         if !json {
             eprintln!("Krabb now follows the {} channel.", channel.as_str());

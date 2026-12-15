@@ -284,6 +284,20 @@ instead of its newest one.
 - Main was called mainline until 0.2. An installation on mainline becomes main by itself, and
   `KRABB_CHANNEL=mainline` still installs main until 0.3.
 
+To build from a fork or a private mirror, also set `KRABB_REPOSITORY` to its address: an
+`https://`, `ssh://`, or `file://` URL, `user@host:path`, or a folder. It needs a `main` or
+`next` branch, as the channel says:
+
+```sh
+curl -fsSL https://krabb.sh/install.sh |
+  KRABB_CHANNEL=next KRABB_REPOSITORY=https://github.com/you/krabb sh
+```
+
+Updates and official plugins then come from that repository, at the same commit as Krabb,
+and `krabb version` and `krabb status` name it after the channel. To go back to the official
+repository, uninstall Krabb and install it again without `KRABB_REPOSITORY`, keeping your
+home.
+
 > [!WARNING]
 > CI does not test main and next installations. They are a testing tool.
 
