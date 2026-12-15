@@ -8,11 +8,16 @@ import type { FromPage, FromWorker } from './messages.ts';
 
 const maxTilt = (15 * Math.PI) / 180;
 
+const isDraw = (animation: Animation): boolean => (animation as CSSAnimation).animationName === 'draw';
+
+/** The flat mark's endless pinch, which only costs frames while the 3D view hides it. */
+const pinches = (flat: SVGSVGElement): Animation[] =>
+    flat.getAnimations({ subtree: true }).filter((animation) => !isDraw(animation));
+
 /** Resolves once the flat mark has finished drawing itself. */
 async function drawn(flat: SVGSVGElement): Promise<void> {
     // The arms' pinch repeats forever, so only the strokes' drawing can finish.
-    const strokes = flat.getAnimations({ subtree: true })
-        .filter((animation) => (animation as CSSAnimation).animationName === 'draw');
+    const strokes = flat.getAnimations({ subtree: true }).filter(isDraw);
 
     await Promise.all(strokes.map((animation) => animation.finished.catch(() => undefined)));
 }
@@ -46,6 +51,10 @@ export async function mount(host: HTMLElement): Promise<void> {
         worker.terminate();
         canvas.remove();
         flat.style.opacity = '';
+
+        for (const pinch of pinches(flat)) {
+            pinch.play();
+        }
     };
 
     const ready = new Promise<boolean>((resolve) => {
@@ -103,5 +112,10 @@ export async function mount(host: HTMLElement): Promise<void> {
     send({ type: 'scroll', y: window.scrollY });
     canvas.classList.add('on');
     flat.style.opacity = '0';
+
+    for (const pinch of pinches(flat)) {
+        pinch.pause();
+    }
+
     send({ type: 'start' });
 }

@@ -167,8 +167,9 @@ const sweepTime = 450;
 const growStart = 250;
 const growTime = 700;
 
-// The arms' pinch on the flat marks' beat: the fraction of the beat and the lower arm's angle in
-// degrees there, as the CSS keyframes have it. The upper arm mirrors the lower one.
+// The arms' pinch at the flat marks' tempo, though it starts once the K has grown rather than in
+// step with them: the fraction of the beat and the lower arm's angle in degrees there, as the
+// CSS keyframes have it. The upper arm mirrors the lower one.
 const beat = 4000;
 const pinchKeys: [number, number][] = [[0, 0], [0.78, 0], [0.86, 9], [0.92, -2], [1, 0]];
 
