@@ -1,5 +1,8 @@
 use super::*;
 
+/// A daemon under test never checks for releases, so it never waits on the network.
+const OFFLINE: &str = "[updates]\nkrabb = \"off\"\n";
+
 #[tokio::test]
 async fn falls_back_when_daemon_is_absent() {
     let root = std::env::temp_dir().join(format!("krabb-control-{}", std::process::id()));
@@ -259,6 +262,9 @@ async fn serves_a_temporary_daemon() {
     let root = std::env::temp_dir().join(format!("krabb-daemon-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
 
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("config.toml"), OFFLINE).unwrap();
+
     if let Err(error) = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await {
         if error.kind() == std::io::ErrorKind::PermissionDenied {
             return;
@@ -316,6 +322,7 @@ async fn starts_configured_plugins_and_stops_cleanly() {
     let _ = fs::remove_dir_all(&root);
 
     fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("config.toml"), OFFLINE).unwrap();
     fs::write(root.join("ipc.token"), "stale").unwrap();
     fs::write(root.join("ipc.port"), "1").unwrap();
 
