@@ -18,6 +18,7 @@ Semantic Versioning.
 
 - Settings are grouped by topic, and updating moves yours to their new names for you.
 - The mainline channel is now called main, and installations on it move over by themselves.
+- Release archives are named after what they install, such as `krabb-v0.2.0-<target>`.
 
 ### Fixed
 

@@ -291,8 +291,10 @@ instead of its newest one.
 
 Each release on [GitHub Releases](https://github.com/krabblab/krabb/releases) publishes:
 
-- One archive per platform, named `krabb-core-v<version>-<target>`
+- One archive per platform, named `krabb-v<version>-<target>`
+- The same archives under their old name, `krabb-core-v<version>-<target>`, until 0.3
 - `install.sh`, `install.ps1`, `uninstall.sh`, and `uninstall.ps1`
+- `compose.yaml` and `krabb.container`, to run Krabb in a [container](containers.md)
 - A `SHA256SUMS` file that covers them all
 
 | Platform | Target | Archive |
@@ -312,7 +314,7 @@ On Linux or macOS:
 ```sh
 version=0.1.0
 target=x86_64-unknown-linux-gnu
-archive="krabb-core-v$version-$target.tar.gz"
+archive="krabb-v$version-$target.tar.gz"
 base="https://github.com/krabblab/krabb/releases/download/v$version"
 
 curl -fsSLO "$base/$archive"
@@ -329,7 +331,7 @@ On Windows, in PowerShell:
 ```powershell
 $version = "0.1.0"
 $target = "x86_64-pc-windows-msvc"
-$archive = "krabb-core-v$version-$target.zip"
+$archive = "krabb-v$version-$target.zip"
 $base = "https://github.com/krabblab/krabb/releases/download/v$version"
 
 Invoke-WebRequest -UseBasicParsing "$base/$archive" -OutFile $archive

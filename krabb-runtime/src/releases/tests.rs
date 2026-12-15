@@ -120,6 +120,38 @@ fn published_targets_match_the_release_matrix() {
 }
 
 #[test]
+fn the_new_archive_name_is_preferred_and_the_old_one_still_resolves() {
+    let root = super::super::temp("krabb-release-names").unwrap();
+    let other = "1".repeat(64);
+
+    fs::write(
+        root.join("SHA256SUMS"),
+        format!(
+            "{other}  krabb-core-v0.2.0-aarch64-apple-darwin.tar.gz\n\
+             {DIGEST}  krabb-v0.2.0-aarch64-apple-darwin.tar.gz\n"
+        ),
+    )
+    .unwrap();
+
+    let base = format!("file://{}/", root.display());
+
+    assert_eq!(
+        source_from("0.2.0", Some(&base), "macos", "aarch64").unwrap(),
+        format!(
+            "file://{}/krabb-v0.2.0-aarch64-apple-darwin.tar.gz#sha256={DIGEST}",
+            root.display()
+        )
+    );
+
+    assert_eq!(
+        super::archive("tui", "0.2.0", "x86_64-pc-windows-msvc", "zip"),
+        "krabb-plugin-tui-v0.2.0-x86_64-pc-windows-msvc.zip"
+    );
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn latest_versions_come_from_the_host_archives() {
     let root = super::super::temp("krabb-release-latest").unwrap();
 
@@ -128,6 +160,7 @@ fn latest_versions_come_from_the_host_archives() {
         format!(
             "{DIGEST}  krabb-core-v0.2.0-x86_64-unknown-linux-gnu.tar.gz\n\
              {DIGEST}  krabb-core-v0.10.0-x86_64-unknown-linux-gnu.tar.gz\n\
+             {DIGEST}  krabb-v0.9.0-x86_64-unknown-linux-gnu.tar.gz\n\
              {DIGEST}  krabb-core-v0.11.0-aarch64-apple-darwin.tar.gz\n\
              {DIGEST}  krabb-tui-v0.12.0-x86_64-unknown-linux-gnu.tar.gz\n"
         ),
@@ -137,6 +170,17 @@ fn latest_versions_come_from_the_host_archives() {
     let base = format!("file://{}", root.display());
 
     assert_eq!(super::latest_from(Some(&base), "linux", "x86_64").unwrap(), "0.10.0");
+
+    fs::write(
+        root.join("SHA256SUMS"),
+        format!(
+            "{DIGEST}  krabb-core-v0.10.0-x86_64-unknown-linux-gnu.tar.gz\n\
+             {DIGEST}  krabb-v0.11.0-x86_64-unknown-linux-gnu.tar.gz\n"
+        ),
+    )
+    .unwrap();
+
+    assert_eq!(super::latest_from(Some(&base), "linux", "x86_64").unwrap(), "0.11.0");
 
     let missing = super::latest_from(Some(&base), "windows", "x86_64").unwrap_err();
 

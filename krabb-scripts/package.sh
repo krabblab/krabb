@@ -103,10 +103,11 @@ info "Building ${names[*]} for $target."
 )
 
 for name in "${names[@]}"; do
+    # Archives are named after what they install: Krabb itself, or the plugin crate.
     artifact=krabb
     [[ "$name" == core ]] || artifact="krabb-plugin-$name"
 
-    package_name="krabb-$name-v$(version_for "$name")-$target"
+    package_name="$artifact-v$(version_for "$name")-$target"
     package_dir="$stage/$package_name"
     binary="$release/$artifact"
     [[ -f "$binary" ]] || binary="$release/$artifact.exe"
@@ -147,4 +148,12 @@ for name in "${names[@]}"; do
     fi
 
     info "Created archive: ${archive#"$repo_root/"}."
+
+    # Krabb 0.1 looks for its archive as krabb-core-v…, so 0.2 publishes the same file under
+    # that name too. DEPRECATIONS.md drops it in 0.3.
+    if [[ "$name" == core ]]; then
+        legacy="$repo_root/krabb-core-${archive#"$repo_root/krabb-"}"
+        cp "$archive" "$legacy"
+        info "Created archive: ${legacy#"$repo_root/"}."
+    fi
 done

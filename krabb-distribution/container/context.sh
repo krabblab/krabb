@@ -46,9 +46,10 @@ from_release() {
     [ -f "$dir/SHA256SUMS" ] || die "$dir has no SHA256SUMS."
 
     for triple in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
-        local name="krabb-core-v$version-$triple"
-        local archive="$name.tar.gz"
+        local archive="krabb-v$version-$triple.tar.gz"
 
+        # Releases before 0.2 publish Krabb's archive only under its old name.
+        [ -f "$dir/$archive" ] || archive="krabb-core-v$version-$triple.tar.gz"
         [ -f "$dir/$archive" ] || continue
 
         # Only the archive's own line is checked, so a release folder may hold other files.
@@ -58,7 +59,7 @@ from_release() {
         local unpacked
         unpacked=$(mktemp -d)
         tar -xzf "$dir/$archive" -C "$unpacked"
-        place "$unpacked/$name/bin" "$(architecture "$triple")"
+        place "$unpacked"/*/bin "$(architecture "$triple")"
         rm -rf "$unpacked"
         found=$((found + 1))
     done

@@ -432,16 +432,21 @@ try {
 
     if (-not $version) {
         $suffix = "-$target.zip"
+        # Krabb's archive is krabb-v…, or krabb-core-v… in releases before 0.2.
         $latest = $checksums.Keys |
-            Where-Object { $_.StartsWith("krabb-core-v") -and $_.EndsWith($suffix) } |
+            Where-Object {
+                ($_.StartsWith("krabb-v") -or $_.StartsWith("krabb-core-v")) -and $_.EndsWith($suffix)
+            } |
             Select-Object -First 1
         if (-not $latest) { Stop-Install "The latest Krabb release has no build for $target." }
-        $version = $latest -replace '^krabb-core-v', '' -replace "$([regex]::Escape($suffix))$", ''
+        $version = $latest -replace '^krabb-(core-)?v', '' -replace "$([regex]::Escape($suffix))$", ''
         if ($version -notmatch $pattern) { Stop-Install "Version '$version' $invalid" }
         if (-not $env:KRABB_RELEASE_BASE) { $base = "$releases/download/v$version" }
     }
 
-    $archive = "krabb-core-v$version-$target.zip"
+    # Releases before 0.2 publish Krabb's archive only under its old name.
+    $archive = "krabb-v$version-$target.zip"
+    if (-not $checksums.ContainsKey($archive)) { $archive = "krabb-core-v$version-$target.zip" }
     $archivePath = Join-Path $tmp $archive
     Write-Install "Downloading $archive."
     try {

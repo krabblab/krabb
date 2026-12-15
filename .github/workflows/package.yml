@@ -183,6 +183,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Build failed." }
 
           foreach ($name in $names) {
+            # Archives are named after what they install: Krabb itself, or the plugin crate.
             if ($name -eq "core") {
               $binary = "krabb"
               $version = bash krabb-scripts/version.sh
@@ -193,7 +194,7 @@ jobs:
                 Select-Object -First 1) -replace '^version = "(.*)"$', '$1'
             }
 
-            $package = "krabb-$name-v$version-$target"
+            $package = "$binary-v$version-$target"
             New-Item -ItemType Directory -Force -Path "$package/bin" | Out-Null
             Copy-Item "target/$target/release/$binary.exe" "$package/bin/$binary.exe"
 
@@ -207,9 +208,17 @@ jobs:
             Compress-Archive -Path $package -DestinationPath "$package.zip" -Force
             Remove-Item -Recurse -Force $package
             Write-Output "Created $package.zip."
+
+            # Krabb 0.1 looks for its archive as krabb-core-v…, so 0.2 publishes the same file
+            # under that name too. DEPRECATIONS.md drops it in 0.3.
+            if ($name -eq "core") {
+              Copy-Item "$package.zip" "krabb-core-v$version-$target.zip"
+              Write-Output "Created krabb-core-v$version-$target.zip."
+            }
           }
 
-      # Each target's line of the release's SHA256SUMS, which the drills install from.
+      # Each target's lines of the release's SHA256SUMS, which the drills install from: Krabb's
+      # archive under its name and under the old one.
       - if: contains(format(' {0} ', inputs.names), ' core ')
         name: Write Checksums
         shell: bash
@@ -220,9 +229,14 @@ jobs:
 
         run: |
           set -euo pipefail
-          archive="krabb-core-v$(bash krabb-scripts/version.sh)-$KRABB_TARGET.$KRABB_ARCHIVE"
-          sum=$(sha256sum "$archive" 2>/dev/null || shasum -a 256 "$archive")
-          printf '%s  %s\n' "${sum%% *}" "$archive" > SHA256SUMS
+          version=$(bash krabb-scripts/version.sh)
+          : > SHA256SUMS
+
+          for archive in "krabb-v$version-$KRABB_TARGET.$KRABB_ARCHIVE" \
+              "krabb-core-v$version-$KRABB_TARGET.$KRABB_ARCHIVE"; do
+              sum=$(sha256sum "$archive" 2>/dev/null || shasum -a 256 "$archive")
+              printf '%s  %s\n' "${sum%% *}" "$archive" >> SHA256SUMS
+          done
 
       - if: matrix.archive == 'tar.gz'
         name: Validate Unix Archives
@@ -236,9 +250,15 @@ jobs:
         run: |
           set -euo pipefail
           read -ra names <<< "$KRABB_NAMES"
-          archives=(krabb-*-"$KRABB_TARGET".tar.gz)
+          shopt -s nullglob
+          archives=(krabb-v*-"$KRABB_TARGET".tar.gz krabb-plugin-*-"$KRABB_TARGET".tar.gz)
           [[ ${#archives[@]} -eq ${#names[@]} ]]
           stage=$(mktemp -d)
+
+          # Krabb's old name must be the very same file.
+          for archive in krabb-v*-"$KRABB_TARGET".tar.gz; do
+              cmp "$archive" "krabb-core-${archive#krabb-}"
+          done
 
           for archive in "${archives[@]}"; do
             krabb-scripts/check.sh "$archive"
@@ -248,7 +268,7 @@ jobs:
             [[ -f "$package/LICENSE" && -f "$package/NOTICE" ]]
             [[ -d "$package/bin" ]]
 
-            if [[ "$name" == krabb-core-* ]]; then
+            if [[ "$name" == krabb-v* ]]; then
               [[ -x "$package/bin/krabb" && -x "$package/bin/krabb-daemon" ]]
               "$package/bin/krabb" version
               smoke="$stage/service-smoke"
@@ -270,7 +290,7 @@ jobs:
               rm -f "$service"
             else
               [[ -f "$package/krabb-plugin.toml" ]]
-              plugin=${name#krabb-}
+              plugin=${name#krabb-plugin-}
               plugin=${plugin%-v*}
               binary="krabb-plugin-$plugin"
               [[ -x "$package/bin/$binary" ]]
@@ -302,7 +322,16 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $names = @($env:KRABB_NAMES -split '\s+' | Where-Object { $_ })
-          $archives = @(Get-ChildItem "krabb-*-$env:KRABB_TARGET.zip")
+          $archives = @(Get-ChildItem "krabb-v*-$env:KRABB_TARGET.zip") +
+            @(Get-ChildItem "krabb-plugin-*-$env:KRABB_TARGET.zip")
+
+          # Krabb's old name must be the very same file.
+          foreach ($archive in @(Get-ChildItem "krabb-v*-$env:KRABB_TARGET.zip")) {
+            $legacy = "krabb-core-" + $archive.Name.Substring("krabb-".Length)
+            if ((Get-FileHash $archive.FullName).Hash -ne (Get-FileHash $legacy).Hash) {
+              throw "$legacy differs from $($archive.Name)."
+            }
+          }
           if ($archives.Count -ne $names.Count) { throw "Expected $($names.Count) archives, found $($archives.Count)." }
 
           foreach ($archive in $archives) {
@@ -316,7 +345,7 @@ jobs:
 
             if (!(Test-Path "$package/bin")) { throw "Archive is missing binaries: $($archive.Name)." }
 
-            if ($archive.BaseName -like "krabb-core-*") {
+            if ($archive.BaseName -like "krabb-v*") {
               $executables = "krabb.exe", "krabb-daemon.exe", "krabb-launcher.exe"
 
               if ($executables | Where-Object { !(Test-Path "$package/bin/$_") }) {
@@ -326,7 +355,7 @@ jobs:
               if ($LASTEXITCODE -ne 0) { throw "Packaged CLI failed to start." }
             } else {
               if (!(Test-Path "$package/krabb-plugin.toml")) { throw "Plugin manifest is missing." }
-              $plugin = $archive.BaseName -replace "^krabb-", "" -replace "-v.*$", ""
+              $plugin = $archive.BaseName -replace "^krabb-plugin-", "" -replace "-v.*$", ""
               $binary = "krabb-plugin-$plugin.exe"
               if (!(Test-Path "$package/bin/$binary")) { throw "Plugin executable is missing." }
             }

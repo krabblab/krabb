@@ -501,20 +501,34 @@ function New-Broken {
 
   foreach ($release in "previous", "candidate") {
     $version = if ($release -eq "previous") { $env:KRABB_PREVIOUS } else { $env:KRABB_CANDIDATE }
-    $name = "krabb-core-v$version-$env:KRABB_TARGET"
-    $archive = Join-Path $env:RUNNER_TEMP "$release\$name.zip"
-    Expand-Archive -Path $archive -DestinationPath (Join-Path $work $release) -Force
-    $daemon = Join-Path $work "$release\$name\bin\krabb-daemon.exe"
+    $archive = Get-CoreArchive (Join-Path $env:RUNNER_TEMP $release) $version
+    $destination = Join-Path $work $release
+    Expand-Archive -Path $archive -DestinationPath $destination -Force
+    $package = (Get-ChildItem -Directory $destination | Select-Object -First 1).FullName
+    $daemon = Join-Path $package "bin\krabb-daemon.exe"
     "KRABB_$($release.ToUpperInvariant())_DAEMON=$(Get-Digest $daemon)" >> $env:GITHUB_ENV
   }
 
-  # whoami.exe never reports to the service manager, so the service cannot start.
-  $name = "krabb-core-v$env:KRABB_CANDIDATE-$env:KRABB_TARGET"
-  $package = Join-Path $work "candidate\$name"
+  # whoami.exe never reports to the service manager, so the service cannot start. The broken
+  # release serves both names, so a Krabb that reads either one finds it.
   Copy-Item "$env:SystemRoot\System32\whoami.exe" "$package\bin\krabb-daemon.exe" -Force
-  Compress-Archive -Path $package -DestinationPath (Join-Path $broken "$name.zip") -Force
-  $hash = Get-Digest (Join-Path $broken "$name.zip")
-  "$hash  $name.zip" | Set-Content -Encoding ascii (Join-Path $broken "SHA256SUMS")
+  $sums = @()
+
+  foreach ($name in "krabb-v$env:KRABB_CANDIDATE-$env:KRABB_TARGET",
+      "krabb-core-v$env:KRABB_CANDIDATE-$env:KRABB_TARGET") {
+    Compress-Archive -Path $package -DestinationPath (Join-Path $broken "$name.zip") -Force
+    $sums += "$(Get-Digest (Join-Path $broken "$name.zip"))  $name.zip"
+  }
+
+  $sums | Set-Content -Encoding ascii (Join-Path $broken "SHA256SUMS")
+}
+
+# Krabb's archive at VERSION in DIR. Releases before 0.2 publish it only under its old name.
+function Get-CoreArchive([string] $Dir, [string] $Version) {
+  $archive = Join-Path $Dir "krabb-v$Version-$env:KRABB_TARGET.zip"
+  if (Test-Path $archive) { return $archive }
+
+  return Join-Path $Dir "krabb-core-v$Version-$env:KRABB_TARGET.zip"
 }
 
 function Install-Previous {

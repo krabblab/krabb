@@ -113,7 +113,7 @@ above, or on a PC where Smart App Control is off (Windows Security, App & browse
 To install without running a script, download the archive for your platform from
 [GitHub Releases](https://github.com/krabblab/krabb/releases) and follow
 [Manual Download](workflows.md#manual-download). Archives are named
-`krabb-core-v<version>-<target>`, with these targets:
+`krabb-v<version>-<target>`, with these targets:
 
 - Linux: `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` (`.tar.gz`)
 - macOS: `x86_64-apple-darwin`, `aarch64-apple-darwin` (`.tar.gz`)

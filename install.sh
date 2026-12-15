@@ -333,21 +333,27 @@ curl --fail --silent --show-error --location --retry 3 \
 
 if [ -z "$version" ]; then
     suffix="-$target.$archive_format"
+    # Krabb's archive is krabb-v…, or krabb-core-v… in releases before 0.2.
     latest=$(awk -v suffix="$suffix" '
         { file = $2; sub(/^\*/, "", file) }
-        index(file, "krabb-core-v") == 1 && substr(file, length(file) - length(suffix) + 1) == suffix {
+        (index(file, "krabb-v") == 1 || index(file, "krabb-core-v") == 1) &&
+            substr(file, length(file) - length(suffix) + 1) == suffix {
             print file
             exit
         }
     ' "$tmp/SHA256SUMS")
     version=${latest#krabb-core-v}
+    version=${version#krabb-v}
     version=${version%"$suffix"}
     [ -n "$version" ] || die "The latest Krabb release has no build for $target."
     valid_version "$version"
     [ -n "${KRABB_RELEASE_BASE:-}" ] || base="$releases/download/v$version"
 fi
 
-archive_name="krabb-core-v$version-$target.$archive_format"
+# Releases before 0.2 publish Krabb's archive only under its old name.
+archive_name="krabb-v$version-$target.$archive_format"
+awk -v archive="$archive_name" '$2 == archive || $2 == "*" archive { found = 1 } END { exit !found }' \
+    "$tmp/SHA256SUMS" || archive_name="krabb-core-v$version-$target.$archive_format"
 
 info "Downloading $archive_name."
 curl --fail --silent --show-error --location --retry 3 \
