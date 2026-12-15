@@ -9,7 +9,7 @@
 #       binaries a CI build produced.
 #
 # OUT gets the Dockerfile's inputs: amd64/ and arm64/ with both binaries, plus the
-# entrypoint. A missing architecture is left out, and docker builds only those present.
+# launcher and health check. A missing architecture is left out, and docker builds only those present.
 
 set -euo pipefail
 
@@ -98,4 +98,4 @@ case "${1:-}" in
         ;;
 esac
 
-cp "$here/Dockerfile" "$here/entrypoint.sh" "$out/"
+cp "$here/Dockerfile" "$here/entrypoint.sh" "$here/health.sh" "$out/"

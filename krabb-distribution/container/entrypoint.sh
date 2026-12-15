@@ -1,28 +1,35 @@
 #!/bin/sh
-# Starts a command in the Krabb image. A `KRABB_<NAME>_FILE` variable is read into
-# `KRABB_<NAME>` first, so Docker, Podman, and Kubernetes secrets mounted as files reach
-# Krabb without their values ever sitting in the container's definition.
+# Starts krabb and krabb-daemon in the Krabb image. Both commands in /usr/local/bin link
+# here, and the binaries they run live in /usr/local/lib/krabb. Every command, including
+# one started with `docker exec`, passes through here, so all of them see the same keys.
 #
-# `krabb-entrypoint health` exits 0 only while the daemon runs, for health checks.
+# A `KRABB_<NAME>_FILE` variable is read into `KRABB_<NAME>` first, so Docker, Podman, and
+# Kubernetes secrets mounted as files reach Krabb without their values sitting in the
+# container's definition.
 
 set -eu
 
-if [ "${1:-}" = health ]; then
-    krabb status --json | grep -Eq '"daemon": *"running"'
-    exit
-fi
+name=$(basename "$0")
 
-for name in $(env | sed -n 's/^\(KRABB_[A-Z0-9_]*\)_FILE=.*/\1/p'); do
-    path=$(printenv "${name}_FILE")
+case "$name" in
+    krabb | krabb-daemon) ;;
+    *)
+        echo "Run krabb or krabb-daemon." >&2
+        exit 2
+        ;;
+esac
+
+for variable in $(env | sed -n 's/^\(KRABB_[A-Z0-9_]*\)_FILE=.*/\1/p'); do
+    path=$(printenv "${variable}_FILE")
 
     if [ ! -r "$path" ]; then
-        echo "Cannot read ${name}_FILE at $path. Mount the secret file there." >&2
+        echo "Cannot read ${variable}_FILE at $path. Mount the secret file there." >&2
         exit 1
     fi
 
     value=$(cat "$path")
-    export "$name=$value"
-    unset "${name}_FILE"
+    export "$variable=$value"
+    unset "${variable}_FILE"
 done
 
-exec "$@"
+exec "/usr/local/lib/krabb/$name" "$@"

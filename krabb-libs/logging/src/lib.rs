@@ -162,7 +162,6 @@ fn terminal_filter(mode: Mode, stderr: bool) -> Option<&'static str> {
     }
 }
 
-/// Whether `KRABB_LOG_STDERR` asks the daemon to log to stderr as well.
 fn stderr_requested() -> bool {
     std::env::var("KRABB_LOG_STDERR").is_ok_and(|value| matches!(value.as_str(), "1" | "true"))
 }

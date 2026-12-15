@@ -16,18 +16,20 @@ ReadOnly=true
 Tmpfs=/tmp
 Volume=krabb-home:/data
 
-# Settings, one `NAME=value` per line, from a file only you can read.
-EnvironmentFile=-%h/.config/krabb/krabb.env
+# Settings that are not secret, one per line, such as:
+# Environment=KRABB_LOG=debug
 
 # Keys come from Podman secrets, so their values never sit in this file. Create one with
 # `printf '%s' "$TOKEN" | podman secret create krabb-telegram-token -`, then name it here.
 # Secret=krabb-telegram-token,type=env,target=KRABB_TELEGRAM_TOKEN
 
-# Webhook channels listen inside the container. Publish on the host's loopback only.
-# PublishPort=127.0.0.1:8787:8787
+# WhatsApp and LINE webhooks listen inside the container, published on the host's
+# loopback only.
+PublishPort=127.0.0.1:8787:8787
+PublishPort=127.0.0.1:8791:8791
 
 StopTimeout=60
-HealthCmd=krabb-entrypoint health
+HealthCmd=krabb-health
 HealthInterval=30s
 HealthStartPeriod=60s
 

@@ -27,8 +27,12 @@ RUN sed -i \
     && useradd --uid 10001 --user-group --home-dir /data --no-create-home --shell /bin/bash krabb \
     && install -d -o krabb -g krabb -m 0700 /data
 
-COPY --chmod=0755 ${TARGETARCH}/krabb ${TARGETARCH}/krabb-daemon /usr/local/bin/
-COPY --chmod=0755 entrypoint.sh /usr/local/bin/krabb-entrypoint
+COPY --chmod=0755 ${TARGETARCH}/krabb ${TARGETARCH}/krabb-daemon /usr/local/lib/krabb/
+COPY --chmod=0755 entrypoint.sh /usr/local/lib/krabb/launch
+COPY --chmod=0755 health.sh /usr/local/bin/krabb-health
+
+RUN ln -s /usr/local/lib/krabb/launch /usr/local/bin/krabb \
+    && ln -s /usr/local/lib/krabb/launch /usr/local/bin/krabb-daemon
 
 # Everything Krabb writes lives in the home volume. The OS keyring is absent here, so the
 # credentials key is a file in the home too. Logs also go to the output, where container
@@ -45,7 +49,7 @@ WORKDIR /data
 VOLUME /data
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
-    CMD ["krabb-entrypoint", "health"]
+    CMD ["krabb-health"]
 
-ENTRYPOINT ["tini", "--", "krabb-entrypoint"]
+ENTRYPOINT ["tini", "--"]
 CMD ["krabb-daemon"]

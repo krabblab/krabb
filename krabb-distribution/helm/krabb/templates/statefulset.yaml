@@ -15,8 +15,8 @@ spec:
   replicas: 1
   serviceName: {{ include "krabb.name" . }}
 
-  # A new pod starts only after the old one stopped, so the home never has two daemons.
-  podManagementPolicy: OrderedReady
+  # A StatefulSet runs at most one pod per ordinal, so an update starts the new daemon only
+  # after the old one stopped, and the home never has two.
   updateStrategy:
     type: RollingUpdate
 
@@ -31,6 +31,9 @@ spec:
     spec:
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       automountServiceAccountToken: false
+
+      # Service links would add variables such as KRABB_PORT to the names Krabb owns.
+      enableServiceLinks: false
 
       securityContext:
         runAsNonRoot: true
@@ -74,19 +77,20 @@ spec:
           # The daemon is ready once its local IPC answers, which happens after plugins load.
           startupProbe:
             exec:
-              command: [krabb-entrypoint, health]
+              command: [krabb-health]
             periodSeconds: 5
+            timeoutSeconds: 10
             failureThreshold: 60
 
           readinessProbe:
             exec:
-              command: [krabb-entrypoint, health]
+              command: [krabb-health]
             periodSeconds: 15
             timeoutSeconds: 10
 
           livenessProbe:
             exec:
-              command: [krabb-entrypoint, health]
+              command: [krabb-health]
             periodSeconds: 30
             timeoutSeconds: 10
             failureThreshold: 3
