@@ -226,6 +226,8 @@ without worrying about its costs.
 
 There is no amount too small. Even a single dollar is a lot for us, and every sponsor counts.
 
+See [what your stars and sponsorship unlock](GOALS.md), with every price in the open.
+
 - [GitHub Sponsors](https://github.com/sponsors/airscripts)
 - [Ko-fi](https://ko-fi.com/airscript)
 
