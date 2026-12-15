@@ -1,0 +1,20 @@
+# Rendered by krabb-scripts/channels.py after each stable release.
+PackageIdentifier: Krabblab.Krabb
+PackageVersion: 0.1.1
+InstallerType: zip
+NestedInstallerType: portable
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/krabblab/krabb/releases/download/v0.1.1/krabb-core-v0.1.1-x86_64-pc-windows-msvc.zip
+    InstallerSha256: 4E54756AC15885BEA46E116C01F64BEE17481080DE4701E0F3833669C3FDE4BC
+    NestedInstallerFiles:
+      - RelativeFilePath: krabb-core-v0.1.1-x86_64-pc-windows-msvc\bin\krabb.exe
+        PortableCommandAlias: krabb
+  - Architecture: arm64
+    InstallerUrl: https://github.com/krabblab/krabb/releases/download/v0.1.1/krabb-core-v0.1.1-aarch64-pc-windows-msvc.zip
+    InstallerSha256: DD2F1E823C095690924BEDC487E769B0959CB1FF7C05C4E2D73DC67900DA4973
+    NestedInstallerFiles:
+      - RelativeFilePath: krabb-core-v0.1.1-aarch64-pc-windows-msvc\bin\krabb.exe
+        PortableCommandAlias: krabb
+ManifestType: installer
+ManifestVersion: 1.9.0

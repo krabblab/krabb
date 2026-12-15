@@ -1,0 +1,15 @@
+pkgbase = krabb
+	pkgdesc = A small, self-hosted agent that answers in your terminal and your chat apps.
+	pkgver = 0.1.1
+	pkgrel = 1
+	url = https://krabb.sh
+	arch = x86_64
+	arch = aarch64
+	license = Apache-2.0
+	makedepends = cargo
+	depends = gcc-libs
+	depends = glibc
+	source = krabb-$pkgver.tar.gz::https://github.com/krabblab/krabb/archive/refs/tags/v$pkgver.tar.gz
+	sha256sums = f47f2910d5513dd51d2a49231500accfbb0529bfcd67a8e66bf91aea1ac51a8f
+
+pkgname = krabb
