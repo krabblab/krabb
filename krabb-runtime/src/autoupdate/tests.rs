@@ -278,3 +278,49 @@ fn a_pinned_home_is_told_the_version_to_install() {
     assert_eq!(super::command("0.2.3", Some("0.2")), "krabb update 0.2.3");
     assert_eq!(super::command("0.3.0", None), "krabb update");
 }
+
+#[tokio::test]
+async fn a_stop_never_waits_for_a_release_check() {
+    let stop = Arc::new(crate::Stop::new());
+
+    let (entered, inside) = tokio::sync::oneshot::channel();
+    let entered = Mutex::new(Some(entered));
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = Mutex::new(held);
+
+    let looping = tokio::spawn(paced(Arc::clone(&stop), move || {
+        if let Some(entered) = entered.lock().unwrap().take() {
+            let _ = entered.send(());
+        }
+
+        let _ = held.lock().unwrap().recv();
+        NAP
+    }));
+
+    inside.await.unwrap();
+    stop.signal();
+
+    let stopped = tokio::time::timeout(Duration::from_secs(1), looping).await;
+
+    // The held pass must end before the runtime can shut down.
+    drop(release);
+
+    stopped.expect("the loop waited for the check").unwrap();
+}
+
+#[tokio::test]
+async fn a_stopped_daemon_starts_no_pass() {
+    let stop = Arc::new(crate::Stop::new());
+    let passes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&passes);
+
+    stop.signal();
+
+    paced(stop, move || {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        NAP
+    })
+    .await;
+
+    assert_eq!(passes.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
