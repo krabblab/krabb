@@ -38,15 +38,29 @@ pub(crate) async fn run_loop(
     sessions: Arc<Mutex<state::Store>>,
     stop: Arc<crate::Stop>,
 ) {
+    let during = Arc::clone(&stop);
+
+    paced(stop, move || tick(&home, &sessions, &during, crate::now())).await;
+}
+
+/// Runs PASS, then sleeps for the seconds it returns, until STOP.
+async fn paced(stop: Arc<crate::Stop>, pass: impl Fn() -> u64 + Send + Sync + 'static) {
+    let pass = Arc::new(pass);
+
     // An update finishes recording its outcome after the new daemon starts, so the first pass
     // after a start comes back soon to send it.
     let mut first = true;
 
     loop {
-        let (home, sessions) = (home.clone(), Arc::clone(&sessions));
-        let wait = tokio::task::spawn_blocking(move || tick(&home, &sessions, crate::now()))
-            .await
-            .unwrap_or(NAP);
+        let next = Arc::clone(&pass);
+
+        // A release check waits on the network and cannot be interrupted, so a stop leaves it to
+        // finish on its own instead of holding the daemon until the check returns.
+        let wait = tokio::select! {
+            _ = stop.notified() => return,
+
+            wait = tokio::task::spawn_blocking(move || next()) => wait.unwrap_or(NAP),
+        };
 
         let wait = if first { wait.min(SETTLE) } else { wait };
 
@@ -62,7 +76,7 @@ pub(crate) async fn run_loop(
 
 /// One pass: report the last outcome, check for a release when due, and start a scheduled
 /// update inside an open window. Returns how many seconds to sleep.
-fn tick(home: &Path, sessions: &Mutex<state::Store>, now: u64) -> u64 {
+fn tick(home: &Path, sessions: &Mutex<state::Store>, stop: &crate::Stop, now: u64) -> u64 {
     let config = match crate::load_config_at(home) {
         Ok(config) => config,
 
@@ -86,7 +100,9 @@ fn tick(home: &Path, sessions: &Mutex<state::Store>, now: u64) -> u64 {
 
     let until_check = record.next_check.saturating_sub(now);
 
-    if config.updates.krabb != "auto" {
+    // A pass that outlived a stop still records what it found, but never starts an update on a
+    // daemon that is already going away.
+    if config.updates.krabb != "auto" || stop.is_signaled() {
         return until_check.min(NAP);
     }
 
