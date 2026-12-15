@@ -7,12 +7,25 @@
     animation: draw .8s cubic-bezier(.6, 0, .2, 1) forwards;
 }
 
-.mark-draw path:nth-of-type(2) {
+.mark-draw .pinch-upper path {
     animation-delay: .12s;
 }
 
-.mark-draw path:nth-of-type(3) {
+.mark-draw .pinch-lower path {
     animation-delay: .24s;
+}
+
+/*
+ * The mark's arms open and snap shut now and then, on the organization profile's beat. Each
+ * arm sits in a group whose origin is the joint, so the rotation pivots where the arms meet.
+ */
+.pinch-upper,
+.pinch-lower {
+    animation: pinch-upper 4s ease-in-out 1.2s infinite;
+}
+
+.pinch-lower {
+    animation-name: pinch-lower;
 }
 
 .float {
@@ -133,6 +146,8 @@
 @keyframes slide { to { transform: translateX(-50%); } }
 @keyframes growx { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes loadbar { 0% { transform: scaleX(0); opacity: 1; } 55% { transform: scaleX(.82); opacity: 1; } 85% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }
+@keyframes pinch-upper { 0%, 78%, 100% { transform: rotate(0); } 86% { transform: rotate(-9deg); } 92% { transform: rotate(2deg); } }
+@keyframes pinch-lower { 0%, 78%, 100% { transform: rotate(0); } 86% { transform: rotate(9deg); } 92% { transform: rotate(-2deg); } }
 @keyframes slidein { from { transform: translateX(-100%); } to { transform: none; } }
 
 @media (prefers-reduced-motion: reduce) {

@@ -134,14 +134,18 @@ const style = '<style>'
     + 'text{fill:#C9C4BC;font:15px ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace;letter-spacing:.04em;text-anchor:middle}'
     // Drawn small on a phone, the names give way and the page's legend tells the story.
     + '@media (max-width:700px){text{display:none}}'
-    + '@media (prefers-reduced-motion:reduce){.flow{display:none}.orbit,.halo{animation:none}}'
+    // The core K pinches on the same beat as the page's marks, which this document cannot reach.
+    + '.pinch-upper,.pinch-lower{animation:pinch-upper 4s ease-in-out 1.2s infinite}.pinch-lower{animation-name:pinch-lower}'
+    + '@media (prefers-reduced-motion:reduce){.flow{display:none}.orbit,.halo,.pinch-upper,.pinch-lower{animation:none}}'
     + '@keyframes drift{to{stroke-dashoffset:-180}}'
     + '@keyframes breathe{from{transform:scale(.92);opacity:.8}to{transform:scale(1.08);opacity:1}}'
+    + '@keyframes pinch-upper{0%,78%,100%{transform:rotate(0)}86%{transform:rotate(-9deg)}92%{transform:rotate(2deg)}}'
+    + '@keyframes pinch-lower{0%,78%,100%{transform:rotate(0)}86%{transform:rotate(9deg)}92%{transform:rotate(-2deg)}}'
     + '</style>';
 
 const kmark = '<rect x="40" y="28" width="30" height="144" rx="15"/>'
-    + '<path d="M78 100 L136 42 L160 70" fill="none" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>'
-    + '<path d="M78 100 L136 158 L160 130" fill="none" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>';
+    + '<g transform="translate(78 100)"><g class="pinch-upper"><path transform="translate(-78 -100)" d="M78 100 L136 42 L160 70" fill="none" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/></g></g>'
+    + '<g transform="translate(78 100)"><g class="pinch-lower"><path transform="translate(-78 -100)" d="M78 100 L136 158 L160 130" fill="none" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/></g></g>';
 
 /** The whole map as one standalone SVG document. */
 export function cosmosSvg(): string {

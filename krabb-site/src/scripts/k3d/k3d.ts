@@ -10,7 +10,9 @@ const maxTilt = (15 * Math.PI) / 180;
 
 /** Resolves once the flat mark has finished drawing itself. */
 async function drawn(flat: SVGSVGElement): Promise<void> {
-    const strokes = flat.getAnimations({ subtree: true });
+    // The arms' pinch repeats forever, so only the strokes' drawing can finish.
+    const strokes = flat.getAnimations({ subtree: true })
+        .filter((animation) => (animation as CSSAnimation).animationName === 'draw');
 
     await Promise.all(strokes.map((animation) => animation.finished.catch(() => undefined)));
 }
