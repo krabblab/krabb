@@ -17,7 +17,8 @@ Install Krabb, set it up, and send your first message.
 You need:
 
 - Linux, macOS, or Windows, on x86_64 or ARM64. A Raspberry Pi works too, as
-  [Single-Board Computers](single-board-computers.md) shows. A platform is experimental
+  [Single-Board Computers](single-board-computers.md) shows. Linux needs glibc 2.28 or newer:
+  Debian 10, Ubuntu 18.10, RHEL 8, Fedora 29, or a later release. A platform is experimental
   until its row in [Compatibility](../COMPATIBILITY.md) is complete.
 - A model for Krabb to think with. Pick one now:
 

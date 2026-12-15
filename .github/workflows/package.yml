@@ -136,6 +136,17 @@ jobs:
           tr -d '\r' < Cargo.lock | grep -A1 -x 'name = "krabb"' |
             grep -qx "version = \"$KRABB_BUILD_VERSION\""
 
+      # Linux binaries link against glibc 2.28, so they run on Debian 10, RHEL 8 and newer.
+      - if: endsWith(matrix.target, '-linux-gnu')
+        name: Install Zig
+
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install --quiet cargo-zigbuild==0.25.0 ziglang==0.17.1
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+          echo "KRABB_GLIBC=2.28" >> "$GITHUB_ENV"
+
       - if: matrix.archive == 'tar.gz'
         name: Build Unix Archives
 
@@ -147,6 +158,35 @@ jobs:
           set -euo pipefail
           read -ra names <<< "$KRABB_NAMES"
           bash krabb-scripts/package.sh "$KRABB_TARGET" "${names[@]}"
+
+      - if: endsWith(matrix.target, '-linux-gnu')
+        name: Check The Glibc Floor
+
+        env:
+          KRABB_TARGET: ${{ matrix.target }}
+
+        run: |
+          set -euo pipefail
+          stage=$(mktemp -d)
+
+          for archive in krabb-v*-"$KRABB_TARGET".tar.gz krabb-plugin-*-"$KRABB_TARGET".tar.gz; do
+              [[ -f "$archive" ]] || continue
+              tar -xzf "$archive" -C "$stage"
+          done
+
+          for binary in "$stage"/*/bin/*; do
+              newest=$(objdump -T "$binary" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' |
+                  sort -Vu | tail -n 1)
+
+              highest=$(printf '%s\n' "$newest" "$KRABB_GLIBC" | sort -V | tail -n 1)
+
+              if [[ "$highest" != "$KRABB_GLIBC" ]]; then
+                  echo "::error::${binary##*/} needs glibc $newest, newer than $KRABB_GLIBC."
+                  exit 1
+              fi
+
+              echo "${binary##*/} needs glibc ${newest:-none}."
+          done
 
       - if: matrix.archive == 'zip'
         name: Build Windows Archives

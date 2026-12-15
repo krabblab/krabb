@@ -131,6 +131,28 @@ class Packaging(unittest.TestCase):
             self.assertIn('-p\nkrabb-plugin-tools\n', calls.read_text())
             self.assertNotIn('krabb-daemon', calls.read_text())
 
+            self.assertTrue(
+                calls.read_text().startswith('build\n--target\nx86_64-unknown-linux-gnu\n'),
+            )
+
+            # Releases link Linux binaries against an older glibc.
+            zigbuild = commands / 'cargo-zigbuild'
+
+            zigbuild.write_text('#!/bin/sh\n')
+            zigbuild.chmod(0o755)
+
+            result = subprocess.run(
+                ['bash', str(scripts / 'package.sh'), target, 'tools'],
+                cwd=root, env=dict(env, KRABB_GLIBC='2.28'), text=True, capture_output=True,
+                check=False,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+            self.assertTrue(
+                calls.read_text().startswith('zigbuild\n--target\nx86_64-unknown-linux-gnu.2.28\n'),
+            )
+
             for invalid in [['core', '../x'], ['missing']]:
                 result = subprocess.run(
                     ['bash', str(scripts / 'package.sh'), target, *invalid],
