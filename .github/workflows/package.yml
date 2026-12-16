@@ -124,9 +124,11 @@ jobs:
             exit 1
           fi
 
+          # The published crates pin each other to the exact Krabb version, so the pins move too.
           awk -v version="$KRABB_BUILD_VERSION" '
             /^\[/ { section = $0 }
             section ~ /^\[workspace\.package\]/ && /^version = "/ { $0 = "version = \"" version "\"" }
+            section ~ /^\[workspace\.dependencies\]/ { sub(/version = "=[^"]*"/, "version = \"=" version "\"") }
             { print }
           ' Cargo.toml > Cargo.toml.new
 
