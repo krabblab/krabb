@@ -243,7 +243,7 @@ if [ -n "$branch" ]; then
     # Main was called mainline until 0.2, so a commit from before then answers that main is not
     # a channel and knows only mainline. Any other failure is the answer to show.
     if [ "$status" -ne 0 ] && [ "$channel" = main ] &&
-        grep -q 'main is not a channel Krabb can follow' "$tmp/adopt"; then
+        grep -q '[Mm]ain is not a channel Krabb can follow' "$tmp/adopt"; then
         status=0
         "$prefix/bin/krabb" update --adopt mainline --source "$source" 2>"$tmp/adopt" ||
             status=$?

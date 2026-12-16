@@ -210,7 +210,7 @@ pub(crate) fn valid_repository(repository: &str) -> bool {
         repository.strip_prefix(scheme).is_some_and(|rest| {
             let authority = rest.split('/').next().unwrap_or_default();
 
-            authority.split_once('@').is_some_and(|(user, _)| refused(user))
+            authority.rsplit_once('@').is_some_and(|(user, _)| refused(user))
         })
     };
 
@@ -439,6 +439,7 @@ mod tests {
             "https://someone:token@github.com/someone/krabb",
             "https://ghp_token@github.com/someone/krabb",
             "ssh://git:secret@example.com/krabb.git",
+            "ssh://a@b:c@example.com/krabb.git",
         ] {
             assert!(!valid_repository(invalid), "{invalid}");
         }

@@ -243,7 +243,7 @@ function Install-FromSource([string] $Tmp) {
         # Main was called mainline until 0.2, so a commit from before then answers that main is
         # not a channel and knows only mainline. Any other failure is the answer to show.
         if ($status -ne 0 -and $channel -ceq "main" -and
-            $answer.Contains("main is not a channel Krabb can follow")) {
+            $answer -cmatch "[Mm]ain is not a channel Krabb can follow") {
             $answer = (& $krabb update --adopt mainline --source $source 2>&1 |
                 ForEach-Object { "$_" }) -join "`n"
             $status = $LASTEXITCODE
