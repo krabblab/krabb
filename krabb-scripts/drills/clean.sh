@@ -36,8 +36,10 @@ prerequisites() {
         return
     fi
 
-    for tool in curl tar gzip; do
-        command -v "$tool" > /dev/null || missing+=("$tool")
+    # Each command the walk and install.sh need, with the package that brings it.
+    for tool in curl:curl tar:tar gzip:gzip awk:gawk find:findutils useradd:shadow-utils \
+        runuser:util-linux; do
+        command -v "${tool%%:*}" > /dev/null || missing+=("${tool#*:}")
     done
 
     if [ ${#missing[@]} -gt 0 ]; then
@@ -69,10 +71,22 @@ package_remove() {
     done
 }
 
-# Minimal images lack jq, so the status is matched as text.
+# Minimal images lack jq, so reports are matched as text. The report is read whole first, since
+# grep -q would stop reading early and fail the command still writing it.
+healthy() {
+    local report
+    report=$(krabb --json "$1" < /dev/null) || return 1
+
+    grep -qE '"(health|status)": ?"healthy"' <<<"$report"
+}
+
 daemon_running() {
+    local report
+
     for _ in $(seq 1 60); do
-        krabb --json status < /dev/null | grep -qE '"daemon": ?"running"' && return 0
+        report=$(krabb --json status < /dev/null) || true
+        grep -qE '"daemon": ?"running"' <<<"$report" && return 0
+
         sleep 1
     done
 
@@ -130,6 +144,7 @@ walk() {
     step "Set up"
     krabb --json init < /dev/null > /dev/null
     krabb doctor < /dev/null
+    healthy doctor || fail "Doctor found a new home unhealthy."
 
     step "Choose Ollama and the terminal client"
     krabb plugin install ollama tui --yes < /dev/null
@@ -142,8 +157,7 @@ walk() {
 
     step "Check health"
     krabb status < /dev/null
-    krabb --json status < /dev/null | grep -qE '"health": ?"healthy"' ||
-        fail "Krabb is not healthy."
+    healthy status || fail "Krabb is not healthy."
 
     step "Back up while the daemon runs"
     krabb backup create --to "$backup" --include-secrets < /dev/null
@@ -154,7 +168,7 @@ walk() {
         "$HOME/.cache/krabb"
 
     krabb backup restore "$backup" --yes < /dev/null
-    krabb doctor < /dev/null
+    healthy doctor || fail "Doctor found the restored home unhealthy."
 
     start_daemon
     converse
@@ -165,7 +179,7 @@ walk() {
         sh "$KRABB_WALK/installers/uninstall.sh" --purge --yes
 
         for path in "$HOME/.local/bin/krabb" "$HOME/.local/bin/krabb-daemon" \
-            "$HOME/.local/share/krabb"; do
+            "$HOME/.config/krabb" "$HOME/.local/share/krabb" "$HOME/.local/state/krabb"; do
             [ ! -e "$path" ] || fail "Uninstall left $path."
         done
     fi
