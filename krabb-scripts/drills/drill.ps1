@@ -157,6 +157,8 @@ function Test-Service {
     Invoke-Native "krabb service stop failed." { krabb service stop }
     Wait-Daemon "stopped"
   } catch {
+    Show-Logs
+
     # Name the owner of every state file, since access to them is what fails here.
     Get-ChildItem $env:KRABB_HOME -Recurse -File -ErrorAction SilentlyContinue |
       Select-Object -First 60 |
