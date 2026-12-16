@@ -178,16 +178,27 @@ jobs:
       targets: ${{ needs.package.outputs.targets }}
       version: ${{ needs.package.outputs.version }}
 
+  # A release a new user cannot install and talk to on a fresh machine is never published.
+  clean:
+    name: Clean
+    needs: package
+    uses: ./.github/workflows/clean.yml
+
+    with:
+      artifact: krabb-release
+      version: ${{ needs.package.outputs.version }}
+
   # Publishes only what Plan found new, after every test passes; a stale plugin index alone
   # builds nothing, so it is rebuilt without them.
   publish:
     name: Publish
-    needs: [plan, install, update, image, distribution]
+    needs: [plan, install, update, clean, image, distribution]
     if: >-
       ${{ !cancelled() && needs.plan.result == 'success' &&
           needs.plan.outputs.publish == 'true' &&
           (needs.plan.outputs.build != 'true' ||
            (needs.install.result == 'success' && needs.update.result == 'success' &&
+            needs.clean.result == 'success' &&
             needs.image.result == 'success' && needs.distribution.result == 'success')) }}
 
     permissions:
