@@ -15,7 +15,12 @@ set -euo pipefail
 ANSWER='Hello from a clean machine.'
 ACCOUNT=walker
 
+# The container is removed when the walk ends, so the daemon's log is shown before it goes.
 fail() {
+    if [ -f "$HOME/daemon.log" ]; then
+        cat "$HOME/daemon.log" >&2
+    fi
+
     echo "::error::$*" >&2
     exit 1
 }
@@ -96,11 +101,11 @@ daemon_running() {
 start_daemon() {
     krabb-daemon >> "$HOME/daemon.log" 2>&1 &
     DAEMON=$!
-    daemon_running || { cat "$HOME/daemon.log"; fail "The daemon did not start."; }
+    daemon_running || fail "The daemon did not start."
 }
 
 stop_daemon() {
-    kill "$DAEMON"
+    kill "$DAEMON" 2> /dev/null || fail "The daemon stopped on its own."
     wait "$DAEMON" || true
 }
 

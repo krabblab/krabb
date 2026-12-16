@@ -196,7 +196,7 @@ from a fresh account with no `~/.config/krabb` or `~/.local/share/krabb`:
 4. Run `krabb status`, then `krabb backup create --to ~/krabb-backup --include-secrets`,
    outside the home a purge removes.
 5. Uninstall with `curl -fsSL https://krabb.sh/uninstall.sh | sh -s -- --purge`, install
-   again, and run `krabb backup restore ~/krabb-backup`.
+   again as in step 1, and run `krabb backup restore ~/krabb-backup`.
 6. Send a prompt again, then uninstall.
 
 Tick the platform in [Compatibility](COMPATIBILITY.md) only once every step passes.
