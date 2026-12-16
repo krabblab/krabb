@@ -261,7 +261,7 @@ function Use-Environment([hashtable] $Values, [scriptblock] $Body) {
 
 function Test-Shell {
   $tools = Join-Path $env:KRABB_HOME "plugins\tools\bin\krabb-plugin-tools.exe"
-  $archive = "krabb-tools-v*-$env:KRABB_TARGET.$env:KRABB_ARCHIVE"
+  $archive = "krabb-plugin-tools-v*-$env:KRABB_TARGET.$env:KRABB_ARCHIVE"
 
   if (!(Get-ChildItem (Join-Path $env:RUNNER_TEMP "release") -Filter $archive)) {
     "The tools plugin comes from the published index; the host shell check is skipped."

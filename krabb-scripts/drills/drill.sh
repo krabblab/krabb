@@ -194,7 +194,7 @@ install_health() {
 # The published tools plugin can predate the host shell, so only this run's archive is checked.
 install_shell() {
     local tools="$KRABB_HOME/plugins/tools/bin/krabb-plugin-tools" workspace result request
-    local archives=("$RUNNER_TEMP"/release/krabb-tools-v*-"$KRABB_TARGET.$KRABB_ARCHIVE")
+    local archives=("$RUNNER_TEMP"/release/krabb-plugin-tools-v*-"$KRABB_TARGET.$KRABB_ARCHIVE")
 
     if [ ! -f "${archives[0]}" ]; then
         echo "The tools plugin comes from the published index; the host shell check is skipped."
