@@ -84,9 +84,10 @@ core_name() {
     fi
 }
 
-# The folder Krabb's ARCHIVE unpacks into.
+# The folder Krabb's ARCHIVE unpacks into. awk reads the whole listing, since head would close
+# the pipe early and tar would fail writing to it.
 core_folder() {
-    tar -tzf "$1" | head -n 1 | cut -d / -f 1
+    tar -tzf "$1" | awk -F / 'NR == 1 { print $1 }'
 }
 
 # Checks that DIR holds the core archive at VERSION and its SHA256SUMS line.
