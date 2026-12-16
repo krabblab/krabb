@@ -1,14 +1,16 @@
 # Goals
 
-What your stars and your sponsorship unlock for Krabb. Stars open new install channels and
-mark milestones, and every money goal pays for something real, with its exact price. All of
-it is funded through the maintainer's [GitHub Sponsors](https://github.com/sponsors/airscripts).
+Krabb grows with the people who use it. This page shows what your stars and your sponsorship
+make possible: stars open new ways to install Krabb and mark the road we travel together, and
+every money goal pays for something real, with its price in plain sight. All of it is funded
+through the maintainer's [GitHub Sponsors](https://github.com/sponsors/airscripts).
 
 ## Table Of Contents
 
 - [How It Works](#how-it-works)
 - [Star Goals](#star-goals)
 - [Money Goals](#money-goals)
+- [Sharing Goals](#sharing-goals)
 - [Already Paid](#already-paid)
 - [Help Reach Them](#help-reach-them)
 
@@ -20,6 +22,8 @@ it is funded through the maintainer's [GitHub Sponsors](https://github.com/spons
   against the vendor, so you see where a sponsorship goes.
 - **Features** stay free. What you run is open, free, and self-hostable, and no goal puts a
   feature behind a payment.
+- **Openness** guides the spending. Every dollar goes to making Krabb better or to bringing it
+  to more people who would value it, and nothing is collected for its own sake.
 
 ## Star Goals
 
@@ -57,6 +61,19 @@ Prices are in US dollars, as each vendor listed them in December 2026.
 | **Future domains** | about $10 to $50 a year each | Names for new projects, priced by their registry. |
 | **GitHub Team plan** | $4 a month per member | Protected branches and required reviews on private repositories. |
 | **Compute for a free hosted plan** | about $7 a month per machine | Small machines that run Krabb for people who can't host it, at no cost to them. |
+
+## Sharing Goals
+
+Good software helps only the people who hear about it. These goals carry Krabb to new people,
+always by giving something first: a talk, a guide, a sticker, a hand at a community event.
+They are budgets we set, not vendor prices, and we report what each one was spent on.
+
+| Goal | Budget | What It Pays For |
+| --- | --- | --- |
+| **Stickers** | about $60 for 50 | Small crabs to hand out at meetups, so a conversation can start. |
+| **Talks** | about $500 a trip | Travel to share Krabb at open source conferences and local meetups. |
+| **Community events** | about $100 to $500 an event | Support for meetups, hackathons, and workshops that teach self-hosting. |
+| **Guides and videos** | about $200 a guide | Clear walkthroughs, captioned and translated, so more people can start on their own. |
 
 ## Already Paid
 
