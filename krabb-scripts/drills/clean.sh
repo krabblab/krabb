@@ -80,9 +80,12 @@ package_remove() {
 # grep -q would stop reading early and fail the command still writing it.
 healthy() {
     local report
-    report=$(krabb --json "$1" < /dev/null) || return 1
+    report=$(krabb --json "$1" < /dev/null) || { echo "$report" >&2; return 1; }
 
-    grep -qE '"(health|status)": ?"healthy"' <<<"$report"
+    grep -qE '"(health|status)": ?"healthy"' <<<"$report" && return 0
+
+    echo "$report" >&2
+    return 1
 }
 
 daemon_running() {
