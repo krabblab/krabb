@@ -265,11 +265,14 @@ jobs:
           for name in $names; do
             url="https://crates.io/api/v1/crates/$name/$KRABB_VERSION"
 
-            if curl -fsS -o /dev/null -A "krabb-release ($GITHUB_REPOSITORY)" "$url"; then
-              echo "$name $KRABB_VERSION is already on crates.io."
-            else
-              crates+=(-p "$name")
-            fi
+            code=$(curl -sS -o /dev/null -w '%{http_code}' \
+              -A "krabb-release ($GITHUB_REPOSITORY)" "$url")
+
+            case "$code" in
+              200) echo "$name $KRABB_VERSION is already on crates.io." ;;
+              404) crates+=(-p "$name") ;;
+              *) echo "crates.io answered $code for $name; run this again later." >&2; exit 1 ;;
+            esac
           done
 
           if (( ${#crates[@]} )); then

@@ -201,7 +201,9 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y -qq rpm > /dev/null
-          python -B -m unittest discover -s krabb-scripts/tests -p '*.py'
+          cd krabb-scripts/tests
+          python -B -m unittest bump changes channels coverage links notes package plugins previous \
+            scratch spacing
 
       - name: Check Unix Installer Inputs
         if: runner.os != 'Windows'

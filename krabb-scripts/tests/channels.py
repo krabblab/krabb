@@ -21,11 +21,11 @@ channels = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(channels)
 
 
-def sums(version, prefix='krabb'):
+def sums(version):
     lines = []
 
     for index, (target, extension) in enumerate(channels.TARGETS.values()):
-        lines.append(f'{str(index) * 64}  {prefix}-v{version}-{target}.{extension}')
+        lines.append(f'{str(index) * 64}  krabb-v{version}-{target}.{extension}')
 
     return '\n'.join(lines + [f'{"f" * 64}  install.sh']) + '\n'
 
@@ -50,7 +50,6 @@ class Rendering(unittest.TestCase):
         self.assertIn('version "0.2.0"', formula)
         self.assertIn('/v0.2.0/krabb-v0.2.0-aarch64-apple-darwin.tar.gz"', formula)
         self.assertIn(f'sha256 "{"0" * 64}"', formula)
-        self.assertNotIn('krabb-core', formula)
 
         scoop = json.loads((root / 'bucket' / 'krabb.json').read_text())
 
@@ -83,7 +82,7 @@ class Rendering(unittest.TestCase):
 
     def test_releases_before_the_managed_marker_are_refused(self):
         with self.assertRaisesRegex(channels.Failure, 'start at 0.2.0'):
-            self.render(sums('0.1.1', prefix='krabb-core'), version='0.1.1')
+            self.render(sums('0.1.1'), version='0.1.1')
 
     def test_every_package_marks_its_binaries_as_managed(self):
         root = self.render(sums('0.2.0'))

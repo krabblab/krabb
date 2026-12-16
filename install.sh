@@ -106,15 +106,16 @@ esac
 # be saved, printed, and logged.
 authority=${repository#*://}
 case "${repository%%://*}://${authority%%/*}" in
-    https://*:*@* | ssh://*:*@*)
-        die 'KRABB_REPOSITORY must not hold a password; give Git a credential helper instead.' ;;
+    https://*@* | ssh://*:*@*)
+        die 'KRABB_REPOSITORY must not hold credentials; give Git a credential helper instead.' ;;
 esac
 
+valid=false
+
 case "$repository" in
-    -* | *[[:cntrl:]]*) valid=false ;;
+    -* | *[[:cntrl:]]*) ;;
     https://?* | ssh://?* | file://?* | /*) valid=true ;;
-    *@*:?*) case "${repository%%:*}" in */*) valid=false ;; *@*) valid=true ;; esac ;;
-    *) valid=false ;;
+    *@*:?*) case "${repository%%:*}" in */*) ;; *@*) valid=true ;; esac ;;
 esac
 
 [ "$valid" = true ] || die "KRABB_REPOSITORY '$repository' is not a repository address."
@@ -239,9 +240,10 @@ if [ -n "$branch" ]; then
     status=0
     "$prefix/bin/krabb" update --adopt "$channel" --source "$source" 2>"$tmp/adopt" || status=$?
 
-    # Main was called mainline until 0.2, so a commit from before then rejects the name as a
-    # usage error, exit 2, and knows only mainline. Any other failure is the answer to show.
-    if [ "$status" -eq 2 ] && [ "$channel" = main ]; then
+    # Main was called mainline until 0.2, so a commit from before then answers that main is not
+    # a channel and knows only mainline. Any other failure is the answer to show.
+    if [ "$status" -ne 0 ] && [ "$channel" = main ] &&
+        grep -q 'main is not a channel Krabb can follow' "$tmp/adopt"; then
         status=0
         "$prefix/bin/krabb" update --adopt mainline --source "$source" 2>"$tmp/adopt" ||
             status=$?

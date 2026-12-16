@@ -203,16 +203,19 @@ pub(crate) fn valid_repository(repository: &str) -> bool {
         .split_once(':')
         .is_some_and(|(host, path)| host.contains('@') && !host.contains('/') && !path.is_empty());
 
-    // A password would be saved in the record and printed by `krabb version` and status.
-    let password = schemes.iter().any(|scheme| {
+    // A credential would be saved in the record and printed by `krabb version` and status. Git
+    // hosts take a bare token as an https user, and a credential helper supplies both, so https
+    // takes no user at all; ssh names one without a password.
+    let credential = |scheme: &str, refused: fn(&str) -> bool| {
         repository.strip_prefix(scheme).is_some_and(|rest| {
             let authority = rest.split('/').next().unwrap_or_default();
 
-            authority.split_once('@').is_some_and(|(user, _)| user.contains(':'))
+            authority.split_once('@').is_some_and(|(user, _)| refused(user))
         })
-    });
+    };
 
-    !password
+    !credential("https://", |_| true)
+        && !credential("ssh://", |user| user.contains(':'))
         && !repository.starts_with('-')
         && !repository.chars().any(char::is_control)
         && (schemes.iter().any(|scheme| repository.starts_with(scheme))
@@ -421,7 +424,6 @@ mod tests {
             "https://github.com/someone/krabb",
             "ssh://git@example.com/krabb.git",
             "ssh://git@example.com:2222/krabb.git",
-            "https://someone@github.com/someone/krabb",
             "git@github.com:someone/krabb.git",
             "file:///srv/krabb",
         ] {
@@ -435,6 +437,7 @@ mod tests {
             "relative/path",
             "",
             "https://someone:token@github.com/someone/krabb",
+            "https://ghp_token@github.com/someone/krabb",
             "ssh://git:secret@example.com/krabb.git",
         ] {
             assert!(!valid_repository(invalid), "{invalid}");

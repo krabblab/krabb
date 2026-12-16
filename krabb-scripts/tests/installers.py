@@ -336,7 +336,12 @@ class Installers(unittest.TestCase):
              'is not a repository address'),
             ({'KRABB_CHANNEL': 'next', 'KRABB_VERSION': '',
               'KRABB_REPOSITORY': 'https://me:token@example.com/fork'},
-             'must not hold a password'),
+             'must not hold credentials'),
+            ({'KRABB_CHANNEL': 'next', 'KRABB_VERSION': '',
+              'KRABB_REPOSITORY': 'https://ghp_token@example.com/fork'},
+             'must not hold credentials'),
+            ({'KRABB_CHANNEL': 'next', 'KRABB_VERSION': '', 'KRABB_REPOSITORY': 'git:pw@host:x'},
+             'is not a repository address'),
         ]
 
         for env, message in cases:
