@@ -34,6 +34,7 @@ env:
   # The plugin index the drills write names its archives by absolute path, so the walk keeps
   # everything in one world-readable folder the container mounts at the same path.
   KRABB_WALK: /tmp/walk
+  KRABB_MODEL_PORT: "18434"
 
 jobs:
   walk:
@@ -71,6 +72,7 @@ jobs:
             target: x86_64-unknown-linux-gnu
 
     env:
+      KRABB_METHOD: ${{ matrix.method }}
       KRABB_TARGET: ${{ matrix.target }}
 
     steps:
@@ -102,18 +104,23 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [[ ${{ matrix.method }} == rpm ]]; then
+          if [[ $KRABB_METHOD == rpm ]]; then
             sudo apt-get update -qq
             sudo apt-get install -y -qq rpm > /dev/null
           fi
 
-          bash krabb-distribution/${{ matrix.method }}/build.sh \
+          bash "krabb-distribution/$KRABB_METHOD/build.sh" \
             "$KRABB_WALK/release/krabb-v$KRABB_EXPECTED-$KRABB_TARGET.$KRABB_ARCHIVE" \
             "$KRABB_WALK/packages"
 
       - name: Start The Stand-In Model
         run: |
-          nohup python3 krabb-scripts/drills/ollama.py 18434 > "$KRABB_WALK/ollama.log" 2>&1 &
+          nohup python3 krabb-scripts/drills/ollama.py "$KRABB_MODEL_PORT" \
+            > "$KRABB_WALK/ollama.log" 2>&1 &
+
+          timeout 10 bash -c \
+            'until curl -sf "127.0.0.1:$KRABB_MODEL_PORT/api/tags" > /dev/null; do sleep 0.2; done'
+
           chmod -R a+rX "$KRABB_WALK"
 
       - name: Walk A Fresh Machine
@@ -123,8 +130,8 @@ jobs:
             --volume "$GITHUB_WORKSPACE/krabb-scripts/drills:/drills:ro" \
             --env KRABB_WALK --env KRABB_EXPECTED --env KRABB_PLUGIN_INDEX \
             --env KRABB_RELEASE_BASE="file://$KRABB_WALK/release" \
-            --env KRABB_OLLAMA_HOST=http://127.0.0.1:18434 \
-            ${{ matrix.image }} bash /drills/clean.sh ${{ matrix.method }}
+            --env KRABB_OLLAMA_HOST="http://127.0.0.1:$KRABB_MODEL_PORT" \
+            ${{ matrix.image }} bash /drills/clean.sh "$KRABB_METHOD"
 
       - if: ${{ failure() }}
         name: Show The Stand-In Model's Requests

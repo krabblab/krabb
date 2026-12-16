@@ -30,6 +30,7 @@ class Ollama(BaseHTTPRequestHandler):
         if self.path == '/api/show':
             self.send({'model_info': {'fixture.context_length': CONTEXT},
                        'capabilities': ['completion']})
+
             return
 
         if self.path != '/api/chat':

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Walks a new user's first minutes on a fresh Linux machine: clean.sh METHOD
 #
-# METHOD is script, deb, or rpm. It runs as root in a minimal container, installs only what a
-# person would install first, and walks the rest as an ordinary account: install, set up, hold a
-# conversation, check health, back up and restore, and uninstall. The model is ollama.py on the
-# host, reached through the host network, so the conversation is real but needs no model.
+# METHOD is script, deb, or rpm. Run as root in a minimal container, it installs only what a
+# person would install first, then runs itself again as an ordinary account to walk the rest:
+# install, set up, hold a conversation, check health, back up and restore, and uninstall. The
+# model is ollama.py on the host, reached through the host network, so the conversation is real
+# but needs no model.
 #
 # The release, its installers, and its .deb and .rpm files come from KRABB_WALK, the folder the
 # workflow mounts; KRABB_EXPECTED is the version they hold.
@@ -56,6 +57,8 @@ package_install() {
 }
 
 package_remove() {
+    local path
+
     case $1 in
         deb) apt-get remove -y -qq krabb > /dev/null ;;
         rpm) dnf remove -y -q krabb ;;
@@ -66,6 +69,7 @@ package_remove() {
     done
 }
 
+# Minimal images lack jq, so the status is matched as text.
 daemon_running() {
     for _ in $(seq 1 60); do
         krabb --json status < /dev/null | grep -qE '"daemon": ?"running"' && return 0
