@@ -32,7 +32,7 @@ enum Failure {
 }
 
 fn assert_rollback_and_retry(existing: bool, failure: Failure) {
-    let fixture = Fixture(tests::test_root("krabfile-rollback"));
+    let fixture = Fixture(tests::test_root("krabbfile-rollback"));
     let root = fixture.0.join("home");
     let destination = root.join("config.toml");
     let source = fixture.0.join("source");
@@ -57,8 +57,8 @@ fn assert_rollback_and_retry(existing: bool, failure: Failure) {
         fs::write(&destination, ORIGINAL).unwrap();
     }
 
-    let mut file = Krabfile {
-        version: KRABFILE_VERSION.into(),
+    let mut file = Krabbfile {
+        version: KRABBFILE_VERSION.into(),
         config: toml::from_str(IMPORTED).unwrap(),
         plugins: vec![KrabbPlugin {
             id: "memory".into(),
@@ -71,13 +71,13 @@ fn assert_rollback_and_retry(existing: bool, failure: Failure) {
         }],
     };
 
-    let path = fixture.0.join("Krabfile");
+    let path = fixture.0.join("Krabbfile");
 
     fs::write(&path, toml::to_string_pretty(&file).unwrap()).unwrap();
 
     let import = || {
-        import_krabfile_at_mode(
-            KrabfileImport { path: Some(path.clone()), yes: true, force: true },
+        import_krabbfile_at_mode(
+            KrabbfileImport { path: Some(path.clone()), yes: true, force: true },
             &root,
             true,
         )
@@ -92,7 +92,7 @@ fn assert_rollback_and_retry(existing: bool, failure: Failure) {
         ),
 
         Failure::Version | Failure::Capabilities => {
-            assert_eq!(error, "Plugin memory metadata did not match the Krabfile.");
+            assert_eq!(error, "Plugin memory metadata did not match the Krabbfile.");
         }
     }
 
@@ -163,4 +163,22 @@ fn metadata_mismatch_removes_new_configuration_and_allows_retry() {
     for failure in [Failure::Version, Failure::Capabilities] {
         assert_rollback_and_retry(false, failure);
     }
+}
+
+#[test]
+fn a_file_with_the_old_name_is_read_only_when_no_krabbfile_exists() {
+    let fixture = Fixture(tests::test_root("krabbfile-old-name"));
+    let directory = &fixture.0;
+
+    fs::create_dir_all(directory).unwrap();
+
+    assert_eq!(default_input_in(directory), directory.join("Krabbfile"));
+
+    fs::write(directory.join("Krabfile"), "").unwrap();
+
+    assert_eq!(default_input_in(directory), directory.join("Krabfile"));
+
+    fs::write(directory.join("Krabbfile"), "").unwrap();
+
+    assert_eq!(default_input_in(directory), directory.join("Krabbfile"));
 }

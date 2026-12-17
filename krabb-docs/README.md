@@ -35,7 +35,7 @@ the install command, every `krabb init` step, and the checks. When something fai
 | [Providers](providers.md) | Set up intelligence providers and channels. |
 | [Commands](commands.md) | Learn how CLI, daemon, session, service, and plugin commands behave. |
 | [Tools](tools.md) | See every tool the model can call, grouped by source. |
-| [Krabfile](krabfile.md) | Export and import a Krabb with the portable format. |
+| [Krabbfile](krabbfile.md) | Export and import a Krabb with the portable format. |
 | [Media](media.md) | Check what each channel and client can send and receive. |
 
 ## Security

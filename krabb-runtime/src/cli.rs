@@ -137,11 +137,11 @@ pub(crate) enum Command {
     },
 
     #[command(about = "Export the local configuration and plugin lock.")]
-    Export(KrabfileExport),
-    #[command(about = "Validate a Krabfile without changing local state.")]
-    Validate(KrabfileValidate),
+    Export(KrabbfileExport),
+    #[command(about = "Validate a Krabbfile without changing local state.")]
+    Validate(KrabbfileValidate),
     #[command(about = "Import a configuration and plugin lock.")]
-    Import(KrabfileImport),
+    Import(KrabbfileImport),
     #[command(external_subcommand, hide = true)]
     External(Vec<String>),
 }
@@ -156,24 +156,24 @@ pub(crate) enum CompletionShell {
 }
 
 #[derive(Debug, Args)]
-pub(crate) struct KrabfileExport {
-    #[arg(value_name = "PATH", help = "File or folder to write the Krabfile to.")]
+pub(crate) struct KrabbfileExport {
+    #[arg(value_name = "PATH", help = "File or folder to write the Krabbfile to.")]
     pub(crate) destination: Option<PathBuf>,
     #[arg(long, value_name = "PATH", help = "Same as PATH, as an option.")]
     pub(crate) path: Option<PathBuf>,
-    #[arg(long, help = "Overwrite an existing Krabfile.")]
+    #[arg(long, help = "Overwrite an existing Krabbfile.")]
     pub(crate) force: bool,
 }
 
 #[derive(Debug, Args)]
-pub(crate) struct KrabfileValidate {
-    #[arg(long, value_name = "PATH", help = "Read the Krabfile from PATH.")]
+pub(crate) struct KrabbfileValidate {
+    #[arg(long, value_name = "PATH", help = "Read the Krabbfile from PATH.")]
     pub(crate) path: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
-pub(crate) struct KrabfileImport {
-    #[arg(long, value_name = "PATH", help = "Read the Krabfile from PATH.")]
+pub(crate) struct KrabbfileImport {
+    #[arg(long, value_name = "PATH", help = "Read the Krabbfile from PATH.")]
     pub(crate) path: Option<PathBuf>,
     #[arg(short, long, help = "Skip the confirmation prompt.")]
     pub(crate) yes: bool,

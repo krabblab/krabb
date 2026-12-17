@@ -1,6 +1,6 @@
-# Krabfile Specification
+# Krabbfile Specification
 
-`Krabfile` is the versioned, portable description that `krabb export`, `krabb validate`,
+`Krabbfile` is the versioned, portable description that `krabb export`, `krabb validate`,
 and `krabb import` use. The current format is version `0.1`.
 
 The version is required at the top of the file, so a future format can be validated without
@@ -49,7 +49,7 @@ The root keys are:
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `version` | string | Krabfile format version. Version `0.1` is currently supported. |
+| `version` | string | Krabbfile format version. Version `0.1` is currently supported. |
 | `config` | table | The configuration that will become `config.toml`. |
 | `plugins` | array of tables | Plugin sources and locked metadata to import. |
 
@@ -79,10 +79,14 @@ Validate a file before you import it. The validator is read-only.
 
 ```sh
 krabb validate
-krabb validate --path ./Krabfile --json
+krabb validate --path ./Krabbfile --json
 ```
 
-The default path is `./Krabfile`. Validation checks:
+The default path is `./Krabbfile`. Krabbfiles used to be called `Krabfile`, so when there is no
+`./Krabbfile`, Krabb reads `./Krabfile` and asks you to rename it. That fallback ends in
+0.2.0-rc.3.
+
+Validation checks:
 
 - TOML syntax and the schema
 - The supported format version
