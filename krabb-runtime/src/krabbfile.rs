@@ -398,7 +398,7 @@ fn input_path(path: Option<PathBuf>) -> PathBuf {
 /// The Krabbfile to read in DIRECTORY when the command names none.
 #[allow(deprecated)]
 pub(crate) fn default_input_in(directory: &Path) -> PathBuf {
-    legacy::resolve(directory, directory.join("Krabbfile"))
+    legacy::resolve(directory)
 }
 
 pub(crate) fn krabbfile_output_path(
