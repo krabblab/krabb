@@ -83,7 +83,7 @@ krabb validate --path ./Krabbfile --json
 ```
 
 The default path is `./Krabbfile`. If only an older `./Krabfile` exists, Krabb reads it and
-asks you to rename it, until 0.2.0-rc.3.
+asks you to rename it, until 0.3.0.
 
 Validation checks:
 

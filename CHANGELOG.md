@@ -15,7 +15,7 @@ Semantic Versioning.
 
 ### Changed
 
-- The Krabfile is now called Krabbfile, and the old name still works until 0.2.0-rc.3.
+- The Krabfile is now called Krabbfile, and the old name still works until 0.3.0.
 - Settings are grouped by topic, and updating moves yours to their new names for you.
 
 ### Fixed

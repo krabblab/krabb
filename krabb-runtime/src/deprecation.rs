@@ -11,7 +11,7 @@ pub(crate) struct Bridge {
 
 /// Every bridge in the code; DEPRECATIONS.md lists the same ones.
 pub(crate) const BRIDGES: &[Bridge] =
-    &[Bridge { what: "the Krabfile file name", removed_in: "0.2.0-rc.3" }];
+    &[Bridge { what: "the Krabfile file name", removed_in: "0.3.0" }];
 
 mod tests {
     use super::*;

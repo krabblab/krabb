@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-krabb_bridge::bridge!("the Krabfile file name", removed_in: "0.2.0-rc.3");
+krabb_bridge::bridge!("the Krabfile file name", removed_in: "0.3.0");
 
 /// The Krabbfile in DIRECTORY, or the file with the old name when only that one exists.
 #[deprecated(since = "0.2.0-rc.1", note = "Krabfile is now called Krabbfile.")]
@@ -16,7 +16,7 @@ pub(crate) fn resolve(directory: &Path) -> PathBuf {
     }
 
     eprintln!("Using {}, the old name for a Krabbfile.", old.display());
-    eprintln!("The old name stops working in 0.2.0-rc.3.");
+    eprintln!("The old name stops working in 0.3.0.");
     eprintln!("Rename it to Krabbfile.");
 
     old

@@ -99,7 +99,7 @@ make sure the release cannot ship until someone has.
 
 | Bridge | Deprecated in | Removed in |
 | --- | --- | --- |
-| the Krabfile file name | 0.2.0-rc.1 | 0.2.0-rc.3 |
+| the Krabfile file name | 0.2.0-rc.1 | 0.3.0 |
 
 ## Home Schema Floor
 
