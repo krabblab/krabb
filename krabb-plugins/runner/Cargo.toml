@@ -7,7 +7,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
-krabb-core = { path = "../../krabb-core" }
+krabb-core.workspace = true
 krabb-plugin-a2a = { path = "../a2a" }
 krabb-log.workspace = true
 tokio.workspace = true

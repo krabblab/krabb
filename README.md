@@ -68,8 +68,10 @@ irm https://krabb.sh/install.ps1 | iex
 > is on. [Running Krabb with Smart App Control](krabb-docs/installation.md#smart-app-control)
 > shows what to do.
 
-The [installation guide](krabb-docs/installation.md) covers manual downloads, pinned
-installs, and updates on every platform.
+The [installation guide](krabb-docs/installation.md) covers
+[package managers](krabb-docs/installation.md#package-managers), from Homebrew to Cargo,
+manual downloads, pinned installs, and updates on every platform. To run Krabb in a
+container, see [Containers](krabb-docs/containers.md).
 
 Then set it up:
 

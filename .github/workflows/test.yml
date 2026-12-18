@@ -156,6 +156,19 @@ jobs:
       - name: Test Uninstallers
         run: python -B krabb-scripts/tests/uninstallers.py
 
+      # The release scripts run only when a release is made, so their tests run on every change;
+      # rpmbuild lets the rpm package build here, before a release depends on it.
+      - name: Test Release Scripts
+        if: runner.os == 'Linux'
+
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq rpm > /dev/null
+          cd krabb-scripts/tests
+          python -B -m unittest bump changes channels coverage links notes package plugins previous \
+            scratch spacing
+
       - name: Check Unix Installer Inputs
         if: runner.os != 'Windows'
         shell: bash

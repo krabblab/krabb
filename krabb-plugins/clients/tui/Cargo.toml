@@ -14,8 +14,8 @@ krabb-date.workspace = true
 krabb-log.workspace = true
 krabb-text.workspace = true
 crossterm.workspace = true
-krabb-core = { path = "../../../krabb-core" }
-krabb-file = { path = "../../../krabb-libs/file" }
+krabb-core.workspace = true
+krabb-file.workspace = true
 getrandom.workspace = true
 jiff.workspace = true
 ratatui.workspace = true
@@ -30,4 +30,4 @@ unicode-segmentation = "1.13.3"
 tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(windows)'.dependencies]
-krabb-process = { path = "../../../krabb-libs/process" }
+krabb-process.workspace = true

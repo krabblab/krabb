@@ -7,7 +7,7 @@ protocol.
 
 - `krabb-core` owns normalized types, the turn loop, policy, and protocol.
 - `krabb-runtime` owns host orchestration, daemon state, IPC, and plugin
-  lifecycle; `krabb` and `krabb-daemon` are thin entrypoints.
+  lifecycle; `krabb` builds the thin `krabb` and `krabb-daemon` entrypoints.
 - `krabb-libs/file` owns shared crash-safe filesystem primitives.
 - `krabb-plugins` owns process integrations. `krabb-plugins/intelligence/`,
   `krabb-plugins/channels/`, and `krabb-plugins/clients/` group integrations. A2A, ACP,
@@ -45,7 +45,7 @@ krabb doctor
 ## Change Routing
 
 Put shared contracts in `krabb-core`, host orchestration in
-`krabb-runtime`, thin entrypoint behavior in `krabb` or `krabb-daemon`,
+`krabb-runtime`, thin entrypoint behavior in `krabb`,
 filesystem primitives in `krabb-libs/file`, and provider/channel/capability
 behavior in its plugin. Update `krabb-docs/`, tests, and `CHANGELOG.md` with
 public behavior changes.

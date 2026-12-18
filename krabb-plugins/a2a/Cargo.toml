@@ -9,7 +9,7 @@ publish = false
 [dependencies]
 futures-util.workspace = true
 krabb-log.workspace = true
-krabb-core = { path = "../../krabb-core" }
+krabb-core.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

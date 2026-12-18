@@ -72,7 +72,7 @@ default is hard-coded beyond the fixed rules below.
 ## Releases
 
 - Four channels: **stable** follows stable releases, **unstable** the newest release of
-  either kind, **mainline** local builds of `main`, the current release line, and **next**
+  either kind, **main** local builds of `main`, the current release line, and **next**
   local builds of `next`, the coming release. The channel is recorded at install, and an
   install from before channels follows the one its version implies.
 - Updates only move forward. `krabb update --stable` and `--unstable` switch the recorded

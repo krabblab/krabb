@@ -156,7 +156,7 @@ Krabb supports two versions at a time: the current release and the next one.
 
 | Branch | Carries | Pull Requests | Releases |
 | --- | --- | --- | --- |
-| `main` | The current release, called mainline. | Fixes, and docs for what ships. | Patch releases, and release candidates of the next minor once it merges in. |
+| `main` | The current release, built by the main channel. | Fixes, and docs for what ships. | Patch releases, and release candidates of the next minor once it merges in. |
 | `next` | The coming minor release. | Features, and their docs. | None. Test it from source. |
 
 - Open fixes against `main`, and features against `next`. With `make contribloop`, pass

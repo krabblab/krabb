@@ -65,7 +65,7 @@ waits for existing remote work to settle and retains its result.
 New extended operations use the optional [runner plugin](../runner/README.md), which reuses this
 transport library with its own configuration and secret. The legacy A2A operation interface remains
 available for previously saved handles. The runtime's local process-recovery fixtures exercise
-runner and this backend. Run `cargo test --locked -p krabb-runtime --test operations` to exercise
+runner and this backend. Run `cargo test --locked -p krabb-runtime-zmmzf54v --test operations` to exercise
 host, adapter, and backend restarts, lost start/cancel receipts, and original-conversation
 completion without paid APIs.
 
@@ -122,7 +122,7 @@ The runtime's `remote` test runs a real daemon, this server, and a model on
 Linux, macOS, and Windows in CI:
 
 ```sh
-cargo test --locked -p krabb-runtime --test remote
+cargo test --locked -p krabb-runtime-zmmzf54v --test remote
 ```
 
 ## Pause And Resume

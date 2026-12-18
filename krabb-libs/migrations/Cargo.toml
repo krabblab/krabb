@@ -1,14 +1,18 @@
 [package]
-name = "krabb-migrations"
+name = "krabb-libs-migrations-zmmzf54v"
 description = "Ordered, journaled schema migrations for a Krabb home"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
-publish = false
+repository.workspace = true
+
+[lib]
+name = "krabb_migrations"
+path = "src/lib.rs"
 
 [dependencies]
-krabb-file = { path = "../file" }
+krabb-file.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

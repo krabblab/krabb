@@ -8,7 +8,9 @@
 
 ## Mission And Repository Map
 
-Own the thin `krabb` CLI entrypoint and exit-status propagation. Command parsing,
+Own the thin `krabb` CLI, `krabb-daemon` (`src/daemon.rs`), and Windows
+`krabb-launcher` (`src/launcher.rs`) entrypoints and their exit status, published
+together as the `krabb` crate. Command parsing,
 setup, configuration selection, host lifecycle, authenticated IPC, services, and
 update activation belong to `krabb-runtime`.
 
@@ -25,6 +27,7 @@ update activation belong to `krabb-runtime`.
 ```bash
 cargo run -p krabb -- version
 cargo run -p krabb -- doctor
+cargo run -p krabb --bin krabb-daemon
 cargo test -p krabb
 ```
 

@@ -8,8 +8,8 @@ publish = false
 
 [dependencies]
 krabb-log.workspace = true
-krabb-core = { path = "../../../krabb-core" }
-krabb-file = { path = "../../../krabb-libs/file" }
+krabb-core.workspace = true
+krabb-file.workspace = true
 krabb-http.workspace = true
 futures-util.workspace = true
 keyring.workspace = true

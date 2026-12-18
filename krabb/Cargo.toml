@@ -1,19 +1,44 @@
 [package]
 name = "krabb"
-description = "A self-hostable, open-source agent runtime and OS for building, running, and orchestrating native and external AI agents."
+description = "A small, self-hosted agent that answers in your terminal and your chat apps"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
-publish = false
+repository.workspace = true
+homepage = "https://krabb.sh"
+readme = "../README.md"
+keywords = ["agent", "ai", "assistant", "self-hosted", "chatbot"]
+categories = ["command-line-utilities"]
 
 [[bin]]
 name = "krabb"
 path = "src/main.rs"
 
+[[bin]]
+name = "krabb-daemon"
+path = "src/daemon.rs"
+
+[[bin]]
+name = "krabb-launcher"
+path = "src/launcher.rs"
+
+# `cargo binstall krabb` takes the release archive instead of building.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/krabb-v{ version }-{ target }{ archive-suffix }"
+bin-dir = "krabb-v{ version }-{ target }/bin/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
+
+[package.metadata.binstall.overrides.aarch64-pc-windows-msvc]
+pkg-fmt = "zip"
+
 [dependencies]
-krabb-runtime = { path = "../krabb-runtime" }
+krabb-runtime.workspace = true
+tracing.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]

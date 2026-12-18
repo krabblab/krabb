@@ -127,14 +127,47 @@ jobs:
           set -euo pipefail
           targets=$(jq length <<<"$KRABB_TARGETS")
           mkdir release
-          cp dist/*/krabb-core-v"$KRABB_VERSION"-* release/
+          cp dist/*/krabb-v"$KRABB_VERSION"-* dist/*/krabb-core-v"$KRABB_VERSION"-* release/
           cp dist/krabb-release-installers/{install,uninstall}.{sh,ps1} release/
           cp dist/krabb-release-installers/{compose.yaml,krabb.container} release/
           cat dist/*/SHA256SUMS | sort -k 2 > release/SHA256SUMS
+          test "$(find release -name 'krabb-v*' | wc -l)" -eq "$targets"
           test "$(find release -name 'krabb-core-*' | wc -l)" -eq "$targets"
-          test "$(wc -l < release/SHA256SUMS)" -eq "$((targets + 6))"
+          test "$(wc -l < release/SHA256SUMS)" -eq "$((2 * targets + 6))"
           grep -qxF "stamp='$KRABB_VERSION'" release/install.sh
           grep -qxF "\$stamp = \"$KRABB_VERSION\"" release/install.ps1
+          (cd release && sha256sum --check --strict SHA256SUMS)
+
+      - if: ${{ !inputs.prerelease }}
+        name: Checkout
+        uses: actions/checkout@v7
+
+        with:
+          persist-credentials: false
+          path: source
+
+      # Stable releases also come as .deb and .rpm files, packed from the Linux archives the
+      # drills tested; nothing is rebuilt.
+      - if: ${{ !inputs.prerelease }}
+        name: Build Linux Packages
+        env:
+          KRABB_VERSION: ${{ inputs.version }}
+
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq rpm > /dev/null
+
+          for archive in release/krabb-v"$KRABB_VERSION"-*-unknown-linux-gnu.tar.gz; do
+            bash source/krabb-distribution/deb/build.sh "$archive" packages
+            bash source/krabb-distribution/rpm/build.sh "$archive" packages
+          done
+
+          test "$(find packages -name '*.deb' | wc -l)" -eq 2
+          test "$(find packages -name '*.rpm' | wc -l)" -eq 2
+          (cd packages && sha256sum -- *) >> release/SHA256SUMS
+          sort -k 2 -o release/SHA256SUMS release/SHA256SUMS
+          mv packages/* release/
           (cd release && sha256sum --check --strict SHA256SUMS)
 
       # The release stays a draft until every file is attached, so installers that read the

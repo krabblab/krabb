@@ -463,6 +463,11 @@ fn plugin_install_guidance_uses_the_service_state() {
         super::super::plugin_service_guidance(Hosting::OtherHome),
         "Activate the new plugins by restarting `krabb-daemon`."
     );
+
+    assert_eq!(
+        super::super::plugin_service_guidance(Hosting::Managed("docker compose restart".into())),
+        "Activate the new plugins with `docker compose restart`."
+    );
 }
 
 #[test]

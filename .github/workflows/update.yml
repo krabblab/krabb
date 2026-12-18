@@ -95,7 +95,9 @@ jobs:
           echo "KRABB_PREVIOUS=$previous" >> "$GITHUB_ENV"
           tag="v$previous"
 
+          # Releases before 0.2 publish Krabb's archive only under its old name.
           gh release download "$tag" --dir "$RUNNER_TEMP/previous" \
+            --pattern "krabb-$tag-$KRABB_TARGET.$KRABB_ARCHIVE" \
             --pattern "krabb-core-$tag-$KRABB_TARGET.$KRABB_ARCHIVE" --pattern SHA256SUMS
 
           gh release download "$tag" --dir "$RUNNER_TEMP/installers" \
