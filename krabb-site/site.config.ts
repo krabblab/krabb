@@ -76,6 +76,7 @@ export const site = {
                 { label: 'Handbook', href: `${repo}/tree/main/krabb-handbook` },
                 { label: 'Changelog', href: '/changelog/' },
                 { label: 'Sponsor', href: 'https://github.com/sponsors/airscripts' },
+                { label: 'Goals', href: `${repo}/blob/main/GOALS.md` },
             ],
         },
         {
