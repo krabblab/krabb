@@ -1,12 +1,16 @@
 [package]
-name = "krabb-file"
+name = "krabb-libs-file-zmmzf54v"
 description = "Private, crash-safe file primitives for Krabb"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
-publish = false
+repository.workspace = true
+
+[lib]
+name = "krabb_file"
+path = "src/lib.rs"
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }

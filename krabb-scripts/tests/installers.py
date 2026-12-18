@@ -62,14 +62,15 @@ class Installers(unittest.TestCase):
                         KRABB_HOME=str(self.root / 'config'), KRABB_BIN=str(delegate),
                         KRABB_FIXTURE_CALLS=str(self.calls), KRABB_KEEP_PATH='1')
 
-    def artifact(self, plugin, checksum, krabb=None):
+    def artifact(self, plugin, checksum, krabb=None, prefix=None):
         arch = 'aarch64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x86_64'
 
         target = ('pc-windows-msvc' if WINDOWS else
                   'apple-darwin' if platform.system() == 'Darwin' else 'unknown-linux-gnu')
 
         suffix = 'zip' if WINDOWS else 'tar.gz'
-        archive = self.release / f'krabb-{plugin}-v1.2.3-{arch}-{target}.{suffix}'
+        prefix = prefix or f'krabb-{plugin}'
+        archive = self.release / f'{prefix}-v1.2.3-{arch}-{target}.{suffix}'
 
         payload = {name + self.extension: ('replacement ' + name).encode()
                    for name in self.programs}
@@ -266,6 +267,22 @@ class Installers(unittest.TestCase):
             with self.subTest(version=version), self.assertRaises(attached.Failure):
                 attached.write(version, self.root / 'rejected')
 
+    def test_the_new_archive_name_is_preferred_over_the_old_one(self):
+        self.artifact('core', 'valid', krabb=b'old name')
+
+        sums = (self.release / 'SHA256SUMS').read_text()
+
+        _, _, payload = self.artifact('core', 'valid', prefix='krabb')
+
+        (self.release / 'SHA256SUMS').write_text(sums + (self.release / 'SHA256SUMS').read_text())
+
+        result = self.run_installer('core', KRABB_VERSION='1.2.3')
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        self.assertEqual((self.bin / ('krabb' + self.extension)).read_bytes(),
+                         payload['krabb' + self.extension])
+
     def test_release_tags_and_bare_versions_both_install(self):
         _, _, payload = self.artifact('core', 'valid')
 
@@ -303,11 +320,28 @@ class Installers(unittest.TestCase):
         cases = [
             ({'KRABB_CHANNEL': 'nightly'}, "KRABB_CHANNEL 'nightly' is not a channel"),
             ({'KRABB_REF': '1a2b3c4'}, 'set KRABB_CHANNEL to one of them'),
-            ({'KRABB_CHANNEL': 'mainline'}, 'leave KRABB_VERSION unset'),
+            ({'KRABB_CHANNEL': 'main'}, 'main builds from source'),
+            ({'KRABB_CHANNEL': 'mainline'}, 'main builds from source'),
             ({'KRABB_CHANNEL': 'next'}, 'leave KRABB_VERSION unset'),
-            ({'KRABB_CHANNEL': 'edge'}, 'The edge channel is now mainline'),
-            ({'KRABB_CHANNEL': 'mainline', 'KRABB_VERSION': '', 'KRABB_REF': 'main'},
+            ({'KRABB_CHANNEL': 'edge'}, 'The edge channel is now main and next'),
+            ({'KRABB_CHANNEL': 'main', 'KRABB_VERSION': '', 'KRABB_REF': 'main'},
              "'main' is not a commit"),
+            ({'KRABB_REPOSITORY': 'https://example.com/fork'}, 'set KRABB_CHANNEL to one of'),
+            ({'KRABB_CHANNEL': 'next', 'KRABB_VERSION': '', 'KRABB_REPOSITORY': '-u'},
+             "KRABB_REPOSITORY '-u' is not a repository address"),
+            ({'KRABB_CHANNEL': 'next', 'KRABB_VERSION': '', 'KRABB_REPOSITORY': 'fork'},
+             "KRABB_REPOSITORY 'fork' is not a repository address"),
+            ({'KRABB_CHANNEL': 'next', 'KRABB_VERSION': '',
+              'KRABB_REPOSITORY': 'http://example.com/fork'},
+             'is not a repository address'),
+            ({'KRABB_CHANNEL': 'next', 'KRABB_VERSION': '',
+              'KRABB_REPOSITORY': 'https://me:token@example.com/fork'},
+             'must not hold credentials'),
+            ({'KRABB_CHANNEL': 'next', 'KRABB_VERSION': '',
+              'KRABB_REPOSITORY': 'https://ghp_token@example.com/fork'},
+             'must not hold credentials'),
+            ({'KRABB_CHANNEL': 'next', 'KRABB_VERSION': '', 'KRABB_REPOSITORY': 'git:pw@host:x'},
+             'is not a repository address'),
         ]
 
         for env, message in cases:

@@ -120,7 +120,7 @@ class Publication(unittest.TestCase):
 
     def archives(self, plugin, version):
         for target, extension in plugins.TARGETS.items():
-            name = f'krabb-{plugin}-v{version}-{target}.{extension}'
+            name = f'krabb-plugin-{plugin}-v{version}-{target}.{extension}'
 
             (self.dist / name).write_text(name)
 
@@ -152,7 +152,7 @@ class Publication(unittest.TestCase):
         self.assertIn(f'{plugins.PROTOCOL}=0.1', command)
         self.assertIn(f'{plugins.CREATED}=2026-11-21T09:30:00Z', command)
         self.assertEqual(pushed.call_args_list[0].args[1], self.dist)
-        self.assertEqual(len([item for item in command if item.startswith('krabb-echo')]), 6)
+        self.assertEqual(len([item for item in command if item.startswith('krabb-plugin-echo')]), 6)
         self.assertEqual(pushed.call_args_list[1].args[0][1], f'{REGISTRY}:index')
         self.assertEqual(len(checked.call_args.args[1]), 7)
 
@@ -179,7 +179,7 @@ class Publication(unittest.TestCase):
         self.assertNotIn('yanked', release)
 
         linux = release['artifacts']['x86_64-unknown-linux-gnu']
-        archive = self.dist / 'krabb-echo-v0.2.0-x86_64-unknown-linux-gnu.tar.gz'
+        archive = self.dist / f'krabb-plugin-echo-v0.2.0-x86_64-unknown-linux-gnu.tar.gz'
 
         self.assertEqual(linux['sha256'], plugins.digest(archive))
         self.assertEqual(linux['size'], archive.stat().st_size)
@@ -298,7 +298,7 @@ class Publication(unittest.TestCase):
 
         self.archives('tools', '0.1.0')
 
-        oversized = self.dist / 'krabb-tools-v0.1.0-x86_64-unknown-linux-gnu.tar.gz'
+        oversized = self.dist / 'krabb-plugin-tools-v0.1.0-x86_64-unknown-linux-gnu.tar.gz'
 
         with mock.patch.object(plugins, 'ARCHIVE_LIMIT', oversized.stat().st_size - 1), \
                 self.assertRaisesRegex(plugins.Failure, 'archive over 64 MiB'):
@@ -658,10 +658,10 @@ class Local(unittest.TestCase):
         return registry
 
     def test_built_versions_lead_and_published_ones_fill_in(self):
-        archive = self.dist / f'krabb-echo-v0.3.0-{self.TARGET}.tar.gz'
+        archive = self.dist / f'krabb-plugin-echo-v0.3.0-{self.TARGET}.tar.gz'
 
         archive.write_bytes(b'new echo')
-        (self.dist / 'krabb-echo-v0.3.0-aarch64-apple-darwin.tar.gz').write_bytes(b'other')
+        (self.dist / 'krabb-plugin-echo-v0.3.0-aarch64-apple-darwin.tar.gz').write_bytes(b'other')
 
         contents = {version: f'{plugin} {version}'.encode()
                     for plugin, version in [('echo', '0.2.0'), ('echo', '0.4.0-rc.1'),

@@ -7,7 +7,7 @@ members = [
     "krabb-libs/http",
     "krabb-libs/text",
     "krabb-libs/webhook",
-    "krabb-libs/logging",
+    "krabb-libs/log",
     "krabb-libs/file",
     "krabb-libs/migrations",
     "krabb-libs/process",
@@ -62,15 +62,20 @@ debug = "line-tables-only"
 debug = false
 
 [workspace.dependencies]
+krabb-bridge = { path = "krabb-libs/bridge", version = "=0.1.3", package = "krabb-libs-bridge-zmmzf54v" }
+krabb-core = { path = "krabb-core", version = "=0.1.3", package = "krabb-core-zmmzf54v" }
+krabb-date = { path = "krabb-libs/date", version = "=0.1.3", package = "krabb-libs-date-zmmzf54v" }
+krabb-file = { path = "krabb-libs/file", version = "=0.1.3", package = "krabb-libs-file-zmmzf54v" }
+krabb-log = { path = "krabb-libs/log", version = "=0.1.3", package = "krabb-libs-log-zmmzf54v" }
+krabb-migrations = { path = "krabb-libs/migrations", version = "=0.1.3", package = "krabb-libs-migrations-zmmzf54v" }
+krabb-process = { path = "krabb-libs/process", version = "=0.1.3", package = "krabb-libs-process-zmmzf54v" }
+krabb-runtime = { path = "krabb-runtime", version = "=0.1.3", package = "krabb-runtime-zmmzf54v" }
+krabb-text = { path = "krabb-libs/text", version = "=0.1.3", package = "krabb-libs-text-zmmzf54v" }
 krabb-openai = { path = "krabb-libs/openai" }
-krabb-text = { path = "krabb-libs/text" }
 krabb-webhook = { path = "krabb-libs/webhook" }
 krabb-test = { path = "krabb-libs/test" }
 base64 = "0.23"
-krabb-bridge = { path = "krabb-libs/bridge" }
-krabb-date = { path = "krabb-libs/date" }
 krabb-http = { path = "krabb-libs/http" }
-krabb-log = { path = "krabb-libs/logging" }
 crossterm = "0.29"
 clap = { version = "4", features = ["derive", "env"] }
 clap_complete = "4"

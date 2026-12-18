@@ -57,7 +57,8 @@ class Bump(unittest.TestCase):
 
         (self.root / 'Cargo.toml').write_text(
             '[workspace]\nmembers = []\n\n[workspace.package]\nversion = "0.1.0"\n'
-            'edition = "2024"\n',
+            'edition = "2024"\n\n[workspace.dependencies]\n'
+            'krabb-core = { path = "krabb-core", version = "=0.1.0", package = "krabb-core-x" }\n',
         )
 
         (self.root / 'CITATION.cff').write_text('title: Krabb\nversion: 0.1.0\n')
@@ -204,6 +205,7 @@ class Bump(unittest.TestCase):
         changelog = (self.root / 'CHANGELOG.md').read_text()
 
         self.assertIn('[workspace.package]\nversion = "0.2.0"\n', cargo)
+        self.assertIn('version = "=0.2.0", package = "krabb-core-x"', cargo)
         self.assertIn('version: 0.2.0\n', (self.root / 'CITATION.cff').read_text())
 
         readme = (self.root / 'README.md').read_text()
@@ -321,7 +323,7 @@ class Bump(unittest.TestCase):
     def test_repository_components_are_discovered(self):
         found = bump.components()
 
-        self.assertEqual(found['krabb'].packages, ['krabb', 'krabb-daemon'])
+        self.assertEqual(found['krabb'].packages, ['krabb'])
         self.assertEqual(found['tools'].packages, ['krabb-plugin-tools'])
 
 

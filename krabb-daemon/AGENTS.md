@@ -8,31 +8,21 @@
 
 ## Mission And Repository Map
 
-Own the thin foreground daemon executable. The shared host behavior lives in
-`krabb-runtime`; this package only provides the daemon process entrypoint.
+An empty bridge package. The daemon and launcher binaries live in the `krabb`
+package; this one only keeps `cargo build -p krabb -p krabb-daemon` working for
+Krabb 0.1 source builds until 0.3, as `../DEPRECATIONS.md` records.
 
 ## Non-Negotiables
 
-- Keep the daemon independent from the CLI package.
-- Delegate lifecycle, IPC, sessions, and plugins to `krabb-runtime`.
-- Preserve environment-based configuration and avoid secret output.
+- Keep it empty apart from its `krabb_bridge::bridge!` line.
+- Change daemon behavior in `../krabb/src/daemon.rs` and `krabb-runtime`.
+- Remove the package in 0.3 with its ledger row and registry entry.
 
 ## Quick Start
 
 ```bash
-cargo run -p krabb-daemon
-cargo test -p krabb-daemon
+cargo check --locked -p krabb-daemon
 ```
-
-## Implementation Conventions
-
-Keep `src/main.rs` small, explicit, and free of provider or plugin behavior.
-Use typed errors and preserve the runtime exit status.
-
-## Testing And Validation
-
-Test startup delegation and failure propagation without launching live providers.
-Run `cargo check --locked -p krabb-daemon` after entrypoint changes.
 
 ## Free Region
 

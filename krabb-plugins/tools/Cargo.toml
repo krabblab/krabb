@@ -8,9 +8,9 @@ publish = false
 
 [dependencies]
 krabb-log.workspace = true
-krabb-file = { path = "../../krabb-libs/file" }
-krabb-core = { path = "../../krabb-core" }
-krabb-process = { path = "../../krabb-libs/process" }
+krabb-file.workspace = true
+krabb-core.workspace = true
+krabb-process.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
