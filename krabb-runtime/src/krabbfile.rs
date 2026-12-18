@@ -1,10 +1,12 @@
-//! Exports, validates, and imports Krabfiles.
+//! Exports, validates, and imports Krabbfiles.
 
 use crate::*;
 
+mod legacy;
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Krabfile {
+pub(crate) struct Krabbfile {
     pub(crate) version: String,
     pub(crate) config: Config,
     pub(crate) plugins: Vec<KrabbPlugin>,
@@ -20,12 +22,12 @@ pub(crate) struct KrabbPlugin {
     pub(crate) capabilities: Vec<String>,
 }
 
-impl Krabfile {
+impl Krabbfile {
     pub(crate) fn validate(&self) -> Result<(), String> {
-        if self.version != KRABFILE_VERSION {
+        if self.version != KRABBFILE_VERSION {
             return Err(format!(
                 "unsupported version {} (expected {})",
-                self.version, KRABFILE_VERSION
+                self.version, KRABBFILE_VERSION
             ));
         }
 
@@ -55,33 +57,33 @@ impl Krabfile {
     }
 }
 
-pub(crate) const KRABFILE_VERSION: &str = "0.1";
+pub(crate) const KRABBFILE_VERSION: &str = "0.1";
 
-pub(crate) fn export_krabfile(
-    args: KrabfileExport,
+pub(crate) fn export_krabbfile(
+    args: KrabbfileExport,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    export_krabfile_at_mode(args, &home(), json)
+    export_krabbfile_at_mode(args, &home(), json)
 }
 
 #[cfg(test)]
-pub(crate) fn export_krabfile_at(
-    args: KrabfileExport,
+pub(crate) fn export_krabbfile_at(
+    args: KrabbfileExport,
     root: &Path,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    export_krabfile_at_mode(args, root, false)
+    export_krabbfile_at_mode(args, root, false)
 }
 
-pub(crate) fn export_krabfile_at_mode(
-    args: KrabfileExport,
+pub(crate) fn export_krabbfile_at_mode(
+    args: KrabbfileExport,
     root: &Path,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let path = krabfile_output_path(args.destination, args.path)?;
+    let path = krabbfile_output_path(args.destination, args.path)?;
 
     if path.exists() && !args.force {
         return Err(format!(
-            "Krabfile already exists at {}, so use --force to overwrite it.",
+            "Krabbfile already exists at {}, so use --force to overwrite it.",
             path.display()
         )
         .into());
@@ -105,7 +107,7 @@ pub(crate) fn export_krabfile_at_mode(
 
     plugins.sort_by(|left, right| left.id.cmp(&right.id));
 
-    let file = Krabfile { version: KRABFILE_VERSION.into(), config, plugins };
+    let file = Krabbfile { version: KRABBFILE_VERSION.into(), config, plugins };
     let text = toml::to_string_pretty(&file)?;
 
     secure(&path, text.as_bytes())?;
@@ -124,26 +126,26 @@ pub(crate) fn export_krabfile_at_mode(
         println!("Exported {}.", path.display());
     }
 
-    info!(plugins = file.plugins.len(), "Krabfile exported.");
+    info!(plugins = file.plugins.len(), "Krabbfile exported.");
 
     Ok(())
 }
 
-pub(crate) fn import_krabfile(
-    args: KrabfileImport,
+pub(crate) fn import_krabbfile(
+    args: KrabbfileImport,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    import_krabfile_at_mode(args, &home(), json)
+    import_krabbfile_at_mode(args, &home(), json)
 }
 
-pub(crate) fn validate_krabfile(
-    args: KrabfileValidate,
+pub(crate) fn validate_krabbfile(
+    args: KrabbfileValidate,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let path = args.path.unwrap_or_else(default_krabfile_path);
-    let file = read_krabfile(&path)?;
+    let path = input_path(args.path);
+    let file = read_krabbfile(&path)?;
 
-    validate_krabfile_spec(&file, &path)?;
+    validate_krabbfile_spec(&file, &path)?;
 
     if json {
         println!(
@@ -156,32 +158,32 @@ pub(crate) fn validate_krabfile(
             }))?
         );
     } else {
-        println!("Krabfile at {} is valid.", path.display());
+        println!("Krabbfile at {} is valid.", path.display());
     }
 
-    info!(plugins = file.plugins.len(), "Krabfile validated.");
+    info!(plugins = file.plugins.len(), "Krabbfile validated.");
 
     Ok(())
 }
 
 #[cfg(test)]
-pub(crate) fn import_krabfile_at(
-    args: KrabfileImport,
+pub(crate) fn import_krabbfile_at(
+    args: KrabbfileImport,
     root: &Path,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    import_krabfile_at_mode(args, root, false)
+    import_krabbfile_at_mode(args, root, false)
 }
 
-pub(crate) fn import_krabfile_at_mode(
-    args: KrabfileImport,
+pub(crate) fn import_krabbfile_at_mode(
+    args: KrabbfileImport,
     root: &Path,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let path = args.path.unwrap_or_else(default_krabfile_path);
+    let path = input_path(args.path);
 
-    let file = read_krabfile(&path)?;
+    let file = read_krabbfile(&path)?;
 
-    validate_krabfile_spec(&file, &path)?;
+    validate_krabbfile_spec(&file, &path)?;
 
     let destination = crate::home::at(root, "config.toml");
 
@@ -264,7 +266,7 @@ pub(crate) fn import_krabfile_at_mode(
 
             if entry.version != plugin.version || entry.capabilities != plugin.capabilities {
                 return Err(
-                    format!("Plugin {} metadata did not match the Krabfile.", plugin.id).into()
+                    format!("Plugin {} metadata did not match the Krabbfile.", plugin.id).into()
                 );
             }
         }
@@ -330,26 +332,26 @@ pub(crate) fn import_krabfile_at_mode(
         );
     }
 
-    info!(plugins = file.plugins.len(), "Krabfile imported.");
+    info!(plugins = file.plugins.len(), "Krabbfile imported.");
 
     Ok(())
 }
 
-pub(crate) fn read_krabfile(
+pub(crate) fn read_krabbfile(
     path: &Path,
-) -> Result<Krabfile, Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<Krabbfile, Box<dyn std::error::Error + Send + Sync>> {
     let source = std::fs::read_to_string(path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             format!(
-                "Krabfile not found at {}. Use --path <PATH> to choose a Krabfile.",
+                "Krabbfile not found at {}. Use --path <PATH> to choose a Krabbfile.",
                 path.display()
             )
         } else {
-            format!("Could not read Krabfile at {}: {error}.", path.display())
+            format!("Could not read Krabbfile at {}: {error}.", path.display())
         }
     })?;
 
-    // A Krabfile exported before a key moved still applies, as the home it came from would.
+    // A Krabbfile exported before a key moved still applies, as the home it came from would.
     let source = normalized(source);
 
     toml::from_str(&source).map_err(|error: toml::de::Error| {
@@ -357,7 +359,7 @@ pub(crate) fn read_krabfile(
         let location = location
             .map_or_else(String::new, |(line, column)| format!(" at line {line}, column {column}"));
 
-        format!("Krabfile at {} is invalid{}: {}.", path.display(), location, error.message())
+        format!("Krabbfile at {} is invalid{}: {}.", path.display(), location, error.message())
             .into()
     })
 }
@@ -376,19 +378,30 @@ fn normalized(source: String) -> String {
     if moved { document.to_string() } else { source }
 }
 
-pub(crate) fn validate_krabfile_spec(
-    file: &Krabfile,
+pub(crate) fn validate_krabbfile_spec(
+    file: &Krabbfile,
     path: &Path,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     file.validate()
-        .map_err(|error| format!("Krabfile at {} is invalid: {error}", path.display()).into())
+        .map_err(|error| format!("Krabbfile at {} is invalid: {error}", path.display()).into())
 }
 
-pub(crate) fn default_krabfile_path() -> PathBuf {
-    PathBuf::from("./Krabfile")
+pub(crate) fn default_krabbfile_path() -> PathBuf {
+    PathBuf::from("./Krabbfile")
 }
 
-pub(crate) fn krabfile_output_path(
+/// PATH when one was given, otherwise the Krabbfile in the current folder.
+fn input_path(path: Option<PathBuf>) -> PathBuf {
+    path.unwrap_or_else(|| default_input_in(Path::new(".")))
+}
+
+/// The Krabbfile to read in DIRECTORY when the command names none.
+#[allow(deprecated)]
+pub(crate) fn default_input_in(directory: &Path) -> PathBuf {
+    legacy::resolve(directory)
+}
+
+pub(crate) fn krabbfile_output_path(
     destination: Option<PathBuf>,
     path: Option<PathBuf>,
 ) -> Result<PathBuf, Box<dyn std::error::Error + Send + Sync>> {
@@ -398,8 +411,8 @@ pub(crate) fn krabfile_output_path(
         }
 
         (Some(path), None) | (None, Some(path)) => path,
-        (None, None) => default_krabfile_path(),
+        (None, None) => default_krabbfile_path(),
     };
 
-    Ok(if path.is_dir() { path.join("Krabfile") } else { path })
+    Ok(if path.is_dir() { path.join("Krabbfile") } else { path })
 }

@@ -13,6 +13,7 @@ pub(crate) struct Bridge {
 pub(crate) const BRIDGES: &[Bridge] = &[
     Bridge { what: "The `mainline` channel name", removed_in: "0.3.0" },
     Bridge { what: "The empty `krabb-daemon` package for source builds", removed_in: "0.3.0" },
+    Bridge { what: "The Krabfile file name", removed_in: "0.3.0" },
 ];
 
 mod tests {

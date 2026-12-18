@@ -86,7 +86,7 @@ mod index;
 mod inference;
 pub(crate) mod ipc;
 mod isolation;
-mod krabfile;
+mod krabbfile;
 mod launch;
 mod lifecycle;
 mod listing;
@@ -168,7 +168,7 @@ use doctor::*;
 use external::*;
 use home::*;
 use inbound::*;
-use krabfile::*;
+use krabbfile::*;
 use launch::*;
 use listing::*;
 use locks::*;
@@ -1540,9 +1540,9 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
 
         Command::Service { command } => service(command, json)?,
-        Command::Export(args) => export_krabfile(args, json)?,
-        Command::Validate(args) => validate_krabfile(args, json)?,
-        Command::Import(args) => import_krabfile(args, json)?,
+        Command::Export(args) => export_krabbfile(args, json)?,
+        Command::Validate(args) => validate_krabbfile(args, json)?,
+        Command::Import(args) => import_krabbfile(args, json)?,
 
         Command::Update(options) => {
             let updated = upgrade::run(options, &home(), json).await;

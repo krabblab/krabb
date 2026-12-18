@@ -358,30 +358,30 @@ fn cli_exposes_global_modes_and_aliases() {
 
     assert!(matches!(
         cli.command,
-        Command::Export(KrabfileExport { destination: Some(path), path: None, force: false })
+        Command::Export(KrabbfileExport { destination: Some(path), path: None, force: false })
             if path == Path::new(".")
     ));
 
     let cli = Cli::try_parse_from(["krabb", "export", "--force"]).unwrap();
 
-    assert!(matches!(cli.command, Command::Export(KrabfileExport { force: true, .. })));
+    assert!(matches!(cli.command, Command::Export(KrabbfileExport { force: true, .. })));
 
-    let cli = Cli::try_parse_from(["krabb", "validate", "--path", "Krabfile", "--json"]).unwrap();
+    let cli = Cli::try_parse_from(["krabb", "validate", "--path", "Krabbfile", "--json"]).unwrap();
 
     assert!(cli.json);
 
     assert!(
-        matches!(cli.command, Command::Validate(KrabfileValidate { path: Some(path) }) if path == Path::new("Krabfile"))
+        matches!(cli.command, Command::Validate(KrabbfileValidate { path: Some(path) }) if path == Path::new("Krabbfile"))
     );
 
-    assert_eq!(default_krabfile_path(), Path::new("./Krabfile"));
+    assert_eq!(default_krabbfile_path(), Path::new("./Krabbfile"));
 
     assert_eq!(
-        krabfile_output_path(None, Some(PathBuf::from("."))).unwrap(),
-        Path::new("./Krabfile")
+        krabbfile_output_path(None, Some(PathBuf::from("."))).unwrap(),
+        Path::new("./Krabbfile")
     );
 
-    assert!(krabfile_output_path(Some(PathBuf::from("one")), Some(PathBuf::from("two"))).is_err());
+    assert!(krabbfile_output_path(Some(PathBuf::from("one")), Some(PathBuf::from("two"))).is_err());
 
     let help = Cli::command().render_help().to_string();
 

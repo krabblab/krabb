@@ -46,12 +46,12 @@ fn default_is_safe() {
 }
 
 #[test]
-fn krabfile_validation_reports_the_first_error() {
-    let mut file = Krabfile { version: "0.2".into(), config: Config::default(), plugins: vec![] };
+fn krabbfile_validation_reports_the_first_error() {
+    let mut file = Krabbfile { version: "0.2".into(), config: Config::default(), plugins: vec![] };
 
     assert_eq!(file.validate().unwrap_err(), "unsupported version 0.2 (expected 0.1)");
 
-    file.version = KRABFILE_VERSION.into();
+    file.version = KRABBFILE_VERSION.into();
     file.config.updates.plugins = "invalid".into();
 
     assert!(file.validate().unwrap_err().starts_with("configuration:"));
@@ -181,7 +181,7 @@ fn covers_runtime_helpers() {
     );
 
     assert_eq!(
-        super::super::command_label(&Command::Export(super::super::KrabfileExport {
+        super::super::command_label(&Command::Export(super::super::KrabbfileExport {
             destination: None,
             path: None,
             force: false,
@@ -190,14 +190,14 @@ fn covers_runtime_helpers() {
     );
 
     assert_eq!(
-        super::super::command_label(&Command::Validate(super::super::KrabfileValidate {
+        super::super::command_label(&Command::Validate(super::super::KrabbfileValidate {
             path: None
         })),
         "validate"
     );
 
     assert_eq!(
-        super::super::command_label(&Command::Import(super::super::KrabfileImport {
+        super::super::command_label(&Command::Import(super::super::KrabbfileImport {
             path: None,
             yes: false,
             force: false
@@ -435,8 +435,9 @@ fn config_values_accept_plain_words_as_text() {
 }
 
 #[test]
-fn a_krabfile_exported_before_keys_moved_still_reads() {
-    let path = std::env::temp_dir().join(format!("krabb-old-krabfile-{}.toml", std::process::id()));
+fn a_krabbfile_exported_before_keys_moved_still_reads() {
+    let path =
+        std::env::temp_dir().join(format!("krabb-old-krabbfile-{}.toml", std::process::id()));
 
     fs::write(
         &path,
@@ -444,7 +445,7 @@ fn a_krabfile_exported_before_keys_moved_still_reads() {
     )
     .unwrap();
 
-    let file = super::super::read_krabfile(&path).unwrap();
+    let file = super::super::read_krabbfile(&path).unwrap();
     let _ = fs::remove_file(&path);
 
     assert_eq!(file.config.updates.plugins, "off");

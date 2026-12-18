@@ -522,7 +522,7 @@ fn linked_plugin_binary_rebuilds_keep_passing_integrity_checks() {
 }
 
 #[tokio::test]
-async fn covers_offline_delivery_and_krabfile_commands() {
+async fn covers_offline_delivery_and_krabbfile_commands() {
     let root = test_root("offline-delivery");
     let _ = fs::remove_dir_all(&root);
 
@@ -599,24 +599,24 @@ async fn covers_offline_delivery_and_krabfile_commands() {
     .await
     .unwrap();
 
-    let krabfile = root.join("Krabfile");
+    let krabbfile = root.join("Krabbfile");
 
-    export_krabfile_at(
-        KrabfileExport { destination: None, path: Some(krabfile.clone()), force: false },
+    export_krabbfile_at(
+        KrabbfileExport { destination: None, path: Some(krabbfile.clone()), force: false },
         &root,
     )
     .unwrap();
 
     assert!(
-        export_krabfile_at(
-            KrabfileExport { destination: None, path: Some(krabfile.clone()), force: false },
+        export_krabbfile_at(
+            KrabbfileExport { destination: None, path: Some(krabbfile.clone()), force: false },
             &root,
         )
         .is_err()
     );
 
-    export_krabfile_at(
-        KrabfileExport { destination: None, path: Some(krabfile.clone()), force: true },
+    export_krabbfile_at(
+        KrabbfileExport { destination: None, path: Some(krabbfile.clone()), force: true },
         &root,
     )
     .unwrap();
@@ -625,16 +625,16 @@ async fn covers_offline_delivery_and_krabfile_commands() {
 
     fs::create_dir_all(&export_dir).unwrap();
 
-    export_krabfile_at(
-        KrabfileExport { destination: Some(export_dir.clone()), path: None, force: false },
+    export_krabbfile_at(
+        KrabbfileExport { destination: Some(export_dir.clone()), path: None, force: false },
         &root,
     )
     .unwrap();
 
-    assert!(export_dir.join("Krabfile").is_file());
+    assert!(export_dir.join("Krabbfile").is_file());
 
-    let error = super::super::import_krabfile_at_mode(
-        KrabfileImport { path: Some(krabfile.clone()), yes: false, force: true },
+    let error = super::super::import_krabbfile_at_mode(
+        KrabbfileImport { path: Some(krabbfile.clone()), yes: false, force: true },
         &root,
         true,
     )
@@ -643,34 +643,34 @@ async fn covers_offline_delivery_and_krabfile_commands() {
 
     assert!(error.contains("Use --yes to continue without a prompt."));
 
-    let missing = root.join("missing-krabfile");
+    let missing = root.join("missing-krabbfile");
 
-    let error = import_krabfile_at(
-        KrabfileImport { path: Some(missing.clone()), yes: true, force: false },
+    let error = import_krabbfile_at(
+        KrabbfileImport { path: Some(missing.clone()), yes: true, force: false },
         &root,
     )
     .unwrap_err()
     .to_string();
 
-    assert!(error.contains("Krabfile not found"));
+    assert!(error.contains("Krabbfile not found"));
     assert!(error.contains(&missing.display().to_string()));
 
-    let invalid = root.join("invalid-krabfile");
+    let invalid = root.join("invalid-krabbfile");
 
     fs::write(&invalid, "version = [\n").unwrap();
 
-    let error = import_krabfile_at(
-        KrabfileImport { path: Some(invalid.clone()), yes: true, force: false },
+    let error = import_krabbfile_at(
+        KrabbfileImport { path: Some(invalid.clone()), yes: true, force: false },
         &root,
     )
     .unwrap_err()
     .to_string();
 
-    assert!(error.contains("Krabfile at"));
+    assert!(error.contains("Krabbfile at"));
     assert!(error.contains("is invalid at line 1, column"));
 
-    import_krabfile_at(
-        KrabfileImport { path: Some(root.join("Krabfile")), yes: true, force: true },
+    import_krabbfile_at(
+        KrabbfileImport { path: Some(root.join("Krabbfile")), yes: true, force: true },
         &root,
     )
     .unwrap();
