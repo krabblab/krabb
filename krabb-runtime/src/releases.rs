@@ -17,9 +17,18 @@ pub(super) fn source_at(version: &str, base: Option<&str>) -> Result<String, Err
     source_from(version, base, std::env::consts::OS, std::env::consts::ARCH)
 }
 
-/// File name of the archive `package.sh` builds for `id` on a target.
+/// File name of the archive `package.sh` builds for `id` on a target: `core` is Krabb itself,
+/// and any other ID is a plugin.
 pub(super) fn archive(id: &str, version: &str, target: &str, extension: &str) -> String {
-    format!("krabb-{id}-v{version}-{target}.{extension}")
+    match id {
+        "core" => format!("krabb-v{version}-{target}.{extension}"),
+        plugin => format!("krabb-plugin-{plugin}-v{version}-{target}.{extension}"),
+    }
+}
+
+/// The name Krabb's archive had before 0.2, which older releases publish alone.
+fn legacy_archive(version: &str, target: &str, extension: &str) -> String {
+    format!("krabb-core-v{version}-{target}.{extension}")
 }
 
 /// Splits a release source into its archive URL and SHA-256 digest.
@@ -98,12 +107,16 @@ fn newest_matching(
         )
     })?;
 
+    // Releases before 0.2 publish Krabb's archive only under its old name.
     let published = |release: &serde_json::Value, version: &str| {
-        let archive = archive("core", version, target, extension);
+        let names = [
+            archive("core", version, target, extension),
+            legacy_archive(version, target, extension),
+        ];
 
-        release["assets"]
-            .as_array()
-            .is_some_and(|assets| assets.iter().any(|asset| asset["name"] == archive.as_str()))
+        release["assets"].as_array().is_some_and(|assets| {
+            assets.iter().any(|asset| names.iter().any(|name| asset["name"] == name.as_str()))
+        })
     };
 
     let versions = text
@@ -204,7 +217,10 @@ fn latest_from(base: Option<&str>, os: &str, arch: &str) -> Result<String, Error
 
     sums.lines()
         .filter_map(|line| line.split_whitespace().nth(1))
-        .filter_map(|name| name.trim_start_matches('*').strip_prefix("krabb-core-v"))
+        .map(|name| name.trim_start_matches('*'))
+        .filter_map(|name| {
+            name.strip_prefix("krabb-v").or_else(|| name.strip_prefix("krabb-core-v"))
+        })
         .filter_map(|rest| rest.strip_suffix(&suffix))
         .filter(|version| valid_version(version))
         .max_by(|left, right| compare(left, right))
@@ -264,8 +280,6 @@ fn source_from(version: &str, base: Option<&str>, os: &str, arch: &str) -> Resul
             .into());
     }
 
-    let archive = archive("core", version, target, extension);
-
     let sums = checksums(base).map_err(|error| {
         format!(
             "Release v{version} is unavailable: {}\nCheck the version, then try again with \
@@ -274,12 +288,19 @@ fn source_from(version: &str, base: Option<&str>, os: &str, arch: &str) -> Resul
         )
     })?;
 
-    let digest = checksum(&sums, &archive).ok_or_else(|| {
-        format!(
-            "Release v{version} has no Krabb build for {target}.\nReport it at {}.",
-            super::upgrade::ISSUES
-        )
-    })?;
+    // Releases before 0.2 publish Krabb's archive only under its old name.
+    let names =
+        [archive("core", version, target, extension), legacy_archive(version, target, extension)];
+
+    let (archive, digest) = names
+        .into_iter()
+        .find_map(|name| checksum(&sums, &name).map(|digest| (name, digest)))
+        .ok_or_else(|| {
+            format!(
+                "Release v{version} has no Krabb build for {target}.\nReport it at {}.",
+                super::upgrade::ISSUES
+            )
+        })?;
 
     Ok(format!("{base}/{archive}#sha256={digest}"))
 }

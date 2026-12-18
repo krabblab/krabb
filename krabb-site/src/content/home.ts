@@ -12,6 +12,12 @@ export const install = [
         command: 'irm https://krabb.sh/install.ps1 | iex',
     },
     {
+        key: 'packages',
+        label: 'Package Managers',
+        command: 'brew tap krabblab/krabb https://github.com/krabblab/krabb && brew install krabblab/krabb/krabb',
+        windows: 'winget install Krabblab.Krabb',
+    },
+    {
         key: 'agent',
         label: 'For Agents',
         command: 'curl -fsSL https://krabb.sh/agents.txt',

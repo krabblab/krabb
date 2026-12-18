@@ -72,10 +72,29 @@ enable_systemd() {
     done
 }
 
+# The name of Krabb's archive at VERSION in DIR, without its extension. Releases before 0.2
+# publish it only under its old name.
+core_name() {
+    local dir=$1 version=$2
+
+    if [ -f "$dir/krabb-v$version-$KRABB_TARGET.$KRABB_ARCHIVE" ]; then
+        echo "krabb-v$version-$KRABB_TARGET"
+    else
+        echo "krabb-core-v$version-$KRABB_TARGET"
+    fi
+}
+
+# The folder Krabb's ARCHIVE unpacks into. awk reads the whole listing, since head would close
+# the pipe early and tar would fail writing to it.
+core_folder() {
+    tar -tzf "$1" | awk -F / 'NR == 1 { print $1 }'
+}
+
 # Checks that DIR holds the core archive at VERSION and its SHA256SUMS line.
 check_release() {
     local dir=$1 version=$2
-    local archive="krabb-core-v$version-$KRABB_TARGET.$KRABB_ARCHIVE"
+    local archive
+    archive="$(core_name "$dir" "$version").$KRABB_ARCHIVE"
 
     test -f "$dir/$archive" || fail "The release in $dir has no $archive."
     test -f "$dir/SHA256SUMS" || fail "The release in $dir has no SHA256SUMS."
@@ -103,8 +122,8 @@ check_installers() {
 serve_plugins() {
     local dir=$1 index plugins file built=false
 
-    for file in "$dir"/krabb-*-v*-"$KRABB_TARGET.$KRABB_ARCHIVE"; do
-        if [ -f "$file" ] && [[ "${file##*/}" != krabb-core-v* ]]; then built=true; fi
+    for file in "$dir"/krabb-plugin-*-v*-"$KRABB_TARGET.$KRABB_ARCHIVE"; do
+        if [ -f "$file" ]; then built=true; fi
     done
 
     if [ "$built" = true ]; then
@@ -176,7 +195,7 @@ install_health() {
 # The published tools plugin can predate the host shell, so only this run's archive is checked.
 install_shell() {
     local tools="$KRABB_HOME/plugins/tools/bin/krabb-plugin-tools" workspace result request
-    local archives=("$RUNNER_TEMP"/release/krabb-tools-v*-"$KRABB_TARGET.$KRABB_ARCHIVE")
+    local archives=("$RUNNER_TEMP"/release/krabb-plugin-tools-v*-"$KRABB_TARGET.$KRABB_ARCHIVE")
 
     if [ ! -f "${archives[0]}" ]; then
         echo "The tools plugin comes from the published index; the host shell check is skipped."
@@ -450,25 +469,31 @@ update_serve() {
 }
 
 update_broken() {
-    local work broken="$RUNNER_TEMP/broken" release version name variable
+    local work broken="$RUNNER_TEMP/broken" release version name folder variable
     work=$(mktemp -d)
     mkdir -p "$broken"
 
     for release in previous candidate; do
         version=$KRABB_PREVIOUS
         [ "$release" = candidate ] && version=$KRABB_CANDIDATE
-        name="krabb-core-v$version-$KRABB_TARGET"
+        name=$(core_name "$RUNNER_TEMP/$release" "$version")
+        folder=$(core_folder "$RUNNER_TEMP/$release/$name.tar.gz")
         mkdir -p "$work/$release"
         tar -xzf "$RUNNER_TEMP/$release/$name.tar.gz" -C "$work/$release"
         variable=KRABB_PREVIOUS_DAEMON
         [ "$release" = candidate ] && variable=KRABB_CANDIDATE_DAEMON
-        echo "$variable=$(digest "$work/$release/$name/bin/krabb-daemon")" >> "$GITHUB_ENV"
+        echo "$variable=$(digest "$work/$release/$folder/bin/krabb-daemon")" >> "$GITHUB_ENV"
     done
 
-    name="krabb-core-v$KRABB_CANDIDATE-$KRABB_TARGET"
-    cp /usr/bin/false "$work/candidate/$name/bin/krabb-daemon"
-    COPYFILE_DISABLE=1 tar -czf "$broken/$name.tar.gz" -C "$work/candidate" "$name"
-    printf '%s  %s\n' "$(digest "$broken/$name.tar.gz")" "$name.tar.gz" > "$broken/SHA256SUMS"
+    # The broken release serves both names, so a Krabb that reads either one finds it.
+    cp /usr/bin/false "$work/candidate/$folder/bin/krabb-daemon"
+    : > "$broken/SHA256SUMS"
+
+    for name in "krabb-v$KRABB_CANDIDATE-$KRABB_TARGET" \
+        "krabb-core-v$KRABB_CANDIDATE-$KRABB_TARGET"; do
+        COPYFILE_DISABLE=1 tar -czf "$broken/$name.tar.gz" -C "$work/candidate" "$folder"
+        printf '%s  %s\n' "$(digest "$broken/$name.tar.gz")" "$name.tar.gz" >> "$broken/SHA256SUMS"
+    done
 }
 
 # The home sits where every Krabb before 0.1.0-rc.7 kept it, as one folder, so the update

@@ -20,8 +20,8 @@ and plugins. Keep this crate independent of host orchestration and providers.
 ## Quick Start
 
 ```bash
-cargo test --locked -p krabb-file
-cargo clippy --locked -p krabb-file --all-targets -- -D warnings
+cargo test --locked -p krabb-libs-file-zmmzf54v
+cargo clippy --locked -p krabb-libs-file-zmmzf54v --all-targets -- -D warnings
 ```
 
 ## Implementation Conventions

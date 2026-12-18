@@ -100,6 +100,7 @@ pub(crate) fn status_with(
         "commit": crate::commit(),
         "channel": record.as_ref().map(|record| record.channel.as_str()),
         "branch": record.as_ref().and_then(|record| record.channel.branch()),
+        "repository": record.as_ref().and_then(|record| record.repository.as_deref()),
         "folders": crate::home::folders(root),
         "health": health,
         "health_details": health_details,
@@ -611,6 +612,10 @@ pub(crate) fn status_text(value: &serde_json::Value, installed: usize) -> String
 
     if let Some(channel) = value["channel"].as_str() {
         version = format!("{version} on {channel}");
+    }
+
+    if let Some(repository) = value["repository"].as_str() {
+        version = format!("{version} from {repository}");
     }
 
     let mut output = format!("Krabb {version} {headline}\n{}", format_tree(&parts));

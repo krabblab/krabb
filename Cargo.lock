@@ -1981,20 +1981,17 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 name = "krabb"
 version = "0.1.2"
 dependencies = [
- "krabb-runtime",
+ "krabb-runtime-zmmzf54v",
  "serde_json",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
-name = "krabb-bridge"
-version = "0.1.2"
-
-[[package]]
-name = "krabb-core"
+name = "krabb-core-zmmzf54v"
 version = "0.1.2"
 dependencies = [
- "krabb-process",
+ "krabb-libs-process-zmmzf54v",
  "rustix 1.1.6",
  "serde",
  "serde_json",
@@ -2006,16 +2003,7 @@ dependencies = [
 name = "krabb-daemon"
 version = "0.1.2"
 dependencies = [
- "krabb-runtime",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "krabb-date"
-version = "0.1.2"
-dependencies = [
- "jiff",
+ "krabb-libs-bridge-zmmzf54v",
 ]
 
 [[package]]
@@ -2035,7 +2023,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "krabb-file"
+name = "krabb-http"
+version = "0.1.2"
+dependencies = [
+ "krabb-core-zmmzf54v",
+ "krabb-libs-date-zmmzf54v",
+ "reqwest",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "krabb-libs-bridge-zmmzf54v"
+version = "0.1.2"
+
+[[package]]
+name = "krabb-libs-date-zmmzf54v"
+version = "0.1.2"
+dependencies = [
+ "jiff",
+]
+
+[[package]]
+name = "krabb-libs-file-zmmzf54v"
 version = "0.1.2"
 dependencies = [
  "rustix 1.1.6",
@@ -2045,22 +2055,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "krabb-http"
+name = "krabb-libs-log-zmmzf54v"
 version = "0.1.2"
 dependencies = [
- "krabb-core",
- "krabb-date",
- "reqwest",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "krabb-log"
-version = "0.1.2"
-dependencies = [
- "krabb-date",
- "krabb-file",
+ "krabb-libs-date-zmmzf54v",
+ "krabb-libs-file-zmmzf54v",
  "serde_json",
  "tokio",
  "tokio-tungstenite",
@@ -2069,10 +2068,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "krabb-migrations"
+name = "krabb-libs-migrations-zmmzf54v"
 version = "0.1.2"
 dependencies = [
- "krabb-file",
+ "krabb-libs-file-zmmzf54v",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "krabb-libs-process-zmmzf54v"
+version = "0.1.2"
+dependencies = [
+ "libc",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "krabb-libs-text-zmmzf54v"
+version = "0.1.2"
+dependencies = [
+ "pulldown-cmark",
  "serde",
  "serde_json",
 ]
@@ -2082,10 +2098,10 @@ name = "krabb-openai"
 version = "0.1.2"
 dependencies = [
  "futures-util",
- "krabb-core",
+ "krabb-core-zmmzf54v",
  "krabb-http",
+ "krabb-libs-text-zmmzf54v",
  "krabb-test",
- "krabb-text",
  "reqwest",
  "serde_json",
  "tokio",
@@ -2096,8 +2112,8 @@ name = "krabb-plugin-a2a"
 version = "0.1.2"
 dependencies = [
  "futures-util",
- "krabb-core",
- "krabb-log",
+ "krabb-core-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
  "krabb-test",
  "reqwest",
  "serde",
@@ -2110,9 +2126,9 @@ dependencies = [
 name = "krabb-plugin-acp"
 version = "0.1.2"
 dependencies = [
- "krabb-core",
- "krabb-log",
- "krabb-process",
+ "krabb-core-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
+ "krabb-libs-process-zmmzf54v",
  "krabb-test",
  "serde_json",
  "tokio",
@@ -2122,9 +2138,9 @@ dependencies = [
 name = "krabb-plugin-ag-ui"
 version = "0.1.2"
 dependencies = [
- "krabb-core",
- "krabb-file",
- "krabb-log",
+ "krabb-core-zmmzf54v",
+ "krabb-libs-file-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
  "serde_json",
  "subtle",
  "tokio",
@@ -2138,12 +2154,12 @@ version = "0.1.2"
 dependencies = [
  "futures-util",
  "keyring",
- "krabb-core",
- "krabb-file",
+ "krabb-core-zmmzf54v",
  "krabb-http",
- "krabb-log",
+ "krabb-libs-file-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
+ "krabb-libs-text-zmmzf54v",
  "krabb-test",
- "krabb-text",
  "reqwest",
  "serde_json",
  "tokio",
@@ -2153,8 +2169,8 @@ dependencies = [
 name = "krabb-plugin-api"
 version = "0.1.2"
 dependencies = [
- "krabb-core",
- "krabb-log",
+ "krabb-core-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
  "krabb-test",
  "serde_json",
  "tokio",
@@ -2166,8 +2182,8 @@ name = "krabb-plugin-browser"
 version = "0.1.2"
 dependencies = [
  "getrandom 0.4.4",
- "krabb-core",
- "krabb-log",
+ "krabb-core-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
  "rustix 1.1.6",
  "serde_json",
  "tokio",
@@ -2177,10 +2193,10 @@ dependencies = [
 name = "krabb-plugin-codex"
 version = "0.1.2"
 dependencies = [
- "krabb-core",
- "krabb-log",
+ "krabb-core-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
+ "krabb-libs-process-zmmzf54v",
  "krabb-openai",
- "krabb-process",
  "serde_json",
  "tokio",
 ]
@@ -2193,9 +2209,9 @@ dependencies = [
  "enigo",
  "getrandom 0.4.4",
  "image",
- "krabb-core",
+ "krabb-core-zmmzf54v",
  "krabb-desktop",
- "krabb-log",
+ "krabb-libs-log-zmmzf54v",
  "rustix 1.1.6",
  "serde_json",
  "tokio",
@@ -2208,12 +2224,12 @@ version = "0.1.2"
 dependencies = [
  "futures-util",
  "keyring",
- "krabb-core",
- "krabb-file",
+ "krabb-core-zmmzf54v",
  "krabb-http",
- "krabb-log",
+ "krabb-libs-file-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
+ "krabb-libs-text-zmmzf54v",
  "krabb-test",
- "krabb-text",
  "reqwest",
  "serde",
  "serde_json",
@@ -2226,11 +2242,11 @@ name = "krabb-plugin-gemini"
 version = "0.1.2"
 dependencies = [
  "futures-util",
- "krabb-core",
+ "krabb-core-zmmzf54v",
  "krabb-http",
- "krabb-log",
+ "krabb-libs-log-zmmzf54v",
+ "krabb-libs-text-zmmzf54v",
  "krabb-test",
- "krabb-text",
  "reqwest",
  "serde_json",
  "tokio",
@@ -2242,12 +2258,12 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "futures-util",
- "krabb-core",
- "krabb-file",
+ "krabb-core-zmmzf54v",
  "krabb-http",
- "krabb-log",
+ "krabb-libs-file-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
+ "krabb-libs-text-zmmzf54v",
  "krabb-test",
- "krabb-text",
  "krabb-webhook",
  "reqwest",
  "ring",
@@ -2259,10 +2275,10 @@ dependencies = [
 name = "krabb-plugin-local"
 version = "0.1.2"
 dependencies = [
- "krabb-core",
- "krabb-file",
+ "krabb-core-zmmzf54v",
  "krabb-http",
- "krabb-log",
+ "krabb-libs-file-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
  "krabb-openai",
  "krabb-test",
  "reqwest",
@@ -2275,10 +2291,10 @@ name = "krabb-plugin-mcp"
 version = "0.1.2"
 dependencies = [
  "futures-util",
- "krabb-core",
- "krabb-file",
- "krabb-log",
- "krabb-process",
+ "krabb-core-zmmzf54v",
+ "krabb-libs-file-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
+ "krabb-libs-process-zmmzf54v",
  "krabb-test",
  "reqwest",
  "serde",
@@ -2291,9 +2307,9 @@ dependencies = [
 name = "krabb-plugin-memory"
 version = "0.1.3"
 dependencies = [
- "krabb-core",
- "krabb-file",
- "krabb-log",
+ "krabb-core-zmmzf54v",
+ "krabb-libs-file-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -2307,10 +2323,10 @@ version = "0.1.2"
 dependencies = [
  "futures-util",
  "keyring",
- "krabb-core",
- "krabb-file",
+ "krabb-core-zmmzf54v",
  "krabb-http",
- "krabb-log",
+ "krabb-libs-file-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
  "krabb-test",
  "reqwest",
  "serde_json",
@@ -2324,10 +2340,10 @@ version = "0.1.2"
 dependencies = [
  "futures-util",
  "keyring",
- "krabb-core",
- "krabb-file",
+ "krabb-core-zmmzf54v",
  "krabb-http",
- "krabb-log",
+ "krabb-libs-file-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
  "krabb-openai",
  "krabb-test",
  "reqwest",
@@ -2340,11 +2356,11 @@ name = "krabb-plugin-openrouter"
 version = "0.1.2"
 dependencies = [
  "futures-util",
- "krabb-core",
+ "krabb-core-zmmzf54v",
  "krabb-http",
- "krabb-log",
+ "krabb-libs-log-zmmzf54v",
+ "krabb-libs-text-zmmzf54v",
  "krabb-test",
- "krabb-text",
  "reqwest",
  "serde_json",
  "tokio",
@@ -2354,8 +2370,8 @@ dependencies = [
 name = "krabb-plugin-runner"
 version = "0.1.2"
 dependencies = [
- "krabb-core",
- "krabb-log",
+ "krabb-core-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
  "krabb-plugin-a2a",
  "serde_json",
  "tokio",
@@ -2367,9 +2383,9 @@ version = "0.1.2"
 dependencies = [
  "getrandom 0.4.4",
  "jiff",
- "krabb-core",
- "krabb-file",
- "krabb-log",
+ "krabb-core-zmmzf54v",
+ "krabb-libs-file-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
  "serde",
  "serde_json",
  "tokio",
@@ -2380,12 +2396,12 @@ name = "krabb-plugin-signal"
 version = "0.1.2"
 dependencies = [
  "base64 0.23.1",
- "krabb-core",
- "krabb-file",
- "krabb-log",
- "krabb-process",
+ "krabb-core-zmmzf54v",
+ "krabb-libs-file-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
+ "krabb-libs-process-zmmzf54v",
+ "krabb-libs-text-zmmzf54v",
  "krabb-test",
- "krabb-text",
  "serde",
  "serde_json",
  "tokio",
@@ -2396,12 +2412,12 @@ name = "krabb-plugin-slack"
 version = "0.1.2"
 dependencies = [
  "futures-util",
- "krabb-core",
- "krabb-file",
+ "krabb-core-zmmzf54v",
  "krabb-http",
- "krabb-log",
+ "krabb-libs-file-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
+ "krabb-libs-text-zmmzf54v",
  "krabb-test",
- "krabb-text",
  "reqwest",
  "serde",
  "serde_json",
@@ -2413,9 +2429,9 @@ dependencies = [
 name = "krabb-plugin-sqlite"
 version = "0.1.3"
 dependencies = [
- "krabb-core",
- "krabb-file",
- "krabb-log",
+ "krabb-core-zmmzf54v",
+ "krabb-libs-file-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2428,11 +2444,11 @@ version = "0.1.2"
 dependencies = [
  "futures-util",
  "keyring",
- "krabb-core",
- "krabb-file",
- "krabb-log",
+ "krabb-core-zmmzf54v",
+ "krabb-libs-file-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
+ "krabb-libs-text-zmmzf54v",
  "krabb-test",
- "krabb-text",
  "reqwest",
  "serde_json",
  "tokio",
@@ -2442,10 +2458,10 @@ dependencies = [
 name = "krabb-plugin-tools"
 version = "0.1.2"
 dependencies = [
- "krabb-core",
- "krabb-file",
- "krabb-log",
- "krabb-process",
+ "krabb-core-zmmzf54v",
+ "krabb-libs-file-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
+ "krabb-libs-process-zmmzf54v",
  "reqwest",
  "rustix 1.1.6",
  "serde_json",
@@ -2463,12 +2479,12 @@ dependencies = [
  "getrandom 0.4.4",
  "image",
  "jiff",
- "krabb-core",
- "krabb-date",
- "krabb-file",
- "krabb-log",
- "krabb-process",
- "krabb-text",
+ "krabb-core-zmmzf54v",
+ "krabb-libs-date-zmmzf54v",
+ "krabb-libs-file-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
+ "krabb-libs-process-zmmzf54v",
+ "krabb-libs-text-zmmzf54v",
  "ratatui",
  "serde",
  "serde_json",
@@ -2483,12 +2499,12 @@ name = "krabb-plugin-whatsapp"
 version = "0.1.2"
 dependencies = [
  "futures-util",
- "krabb-core",
- "krabb-file",
+ "krabb-core-zmmzf54v",
  "krabb-http",
- "krabb-log",
+ "krabb-libs-file-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
+ "krabb-libs-text-zmmzf54v",
  "krabb-test",
- "krabb-text",
  "krabb-webhook",
  "reqwest",
  "ring",
@@ -2501,24 +2517,16 @@ dependencies = [
 name = "krabb-plugin-whisper"
 version = "0.1.2"
 dependencies = [
- "krabb-core",
- "krabb-file",
- "krabb-log",
- "krabb-process",
+ "krabb-core-zmmzf54v",
+ "krabb-libs-file-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
+ "krabb-libs-process-zmmzf54v",
  "serde_json",
  "tokio",
 ]
 
 [[package]]
-name = "krabb-process"
-version = "0.1.2"
-dependencies = [
- "libc",
- "windows-sys 0.101.0",
-]
-
-[[package]]
-name = "krabb-runtime"
+name = "krabb-runtime-zmmzf54v"
 version = "0.1.2"
 dependencies = [
  "base64 0.23.1",
@@ -2529,16 +2537,16 @@ dependencies = [
  "image",
  "jiff",
  "keyring",
- "krabb-bridge",
- "krabb-core",
- "krabb-date",
- "krabb-file",
- "krabb-log",
- "krabb-migrations",
+ "krabb-core-zmmzf54v",
+ "krabb-libs-bridge-zmmzf54v",
+ "krabb-libs-date-zmmzf54v",
+ "krabb-libs-file-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
+ "krabb-libs-migrations-zmmzf54v",
+ "krabb-libs-process-zmmzf54v",
+ "krabb-libs-text-zmmzf54v",
  "krabb-plugin-a2a",
  "krabb-plugin-runner",
- "krabb-process",
- "krabb-text",
  "pdf-extract",
  "reqwest",
  "ring",
@@ -2559,29 +2567,20 @@ dependencies = [
 name = "krabb-test"
 version = "0.1.2"
 dependencies = [
- "krabb-core",
- "krabb-file",
- "krabb-log",
+ "krabb-core-zmmzf54v",
+ "krabb-libs-file-zmmzf54v",
+ "krabb-libs-log-zmmzf54v",
  "serde_json",
  "tokio",
 ]
 
 [[package]]
-name = "krabb-text"
+name = "krabb-webhook"
 version = "0.1.2"
 dependencies = [
- "pulldown-cmark",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "krabb-webhook"
-version = "0.1.1"
-dependencies = [
  "base64 0.23.1",
- "krabb-core",
- "krabb-file",
+ "krabb-core-zmmzf54v",
+ "krabb-libs-file-zmmzf54v",
  "ring",
  "serde",
  "serde_json",

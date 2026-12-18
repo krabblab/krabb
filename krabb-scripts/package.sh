@@ -5,6 +5,8 @@ usage() {
     printf '%s\n' 'Usage: krabb-scripts/package.sh TARGET [NAME...]'
     printf '%s\n' 'Build and archive core or plugins for a target triple; NAME defaults to core.'
     printf '%s\n' 'Core uses the workspace version; each plugin uses the version in its manifest.'
+    printf '%s\n' 'KRABB_GLIBC, such as 2.28, links Linux targets against that glibc;'
+    printf '%s\n' 'it needs cargo-zigbuild.'
 }
 
 die() {
@@ -96,17 +98,28 @@ done
 # archive's manifest records it.
 commit=$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || true)
 
+# Linux binaries need the glibc they were linked against or newer, so releases link against an
+# old one with cargo-zigbuild, and run on older distributions too.
+build=(build --target "$target")
+
+if [[ -n "${KRABB_GLIBC:-}" && "$target" == *-linux-gnu ]]; then
+    [[ "$KRABB_GLIBC" =~ ^[0-9]+\.[0-9]+$ ]] || die "KRABB_GLIBC '$KRABB_GLIBC' is not a version."
+    command -v cargo-zigbuild >/dev/null 2>&1 || die 'The cargo-zigbuild command is required.'
+    build=(zigbuild --target "$target.$KRABB_GLIBC")
+fi
+
 info "Building ${names[*]} for $target."
 (
     cd "$repo_root" &&
-        KRABB_COMMIT=$commit cargo build --release --locked --target "$target" "${packages[@]}"
+        KRABB_COMMIT=$commit cargo "${build[@]}" --release --locked "${packages[@]}"
 )
 
 for name in "${names[@]}"; do
+    # Archives are named after what they install: Krabb itself, or the plugin crate.
     artifact=krabb
     [[ "$name" == core ]] || artifact="krabb-plugin-$name"
 
-    package_name="krabb-$name-v$(version_for "$name")-$target"
+    package_name="$artifact-v$(version_for "$name")-$target"
     package_dir="$stage/$package_name"
     binary="$release/$artifact"
     [[ -f "$binary" ]] || binary="$release/$artifact.exe"
@@ -147,4 +160,12 @@ for name in "${names[@]}"; do
     fi
 
     info "Created archive: ${archive#"$repo_root/"}."
+
+    # Krabb 0.1 looks for its archive as krabb-core-v…, so 0.2 publishes the same file under
+    # that name too. DEPRECATIONS.md drops it in 0.3.
+    if [[ "$name" == core ]]; then
+        legacy="$repo_root/krabb-core-${archive#"$repo_root/krabb-"}"
+        cp "$archive" "$legacy"
+        info "Created archive: ${legacy#"$repo_root/"}."
+    fi
 done
