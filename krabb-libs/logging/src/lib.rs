@@ -151,11 +151,19 @@ fn default_filter() -> &'static str {
     "info,krabb=debug"
 }
 
-fn terminal_filter(mode: Mode) -> Option<&'static str> {
+/// The filter of the log lines that also go to stderr, if any. The daemon writes there only
+/// when STDERR asks it to, because a service manager already keeps the log file, while a
+/// container's runtime collects logs from the output alone.
+fn terminal_filter(mode: Mode, stderr: bool) -> Option<&'static str> {
     match mode {
         Mode::Command { verbosity: Verbosity::Debug, json: false } => Some("debug"),
+        Mode::Daemon if stderr => Some("info"),
         Mode::Command { .. } | Mode::Daemon | Mode::Plugin => None,
     }
+}
+
+fn stderr_requested() -> bool {
+    std::env::var("KRABB_LOG_STDERR").is_ok_and(|value| matches!(value.as_str(), "1" | "true"))
 }
 
 fn safe_metadata(metadata: &tracing::Metadata<'_>) -> bool {
@@ -240,7 +248,7 @@ fn initialize_with_command_log_enabled(mode: Mode, capture: bool) -> Option<Path
     }
     .with_filter(file_filter);
 
-    let initialized = if let Some(filter) = terminal_filter(mode) {
+    let initialized = if let Some(filter) = terminal_filter(mode, stderr_requested()) {
         tracing_subscriber::registry()
             .with(filter_fn(safe_metadata))
             .with(file_layer)
@@ -273,7 +281,7 @@ fn initialize_with_command_log_enabled(mode: Mode, capture: bool) -> Option<Path
 }
 
 fn initialize_terminal(mode: Mode) {
-    if let Some(filter) = terminal_filter(mode) {
+    if let Some(filter) = terminal_filter(mode, stderr_requested()) {
         let _ = tracing_subscriber::registry()
             .with(filter_fn(safe_metadata))
             .with(
@@ -532,27 +540,38 @@ mod tests {
     #[test]
     fn terminal_logs_require_a_verbosity_flag() {
         assert_eq!(
-            terminal_filter(Mode::Command { verbosity: Verbosity::Quiet, json: false }),
+            terminal_filter(Mode::Command { verbosity: Verbosity::Quiet, json: false }, false),
             None
         );
 
         assert_eq!(
-            terminal_filter(Mode::Command { verbosity: Verbosity::Verbose, json: false }),
+            terminal_filter(Mode::Command { verbosity: Verbosity::Verbose, json: false }, false),
             None
         );
 
         assert_eq!(
-            terminal_filter(Mode::Command { verbosity: Verbosity::Debug, json: false }),
+            terminal_filter(Mode::Command { verbosity: Verbosity::Debug, json: false }, false),
             Some("debug")
         );
 
         assert_eq!(
-            terminal_filter(Mode::Command { verbosity: Verbosity::Debug, json: true }),
+            terminal_filter(Mode::Command { verbosity: Verbosity::Debug, json: true }, false),
             None
         );
 
-        assert_eq!(terminal_filter(Mode::Daemon), None);
-        assert_eq!(terminal_filter(Mode::Plugin), None);
+        assert_eq!(terminal_filter(Mode::Daemon, false), None);
+        assert_eq!(terminal_filter(Mode::Plugin, false), None);
+    }
+
+    #[test]
+    fn only_the_daemon_logs_to_stderr_when_asked() {
+        assert_eq!(terminal_filter(Mode::Daemon, true), Some("info"));
+        assert_eq!(terminal_filter(Mode::Plugin, true), None);
+
+        assert_eq!(
+            terminal_filter(Mode::Command { verbosity: Verbosity::Quiet, json: false }, true),
+            None
+        );
     }
 
     #[test]

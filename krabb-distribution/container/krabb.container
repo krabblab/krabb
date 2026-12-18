@@ -1,0 +1,44 @@
+# A Podman quadlet that runs the Krabb daemon from the official image under systemd.
+# Guide: https://github.com/krabblab/krabb/blob/main/krabb-docs/containers.md
+#
+# Copy it to ~/.config/containers/systemd/ for your user, then run
+# `systemctl --user daemon-reload` and `systemctl --user start krabb`. For the whole system,
+# copy it to /etc/containers/systemd/ and leave out `--user`.
+
+[Unit]
+Description=Krabb agent runtime and OS
+
+[Container]
+ContainerName=krabb
+Image=ghcr.io/krabblab/krabb:stable
+AutoUpdate=registry
+
+ReadOnly=true
+Tmpfs=/tmp
+DropCapability=all
+NoNewPrivileges=true
+Volume=krabb-home:/data
+
+# Settings that are not secret, one per line, such as:
+# Environment=TZ=Europe/Rome
+
+# Keys come from Podman secrets, so their values never sit in this file. Create one with
+# `printf '%s' "$TOKEN" | podman secret create krabb-telegram-token -`, then name it here.
+# Secret=krabb-telegram-token,type=env,target=KRABB_TELEGRAM_TOKEN
+
+# WhatsApp and LINE webhooks listen inside the container, published on the host's
+# loopback only.
+PublishPort=127.0.0.1:8787:8787
+PublishPort=127.0.0.1:8791:8791
+
+StopTimeout=60
+HealthCmd=krabb-health
+HealthInterval=30s
+HealthStartPeriod=60s
+
+[Service]
+Restart=always
+TimeoutStopSec=90
+
+[Install]
+WantedBy=default.target

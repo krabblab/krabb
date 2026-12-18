@@ -98,7 +98,7 @@ jobs:
     if: github.event_name != 'pull_request'
     uses: ./.github/workflows/baseline.yml
 
-  # Only this job may write, and it runs no repository code: it publishes the badge file alone.
+  # This job writes but runs no repository code: it publishes the badge file alone.
   badge:
     name: Badge
     needs: test
@@ -143,6 +143,37 @@ jobs:
           done
 
           exit 1
+
+  # Pull requests test the image without any right to publish it.
+  image:
+    name: Image
+    needs: build
+    if: github.event_name != 'push'
+    uses: ./.github/workflows/image.yml
+
+    with:
+      source: build
+      artifact: krabb-build-*
+
+  # Pushes to main and next publish their image under the branch's name, after the same test.
+  publish-image:
+    name: Publish Image
+    needs: build
+    if: github.event_name == 'push'
+
+    permissions:
+      contents: read
+      packages: write
+
+    uses: ./.github/workflows/image.yml
+
+    with:
+      source: build
+      artifact: krabb-build-*
+      publish: true
+
+    secrets:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   integration:
     name: Integration
