@@ -1,7 +1,7 @@
 // Some fixtures here serve only Unix tests.
 #![cfg_attr(not(unix), allow(unused_imports, dead_code))]
 
-mod krabfile;
+mod krabbfile;
 
 /// How long a test waits for an event before it fails. Coverage instrumentation and loaded CI
 /// runners slow processes down many times over, so this only bounds a hang: every wait ends as
@@ -64,15 +64,15 @@ mod workspaces;
 use super::{
     ARCHIVE_LIMIT, BANNER, BANNER_COLUMNS, Cancellation, Cli, Command, CommandSpec,
     CompletionShell, Config, DeliveryCli, DeliveryCommand, DoctorArgs, Fork, Id, InitArgs,
-    KRABFILE_VERSION, KrabbPlugin, Krabfile, KrabfileExport, KrabfileImport, KrabfileValidate,
+    KRABBFILE_VERSION, KrabbPlugin, Krabbfile, KrabbfileExport, KrabbfileImport, KrabbfileValidate,
     Live, Manifest, NAME, Name, Output, Plugins, Process, ServiceCommand, SessionCli,
     SessionCommand, SessionDelete, SessionModel, SessionNew, Sha256, Source, Stop, answer,
     append_memory_context, archive, archive_root, archive_url, assistant, banner, binary_at,
     canonical_source, changed, command_output_limited, commit_event, completion_name_from,
-    daemon_lock, default_krabfile_path, delivery_at, delivery_request, download, embedded,
-    ensure_home, ensure_root, env_for, export_krabfile_at, generate_completion, import_krabfile_at,
-    init_at, installed_at, isolate_at, krabfile_output_path, local_session, memory_scope,
-    memory_tools, model_content, plugin_binary, read_manifest, read_manifest_checked,
+    daemon_lock, default_krabbfile_path, delivery_at, delivery_request, download, embedded,
+    ensure_home, ensure_root, env_for, export_krabbfile_at, generate_completion,
+    import_krabbfile_at, init_at, installed_at, isolate_at, krabbfile_output_path, local_session,
+    memory_scope, memory_tools, model_content, plugin_binary, read_manifest, read_manifest_checked,
     reclaim_worktrees, recover_plugins, redact, resolve, restart_tool, revision, safe_archive,
     send_params, send_request, service_at, service_at_with, service_environment_from, service_name,
     service_path_value, service_text, session_at, turn_messages, update_at, validate_archive,

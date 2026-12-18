@@ -724,13 +724,13 @@ krabb export [OPTIONS] [PATH]
 
 | Argument | Description |
 | --- | --- |
-| `<PATH>` | File or folder to write the Krabfile to. |
+| `<PATH>` | File or folder to write the Krabbfile to. |
 | `--path <PATH>` | Same as PATH, as an option. |
-| `--force` | Overwrite an existing Krabfile. |
+| `--force` | Overwrite an existing Krabbfile. |
 
 ## `krabb validate`
 
-Validate a Krabfile without changing local state.
+Validate a Krabbfile without changing local state.
 
 ```text
 krabb validate [OPTIONS]
@@ -738,7 +738,7 @@ krabb validate [OPTIONS]
 
 | Argument | Description |
 | --- | --- |
-| `--path <PATH>` | Read the Krabfile from PATH. |
+| `--path <PATH>` | Read the Krabbfile from PATH. |
 
 ## `krabb import`
 
@@ -750,7 +750,7 @@ krabb import [OPTIONS]
 
 | Argument | Description |
 | --- | --- |
-| `--path <PATH>` | Read the Krabfile from PATH. |
+| `--path <PATH>` | Read the Krabbfile from PATH. |
 | `-y, --yes` | Skip the confirmation prompt. |
 | `--force` | Replace existing local state. |
 
