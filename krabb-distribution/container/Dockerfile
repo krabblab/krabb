@@ -31,8 +31,13 @@ COPY --chmod=0755 ${TARGETARCH}/krabb ${TARGETARCH}/krabb-daemon /usr/local/lib/
 COPY --chmod=0755 entrypoint.sh /usr/local/lib/krabb/launch
 COPY --chmod=0755 health.sh /usr/local/bin/krabb-health
 
+# A new image replaces Krabb here, so `krabb update` points at the image instead.
 RUN ln -s /usr/local/lib/krabb/launch /usr/local/bin/krabb \
-    && ln -s /usr/local/lib/krabb/launch /usr/local/bin/krabb-daemon
+    && ln -s /usr/local/lib/krabb/launch /usr/local/bin/krabb-daemon \
+    && printf '%s%s%s\n' '{"by": "The container image", ' \
+        '"update": "docker compose pull && docker compose up -d", ' \
+        '"restart": "docker compose restart"}' \
+        > /usr/local/lib/krabb/krabb.managed
 
 # Everything Krabb writes lives in the home volume. The OS keyring is absent here, so the
 # credentials key is a file in the home too. Logs also go to the output, where container

@@ -29,6 +29,7 @@ jobs:
       code: ${{ steps.changes.outputs.code }}
       packages: ${{ steps.changes.outputs.packages }}
       cargo: ${{ steps.changes.outputs.cargo }}
+      distribution: ${{ steps.changes.outputs.distribution }}
 
     steps:
       - name: Checkout
@@ -69,6 +70,14 @@ jobs:
 
       - name: Check Links
         run: python3 -B krabb-scripts/links.py
+
+  # The package managers' own builds are slow, so pull requests run them when their files
+  # change, and Release runs them before every release.
+  distribution:
+    name: Distribution
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.distribution == 'true'
+    uses: ./.github/workflows/distribution.yml
 
   agentskill:
     name: Agentskill

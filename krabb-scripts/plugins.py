@@ -324,11 +324,17 @@ def unpublished(registry, found):
             if f"{plugin}-{manifest['version']}" not in published]
 
 
+def archive_name(plugin, version, target, extension):
+    """The file name of PLUGIN's archive at VERSION for TARGET, named after its crate."""
+
+    return f'krabb-plugin-{plugin}-v{version}-{target}.{extension}'
+
+
 def archives(dist, plugin, version):
     files = {}
 
     for target, extension in TARGETS.items():
-        path = dist / f'krabb-{plugin}-v{version}-{target}.{extension}'
+        path = dist / archive_name(plugin, version, target, extension)
 
         if not path.is_file():
             raise Failure(f'Plugin {plugin} {version} is missing its {target} archive.')
@@ -414,8 +420,10 @@ def release(tag, manifest):
         if not isinstance(digest, str) or not isinstance(size, int):
             return None
 
+        # Versions published before 0.2 titled their layers krabb-<id>-v….
         for target, extension in TARGETS.items():
-            if name == f'krabb-{plugin}-v{version}-{target}.{extension}':
+            if name in (archive_name(plugin, version, target, extension),
+                        f'krabb-{plugin}-v{version}-{target}.{extension}'):
                 artifacts[target] = {'sha256': digest.removeprefix('sha256:'), 'size': size}
 
     major, minor = protocol.split('.')
@@ -544,7 +552,7 @@ def built(dist, manifest, target, blobs, released):
 
     plugin = manifest['id']
     version = manifest['version']
-    path = dist / f'krabb-{plugin}-v{version}-{target}.{TARGETS[target]}'
+    path = dist / archive_name(plugin, version, target, TARGETS[target])
 
     if not path.is_file():
         return None

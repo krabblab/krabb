@@ -4,9 +4,9 @@
 
 - Agentskill Version: `2.1.0`.
 - Evidence Schema Version: `4`.
-- Repository Revision: `913e0856561b593906dd8e01ae61b6d083c89d18`.
+- Repository Revision: `54b964d852910346a469c5f2d7c02bc1d4578ba5`.
 - Configuration: default signature enabled.
-- Maintainer-Confirmed Decisions: capability-free core; process plugins over JSONL; Apache-2.0; one-word naming where clear; Lefthook pre-commit gates; `make precommit` is the local gate and CI the full gate, with `make gate` as an optional deep local check (2026-11-28); Gitfleet-style releases; the implementation ledger is authoritative; security presets replace the earlier "shell disabled by default" rule, with the owner and admins on `standard` and other roles narrower unless granted more (#376; owner default moved from `loose` to `standard` in #526, 2026-12-04).
+- Maintainer-Confirmed Decisions: capability-free core; process plugins over JSONL; Apache-2.0; one-word naming where clear; Lefthook pre-commit gates; `make precommit` is the local gate and CI the full gate, with `make gate` as an optional deep local check (2026-11-28); Gitfleet-style releases; the implementation ledger is authoritative; security presets replace the earlier "shell disabled by default" rule, with the owner and admins on `standard` and other roles narrower unless granted more (#376; owner default moved from `loose` to `standard` in #526, 2026-12-04). Published crates are named after their folder with the suffix `-zmmzf54v` and keep their `[lib]` names; the daemon binaries live in the `krabb` package (#942, 2026-12-15).
 - Unresolved Uncertainty: vendor OAuth terms remain provider-specific. Roadmap capabilities require
   implementation evidence; full host upgrades, migrations, and rollback must not be inferred from
   existing plugin update safeguards.
@@ -36,8 +36,8 @@ or newly suggested guidance scopes are part of this update.
 
 `krabb-core` owns normalized types, JSON-RPC framing, policy, and the bounded
 turn loop. `krabb-runtime` owns host orchestration, daemon state, authenticated
-IPC, and plugin lifecycle, while `krabb` and `krabb-daemon` are thin
-entrypoints. `krabb-libs/file` owns shared filesystem primitives. Plugin
+IPC, and plugin lifecycle, while the `krabb` package builds the thin `krabb`
+and `krabb-daemon` entrypoints. `krabb-libs/file` owns shared filesystem primitives. Plugin
 crate directories under `krabb-plugins` are process boundaries; `krabb-plugins/intelligence/`
 and `krabb-plugins/channels/` only group plugins. Manifests declare capabilities.
 `krabb-docs` is the user-facing source of truth; `krabb-scripts` contains
@@ -66,8 +66,8 @@ Child scopes inherit this document additively:
 - `krabb-runtime/` — host orchestration, daemon state, IPC, and plugin lifecycle.
 - `krabb-libs/file/` — shared private and crash-safe filesystem primitives.
 - `krabb-plugins/` — independently released capability processes.
-- `krabb/` — thin host CLI entrypoint.
-- `krabb-daemon/` — thin daemon entrypoint.
+- `krabb/` — thin CLI, daemon, and Windows launcher entrypoints, published as `krabb`.
+- `krabb-daemon/` — empty bridge package for Krabb 0.1 source builds, removed in 0.3.
 
 ## Naming
 

@@ -123,6 +123,28 @@ test.describe('keyboard', () => {
         await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('install.ps1 | iex');
     });
 
+    test('the package managers tab offers Homebrew outside Windows', async ({ page }) => {
+        await page.addInitScript(() => {
+            Object.defineProperty(navigator, 'platform', { get: () => 'Linux x86_64' });
+            Object.defineProperty(navigator, 'userAgentData', { get: () => ({ platform: 'Linux' }) });
+        });
+        await page.goto('/');
+        await page.locator('#hero-install-packages').click();
+
+        await expect(page.locator('#hero-install-packages-panel .cmd')).toContainText('brew install krabblab/krabb/krabb');
+    });
+
+    test('the package managers tab offers winget on Windows', async ({ page }) => {
+        await page.addInitScript(() => {
+            Object.defineProperty(navigator, 'platform', { get: () => 'Win32' });
+            Object.defineProperty(navigator, 'userAgentData', { get: () => ({ platform: 'Windows' }) });
+        });
+        await page.goto('/');
+        await page.locator('#hero-install-packages').click();
+
+        await expect(page.locator('#hero-install-packages-panel .cmd')).toHaveText('winget install Krabblab.Krabb');
+    });
+
     test('copies the command that fetches the agent setup prompt', async ({ page, context, request }) => {
         await context.grantPermissions(['clipboard-read', 'clipboard-write']);
         await page.addInitScript(() => {

@@ -22,8 +22,10 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 KRABB = 'krabb'
-KRABB_PACKAGES = ['krabb', 'krabb-daemon']
+KRABB_PACKAGES = ['krabb']
 VERSION = re.compile(r'^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$')
+# The crates `cargo install krabb` builds require each other at exactly Krabb's version.
+PINNED = re.compile(r'(?m)^(krabb-[a-z-]+ = \{ path = "[^"]+", version = ")=[^"]+(")')
 HEADING = re.compile(r'^## \[(?P<version>[^\]]+)\](?P<date>.*)$', re.MULTILINE)
 PROTOCOL = re.compile(r'pub const CURRENT: Self = Self \{ major: (\d+), minor: (\d+) \};')
 CORE = 'krabb-core/src'
@@ -179,7 +181,7 @@ def workspace(commit, root=ROOT):
         return True
 
     def settings(text):
-        value = tomllib.loads(text)
+        value = tomllib.loads(PINNED.sub(r'\1=\2', text))
 
         value.get('workspace', {}).get('package', {}).pop('version', None)
 
@@ -259,6 +261,12 @@ def assign(path, section, version):
         raise Failure(f'{path} has no version to bump.')
 
     path.write_text(updated)
+
+
+def pin_crates(path, version):
+    """Requires the published workspace crates at exactly VERSION."""
+
+    path.write_text(PINNED.sub(rf'\g<1>={version}\g<2>', path.read_text()))
 
 
 def pin(path, version):
@@ -366,6 +374,7 @@ def apply(bumps, root=ROOT, today=None):
 
         if component.name == KRABB:
             pin(root / 'README.md', version)
+            pin_crates(root / 'Cargo.toml', version)
 
         stable = parse(version)[1] is None
 

@@ -107,8 +107,8 @@ fn tick(home: &Path, sessions: &Mutex<state::Store>, stop: &crate::Stop, now: u6
     let until_check = record.next_check.saturating_sub(now);
 
     // A pass that outlived a stop still records what it found, but never starts an update on a
-    // daemon that is already going away.
-    if config.updates.krabb != "auto" || stop.is_signaled() {
+    // daemon that is already going away. A package manager's Krabb only hears of releases.
+    if config.updates.krabb != "auto" || stop.is_signaled() || crate::managed::current().is_some() {
         return until_check.min(NAP);
     }
 
@@ -160,7 +160,9 @@ fn check(home: &Path, config: &Config, now: u64) -> Record {
             warn!(%error, failures = record.failures, "Update check failed, and it will retry later.");
         }
 
-        (Ok(_), Some(version)) if config.updates.krabb == "check" => {
+        (Ok(_), Some(version))
+            if config.updates.krabb == "check" || crate::managed::current().is_some() =>
+        {
             let text = format!(
                 "Krabb {version} is available, and you run {VERSION}. Update with `{}`.",
                 command(version, pin)
@@ -211,6 +213,10 @@ pub(crate) fn find(
 /// The command that installs VERSION. A manual update leaves a pin's line, so a pinned home
 /// names the version.
 pub(crate) fn command(version: &str, pin: Option<&str>) -> String {
+    if let Some(manager) = crate::managed::current().filter(|manager| !manager.update.is_empty()) {
+        return manager.update;
+    }
+
     match pin {
         Some(_) => format!("krabb update {version}"),
         None => "krabb update".to_owned(),

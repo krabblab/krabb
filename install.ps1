@@ -3,8 +3,9 @@ $ErrorActionPreference = "Stop"
 function Show-Usage {
     Write-Output "Usage: install.ps1 [PLUGIN[@VERSION]]"
     Write-Output "Install Krabb core from a release, or one official plugin from the plugin index."
-    Write-Output "Environment: KRABB_CHANNEL (stable, unstable, mainline, or next),"
-    Write-Output "KRABB_VERSION, KRABB_REF (a commit, for mainline or next), KRABB_RELEASE_BASE"
+    Write-Output "Environment: KRABB_CHANNEL (stable, unstable, main, or next),"
+    Write-Output "KRABB_VERSION, KRABB_REF (a commit, for main or next), KRABB_REPOSITORY"
+    Write-Output "(a fork or mirror for main or next to build from), KRABB_RELEASE_BASE"
     Write-Output "(core), KRABB_PREFIX (such as C:\Program Files\Krabb for"
     Write-Output "a system service), KRABB_BIN, and KRABB_KEEP_PATH=1 to leave the user PATH unchanged."
 }
@@ -70,29 +71,53 @@ if ($plugin -ne "core") {
 }
 
 $repository = "https://github.com/krabblab/krabb"
+if ($env:KRABB_REPOSITORY) { $repository = $env:KRABB_REPOSITORY }
 $uninstaller = "https://krabb.sh/uninstall.ps1"
 
 # A pinned release candidate implies the unstable channel unless one is named; the release path
 # settles that once it knows the version.
 $channel = if ($env:KRABB_CHANNEL) { $env:KRABB_CHANNEL } else { "stable" }
 
-# Mainline builds main, the current release line, and next builds the coming release.
-$branches = @{ "mainline" = "main"; "next" = "next" }
+# Main builds main, the current release line, and next builds the coming release. Main was
+# called mainline until 0.2, so that name still installs it.
+$branches = @{ "main" = "main"; "next" = "next" }
 
+if ($channel -ceq "mainline") {
+    Write-Install "The mainline channel is now called main, so KRABB_CHANNEL=main installs it."
+    $channel = "main"
+}
 if ($channel -ceq "edge") {
-    Stop-Install ("The edge channel is now mainline, which builds main, and next; set " +
+    Stop-Install ("The edge channel is now main and next, which build those branches; set " +
         "KRABB_CHANNEL to one of them.")
 }
-if ($channel -cnotin @("stable", "unstable", "mainline", "next")) {
-    Stop-Install ("KRABB_CHANNEL '$channel' is not a channel; use stable, unstable, mainline, " +
+if ($channel -cnotin @("stable", "unstable", "main", "next")) {
+    Stop-Install ("KRABB_CHANNEL '$channel' is not a channel; use stable, unstable, main, " +
         "or next.")
 }
 
 $branch = $branches[$channel]
 
 if (-not $branch -and $env:KRABB_REF) {
-    Stop-Install ("KRABB_REF chooses the commit mainline or next builds; set KRABB_CHANNEL " +
+    Stop-Install ("KRABB_REF chooses the commit main or next builds; set KRABB_CHANNEL " +
         "to one of them.")
+}
+if (-not $branch -and $env:KRABB_REPOSITORY) {
+    Stop-Install ("KRABB_REPOSITORY is the repository main or next builds from; set " +
+        "KRABB_CHANNEL to one of them.")
+}
+# The same addresses Krabb accepts when it records the repository, checked before a long build.
+# Git would read one that starts with a dash as an option, and a password in the address would
+# be saved, printed, and logged.
+if ($repository -cmatch '^(https://[^/]*@|ssh://[^/]*:[^/]*@)') {
+    Stop-Install "KRABB_REPOSITORY must not hold credentials; give Git a credential helper instead."
+}
+
+$scp = $repository -cmatch '^[^:/]*@[^:/]*:.'
+$rooted = $repository -cmatch '^([A-Za-z]:[\\/]|\\\\)'
+
+if ($repository.StartsWith("-") -or $repository -match '\p{Cc}' -or
+    -not ($repository -cmatch '^(https|ssh|file)://.' -or $scp -or $rooted)) {
+    Stop-Install "KRABB_REPOSITORY '$repository' is not a repository address."
 }
 if ($branch -and $env:KRABB_VERSION) {
     Stop-Install "$channel builds from source, so leave KRABB_VERSION unset."
@@ -215,8 +240,17 @@ function Install-FromSource([string] $Tmp) {
             ForEach-Object { "$_" }) -join "`n"
         $status = $LASTEXITCODE
 
-        # A commit from before mainline and next rejects their names as a usage error, exit 2,
-        # and knows them as the edge channel on their branch; any other answer is shown.
+        # Main was called mainline until 0.2, so a commit from before then answers that main is
+        # not a channel and knows only mainline. Any other failure is the answer to show.
+        if ($status -ne 0 -and $channel -ceq "main" -and
+            $answer -cmatch "[Mm]ain is not a channel Krabb can follow") {
+            $answer = (& $krabb update --adopt mainline --source $source 2>&1 |
+                ForEach-Object { "$_" }) -join "`n"
+            $status = $LASTEXITCODE
+        }
+
+        # A commit from before the main and next channels rejects their names as a usage error,
+        # exit 2, and knows them as the edge channel on their branch; any other answer is shown.
         if ($status -eq 2) {
             & $krabb update --adopt edge --branch $branch --source $source
             $status = $LASTEXITCODE
@@ -420,16 +454,21 @@ try {
 
     if (-not $version) {
         $suffix = "-$target.zip"
+        # Krabb's archive is krabb-v…, or krabb-core-v… in releases before 0.2.
         $latest = $checksums.Keys |
-            Where-Object { $_.StartsWith("krabb-core-v") -and $_.EndsWith($suffix) } |
+            Where-Object {
+                ($_.StartsWith("krabb-v") -or $_.StartsWith("krabb-core-v")) -and $_.EndsWith($suffix)
+            } |
             Select-Object -First 1
         if (-not $latest) { Stop-Install "The latest Krabb release has no build for $target." }
-        $version = $latest -replace '^krabb-core-v', '' -replace "$([regex]::Escape($suffix))$", ''
+        $version = $latest -replace '^krabb-(core-)?v', '' -replace "$([regex]::Escape($suffix))$", ''
         if ($version -notmatch $pattern) { Stop-Install "Version '$version' $invalid" }
         if (-not $env:KRABB_RELEASE_BASE) { $base = "$releases/download/v$version" }
     }
 
-    $archive = "krabb-core-v$version-$target.zip"
+    # Releases before 0.2 publish Krabb's archive only under its old name.
+    $archive = "krabb-v$version-$target.zip"
+    if (-not $checksums.ContainsKey($archive)) { $archive = "krabb-core-v$version-$target.zip" }
     $archivePath = Join-Path $tmp $archive
     Write-Install "Downloading $archive."
     try {

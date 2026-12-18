@@ -17,7 +17,8 @@ Install Krabb, set it up, and send your first message.
 You need:
 
 - Linux, macOS, or Windows, on x86_64 or ARM64. A Raspberry Pi works too, as
-  [Single-Board Computers](single-board-computers.md) shows. A platform is experimental
+  [Single-Board Computers](single-board-computers.md) shows. Linux needs glibc 2.28 or newer:
+  Debian 10, Ubuntu 18.10, RHEL 8, Fedora 29, or a later release. A platform is experimental
   until its row in [Compatibility](../COMPATIBILITY.md) is complete.
 - A model for Krabb to think with. Pick one now:
 
@@ -108,12 +109,39 @@ Krabb's Windows build is not code-signed yet, so Windows 11's Smart App Control 
 and the installer stops on a PC where it is on. Use Krabb in WSL with the Linux command
 above, or on a PC where Smart App Control is off (Windows Security, App & browser control).
 
+### Package Managers
+
+Each stable release also reaches these package managers. A package manager's Krabb updates
+through that manager, so `krabb update` names its command instead of replacing the binaries,
+and scheduled updates only report new releases.
+
+| Manager | Install | Update |
+| --- | --- | --- |
+| Homebrew (macOS, Linux) | `brew tap krabblab/krabb https://github.com/krabblab/krabb`, then `brew install krabblab/krabb/krabb` | `brew upgrade krabb` |
+| Scoop (Windows) | `scoop bucket add krabb https://github.com/krabblab/krabb`, then `scoop install krabb/krabb` | `scoop update krabb` |
+| winget (Windows) | `winget install Krabblab.Krabb` | `winget upgrade Krabblab.Krabb` |
+| AUR (Arch Linux) | `krabb-bin`, or `krabb` to build it, with your AUR helper | Your AUR helper |
+| Nix | `nix profile install github:krabblab/krabb` | `nix profile upgrade krabb` |
+| Cargo | `cargo install krabb --locked`, or `cargo binstall krabb` for the release build | The same command |
+| Debian, Ubuntu | `sudo apt install ./krabb_<version>_<arch>.deb` from the release | The next release's `.deb` |
+| Fedora, RHEL, openSUSE | `sudo dnf install ./krabb-<version>-1.<arch>.rpm` from the release | The next release's `.rpm` |
+
+The `.deb` and `.rpm` files are on each release's page on
+[GitHub Releases](https://github.com/krabblab/krabb/releases), for `amd64` (`x86_64`) and
+`arm64` (`aarch64`). No package sets up a service: run
+`krabb service install` after setup, as for any install. The service keeps running the
+version it started with until it restarts, so after the manager updates Krabb, run
+`krabb service restart`; `krabb status` says when the running daemon is an older build.
+Krabb saves a recovery point before it moves your home to a newer layout, and an older
+Krabb refuses a home it cannot read instead of changing it. To run Krabb in Docker, Podman, or
+Kubernetes instead, see [Containers](containers.md).
+
 ### Manual Download
 
 To install without running a script, download the archive for your platform from
 [GitHub Releases](https://github.com/krabblab/krabb/releases) and follow
 [Manual Download](workflows.md#manual-download). Archives are named
-`krabb-core-v<version>-<target>`, with these targets:
+`krabb-v<version>-<target>`, with these targets:
 
 - Linux: `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` (`.tar.gz`)
 - macOS: `x86_64-apple-darwin`, `aarch64-apple-darwin` (`.tar.gz`)

@@ -10,4 +10,4 @@ Links are preserved as native destinations or visible text. Raw HTML remains lit
 text; it is never executed or accepted as platform markup. Input, expanded output,
 and style counts are bounded. This crate has no network or platform API clients.
 
-Run `cargo test --locked -p krabb-text` for parser, formatting and chunking tests.
+Run `cargo test --locked -p krabb-libs-text-zmmzf54v` for parser, formatting and chunking tests.

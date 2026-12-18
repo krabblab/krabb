@@ -302,7 +302,10 @@ fn local_indexes_pull_verified_archives_from_local_registries() {
     let archive = pull(&index, "echo", &choice, &root).unwrap();
 
     assert_eq!(fs::read(&archive).unwrap(), content);
-    assert!(archive.file_name().unwrap().to_string_lossy().starts_with("krabb-echo-v0.1.0-"));
+
+    assert!(
+        archive.file_name().unwrap().to_string_lossy().starts_with("krabb-plugin-echo-v0.1.0-")
+    );
 
     fs::write(blobs.join(&digest), b"tampered").unwrap();
 

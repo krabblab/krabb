@@ -70,7 +70,7 @@ Run the native protocol and process recovery fixtures without paid APIs:
 
 ```sh
 cargo test --locked -p krabb-plugin-runner
-cargo test --locked -p krabb-runtime --test operations
+cargo test --locked -p krabb-runtime-zmmzf54v --test operations
 ```
 
 CI also drives the plugin against a local A2A agent that issues OAuth tokens and
