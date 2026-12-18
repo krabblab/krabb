@@ -164,7 +164,7 @@ dependencies = [
  "bitflags",
  "futures-channel",
  "futures-util",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "pipewire",
  "serde",
  "serde_repr",
@@ -1397,9 +1397,9 @@ dependencies = [
 
 [[package]]
 name = "getrandom"
-version = "0.4.3"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
+checksum = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
 dependencies = [
  "cfg-if",
  "js-sys",
@@ -2023,7 +2023,7 @@ name = "krabb-desktop"
 version = "0.1.1"
 dependencies = [
  "aes 0.9.4",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "libc",
  "md-5 0.11.0",
  "num-bigint 0.5.1",
@@ -2165,7 +2165,7 @@ dependencies = [
 name = "krabb-plugin-browser"
 version = "0.1.1"
 dependencies = [
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "krabb-core",
  "krabb-log",
  "rustix 1.1.6",
@@ -2191,7 +2191,7 @@ version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "enigo",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "image",
  "krabb-core",
  "krabb-desktop",
@@ -2346,7 +2346,7 @@ dependencies = [
 name = "krabb-plugin-scheduler"
 version = "0.1.1"
 dependencies = [
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "jiff",
  "krabb-core",
  "krabb-file",
@@ -2441,7 +2441,7 @@ dependencies = [
  "arboard",
  "base64 0.23.1",
  "crossterm",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "image",
  "jiff",
  "krabb-core",
@@ -2505,7 +2505,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "crossterm",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "image",
  "jiff",
  "keyring",
@@ -2708,7 +2708,7 @@ dependencies = [
  "ecb",
  "encoding_rs",
  "flate2",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "indexmap",
  "itoa",
  "log",
@@ -3460,7 +3460,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e750cca55fe4f0439a15d0bb529da9651e79993e8e72c61a899a36d462befbe"
 dependencies = [
  "bytes",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "lru-slab",
  "rand",
  "rand_pcg",
@@ -3500,9 +3500,9 @@ dependencies = [
 
 [[package]]
 name = "r-efi"
-version = "6.0.0"
+version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rand"
@@ -3511,7 +3511,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c7f5fa3a058cd35567ef9bfa5e75732bee0f9e4c55fa90477bef2dfcdbc4be80"
 dependencies = [
  "chacha20",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "rand_core",
 ]
 
@@ -3849,7 +3849,7 @@ dependencies = [
  "aes 0.9.4",
  "cbc 0.2.1",
  "futures-util",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "hkdf",
  "hybrid-array",
  "num",
@@ -4216,7 +4216,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
