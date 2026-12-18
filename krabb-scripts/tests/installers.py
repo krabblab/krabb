@@ -252,7 +252,7 @@ class Installers(unittest.TestCase):
             self.assertEqual(hashlib.sha256(content).hexdigest(), digest)
             self.assertNotIn(b'\r\n', content)
 
-            source = (ROOT / name).read_bytes().replace(b'\r\n', b'\n')
+            source = attached.source(name).read_bytes().replace(b'\r\n', b'\n')
 
             if attached.STAMPS[name] is None:
                 self.assertEqual(content, source)

@@ -1,0 +1,142 @@
+{{- /*
+One daemon owns one home, and two daemons on the same home would corrupt it, so the chart
+runs exactly one replica and refuses any other count.
+*/ -}}
+{{- if and (hasKey .Values "replicas") (ne (int .Values.replicas) 1) }}
+{{- fail (printf "%s %s" "Krabb runs one daemon per home, so it runs exactly one replica."
+    "Install the chart again under another name for a second home.") }}
+{{- end }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "krabb.name" . }}
+  labels:
+    {{- include "krabb.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ include "krabb.name" . }}
+
+  # A StatefulSet runs at most one pod per ordinal, so an update starts the new daemon only
+  # after the old one stopped, and the home never has two.
+  updateStrategy:
+    type: RollingUpdate
+
+  selector:
+    matchLabels:
+      {{- include "krabb.selector" . | nindent 6 }}
+
+  template:
+    metadata:
+      labels:
+        {{- include "krabb.selector" . | nindent 8 }}
+    spec:
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      automountServiceAccountToken: false
+
+      # Service links would add variables such as KRABB_PORT to the names Krabb owns.
+      enableServiceLinks: false
+
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        # Ownership is fixed only when it is wrong, so a large home does not slow each start.
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+
+      containers:
+        - name: krabb
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+
+          {{- with .Values.env }}
+          env:
+            {{- range $name, $value := . }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+          {{- end }}
+
+          {{- with .Values.existingSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ . }}
+          {{- end }}
+
+          ports:
+            {{- range $name, $port := .Values.service.ports }}
+            - name: {{ $name }}
+              containerPort: {{ $port }}
+            {{- end }}
+
+          # The daemon is ready once its local IPC answers, which happens after plugins load.
+          startupProbe:
+            exec:
+              command: [krabb-health]
+            periodSeconds: 5
+            timeoutSeconds: 10
+            failureThreshold: 60
+
+          readinessProbe:
+            exec:
+              command: [krabb-health]
+            periodSeconds: 15
+            timeoutSeconds: 10
+
+          livenessProbe:
+            exec:
+              command: [krabb-health]
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+
+          volumeMounts:
+            - name: home
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+
+      volumes:
+        - name: tmp
+          emptyDir: {}
+
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+
+  volumeClaimTemplates:
+    - metadata:
+        name: home
+      spec:
+        accessModes:
+          {{- toYaml .Values.persistence.accessModes | nindent 10 }}
+        {{- with .Values.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size }}

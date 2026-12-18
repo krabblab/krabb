@@ -6,7 +6,32 @@ pub async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let stop = Arc::new(Stop::new());
 
     backstop(Arc::clone(&stop), || {});
+    stop_on_terminate(Arc::clone(&stop))?;
     serve_controlled(&home(), stop, || Ok(())).await
+}
+
+/// Signals STOP when the process receives SIGTERM. Service managers and container runtimes
+/// stop the daemon with SIGTERM, which would otherwise end it at once, mid-turn and with its
+/// plugins still running.
+#[cfg(unix)]
+fn stop_on_terminate(stop: Arc<Stop>) -> std::io::Result<()> {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let mut terminate = signal(SignalKind::terminate())?;
+
+    tokio::spawn(async move {
+        if terminate.recv().await.is_some() {
+            info!("Stopping the daemon, as asked.");
+            stop.signal();
+        }
+    });
+
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn stop_on_terminate(_stop: Arc<Stop>) -> std::io::Result<()> {
+    Ok(())
 }
 
 /// Ends this process once STOP has been signalled for `SHUTDOWN_BACKSTOP`, after BEFORE.
@@ -362,6 +387,22 @@ async fn remove_stale(path: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn terminate_stops_the_daemon_gracefully() {
+        let stop = Arc::new(Stop::new());
+
+        stop_on_terminate(Arc::clone(&stop)).unwrap();
+
+        let sent = std::process::Command::new("kill")
+            .args(["-TERM", &std::process::id().to_string()])
+            .status()
+            .unwrap();
+
+        assert!(sent.success());
+        tokio::time::timeout(Duration::from_secs(10), stop.notified()).await.unwrap();
+    }
 
     #[tokio::test(start_paused = true)]
     async fn a_host_task_that_ignores_the_stop_is_ended_at_the_deadline() {
