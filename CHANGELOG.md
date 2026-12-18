@@ -12,6 +12,7 @@ Semantic Versioning.
 - `krabb status` shows the latest backup, unfinished tasks, and concurrency limits.
 - Krabb can update itself in a maintenance window you choose.
 - Talk to Krabb on LINE, in private chats and groups.
+- Run Krabb with Docker, Podman, Compose, or Kubernetes from the official image.
 
 ### Changed
 
@@ -23,6 +24,7 @@ Semantic Versioning.
 
 ### Fixed
 
+- Stopping the service lets Krabb finish its work and stop its plugins, instead of ending it at once.
 - Scheduled runs recall their conversation's memory and start their provider when needed.
 - Uninstalling a scheduler ends its runs in flight, so their conversation can be deleted.
 - `krabb export --path krabb.toml` works with a bare file name, instead of failing and leaving a stray file behind.

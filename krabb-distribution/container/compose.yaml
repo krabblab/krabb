@@ -1,0 +1,45 @@
+# Runs the Krabb daemon from the official image, with its home on a named volume.
+# Guide: https://github.com/krabblab/krabb/blob/main/krabb-docs/containers.md
+#
+#   docker compose up -d
+#   docker compose exec krabb krabb init
+
+name: krabb
+
+services:
+  krabb:
+    # Set KRABB_IMAGE to pin a version, such as ghcr.io/krabblab/krabb:0.2.0.
+    image: ${KRABB_IMAGE:-ghcr.io/krabblab/krabb:stable}
+    restart: unless-stopped
+
+    # The root stays read-only, so the home volume and /tmp are the only writable places.
+    read_only: true
+    tmpfs:
+      - /tmp
+
+    # Krabb needs no capabilities, and nothing inside may gain privileges it did not start with.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+    volumes:
+      - home:/data
+
+    # Settings and keys, such as KRABB_TELEGRAM_TOKEN, one per line in krabb.env. Point a
+    # `KRABB_<NAME>_FILE` variable at a mounted file to read the value from there instead.
+    env_file:
+      - path: krabb.env
+        required: false
+
+    # WhatsApp and LINE webhooks listen inside the container. Their ports are published on
+    # the host's loopback only, so nothing is reachable from other machines until you choose.
+    ports:
+      - "127.0.0.1:8787:8787"
+      - "127.0.0.1:8791:8791"
+
+    # Leaves time for turns in flight and plugins to stop before the container is ended.
+    stop_grace_period: 60s
+
+volumes:
+  home:

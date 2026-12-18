@@ -14,10 +14,10 @@ run-name: >-
 #
 # Plan decides what to build, Package builds it once per target, Install and Update test
 # exactly those archives, Update starting from the previous release people have, and Publish
-# pushes the plugins and then the Krabb release only when both pass. A dry run, with the
-# publish option cleared, runs the same stages from any branch and publishes nothing. Every
-# Sunday a dry run from main builds Krabb and tests installing and updating it, even when
-# nothing is new.
+# pushes the plugins and then the Krabb release only when both pass. Image then publishes the
+# release's container image and Helm chart. A dry run, with the publish option cleared, runs
+# the same stages from any branch and publishes nothing. Every Sunday a dry run from main
+# builds Krabb and tests installing, updating, and containerizing it, even when nothing is new.
 
 on:
   schedule:
@@ -169,16 +169,17 @@ jobs:
       targets: ${{ needs.package.outputs.targets }}
       version: ${{ needs.package.outputs.version }}
 
-  # Publishes only what Plan found new, after both tests pass; a stale plugin index alone
+  # Publishes only what Plan found new, after every test passes; a stale plugin index alone
   # builds nothing, so it is rebuilt without them.
   publish:
     name: Publish
-    needs: [plan, install, update]
+    needs: [plan, install, update, image]
     if: >-
       ${{ !cancelled() && needs.plan.result == 'success' &&
           needs.plan.outputs.publish == 'true' &&
           (needs.plan.outputs.build != 'true' ||
-           (needs.install.result == 'success' && needs.update.result == 'success')) }}
+           (needs.install.result == 'success' && needs.update.result == 'success' &&
+            needs.image.result == 'success')) }}
 
     permissions:
       contents: write
@@ -193,3 +194,40 @@ jobs:
       version: ${{ needs.plan.outputs.version }}
       prerelease: ${{ needs.plan.outputs.prerelease == 'true' }}
       targets: ${{ needs.plan.outputs.targets }}
+
+  # A release whose image does not build, start, and stop cleanly is never published. The test
+  # has no right to publish, and the image is published only after the release is.
+  image:
+    name: Image
+    needs: package
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
+    uses: ./.github/workflows/image.yml
+
+    with:
+      source: release
+      artifact: krabb-release-*-unknown-linux-gnu
+      version: ${{ needs.package.outputs.version }}
+
+  # A published Krabb release publishes its image and Helm chart, after the same test.
+  publish-image:
+    name: Publish Image
+    needs: [plan, package, publish]
+    if: >-
+      ${{ !cancelled() && needs.publish.result == 'success' &&
+          needs.plan.outputs.publish == 'true' && needs.plan.outputs.release == 'true' }}
+
+    permissions:
+      contents: read
+      packages: write
+
+    uses: ./.github/workflows/image.yml
+
+    with:
+      source: release
+      artifact: krabb-release-*-unknown-linux-gnu
+      version: ${{ needs.package.outputs.version }}
+      prerelease: ${{ needs.plan.outputs.prerelease == 'true' }}
+      publish: true
+
+    secrets:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

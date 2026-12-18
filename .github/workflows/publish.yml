@@ -129,9 +129,10 @@ jobs:
           mkdir release
           cp dist/*/krabb-core-v"$KRABB_VERSION"-* release/
           cp dist/krabb-release-installers/{install,uninstall}.{sh,ps1} release/
+          cp dist/krabb-release-installers/{compose.yaml,krabb.container} release/
           cat dist/*/SHA256SUMS | sort -k 2 > release/SHA256SUMS
           test "$(find release -name 'krabb-core-*' | wc -l)" -eq "$targets"
-          test "$(wc -l < release/SHA256SUMS)" -eq "$((targets + 4))"
+          test "$(wc -l < release/SHA256SUMS)" -eq "$((targets + 6))"
           grep -qxF "stamp='$KRABB_VERSION'" release/install.sh
           grep -qxF "\$stamp = \"$KRABB_VERSION\"" release/install.ps1
           (cd release && sha256sum --check --strict SHA256SUMS)
