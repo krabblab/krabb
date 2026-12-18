@@ -99,6 +99,27 @@ fn a_backup_with_sealed_credentials_restores_a_fresh_home() {
 }
 
 #[test]
+fn a_restored_home_keeps_an_empty_workspace() {
+    let (source, layout) = home("empty-workspace-source");
+    let destination = source.join("backups/krabb-now");
+
+    write(&source.join("config.toml"), "model = 'test'\n");
+    fs::create_dir_all(source.join("workspace")).unwrap();
+
+    create(&layout, &destination, &CreateArgs::default(), None).unwrap();
+
+    let verified = verify(&destination).unwrap();
+    let (fresh, fresh_layout) = home("empty-workspace-fresh");
+
+    restore(&fresh_layout, &destination, &verified, None).unwrap();
+
+    assert!(fresh.join("workspace").is_dir());
+
+    let _ = fs::remove_dir_all(source);
+    let _ = fs::remove_dir_all(fresh);
+}
+
+#[test]
 fn verify_refuses_a_changed_missing_or_escaping_file() {
     let (root, layout) = populated("verify");
     let destination = root.join("backups/krabb-now");

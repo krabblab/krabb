@@ -12,14 +12,15 @@ out=$2
 
 name=$(basename "$archive" .tar.gz)
 
-pattern='^krabb(-core)?-v([0-9]+\.[0-9]+\.[0-9]+)-(x86_64|aarch64)-unknown-linux-gnu$'
+pattern='^krabb-v([0-9]+\.[0-9]+\.[0-9]+)(-rc\.[0-9]+)?-(x86_64|aarch64)-unknown-linux-gnu$'
 
 if [[ ! "$name" =~ $pattern ]]; then
-    echo "$archive is not a stable Krabb archive for Linux." >&2
+    echo "$archive is not a Krabb release archive for Linux." >&2
     exit 2
 fi
 
-version=${BASH_REMATCH[2]}
+# A tilde sorts a release candidate before its release, as both dpkg and rpm compare versions.
+version=${BASH_REMATCH[1]}${BASH_REMATCH[2]/-/\~}
 
 case ${BASH_REMATCH[3]} in
     x86_64) architecture=amd64 ;;

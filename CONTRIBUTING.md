@@ -185,6 +185,27 @@ Steps 1 and 3 rewrite `next`, which its branch rules allow only to maintainers.
 > publish only from `main`. Keep that window short: a fix made during it ships with the new
 > release.
 
+### Walking Fresh Machines
+
+Every release walks a new user's first minutes on fresh Linux machines before it publishes:
+Rocky Linux 8, Ubuntu 24.04, Fedora 42, and Debian 12 on arm64, the base of Raspberry Pi OS.
+The Clean workflow installs the release in a minimal container, sets it up, holds a
+conversation with a stand-in Ollama server, backs up and restores the home, and uninstalls.
+
+WSL and a real Raspberry Pi have no runners, so walk them by hand on each release candidate,
+from a fresh account with no `~/.config/krabb` or `~/.local/share/krabb`:
+
+1. Install with `curl -fsSL https://krabb.sh/install.sh | KRABB_CHANNEL=unstable sh`.
+2. Run `krabb init`, choose a model you can reach, then run `krabb doctor`.
+3. Send `krabb tui --once "Say hello."` and check the reply.
+4. Run `krabb status`, then `krabb backup create --to ~/krabb-backup --include-secrets`,
+   outside the home a purge removes.
+5. Uninstall with `curl -fsSL https://krabb.sh/uninstall.sh | sh -s -- --purge`, install
+   again as in step 1, and run `krabb backup restore ~/krabb-backup`.
+6. Send a prompt again, then uninstall.
+
+Tick the platform in [Compatibility](COMPATIBILITY.md) only once every step passes.
+
 ## Change Rules
 
 - Follow [PRODUCT.md](PRODUCT.md) for product rules, [COPYWRITING.md](COPYWRITING.md) for

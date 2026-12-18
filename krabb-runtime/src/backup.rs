@@ -1234,6 +1234,10 @@ pub(crate) fn restore(
         )?;
     }
 
+    // A backup holds files, not folders, so an empty workspace comes back only from here, and
+    // doctor counts a home without one as broken.
+    fs::create_dir_all(data.join("workspace"))?;
+
     // Last, so no later failure hides where servers were set aside.
     tokens::restore(data, source, manifest)
 }
