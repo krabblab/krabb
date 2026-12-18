@@ -1,0 +1,286 @@
+name: Image
+
+# Builds the Krabb container image, tests it, and optionally publishes it with its Helm chart.
+# Called by Main with the binaries its Build job produced, and by Release with the archives
+# it published. It sets no permissions of its own, so each caller's grant applies, and
+# callers grant `packages: write` only when they publish: a pull request's code never runs
+# with it. Every run tests the image the way people run it: from Compose, as a non-root user
+# on a read-only root, healthy, and stopping cleanly. Runs that publish or start from a
+# release also build it twice from scratch, which must give the same image.
+on:
+  workflow_call:
+    inputs:
+      source:
+        description: "build: Main's binaries; release: the release archives and SHA256SUMS"
+        required: true
+        type: string
+
+      artifact:
+        description: "Download pattern of the artifacts holding the binaries or archives"
+        required: true
+        type: string
+
+      version:
+        description: "The Krabb version the release archives hold"
+        required: false
+        type: string
+        default: ""
+
+      prerelease:
+        description: "The release is a pre-release, so it moves only the unstable tag"
+        required: false
+        type: boolean
+        default: false
+
+      publish:
+        description: "Publish the image, and for a release the Helm chart; else only test"
+        required: false
+        type: boolean
+        default: false
+
+    secrets:
+      DOCKERHUB_TOKEN:
+        description: "Docker Hub token of the krabblab namespace; the copy is skipped without it"
+        required: false
+
+jobs:
+
+  image:
+    name: Image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+        with:
+          persist-credentials: false
+
+      - name: Download The Binaries
+        uses: actions/download-artifact@v8
+
+        with:
+          pattern: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/input
+
+      - name: Prepare The Build Context
+        env:
+          KRABB_SOURCE: ${{ inputs.source }}
+          KRABB_VERSION: ${{ inputs.version }}
+
+        run: |
+          set -euo pipefail
+          input="$RUNNER_TEMP/input"
+          context="$RUNNER_TEMP/context"
+
+          if [[ "$KRABB_SOURCE" == release ]]; then
+              # Each target's artifact holds its archive and its own line of SHA256SUMS.
+              mkdir -p "$RUNNER_TEMP/release"
+              cp "$input"/*/*.tar.gz "$RUNNER_TEMP/release/"
+              cat "$input"/*/SHA256SUMS > "$RUNNER_TEMP/release/SHA256SUMS"
+
+              bash krabb-distribution/container/context.sh release "$RUNNER_TEMP/release" \
+                  "$KRABB_VERSION" "$context"
+          else
+              # Each artifact is named after its target, holding that target's binaries.
+              mkdir -p "$RUNNER_TEMP/builds"
+
+              for folder in "$input"/*/; do
+                  name=$(basename "$folder")
+                  mv "$folder" "$RUNNER_TEMP/builds/${name#krabb-build-}"
+              done
+
+              bash krabb-distribution/container/context.sh build "$RUNNER_TEMP/builds" "$context"
+          fi
+
+          echo "CONTEXT=$context" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+
+      # Tags reuse the install channel names. A branch build is tagged with its branch. A
+      # release is tagged with its version and moves unstable, and a stable release also
+      # moves its minor, stable, and latest.
+      - name: Plan The Tags
+        if: inputs.publish
+        env:
+          KRABB_SOURCE: ${{ inputs.source }}
+          KRABB_VERSION: ${{ inputs.version }}
+          KRABB_PRERELEASE: ${{ inputs.prerelease }}
+          KRABB_BRANCH: ${{ github.ref_name }}
+
+        run: |
+          set -euo pipefail
+
+          if [[ "$KRABB_SOURCE" == build ]]; then
+              tags=$KRABB_BRANCH
+          elif [[ "$KRABB_PRERELEASE" == true ]]; then
+              tags="$KRABB_VERSION unstable"
+          else
+              tags="$KRABB_VERSION ${KRABB_VERSION%.*} stable latest unstable"
+          fi
+
+          echo "TAGS=$tags" >> "$GITHUB_ENV"
+          echo "Publishing as: $tags"
+
+      - name: Set Up QEMU
+        if: inputs.publish
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set Up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Two builds from scratch must match byte for byte, or the image is not reproducible.
+      # Attestations record when and how each build ran, so they are left out here. It runs
+      # once per image: for a release in its test, and for a branch before it publishes. Pull
+      # requests skip it, because each build from scratch reads the slow Debian snapshot.
+      - name: Build Twice And Compare
+        if: >-
+          (inputs.source == 'release' && !inputs.publish) ||
+          (inputs.source == 'build' && inputs.publish)
+        run: |
+          set -euo pipefail
+
+          for run in 1 2; do
+              docker buildx build --no-cache --platform linux/amd64 \
+                  --provenance=false --sbom=false \
+                  --output "type=oci,dest=$RUNNER_TEMP/image-$run.tar,rewrite-timestamp=true" \
+                  --metadata-file "$RUNNER_TEMP/metadata-$run.json" "$CONTEXT"
+          done
+
+          first=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/metadata-1.json")
+          second=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/metadata-2.json")
+
+          if [[ "$first" != "$second" ]]; then
+              echo "::error::Two builds of the same inputs differ: $first and $second."
+              exit 1
+          fi
+
+          echo "Both builds are $first."
+
+      - name: Load The Image
+        run: |
+          docker buildx build --platform linux/amd64 --load --tag krabb:test "$CONTEXT"
+
+      # Runs the image exactly as the Compose file does, then proves each promise it makes.
+      - name: Test The Image
+        env:
+          KRABB_IMAGE: krabb:test
+
+        run: |
+          set -euo pipefail
+          compose=(docker compose -f krabb-distribution/container/compose.yaml)
+
+          trap '"${compose[@]}" logs --no-color | tail -50' ERR
+
+          "${compose[@]}" up --detach --wait --wait-timeout 120
+
+          test "$("${compose[@]}" exec -T krabb id -u)" = 10001
+
+          if "${compose[@]}" exec -T krabb touch /usr/local/bin/changed 2>/dev/null; then
+              echo "::error::The root filesystem is writable."
+              exit 1
+          fi
+
+          "${compose[@]}" exec -T krabb krabb status
+          "${compose[@]}" exec -T krabb sh -c 'touch /data/written /tmp/written'
+
+          "${compose[@]}" stop --timeout 60
+          container=$("${compose[@]}" ps --all --quiet krabb)
+          code=$(docker inspect --format '{{.State.ExitCode}}' "$container")
+          logs=$(docker logs "$container" 2>&1)
+
+          "${compose[@]}" down --volumes
+
+          # A daemon that does not handle SIGTERM is ended by it, with code 143.
+          if [[ "$code" != 0 ]] || ! grep -q 'Stopping the daemon, as asked.' <<<"$logs"; then
+              echo "$logs" | tail -20
+              echo "::error::The daemon did not stop cleanly: exit code $code."
+              exit 1
+          fi
+
+      - name: Set Up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      - name: Check The Helm Chart
+        run: |
+          set -euo pipefail
+          chart=krabb-distribution/helm/krabb
+
+          helm lint --strict "$chart"
+          helm template krabb "$chart" --set existingSecret=keys > /dev/null
+
+          if helm template krabb "$chart" --set replicas=2 > /dev/null 2>&1; then
+              echo "::error::The chart accepted a second replica on the same home."
+              exit 1
+          fi
+
+      - name: Sign In To GHCR
+        if: inputs.publish
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Publish The Image
+        if: inputs.publish
+        run: |
+          set -euo pipefail
+          arguments=()
+
+          for tag in $TAGS; do
+              arguments+=(--tag "$IMAGE:$tag")
+          done
+
+          docker buildx build --platform linux/amd64,linux/arm64 \
+              --provenance mode=max --sbom true \
+              --output type=registry,rewrite-timestamp=true \
+              "${arguments[@]}" "$CONTEXT"
+
+      # The test above ran amd64 only, so the published arm64 image proves it starts too.
+      - name: Start The Published arm64 Image
+        if: inputs.publish
+        run: |
+          set -euo pipefail
+          tag=${TAGS%% *}
+          docker run --rm --platform linux/arm64 "$IMAGE:$tag" krabb version
+
+      - name: Publish The Helm Chart
+        if: inputs.publish && inputs.source == 'release'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KRABB_VERSION: ${{ inputs.version }}
+
+        run: |
+          set -euo pipefail
+          printf '%s' "$GITHUB_TOKEN" |
+              helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+          helm package krabb-distribution/helm/krabb --version "$KRABB_VERSION" \
+              --app-version "$KRABB_VERSION" --destination "$RUNNER_TEMP/chart"
+          helm push "$RUNNER_TEMP/chart/krabb-$KRABB_VERSION.tgz" \
+              "oci://ghcr.io/${GITHUB_REPOSITORY,,}/charts"
+
+      # Docker Hub gets the same image GHCR has, copied rather than rebuilt. The copy waits
+      # for the krabblab namespace and its token, and is skipped until both exist.
+      - name: Copy To Docker Hub
+        if: inputs.publish
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$DOCKERHUB_TOKEN" ]]; then
+              echo '::notice::DOCKERHUB_TOKEN is not set, so the image is not copied to Docker Hub.'
+              exit 0
+          fi
+
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login docker.io -u krabblab --password-stdin
+          trap 'docker logout docker.io' EXIT
+
+          for tag in $TAGS; do
+              docker buildx imagetools create --tag "docker.io/krabblab/krabb:$tag" "$IMAGE:$tag"
+          done

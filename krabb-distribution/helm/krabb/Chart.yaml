@@ -1,0 +1,11 @@
+apiVersion: v2
+name: krabb
+description: Krabb, the agent runtime and OS, as one daemon with its home on a persistent volume.
+type: application
+home: https://krabb.sh
+sources:
+  - https://github.com/krabblab/krabb
+icon: https://krabb.sh/favicon.svg
+# The release workflow sets both to the Krabb version it publishes.
+version: 0.0.0
+appVersion: 0.0.0
