@@ -163,8 +163,9 @@ class LinuxPackages(unittest.TestCase):
 
         return result, out
 
-    def test_unstable_and_foreign_archives_are_refused(self):
-        for name in ['krabb-v0.2.0-rc.1-x86_64-unknown-linux-gnu',
+    def test_foreign_archives_are_refused(self):
+        for name in ['krabb-v0.2.0-beta-x86_64-unknown-linux-gnu',
+                     'krabb-core-v0.2.0-x86_64-unknown-linux-gnu',
                      'krabb-v0.2.0-x86_64-apple-darwin']:
             result, _ = self.build('deb', name)
 
@@ -189,6 +190,29 @@ class LinuxPackages(unittest.TestCase):
                                  capture_output=True, check=True).stdout
 
         self.assertIn('libc6 (>= 2.28)', control)
+
+    @unittest.skipUnless(shutil.which('dpkg-deb'), 'requires dpkg-deb')
+    def test_a_release_candidate_sorts_before_its_release(self):
+        result, out = self.build('deb', 'krabb-v0.2.0-rc.1-x86_64-unknown-linux-gnu')
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        version = subprocess.run(['dpkg-deb', '-f', str(out / 'krabb_0.2.0~rc.1_amd64.deb'),
+                                  'Version'], text=True, capture_output=True, check=True).stdout
+
+        self.assertEqual(version.strip(), '0.2.0~rc.1')
+
+        older = subprocess.run(['dpkg', '--compare-versions', '0.2.0~rc.1', 'lt', '0.2.0'],
+                               check=False)
+
+        self.assertEqual(older.returncode, 0)
+
+    @unittest.skipUnless(shutil.which('rpmbuild'), 'requires rpmbuild')
+    def test_the_rpm_takes_a_release_candidate(self):
+        result, out = self.build('rpm', 'krabb-v0.2.0-rc.1-aarch64-unknown-linux-gnu')
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((out / 'krabb-0.2.0~rc.1-1.aarch64.rpm').is_file())
 
     @unittest.skipUnless(shutil.which('rpmbuild'), 'requires rpmbuild')
     def test_the_rpm_installs_the_binaries_and_marks_them(self):
