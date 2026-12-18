@@ -1,0 +1,138 @@
+name: Clean
+run-name: >-
+  ${{ format('test(clean): walk fresh machines on {0}', github.ref_name) }}
+
+# Walks a new user's first minutes on fresh Linux machines: a minimal container per
+# distribution, the release installed the way its README says, then setup, a conversation, a
+# backup and restore, and an uninstall, as an ordinary account. Rocky Linux 8 holds the oldest
+# glibc Krabb supports, and Debian 12 on arm64 is the base of Raspberry Pi OS. The model is a
+# stand-in Ollama server on the runner, so the conversation is real but needs no model. Release
+# runs it on the archives it is about to publish, and every Sunday in a dry run. The steps live
+# in krabb-scripts/drills/clean.sh.
+
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        description: "Prefix of release directories already packaged in this run"
+        required: true
+        type: string
+
+      version:
+        description: "The Krabb version the archives hold, when a dry run built another"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  KRABB_BUILD_VERSION: ${{ inputs.version }}
+  KRABB_ARCHIVE: tar.gz
+
+  # The plugin index the drills write names its archives by absolute path, so the walk keeps
+  # everything in one world-readable folder the container mounts at the same path.
+  KRABB_WALK: /tmp/walk
+  KRABB_MODEL_PORT: "18434"
+
+jobs:
+  walk:
+    name: Walk (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+
+    strategy:
+      fail-fast: false
+
+      matrix:
+        include:
+          - name: Rocky Linux 8, install.sh
+            image: rockylinux:8
+            method: script
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+
+          - name: Ubuntu 24.04, deb
+            image: ubuntu:24.04
+            method: deb
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+
+          - name: Debian 12 arm64, deb
+            image: debian:12
+            method: deb
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+
+          - name: Fedora 42, rpm
+            image: fedora:42
+            method: rpm
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+
+    env:
+      KRABB_METHOD: ${{ matrix.method }}
+      KRABB_TARGET: ${{ matrix.target }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+        with:
+          persist-credentials: false
+
+      - name: Download Release
+        uses: actions/download-artifact@v8
+
+        with:
+          name: ${{ inputs.artifact }}-${{ matrix.target }}
+          path: ${{ env.KRABB_WALK }}/release
+
+      - name: Download Installers
+        uses: actions/download-artifact@v8
+
+        with:
+          name: ${{ inputs.artifact }}-installers
+          path: ${{ env.KRABB_WALK }}/installers
+
+      - name: Serve The Release And Its Plugins
+        run: RUNNER_TEMP="$KRABB_WALK" bash krabb-scripts/drills/drill.sh install-serve
+
+      - if: ${{ matrix.method != 'script' }}
+        name: Pack The ${{ matrix.method }} Package
+        run: |
+          set -euo pipefail
+
+          if [[ $KRABB_METHOD == rpm ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq rpm > /dev/null
+          fi
+
+          bash "krabb-distribution/$KRABB_METHOD/build.sh" \
+            "$KRABB_WALK/release/krabb-v$KRABB_EXPECTED-$KRABB_TARGET.$KRABB_ARCHIVE" \
+            "$KRABB_WALK/packages"
+
+      - name: Start The Stand-In Model
+        run: |
+          nohup python3 krabb-scripts/drills/ollama.py "$KRABB_MODEL_PORT" \
+            > "$KRABB_WALK/ollama.log" 2>&1 &
+
+          timeout 10 bash -c \
+            'until curl -sf "127.0.0.1:$KRABB_MODEL_PORT/api/tags" > /dev/null; do sleep 0.2; done'
+
+          chmod -R a+rX "$KRABB_WALK"
+
+      - name: Walk A Fresh Machine
+        run: |
+          docker run --rm --network host \
+            --volume "$KRABB_WALK:$KRABB_WALK" \
+            --volume "$GITHUB_WORKSPACE/krabb-scripts/drills:/drills:ro" \
+            --env KRABB_WALK --env KRABB_EXPECTED --env KRABB_PLUGIN_INDEX \
+            --env KRABB_RELEASE_BASE="file://$KRABB_WALK/release" \
+            --env KRABB_OLLAMA_HOST="http://127.0.0.1:$KRABB_MODEL_PORT" \
+            ${{ matrix.image }} bash /drills/clean.sh "$KRABB_METHOD"
+
+      - if: ${{ failure() }}
+        name: Show The Stand-In Model's Requests
+        run: cat "$KRABB_WALK/ollama.log" || true

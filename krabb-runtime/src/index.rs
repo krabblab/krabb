@@ -128,7 +128,7 @@ pub(crate) fn official(entry: &Entry) -> Option<(&str, Option<&str>)> {
         return None;
     }
 
-    // Off mainline and next, a plugin a branch build made is an official plugin again, which
+    // Off main and next, a plugin a branch build made is an official plugin again, which
     // updates replace.
     let rebuilt = || crate::branch::plugin(&entry.source).filter(|_| !crate::branch::current());
 
@@ -168,7 +168,7 @@ pub(crate) fn selected(home: &Path, entry: &Entry) -> Result<Option<String>, Err
 /// update check needs no download and never downgrades. Index failures return false and
 /// surface during the full check.
 pub(crate) fn current(home: &Path, entry: &Entry) -> bool {
-    // On mainline and next, plugins change only with `krabb update`, which builds them with Krabb.
+    // On main and next, plugins change only with `krabb update`, which builds them with Krabb.
     if crate::branch::plugin(&entry.source).is_some() && crate::branch::current() {
         return true;
     }

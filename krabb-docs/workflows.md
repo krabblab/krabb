@@ -247,7 +247,7 @@ commit it was built from, such as `krabb 0.1.0-rc.9 (1a2b3c4) on unstable`.
 | --- | --- | --- |
 | stable | Stable releases only. | The default. |
 | unstable | The newest release, release candidate or stable. | `KRABB_CHANNEL=unstable` |
-| mainline | Builds of `main`, the current release line, on this machine. | `KRABB_CHANNEL=mainline` |
+| main | Builds of `main`, the current release line, on this machine. | `KRABB_CHANNEL=main` |
 | next | Builds of `next`, the coming release, on this machine. | `KRABB_CHANNEL=next` |
 
 - Updates only move forward on the channel Krabb follows, and official plugins follow it
@@ -258,9 +258,9 @@ commit it was built from, such as `krabb 0.1.0-rc.9 (1a2b3c4) on unstable`.
 - To run an older version, uninstall Krabb, which keeps your home, and install that version
   with `KRABB_VERSION`.
 
-#### Mainline And Next
+#### Main And Next
 
-Mainline and next are for trying fixes and features before they are published: mainline
+Main and next are for trying fixes and features before they are published: main
 builds `main`, with the fixes for the current release, and next builds `next`, with the
 coming release. On a machine without Krabb, set `KRABB_CHANNEL` to one of them:
 
@@ -278,19 +278,37 @@ instead of its newest one.
 - Official plugins build from the same clone and commit, so they always match Krabb.
 - `krabb update` fetches the branch and installs its newest commit when it builds on the
   installed one. After a rebase or a force push, the branch counts as diverged.
-- Mainline and next never move to another channel, and the published channels never move to
+- Main and next never move to another channel, and the published channels never move to
   them. Uninstall Krabb and install it again from the channel you want, keeping your home.
-- An installation from the retired edge channel on `main` or `next` becomes mainline or next.
+- An installation from the retired edge channel on `main` or `next` becomes main or next.
+- Main was called mainline until 0.2. An installation on mainline becomes main by itself, and
+  `KRABB_CHANNEL=mainline` still installs main until 0.3.
+
+To build from a fork or a private mirror, also set `KRABB_REPOSITORY` to its address: an
+`https://`, `ssh://`, or `file://` URL, `user@host:path`, or a folder. It needs a `main` or
+`next` branch, as the channel says:
+
+```sh
+curl -fsSL https://krabb.sh/install.sh |
+  KRABB_CHANNEL=next KRABB_REPOSITORY=https://github.com/you/krabb sh
+```
+
+Updates and official plugins then come from that repository, at the same commit as Krabb,
+and `krabb version` and `krabb status` name it after the channel. To go back to the official
+repository, uninstall Krabb and install it again without `KRABB_REPOSITORY`, keeping your
+home.
 
 > [!WARNING]
-> CI does not test mainline and next installations. They are a testing tool.
+> CI does not test main and next installations. They are a testing tool.
 
 ### Manual Download
 
 Each release on [GitHub Releases](https://github.com/krabblab/krabb/releases) publishes:
 
-- One archive per platform, named `krabb-core-v<version>-<target>`
+- One archive per platform, named `krabb-v<version>-<target>`
+- The same archives under their old name, `krabb-core-v<version>-<target>`, until 0.3
 - `install.sh`, `install.ps1`, `uninstall.sh`, and `uninstall.ps1`
+- `compose.yaml` and `krabb.container`, to run Krabb in a [container](containers.md)
 - A `SHA256SUMS` file that covers them all
 
 | Platform | Target | Archive |
@@ -310,7 +328,7 @@ On Linux or macOS:
 ```sh
 version=0.1.0
 target=x86_64-unknown-linux-gnu
-archive="krabb-core-v$version-$target.tar.gz"
+archive="krabb-v$version-$target.tar.gz"
 base="https://github.com/krabblab/krabb/releases/download/v$version"
 
 curl -fsSLO "$base/$archive"
@@ -327,7 +345,7 @@ On Windows, in PowerShell:
 ```powershell
 $version = "0.1.0"
 $target = "x86_64-pc-windows-msvc"
-$archive = "krabb-core-v$version-$target.zip"
+$archive = "krabb-v$version-$target.zip"
 $base = "https://github.com/krabblab/krabb/releases/download/v$version"
 
 Invoke-WebRequest -UseBasicParsing "$base/$archive" -OutFile $archive

@@ -29,6 +29,7 @@ jobs:
       code: ${{ steps.changes.outputs.code }}
       packages: ${{ steps.changes.outputs.packages }}
       cargo: ${{ steps.changes.outputs.cargo }}
+      distribution: ${{ steps.changes.outputs.distribution }}
 
     steps:
       - name: Checkout
@@ -70,6 +71,14 @@ jobs:
       - name: Check Links
         run: python3 -B krabb-scripts/links.py
 
+  # The package managers' own builds are slow, so pull requests run them when their files
+  # change, and Release runs them before every release.
+  distribution:
+    name: Distribution
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.distribution == 'true'
+    uses: ./.github/workflows/distribution.yml
+
   agentskill:
     name: Agentskill
     uses: ./.github/workflows/agentskill.yml
@@ -98,7 +107,7 @@ jobs:
     if: github.event_name != 'pull_request'
     uses: ./.github/workflows/baseline.yml
 
-  # Only this job may write, and it runs no repository code: it publishes the badge file alone.
+  # This job writes but runs no repository code: it publishes the badge file alone.
   badge:
     name: Badge
     needs: test
@@ -132,6 +141,37 @@ jobs:
             commit -qm 'ci: coverage badge'
           remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git push -qf "$remote" badges
+
+  # Pull requests test the image without any right to publish it.
+  image:
+    name: Image
+    needs: build
+    if: github.event_name != 'push'
+    uses: ./.github/workflows/image.yml
+
+    with:
+      source: build
+      artifact: krabb-build-*
+
+  # Pushes to main and next publish their image under the branch's name, after the same test.
+  publish-image:
+    name: Publish Image
+    needs: build
+    if: github.event_name == 'push'
+
+    permissions:
+      contents: read
+      packages: write
+
+    uses: ./.github/workflows/image.yml
+
+    with:
+      source: build
+      artifact: krabb-build-*
+      publish: true
+
+    secrets:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   integration:
     name: Integration

@@ -255,10 +255,10 @@ pub(crate) async fn plugin(
             }
 
             if !activation_errors.is_empty() {
-                let restart = if Hosting::of(&root) == Hosting::Service {
-                    "Restart them with `krabb service restart`."
-                } else {
-                    "Load them by restarting `krabb-daemon`."
+                let restart = match Hosting::of(&root) {
+                    Hosting::Service => "Restart them with `krabb service restart`.".into(),
+                    Hosting::Managed(command) => format!("Restart them with `{command}`."),
+                    _ => "Load them by restarting `krabb-daemon`.".to_owned(),
                 };
 
                 return Err(format!(
@@ -541,12 +541,14 @@ pub(crate) fn plugin_log_hint(failure: &str) -> String {
 }
 
 /// What runs a home's daemon in the background.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Hosting {
     Service,
     /// The account's service runs another home, which this home's commands must not restart
     /// or replace.
     OtherHome,
+    /// A package manager or container runtime runs the daemon, restarted with this command.
+    Managed(String),
     Nothing,
 }
 
@@ -556,21 +558,24 @@ impl Hosting {
             Self::Service
         } else if service_path().is_file() {
             Self::OtherHome
+        } else if let Some(command) = crate::managed::restart() {
+            Self::Managed(command)
         } else {
             Self::Nothing
         }
     }
 }
 
-pub(crate) fn plugin_service_guidance(hosting: Hosting) -> &'static str {
+pub(crate) fn plugin_service_guidance(hosting: Hosting) -> String {
     match hosting {
-        Hosting::Service => "Activate the new plugins with `krabb service restart`.",
-        Hosting::OtherHome => "Activate the new plugins by restarting `krabb-daemon`.",
+        Hosting::Service => "Activate the new plugins with `krabb service restart`.".into(),
+        Hosting::OtherHome => "Activate the new plugins by restarting `krabb-daemon`.".into(),
 
-        Hosting::Nothing => {
-            "The Krabb service is not installed.\nRun every plugin in the background with \
-             `krabb service install`."
-        }
+        Hosting::Managed(command) => format!("Activate the new plugins with `{command}`."),
+
+        Hosting::Nothing => "The Krabb service is not installed.\nRun every plugin in the \
+                             background with `krabb service install`."
+            .into(),
     }
 }
 

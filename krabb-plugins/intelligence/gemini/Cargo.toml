@@ -10,7 +10,7 @@ publish = false
 krabb-http.workspace = true
 krabb-text.workspace = true
 krabb-log.workspace = true
-krabb-core = { path = "../../../krabb-core" }
+krabb-core.workspace = true
 reqwest.workspace = true
 futures-util.workspace = true
 serde_json.workspace = true

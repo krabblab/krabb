@@ -10,8 +10,8 @@ publish = false
 krabb-http.workspace = true
 krabb-text.workspace = true
 krabb-log.workspace = true
-krabb-core = { path = "../../../krabb-core" }
-krabb-file = { path = "../../../krabb-libs/file" }
+krabb-core.workspace = true
+krabb-file.workspace = true
 futures-util.workspace = true
 keyring.workspace = true
 reqwest.workspace = true

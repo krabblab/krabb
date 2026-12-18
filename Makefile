@@ -82,14 +82,14 @@ metrics:
 
 baseline:
 	CARGO_BUILD_JOBS=$(JOBS) KRABB_BASELINE="$(abspath $(BASELINE))" $(CARGO) test --release \
-		--locked -p krabb-runtime --test baseline
+		--locked -p krabb-runtime-zmmzf54v --test baseline
 
 soak:
 	@test -n "$(SOAK_URL)" && test -n "$(SOAK_MODEL)" \
 		|| { printf '%s\n' 'Set SOAK_URL and SOAK_MODEL, such as SOAK_URL=http://127.0.0.1:11434/v1.' >&2; exit 2; }
 	CARGO_BUILD_JOBS=$(JOBS) KRABB_BASELINE="$(abspath $(SOAK))" KRABB_SOAK_MODEL="$(SOAK_URL)" \
 		KRABB_SOAK_MODEL_NAME="$(SOAK_MODEL)" KRABB_SOAK_MINUTES="$(SOAK_MINUTES)" \
-		$(CARGO) test --release --locked -p krabb-runtime --test baseline
+		$(CARGO) test --release --locked -p krabb-runtime-zmmzf54v --test baseline
 
 ci:
 	bash krabb-ci/ci.sh
@@ -117,7 +117,7 @@ precommit:
 
 # The test that checks the page writes it instead when KRABB_REFERENCE is set.
 reference:
-	KRABB_REFERENCE=1 CARGO_BUILD_JOBS=$(JOBS) $(CARGO) test -p krabb-runtime --lib --locked \
+	KRABB_REFERENCE=1 CARGO_BUILD_JOBS=$(JOBS) $(CARGO) test -p krabb-runtime-zmmzf54v --lib --locked \
 		-- --exact reference::tests::the_command_reference_matches_the_cli
 
 gate: fmt loops clippy check test coverage build metrics

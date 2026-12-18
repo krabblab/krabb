@@ -108,6 +108,19 @@ jobs:
           ./target/${{ matrix.target }}/release/krabb version
           ./target/${{ matrix.target }}/release/krabb version
 
+      # The Image job builds the container image from exactly these Linux binaries.
+      - name: Upload Linux Binaries
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+
+        with:
+          name: krabb-build-${{ matrix.target }}
+          path: |
+            target/${{ matrix.target }}/release/krabb
+            target/${{ matrix.target }}/release/krabb-daemon
+          retention-days: 1
+          if-no-files-found: error
+
       - name: Verify CLI on Windows
         if: runner.os == 'Windows'
         shell: pwsh

@@ -69,11 +69,11 @@ class Packaging(unittest.TestCase):
                     )
 
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                    self.assertEqual(len(list(root.glob('*.tar.gz'))), len(manifests) + 1)
+                    self.assertEqual(len(list(root.glob('*.tar.gz'))), len(manifests) + 2)
 
                     for plugin, manifest in manifests.items():
                         version = tomllib.loads(manifest.decode())['version']
-                        name = f'krabb-{plugin}-v{version}-{target}'
+                        name = f'krabb-plugin-{plugin}-v{version}-{target}'
 
                         with tarfile.open(root / (name + '.tar.gz')) as archive:
                             self.assertEqual(
@@ -102,8 +102,13 @@ class Packaging(unittest.TestCase):
 
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-            self.assertEqual([path.name for path in root.glob('*.tar.gz')],
-                             [f'krabb-core-v0.2.0-rc.1-{target}.tar.gz'])
+            self.assertEqual(sorted(path.name for path in root.glob('*.tar.gz')),
+                             [f'krabb-core-v0.2.0-rc.1-{target}.tar.gz',
+                              f'krabb-v0.2.0-rc.1-{target}.tar.gz'])
+
+            # The old name is the same file, for Krabb versions that look for it.
+            self.assertEqual((root / f'krabb-core-v0.2.0-rc.1-{target}.tar.gz').read_bytes(),
+                             (root / f'krabb-v0.2.0-rc.1-{target}.tar.gz').read_bytes())
 
             for archive in root.glob('*.tar.gz'):
                 archive.unlink()
@@ -121,10 +126,32 @@ class Packaging(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
             self.assertEqual([path.name for path in root.glob('*.tar.gz')],
-                             [f'krabb-tools-v0.2.0-{target}.tar.gz'])
+                             [f'krabb-plugin-tools-v0.2.0-{target}.tar.gz'])
 
             self.assertIn('-p\nkrabb-plugin-tools\n', calls.read_text())
             self.assertNotIn('krabb-daemon', calls.read_text())
+
+            self.assertTrue(
+                calls.read_text().startswith('build\n--target\nx86_64-unknown-linux-gnu\n'),
+            )
+
+            # Releases link Linux binaries against an older glibc.
+            zigbuild = commands / 'cargo-zigbuild'
+
+            zigbuild.write_text('#!/bin/sh\n')
+            zigbuild.chmod(0o755)
+
+            result = subprocess.run(
+                ['bash', str(scripts / 'package.sh'), target, 'tools'],
+                cwd=root, env=dict(env, KRABB_GLIBC='2.28'), text=True, capture_output=True,
+                check=False,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+            self.assertTrue(
+                calls.read_text().startswith('zigbuild\n--target\nx86_64-unknown-linux-gnu.2.28\n'),
+            )
 
             for invalid in [['core', '../x'], ['missing']]:
                 result = subprocess.run(

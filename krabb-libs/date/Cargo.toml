@@ -1,12 +1,16 @@
 [package]
-name = "krabb-date"
+name = "krabb-libs-date-zmmzf54v"
 description = "Shared date and time formatting for Krabb"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
-publish = false
+repository.workspace = true
+
+[lib]
+name = "krabb_date"
+path = "src/lib.rs"
 
 [dependencies]
 jiff.workspace = true

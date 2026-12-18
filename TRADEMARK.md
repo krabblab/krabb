@@ -90,6 +90,14 @@ Official Krabb comes only from:
   GitHub Releases.
 - The installers `install.sh` and `install.ps1` from that repository, and the plugin index
   they read.
+- The container image `ghcr.io/krabblab/krabb`, its copy `krabblab/krabb` on Docker Hub,
+  and the Helm chart published beside the image.
+- The package manager files in that repository: its Homebrew tap and Scoop bucket, the
+  winget package `Krabblab.Krabb`, the AUR packages `krabb` and `krabb-bin`, and its Nix
+  flake.
+- The crates on crates.io that Krabblab owns: `krabb`, and the crates it builds from, each
+  named after its folder in the repository with the suffix `-zmmzf54v`, such as
+  `krabb-runtime-zmmzf54v`.
 
 A package elsewhere, such as an operating system's, may carry Krabb as described above,
 but it does not come from the project. Anything changed beyond that is not Krabb and must

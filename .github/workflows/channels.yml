@@ -1,0 +1,280 @@
+name: Channels
+
+# Called by Release after a stable release publishes, or run by hand to retry: renders the
+# package manager files for the release and proposes them to main, then updates the AUR and
+# winget when their secrets exist, and publishes the crates once the owner approves. Without a
+# secret, that channel is skipped with a notice.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "The stable Krabb version that was released"
+        required: true
+        type: string
+
+    secrets:
+      AUR_SSH_KEY:
+        required: false
+
+      WINGET_TOKEN:
+        required: false
+
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The stable Krabb version that was released"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    name: Render
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Render The Files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KRABB_VERSION: ${{ inputs.version }}
+
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$KRABB_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version '$KRABB_VERSION' is not a stable release version."
+            exit 1
+          fi
+
+          gh release download "v$KRABB_VERSION" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
+
+          source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/archive/refs/tags/v$KRABB_VERSION.tar.gz"
+          digest=$(curl -fsSL --retry 3 "$source" | sha256sum | cut -d ' ' -f 1)
+
+          python3 krabb-scripts/channels.py "$KRABB_VERSION" "$RUNNER_TEMP/SHA256SUMS" "$digest"
+
+      - name: Upload The Files
+        uses: actions/upload-artifact@v7
+
+        with:
+          name: krabb-channels
+          retention-days: 7
+          include-hidden-files: true
+
+          path: |
+            Formula/
+            bucket/
+            krabb-distribution/aur/
+            krabb-distribution/winget/
+
+      # The tap and the bucket read main, so the update reaches people once the owner merges it.
+      - name: Propose The Update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KRABB_VERSION: ${{ inputs.version }}
+
+        run: |
+          set -euo pipefail
+
+          # The first release adds the files, which a plain diff would not count.
+          if [[ -z "$(git status --porcelain)" ]]; then
+            echo "The package manager files already name Krabb $KRABB_VERSION."
+            exit 0
+          fi
+
+          branch="channels/v$KRABB_VERSION"
+
+          # Running this again after a failure must not stop at the proposal already made.
+          if [[ -n "$(gh pr list --head "$branch" --state open --json number --jq '.[]')" ]]; then
+            echo "The update to Krabb $KRABB_VERSION is already proposed."
+            exit 0
+          fi
+
+          git switch -q -c "$branch"
+          git add -A
+
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -qm "chore: package managers install krabb $KRABB_VERSION"
+
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push -q --force "$remote" "$branch"
+
+          body="Updates the Homebrew formula, the Scoop manifest, the winget manifests, and the"
+          body+=" AUR packages to Krabb $KRABB_VERSION, as krabb-scripts/channels.py renders them."
+          body+=" Pull requests opened by GitHub Actions start no checks: close and reopen this"
+          body+=" one to run them."
+
+          gh pr create --base main --head "$branch" --body "$body" \
+            --title "chore: package managers install krabb $KRABB_VERSION"
+
+  aur:
+    name: AUR
+    needs: render
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download The Files
+        uses: actions/download-artifact@v8
+
+        with:
+          name: krabb-channels
+
+      # The first push creates each package on the AUR.
+      - name: Push The Packages
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+          AUR_HOST_KEY: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN
+          KRABB_VERSION: ${{ inputs.version }}
+
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$AUR_SSH_KEY" ]]; then
+            echo "::notice title=AUR skipped::The AUR_SSH_KEY secret is not set."
+            exit 0
+          fi
+
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          trap 'rm -f ~/.ssh/aur' EXIT
+
+          # The key the AUR publishes on its home page, so a forged host never sees a push.
+          printf '%s\n' "aur.archlinux.org $AUR_HOST_KEY" > ~/.ssh/aur_known_hosts
+
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/aur_known_hosts"
+
+          for package in krabb krabb-bin; do
+            git clone -q "ssh://aur@aur.archlinux.org/$package.git" "$RUNNER_TEMP/$package"
+            cp "krabb-distribution/aur/$package"/{PKGBUILD,.SRCINFO} "$RUNNER_TEMP/$package/"
+
+            cd "$RUNNER_TEMP/$package"
+            git add PKGBUILD .SRCINFO
+
+            if git diff --cached --quiet; then
+              echo "$package already builds Krabb $KRABB_VERSION."
+            else
+              git -c user.name='github-actions[bot]' \
+                -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+                commit -qm "Krabb $KRABB_VERSION"
+              git push -q origin HEAD:master
+            fi
+
+            cd "$GITHUB_WORKSPACE"
+          done
+
+  winget:
+    name: winget
+    needs: render
+    runs-on: windows-latest
+
+    steps:
+      - name: Download The Files
+        uses: actions/download-artifact@v8
+
+        with:
+          name: krabb-channels
+
+      # wingetcreate opens the pull request on winget-pkgs from the token owner's fork.
+      - name: Submit The Manifests
+        shell: pwsh
+
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          WINGETCREATE: https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe
+          WINGETCREATE_SHA256: 63d980ba79e97042395bd6eb5992c2db9e01e9e7a8a22958a95c288f27310413
+
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          if (-not $env:WINGET_TOKEN) {
+            Write-Output "::notice title=winget skipped::The WINGET_TOKEN secret is not set."
+            exit 0
+          }
+
+          # The token goes to this program, so it is a fixed release checked by its digest.
+          Invoke-WebRequest $env:WINGETCREATE -OutFile wingetcreate.exe
+
+          if ((Get-FileHash wingetcreate.exe -Algorithm SHA256).Hash -ne $env:WINGETCREATE_SHA256) {
+            throw "wingetcreate.exe does not match its pinned digest."
+          }
+
+          .\wingetcreate.exe submit --token $env:WINGET_TOKEN krabb-distribution/winget
+
+  # A crates.io release is permanent, so it waits for the owner's approval in the crates-io
+  # environment. GitHub creates a missing environment without protection, so the job also
+  # needs KRABB_CRATES_PUBLISH, which the owner sets once that approval is in place.
+  crates:
+    name: Crates
+    if: vars.KRABB_CRATES_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    environment: crates-io
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+        with:
+          ref: v${{ inputs.version }}
+          persist-credentials: false
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100
+
+        with:
+          toolchain: "1.100"
+
+      # Trusted publishing trades this run's identity for a token that lasts 30 minutes.
+      - id: auth
+        name: Sign In To crates.io
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      - name: Publish The Crates
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          KRABB_VERSION: ${{ inputs.version }}
+
+        # crates.io refuses a version twice, so a run after a partial publish skips those.
+        run: |
+          set -euo pipefail
+          names=$(cargo metadata --no-deps --format-version 1 --locked |
+            jq -r '.packages[] | select(.publish == null) | .name')
+
+          crates=()
+
+          for name in $names; do
+            url="https://crates.io/api/v1/crates/$name/$KRABB_VERSION"
+
+            code=$(curl -sS -o /dev/null -w '%{http_code}' \
+              -A "krabb-release ($GITHUB_REPOSITORY)" "$url")
+
+            case "$code" in
+              200) echo "$name $KRABB_VERSION is already on crates.io." ;;
+              404) crates+=(-p "$name") ;;
+              *) echo "crates.io answered $code for $name; run this again later." >&2; exit 1 ;;
+            esac
+          done
+
+          if (( ${#crates[@]} )); then
+            cargo publish --locked "${crates[@]}"
+          fi

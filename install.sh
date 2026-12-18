@@ -5,8 +5,9 @@ usage() {
     printf '%s\n' 'Usage: install.sh [PLUGIN[@VERSION]]'
     printf '%s\n' 'Install Krabb core from a release, or one official plugin from the plugin index.'
     printf '%s\n' \
-        'Environment: KRABB_CHANNEL (stable, unstable, mainline, or next), KRABB_VERSION,' \
-        'KRABB_REF (a commit, for mainline or next),' \
+        'Environment: KRABB_CHANNEL (stable, unstable, main, or next), KRABB_VERSION,' \
+        'KRABB_REF (a commit, for main or next),' \
+        'KRABB_REPOSITORY (a fork or mirror for main or next to build from),' \
         'KRABB_RELEASE_BASE (core), KRABB_PREFIX, KRABB_BIN.'
 }
 
@@ -70,26 +71,54 @@ if [ "$plugin" != core ]; then
     exit 0
 fi
 
-repository=https://github.com/krabblab/krabb
+repository=${KRABB_REPOSITORY:-https://github.com/krabblab/krabb}
 uninstaller=https://krabb.sh/uninstall.sh
 
 # A pinned release candidate implies the unstable channel unless one is named; the release
 # path settles that once it knows the version.
 channel=${KRABB_CHANNEL:-stable}
 
-# Mainline builds main, the current release line, and next builds the coming release.
+# Main builds main, the current release line, and next builds the coming release. Main was
+# called mainline until 0.2, so that name still installs it.
+if [ "$channel" = mainline ]; then
+    info 'The mainline channel is now called main, so KRABB_CHANNEL=main installs it.'
+    channel=main
+fi
+
 case "$channel" in
     stable | unstable) branch='' ;;
-    mainline) branch=main ;;
+    main) branch=main ;;
     next) branch=next ;;
     edge)
-        die 'The edge channel is now mainline, which builds main, and next; set KRABB_CHANNEL' \
+        die 'The edge channel is now main and next, which build those branches; set KRABB_CHANNEL' \
             'to one of them.' ;;
-    *) die "KRABB_CHANNEL '$channel' is not a channel; use stable, unstable, mainline, or next." ;;
+    *) die "KRABB_CHANNEL '$channel' is not a channel; use stable, unstable, main, or next." ;;
 esac
 
 [ -n "$branch" ] || [ -z "${KRABB_REF:-}" ] || \
-    die 'KRABB_REF chooses the commit mainline or next builds; set KRABB_CHANNEL to one of them.'
+    die 'KRABB_REF chooses the commit main or next builds; set KRABB_CHANNEL to one of them.'
+[ -n "$branch" ] || [ -z "${KRABB_REPOSITORY:-}" ] || \
+    die 'KRABB_REPOSITORY is the repository main or next builds from; set KRABB_CHANNEL to one of' \
+        'them.'
+
+# The same addresses Krabb accepts when it records the repository, checked before a long build.
+# Git would read one that starts with a dash as an option, and a password in the address would
+# be saved, printed, and logged.
+authority=${repository#*://}
+case "${repository%%://*}://${authority%%/*}" in
+    https://*@* | ssh://*:*@*)
+        die 'KRABB_REPOSITORY must not hold credentials; give Git a credential helper instead.' ;;
+esac
+
+valid=false
+
+case "$repository" in
+    -* | *[[:cntrl:]]*) ;;
+    https://?* | ssh://?* | file://?* | /*) valid=true ;;
+    *@*:?*) case "${repository%%:*}" in */*) ;; *@*) valid=true ;; esac ;;
+esac
+
+[ "$valid" = true ] || die "KRABB_REPOSITORY '$repository' is not a repository address."
 [ -z "$branch" ] || [ -z "${KRABB_VERSION:-}" ] || \
     die "$channel builds from source, so leave KRABB_VERSION unset."
 
@@ -211,8 +240,17 @@ if [ -n "$branch" ]; then
     status=0
     "$prefix/bin/krabb" update --adopt "$channel" --source "$source" 2>"$tmp/adopt" || status=$?
 
-    # A commit from before mainline and next rejects their names as a usage error, exit 2, and
-    # knows them as the edge channel on their branch; any other answer is shown as it is.
+    # Main was called mainline until 0.2, so a commit from before then answers that main is not
+    # a channel and knows only mainline. Any other failure is the answer to show.
+    if [ "$status" -ne 0 ] && [ "$channel" = main ] &&
+        grep -q '[Mm]ain is not a channel Krabb can follow' "$tmp/adopt"; then
+        status=0
+        "$prefix/bin/krabb" update --adopt mainline --source "$source" 2>"$tmp/adopt" ||
+            status=$?
+    fi
+
+    # A commit from before the main and next channels rejects their names as a usage error,
+    # exit 2, and knows them as the edge channel on their branch; any other answer is shown.
     if [ "$status" -eq 2 ]; then
         status=0
         "$prefix/bin/krabb" update --adopt edge --branch "$branch" --source "$source" ||
@@ -320,21 +358,27 @@ curl --fail --silent --show-error --location --retry 3 \
 
 if [ -z "$version" ]; then
     suffix="-$target.$archive_format"
+    # Krabb's archive is krabb-v…, or krabb-core-v… in releases before 0.2.
     latest=$(awk -v suffix="$suffix" '
         { file = $2; sub(/^\*/, "", file) }
-        index(file, "krabb-core-v") == 1 && substr(file, length(file) - length(suffix) + 1) == suffix {
+        (index(file, "krabb-v") == 1 || index(file, "krabb-core-v") == 1) &&
+            substr(file, length(file) - length(suffix) + 1) == suffix {
             print file
             exit
         }
     ' "$tmp/SHA256SUMS")
     version=${latest#krabb-core-v}
+    version=${version#krabb-v}
     version=${version%"$suffix"}
     [ -n "$version" ] || die "The latest Krabb release has no build for $target."
     valid_version "$version"
     [ -n "${KRABB_RELEASE_BASE:-}" ] || base="$releases/download/v$version"
 fi
 
-archive_name="krabb-core-v$version-$target.$archive_format"
+# Releases before 0.2 publish Krabb's archive only under its old name.
+archive_name="krabb-v$version-$target.$archive_format"
+awk -v archive="$archive_name" '$2 == archive || $2 == "*" archive { found = 1 } END { exit !found }' \
+    "$tmp/SHA256SUMS" || archive_name="krabb-core-v$version-$target.$archive_format"
 
 info "Downloading $archive_name."
 curl --fail --silent --show-error --location --retry 3 \

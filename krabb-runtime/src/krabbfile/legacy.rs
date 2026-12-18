@@ -2,10 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-krabb_bridge::bridge!("the Krabfile file name", removed_in: "0.3.0");
+krabb_bridge::bridge!("The Krabfile file name", removed_in: "0.3.0");
 
 /// The Krabbfile in DIRECTORY, or the file with the old name when only that one exists.
-#[deprecated(since = "0.2.0-rc.1", note = "Krabfile is now called Krabbfile.")]
+#[deprecated(since = "0.2.0", note = "the Krabfile is called Krabbfile")]
 pub(crate) fn resolve(directory: &Path) -> PathBuf {
     let current = directory.join("Krabbfile");
     let old = directory.join("Krabfile");

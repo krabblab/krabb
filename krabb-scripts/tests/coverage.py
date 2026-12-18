@@ -10,7 +10,8 @@ import unittest
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'coverage.sh'
-PACKAGES = ['krabb', 'krabb-core', 'krabb-file', 'krabb-runtime', 'krabb-daemon']
+RUNTIME = 'krabb-runtime-zmmzf54v'
+PACKAGES = ['krabb-core-zmmzf54v', 'krabb-libs-file-zmmzf54v', RUNTIME, 'krabb']
 
 CURRENT = '''pub fn value() -> u64 {
     99
@@ -67,8 +68,9 @@ class Coverage(unittest.TestCase):
 
             code = CURRENT
 
-            if package == 'krabb-daemon':
-                manifest += '[dependencies]\nkrabb-runtime = { path = "../krabb-runtime" }\n'
+            if package == 'krabb':
+                manifest += (f'[dependencies]\nkrabb-runtime = {{ path = "../{RUNTIME}", '
+                             f'package = "{RUNTIME}" }}\n')
 
                 code = '#[test]\nfn check() { assert_eq!(krabb_runtime::value(), 99); }\n'
 
@@ -79,7 +81,7 @@ class Coverage(unittest.TestCase):
 
         self.assertEqual(locked.returncode, 0, locked.stderr)
 
-        return self.root / 'krabb-runtime/src/lib.rs'
+        return self.root / RUNTIME / 'src/lib.rs'
 
     def gate(self):
         return self.run_command(['bash', str(SCRIPT), 'platform'])
@@ -90,7 +92,7 @@ class Coverage(unittest.TestCase):
 
         runtime.write_text('pub fn value() -> u64 {\n' + old_lines + '\n    99\n}\n')
 
-        seeded = self.run_command(['cargo', 'llvm-cov', '--locked', '-p', 'krabb-daemon'])
+        seeded = self.run_command(['cargo', 'llvm-cov', '--locked', '-p', 'krabb'])
 
         self.assertEqual(seeded.returncode, 0, seeded.stdout + seeded.stderr)
 
@@ -101,8 +103,8 @@ class Coverage(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('All package tests and coverage gates passed.', result.stdout)
 
-        runtime_report = result.stdout.split('[coverage] krabb-runtime\n')[1]
-        runtime_report = runtime_report.split('[coverage] krabb-daemon\n')[0]
+        runtime_report = result.stdout.split(f'[coverage] {RUNTIME}\n')[1]
+        runtime_report = runtime_report.split('[coverage] krabb\n')[0]
 
         totals = next(line.split() for line in runtime_report.splitlines()
                       if line.startswith('TOTAL'))
@@ -118,8 +120,8 @@ class Coverage(unittest.TestCase):
         result = self.gate()
 
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('krabb-runtime (exit 1)', result.stderr)
-        self.assertIn('[coverage] krabb-daemon', result.stdout)
+        self.assertIn(f'{RUNTIME} (exit 1)', result.stderr)
+        self.assertIn('[coverage] krabb\n', result.stdout)
         self.assertNotIn('All package tests and coverage gates passed.', result.stdout)
 
     def test_test_failures_still_fail_the_gate(self):
@@ -131,8 +133,8 @@ class Coverage(unittest.TestCase):
 
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('test result: FAILED', result.stdout + result.stderr)
-        self.assertIn('krabb-runtime (exit ', result.stderr)
-        self.assertIn('[coverage] krabb-daemon', result.stdout)
+        self.assertIn(f'{RUNTIME} (exit ', result.stderr)
+        self.assertIn('[coverage] krabb\n', result.stdout)
         self.assertNotIn('All package tests and coverage gates passed.', result.stdout)
 
     def test_cleanup_failure_never_runs_or_accepts_a_report(self):
@@ -170,7 +172,7 @@ exit 0
     def test_a_selection_gates_only_its_packages(self):
         self.recording_cargo()
 
-        self.env['KRABB_COVERAGE_PACKAGES'] = 'krabb-daemon krabb-plugin-slack krabb-core'
+        self.env['KRABB_COVERAGE_PACKAGES'] = 'krabb krabb-plugin-slack krabb-core-zmmzf54v'
         result = self.gate()
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -179,8 +181,8 @@ exit 0
         tested = [line for line in calls if not line.startswith('llvm-cov clean')]
 
         self.assertEqual(len(tested), 2)
-        self.assertIn('-p krabb-core', tested[0])
-        self.assertIn('-p krabb-daemon', tested[1])
+        self.assertIn('-p krabb-core-zmmzf54v', tested[0])
+        self.assertIn('-p krabb ', tested[1] + ' ')
 
     def test_a_selection_outside_the_profile_runs_nothing(self):
         self.recording_cargo()
@@ -245,7 +247,7 @@ done
         self.assertIn('Skipping the badge', platform.stdout)
         self.assertFalse((self.root / 'coverage.json').exists())
 
-        self.summarizing_cargo(fail='krabb-core')
+        self.summarizing_cargo(fail='krabb-core-zmmzf54v')
 
         failed = self.run_command(['bash', str(SCRIPT), 'full'])
 
@@ -253,12 +255,12 @@ done
         self.assertFalse((self.root / 'coverage.json').exists())
 
     def test_a_report_that_cannot_be_read_drops_the_badge_but_keeps_the_gates(self):
-        self.summarizing_cargo(unreadable='krabb-core')
+        self.summarizing_cargo(unreadable='krabb-core-zmmzf54v')
 
         result = self.run_command(['bash', str(SCRIPT), 'full'])
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('Dropping the badge: krabb-core', result.stderr)
+        self.assertIn('Dropping the badge: krabb-core-zmmzf54v', result.stderr)
         self.assertIn('All package tests and coverage gates passed.', result.stdout)
         self.assertFalse((self.root / 'coverage.json').exists())
 

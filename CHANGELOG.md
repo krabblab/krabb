@@ -12,14 +12,21 @@ Semantic Versioning.
 - `krabb status` shows the latest backup, unfinished tasks, and concurrency limits.
 - Krabb can update itself in a maintenance window you choose.
 - Talk to Krabb on LINE, in private chats and groups.
+- Run Krabb with Docker, Podman, Compose, or Kubernetes from the official image.
+- Install Krabb with Homebrew, Scoop, winget, the AUR, Nix, Cargo, or a `.deb` or `.rpm`.
+- Build main or next from your own fork or mirror, and keep updating from it.
 
 ### Changed
 
 - The Krabfile is now called Krabbfile, and the old name still works until 0.3.0.
 - Settings are grouped by topic, and updating moves yours to their new names for you.
+- The mainline channel is now called main, and installations on it move over by themselves.
+- Release archives are named after what they install, such as `krabb-v0.2.0-<target>`.
+- Krabb runs on older Linux releases, back to glibc 2.28, such as Debian 10 and RHEL 8.
 
 ### Fixed
 
+- Stopping the service lets Krabb finish its work and stop its plugins, instead of ending it at once.
 - Scheduled runs recall their conversation's memory and start their provider when needed.
 - Uninstalling a scheduler ends its runs in flight, so their conversation can be deleted.
 

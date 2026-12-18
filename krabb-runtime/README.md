@@ -11,7 +11,7 @@ Development tests link the runner protocol entrypoint (using its A2A backend) to
 host and adapter across process restarts against a local persistent backend:
 
 ```sh
-cargo test --locked -p krabb-runtime --test operations
+cargo test --locked -p krabb-runtime-zmmzf54v --test operations
 ```
 
 The fixture installs linked binaries under Cargo's test directory, uses no paid

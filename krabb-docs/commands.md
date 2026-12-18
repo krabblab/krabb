@@ -137,6 +137,7 @@ Application logs are stored under `KRABB_HOME/logs/`. They hold Krabb's own mess
 | --- | --- |
 | `KRABB_LOG` or `RUST_LOG` | Filters the logs, such as `KRABB_LOG=trace` for everything. |
 | `KRABB_LOG_FORMAT=json` | Writes JSON logs. |
+| `KRABB_LOG_STDERR=1` | The daemon also writes its logs from `info` to stderr, as the container image does. |
 
 Lines logged while Krabb works on a background task carry its ID, such as `task-12`, and
 lines logged while it answers a channel message or sends a reply carry the delivery ID.
