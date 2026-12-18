@@ -456,19 +456,19 @@ fn pruning_keeps_the_newest_backups_krabb_made_and_nothing_else() {
 #[test]
 fn the_configuration_export_never_holds_credentials() {
     let (root, _) = populated("export");
-    let krabfile = root.join("Krabfile");
+    let krabbfile = root.join("Krabbfile");
 
-    crate::export_krabfile_at(
-        crate::cli::KrabfileExport {
+    crate::export_krabbfile_at(
+        crate::cli::KrabbfileExport {
             destination: None,
-            path: Some(krabfile.clone()),
+            path: Some(krabbfile.clone()),
             force: false,
         },
         &root,
     )
     .unwrap();
 
-    let text = fs::read_to_string(krabfile).unwrap();
+    let text = fs::read_to_string(krabbfile).unwrap();
 
     assert!(text.contains("model = \"test\""), "{text}");
     assert!(!text.contains("123:secret") && !text.contains("KRABB_TELEGRAM_TOKEN"), "{text}");

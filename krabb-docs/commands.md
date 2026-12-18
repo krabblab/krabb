@@ -166,25 +166,25 @@ Destructive or duplicate-prone commands ask first in an interactive terminal.
 | Flag | Effect |
 | --- | --- |
 | `--yes`, `-y` | Skips the question. With `--json` or non-terminal input, it is required for operations that need confirmation. |
-| `--force` | Allows replacing existing configuration, Krabfiles, or service definitions. |
+| `--force` | Allows replacing existing configuration, Krabbfiles, or service definitions. |
 
 ### Import
 
-- Import reports a missing Krabfile with its expected path.
-- It validates TOML before changing local state, and a malformed Krabfile reports the line
+- Import reports a missing Krabbfile with its expected path.
+- It validates TOML before changing local state, and a malformed Krabbfile reports the line
   and column of the parse error.
 - `--path <PATH>` imports a different file.
 
 ### Export
 
-`krabb export` writes `./Krabfile` by default.
+`krabb export` writes `./Krabbfile` by default.
 
 - Choose another location with a positional folder, such as `krabb export .`, or with
-  `--path <PATH>`. An existing folder receives a `Krabfile`, and a new path is the exact
+  `--path <PATH>`. An existing folder receives a `Krabbfile`, and a new path is the exact
   output filename.
 - With no local config or plugin lock, export uses the default config and an empty plugin
   list.
-- If the output Krabfile already exists, export stops without changing it. Pass `--force` to
+- If the output Krabbfile already exists, export stops without changing it. Pass `--force` to
   overwrite it.
 
 ## Exit Codes And Scripts
@@ -770,7 +770,7 @@ migration was interrupted or could not be put back.
 
 > [!TIP]
 > A backup is the whole home. To share settings without conversations, plugins, or
-> credentials, export a [Krabfile](krabfile.md) with `krabb export` instead. It holds the
+> credentials, export a [Krabbfile](krabbfile.md) with `krabb export` instead. It holds the
 > configuration and plugin list, never credentials.
 
 ## Plugin Management
