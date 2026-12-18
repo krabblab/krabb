@@ -616,7 +616,7 @@ Run and govern many agents from one place.
   resume, wake on events, and stop everything at once. Set quotas per agent and
   share work fairly across agents.
 - Run several Orchestrators on one host, connect them as peers, and hand objectives
-  between them. Define teams in the Krabfile.
+  between them. Define teams in the Krabbfile.
 - Show who can see and control whom, and share artifacts and memory only through
   explicit grants. Isolate each agent's tools and workspace by default.
 - Snapshot, clone, and move agents; roll out instruction changes with rollback;
@@ -891,7 +891,7 @@ to extend and release independently using established contracts and packaging.
   across categories. Support multi-capability components; categories must not be
   inferred solely from directory names or cause duplicate runtime implementations.
 - Add Matrix and Email channel plugins that follow the channel plugin playbook.
-- Grow a Krabbverse gallery where owners publish and import Krabfile setups.
+- Grow a Krabbverse gallery where owners publish and import Krabbfile setups.
   Strip secrets before publishing, preview requested capabilities before import,
   and let maintainers review or remove reported setups.
 
@@ -916,7 +916,7 @@ and multiple machines, without making distributed infrastructure mandatory.
   tasks by requirement or affinity, and keep their tasks safe while a node is offline.
 - Match tasks to eligible agents by stated requirements, filtered deterministically
   by grants, health, load, and budget, and explain when no agent fits.
-- Apply a Krabfile as desired state: preview the changes, apply idempotently, report
+- Apply a Krabbfile as desired state: preview the changes, apply idempotently, report
   drift, roll back a failed apply, and keep secrets as references.
 - Support consistent backup/export and verified restore or relocation of an agent,
   including identity, configuration, grants, history, and artifacts. Rebind platform
