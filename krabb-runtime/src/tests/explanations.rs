@@ -1,3 +1,4 @@
+use super::PATIENCE;
 use super::approvals::approving_channels;
 use crate::*;
 use std::fs;
@@ -123,7 +124,7 @@ for line in sys.stdin:
         };
 
         let (result, (text, pending)) =
-            tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(operation, review) })
+            tokio::time::timeout(PATIENCE, async { tokio::join!(operation, review) })
                 .await
                 .unwrap();
 

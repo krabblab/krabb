@@ -21,7 +21,7 @@ async fn loads_channel_and_model_during_bridge() {
     let completed_sessions = Arc::clone(&sessions);
 
     let notifier = tokio::spawn(async move {
-        let completed = tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        let completed = tokio::time::timeout(PATIENCE, async {
             loop {
                 let has_reply = completed_sessions
                     .lock()
@@ -67,11 +67,7 @@ async fn loads_channel_and_model_during_bridge() {
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     plugins.insert(Live::new(channel)).await;
     plugins.insert(Live::new(provider)).await;
-    tokio::time::timeout(std::time::Duration::from_secs(10), bridge)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
+    tokio::time::timeout(PATIENCE, bridge).await.unwrap().unwrap().unwrap();
 
     notifier.await.unwrap();
 
@@ -190,7 +186,7 @@ async fn runs_a_tool_turn_before_replying() {
     let completed_sessions = Arc::clone(&sessions);
 
     let notifier = tokio::spawn(async move {
-        let completed = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        let completed = tokio::time::timeout(PATIENCE, async {
             loop {
                 let completed = completed_sessions
                     .lock()
@@ -567,7 +563,7 @@ async fn prompts_for_signed_approval_before_mutating_tools() {
     // which slow runners take seconds over, and a passing run still ends as soon as it is done.
     // The bridge's limit outlasts this one, so a slow run stops cleanly before it.
     let notifier = tokio::spawn(async move {
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = tokio::time::Instant::now() + PATIENCE;
         let mut finished = false;
 
         while tokio::time::Instant::now() < deadline {
@@ -588,7 +584,7 @@ async fn prompts_for_signed_approval_before_mutating_tools() {
     });
 
     tokio::time::timeout(
-        std::time::Duration::from_secs(45),
+        PATIENCE,
         super::super::bridge(
             &plugins,
             "telegram",
@@ -613,7 +609,7 @@ async fn prompts_for_signed_approval_before_mutating_tools() {
     .unwrap()
     .unwrap();
 
-    assert!(notifier.await.unwrap(), "The approval did not finish within 30 seconds.");
+    assert!(notifier.await.unwrap(), "The approval did not finish in time.");
     assert!(marker.is_file());
 
     {
@@ -732,8 +728,7 @@ for line in sys.stdin:
 
     drop(busy);
 
-    let discovered =
-        tokio::time::timeout(std::time::Duration::from_secs(2), discovery).await.unwrap().unwrap();
+    let discovered = tokio::time::timeout(PATIENCE, discovery).await.unwrap().unwrap();
 
     assert_eq!(discovered.owners["browser_open"], "browser");
 
@@ -798,7 +793,7 @@ for line in sys.stdin:
         &mut failed,
     ));
 
-    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+    tokio::time::timeout(PATIENCE, async {
         loop {
             tokio::select! {
                 result = &mut first => panic!("first call finished early: {result:?}"),
@@ -848,10 +843,9 @@ for line in sys.stdin:
     assert!(tokio::time::timeout(std::time::Duration::from_millis(20), &mut queued).await.is_err());
 
     fs::write(root.join("release"), "").unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(3), finished).await.unwrap().unwrap();
+    tokio::time::timeout(PATIENCE, finished).await.unwrap().unwrap();
 
-    let result =
-        tokio::time::timeout(std::time::Duration::from_secs(3), queued).await.unwrap().unwrap();
+    let result = tokio::time::timeout(PATIENCE, queued).await.unwrap().unwrap();
 
     assert_eq!(super::super::tool_result_text(&result), "second");
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::tests::PATIENCE;
 use std::fs;
 
 #[test]
@@ -51,7 +52,7 @@ async fn set(state: &State, assignment: &str) {
 async fn turn(state: &State, number: usize, expected: &str) {
     fs::write(state.home.join("next"), number.to_string()).unwrap();
 
-    timeout(Duration::from_secs(5), async {
+    timeout(PATIENCE, async {
         loop {
             let complete =
                 state.sessions.lock().unwrap().sessions.get("telegram-7").is_some_and(|session| {
@@ -183,8 +184,8 @@ for line in sys.stdin:
     turn(&state, 5, "second:latest").await;
 
     state.stop.signal();
-    timeout(Duration::from_secs(5), bridge).await.unwrap().unwrap().unwrap();
-    timeout(Duration::from_secs(5), server).await.unwrap().unwrap().unwrap();
+    timeout(PATIENCE, bridge).await.unwrap().unwrap().unwrap();
+    timeout(PATIENCE, server).await.unwrap().unwrap().unwrap();
     crate::tests::stop_registry(&state.plugins).await;
     fs::remove_dir_all(&state.home).unwrap();
 }

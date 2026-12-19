@@ -348,7 +348,7 @@ async fn shutdown_signal_remains_visible_to_later_waiters() {
     let stop = Stop::new();
 
     stop.signal();
-    tokio::time::timeout(std::time::Duration::from_secs(1), stop.notified()).await.unwrap();
+    tokio::time::timeout(PATIENCE, stop.notified()).await.unwrap();
 }
 
 #[test]

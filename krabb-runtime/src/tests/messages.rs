@@ -638,7 +638,7 @@ done
     });
 
     tokio::time::timeout(
-        Duration::from_secs(4),
+        PATIENCE,
         super::super::bridge_with_media(
             &plugins,
             "telegram",

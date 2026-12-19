@@ -1,3 +1,4 @@
+use super::PATIENCE;
 use crate::*;
 use serde_json::json;
 use std::fs;
@@ -370,7 +371,7 @@ for line in sys.stdin:
         let mut failed = None;
 
         let reply = tokio::time::timeout(
-            Duration::from_secs(5),
+            PATIENCE,
             answer(
                 &provider,
                 &fixture.plugins,
@@ -543,7 +544,7 @@ for line in sys.stdin:
     let mut failed = None;
 
     let reply = tokio::time::timeout(
-        Duration::from_secs(5),
+        PATIENCE,
         answer(
             &provider,
             &fixture.plugins,

@@ -128,7 +128,7 @@ async fn busy_channel_intake_delivers_status_and_preserves_new_questions() {
     let saved = Arc::clone(&sessions);
 
     let monitor = tokio::spawn(async move {
-        tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::time::timeout(PATIENCE, async {
             loop {
                 if requests(&observed).iter().any(|request| {
                     request["method"] == "send"
@@ -169,7 +169,7 @@ async fn busy_channel_intake_delivers_status_and_preserves_new_questions() {
     });
 
     tokio::time::timeout(
-        Duration::from_secs(7),
+        PATIENCE,
         crate::bridge(
             &plugins,
             "telegram",
@@ -258,7 +258,7 @@ async fn a_busy_channel_pauses_the_report_and_answers_the_next_question_once() {
     };
 
     let monitor = tokio::spawn(async move {
-        tokio::time::timeout(Duration::from_secs(30), async {
+        tokio::time::timeout(PATIENCE, async {
             loop {
                 let running = saved
                     .lock()
@@ -297,7 +297,7 @@ async fn a_busy_channel_pauses_the_report_and_answers_the_next_question_once() {
     });
 
     tokio::time::timeout(
-        Duration::from_secs(35),
+        PATIENCE,
         crate::bridge(
             &plugins,
             "telegram",
@@ -396,7 +396,7 @@ async fn a_failed_poll_during_a_turn_does_not_stop_channel_intake() {
     };
 
     let monitor = tokio::spawn(async move {
-        tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::time::timeout(PATIENCE, async {
             while !sent(&observed, "running") {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
@@ -414,7 +414,7 @@ async fn a_failed_poll_during_a_turn_does_not_stop_channel_intake() {
     });
 
     tokio::time::timeout(
-        Duration::from_secs(10),
+        PATIENCE,
         crate::bridge(
             &plugins,
             "telegram",
@@ -459,7 +459,7 @@ async fn controls_and_delivery_remain_available_when_the_intelligence_provider_i
     let observed = root.clone();
 
     let monitor = tokio::spawn(async move {
-        tokio::time::timeout(Duration::from_secs(4), async {
+        tokio::time::timeout(PATIENCE, async {
             loop {
                 if requests(&observed).iter().any(|request| request["method"] == "send") {
                     signal.signal();
@@ -474,7 +474,7 @@ async fn controls_and_delivery_remain_available_when_the_intelligence_provider_i
     });
 
     tokio::time::timeout(
-        Duration::from_secs(5),
+        PATIENCE,
         crate::bridge(
             &plugins,
             "telegram",
@@ -586,7 +586,7 @@ async fn channel_turns_type_and_do_not_replay_model_rejections() {
     let signal = Arc::clone(&stop);
 
     let monitor = tokio::spawn(async move {
-        tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::time::timeout(PATIENCE, async {
             loop {
                 if requests(&monitor_root).iter().filter(|value| value["method"] == "send").count()
                     >= 2
@@ -604,7 +604,7 @@ async fn channel_turns_type_and_do_not_replay_model_rejections() {
     });
 
     tokio::time::timeout(
-        Duration::from_secs(10),
+        PATIENCE,
         crate::bridge(
             &plugins,
             "telegram",
@@ -683,7 +683,7 @@ async fn local_context_rejection_sends_once_per_message_without_restarting_or_re
     let signal = Arc::clone(&stop);
 
     let monitor = tokio::spawn(async move {
-        tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::time::timeout(PATIENCE, async {
             while requests(&monitor_root).iter().filter(|item| item["method"] == "send").count() < 2
             {
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -941,7 +941,7 @@ async fn simultaneous_channels_route_providers_and_claim_deliveries_once() {
         plugins.insert(Live::new(concurrent_plugin(&root, id, "model", peer).await)).await;
     }
 
-    let completed = tokio::time::timeout(Duration::from_secs(10), async {
+    let completed = tokio::time::timeout(PATIENCE, async {
         loop {
             if concurrent_requests(&root, "telegram", "send").len() == 2
                 && concurrent_requests(&root, "discord", "send").len() == 1
@@ -967,7 +967,7 @@ async fn simultaneous_channels_route_providers_and_claim_deliveries_once() {
     tokio::time::sleep(Duration::from_millis(600)).await;
     stop.signal();
 
-    tokio::time::timeout(Duration::from_secs(5), worker).await.unwrap().unwrap().unwrap();
+    tokio::time::timeout(PATIENCE, worker).await.unwrap().unwrap().unwrap();
     stop_registry(&plugins).await;
     completed.unwrap();
 
@@ -1029,7 +1029,7 @@ async fn stalled_channel_and_missing_provider_do_not_block_other_channels_or_shu
         approvals: Arc::new(crate::AsyncMutex::new(crate::approval::Gate::new().unwrap())),
     }));
 
-    let completed = tokio::time::timeout(Duration::from_secs(5), async {
+    let completed = tokio::time::timeout(PATIENCE, async {
         loop {
             if !concurrent_requests(&root, "telegram", "send").is_empty()
                 && root.join("discord.polling").is_file()
@@ -1044,7 +1044,7 @@ async fn stalled_channel_and_missing_provider_do_not_block_other_channels_or_shu
 
     stop.signal();
 
-    tokio::time::timeout(Duration::from_secs(3), worker).await.unwrap().unwrap().unwrap();
+    tokio::time::timeout(PATIENCE, worker).await.unwrap().unwrap().unwrap();
     stop_registry(&plugins).await;
     completed.unwrap();
 
@@ -1162,7 +1162,7 @@ async fn workspace_failure_worker() {
     let observed = root.clone();
 
     let monitor = tokio::spawn(async move {
-        tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::time::timeout(PATIENCE, async {
             loop {
                 if requests(&observed).iter().filter(|request| request["method"] == "send").count()
                     >= 2
@@ -1188,7 +1188,7 @@ async fn workspace_failure_worker() {
     }
 
     tokio::time::timeout(
-        Duration::from_secs(10),
+        PATIENCE,
         crate::bridge(
             &plugins,
             "telegram",

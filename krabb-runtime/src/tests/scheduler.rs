@@ -374,22 +374,18 @@ async fn scheduled_workspace_locks_serialize_shared_paths_only() {
         .is_err()
     );
 
-    let other = tokio::time::timeout(
-        std::time::Duration::from_millis(20),
-        super::super::lock_workspace(&locks, root.join("other")),
-    )
-    .await
-    .expect("a different workspace should remain available");
+    let other =
+        tokio::time::timeout(PATIENCE, super::super::lock_workspace(&locks, root.join("other")))
+            .await
+            .expect("a different workspace should remain available");
 
     drop(first);
     drop(other);
 
-    let second = tokio::time::timeout(
-        std::time::Duration::from_secs(1),
-        super::super::lock_workspace(&locks, root.join("shared")),
-    )
-    .await
-    .expect("the shared workspace should become available after release");
+    let second =
+        tokio::time::timeout(PATIENCE, super::super::lock_workspace(&locks, root.join("shared")))
+            .await
+            .expect("the shared workspace should become available after release");
 
     drop(second);
 
@@ -507,7 +503,7 @@ done
     let overlap_for_signal = overlap.clone();
 
     let notifier = tokio::spawn(async move {
-        let completed = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let completed = tokio::time::timeout(PATIENCE, async {
             loop {
                 if overlap_for_signal.is_file()
                     && log_dir.join("slow-task-42.jsonl").is_file()
@@ -660,7 +656,7 @@ done
     let observed_sessions = Arc::clone(&sessions);
 
     let notifier = tokio::spawn(async move {
-        let completed = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let completed = tokio::time::timeout(PATIENCE, async {
                 loop {
                     let reported = observed_sessions
                         .lock()

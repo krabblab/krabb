@@ -40,7 +40,7 @@ async fn injects_only_the_current_conversations_bounded_memory_index() {
     let mut call = 4;
 
     tokio::time::timeout(
-        Duration::from_secs(2),
+        PATIENCE,
         append_memory_context(&plugins, &mut messages, "provider:telegram:dm:42", &mut call),
     )
     .await
@@ -70,7 +70,7 @@ async fn injects_only_the_current_conversations_bounded_memory_index() {
     let mut tui_call = 4;
 
     tokio::time::timeout(
-        Duration::from_secs(2),
+        PATIENCE,
         append_memory_context(
             &plugins,
             &mut tui_messages,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::tests::PATIENCE;
 use crate::{Cli, Command, DeliveryCli, DeliveryCommand, PluginCommand};
 use clap::Parser;
 use std::os::unix::fs::PermissionsExt;
@@ -228,7 +229,7 @@ async fn live_controls_wait_for_work_and_preserve_installation_and_deliveries() 
         let home = state.home.clone();
         let request = tokio::spawn(async move { call(home, method, params).await });
 
-        timeout(Duration::from_secs(2), async {
+        timeout(PATIENCE, async {
             while state.plugins.lifecycle.try_read().is_ok() {
                 tokio::task::yield_now().await;
             }
@@ -239,7 +240,7 @@ async fn live_controls_wait_for_work_and_preserve_installation_and_deliveries() 
         assert!(!request.is_finished());
         assert_eq!(state.sessions.lock().unwrap().outbox.len(), 2);
         drop(work);
-        timeout(Duration::from_secs(2), request).await.unwrap().unwrap().unwrap();
+        timeout(PATIENCE, request).await.unwrap().unwrap().unwrap();
     }
 
     assert!(state.plugins.get("tools").await.is_none());
@@ -348,7 +349,7 @@ for line in sys.stdin:
             .unwrap();
         });
 
-        timeout(Duration::from_secs(8), async {
+        timeout(PATIENCE, async {
             while !state.home.join("restarting").exists() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
@@ -366,19 +367,16 @@ for line in sys.stdin:
         if matches!(&removed, Ok(Ok(_))) {
             install(&state.home, "tools", "tool");
 
-            let loaded = timeout(
-                Duration::from_secs(2),
-                call(&state.home, "plugin.load", json!({"id": "tools"})),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-
-            let active =
-                timeout(Duration::from_secs(2), call(&state.home, "plugin.active", json!({})))
+            let loaded =
+                timeout(PATIENCE, call(&state.home, "plugin.load", json!({"id": "tools"})))
                     .await
                     .unwrap()
                     .unwrap();
+
+            let active = timeout(PATIENCE, call(&state.home, "plugin.active", json!({})))
+                .await
+                .unwrap()
+                .unwrap();
 
             assert_eq!(loaded["loaded"], true);
             assert!(!active["items"].as_array().unwrap().contains(&json!("telegram")));
@@ -386,7 +384,7 @@ for line in sys.stdin:
         }
 
         state.stop.signal();
-        timeout(Duration::from_secs(2), bridge).await.unwrap().unwrap();
+        timeout(PATIENCE, bridge).await.unwrap().unwrap();
         server.await.unwrap().unwrap();
 
         for (_, plugin) in state.plugins.all().await {

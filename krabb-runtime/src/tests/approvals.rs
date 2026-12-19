@@ -1,3 +1,4 @@
+use super::PATIENCE;
 use crate::*;
 use std::fs;
 
@@ -168,11 +169,10 @@ for line in sys.stdin:
                 true
             };
 
-            let (result, prompted) = tokio::time::timeout(Duration::from_secs(5), async {
-                tokio::join!(operation, review)
-            })
-            .await
-            .unwrap();
+            let (result, prompted) =
+                tokio::time::timeout(PATIENCE, async { tokio::join!(operation, review) })
+                    .await
+                    .unwrap();
             let dispatched = root.join("dispatch.json").exists();
             let sentinel = root.join("sentinel").exists();
 
@@ -502,11 +502,10 @@ for line in sys.stdin:
                     true
                 };
 
-                let (result, prompted) = tokio::time::timeout(Duration::from_secs(5), async {
-                    tokio::join!(operation, review)
-                })
-                .await
-                .unwrap();
+                let (result, prompted) =
+                    tokio::time::timeout(PATIENCE, async { tokio::join!(operation, review) })
+                        .await
+                        .unwrap();
                 let rejected =
                     mode == ApprovalMode::Off || (mode == ApprovalMode::Prompt && *oversized);
                 let dispatched = root.join("dispatch.json").exists();
@@ -1106,7 +1105,7 @@ for line in sys.stdin:
         };
 
         let (result, prompted) =
-            tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(operation, review) })
+            tokio::time::timeout(PATIENCE, async { tokio::join!(operation, review) })
                 .await
                 .unwrap();
 

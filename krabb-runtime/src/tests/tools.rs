@@ -306,7 +306,7 @@ done
     let signal = Arc::clone(&stop);
 
     let notifier = tokio::spawn(async move {
-        let started = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        let started = tokio::time::timeout(PATIENCE, async {
             while !tool_started.exists() {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
@@ -325,7 +325,7 @@ done
     let drain = tokio::spawn(async move { while events.recv().await.is_some() {} });
 
     let result = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
+        PATIENCE,
         answer(
             &provider,
             &plugins,
@@ -473,7 +473,7 @@ async fn retries_failed_channel_delivery_and_resets_status() {
     });
 
     tokio::time::timeout(
-        std::time::Duration::from_secs(3),
+        PATIENCE,
         super::super::bridge(
             &plugins,
             "telegram",

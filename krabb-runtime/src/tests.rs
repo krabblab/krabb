@@ -6,7 +6,7 @@ mod krabfile;
 /// How long a test waits for an event before it fails. Coverage instrumentation and loaded CI
 /// runners slow processes down many times over, so this only bounds a hang: every wait ends as
 /// soon as its event happens, so a generous bound costs nothing when the code works.
-const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
+pub(crate) const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[cfg(unix)]
 mod git;
