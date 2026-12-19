@@ -1,5 +1,6 @@
 use super::record::{Hold, Kind};
 use super::*;
+use crate::tests::PATIENCE;
 
 fn home(label: &str) -> PathBuf {
     let root = crate::tests::test_root(label);
@@ -300,7 +301,7 @@ async fn a_stop_never_waits_for_a_release_check() {
     inside.await.unwrap();
     stop.signal();
 
-    let stopped = tokio::time::timeout(Duration::from_secs(1), looping).await;
+    let stopped = tokio::time::timeout(PATIENCE, looping).await;
 
     // The held pass must end before the runtime can shut down.
     drop(release);

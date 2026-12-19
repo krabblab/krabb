@@ -387,6 +387,7 @@ async fn remove_stale(path: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::PATIENCE;
 
     #[cfg(unix)]
     #[tokio::test]
@@ -401,7 +402,7 @@ mod tests {
             .unwrap();
 
         assert!(sent.success());
-        tokio::time::timeout(Duration::from_secs(10), stop.notified()).await.unwrap();
+        tokio::time::timeout(PATIENCE, stop.notified()).await.unwrap();
     }
 
     #[tokio::test(start_paused = true)]
