@@ -1,3 +1,4 @@
+use crate::tests::PATIENCE;
 use crate::*;
 use std::fs;
 
@@ -204,23 +205,17 @@ for line in sys.stdin:
 
 #[tokio::test]
 async fn ordinary_commit_rolls_back_publication_failure_before_acknowledging() {
-    tokio::time::timeout(Duration::from_secs(15), publication_failure(false, false, Some(8)))
-        .await
-        .unwrap();
+    tokio::time::timeout(PATIENCE, publication_failure(false, false, Some(8))).await.unwrap();
 }
 
 #[tokio::test]
 async fn retained_commit_rolls_back_publication_failure_before_acknowledging() {
-    tokio::time::timeout(Duration::from_secs(15), publication_failure(true, false, Some(8)))
-        .await
-        .unwrap();
+    tokio::time::timeout(PATIENCE, publication_failure(true, false, Some(8))).await.unwrap();
 }
 
 #[tokio::test]
 async fn acknowledged_replay_preserves_durable_state_when_publication_fails() {
     for offset in [None, Some(2)] {
-        tokio::time::timeout(Duration::from_secs(15), publication_failure(false, true, offset))
-            .await
-            .unwrap();
+        tokio::time::timeout(PATIENCE, publication_failure(false, true, offset)).await.unwrap();
     }
 }

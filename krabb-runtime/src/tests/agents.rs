@@ -401,13 +401,13 @@ done
         events,
     ));
 
-    assert!(tokio::time::timeout(Duration::from_secs(2), received.recv()).await.unwrap().is_some());
+    assert!(tokio::time::timeout(PATIENCE, received.recv()).await.unwrap().is_some());
 
     stream.abort();
 
     assert!(stream.await.unwrap_err().is_cancelled());
 
-    tokio::time::timeout(Duration::from_secs(3), async {
+    tokio::time::timeout(PATIENCE, async {
         loop {
             if fs::read_to_string(&marker).is_ok_and(|starts| starts.lines().count() >= 2) {
                 break;

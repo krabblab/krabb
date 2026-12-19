@@ -124,11 +124,10 @@ done
                     assert_eq!(gate.resolve_local(&pending[0].id, true), Some(true));
                 };
 
-                let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                    tokio::join!(operation, review)
-                })
-                .await
-                .unwrap();
+                let (result, ()) =
+                    tokio::time::timeout(PATIENCE, async { tokio::join!(operation, review) })
+                        .await
+                        .unwrap();
 
                 let recorded = fs::read_to_string(&calls).unwrap();
 
@@ -302,11 +301,10 @@ done
             assert_eq!(gate.resolve_local(&pending[0].id, decision), Some(decision));
         };
 
-        let (output, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            tokio::join!(operation, review)
-        })
-        .await
-        .unwrap();
+        let (output, ()) =
+            tokio::time::timeout(PATIENCE, async { tokio::join!(operation, review) })
+                .await
+                .unwrap();
 
         if decision {
             let output = output.unwrap();

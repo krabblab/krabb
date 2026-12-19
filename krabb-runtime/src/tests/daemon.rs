@@ -289,7 +289,9 @@ async fn serves_a_temporary_daemon() {
 
     let mut ready = false;
 
-    for _ in 0..100 {
+    let deadline = tokio::time::Instant::now() + PATIENCE;
+
+    while tokio::time::Instant::now() < deadline {
         if root.join("run/ipc.port").is_file() {
             ready = true;
             break;
@@ -303,7 +305,7 @@ async fn serves_a_temporary_daemon() {
     ready_rx.await.unwrap();
     stop.signal();
 
-    tokio::time::timeout(std::time::Duration::from_secs(2), task).await.unwrap().unwrap().unwrap();
+    tokio::time::timeout(PATIENCE, task).await.unwrap().unwrap().unwrap();
 
     assert!(!root.join("ipc.port").exists());
     assert!(!root.join("ipc.token").exists());
@@ -376,7 +378,9 @@ async fn starts_configured_plugins_and_stops_cleanly() {
         "stale daemon credentials must stay unpublished while plugins are loading"
     );
 
-    for _ in 0..100 {
+    let deadline = tokio::time::Instant::now() + PATIENCE;
+
+    while tokio::time::Instant::now() < deadline {
         if root.join("run/ipc.port").is_file() {
             break;
         }
@@ -404,7 +408,7 @@ async fn starts_configured_plugins_and_stops_cleanly() {
         panic!("IPC shutdown failed: {error}; daemon: {result:?}");
     }
 
-    tokio::time::timeout(std::time::Duration::from_secs(2), task).await.unwrap().unwrap().unwrap();
+    tokio::time::timeout(PATIENCE, task).await.unwrap().unwrap().unwrap();
 
     let _ = fs::remove_dir_all(root);
 }
@@ -487,7 +491,7 @@ for line in sys.stdin:
 
     tokio::pin!(bridge);
 
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    tokio::time::timeout(PATIENCE, async {
         loop {
             tokio::select! {
                 result = &mut bridge => panic!("bridge finished early: {result:?}"),
@@ -504,7 +508,7 @@ for line in sys.stdin:
     sessions.lock().unwrap().cancel("telegram-7").unwrap();
     cancellation.request();
 
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    tokio::time::timeout(PATIENCE, async {
         tokio::select! {
             result = &mut bridge => panic!("bridge finished early: {result:?}"),
 
@@ -522,7 +526,7 @@ for line in sys.stdin:
     }
 
     stop.signal();
-    tokio::time::timeout(std::time::Duration::from_secs(5), bridge).await.unwrap().unwrap();
+    tokio::time::timeout(PATIENCE, bridge).await.unwrap().unwrap();
     stop_registry(&plugins).await;
     fs::remove_dir_all(root).unwrap();
 }
@@ -644,11 +648,7 @@ done
 
     let stored = watcher.await.unwrap();
 
-    tokio::time::timeout(std::time::Duration::from_secs(10), bridge)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
+    tokio::time::timeout(PATIENCE, bridge).await.unwrap().unwrap().unwrap();
 
     stop_registry(&plugins).await;
 

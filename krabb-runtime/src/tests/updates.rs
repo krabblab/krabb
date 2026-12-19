@@ -1,3 +1,4 @@
+use crate::tests::PATIENCE;
 use crate::*;
 use std::fs;
 
@@ -33,10 +34,7 @@ async fn progress_precedes_lifecycle_waits_and_keeps_json_silent() {
                 }
             }
 
-            let output = tokio::time::timeout(Duration::from_secs(30), command.output())
-                .await
-                .unwrap()
-                .unwrap();
+            let output = tokio::time::timeout(PATIENCE, command.output()).await.unwrap().unwrap();
             let stderr = String::from_utf8(output.stderr).unwrap();
 
             assert!(output.status.success(), "{stderr}");
