@@ -214,7 +214,6 @@ pub fn save(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> io::Result<()>
     result
 }
 
-/// The file a saving process holds locked while its transaction for PATH is in progress.
 /// Copies FROM into a new private BACKUP. Unlike `fs::copy`, it never writes through a file or
 /// link already at BACKUP, and it removes a partial copy, which recovery would not clean up.
 fn copy_aside(from: &Path, backup: &Path) -> io::Result<()> {
@@ -241,6 +240,7 @@ fn copy_aside(from: &Path, backup: &Path) -> io::Result<()> {
     copied
 }
 
+/// The file a saving process holds locked while its transaction for PATH is in progress.
 fn live(path: &Path, stamp: impl std::fmt::Display) -> std::path::PathBuf {
     path.with_file_name(format!(".{}.live-{}", name(path), stamp))
 }

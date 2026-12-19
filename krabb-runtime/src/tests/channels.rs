@@ -964,7 +964,15 @@ async fn simultaneous_channels_route_providers_and_claim_deliveries_once() {
     let polls = concurrent_requests(&root, "discord", "poll").len();
 
     plugins.insert(Live::new(concurrent_plugin(&root, "telegram", "channel", "").await)).await;
-    tokio::time::sleep(Duration::from_millis(600)).await;
+
+    tokio::time::timeout(PATIENCE, async {
+        while concurrent_requests(&root, "discord", "poll").len() <= polls {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+
     stop.signal();
 
     tokio::time::timeout(PATIENCE, worker).await.unwrap().unwrap().unwrap();
