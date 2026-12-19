@@ -105,6 +105,9 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
+    # The badge is cosmetic, so failing to publish it never holds back the release.
+    continue-on-error: true
+
     permissions:
       contents: write
 
@@ -131,7 +134,15 @@ jobs:
             -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -qm 'ci: coverage badge'
           remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          git push -qf "$remote" badges
+
+          # A dropped connection can land a push the runner never hears about, and the next
+          # attempt then meets a ref that moved under it, so each attempt simply pushes again.
+          for attempt in 1 2 3 4 5; do
+            git push -qf "$remote" badges && exit 0
+            sleep $((attempt * 5))
+          done
+
+          exit 1
 
   integration:
     name: Integration
