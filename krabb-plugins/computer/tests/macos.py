@@ -186,32 +186,79 @@ def steady():
     raise AssertionError("The isolated desktop never stopped changing on its own.")
 
 
+class RunnerProblem(Exception):
+    """The runner could not bring up a desktop session, which says nothing about the plugin."""
+
+
+# Errors the plugin reports when the runner's Screen Sharing session falls over, which it asks
+# the caller to answer by opening the desktop again.
+REOPEN = "must be opened again"
+ATTEMPTS = 3
+
+
+def open_desktop():
+    """Opens the isolated desktop and waits for it to draw, reopening it when the runner's
+    session falls over, and returns its dimensions."""
+
+    global session_id
+
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            # Logging a fresh account in through Screen Sharing takes several steps of up to 30
+            # seconds each in the plugin, so the default wait would give up while it is in time.
+            opened = call("computer_open", patience=120)
+            session_id = opened["session_id"]
+
+            assert opened["mode"] == "isolated", opened
+
+            dimensions = call("computer_displays", {"session_id": session_id})
+
+            assert dimensions["width"] > 0 and dimensions["height"] > 0, dimensions
+
+            print(
+                f"The isolated desktop is {dimensions['width']}x{dimensions['height']}.", flush=True
+            )
+
+            # A fresh account takes one to two minutes to draw its first desktop on CI runners.
+            deadline = time.monotonic() + 240
+
+            while (share := lit(screenshot())) < 0.2:
+                print(f"The desktop is {share:.0%} lit.", flush=True)
+
+                if time.monotonic() > deadline:
+                    raise RunnerProblem("The dedicated account's session never drew its desktop.")
+
+                time.sleep(2)
+
+            return dimensions
+        except RuntimeError as error:
+            if REOPEN not in str(error):
+                raise
+
+            problem = error
+        except (RunnerProblem, TimeoutError) as error:
+            problem = error
+
+        print(f"Attempt {attempt} of {ATTEMPTS} to open the desktop failed: {problem}", flush=True)
+
+        if session_id:
+            try:
+                call("computer_close", {"session_id": session_id}, allow_error=True)
+            except TimeoutError:
+                pass
+
+            session_id = None
+
+        if attempt == ATTEMPTS:
+            raise RunnerProblem(str(problem)) from problem
+
+        time.sleep(10)
+
+
 try:
     call("hello", host=False)
 
-    # Logging a fresh account in through Screen Sharing takes several steps of up to 30 seconds
-    # each in the plugin, so the default wait would give up while the plugin is still in time.
-    opened = call("computer_open", patience=120)
-    session_id = opened["session_id"]
-
-    assert opened["mode"] == "isolated", opened
-
-    dimensions = call("computer_displays", {"session_id": session_id})
-
-    assert dimensions["width"] > 0 and dimensions["height"] > 0, dimensions
-
-    print(f"The isolated desktop is {dimensions['width']}x{dimensions['height']}.", flush=True)
-
-    # A fresh account takes one to two minutes to draw its first desktop on CI runners.
-    deadline = time.monotonic() + 240
-
-    while (share := lit(screenshot())) < 0.2:
-        print(f"The desktop is {share:.0%} lit.", flush=True)
-
-        if time.monotonic() > deadline:
-            raise AssertionError("The dedicated account's session never drew its desktop.")
-
-        time.sleep(2)
+    dimensions = open_desktop()
 
     if os.environ.get("KRABB_COMPUTER_STARTUP"):
         program = os.path.basename(os.environ["KRABB_COMPUTER_STARTUP"])
@@ -255,6 +302,10 @@ try:
     session_id = None
 
     print("Isolated macOS desktop integration passed.")
+except RunnerProblem as problem:
+    # A distinct annotation tells a broken runner apart from a broken plugin at a glance.
+    print(f"::error title=Runner problem::{problem}", flush=True)
+    raise
 finally:
     if session_id:
         try:
