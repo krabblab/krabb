@@ -176,11 +176,12 @@ pub fn save(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> io::Result<()>
 
         write_journal(&journal, &transaction)?;
 
-        // A hard link keeps the previous file in place, so the rename below replaces it in
-        // one step and readers never find the file missing. Without links, it moves aside.
+        // The backup is a hard link, or a copy where linking fails, so the previous file stays
+        // in place until the rename below replaces it in one step. Moving it aside instead
+        // would let readers find it missing, and Windows can refuse a link while one reads.
         if matches!(fs::symlink_metadata(path), Ok(metadata) if metadata.is_file()) {
             if fs::hard_link(path, &backup).is_err() {
-                fs::rename(path, &backup)?;
+                fs::copy(path, &backup)?;
             }
 
             transaction.phase = "backed_up".into();
