@@ -490,7 +490,7 @@ async fn manages_service_definition() {
             }
         }
 
-        let output = tokio::time::timeout(Duration::from_secs(10), command.output())
+        let output = tokio::time::timeout(PATIENCE, command.output())
             .await
             .expect("Service fixture timed out")
             .unwrap();

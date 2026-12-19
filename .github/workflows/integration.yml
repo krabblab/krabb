@@ -318,7 +318,8 @@ jobs:
       inputs.packages == '' ||
       contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-computer')
     runs-on: macos-15
-    timeout-minutes: 40
+    # The test reopens the desktop up to three times when the runner's session falls over.
+    timeout-minutes: 50
 
     env:
       COMPUTER: "true"

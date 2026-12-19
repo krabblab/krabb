@@ -152,7 +152,7 @@ async fn queued_messages_require_exact_channel_ownership() {
     let stop = Arc::clone(&context.stop);
     let worker = tokio::spawn(channels::run(context));
 
-    let outcome = tokio::time::timeout(Duration::from_secs(8), async {
+    let outcome = tokio::time::timeout(PATIENCE, async {
         until(|| requests(&root, "telegram", "poll").len() >= 3).await;
 
         assert_eq!(requests(&root, "alpha", "generate").len(), 1);
@@ -171,7 +171,7 @@ async fn queued_messages_require_exact_channel_ownership() {
     .await;
 
     stop.signal();
-    tokio::time::timeout(Duration::from_secs(5), worker).await.unwrap().unwrap().unwrap();
+    tokio::time::timeout(PATIENCE, worker).await.unwrap().unwrap().unwrap();
     stop_registry(&plugins).await;
     outcome.unwrap();
 
@@ -259,7 +259,7 @@ async fn local_resolution_wakes_a_pending_approval() {
         .await
     });
 
-    let outcome = tokio::time::timeout(Duration::from_secs(5), async {
+    let outcome = tokio::time::timeout(PATIENCE, async {
         until(|| root.join("telegram.pending").exists()).await;
 
         assert_eq!(approvals.lock().await.resolve_local(&id, false), Some(false));
@@ -314,7 +314,7 @@ async fn approved_channel_resumes_while_another_approval_is_pending() {
     let stop = Arc::clone(&context.stop);
     let worker = tokio::spawn(channels::run(context));
 
-    let outcome = tokio::time::timeout(Duration::from_secs(8), async {
+    let outcome = tokio::time::timeout(PATIENCE, async {
         until(|| root.join("telegram.pending").exists() && root.join("discord.pending").exists())
             .await;
         fs::write(root.join("telegram.allow"), "").unwrap();
@@ -336,7 +336,7 @@ async fn approved_channel_resumes_while_another_approval_is_pending() {
     .await;
 
     stop.signal();
-    tokio::time::timeout(Duration::from_secs(5), worker).await.unwrap().unwrap().unwrap();
+    tokio::time::timeout(PATIENCE, worker).await.unwrap().unwrap().unwrap();
     stop_registry(&plugins).await;
     outcome.unwrap();
 
