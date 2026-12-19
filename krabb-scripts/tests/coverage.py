@@ -33,7 +33,9 @@ class Coverage(unittest.TestCase):
         self.root = Path(self.directory.name)
         self.env = dict(os.environ)
 
+        # CI sets the package selection for the real run; each test chooses its own.
         self.env.pop('LLVM_PROFILE_FILE', None)
+        self.env.pop('KRABB_COVERAGE_PACKAGES', None)
 
         self.env.update(CARGO=shutil.which('cargo') or 'cargo', CARGO_NET_OFFLINE='true',
                         CARGO_BUILD_JOBS='2', CARGO_TARGET_DIR=str(self.root / 'target'),
