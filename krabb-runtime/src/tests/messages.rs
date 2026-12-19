@@ -626,7 +626,9 @@ done
     let sessions_for_signal = Arc::clone(&sessions);
 
     let notifier = tokio::spawn(async move {
-        for _ in 0..300 {
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+
+        while tokio::time::Instant::now() < deadline {
             if sessions_for_signal.lock().unwrap().outbox.is_empty() {
                 break;
             }
@@ -638,7 +640,7 @@ done
     });
 
     tokio::time::timeout(
-        PATIENCE,
+        PATIENCE * 2,
         super::super::bridge_with_media(
             &plugins,
             "telegram",

@@ -1,5 +1,5 @@
-use super::PATIENCE;
 use super::approvals::approving_channels;
+use crate::tests::PATIENCE;
 use crate::*;
 use std::fs;
 

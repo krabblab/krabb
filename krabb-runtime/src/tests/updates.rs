@@ -1,4 +1,4 @@
-use super::PATIENCE;
+use crate::tests::PATIENCE;
 use crate::*;
 use std::fs;
 

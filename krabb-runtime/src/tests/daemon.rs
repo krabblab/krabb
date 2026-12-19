@@ -275,7 +275,9 @@ async fn serves_a_temporary_daemon() {
 
     let mut ready = false;
 
-    for _ in 0..100 {
+    let deadline = tokio::time::Instant::now() + PATIENCE;
+
+    while tokio::time::Instant::now() < deadline {
         if root.join("run/ipc.port").is_file() {
             ready = true;
             break;
@@ -361,7 +363,9 @@ async fn starts_configured_plugins_and_stops_cleanly() {
         "stale daemon credentials must stay unpublished while plugins are loading"
     );
 
-    for _ in 0..100 {
+    let deadline = tokio::time::Instant::now() + PATIENCE;
+
+    while tokio::time::Instant::now() < deadline {
         if root.join("run/ipc.port").is_file() {
             break;
         }

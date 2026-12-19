@@ -318,7 +318,7 @@ jobs:
       inputs.packages == '' ||
       contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-computer')
     runs-on: macos-15
-    # Three attempts to bring up the desktop take up to 18 minutes on a slow runner.
+    # The test reopens the desktop up to three times when the runner's session falls over.
     timeout-minutes: 50
 
     env:

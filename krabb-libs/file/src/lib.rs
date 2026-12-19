@@ -181,7 +181,7 @@ pub fn save(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> io::Result<()>
         // would let readers find it missing, and Windows can refuse a link while one reads.
         if matches!(fs::symlink_metadata(path), Ok(metadata) if metadata.is_file()) {
             if fs::hard_link(path, &backup).is_err() {
-                fs::copy(path, &backup)?;
+                copy_aside(path, &backup)?;
             }
 
             transaction.phase = "backed_up".into();
@@ -215,6 +215,32 @@ pub fn save(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> io::Result<()>
 }
 
 /// The file a saving process holds locked while its transaction for PATH is in progress.
+/// Copies FROM into a new private BACKUP. Unlike `fs::copy`, it never writes through a file or
+/// link already at BACKUP, and it removes a partial copy, which recovery would not clean up.
+fn copy_aside(from: &Path, backup: &Path) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+
+    let mut target = options.open(backup)?;
+
+    let copied = (|| {
+        io::copy(&mut File::open(from)?, &mut target)?;
+        target.sync_all()?;
+        private(backup)
+    })();
+
+    if copied.is_err() {
+        drop(target);
+
+        let _ = fs::remove_file(backup);
+    }
+
+    copied
+}
+
 fn live(path: &Path, stamp: impl std::fmt::Display) -> std::path::PathBuf {
     path.with_file_name(format!(".{}.live-{}", name(path), stamp))
 }
@@ -1247,6 +1273,29 @@ mod tests {
 
         assert_eq!(load(&path, 32).unwrap().unwrap(), b"saved");
         assert!(!temporary.exists() && !journal.exists() && !live.exists());
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_copied_backup_never_writes_through_an_existing_file() {
+        let root = root("copy-aside");
+        let path = root.join("state.json");
+        let backup = root.join(".state.json.backup-test");
+
+        fs::write(&path, b"saved").unwrap();
+        fs::write(&backup, b"planted").unwrap();
+
+        let error = super::copy_aside(&path, &backup).unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&backup).unwrap(), b"planted");
+
+        fs::remove_file(&backup).unwrap();
+        super::copy_aside(&path, &backup).unwrap();
+
+        assert_eq!(fs::read(&backup).unwrap(), b"saved");
+        assert_eq!(fs::read(&path).unwrap(), b"saved");
 
         let _ = fs::remove_dir_all(root);
     }

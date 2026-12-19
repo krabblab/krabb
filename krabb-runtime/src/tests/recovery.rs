@@ -61,7 +61,7 @@ fn command_discovery_waits_for_metadata_recovery() {
 
     drop(guard);
 
-    let commands = receiver.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();
+    let commands = receiver.recv_timeout(PATIENCE).unwrap().unwrap();
 
     reader.join().unwrap();
 

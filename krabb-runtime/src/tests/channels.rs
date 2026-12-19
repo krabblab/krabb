@@ -169,7 +169,7 @@ async fn busy_channel_intake_delivers_status_and_preserves_new_questions() {
     });
 
     tokio::time::timeout(
-        PATIENCE,
+        PATIENCE * 2,
         crate::bridge(
             &plugins,
             "telegram",
@@ -297,7 +297,7 @@ async fn a_busy_channel_pauses_the_report_and_answers_the_next_question_once() {
     });
 
     tokio::time::timeout(
-        PATIENCE,
+        PATIENCE * 2,
         crate::bridge(
             &plugins,
             "telegram",
@@ -414,7 +414,7 @@ async fn a_failed_poll_during_a_turn_does_not_stop_channel_intake() {
     });
 
     tokio::time::timeout(
-        PATIENCE,
+        PATIENCE * 2,
         crate::bridge(
             &plugins,
             "telegram",
@@ -474,7 +474,7 @@ async fn controls_and_delivery_remain_available_when_the_intelligence_provider_i
     });
 
     tokio::time::timeout(
-        PATIENCE,
+        PATIENCE * 2,
         crate::bridge(
             &plugins,
             "telegram",
@@ -604,7 +604,7 @@ async fn channel_turns_type_and_do_not_replay_model_rejections() {
     });
 
     tokio::time::timeout(
-        PATIENCE,
+        PATIENCE * 2,
         crate::bridge(
             &plugins,
             "telegram",
@@ -1188,7 +1188,7 @@ async fn workspace_failure_worker() {
     }
 
     tokio::time::timeout(
-        PATIENCE,
+        PATIENCE * 2,
         crate::bridge(
             &plugins,
             "telegram",

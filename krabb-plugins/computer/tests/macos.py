@@ -231,23 +231,28 @@ def open_desktop():
                 time.sleep(2)
 
             return dimensions
-        except (RunnerProblem, RuntimeError) as error:
-            if isinstance(error, RuntimeError) and REOPEN not in str(error):
+        except RuntimeError as error:
+            if REOPEN not in str(error):
                 raise
 
-            print(
-                f"Attempt {attempt} of {ATTEMPTS} to open the desktop failed: {error}", flush=True
-            )
+            problem = error
+        except (RunnerProblem, TimeoutError) as error:
+            problem = error
 
-            if session_id:
+        print(f"Attempt {attempt} of {ATTEMPTS} to open the desktop failed: {problem}", flush=True)
+
+        if session_id:
+            try:
                 call("computer_close", {"session_id": session_id}, allow_error=True)
+            except TimeoutError:
+                pass
 
-                session_id = None
+            session_id = None
 
-            if attempt == ATTEMPTS:
-                raise RunnerProblem(str(error)) from error
+        if attempt == ATTEMPTS:
+            raise RunnerProblem(str(problem)) from problem
 
-            time.sleep(10)
+        time.sleep(10)
 
 
 try:

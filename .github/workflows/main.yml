@@ -139,7 +139,7 @@ jobs:
           # attempt then meets a ref that moved under it, so each attempt simply pushes again.
           for attempt in 1 2 3 4 5; do
             git push -qf "$remote" badges && exit 0
-            sleep $((attempt * 5))
+            [ "$attempt" = 5 ] || sleep $((attempt * 5))
           done
 
           exit 1

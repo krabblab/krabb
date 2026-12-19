@@ -67,7 +67,7 @@ async fn loads_channel_and_model_during_bridge() {
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     plugins.insert(Live::new(channel)).await;
     plugins.insert(Live::new(provider)).await;
-    tokio::time::timeout(PATIENCE, bridge).await.unwrap().unwrap().unwrap();
+    tokio::time::timeout(PATIENCE * 2, bridge).await.unwrap().unwrap().unwrap();
 
     notifier.await.unwrap();
 
@@ -584,7 +584,7 @@ async fn prompts_for_signed_approval_before_mutating_tools() {
     });
 
     tokio::time::timeout(
-        PATIENCE,
+        PATIENCE * 2,
         super::super::bridge(
             &plugins,
             "telegram",

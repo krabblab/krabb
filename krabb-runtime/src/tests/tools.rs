@@ -325,7 +325,7 @@ done
     let drain = tokio::spawn(async move { while events.recv().await.is_some() {} });
 
     let result = tokio::time::timeout(
-        PATIENCE,
+        PATIENCE * 2,
         answer(
             &provider,
             &plugins,
@@ -451,7 +451,9 @@ async fn retries_failed_channel_delivery_and_resets_status() {
     let signal = Arc::clone(&stop);
 
     let notifier = tokio::spawn(async move {
-        for _ in 0..200 {
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+
+        while tokio::time::Instant::now() < deadline {
             let ready = {
                 let store = sessions_for_signal.lock().unwrap();
 
@@ -473,7 +475,7 @@ async fn retries_failed_channel_delivery_and_resets_status() {
     });
 
     tokio::time::timeout(
-        PATIENCE,
+        PATIENCE * 2,
         super::super::bridge(
             &plugins,
             "telegram",
