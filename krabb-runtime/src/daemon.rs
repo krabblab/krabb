@@ -401,7 +401,7 @@ mod tests {
             .unwrap();
 
         assert!(sent.success());
-        tokio::time::timeout(Duration::from_secs(10), stop.notified()).await.unwrap();
+        tokio::time::timeout(crate::tests::PATIENCE, stop.notified()).await.unwrap();
     }
 
     #[tokio::test(start_paused = true)]
