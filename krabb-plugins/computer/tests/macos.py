@@ -241,6 +241,7 @@ def open_desktop():
 
             if session_id:
                 call("computer_close", {"session_id": session_id}, allow_error=True)
+
                 session_id = None
 
             if attempt == ATTEMPTS:
