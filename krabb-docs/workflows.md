@@ -36,6 +36,7 @@ Pending worktree cleanup is reported for the next daemon start.
 | To | Run |
 | --- | --- |
 | Move the CLI, daemon, and service to the newest release on its [channel](#release-channels), with any official plugin the new host can no longer load | `krabb update` |
+| Update from a chat, as the channel's owner | `/update`, then the code it gives |
 | Return to the kept recovery point | `krabb update --rollback` |
 | Get new plugin versions | `krabb plugin update` |
 

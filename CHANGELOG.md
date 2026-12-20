@@ -11,6 +11,7 @@ Semantic Versioning.
 - Follow one request through the logs by its task or delivery ID.
 - `krabb status` shows the latest backup, unfinished tasks, and concurrency limits.
 - Krabb can update itself in a maintenance window you choose.
+- Update Krabb from a chat with `/update`.
 - Talk to Krabb on LINE, in private chats and groups.
 - Run Krabb with Docker, Podman, Compose, or Kubernetes from the official image.
 - Install Krabb with Homebrew, Scoop, winget, the AUR, Nix, Cargo, or a `.deb` or `.rpm`.
