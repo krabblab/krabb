@@ -191,6 +191,7 @@ fn a_notice_goes_to_the_owners_private_chat_in_the_named_channel_only() {
         text: "Krabb updated itself to 9.0.0 in its window.".into(),
         at: 1,
         reported: false,
+        session: None,
     };
 
     let sessions = Mutex::new(store);
@@ -209,6 +210,49 @@ fn a_notice_goes_to_the_owners_private_chat_in_the_named_channel_only() {
     );
 
     assert!(store.outbox[0].private);
+}
+
+#[test]
+fn an_update_asked_for_in_a_conversation_answers_there_and_never_holds_the_schedule() {
+    let root = home("update-answer");
+    let mut store = state::Store::load(root.join("data/sessions/index.json")).unwrap();
+
+    for (id, chat) in [("telegram-7", "7"), ("telegram-9", "9")] {
+        store.ensure(id, "model").unwrap();
+
+        let session = store.sessions.get_mut(id).unwrap();
+
+        session.channel = Some("telegram".into());
+        session.chat = Some(chat.into());
+        session.private = true;
+    }
+
+    let config: Config =
+        toml::from_str("[channels.telegram]\nowner = \"7\"\n[updates]\nnotify = \"telegram\"\n")
+            .unwrap();
+
+    let sessions = Mutex::new(store);
+
+    record::answer(&root, "telegram-9", Kind::Failed, "", "Krabb could not update: offline.")
+        .unwrap();
+
+    assert_eq!(record::load(&root).held, None, "a person's update never holds the schedule");
+
+    report(&root, &config, &sessions);
+    report(&root, &config, &sessions);
+
+    // The same outcome again still reaches the conversation that asked a second time.
+    record::answer(&root, "telegram-9", Kind::Failed, "", "Krabb could not update: offline.")
+        .unwrap();
+
+    report(&root, &config, &sessions);
+
+    let store = sessions.into_inner().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+
+    assert_eq!(store.outbox.len(), 2, "once per request, never to the notify target");
+    assert!(store.outbox.iter().all(|delivery| delivery.chat == "9"));
+    assert!(store.outbox[0].text.contains("could not update"));
 }
 
 #[test]

@@ -43,6 +43,9 @@ pub(crate) struct Outcome {
     pub at: u64,
     #[serde(default)]
     pub reported: bool,
+    /// The conversation whose `/update` asked for this update, which hears its outcome.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,22 +159,56 @@ pub(crate) fn change(root: &Path, change: impl FnOnce(&mut Record)) -> std::io::
 /// Records what a scheduled update did. The same outcome for the same version is sent once,
 /// though it still holds the schedule and keeps its latest time and text.
 pub(crate) fn report(root: &Path, kind: Kind, version: &str, text: &str) -> std::io::Result<()> {
+    save(root, kind, version, text, None)
+}
+
+/// Records what an update a conversation asked for with `/update` did, for that conversation.
+/// A person asked for it, so like `krabb update` it never holds the schedule.
+pub(crate) fn answer(
+    root: &Path,
+    session: &str,
+    kind: Kind,
+    version: &str,
+    text: &str,
+) -> std::io::Result<()> {
+    save(root, kind, version, text, Some(session))
+}
+
+fn save(
+    root: &Path,
+    kind: Kind,
+    version: &str,
+    text: &str,
+    session: Option<&str>,
+) -> std::io::Result<()> {
     let text = redacted(text);
 
     change(root, |record| {
-        record.held = match kind {
-            Kind::Failed => Some(Hold::Failed),
-            Kind::Approval => Some(Hold::Approval),
-            Kind::Updated => None,
+        record.held = match (kind, session) {
+            (Kind::Updated, _) => None,
+            (_, Some(_)) => record.held,
+            (Kind::Failed, None) => Some(Hold::Failed),
+            (Kind::Approval, None) => Some(Hold::Approval),
             _ => record.held,
         };
 
-        let reported = record.outcome.as_ref().is_some_and(|outcome| {
-            outcome.reported && outcome.kind == kind && outcome.version == version
-        });
+        // A conversation always hears its own update, even one like the last outcome.
+        let reported = session.is_none()
+            && record.outcome.as_ref().is_some_and(|outcome| {
+                outcome.reported
+                    && outcome.kind == kind
+                    && outcome.version == version
+                    && outcome.session.is_none()
+            });
 
-        record.outcome =
-            Some(Outcome { kind, version: version.to_owned(), text, at: crate::now(), reported });
+        record.outcome = Some(Outcome {
+            kind,
+            version: version.to_owned(),
+            text,
+            at: crate::now(),
+            reported,
+            session: session.map(str::to_owned),
+        });
     })
     .map(drop)
 }

@@ -1,17 +1,36 @@
-//! Starts the scheduled `krabb update` outside the daemon's service, since the update stops
-//! that service and a process the service still owns would stop with it.
+//! Starts `krabb update` outside the daemon's service, for the schedule or a conversation's
+//! `/update`, since the update stops that service and a process the service still owns would
+//! stop with it.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub(super) fn start(home: &Path) -> std::io::Result<()> {
-    // Tests exercise the schedule, never a real update.
+    spawn(home, &["update", "--yes", "--scheduled"])
+}
+
+/// Starts the update to VERSION that SESSION asked for with `/update`, approving only the new
+/// access whose digest is ACCEPTED, which the person saw in its preview.
+pub(crate) fn requested(
+    home: &Path,
+    version: &str,
+    session: &str,
+    accepted: &str,
+) -> std::io::Result<()> {
+    let session = format!("--requested={session}");
+    let accepted = format!("--accept={accepted}");
+
+    spawn(home, &["update", version, "--yes", &session, &accepted])
+}
+
+fn spawn(home: &Path, arguments: &[&str]) -> std::io::Result<()> {
+    // Tests exercise the schedule and the command, never a real update.
     if cfg!(test) {
         return Ok(());
     }
 
     let krabb = executable()?;
-    let spawned = prepared(unbound(&krabb, home), home).spawn();
+    let spawned = prepared(unbound(&krabb, home), home, arguments).spawn();
 
     // A job that forbids breaking away refuses the unbound start; a detached one still runs.
     #[cfg(windows)]
@@ -23,15 +42,15 @@ pub(super) fn start(home: &Path) -> std::io::Result<()> {
             krabb_process::DETACHED,
         );
 
-        prepared(command, home).spawn()
+        prepared(command, home, arguments).spawn()
     });
 
     spawned.map(drop)
 }
 
-fn prepared(mut command: Command, home: &Path) -> Command {
+fn prepared(mut command: Command, home: &Path, arguments: &[&str]) -> Command {
     command
-        .args(["update", "--yes", "--scheduled"])
+        .args(arguments)
         .envs(crate::home::child_variables(home))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -71,7 +90,7 @@ fn transient() -> Option<&'static Path> {
 }
 
 /// The krabb command beside this daemon.
-fn executable() -> std::io::Result<PathBuf> {
+pub(crate) fn executable() -> std::io::Result<PathBuf> {
     let current = std::env::current_exe()?;
 
     let name = if cfg!(windows) { "krabb.exe" } else { "krabb" };

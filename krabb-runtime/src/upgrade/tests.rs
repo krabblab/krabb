@@ -955,6 +955,31 @@ fn update_options_parse_versions_and_rollback() {
     assert!(parse(&["krabb", "update", "0.2.0", "--yes", "--scheduled"]).is_err());
     assert!(parse(&["krabb", "update", "--check", "--yes"]).is_err());
     assert!(parse(&["krabb", "update", "--pause", "--resume"]).is_err());
+
+    // `/update` starts one confirmed version for one conversation, with the access it approved.
+
+    let requested = ["krabb", "update", "0.2.0", "--yes", "--requested=telegram-7", "--accept=ab"];
+
+    assert!(matches!(
+        parse(&requested).unwrap(),
+        crate::Command::Update(Options { requested: Some(session), accept: Some(_), .. })
+            if session == "telegram-7"
+    ));
+
+    assert!(parse(&["krabb", "update", "--yes", "--requested=a", "--accept=ab"]).is_err());
+    assert!(parse(&["krabb", "update", "0.2.0", "--requested=a", "--accept=ab"]).is_err());
+    assert!(parse(&["krabb", "update", "0.2.0", "--yes", "--requested=a"]).is_err());
+    assert!(parse(&["krabb", "update", "0.2.0", "--yes", "--accept=ab"]).is_err());
+}
+
+#[test]
+fn update_access_digests_change_with_any_new_access() {
+    let shown = vec!["echo permissions: adds network".to_owned()];
+    let more = vec![shown[0].clone(), "echo secrets: adds TOKEN".to_owned()];
+
+    assert_eq!(super::access_digest(&shown), super::access_digest(&shown.clone()));
+    assert_ne!(super::access_digest(&shown), super::access_digest(&more));
+    assert_ne!(super::access_digest(&[]), super::access_digest(&shown));
 }
 
 #[test]

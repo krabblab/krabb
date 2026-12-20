@@ -81,7 +81,7 @@ impl Spec {
 
     /// Whether the command waits on the model, so it must not hold up a reply being delivered.
     pub fn lengthy(&self) -> bool {
-        matches!(self.name, "compact" | "hatch")
+        matches!(self.name, "compact" | "hatch" | "update")
     }
 }
 
@@ -215,6 +215,16 @@ pub const SPECS: &[Spec] = &[
         ],
         need: Need::Capability(Capability::Store),
         access: Access::Tools,
+    },
+    Spec {
+        name: "update",
+        summary: "Update Krabb to its newest release",
+        forms: &[
+            ("/update", "Show what the newest release changes."),
+            ("/update <code>", "Install it, with the code the preview gave."),
+        ],
+        need: Need::Nothing,
+        access: Access::Owner,
     },
     Spec {
         name: "plugin",

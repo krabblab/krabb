@@ -101,7 +101,25 @@ pub(super) struct Options {
     /// Marks the update the daemon starts in its window, which never accepts new authority.
     #[arg(long, hide = true, requires = "yes", conflicts_with_all = ["version", "rollback"])]
     scheduled: bool,
+    /// The conversation whose `/update` the daemon starts this update for, which hears how it
+    /// ended.
+    #[arg(
+        long,
+        hide = true,
+        value_name = "SESSION",
+        requires_all = ["yes", "version", "accept"],
+        conflicts_with_all = ["rollback", "scheduled"]
+    )]
+    requested: Option<String>,
+    /// The digest of the new access the person approved in `/update`'s preview.
+    #[arg(long, hide = true, value_name = "DIGEST", requires = "requested")]
+    accept: Option<String>,
 }
+
+/// Why `krabb update` refuses to run from an agent's shell command.
+pub(crate) const AGENT_REFUSAL: &str = "Krabb cannot update itself from a command it runs, since \
+     the update stops the service that runs it.\nIn a chat, send /update. On this machine, run \
+     `krabb update` in a terminal.";
 
 /// Where update staging, recovery points, and the intent root acts on live: root's own folder on
 /// a system install, or the home's `updates` folder. Records only the daemon or `krabb status`
@@ -146,6 +164,12 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
 
     if let Some(control) = control {
         return crate::autoupdate::command::control(root, control, json);
+    }
+
+    // The agent's shell would stop with the service it stops, and its sandbox hides the service,
+    // so the daemon starts updates outside it through `/update` instead.
+    if std::env::var_os(krabb_process::AGENT).is_some() {
+        return Err(AGENT_REFUSAL.into());
     }
 
     if let Some(manager) = crate::managed::current() {
@@ -212,42 +236,94 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
         None
     };
 
-    if !options.scheduled {
-        return update(
-            root,
-            options.version,
-            switch,
-            Run { yes: options.yes, scheduled: false },
-            json,
-        )
-        .await;
+    let asked = options
+        .requested
+        .as_deref()
+        .map(|session| Asked { session, accepted: options.accept.as_deref().unwrap_or_default() });
+
+    if !options.scheduled && asked.is_none() {
+        let run = Run { yes: options.yes, scheduled: false, asked: None };
+
+        return update(root, options.version, switch, run, json).await;
     }
 
+    let run = Run { yes: true, scheduled: options.scheduled, asked };
     let started = crate::now();
-    let result = update(root, None, None, Run { yes: true, scheduled: true }, json).await;
+    let result = update(root, options.version, None, run, json).await;
 
-    // An update that failed before recording why, such as a download error, tries next window.
-    if let Err(error) = &result {
-        let recorded = record::load(root).outcome.is_some_and(|outcome| outcome.at >= started);
+    let recorded = record::load(root).outcome.is_some_and(|outcome| outcome.at >= started);
 
-        if !recorded {
-            let text = format!(
-                "The scheduled update did not run: {}\nIt tries again in the next window.",
-                sentence(error.to_string())
-            );
-
-            let _ = record::report(root, Kind::Deferred, "", &text);
-        }
+    if !recorded {
+        let _ = unrecorded(root, run, &result);
     }
 
     result
 }
 
-/// How an update was asked for: confirmed ahead with YES, or started by the schedule.
+/// Tells the schedule or the conversation that asked how an update ended when it recorded nothing
+/// itself: one that failed early, such as on a download error, or one that found Krabb current.
+fn unrecorded(root: &Path, run: Run<'_>, result: &Result<(), PluginError>) -> std::io::Result<()> {
+    match (result, run.asked) {
+        (Ok(()), Some(_)) => {
+            let text = format!("Krabb {VERSION} is already up to date.");
+
+            record_outcome(root, run, Kind::Updated, VERSION, &text)
+        }
+
+        (Ok(()), None) => Ok(()),
+
+        (Err(error), Some(_)) => {
+            let text = format!("Krabb could not update: {}", sentence(error.to_string()));
+
+            record_outcome(root, run, Kind::Failed, "", &text)
+        }
+
+        (Err(error), None) => {
+            let text = format!(
+                "The scheduled update did not run: {}\nIt tries again in the next window.",
+                sentence(error.to_string())
+            );
+
+            record_outcome(root, run, Kind::Deferred, "", &text)
+        }
+    }
+}
+
+/// How an update was asked for: confirmed ahead with YES, started by the schedule, or asked for
+/// by a conversation's `/update`.
 #[derive(Clone, Copy)]
-struct Run {
+struct Run<'a> {
     yes: bool,
     scheduled: bool,
+    asked: Option<Asked<'a>>,
+}
+
+/// The conversation whose `/update` started an update, and the new access it approved.
+#[derive(Clone, Copy)]
+struct Asked<'a> {
+    session: &'a str,
+    accepted: &'a str,
+}
+
+/// Records what an update the daemon started did, for the schedule or for the conversation that
+/// asked for it.
+fn record_outcome(
+    root: &Path,
+    run: Run<'_>,
+    kind: Kind,
+    version: &str,
+    text: &str,
+) -> std::io::Result<()> {
+    match run.asked {
+        Some(asked) => record::answer(root, asked.session, kind, version, text),
+        None => record::report(root, kind, version, text),
+    }
+}
+
+/// The digest of the new access an update asks for, which `/update` shows and its confirmation
+/// approves, so a release that changed in between asks again.
+pub(crate) fn access_digest(widened: &[String]) -> String {
+    crate::digest::sha256(widened.join("\n"))
 }
 
 /// When the retained recovery point was taken, if there is one.
@@ -312,7 +388,7 @@ async fn update(
     root: &Path,
     requested: Option<String>,
     switch: Option<crate::channel::Channel>,
-    run: Run,
+    run: Run<'_>,
     json: bool,
 ) -> Result<(), PluginError> {
     use crate::channel::{Channel, Record};
@@ -482,7 +558,7 @@ async fn update_from_source(
 
     let version = build.version.clone();
 
-    install(root, version, Some(build), Run { yes, scheduled: false }, json).await
+    install(root, version, Some(build), Run { yes, scheduled: false, asked: None }, json).await
 }
 
 /// Stages VERSION, downloaded or built from a branch, previews it, and applies it in one
@@ -491,7 +567,7 @@ async fn install(
     root: &Path,
     version: String,
     build: Option<crate::branch::Build>,
-    run: Run,
+    run: Run<'_>,
     json: bool,
 ) -> Result<(), PluginError> {
     let yes = run.yes;
@@ -623,6 +699,19 @@ async fn install(
         );
 
         return record::report(root, Kind::Approval, &version, &text).map_err(Into::into);
+    }
+
+    // `/update` approves only the access its preview showed, never what a release adds later.
+    let unseen = run.asked.filter(|asked| asked.accepted != access_digest(&preview.widened));
+
+    if unseen.is_some() {
+        let text = format!(
+            "Krabb {to} now asks for access its preview did not show, so nothing changed:\n{}\n\
+             Send /update to review it again.",
+            preview.widened.join("\n")
+        );
+
+        return record_outcome(root, run, Kind::Approval, &version, &text).map_err(Into::into);
     }
 
     if !confirm_action(yes, json, "Apply this update?")? {
@@ -778,7 +867,7 @@ async fn install(
 
     snapshot::accept(root, &mut point)?;
     staged.discard();
-    settle(root, &version, run.scheduled);
+    settle(root, &version, run);
 
     if !json {
         println!(
@@ -836,13 +925,17 @@ async fn install(
     Ok(())
 }
 
-/// Records a finished update: a scheduled one is reported, and any update clears what held the
-/// schedule, since the version that held it is installed.
-fn settle(root: &Path, version: &str, scheduled: bool) {
-    let saved = if scheduled {
+/// Records a finished update: a scheduled one or one a conversation asked for is reported, and
+/// any update clears what held the schedule, since the version that held it is installed.
+fn settle(root: &Path, version: &str, run: Run<'_>) {
+    let saved = if run.scheduled {
         let text = format!("Krabb updated itself to {version} in its window.");
 
         record::report(root, Kind::Updated, version, &text)
+    } else if let Some(asked) = run.asked {
+        let text = format!("Krabb is updated to {version} and running again.");
+
+        record::answer(root, asked.session, Kind::Updated, version, &text)
     } else {
         record::change(root, |record| {
             record.held = None;
@@ -1303,6 +1396,7 @@ fn preview(
         "schema": schema,
         "restart": running,
         "definition": definition,
+        "widened": widened,
     });
 
     Preview { text, value, widened }

@@ -10,6 +10,8 @@ use krabb_text::reply::Reply;
 use std::sync::atomic::{AtomicBool, Ordering as Memory};
 use std::time::Instant;
 
+mod update;
+
 const CONFIRM: Duration = Duration::from_secs(120);
 const PENDING: usize = 256;
 const LIST: usize = 20;
@@ -438,6 +440,7 @@ pub(crate) async fn run(
         "data" => data(host, caller, arguments).await,
         "task" => task(host, caller, arguments).map(Reply::from),
         "schedule" => schedule(host).await.map(Reply::from),
+        "update" => update::update(host, caller, arguments).await,
         _ => Ok(usage(spec)),
     }
 }
@@ -453,7 +456,8 @@ pub(crate) fn spec() -> ToolSpec {
              any language: help, status, this conversation's model (show, list, or switch with \
              the model name as arguments), session (new starts a fresh conversation after this \
              reply), task, workspace, approvals, plugin, memory (search terms as arguments), or \
-             data (a database name as arguments). Cancelling a reply, clearing history, \
+             data (a database name as arguments), or update, when the user asks to update \
+             Krabb itself. Cancelling a reply, clearing history, \
              compacting, regenerating a reply, and changing your personality (hatch) need the \
              user's own message; relay the instructions this tool returns."
                 .into(),

@@ -288,7 +288,10 @@ pub(super) async fn host_shell(
     if elevate {
         let mut process = Command::new(std::env::current_exe()?);
 
-        process.arg(krabb_process::elevation::REQUEST).current_dir(root);
+        process
+            .arg(krabb_process::elevation::REQUEST)
+            .current_dir(root)
+            .env(krabb_process::AGENT, "shell");
 
         return Box::pin(contained(process, Some(command.as_bytes()))).await;
     }
@@ -311,6 +314,8 @@ pub(super) async fn host_shell(
         process.args(["-c", command]);
         (process, confinement)
     };
+
+    process.env(krabb_process::AGENT, "shell");
 
     #[cfg(windows)]
     process.current_dir(shell_directory(root));
