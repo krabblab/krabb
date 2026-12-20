@@ -272,6 +272,15 @@ fn the_schedule_never_overwrites_a_conversations_outcome_before_it_is_heard() {
 
     assert_eq!(saved.session.as_deref(), Some("telegram-7"));
 
+    // The schedule still holds after a failure, and another conversation waits its turn.
+    record::report(&root, Kind::Approval, "9.1.0", "Waiting for you.").unwrap();
+    record::answer(&root, "telegram-9", Kind::Failed, "", "Busy.").unwrap();
+
+    let saved = record::load(&root);
+
+    assert_eq!(saved.held, Some(Hold::Approval));
+    assert_eq!(saved.outcome.unwrap().session.as_deref(), Some("telegram-7"));
+
     record::change(&root, |record| record.outcome.as_mut().unwrap().reported = true).unwrap();
     record::report(&root, Kind::Available, "9.1.0", "Krabb 9.1.0 is available.").unwrap();
 
@@ -306,6 +315,8 @@ async fn a_conversation_hears_its_own_update_or_that_it_never_reported() {
     tokio::time::sleep(FOLLOW_LIMIT + FOLLOW_EVERY).await;
     silent.await.unwrap();
 
+    // The daemon's pass sends the other conversation its outcome, which frees the slot.
+    record::change(&root, |record| record.outcome.as_mut().unwrap().reported = true).unwrap();
     record::answer(&root, "telegram-7", Kind::Failed, "", "Krabb could not update: busy.").unwrap();
     follow(0).await;
 

@@ -303,13 +303,11 @@ pub(crate) async fn follow(
             continue;
         }
 
-        match crate::load_config_at(&home) {
-            Ok(config) => report(&home, &config, &sessions),
+        // A conversation's outcome needs no target from the configuration, which a failed
+        // update may have left unreadable.
+        let config = crate::load_config_at(&home).unwrap_or_default();
 
-            Err(error) => {
-                warn!(%error, "The update's outcome waits for a configuration that loads.")
-            }
-        }
+        report(&home, &config, &sessions);
 
         return;
     }

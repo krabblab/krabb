@@ -76,6 +76,7 @@ fn caller<'a>(session: &'a str, origin: Origin) -> Caller<'a> {
         sender: Some("7"),
         tools: false,
         owner: false,
+        private: true,
         origin,
         grant: crate::access::event_grant(
             &crate::Config::default(),
@@ -1155,4 +1156,14 @@ fn a_preview_that_printed_no_json_answers_with_its_first_line() {
 
     assert_eq!(update::previewed(b"", b"").unwrap_err(), "the preview gave no answer");
     assert_eq!(update::previewed(b"{\"status\":\"current\"}", b"").unwrap().status, "current");
+}
+
+#[tokio::test]
+async fn a_group_never_sees_an_update_preview() {
+    let fixture = Fixture::new("slash-update-group");
+    let group = Caller { owner: true, private: false, ..caller("telegram-g", Origin::Text) };
+
+    update_preview(&fixture, serde_json::json!({"status": "preview", "to": "9.0.0"}));
+
+    assert_eq!(send(&fixture, &group, "/update").await, "Send /update in a private chat with me.");
 }

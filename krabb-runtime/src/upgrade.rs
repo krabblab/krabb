@@ -117,8 +117,8 @@ pub(super) struct Options {
 }
 
 /// Why `krabb update` refuses to run from an agent's shell command.
-pub(crate) const AGENT_REFUSAL: &str = "Krabb cannot update itself from a command it runs, since \
-     the update stops the service that runs it.\nIn a chat, send /update. On this machine, run \
+const AGENT_REFUSAL: &str = "Krabb cannot update from its own shell commands, since the \
+     update stops the service running them.\nIn a chat, send /update. On this machine, run \
      `krabb update` in a terminal.";
 
 /// Where update staging, recovery points, and the intent root acts on live: root's own folder on
@@ -168,7 +168,8 @@ pub(super) async fn run(mut options: Options, root: &Path, json: bool) -> Result
 
     // The agent's shell would stop with the service it stops, and its sandbox hides the service,
     // so the daemon starts updates outside it through `/update` instead.
-    if std::env::var_os(krabb_process::AGENT).is_some() {
+    // Unit tests may run inside an agent's shell, and the CLI test pins this refusal instead.
+    if std::env::var_os(krabb_process::AGENT).is_some() && !cfg!(test) {
         return Err(AGENT_REFUSAL.into());
     }
 
@@ -187,7 +188,7 @@ pub(super) async fn run(mut options: Options, root: &Path, json: bool) -> Result
     // Any failure, even before the update began, such as another update holding the lock,
     // reaches the conversation that was told it would hear back.
     if let Err(error) = &result
-        && !recorded(root, started)
+        && !recorded(root, started, Some(&session))
     {
         let text = format!("Krabb could not update: {}", sentence(error.to_string()));
 
@@ -197,9 +198,17 @@ pub(super) async fn run(mut options: Options, root: &Path, json: bool) -> Result
     result
 }
 
-/// Whether an update outcome was saved since STARTED.
-fn recorded(root: &Path, started: u64) -> bool {
-    record::load(root).outcome.is_some_and(|outcome| outcome.at >= started)
+/// Whether this update saved its outcome since STARTED: SESSION's answer, or the schedule's.
+/// The daemon's release check may save its own news meanwhile, which says nothing of this one.
+fn recorded(root: &Path, started: u64, session: Option<&str>) -> bool {
+    record::load(root)
+        .outcome
+        .is_some_and(|outcome| outcome.at >= started && outcome.session.as_deref() == session)
+}
+
+/// Whether an interrupted update waits to be settled, which may stop or start the service.
+pub(crate) fn unsettled(root: &Path) -> bool {
+    interrupted::pending(root)
 }
 
 /// Applies an update or rollback, once `run` has handled the commands that change nothing.
@@ -268,22 +277,22 @@ async fn apply(options: Options, root: &Path, json: bool) -> Result<(), PluginEr
         None
     };
 
-    let asked = options
-        .requested
-        .as_deref()
-        .map(|session| Asked { session, accepted: options.accept.as_deref().unwrap_or_default() });
+    let request = options.requested.as_deref().map(|session| Request {
+        session,
+        accepted: options.accept.as_deref().unwrap_or_default(),
+    });
 
-    if !options.scheduled && asked.is_none() {
-        let run = Run { yes: options.yes, scheduled: false, asked: None };
+    if !options.scheduled && request.is_none() {
+        let run = Run { yes: options.yes, scheduled: false, request: None };
 
         return update(root, options.version, switch, run, json).await;
     }
 
-    let run = Run { yes: true, scheduled: options.scheduled, asked };
+    let run = Run { yes: true, scheduled: options.scheduled, request };
     let started = crate::now();
     let result = update(root, options.version, None, run, json).await;
 
-    if !recorded(root, started) {
+    if !recorded(root, started, request.map(|request| request.session)) {
         let _ = unrecorded(root, run, &result);
     }
 
@@ -294,7 +303,7 @@ async fn apply(options: Options, root: &Path, json: bool) -> Result<(), PluginEr
 /// itself: a scheduled one that failed early, such as on a download error, or a conversation's
 /// that found Krabb current. `run` reports a conversation's failures.
 fn unrecorded(root: &Path, run: Run<'_>, result: &Result<(), PluginError>) -> std::io::Result<()> {
-    match (result, run.asked) {
+    match (result, run.request) {
         (Ok(()), Some(_)) => {
             let text = format!("Krabb {VERSION} is already up to date.");
 
@@ -320,12 +329,12 @@ fn unrecorded(root: &Path, run: Run<'_>, result: &Result<(), PluginError>) -> st
 struct Run<'a> {
     yes: bool,
     scheduled: bool,
-    asked: Option<Asked<'a>>,
+    request: Option<Request<'a>>,
 }
 
 /// The conversation whose `/update` started an update, and the new access it approved.
 #[derive(Clone, Copy)]
-struct Asked<'a> {
+struct Request<'a> {
     session: &'a str,
     accepted: &'a str,
 }
@@ -339,8 +348,8 @@ fn record_outcome(
     version: &str,
     text: &str,
 ) -> std::io::Result<()> {
-    match run.asked {
-        Some(asked) => record::answer(root, asked.session, kind, version, text),
+    match run.request {
+        Some(request) => record::answer(root, request.session, kind, version, text),
         None => record::report(root, kind, version, text),
     }
 }
@@ -492,7 +501,7 @@ async fn update(
 
     match releases::compare(&version, VERSION) {
         // A terminal update between `/update`'s preview and its code already moved Krabb past it.
-        std::cmp::Ordering::Less if run.asked.is_some() => {
+        std::cmp::Ordering::Less if run.request.is_some() => {
             report_current(json)?;
             return Ok(());
         }
@@ -589,7 +598,7 @@ async fn update_from_source(
 
     let version = build.version.clone();
 
-    install(root, version, Some(build), Run { yes, scheduled: false, asked: None }, json).await
+    install(root, version, Some(build), Run { yes, scheduled: false, request: None }, json).await
 }
 
 /// Stages VERSION, downloaded or built from a branch, previews it, and applies it in one
@@ -733,7 +742,7 @@ async fn install(
     }
 
     // `/update` approves only the access its preview showed, never what a release adds later.
-    let unseen = run.asked.filter(|asked| asked.accepted != access_digest(&preview.widened));
+    let unseen = run.request.filter(|request| request.accepted != access_digest(&preview.widened));
 
     if unseen.is_some() {
         let text = format!(
@@ -963,9 +972,9 @@ fn settle(root: &Path, version: &str, run: Run<'_>) {
         let text = format!("Krabb updated itself to {version} in its window.");
 
         record::report(root, Kind::Updated, version, &text)
-    } else if let Some(asked) = run.asked {
+    } else if let Some(request) = run.request {
         let text = format!("Krabb is updated to {version} and running again.");
-        let answered = record::answer(root, asked.session, Kind::Updated, version, &text);
+        let answered = record::answer(root, request.session, Kind::Updated, version, &text);
 
         answered.and(record::change(root, |record| record.skipped = None).map(drop))
     } else {

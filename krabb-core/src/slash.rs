@@ -79,7 +79,8 @@ impl Spec {
         format!("{}...", kept.trim_end_matches([',', ' ']))
     }
 
-    /// Whether the command waits on the model, so it must not hold up a reply being delivered.
+    /// Whether the command takes long, such as waiting on the model or a download, so it must
+    /// not hold up a reply being delivered.
     pub fn lengthy(&self) -> bool {
         matches!(self.name, "compact" | "hatch" | "update")
     }

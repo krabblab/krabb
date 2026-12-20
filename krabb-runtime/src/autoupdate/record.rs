@@ -184,15 +184,6 @@ fn save(
     let text = redacted(text);
 
     change(root, |record| {
-        // The schedule's news waits until a conversation has heard how its own update ended.
-        let waiting = record.outcome.as_ref().is_some_and(|outcome| {
-            outcome.session.is_some() && !outcome.reported && session.is_none()
-        });
-
-        if waiting {
-            return;
-        }
-
         // A conversation's update that found Krabb current installed nothing to clear a hold.
         let current = session.is_some() && version == crate::VERSION;
 
@@ -204,6 +195,16 @@ fn save(
             (Kind::Approval, None) => Some(Hold::Approval),
             _ => record.held,
         };
+
+        // One slot holds the last outcome, so a conversation's stays until it has heard it, and
+        // anything else saved meanwhile, such as the schedule's news, only changes the hold.
+        let unheard = record.outcome.as_ref().is_some_and(|outcome| {
+            !outcome.reported && outcome.session.is_some() && outcome.session.as_deref() != session
+        });
+
+        if unheard {
+            return;
+        }
 
         // A conversation always hears its own update, even one like the last outcome.
         let reported = session.is_none()

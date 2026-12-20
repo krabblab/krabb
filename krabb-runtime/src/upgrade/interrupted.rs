@@ -122,7 +122,7 @@ fn intent(root: &Path) -> Result<Option<Intent>, PluginError> {
 
 /// Whether an update left something to settle. It is checked before any lock, so ordinary
 /// commands never contend with `krabb update`.
-fn pending(root: &Path) -> bool {
+pub(crate) fn pending(root: &Path) -> bool {
     state(root).join(INTENT).is_file()
         || snapshot::load(root).ok().flatten().is_some_and(|point| !point.accepted)
 }

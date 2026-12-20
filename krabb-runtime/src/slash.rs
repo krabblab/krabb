@@ -75,6 +75,8 @@ pub(crate) struct Caller<'a> {
     pub tools: bool,
     /// Whether this caller is the channel's configured owner.
     pub owner: bool,
+    /// Whether only this caller reads the replies: a private chat or a local client.
+    pub private: bool,
     pub origin: Origin,
     /// The role grant the command runs under: the sender's for a typed command, the turn's for a
     /// command the model calls as a tool.
@@ -96,6 +98,7 @@ struct Intake {
     sender: Option<String>,
     tools: bool,
     owner: bool,
+    private: bool,
     grant: access::Grant,
 }
 
@@ -119,6 +122,7 @@ impl Intake {
         Ok(Self {
             session: session_id(integration, &chat, thread.as_deref()),
             owner: sender.is_some() && policy.owner == sender,
+            private: event["private"] == true,
             sender,
             tools: tools_allowed(policy, event, &chat, approval.enabled()),
             grant,
@@ -145,6 +149,7 @@ impl Intake {
             sender: self.sender.as_deref(),
             tools: self.tools,
             owner: self.owner,
+            private: self.private,
             origin: Origin::Text,
             grant: self.grant,
         }

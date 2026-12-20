@@ -892,6 +892,7 @@ pub(crate) async fn execute_tool_with_registry(
             sender: None,
             tools: tools_enabled,
             owner: false,
+            private: false,
             origin: slash::Origin::Tool,
             grant,
         };

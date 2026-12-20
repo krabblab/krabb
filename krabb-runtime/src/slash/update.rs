@@ -55,6 +55,10 @@ pub(super) async fn update(
             .into());
     }
 
+    if let Some(refusal) = refusal(caller) {
+        return Ok(refusal.into());
+    }
+
     match arguments.trim() {
         "" => preview(home, caller).await,
 
@@ -66,12 +70,34 @@ pub(super) async fn update(
     }
 }
 
+/// Why CALLER cannot update from here: a group would read the new access and any failure, and
+/// the update reports back to the conversation by its ID, which travels as an argument.
+fn refusal(caller: &Caller<'_>) -> Option<&'static str> {
+    if caller.channel() && !caller.private {
+        return Some("Send /update in a private chat with me.");
+    }
+
+    (!state::valid(caller.session)).then_some(
+        "This conversation cannot hear back from an update.\nRun `krabb update` in a terminal \
+         instead.",
+    )
+}
+
 async fn preview(home: &Path, caller: &Caller<'_>) -> Result<Reply, PluginError> {
-    // A release address may carry credentials, and this reply goes to a chat.
+    // Settling an interrupted update may stop the service, and the preview runs inside it.
+    if crate::upgrade::unsettled(home) {
+        return Ok(
+            "An earlier update is still settling.\nRun `krabb status` on Krabb's machine to \
+                   finish it."
+                .into(),
+        );
+    }
+
     let preview = match staged(home).await {
         Ok(preview) => preview,
 
         Err(reason) => {
+            // A release address may carry credentials, and this reply goes to a chat.
             let reason = crate::autoupdate::record::redacted(&reason);
 
             return Ok(format!("Krabb could not prepare the update: {reason}").into());
@@ -170,13 +196,6 @@ fn confirm(
     let Some(waiting) = waiting else {
         return Ok("That code is not valid or has expired.\nSend /update for a new one.".into());
     };
-
-    // The update tells this conversation how it ended by its ID, which travels as an argument.
-    if !state::valid(caller.session) {
-        return Ok("This conversation cannot hear back from an update.\nRun `krabb update` in a \
-                   terminal instead."
-            .into());
-    }
 
     let started = crate::now();
     let launched = crate::autoupdate::launch::requested(
