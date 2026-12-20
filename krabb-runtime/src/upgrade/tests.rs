@@ -955,6 +955,31 @@ fn update_options_parse_versions_and_rollback() {
     assert!(parse(&["krabb", "update", "0.2.0", "--yes", "--scheduled"]).is_err());
     assert!(parse(&["krabb", "update", "--check", "--yes"]).is_err());
     assert!(parse(&["krabb", "update", "--pause", "--resume"]).is_err());
+
+    // `/update` starts one confirmed version for one conversation, with the access it approved.
+
+    let requested = ["krabb", "update", "0.2.0", "--yes", "--requested=telegram-7", "--accept=ab"];
+
+    assert!(matches!(
+        parse(&requested).unwrap(),
+        crate::Command::Update(Options { requested: Some(session), accept: Some(_), .. })
+            if session == "telegram-7"
+    ));
+
+    assert!(parse(&["krabb", "update", "--yes", "--requested=a", "--accept=ab"]).is_err());
+    assert!(parse(&["krabb", "update", "0.2.0", "--requested=a", "--accept=ab"]).is_err());
+    assert!(parse(&["krabb", "update", "0.2.0", "--yes", "--requested=a"]).is_err());
+    assert!(parse(&["krabb", "update", "0.2.0", "--yes", "--accept=ab"]).is_err());
+}
+
+#[test]
+fn update_access_digests_change_with_any_new_access() {
+    let shown = vec!["echo permissions: adds network".to_owned()];
+    let more = vec![shown[0].clone(), "echo secrets: adds TOKEN".to_owned()];
+
+    assert_eq!(super::access_digest(&shown), super::access_digest(&shown.clone()));
+    assert_ne!(super::access_digest(&shown), super::access_digest(&more));
+    assert_ne!(super::access_digest(&[]), super::access_digest(&shown));
 }
 
 #[test]
@@ -1655,4 +1680,31 @@ fn a_plan_from_the_edge_channel_still_marks_built_plugins() {
 
     assert_eq!(saved["built"], true);
     assert!(saved.get("edge").is_none());
+}
+
+#[tokio::test]
+async fn a_conversations_update_that_cannot_begin_still_answers_it() {
+    let home = temp_root("requested-busy");
+    let _held = lock_at(&home, ".update.lock").unwrap();
+
+    let parse = |args: &[&str]| match crate::Cli::try_parse_from(args).unwrap().command {
+        crate::Command::Update(options) => options,
+        _ => unreachable!(),
+    };
+
+    let requested = ["krabb", "update", "9.0.0", "--yes", "--requested=telegram-7", "--accept=x"];
+    let error = run(parse(&requested), &home, true).await.unwrap_err();
+
+    assert_eq!(error.to_string(), "Another Krabb update is running.");
+
+    let outcome = record::load(&home).answers.remove("telegram-7").unwrap();
+
+    assert_eq!(outcome.kind, Kind::Failed);
+    assert_eq!(outcome.text, "Krabb could not update: Another Krabb update is running.");
+
+    let odd = ["krabb", "update", "9.0.0", "--yes", "--requested=$HOME", "--accept=x"];
+
+    assert!(run(parse(&odd), &home, true).await.unwrap_err().to_string().contains("invalid ID"));
+
+    let _ = fs::remove_dir_all(&home);
 }

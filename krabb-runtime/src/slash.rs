@@ -10,6 +10,8 @@ use krabb_text::reply::Reply;
 use std::sync::atomic::{AtomicBool, Ordering as Memory};
 use std::time::Instant;
 
+mod update;
+
 const CONFIRM: Duration = Duration::from_secs(120);
 const PENDING: usize = 256;
 const LIST: usize = 20;
@@ -73,6 +75,8 @@ pub(crate) struct Caller<'a> {
     pub tools: bool,
     /// Whether this caller is the channel's configured owner.
     pub owner: bool,
+    /// Whether only this caller reads the replies: a private chat or a local client.
+    pub private: bool,
     pub origin: Origin,
     /// The role grant the command runs under: the sender's for a typed command, the turn's for a
     /// command the model calls as a tool.
@@ -94,6 +98,7 @@ struct Intake {
     sender: Option<String>,
     tools: bool,
     owner: bool,
+    private: bool,
     grant: access::Grant,
 }
 
@@ -117,6 +122,7 @@ impl Intake {
         Ok(Self {
             session: session_id(integration, &chat, thread.as_deref()),
             owner: sender.is_some() && policy.owner == sender,
+            private: event["private"] == true,
             sender,
             tools: tools_allowed(policy, event, &chat, approval.enabled()),
             grant,
@@ -143,6 +149,7 @@ impl Intake {
             sender: self.sender.as_deref(),
             tools: self.tools,
             owner: self.owner,
+            private: self.private,
             origin: Origin::Text,
             grant: self.grant,
         }
@@ -438,6 +445,7 @@ pub(crate) async fn run(
         "data" => data(host, caller, arguments).await,
         "task" => task(host, caller, arguments).map(Reply::from),
         "schedule" => schedule(host).await.map(Reply::from),
+        "update" => update::update(host, caller, arguments).await,
         _ => Ok(usage(spec)),
     }
 }
@@ -453,7 +461,8 @@ pub(crate) fn spec() -> ToolSpec {
              any language: help, status, this conversation's model (show, list, or switch with \
              the model name as arguments), session (new starts a fresh conversation after this \
              reply), task, workspace, approvals, plugin, memory (search terms as arguments), or \
-             data (a database name as arguments). Cancelling a reply, clearing history, \
+             data (a database name as arguments), or update, when the user asks to update \
+             Krabb itself. Cancelling a reply, clearing history, \
              compacting, regenerating a reply, and changing your personality (hatch) need the \
              user's own message; relay the instructions this tool returns."
                 .into(),
@@ -1130,8 +1139,7 @@ fn session(
 
 /// Deletes history only after the same sender repeats the command with a fresh code.
 fn clear(store: &mut state::Store, caller: &Caller<'_>, code: &str) -> Result<String, PluginError> {
-    let sender = caller.sender.unwrap_or("user").to_owned();
-    let key = (caller.session.to_owned(), sender);
+    let key = confirmer(caller);
     let mut pending = CONFIRMATIONS.lock().map_err(|_| state::POISONED)?;
     let now = Instant::now();
 
@@ -1154,11 +1162,7 @@ fn clear(store: &mut state::Store, caller: &Caller<'_>, code: &str) -> Result<St
         return Ok("Too many confirmations are pending, so try again in a few minutes.".into());
     }
 
-    let mut bytes = [0_u8; 4];
-
-    getrandom::fill(&mut bytes)?;
-
-    let code = format!("{:04}", u32::from_le_bytes(bytes) % 10_000);
+    let code = fresh_code()?;
 
     pending.insert(key, (code.clone(), now + CONFIRM));
 
@@ -1166,6 +1170,20 @@ fn clear(store: &mut state::Store, caller: &Caller<'_>, code: &str) -> Result<St
         "This deletes this conversation's history and cannot be undone.\nTo confirm, send \
         /session clear {code} within two minutes."
     ))
+}
+
+/// A random four-digit code a person repeats to confirm an action.
+fn fresh_code() -> Result<String, PluginError> {
+    let mut bytes = [0_u8; 4];
+
+    getrandom::fill(&mut bytes)?;
+
+    Ok(format!("{:04}", u32::from_le_bytes(bytes) % 10_000))
+}
+
+/// The pending confirmations of CALLER: this sender in this conversation.
+fn confirmer(caller: &Caller<'_>) -> (String, String) {
+    (caller.session.to_owned(), caller.sender.unwrap_or("user").to_owned())
 }
 
 fn restart(store: &mut state::Store, session: &str) -> Result<(), PluginError> {

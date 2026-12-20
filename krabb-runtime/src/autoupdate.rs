@@ -2,11 +2,12 @@
 //! through the same transaction as `krabb update`.
 
 pub(crate) mod command;
-mod launch;
+pub(crate) mod launch;
 mod notice;
 pub(crate) mod record;
 pub(crate) mod window;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,7 +16,7 @@ use tracing::{info, warn};
 
 use crate::{Config, VERSION, releases, state};
 
-use record::{Kind, Record};
+use record::{Kind, Outcome, Record};
 use window::Window;
 
 /// How often a release check runs, give or take JITTER, so homes never check together.
@@ -275,9 +276,59 @@ fn start(home: &Path, config: &Config, record: &Record, now: u64) -> u64 {
     next
 }
 
-/// Logs the last outcome once, and sends it to the one configured target.
+/// How often, and for how long, a running daemon looks for the outcome of an update a
+/// conversation asked for. An update that installs restarts the daemon, whose first passes report
+/// it; one that stops early leaves this daemon running to report it.
+const FOLLOW_EVERY: Duration = Duration::from_secs(5);
+
+const FOLLOW_LIMIT: Duration = Duration::from_secs(30 * 60);
+
+/// Reports the outcome of the update SESSION asked for at STARTED as soon as it is saved, and
+/// says so when none comes, since an update that could not even start records nothing.
+pub(crate) async fn follow(
+    home: PathBuf,
+    sessions: Arc<Mutex<state::Store>>,
+    session: String,
+    started: u64,
+) {
+    let deadline = tokio::time::Instant::now() + FOLLOW_LIMIT;
+
+    while tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(FOLLOW_EVERY).await;
+
+        let saved =
+            record::load(&home).answers.get(&session).is_some_and(|outcome| outcome.at >= started);
+
+        if !saved {
+            continue;
+        }
+
+        answers(&home, &sessions);
+
+        return;
+    }
+
+    warn!(session, "The update a conversation asked for never reported back.");
+
+    let text = "The update did not report back.\nSee what happened with `krabb status` or in the \
+                log on Krabb's machine.";
+
+    if let Ok(mut store) = sessions.lock() {
+        let _ = store.host_notice(&session, &format!("update-silent-{started}"), text);
+    }
+}
+
+/// Serializes reports, so the daemon's pass and a conversation waiting on its `/update` never
+/// both send one outcome.
+static REPORTING: Mutex<()> = Mutex::new(());
+
+/// Sends each conversation the answer to its `/update`, then logs the schedule's last outcome
+/// once and sends it to the one configured target.
 fn report(home: &Path, config: &Config, sessions: &Mutex<state::Store>) {
+    let _reporting = REPORTING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let record = record::load(home);
+
+    answer(home, sessions, &record.answers);
 
     let Some(outcome) = record.outcome.filter(|outcome| !outcome.reported) else {
         return;
@@ -296,6 +347,38 @@ fn report(home: &Path, config: &Config, sessions: &Mutex<state::Store>) {
         if let Some(saved) = record.outcome.as_mut().filter(|saved| saved.at == outcome.at) {
             saved.reported = true;
         }
+    });
+}
+
+/// Sends only the conversations their answers, for a daemon waiting on an update it started,
+/// which leaves the schedule's outcome to its own pass and target.
+fn answers(home: &Path, sessions: &Mutex<state::Store>) {
+    let _reporting = REPORTING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    answer(home, sessions, &record::load(home).answers);
+}
+
+/// Tells each conversation how the update it asked for ended, then forgets the answer.
+fn answer(home: &Path, sessions: &Mutex<state::Store>, answers: &BTreeMap<String, Outcome>) {
+    // Every pass comes here, and the record is rewritten only when there is news.
+    if answers.is_empty() {
+        return;
+    }
+
+    for (session, outcome) in answers {
+        match outcome.kind {
+            Kind::Updated => info!(session, version = %outcome.version, "{}", outcome.text),
+            _ => warn!(session, version = %outcome.version, "{}", outcome.text),
+        }
+
+        notice::answer(sessions, session, outcome);
+    }
+
+    // Only the answers sent here go, since another may have arrived meanwhile.
+    let _ = record::change(home, |record| {
+        record
+            .answers
+            .retain(|session, saved| answers.get(session).is_none_or(|sent| sent.at != saved.at));
     });
 }
 

@@ -372,6 +372,7 @@ async fn command(request: &IpcRequest, state: &State) -> IpcResponse {
         sender: Some(client),
         tools,
         owner: false,
+        private: true,
         origin: super::slash::Origin::Text,
         grant,
     };
