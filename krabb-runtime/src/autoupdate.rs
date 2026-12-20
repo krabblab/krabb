@@ -7,6 +7,7 @@ mod notice;
 pub(crate) mod record;
 pub(crate) mod window;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,7 +16,7 @@ use tracing::{info, warn};
 
 use crate::{Config, VERSION, releases, state};
 
-use record::{Kind, Record};
+use record::{Kind, Outcome, Record};
 use window::Window;
 
 /// How often a release check runs, give or take JITTER, so homes never check together.
@@ -295,9 +296,8 @@ pub(crate) async fn follow(
     while tokio::time::Instant::now() < deadline {
         tokio::time::sleep(FOLLOW_EVERY).await;
 
-        let saved = record::load(&home).outcome.is_some_and(|outcome| {
-            outcome.at >= started && outcome.session.as_deref() == Some(session.as_str())
-        });
+        let saved =
+            record::load(&home).answers.get(&session).is_some_and(|outcome| outcome.at >= started);
 
         if !saved {
             continue;
@@ -332,6 +332,8 @@ pub(crate) fn report(home: &Path, config: &Config, sessions: &Mutex<state::Store
     let _reporting = REPORTING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let record = record::load(home);
 
+    answer(home, sessions, &record.answers);
+
     let Some(outcome) = record.outcome.filter(|outcome| !outcome.reported) else {
         return;
     };
@@ -341,17 +343,33 @@ pub(crate) fn report(home: &Path, config: &Config, sessions: &Mutex<state::Store
         _ => warn!(version = %outcome.version, "{}", outcome.text),
     }
 
-    match (&outcome.session, config.updates.notify.as_deref()) {
-        (Some(session), _) => notice::answer(sessions, session, &outcome),
-        (None, Some(target)) => notice::send(config, sessions, target, &outcome),
-
-        (None, None) => {}
+    if let Some(target) = config.updates.notify.as_deref() {
+        notice::send(config, sessions, target, &outcome);
     }
 
     let _ = record::change(home, |record| {
         if let Some(saved) = record.outcome.as_mut().filter(|saved| saved.at == outcome.at) {
             saved.reported = true;
         }
+    });
+}
+
+/// Tells each conversation how the update it asked for ended, then forgets the answer.
+fn answer(home: &Path, sessions: &Mutex<state::Store>, answers: &BTreeMap<String, Outcome>) {
+    for (session, outcome) in answers {
+        match outcome.kind {
+            Kind::Updated => info!(session, version = %outcome.version, "{}", outcome.text),
+            _ => warn!(session, version = %outcome.version, "{}", outcome.text),
+        }
+
+        notice::answer(sessions, session, outcome);
+    }
+
+    // Only the answers sent here go, since another may have arrived meanwhile.
+    let _ = record::change(home, |record| {
+        record
+            .answers
+            .retain(|session, saved| answers.get(session).is_none_or(|sent| sent.at != saved.at));
     });
 }
 

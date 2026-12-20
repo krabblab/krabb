@@ -191,7 +191,6 @@ fn a_notice_goes_to_the_owners_private_chat_in_the_named_channel_only() {
         text: "Krabb updated itself to 9.0.0 in its window.".into(),
         at: 1,
         reported: false,
-        session: None,
     };
 
     let sessions = Mutex::new(store);
@@ -256,38 +255,28 @@ fn an_update_asked_for_in_a_conversation_answers_there_and_never_holds_the_sched
 }
 
 #[test]
-fn the_schedule_never_overwrites_a_conversations_outcome_before_it_is_heard() {
-    let root = home("update-unheard");
+fn conversations_and_the_schedule_each_keep_their_own_outcome() {
+    let root = home("update-apart");
 
     record::report(&root, Kind::Failed, "9.0.0", "Failed.").unwrap();
     record::answer(&root, "telegram-7", Kind::Updated, VERSION, "Already up to date.").unwrap();
-
-    let saved = record::load(&root);
-
-    assert_eq!(saved.held, Some(Hold::Failed), "finding Krabb current installed nothing");
-
-    record::report(&root, Kind::Available, "9.1.0", "Krabb 9.1.0 is available.").unwrap();
-
-    let saved = record::load(&root).outcome.unwrap();
-
-    assert_eq!(saved.session.as_deref(), Some("telegram-7"));
-
-    // The schedule still holds after a failure, and another conversation waits its turn.
-    record::report(&root, Kind::Approval, "9.1.0", "Waiting for you.").unwrap();
     record::answer(&root, "telegram-9", Kind::Failed, "", "Busy.").unwrap();
 
     let saved = record::load(&root);
 
-    assert_eq!(saved.held, Some(Hold::Approval));
-    assert_eq!(saved.outcome.unwrap().session.as_deref(), Some("telegram-7"));
+    assert_eq!(saved.held, Some(Hold::Failed), "finding Krabb current installed nothing");
+    assert_eq!(saved.answers.len(), 2);
 
-    record::change(&root, |record| record.outcome.as_mut().unwrap().reported = true).unwrap();
-    record::report(&root, Kind::Available, "9.1.0", "Krabb 9.1.0 is available.").unwrap();
+    record::report(&root, Kind::Approval, "9.1.0", "Waiting for you.").unwrap();
+    record::answer(&root, "telegram-7", Kind::Updated, "9.1.0", "Updated.").unwrap();
 
-    let saved = record::load(&root).outcome.unwrap();
+    let saved = record::load(&root);
     let _ = std::fs::remove_dir_all(&root);
 
-    assert_eq!(saved.version, "9.1.0", "once heard, the slot is the schedule's again");
+    assert_eq!(saved.outcome.unwrap().text, "Waiting for you.");
+    assert_eq!(saved.held, None, "an installed release clears the hold");
+    assert_eq!(saved.answers["telegram-7"].text, "Updated.");
+    assert_eq!(saved.answers["telegram-9"].text, "Busy.");
 }
 
 #[tokio::test(start_paused = true)]
@@ -315,15 +304,15 @@ async fn a_conversation_hears_its_own_update_or_that_it_never_reported() {
     tokio::time::sleep(FOLLOW_LIMIT + FOLLOW_EVERY).await;
     silent.await.unwrap();
 
-    // The daemon's pass sends the other conversation its outcome, which frees the slot.
-    record::change(&root, |record| record.outcome.as_mut().unwrap().reported = true).unwrap();
     record::answer(&root, "telegram-7", Kind::Failed, "", "Krabb could not update: busy.").unwrap();
     follow(0).await;
 
     let store = sessions.lock().unwrap();
     let texts = store.outbox.iter().map(|delivery| delivery.text.as_str()).collect::<Vec<_>>();
+    let answers = record::load(&root).answers;
     let _ = std::fs::remove_dir_all(&root);
 
+    assert!(answers.is_empty(), "sent answers are forgotten: {answers:?}");
     assert_eq!(texts.len(), 2, "{texts:?}");
     assert!(texts[0].starts_with("The update did not report back."), "{texts:?}");
     assert_eq!(texts[1], "Krabb could not update: busy.");

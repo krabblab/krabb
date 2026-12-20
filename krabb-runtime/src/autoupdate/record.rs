@@ -1,5 +1,6 @@
 //! What scheduled updates last saw and did, kept in the home for status, doctor, and the daemon.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -7,6 +8,9 @@ use serde::{Deserialize, Serialize};
 const FILE: &str = "updates/schedule.json";
 const LOCK: &str = ".schedule.lock";
 const LIMIT: u64 = 64 * 1024;
+
+/// The most answers kept for conversations that have not heard them yet; the oldest go first.
+const ANSWERS: usize = 16;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -25,6 +29,11 @@ pub(crate) struct Record {
     /// When the window last tried opened, so each window tries once and missed ones never replay.
     pub attempted: u64,
     pub outcome: Option<Outcome>,
+    /// How each update a conversation asked for with `/update` ended, by conversation, until
+    /// the daemon tells it. They stay apart from the schedule's outcome, so neither replaces the
+    /// other.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub answers: BTreeMap<String, Outcome>,
 }
 
 /// Why scheduled updates wait for a person.
@@ -43,9 +52,6 @@ pub(crate) struct Outcome {
     pub at: u64,
     #[serde(default)]
     pub reported: bool,
-    /// The conversation whose `/update` asked for this update, which hears its outcome.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,11 +165,29 @@ pub(crate) fn change(root: &Path, change: impl FnOnce(&mut Record)) -> std::io::
 /// Records what a scheduled update did. The same outcome for the same version is sent once,
 /// though it still holds the schedule and keeps its latest time and text.
 pub(crate) fn report(root: &Path, kind: Kind, version: &str, text: &str) -> std::io::Result<()> {
-    save(root, kind, version, text, None)
+    let text = redacted(text);
+
+    change(root, |record| {
+        record.held = match kind {
+            Kind::Failed => Some(Hold::Failed),
+            Kind::Approval => Some(Hold::Approval),
+            Kind::Updated => None,
+            _ => record.held,
+        };
+
+        let reported = record.outcome.as_ref().is_some_and(|outcome| {
+            outcome.reported && outcome.kind == kind && outcome.version == version
+        });
+
+        record.outcome =
+            Some(Outcome { kind, version: version.to_owned(), text, at: crate::now(), reported });
+    })
+    .map(drop)
 }
 
-/// Records what an update a conversation asked for with `/update` did, for that conversation.
-/// A person asked for it, so like `krabb update` it never holds the schedule.
+/// Records how an update SESSION asked for with `/update` ended, for that conversation. A person
+/// asked for it, so like `krabb update` it never holds the schedule, and only an installed
+/// release clears a hold.
 pub(crate) fn answer(
     root: &Path,
     session: &str,
@@ -171,58 +195,26 @@ pub(crate) fn answer(
     version: &str,
     text: &str,
 ) -> std::io::Result<()> {
-    save(root, kind, version, text, Some(session))
-}
-
-fn save(
-    root: &Path,
-    kind: Kind,
-    version: &str,
-    text: &str,
-    session: Option<&str>,
-) -> std::io::Result<()> {
     let text = redacted(text);
 
     change(root, |record| {
-        // A conversation's update that found Krabb current installed nothing to clear a hold.
-        let current = session.is_some() && version == crate::VERSION;
-
-        record.held = match (kind, session) {
-            (Kind::Updated, _) if current => record.held,
-            (Kind::Updated, _) => None,
-            (_, Some(_)) => record.held,
-            (Kind::Failed, None) => Some(Hold::Failed),
-            (Kind::Approval, None) => Some(Hold::Approval),
-            _ => record.held,
-        };
-
-        // One slot holds the last outcome, so a conversation's stays until it has heard it, and
-        // anything else saved meanwhile, such as the schedule's news, only changes the hold.
-        let unheard = record.outcome.as_ref().is_some_and(|outcome| {
-            !outcome.reported && outcome.session.is_some() && outcome.session.as_deref() != session
-        });
-
-        if unheard {
-            return;
+        if kind == Kind::Updated && version != crate::VERSION {
+            record.held = None;
         }
 
-        // A conversation always hears its own update, even one like the last outcome.
-        let reported = session.is_none()
-            && record.outcome.as_ref().is_some_and(|outcome| {
-                outcome.reported
-                    && outcome.kind == kind
-                    && outcome.version == version
-                    && outcome.session.is_none()
-            });
+        let outcome =
+            Outcome { kind, version: version.to_owned(), text, at: crate::now(), reported: false };
 
-        record.outcome = Some(Outcome {
-            kind,
-            version: version.to_owned(),
-            text,
-            at: crate::now(),
-            reported,
-            session: session.map(str::to_owned),
-        });
+        record.answers.insert(session.to_owned(), outcome);
+
+        while record.answers.len() > ANSWERS {
+            let oldest = record.answers.iter().min_by_key(|(_, outcome)| outcome.at);
+            let Some(oldest) = oldest.map(|(session, _)| session.clone()) else {
+                break;
+            };
+
+            record.answers.remove(&oldest);
+        }
     })
     .map(drop)
 }

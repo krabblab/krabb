@@ -199,11 +199,15 @@ pub(super) async fn run(mut options: Options, root: &Path, json: bool) -> Result
 }
 
 /// Whether this update saved its outcome since STARTED: SESSION's answer, or the schedule's.
-/// The daemon's release check may save its own news meanwhile, which says nothing of this one.
 fn recorded(root: &Path, started: u64, session: Option<&str>) -> bool {
-    record::load(root)
-        .outcome
-        .is_some_and(|outcome| outcome.at >= started && outcome.session.as_deref() == session)
+    let record = record::load(root);
+
+    let outcome = match session {
+        Some(session) => record.answers.get(session),
+        None => record.outcome.as_ref(),
+    };
+
+    outcome.is_some_and(|outcome| outcome.at >= started)
 }
 
 /// Whether an interrupted update waits to be settled, which may stop or start the service.

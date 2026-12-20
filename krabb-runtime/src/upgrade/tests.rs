@@ -1697,9 +1697,8 @@ async fn a_conversations_update_that_cannot_begin_still_answers_it() {
 
     assert_eq!(error.to_string(), "Another Krabb update is running.");
 
-    let outcome = record::load(&home).outcome.unwrap();
+    let outcome = record::load(&home).answers.remove("telegram-7").unwrap();
 
-    assert_eq!(outcome.session.as_deref(), Some("telegram-7"));
     assert_eq!(outcome.kind, Kind::Failed);
     assert_eq!(outcome.text, "Krabb could not update: Another Krabb update is running.");
 
