@@ -51,6 +51,7 @@ fn spawn(home: &Path, arguments: &[&str]) -> std::io::Result<()> {
 fn prepared(mut command: Command, home: &Path, arguments: &[&str]) -> Command {
     command
         .args(arguments)
+        .env_remove(krabb_process::AGENT)
         .envs(crate::home::child_variables(home))
         .stdin(Stdio::null())
         .stdout(Stdio::null())

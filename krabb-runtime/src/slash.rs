@@ -1134,8 +1134,7 @@ fn session(
 
 /// Deletes history only after the same sender repeats the command with a fresh code.
 fn clear(store: &mut state::Store, caller: &Caller<'_>, code: &str) -> Result<String, PluginError> {
-    let sender = caller.sender.unwrap_or("user").to_owned();
-    let key = (caller.session.to_owned(), sender);
+    let key = confirmer(caller);
     let mut pending = CONFIRMATIONS.lock().map_err(|_| state::POISONED)?;
     let now = Instant::now();
 
@@ -1158,11 +1157,7 @@ fn clear(store: &mut state::Store, caller: &Caller<'_>, code: &str) -> Result<St
         return Ok("Too many confirmations are pending, so try again in a few minutes.".into());
     }
 
-    let mut bytes = [0_u8; 4];
-
-    getrandom::fill(&mut bytes)?;
-
-    let code = format!("{:04}", u32::from_le_bytes(bytes) % 10_000);
+    let code = fresh_code()?;
 
     pending.insert(key, (code.clone(), now + CONFIRM));
 
@@ -1170,6 +1165,20 @@ fn clear(store: &mut state::Store, caller: &Caller<'_>, code: &str) -> Result<St
         "This deletes this conversation's history and cannot be undone.\nTo confirm, send \
         /session clear {code} within two minutes."
     ))
+}
+
+/// A random four-digit code a person repeats to confirm an action.
+fn fresh_code() -> Result<String, PluginError> {
+    let mut bytes = [0_u8; 4];
+
+    getrandom::fill(&mut bytes)?;
+
+    Ok(format!("{:04}", u32::from_le_bytes(bytes) % 10_000))
+}
+
+/// The pending confirmations of CALLER: this sender in this conversation.
+fn confirmer(caller: &Caller<'_>) -> (String, String) {
+    (caller.session.to_owned(), caller.sender.unwrap_or("user").to_owned())
 }
 
 fn restart(store: &mut state::Store, session: &str) -> Result<(), PluginError> {

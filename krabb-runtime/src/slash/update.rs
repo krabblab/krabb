@@ -20,6 +20,25 @@ struct Pending {
 static PENDING_UPDATES: std::sync::LazyLock<Mutex<BTreeMap<(String, String), Pending>>> =
     std::sync::LazyLock::new(|| Mutex::new(BTreeMap::new()));
 
+/// What `krabb update --json` previews, or finds current.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(super) struct Preview {
+    pub status: String,
+    to: String,
+    plugins: Vec<Plugin>,
+    widened: Vec<String>,
+    restart: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Plugin {
+    id: String,
+    from: String,
+    to: String,
+}
+
 pub(super) async fn update(
     host: &Host<'_>,
     caller: &Caller<'_>,
@@ -48,53 +67,51 @@ pub(super) async fn update(
 }
 
 async fn preview(home: &Path, caller: &Caller<'_>) -> Result<Reply, PluginError> {
-    let value = match staged(home).await {
-        Ok(value) => value,
-        Err(reason) => return Ok(format!("Krabb could not prepare the update: {reason}").into()),
+    // A release address may carry credentials, and this reply goes to a chat.
+    let preview = match staged(home).await {
+        Ok(preview) => preview,
+
+        Err(reason) => {
+            let reason = crate::autoupdate::record::redacted(&reason);
+
+            return Ok(format!("Krabb could not prepare the update: {reason}").into());
+        }
     };
 
-    if value["status"] == "current" {
+    if preview.status == "current" {
         return Ok(format!("Krabb {VERSION} is up to date.").into());
     }
 
-    let Some(to) = value["to"].as_str().filter(|to| releases::valid_version(to)) else {
+    if !releases::valid_version(&preview.to) {
         return Ok("Krabb could not prepare the update: its preview named no release.".into());
-    };
+    }
 
-    let widened = strings(&value["widened"]);
-
-    let Some(code) = remember(caller, to, &widened)? else {
+    let Some(code) = remember(caller, &preview)? else {
         return Ok("Too many confirmations are pending, so try again in a few minutes.".into());
     };
 
-    Ok(shown(&value, to, &widened, &code))
+    Ok(shown(&preview, &code))
 }
 
 /// The preview as a reply: what moves, the new access the code approves, and how to confirm.
-fn shown(value: &Value, to: &str, widened: &[String], code: &str) -> Reply {
-    let plugins = value["plugins"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|plugin| {
-            let (id, from, to) =
-                (plugin["id"].as_str()?, plugin["from"].as_str()?, plugin["to"].as_str()?);
-
-            Some(format!("{id}: {from} → {to}"))
-        })
+fn shown(preview: &Preview, code: &str) -> Reply {
+    let plugins = preview
+        .plugins
+        .iter()
+        .map(|plugin| format!("{}: {} → {}", plugin.id, plugin.from, plugin.to))
         .collect::<Vec<_>>();
 
-    let mut reply = Reply::new(format!("Krabb {VERSION} → {to} is ready to install."));
+    let mut reply = Reply::new(format!("Krabb {VERSION} → {} is ready to install.", preview.to));
 
     if !plugins.is_empty() {
         reply = reply.branch("Plugins", plugins);
     }
 
-    if !widened.is_empty() {
-        reply = reply.branch("New access, approved by your code", widened.to_vec());
+    if !preview.widened.is_empty() {
+        reply = reply.branch("New access your code approves", preview.widened.clone());
     }
 
-    let restart = if value["restart"] == true {
+    let restart = if preview.restart {
         "Krabb restarts, so replies pause until it is back, and I'll write here when it's done."
     } else {
         "I'll write here when it's done."
@@ -105,12 +122,8 @@ fn shown(value: &Value, to: &str, widened: &[String], code: &str) -> Reply {
     ))
 }
 
-/// Saves a fresh code for CALLER's update to VERSION, approving WIDENED, unless too many wait.
-fn remember(
-    caller: &Caller<'_>,
-    version: &str,
-    widened: &[String],
-) -> Result<Option<String>, PluginError> {
+/// Saves a fresh code for CALLER's update to what PREVIEW showed, unless too many wait.
+fn remember(caller: &Caller<'_>, preview: &Preview) -> Result<Option<String>, PluginError> {
     let mut pending = PENDING_UPDATES.lock().map_err(|_| state::POISONED)?;
     let now = Instant::now();
 
@@ -120,21 +133,16 @@ fn remember(
         return Ok(None);
     }
 
-    let mut bytes = [0_u8; 4];
+    let code = fresh_code()?;
 
-    getrandom::fill(&mut bytes)?;
+    let waiting = Pending {
+        code: code.clone(),
+        expires: now + CONFIRM,
+        version: preview.to.clone(),
+        accepted: crate::upgrade::access_digest(&preview.widened),
+    };
 
-    let code = format!("{:04}", u32::from_le_bytes(bytes) % 10_000);
-
-    pending.insert(
-        key(caller),
-        Pending {
-            code: code.clone(),
-            expires: now + CONFIRM,
-            version: version.to_owned(),
-            accepted: crate::upgrade::access_digest(widened),
-        },
-    );
+    pending.insert(confirmer(caller), waiting);
 
     Ok(Some(code))
 }
@@ -148,25 +156,37 @@ fn confirm(
 ) -> Result<Reply, PluginError> {
     let mut pending = PENDING_UPDATES.lock().map_err(|_| state::POISONED)?;
     let now = Instant::now();
+    let key = confirmer(caller);
 
     pending.retain(|_, waiting| waiting.expires > now);
 
-    let matches = pending.get(&key(caller)).is_some_and(|waiting| waiting.code == code);
-
-    let Some(waiting) = matches.then(|| pending.remove(&key(caller))).flatten() else {
-        return Ok("That code is not valid or has expired.\nSend /update for a new one.".into());
+    let waiting = match pending.get(&key) {
+        Some(waiting) if waiting.code == code => pending.remove(&key),
+        _ => None,
     };
 
     drop(pending);
 
-    let started = crate::now();
+    let Some(waiting) = waiting else {
+        return Ok("That code is not valid or has expired.\nSend /update for a new one.".into());
+    };
 
-    if let Err(error) = crate::autoupdate::launch::requested(
+    // The update tells this conversation how it ended by its ID, which travels as an argument.
+    if !state::valid(caller.session) {
+        return Ok("This conversation cannot hear back from an update.\nRun `krabb update` in a \
+                   terminal instead."
+            .into());
+    }
+
+    let started = crate::now();
+    let launched = crate::autoupdate::launch::requested(
         home,
         &waiting.version,
         caller.session,
         &waiting.accepted,
-    ) {
+    );
+
+    if let Err(error) = launched {
         warn!(%error, "The update a conversation asked for could not start.");
 
         return Ok(
@@ -176,28 +196,20 @@ fn confirm(
 
     info!(version = %waiting.version, session = caller.session, "Update started by command.");
 
-    tokio::spawn(crate::autoupdate::follow(home.to_path_buf(), Arc::clone(host.sessions), started));
+    tokio::spawn(crate::autoupdate::follow(
+        home.to_path_buf(),
+        Arc::clone(host.sessions),
+        caller.session.to_owned(),
+        started,
+    ));
 
     Ok(format!("Updating Krabb to {}. I'll write here when it's done.", waiting.version).into())
-}
-
-fn key(caller: &Caller<'_>) -> (String, String) {
-    (caller.session.to_owned(), caller.sender.unwrap_or("user").to_owned())
-}
-
-fn strings(value: &Value) -> Vec<String> {
-    value
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| item.as_str().map(str::to_owned))
-        .collect()
 }
 
 /// The update preview `krabb update --json` gives for HOME: it downloads and verifies the
 /// newest release without installing it, as a person's preview in a terminal does.
 #[cfg(not(test))]
-async fn staged(home: &Path) -> Result<Value, String> {
+async fn staged(home: &Path) -> Result<Preview, String> {
     if let Some(manager) = crate::managed::current() {
         return Err(manager.refusal());
     }
@@ -217,6 +229,7 @@ async fn staged(home: &Path) -> Result<Value, String> {
 
     command
         .args(["update", "--json"])
+        .env_remove(krabb_process::AGENT)
         .envs(crate::home::child_variables(home))
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
@@ -229,8 +242,8 @@ async fn staged(home: &Path) -> Result<Value, String> {
     previewed(&output.stdout, &output.stderr)
 }
 
-/// The JSON `krabb update --json` printed, or the error it gave, from STDOUT or STDERR.
-pub(super) fn previewed(stdout: &[u8], stderr: &[u8]) -> Result<Value, String> {
+/// The preview `krabb update --json` printed, or the error it gave, from STDOUT or STDERR.
+pub(super) fn previewed(stdout: &[u8], stderr: &[u8]) -> Result<Preview, String> {
     let parsed =
         [stdout, stderr].into_iter().find_map(|bytes| serde_json::from_slice::<Value>(bytes).ok());
 
@@ -239,7 +252,7 @@ pub(super) fn previewed(stdout: &[u8], stderr: &[u8]) -> Result<Value, String> {
             Err(value["error"].as_str().unwrap_or_default().to_owned())
         }
 
-        Some(value) => Ok(value),
+        Some(value) => serde_json::from_value(value).map_err(|error| error.to_string()),
 
         None => {
             let text = String::from_utf8_lossy(stderr);
@@ -256,10 +269,10 @@ pub(super) static PREVIEWS: std::sync::LazyLock<Mutex<BTreeMap<PathBuf, Value>>>
 
 /// Tests stand in for the release with a preview they set for their own home.
 #[cfg(test)]
-async fn staged(home: &Path) -> Result<Value, String> {
+async fn staged(home: &Path) -> Result<Preview, String> {
     let preview = PREVIEWS.lock().unwrap().get(home).cloned();
 
-    preview
-        .ok_or_else(|| "no preview".to_owned())
-        .and_then(|value| previewed(value.to_string().as_bytes(), b""))
+    let value = preview.ok_or_else(|| "no preview".to_owned())?;
+
+    previewed(value.to_string().as_bytes(), b"")
 }

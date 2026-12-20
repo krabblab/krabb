@@ -282,14 +282,22 @@ const FOLLOW_EVERY: Duration = Duration::from_secs(5);
 
 const FOLLOW_LIMIT: Duration = Duration::from_secs(30 * 60);
 
-/// Reports the outcome of the update a conversation asked for at STARTED as soon as it is saved.
-pub(crate) async fn follow(home: PathBuf, sessions: Arc<Mutex<state::Store>>, started: u64) {
+/// Reports the outcome of the update SESSION asked for at STARTED as soon as it is saved, and
+/// says so when none comes, since an update that could not even start records nothing.
+pub(crate) async fn follow(
+    home: PathBuf,
+    sessions: Arc<Mutex<state::Store>>,
+    session: String,
+    started: u64,
+) {
     let deadline = tokio::time::Instant::now() + FOLLOW_LIMIT;
 
     while tokio::time::Instant::now() < deadline {
         tokio::time::sleep(FOLLOW_EVERY).await;
 
-        let saved = record::load(&home).outcome.is_some_and(|outcome| outcome.at >= started);
+        let saved = record::load(&home).outcome.is_some_and(|outcome| {
+            outcome.at >= started && outcome.session.as_deref() == Some(session.as_str())
+        });
 
         if !saved {
             continue;
@@ -304,6 +312,15 @@ pub(crate) async fn follow(home: PathBuf, sessions: Arc<Mutex<state::Store>>, st
         }
 
         return;
+    }
+
+    warn!(session, "The update a conversation asked for never reported back.");
+
+    let text = "The update did not report back.\nSee what happened with `krabb status` or in the \
+                log on Krabb's machine.";
+
+    if let Ok(mut store) = sessions.lock() {
+        let _ = store.host_notice(&session, &format!("update-silent-{started}"), text);
     }
 }
 

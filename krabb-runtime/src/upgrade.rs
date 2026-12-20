@@ -108,7 +108,7 @@ pub(super) struct Options {
         hide = true,
         value_name = "SESSION",
         requires_all = ["yes", "version", "accept"],
-        conflicts_with_all = ["rollback", "scheduled"]
+        conflicts_with_all = ["rollback", "scheduled", "stable", "unstable"]
     )]
     requested: Option<String>,
     /// The digest of the new access the person approved in `/update`'s preview.
@@ -134,16 +134,16 @@ pub(crate) fn settles_updates() -> bool {
     !krabb_file::system() || crate::access::superuser()
 }
 
-pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(), PluginError> {
+pub(super) async fn run(mut options: Options, root: &Path, json: bool) -> Result<(), PluginError> {
     if options.inspect {
         return inspect(root);
     }
 
-    if let Some(dir) = options.finish {
+    if let Some(dir) = options.finish.take() {
         return finish::run(root, &dir, options.start, json).await;
     }
 
-    if let Some(name) = options.adopt {
+    if let Some(name) = options.adopt.take() {
         let channel = crate::channel::Channel::named(&name, options.branch.as_deref())
             .ok_or_else(|| format!("{name} is not a channel Krabb can follow."))?;
 
@@ -159,7 +159,7 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
     } else if options.resume {
         Some(Control::Resume)
     } else {
-        options.snooze.map(Control::Snooze)
+        options.snooze.take().map(Control::Snooze)
     };
 
     if let Some(control) = control {
@@ -172,6 +172,38 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
         return Err(AGENT_REFUSAL.into());
     }
 
+    let Some(session) = options.requested.clone() else {
+        return apply(options, root, json).await;
+    };
+
+    // The session travels through systemd-run, which would expand a `$` in it.
+    if !crate::state::valid(&session) {
+        return Err("The conversation that asked for this update has an invalid ID.".into());
+    }
+
+    let started = crate::now();
+    let result = apply(options, root, json).await;
+
+    // Any failure, even before the update began, such as another update holding the lock,
+    // reaches the conversation that was told it would hear back.
+    if let Err(error) = &result
+        && !recorded(root, started)
+    {
+        let text = format!("Krabb could not update: {}", sentence(error.to_string()));
+
+        let _ = record::answer(root, &session, Kind::Failed, "", &text);
+    }
+
+    result
+}
+
+/// Whether an update outcome was saved since STARTED.
+fn recorded(root: &Path, started: u64) -> bool {
+    record::load(root).outcome.is_some_and(|outcome| outcome.at >= started)
+}
+
+/// Applies an update or rollback, once `run` has handled the commands that change nothing.
+async fn apply(options: Options, root: &Path, json: bool) -> Result<(), PluginError> {
     if let Some(manager) = crate::managed::current() {
         return Err(manager.refusal().into());
     }
@@ -251,9 +283,7 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
     let started = crate::now();
     let result = update(root, options.version, None, run, json).await;
 
-    let recorded = record::load(root).outcome.is_some_and(|outcome| outcome.at >= started);
-
-    if !recorded {
+    if !recorded(root, started) {
         let _ = unrecorded(root, run, &result);
     }
 
@@ -261,7 +291,8 @@ pub(super) async fn run(options: Options, root: &Path, json: bool) -> Result<(),
 }
 
 /// Tells the schedule or the conversation that asked how an update ended when it recorded nothing
-/// itself: one that failed early, such as on a download error, or one that found Krabb current.
+/// itself: a scheduled one that failed early, such as on a download error, or a conversation's
+/// that found Krabb current. `run` reports a conversation's failures.
 fn unrecorded(root: &Path, run: Run<'_>, result: &Result<(), PluginError>) -> std::io::Result<()> {
     match (result, run.asked) {
         (Ok(()), Some(_)) => {
@@ -270,13 +301,7 @@ fn unrecorded(root: &Path, run: Run<'_>, result: &Result<(), PluginError>) -> st
             record_outcome(root, run, Kind::Updated, VERSION, &text)
         }
 
-        (Ok(()), None) => Ok(()),
-
-        (Err(error), Some(_)) => {
-            let text = format!("Krabb could not update: {}", sentence(error.to_string()));
-
-            record_outcome(root, run, Kind::Failed, "", &text)
-        }
+        (Ok(()), None) | (Err(_), Some(_)) => Ok(()),
 
         (Err(error), None) => {
             let text = format!(
@@ -323,7 +348,7 @@ fn record_outcome(
 /// The digest of the new access an update asks for, which `/update` shows and its confirmation
 /// approves, so a release that changed in between asks again.
 pub(crate) fn access_digest(widened: &[String]) -> String {
-    crate::digest::sha256(widened.join("\n"))
+    crate::digest::sha256(serde_json::to_vec(widened).unwrap_or_default())
 }
 
 /// When the retained recovery point was taken, if there is one.
@@ -466,6 +491,12 @@ async fn update(
     };
 
     match releases::compare(&version, VERSION) {
+        // A terminal update between `/update`'s preview and its code already moved Krabb past it.
+        std::cmp::Ordering::Less if run.asked.is_some() => {
+            report_current(json)?;
+            return Ok(());
+        }
+
         // The newest release on a channel just switched to can be older; Krabb waits for it.
         std::cmp::Ordering::Less if !asked => {
             if !json {
@@ -934,8 +965,9 @@ fn settle(root: &Path, version: &str, run: Run<'_>) {
         record::report(root, Kind::Updated, version, &text)
     } else if let Some(asked) = run.asked {
         let text = format!("Krabb is updated to {version} and running again.");
+        let answered = record::answer(root, asked.session, Kind::Updated, version, &text);
 
-        record::answer(root, asked.session, Kind::Updated, version, &text)
+        answered.and(record::change(root, |record| record.skipped = None).map(drop))
     } else {
         record::change(root, |record| {
             record.held = None;

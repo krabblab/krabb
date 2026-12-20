@@ -256,6 +256,68 @@ fn an_update_asked_for_in_a_conversation_answers_there_and_never_holds_the_sched
 }
 
 #[test]
+fn the_schedule_never_overwrites_a_conversations_outcome_before_it_is_heard() {
+    let root = home("update-unheard");
+
+    record::report(&root, Kind::Failed, "9.0.0", "Failed.").unwrap();
+    record::answer(&root, "telegram-7", Kind::Updated, VERSION, "Already up to date.").unwrap();
+
+    let saved = record::load(&root);
+
+    assert_eq!(saved.held, Some(Hold::Failed), "finding Krabb current installed nothing");
+
+    record::report(&root, Kind::Available, "9.1.0", "Krabb 9.1.0 is available.").unwrap();
+
+    let saved = record::load(&root).outcome.unwrap();
+
+    assert_eq!(saved.session.as_deref(), Some("telegram-7"));
+
+    record::change(&root, |record| record.outcome.as_mut().unwrap().reported = true).unwrap();
+    record::report(&root, Kind::Available, "9.1.0", "Krabb 9.1.0 is available.").unwrap();
+
+    let saved = record::load(&root).outcome.unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+
+    assert_eq!(saved.version, "9.1.0", "once heard, the slot is the schedule's again");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_conversation_hears_its_own_update_or_that_it_never_reported() {
+    let root = home("update-follow");
+    let mut store = state::Store::load(root.join("data/sessions/index.json")).unwrap();
+
+    store.ensure("telegram-7", "model").unwrap();
+
+    let session = store.sessions.get_mut("telegram-7").unwrap();
+
+    session.channel = Some("telegram".into());
+    session.chat = Some("7".into());
+
+    let sessions = Arc::new(Mutex::new(store));
+    let follow =
+        |started| follow(root.clone(), Arc::clone(&sessions), "telegram-7".into(), started);
+
+    // Another conversation's outcome is not this one's.
+    record::answer(&root, "telegram-9", Kind::Failed, "", "Not yours.").unwrap();
+
+    let silent = tokio::spawn(follow(0));
+
+    tokio::time::sleep(FOLLOW_LIMIT + FOLLOW_EVERY).await;
+    silent.await.unwrap();
+
+    record::answer(&root, "telegram-7", Kind::Failed, "", "Krabb could not update: busy.").unwrap();
+    follow(0).await;
+
+    let store = sessions.lock().unwrap();
+    let texts = store.outbox.iter().map(|delivery| delivery.text.as_str()).collect::<Vec<_>>();
+    let _ = std::fs::remove_dir_all(&root);
+
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert!(texts[0].starts_with("The update did not report back."), "{texts:?}");
+    assert_eq!(texts[1], "Krabb could not update: busy.");
+}
+
+#[test]
 fn a_repeated_failure_after_resuming_holds_the_schedule_again() {
     let root = home("update-refail");
 

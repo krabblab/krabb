@@ -95,7 +95,7 @@ impl Record {
 
 /// TEXT without the credentials a release address may carry, such as `user:token@`, since
 /// outcomes go to a chat.
-fn redacted(text: &str) -> String {
+pub(crate) fn redacted(text: &str) -> String {
     let mut rest = text;
     let mut clean = String::with_capacity(text.len());
 
@@ -184,7 +184,20 @@ fn save(
     let text = redacted(text);
 
     change(root, |record| {
+        // The schedule's news waits until a conversation has heard how its own update ended.
+        let waiting = record.outcome.as_ref().is_some_and(|outcome| {
+            outcome.session.is_some() && !outcome.reported && session.is_none()
+        });
+
+        if waiting {
+            return;
+        }
+
+        // A conversation's update that found Krabb current installed nothing to clear a hold.
+        let current = session.is_some() && version == crate::VERSION;
+
         record.held = match (kind, session) {
+            (Kind::Updated, _) if current => record.held,
             (Kind::Updated, _) => None,
             (_, Some(_)) => record.held,
             (Kind::Failed, None) => Some(Hold::Failed),

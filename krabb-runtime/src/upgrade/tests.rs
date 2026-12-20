@@ -1681,3 +1681,31 @@ fn a_plan_from_the_edge_channel_still_marks_built_plugins() {
     assert_eq!(saved["built"], true);
     assert!(saved.get("edge").is_none());
 }
+
+#[tokio::test]
+async fn a_conversations_update_that_cannot_begin_still_answers_it() {
+    let home = temp_root("requested-busy");
+    let _held = lock_at(&home, ".update.lock").unwrap();
+
+    let parse = |args: &[&str]| match crate::Cli::try_parse_from(args).unwrap().command {
+        crate::Command::Update(options) => options,
+        _ => unreachable!(),
+    };
+
+    let requested = ["krabb", "update", "9.0.0", "--yes", "--requested=telegram-7", "--accept=x"];
+    let error = run(parse(&requested), &home, true).await.unwrap_err();
+
+    assert_eq!(error.to_string(), "Another Krabb update is running.");
+
+    let outcome = record::load(&home).outcome.unwrap();
+
+    assert_eq!(outcome.session.as_deref(), Some("telegram-7"));
+    assert_eq!(outcome.kind, Kind::Failed);
+    assert_eq!(outcome.text, "Krabb could not update: Another Krabb update is running.");
+
+    let odd = ["krabb", "update", "9.0.0", "--yes", "--requested=$HOME", "--accept=x"];
+
+    assert!(run(parse(&odd), &home, true).await.unwrap_err().to_string().contains("invalid ID"));
+
+    let _ = fs::remove_dir_all(&home);
+}

@@ -1089,7 +1089,7 @@ async fn only_the_owner_updates_from_a_chat_after_reading_the_preview_and_sendin
 
     assert!(preview.starts_with(&format!("Krabb {VERSION} → 9.0.0 is ready to install.")));
     assert!(preview.contains("telegram: 0.1.0 → 0.2.0"), "{preview}");
-    assert!(preview.contains("New access, approved by your code"), "{preview}");
+    assert!(preview.contains("New access your code approves"), "{preview}");
     assert!(preview.contains("telegram permissions: adds network"), "{preview}");
     assert!(preview.contains("replies pause until it is back"), "{preview}");
 
@@ -1131,6 +1131,16 @@ async fn the_model_only_points_to_update_and_previews_report_what_they_found() {
         "Krabb could not prepare the update: The release could not be downloaded."
     );
 
+    // A release address's credentials never reach the chat.
+    update_preview(
+        &fixture,
+        serde_json::json!({"error": "Download failed: https://user:token@example.com/krabb"}),
+    );
+
+    let redacted = send(&fixture, &owner, "/update").await;
+
+    assert!(redacted.ends_with("https://example.com/krabb"), "{redacted}");
+
     update_preview(&fixture, serde_json::json!({"status": "preview", "to": "--yes"}));
 
     assert!(send(&fixture, &owner, "/update").await.ends_with("its preview named no release."));
@@ -1139,10 +1149,10 @@ async fn the_model_only_points_to_update_and_previews_report_what_they_found() {
 #[test]
 fn a_preview_that_printed_no_json_answers_with_its_first_line() {
     assert_eq!(
-        update::previewed(b"", b"\nAnother Krabb update is running.\nmore\n"),
-        Err("Another Krabb update is running.".to_owned())
+        update::previewed(b"", b"\nAnother Krabb update is running.\nmore\n").unwrap_err(),
+        "Another Krabb update is running."
     );
 
-    assert_eq!(update::previewed(b"", b""), Err("the preview gave no answer".to_owned()));
-    assert_eq!(update::previewed(b"{\"status\":\"current\"}", b"").unwrap()["status"], "current");
+    assert_eq!(update::previewed(b"", b"").unwrap_err(), "the preview gave no answer");
+    assert_eq!(update::previewed(b"{\"status\":\"current\"}", b"").unwrap().status, "current");
 }
