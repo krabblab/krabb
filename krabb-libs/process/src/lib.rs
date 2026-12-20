@@ -11,6 +11,10 @@ pub mod caller;
 
 pub mod memory;
 
+/// The variable that marks a command an agent's shell tool runs, so Krabb's own commands can
+/// refuse what only a person or the daemon may start, such as an update that stops the agent.
+pub const AGENT: &str = "KRABB_AGENT";
+
 /// Whether starting a program failed only because something is still writing it, such as an
 /// update replacing it, so a moment later it starts: Unix reports the file busy, and Windows a
 /// sharing or lock violation.

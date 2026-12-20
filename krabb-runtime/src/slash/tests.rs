@@ -77,6 +77,7 @@ fn caller<'a>(session: &'a str, origin: Origin) -> Caller<'a> {
         sender: Some("7"),
         tools: false,
         owner: false,
+        private: true,
         origin,
         grant: crate::access::event_grant(
             &crate::Config::default(),
@@ -1149,4 +1150,113 @@ fn a_long_reply_reaches_a_channel_in_parts_split_between_whole_branches() {
 
     assert_eq!(branches, 60);
     assert!(parts.last().unwrap().ends_with("```\nSend /plugin again later."));
+}
+
+fn update_preview(fixture: &Fixture, preview: Value) {
+    update::PREVIEWS.lock().unwrap().insert(fixture.root.clone(), preview);
+}
+
+fn update_code(reply: &str) -> String {
+    reply.split("send /update ").nth(1).unwrap()[..4].to_owned()
+}
+
+#[tokio::test]
+async fn only_the_owner_updates_from_a_chat_after_reading_the_preview_and_sending_its_code() {
+    let fixture = Fixture::new("slash-update");
+    let owner = Caller { owner: true, ..caller("telegram-7", Origin::Text) };
+    let member = caller("telegram-7", Origin::Text);
+
+    assert!(send(&fixture, &member, "/update").await.contains("not available here"));
+
+    update_preview(
+        &fixture,
+        serde_json::json!({
+            "status": "preview",
+            "to": "9.0.0",
+            "plugins": [{"id": "telegram", "from": "0.1.0", "to": "0.2.0"}],
+            "widened": ["telegram permissions: adds network"],
+            "restart": true,
+        }),
+    );
+
+    let preview = send(&fixture, &owner, "/update").await;
+
+    assert!(preview.starts_with(&format!("Krabb {VERSION} → 9.0.0 is ready to install.")));
+    assert!(preview.contains("telegram: 0.1.0 → 0.2.0"), "{preview}");
+    assert!(preview.contains("New access your code approves"), "{preview}");
+    assert!(preview.contains("telegram permissions: adds network"), "{preview}");
+    assert!(preview.contains("replies pause until it is back"), "{preview}");
+
+    let code = update_code(&preview);
+    let wrong = if code == "0000" { "1111" } else { "0000" };
+
+    assert!(send(&fixture, &owner, &format!("/update {wrong}")).await.contains("not valid"));
+
+    // A wrong code leaves the right one waiting, and only its own sender may use it.
+    let elsewhere = Caller { owner: true, sender: Some("8"), ..caller("telegram-7", Origin::Text) };
+
+    assert!(send(&fixture, &elsewhere, &format!("/update {code}")).await.contains("not valid"));
+
+    let started = send(&fixture, &owner, &format!("/update {code}")).await;
+
+    assert_eq!(started, "Updating Krabb to 9.0.0. I'll write here when it's done.");
+    assert!(send(&fixture, &owner, &format!("/update {code}")).await.contains("not valid"));
+    assert!(send(&fixture, &owner, "/update now").await.starts_with("Send /update to see"));
+}
+
+#[tokio::test]
+async fn the_model_only_points_to_update_and_previews_report_what_they_found() {
+    let fixture = Fixture::new("slash-update-model");
+    let owner = Caller { owner: true, ..caller("telegram-7", Origin::Text) };
+    let model = Caller { owner: true, ..caller("telegram-7", Origin::Tool) };
+
+    let pointed = send(&fixture, &model, "/update").await;
+
+    assert!(pointed.starts_with("Tell the user to send /update"), "{pointed}");
+
+    update_preview(&fixture, serde_json::json!({"action": "update", "status": "current"}));
+
+    assert_eq!(send(&fixture, &owner, "/update").await, format!("Krabb {VERSION} is up to date."));
+
+    update_preview(&fixture, serde_json::json!({"error": "The release could not be downloaded."}));
+
+    assert_eq!(
+        send(&fixture, &owner, "/update").await,
+        "Krabb could not prepare the update: The release could not be downloaded."
+    );
+
+    // A release address's credentials never reach the chat.
+    update_preview(
+        &fixture,
+        serde_json::json!({"error": "Download failed: https://user:token@example.com/krabb"}),
+    );
+
+    let redacted = send(&fixture, &owner, "/update").await;
+
+    assert!(redacted.ends_with("https://example.com/krabb"), "{redacted}");
+
+    update_preview(&fixture, serde_json::json!({"status": "preview", "to": "--yes"}));
+
+    assert!(send(&fixture, &owner, "/update").await.ends_with("its preview named no release."));
+}
+
+#[test]
+fn a_preview_that_printed_no_json_answers_with_its_first_line() {
+    assert_eq!(
+        update::previewed(b"", b"\nAnother Krabb update is running.\nmore\n").unwrap_err(),
+        "Another Krabb update is running."
+    );
+
+    assert_eq!(update::previewed(b"", b"").unwrap_err(), "the preview gave no answer");
+    assert_eq!(update::previewed(b"{\"status\":\"current\"}", b"").unwrap().status, "current");
+}
+
+#[tokio::test]
+async fn a_group_never_sees_an_update_preview() {
+    let fixture = Fixture::new("slash-update-group");
+    let group = Caller { owner: true, private: false, ..caller("telegram-g", Origin::Text) };
+
+    update_preview(&fixture, serde_json::json!({"status": "preview", "to": "9.0.0"}));
+
+    assert_eq!(send(&fixture, &group, "/update").await, "Send /update in a private chat with me.");
 }

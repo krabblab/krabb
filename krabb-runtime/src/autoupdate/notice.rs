@@ -1,5 +1,6 @@
-//! Sends a scheduled update's outcome to the one target the owner names: a channel, where it
-//! goes to the owner's private conversation, or the TUI.
+//! Sends an update's outcome: a scheduled one to the one target the owner names, a channel's
+//! private conversation with the owner or the TUI, and one asked for with `/update` back to
+//! the conversation that asked.
 
 use std::sync::Mutex;
 
@@ -23,11 +24,24 @@ pub(super) fn send(
         return;
     };
 
-    let id = format!("update-{:?}-{}-{}", outcome.kind, outcome.version, outcome.at).to_lowercase();
-
-    if let Err(error) = store.host_notice(&session, &id, &outcome.text) {
+    if let Err(error) = store.host_notice(&session, &id(outcome), &outcome.text) {
         warn!(%error, target, "The update notice could not be sent.");
     }
+}
+
+/// Sends the outcome of an update a conversation asked for with `/update` to that conversation.
+pub(super) fn answer(sessions: &Mutex<state::Store>, session: &str, outcome: &Outcome) {
+    let Ok(mut store) = sessions.lock() else {
+        return;
+    };
+
+    if let Err(error) = store.host_notice(session, &id(outcome), &outcome.text) {
+        warn!(%error, session, "The update notice could not be sent.");
+    }
+}
+
+fn id(outcome: &Outcome) -> String {
+    format!("update-{:?}-{}-{}", outcome.kind, outcome.version, outcome.at).to_lowercase()
 }
 
 /// The owner's most recent conversation at TARGET: their private chat in a channel, or the

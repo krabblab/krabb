@@ -40,6 +40,7 @@ pub(super) async fn deferred_change(
         sender: None,
         tools: tools_enabled,
         owner: false,
+        private: false,
         origin: slash::Origin::Tool,
         grant: pending.grant,
     };

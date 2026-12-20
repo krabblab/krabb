@@ -1,5 +1,6 @@
 //! What scheduled updates last saw and did, kept in the home for status, doctor, and the daemon.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -7,6 +8,9 @@ use serde::{Deserialize, Serialize};
 const FILE: &str = "updates/schedule.json";
 const LOCK: &str = ".schedule.lock";
 const LIMIT: u64 = 64 * 1024;
+
+/// The most answers kept for conversations that have not heard them yet; the oldest go first.
+const ANSWERS: usize = 16;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -25,6 +29,11 @@ pub(crate) struct Record {
     /// When the window last tried opened, so each window tries once and missed ones never replay.
     pub attempted: u64,
     pub outcome: Option<Outcome>,
+    /// How each update a conversation asked for with `/update` ended, by conversation, until
+    /// the daemon tells it. They stay apart from the schedule's outcome, so neither replaces the
+    /// other.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub answers: BTreeMap<String, Outcome>,
 }
 
 /// Why scheduled updates wait for a person.
@@ -92,7 +101,7 @@ impl Record {
 
 /// TEXT without the credentials a release address may carry, such as `user:token@`, since
 /// outcomes go to a chat.
-fn redacted(text: &str) -> String {
+pub(crate) fn redacted(text: &str) -> String {
     let mut rest = text;
     let mut clean = String::with_capacity(text.len());
 
@@ -172,6 +181,40 @@ pub(crate) fn report(root: &Path, kind: Kind, version: &str, text: &str) -> std:
 
         record.outcome =
             Some(Outcome { kind, version: version.to_owned(), text, at: crate::now(), reported });
+    })
+    .map(drop)
+}
+
+/// Records how an update SESSION asked for with `/update` ended, for that conversation. A person
+/// asked for it, so like `krabb update` it never holds the schedule, and only an installed
+/// release clears a hold.
+pub(crate) fn answer(
+    root: &Path,
+    session: &str,
+    kind: Kind,
+    version: &str,
+    text: &str,
+) -> std::io::Result<()> {
+    let text = redacted(text);
+
+    change(root, |record| {
+        if kind == Kind::Updated && version != crate::VERSION {
+            record.held = None;
+        }
+
+        let outcome =
+            Outcome { kind, version: version.to_owned(), text, at: crate::now(), reported: false };
+
+        record.answers.insert(session.to_owned(), outcome);
+
+        while record.answers.len() > ANSWERS {
+            let oldest = record.answers.iter().min_by_key(|(_, outcome)| outcome.at);
+            let Some(oldest) = oldest.map(|(session, _)| session.clone()) else {
+                break;
+            };
+
+            record.answers.remove(&oldest);
+        }
     })
     .map(drop)
 }

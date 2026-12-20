@@ -449,6 +449,8 @@ The same commands work in every channel and client, with or without a command me
 | `/data` | Lists saved databases. |
 | `/data <database>` | Lists one database's tables. |
 | `/plugin` | Lists the active plugins. |
+| `/update` | Shows what the newest Krabb release changes. |
+| `/update <code>` | Installs it, with the code the preview gave. |
 | `/schedule` | Lists scheduled work, in local clients only. |
 
 ### Who Answers
@@ -458,7 +460,8 @@ runs or the provider is unavailable.
 
 > [!NOTE]
 > `/compact`, `/again`, and `/hatch` are the exceptions: they need the model, so send them
-> again once the current reply finishes.
+> again once the current reply finishes. So does `/update`, since its preview downloads the
+> release.
 
 ### Who Can Use Them
 
@@ -467,7 +470,8 @@ runs or the provider is unavailable.
 - `/memory` and `/data` need the conversation's tool access, and `/schedule` is limited to
   local clients.
 - `/hatch` changes Krabb everywhere, so only the CLI, the TUI, and the channel's configured
-  `owner` can use it. The same goes for changing access with `/access`.
+  `owner` can use it. The same goes for changing access with `/access` and updating Krabb
+  with `/update`, which a channel's owner sends in a private chat.
 - A change above a role's default states its risk, and needs `confirm` at the end.
 - `/model <model>` affects only this conversation.
 
@@ -576,6 +580,23 @@ Before stopping a running service, any update waits up to `updates.wait` minutes
 and task steps in flight. A manual update then goes ahead, and work still running pauses and
 resumes after it. A scheduled one waits for the next window, so a reply waiting for your
 approval holds it until you answer.
+
+### From A Chat
+
+The CLI, the TUI, and a channel's `owner` in a private chat can update Krabb with `/update`:
+
+1. `/update` downloads and verifies the newest release on Krabb's channel, as `krabb update`
+   does, and shows the versions, plugin changes, new access, and the restart.
+2. `/update <code>` from the same sender within two minutes starts it. The code approves the
+   new access the preview showed, and an update that asks for anything else stops with nothing
+   changed.
+3. Krabb runs the update outside its own service, so stopping the service does not stop the
+   update. When the update ends, Krabb posts the result in that chat as a System message.
+
+- Asking in your own words gets a pointer to `/update`. The model never confirms an update.
+- `krabb update` refuses to run from the agent's own shell commands, because it would stop the
+  service the agent runs in.
+- Builds from a branch and package-manager installations update from a terminal, as before.
 
 ### Plugins In An Update
 
