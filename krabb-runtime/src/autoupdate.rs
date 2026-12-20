@@ -303,11 +303,7 @@ pub(crate) async fn follow(
             continue;
         }
 
-        // A conversation's outcome needs no target from the configuration, which a failed
-        // update may have left unreadable.
-        let config = crate::load_config_at(&home).unwrap_or_default();
-
-        report(&home, &config, &sessions);
+        answers(&home, &sessions);
 
         return;
     }
@@ -326,9 +322,9 @@ pub(crate) async fn follow(
 /// both send one outcome.
 static REPORTING: Mutex<()> = Mutex::new(());
 
-/// Logs the last outcome once, and sends it to the conversation whose `/update` asked for it,
-/// or else to the one configured target.
-pub(crate) fn report(home: &Path, config: &Config, sessions: &Mutex<state::Store>) {
+/// Sends each conversation the answer to its `/update`, then logs the schedule's last outcome
+/// once and sends it to the one configured target.
+fn report(home: &Path, config: &Config, sessions: &Mutex<state::Store>) {
     let _reporting = REPORTING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let record = record::load(home);
 
@@ -354,8 +350,21 @@ pub(crate) fn report(home: &Path, config: &Config, sessions: &Mutex<state::Store
     });
 }
 
+/// Sends only the conversations their answers, for a daemon waiting on an update it started,
+/// which leaves the schedule's outcome to its own pass and target.
+fn answers(home: &Path, sessions: &Mutex<state::Store>) {
+    let _reporting = REPORTING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    answer(home, sessions, &record::load(home).answers);
+}
+
 /// Tells each conversation how the update it asked for ended, then forgets the answer.
 fn answer(home: &Path, sessions: &Mutex<state::Store>, answers: &BTreeMap<String, Outcome>) {
+    // Every pass comes here, and the record is rewritten only when there is news.
+    if answers.is_empty() {
+        return;
+    }
+
     for (session, outcome) in answers {
         match outcome.kind {
             Kind::Updated => info!(session, version = %outcome.version, "{}", outcome.text),

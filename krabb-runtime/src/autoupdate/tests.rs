@@ -279,6 +279,27 @@ fn conversations_and_the_schedule_each_keep_their_own_outcome() {
     assert_eq!(saved.answers["telegram-9"].text, "Busy.");
 }
 
+#[test]
+fn a_pass_without_answers_leaves_the_record_alone_and_answers_stay_bounded() {
+    let root = home("update-quiet");
+    let sessions = Mutex::new(state::Store::load(root.join("data/sessions/index.json")).unwrap());
+
+    report(&root, &Config::default(), &sessions);
+
+    assert!(!root.join("updates/schedule.json").exists(), "nothing to say, nothing written");
+
+    for index in 0..20 {
+        record::answer(&root, &format!("telegram-{index}"), Kind::Failed, "", "Busy.").unwrap();
+    }
+
+    let answers = record::load(&root).answers;
+    let _ = std::fs::remove_dir_all(&root);
+
+    assert_eq!(answers.len(), 16);
+    assert!(!answers.contains_key("telegram-0"), "the oldest go first");
+    assert!(answers.contains_key("telegram-19"));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_conversation_hears_its_own_update_or_that_it_never_reported() {
     let root = home("update-follow");
