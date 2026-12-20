@@ -294,6 +294,7 @@ async fn a_conversation_hears_its_own_update_or_that_it_never_reported() {
     session.chat = Some("7".into());
 
     let sessions = Arc::new(Mutex::new(store));
+
     let follow =
         |started| follow(root.clone(), Arc::clone(&sessions), "telegram-7".into(), started);
 
