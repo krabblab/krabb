@@ -80,7 +80,7 @@ Krabb itself owns these tools, and plugins cannot register their names.
 | `schedule_run` | Run a schedule now, or rerun a finished one-time task. |
 | `schedule_retry` | Retry a task paused after failure or skipped while offline. |
 
-The tools that change one schedule name it by its name, such as `squishy-ferret`, or by its ID.
+The tools that change one schedule accept its name, such as `squishy-ferret`, or its ID.
 
 ## SQLite
 

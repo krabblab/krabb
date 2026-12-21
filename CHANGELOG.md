@@ -8,7 +8,7 @@ Semantic Versioning.
 ### Fixed
 
 - Hand a failure a tool reports to the agent, instead of pausing the task or ending the reply.
-- Run, pause, or change a schedule in chat by its name; new schedule IDs stay exact everywhere.
+- Run, pause, or change a schedule in chat by its name; new schedule IDs survive JavaScript.
 
 ## [0.1.2] - 2026-12-18
 

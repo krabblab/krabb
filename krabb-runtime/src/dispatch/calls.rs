@@ -71,18 +71,17 @@ pub(crate) async fn tool_with_registry(
     {
         // A schedule with an ID stays with the scheduler holding it, while a new one always goes
         // to the primary, even in a run an additional scheduler started.
-        let holder = match args["scheduler"].as_str() {
-            Some(scheduler) => plugins
-                .get(scheduler)
-                .await
-                .filter(|plugin| plugin.supports(Capability::Scheduler))
-                .map(|plugin| (scheduler.to_owned(), plugin)),
+        let holder = match (args["scheduler"].as_str(), args["id"].as_u64()) {
+            (Some(scheduler), _) => Some(
+                plugins
+                    .members(&Capability::Scheduler)
+                    .await
+                    .all()
+                    .find(|(member, _)| member == scheduler)
+                    .cloned()
+                    .ok_or("The scheduler holding this schedule is no longer installed.")?,
+            ),
 
-            None => None,
-        };
-
-        let holder = match (holder, args["id"].as_u64()) {
-            (Some(holder), _) => Some(holder),
             (None, Some(schedule)) => schedules::owners::owner(plugins, schedule).await,
             (None, None) => plugins.members(&Capability::Scheduler).await.primary,
         };
@@ -292,7 +291,7 @@ pub(crate) async fn tool_with_registry(
             return Err(error.message.into());
         }
 
-        let schedule = response.result.unwrap_or_default();
+        let schedule = response.result.ok_or(Unanswered::new("Scheduler returned no result."))?;
         let due = schedule["due"]
             .as_u64()
             .map(|due| {

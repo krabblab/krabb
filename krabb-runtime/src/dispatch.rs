@@ -448,6 +448,10 @@ pub(crate) async fn execute_tool_with_registry(
 
         let source = registry.source.clone().unwrap_or_else(|| sharing::principal(channel));
 
+        // The schema keeps `scheduler` out of a model's arguments, so it only returns here in a
+        // replayed approval, naming the scheduler its name was resolved to.
+        let resolved = args.get("scheduler").filter(|scheduler| scheduler.is_string()).cloned();
+
         args = serde_json::json!({
             "id": args["id"], "page": args["page"],
             "caller": {
@@ -457,6 +461,10 @@ pub(crate) async fn execute_tool_with_registry(
                     sharing::Data::Schedules, registry.reach(&plugins.config))?
             }
         });
+
+        if let Some(scheduler) = resolved {
+            args["scheduler"] = scheduler;
+        }
 
         if let Some(destinations) = destinations {
             args["destinations"] = serde_json::to_value(destinations)?;
@@ -475,9 +483,8 @@ pub(crate) async fn execute_tool_with_registry(
         // Resolved with the caller the scheduler checks next, so a name reaches only a schedule
         // this conversation could already control by its ID.
         if let Some(selector) = args["id"].as_str() {
-            let selector = selector.to_owned();
             let (scheduler, schedule) =
-                schedules::owners::named(plugins, id, &args["caller"], &selector).await?;
+                schedules::owners::named(plugins, id, &args["caller"], selector).await?;
 
             args["id"] = schedule.into();
             args["scheduler"] = scheduler.into();

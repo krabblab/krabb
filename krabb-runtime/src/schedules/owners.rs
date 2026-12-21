@@ -119,50 +119,52 @@ fn chosen<T>(holders: Vec<(String, T)>, primary: Option<(String, T)>) -> Option<
 }
 
 /// The schedule SELECTOR names among those the CALLER can control: its name or its ID as
-/// text, with the scheduler holding it when several are installed. A selector two schedules
-/// answer to is refused rather than guessed.
+/// text, with the scheduler holding it. A selector two schedules answer to, or a search some
+/// scheduler could not finish, is refused rather than guessed.
 pub(crate) async fn named(
     plugins: &Plugins,
     id: u64,
     caller: &Value,
     selector: &str,
-) -> Result<(Option<String>, u64), String> {
+) -> Result<(String, u64), String> {
     let selector = selector.trim();
     let number = selector.parse::<u64>().ok();
+    let members = plugins.members(&Capability::Scheduler).await;
     let deadline = tokio::time::Instant::now() + OWNER_LIMIT;
+    let incomplete = || format!("Krabb could not search every schedule for {selector}.");
     let mut found = Vec::new();
-    let mut searched = false;
 
-    for page in 1..=OWNER_PAGES {
-        let params = serde_json::json!({"action": "list", "page": page, "caller": caller});
-        let value = list(plugins, id, "control", params).await?;
+    // Each scheduler is paged to its own end, since their page counts differ.
+    for (scheduler_id, scheduler) in members.all() {
+        let additional =
+            members.primary.as_ref().is_none_or(|(primary, _)| primary != scheduler_id);
 
-        for item in value["items"].as_array().into_iter().flatten() {
-            let schedule = item["id"].as_u64();
-            let matches = item["name"].as_str() == Some(selector) || number == schedule;
+        for page in 1..=OWNER_PAGES {
+            let params = serde_json::json!({"action": "list", "page": page, "caller": caller});
+            let value = answer(scheduler, id, "control", params, additional).await?;
 
-            if let (true, Some(schedule)) = (matches, schedule) {
-                found.push((item["scheduler"].as_str().map(str::to_owned), schedule));
+            for item in value["items"].as_array().into_iter().flatten() {
+                let schedule = item["id"].as_u64();
+                let matches = item["name"].as_str() == Some(selector) || number == schedule;
+
+                if let (true, Some(schedule)) = (matches, schedule) {
+                    found.push((scheduler_id.clone(), schedule));
+                }
             }
-        }
 
-        if page >= value["pages"].as_u64().unwrap_or(1) {
-            searched = true;
-            break;
-        }
+            if page >= value["pages"].as_u64().unwrap_or(1) {
+                break;
+            }
 
-        if tokio::time::Instant::now() >= deadline {
-            break;
+            if page == OWNER_PAGES || tokio::time::Instant::now() >= deadline {
+                return Err(incomplete());
+            }
         }
     }
 
-    found.sort_unstable();
-    found.dedup();
-
-    match (found.as_slice(), searched) {
-        ([schedule], _) => Ok(schedule.clone()),
-        ([], true) => Err(format!("No schedule named {selector} was found.")),
-        ([], false) => Err(format!("Krabb could not search every schedule for {selector}.")),
+    match found.as_slice() {
+        [schedule] => Ok(schedule.clone()),
+        [] => Err(format!("No schedule {selector} was found.")),
         _ => Err(format!("Several schedules answer to {selector}; name one exactly.")),
     }
 }
