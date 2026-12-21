@@ -219,7 +219,7 @@ pub(crate) fn scheduler_tools(
             serde_json::json!({
                 "type": "object",
                 "properties": {
-                    "id": {"type": "integer", "minimum": 1},
+                    "id": schedule_selector(),
                     "destinations": schedules::schema()
                 },
                 "required": ["id", "destinations"],
@@ -231,7 +231,7 @@ pub(crate) fn scheduler_tools(
             "Cancel future runs after user authorization. If an action is running, request its interruption; side effects may already have happened.".into(),
             serde_json::json!({
                 "type": "object",
-                "properties": {"id": {"type": "integer", "minimum": 1}},
+                "properties": {"id": schedule_selector()},
                 "required": ["id"],
                 "additionalProperties": false
             }),
@@ -241,7 +241,7 @@ pub(crate) fn scheduler_tools(
             "Pause an active schedule after user authorization.".into(),
             serde_json::json!({
                 "type": "object",
-                "properties": {"id": {"type": "integer", "minimum": 1}},
+                "properties": {"id": schedule_selector()},
                 "required": ["id"],
                 "additionalProperties": false
             }),
@@ -251,7 +251,7 @@ pub(crate) fn scheduler_tools(
             "Resume a paused schedule after user authorization.".into(),
             serde_json::json!({
                 "type": "object",
-                "properties": {"id": {"type": "integer", "minimum": 1}},
+                "properties": {"id": schedule_selector()},
                 "required": ["id"],
                 "additionalProperties": false
             }),
@@ -261,7 +261,7 @@ pub(crate) fn scheduler_tools(
             "Run an active schedule now, or rerun a completed or skipped one-time task. A rerun can repeat side effects; only do it when the user explicitly requests it.".into(),
             serde_json::json!({
                 "type": "object",
-                "properties": {"id": {"type": "integer", "minimum": 1}},
+                "properties": {"id": schedule_selector()},
                 "required": ["id"],
                 "additionalProperties": false
             }),
@@ -271,7 +271,7 @@ pub(crate) fn scheduler_tools(
             "Retry a scheduled task paused after failure or skipped while the daemon was offline. This can repeat side effects; only do it when the user explicitly requests recovery.".into(),
             serde_json::json!({
                 "type": "object",
-                "properties": {"id": {"type": "integer", "minimum": 1}},
+                "properties": {"id": schedule_selector()},
                 "required": ["id"],
                 "additionalProperties": false
             }),
@@ -387,12 +387,26 @@ pub(crate) fn memory_scope(integration: &str, conversation: &str) -> String {
     origin::scope(&sharing::principal(integration), conversation, conversation, None)
 }
 
+/// The largest integer a JavaScript number holds exactly. Models that call tools from
+/// JavaScript, and clients written in it, round any ID above it to a different one.
+pub(crate) const EXACT_ID: u64 = (1 << 53) - 1;
+
 pub(crate) fn schedule_id() -> Result<u64, getrandom::Error> {
     let mut bytes = [0_u8; 8];
 
     getrandom::fill(&mut bytes)?;
 
-    Ok(u64::from_ne_bytes(bytes) & i64::MAX as u64)
+    Ok((u64::from_ne_bytes(bytes) & EXACT_ID).max(1))
+}
+
+/// Names a schedule as text, so an ID never passes through a number that rounds it.
+fn schedule_selector() -> serde_json::Value {
+    serde_json::json!({
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "description": "The schedule's name, such as squishy-ferret, or its ID as text."
+    })
 }
 
 pub(crate) fn scoped_request(

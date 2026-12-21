@@ -898,13 +898,17 @@ fn cli_schedule_workspace_is_canonical_current_directory() {
 }
 
 #[test]
-fn schedule_ids_remain_unique_and_below_the_integer_limit() {
-    let first = super::super::schedule_id().unwrap();
-    let second = super::super::schedule_id().unwrap();
+fn schedule_ids_stay_unique_and_exact_as_javascript_numbers() {
+    let ids = (0..256).map(|_| super::super::schedule_id().unwrap()).collect::<Vec<_>>();
 
-    assert!(first <= i64::MAX as u64);
-    assert!(second <= i64::MAX as u64);
-    assert_ne!(first, second);
+    for id in &ids {
+        assert!((1..=super::super::EXACT_ID).contains(id), "{id}");
+        assert_eq!(*id as f64 as u64, *id, "{id} must survive a round trip through f64");
+    }
+
+    let unique = ids.iter().collect::<std::collections::BTreeSet<_>>();
+
+    assert_eq!(unique.len(), ids.len());
 }
 
 #[test]

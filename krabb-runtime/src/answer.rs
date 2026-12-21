@@ -1415,7 +1415,19 @@ pub(crate) async fn answer_with_registry(
                 _ = stop.notified() => return Err("The turn was interrupted.".into()),
                 _ = cancel.cancelled() => return Err("The turn was cancelled.".into()),
                 result = output => match result {
-                    Ok(result) => result?,
+                    Ok(Ok(result)) => result,
+
+                    // A failure the tool reported is its answer for the model to act on; only a
+                    // call left without an answer ends the turn, so it is never retried.
+                    Ok(Err(error)) if failed_tool.is_none() && !unanswered(error.as_ref()) => {
+                        let reason = sentence(error.to_string());
+
+                        record_tool_failure(tool_failures.as_ref(), &reason);
+
+                        ToolResult::text(format!("The tool failed: {reason}"))
+                    }
+
+                    Ok(Err(error)) => return Err(error),
 
                     Err(_) => {
                         if failed_tool.is_none()

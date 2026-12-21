@@ -224,3 +224,42 @@ fn reload_applies_a_valid_selection_and_refuses_an_uninstalled_plugin() {
 
     let _ = std::fs::remove_dir_all(&state.home);
 }
+
+#[tokio::test]
+async fn a_schedule_name_resolves_to_the_scheduler_holding_it() {
+    let plugins = Plugins::default();
+
+    let page = |items: Value| {
+        let count = items.as_array().unwrap().len();
+
+        json!({"items": items, "total": count, "page": 1, "pages": 1, "from": 1, "to": count})
+            .to_string()
+    };
+
+    // Both schedulers number a schedule 7, so only the name tells them apart.
+    let primary = page(json!([{"id": 7, "name": "weekly-report"}, {"id": 8, "name": "twin"}]));
+    let cron = page(json!([{"id": 7, "name": "tidy-otter"}, {"id": 9, "name": "twin"}]));
+
+    plugins.insert(plugin("scheduler", "scheduler", &[("control", primary)]).await).await;
+    plugins.insert(plugin("cron", "scheduler", &[("control", cron)]).await).await;
+
+    select(&plugins, "scheduler", "scheduler", &["cron"]);
+
+    let caller = json!({"session": "room"});
+
+    let named = async |selector: &str| {
+        crate::schedules::owners::named(&plugins, 1, &caller, selector).await
+    };
+
+    assert_eq!(named("tidy-otter").await, Ok(("cron".into(), 7)));
+    assert_eq!(named("weekly-report").await, Ok(("scheduler".into(), 7)));
+    assert_eq!(named("9").await, Ok(("cron".into(), 9)));
+
+    for ambiguous in ["7", "twin"] {
+        let error = named(ambiguous).await.unwrap_err();
+
+        assert_eq!(error, format!("Several schedules answer to {ambiguous}; name one exactly."));
+    }
+
+    stop(&plugins).await;
+}

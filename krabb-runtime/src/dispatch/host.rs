@@ -146,6 +146,7 @@ pub(crate) async fn host_tool_with_registry(
     }
 
     let mut failed_tool = None;
+    let changes = mutating(name, &args);
 
     let output = match tokio::time::timeout_at(
         deadline,
@@ -185,7 +186,10 @@ pub(crate) async fn host_tool_with_registry(
         }
 
         Ok(Err(error)) => {
-            if let Some(run) = &registry.run {
+            if let Some(run) = &registry.run
+                && changes
+                && (failed_tool.is_some() || unanswered(error.as_ref()))
+            {
                 sessions
                     .lock()
                     .map_err(|_| krabb_core::Error::Protocol(state::POISONED.into()))?
@@ -201,7 +205,9 @@ pub(crate) async fn host_tool_with_registry(
         }
 
         Err(_) => {
-            if let Some(run) = &registry.run {
+            if let Some(run) = &registry.run
+                && changes
+            {
                 sessions
                     .lock()
                     .map_err(|_| krabb_core::Error::Protocol(state::POISONED.into()))?

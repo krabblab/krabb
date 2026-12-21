@@ -3,11 +3,11 @@
 
 use super::*;
 
-/// Pages searched in each scheduler for a schedule's owner.
+/// Pages searched in each scheduler for a schedule, by its ID or its name.
 const OWNER_PAGES: u64 = 64;
 
-/// How long finding the scheduler that holds a schedule may take in all, so one scheduler
-/// that reports endless pages cannot stall the turn.
+/// How long finding a schedule, or the scheduler that holds it, may take in all, so one
+/// scheduler that reports endless pages cannot stall the turn.
 const OWNER_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 const OWNER_CALL: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -115,6 +115,66 @@ fn chosen<T>(holders: Vec<(String, T)>, primary: Option<(String, T)>) -> Option<
 
             holders.into_iter().find(|(id, _)| *id == primary.0)
         }
+    }
+}
+
+/// The schedule SELECTOR names among those the CALLER can control: its name or its ID as
+/// text, with the scheduler holding it. A selector two schedules answer to, or a search some
+/// scheduler could not finish, is refused rather than guessed.
+pub(crate) async fn named(
+    plugins: &Plugins,
+    id: u64,
+    caller: &Value,
+    selector: &str,
+) -> Result<(String, u64), String> {
+    let selector = selector.trim();
+    let number = selector.parse::<u64>().ok();
+    let members = plugins.members(&Capability::Scheduler).await;
+
+    if selector.is_empty() {
+        return Err("Name the schedule, or give its ID.".into());
+    }
+
+    if members.primary.is_none() && members.also.is_empty() {
+        return Err("The scheduler plugin is not installed.".into());
+    }
+
+    let deadline = tokio::time::Instant::now() + OWNER_LIMIT;
+    let incomplete = || format!("Krabb could not search every schedule for {selector}.");
+    let mut found = Vec::new();
+
+    // Each scheduler is paged to its own end, since their page counts differ.
+    for (scheduler_id, scheduler) in members.all() {
+        let additional =
+            members.primary.as_ref().is_none_or(|(primary, _)| primary != scheduler_id);
+
+        for page in 1..=OWNER_PAGES {
+            let params = serde_json::json!({"action": "list", "page": page, "caller": caller});
+            let value = answer(scheduler, id, "control", params, additional).await?;
+
+            for item in value["items"].as_array().into_iter().flatten() {
+                let schedule = item["id"].as_u64();
+                let matches = item["name"].as_str() == Some(selector) || number == schedule;
+
+                if let (true, Some(schedule)) = (matches, schedule) {
+                    found.push((scheduler_id.clone(), schedule));
+                }
+            }
+
+            if page >= value["pages"].as_u64().unwrap_or(1) {
+                break;
+            }
+
+            if page == OWNER_PAGES || tokio::time::Instant::now() >= deadline {
+                return Err(incomplete());
+            }
+        }
+    }
+
+    match found.as_slice() {
+        [schedule] => Ok(schedule.clone()),
+        [] => Err(format!("No schedule {selector} was found.")),
+        _ => Err(format!("Several schedules answer to {selector}; name one exactly.")),
     }
 }
 

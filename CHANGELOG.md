@@ -9,6 +9,8 @@ Semantic Versioning.
 
 - Tell A2A callers when a task is blocked, instead of showing it as working, and why it blocked or failed.
 - Name the missing tool when a task stops because the model asked for one that does not exist.
+- Hand a failure a tool reports to the agent, instead of pausing the task or ending the reply.
+- Run, pause, or change a schedule in chat by its name; new schedule IDs stay exact in JavaScript clients.
 
 ## [0.1.2] - 2026-12-18
 
