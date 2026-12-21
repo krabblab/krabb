@@ -246,6 +246,7 @@ async fn a_schedule_name_resolves_to_the_scheduler_holding_it() {
     select(&plugins, "scheduler", "scheduler", &["cron"]);
 
     let caller = json!({"session": "room"});
+
     let named = async |selector: &str| {
         crate::schedules::owners::named(&plugins, 1, &caller, selector).await
     };

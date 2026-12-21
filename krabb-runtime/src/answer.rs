@@ -1420,7 +1420,9 @@ pub(crate) async fn answer_with_registry(
                     // A failure the tool reported is its answer for the model to act on; only a
                     // call left without an answer ends the turn, so it is never retried.
                     Ok(Err(error)) if failed_tool.is_none() && !unanswered(error.as_ref()) => {
-                        ToolResult::text(format!("The tool failed: {}", sentence(error.to_string())))
+                        let reason = sentence(error.to_string());
+
+                        ToolResult::text(format!("The tool failed: {reason}"))
                     }
 
                     Ok(Err(error)) => return Err(error),

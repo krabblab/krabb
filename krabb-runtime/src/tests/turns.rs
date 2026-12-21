@@ -322,6 +322,7 @@ async fn a_tool_refusal_reaches_the_model_instead_of_ending_the_turn() {
             messages[2].content[0],
             Content::Text { text: "The tool failed: The disk quota is exceeded.".into() }
         );
+
         assert_eq!(
             messages[3].content[0],
             Content::Text { text: "The disk is full, so nothing was saved.".into() }

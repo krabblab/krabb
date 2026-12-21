@@ -748,8 +748,8 @@ fn plugins_cannot_register_host_tool_names() {
     assert_eq!(super::super::reserved_tool(&registry), None);
 }
 
-/// A scheduler plugin named ID holding SCHEDULES, which lists only those of the caller's session
-/// and answers a pause with the ID it received and its own name.
+/// A scheduler plugin named ID holding SCHEDULES, which lists those of the caller's session two
+/// to a page and answers a pause with the ID it received and its own name.
 #[cfg(unix)]
 async fn scheduler(id: &str, schedules: serde_json::Value) -> Process {
     let script = r#"
@@ -765,9 +765,11 @@ for line in sys.stdin:
         result = {'ok': True}
     elif params.get('action') == 'list':
         session = params['caller']['session']
-        items = [item for item in schedules if item.get('session', 'room') == session]
-        result = {'items': items, 'total': len(items), 'page': 1, 'pages': 1,
-                  'from': 1, 'to': len(items)}
+        visible = [item for item in schedules if item.get('session', 'room') == session]
+        page, size = params.get('page', 1), 2
+        items = visible[(page - 1) * size:page * size]
+        result = {'items': items, 'total': len(visible), 'page': page,
+                  'pages': max(1, -(-len(visible) // size)), 'from': 1, 'to': len(items)}
     else:
         result = {'id': params['id'], 'status': 'paused as %d by %s' % (params['id'], identity)}
     print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}), flush=True)
@@ -861,6 +863,7 @@ async fn schedules_are_controlled_by_name_or_an_exact_id_written_as_text() {
     assert_eq!(by("sleepy-heron").await, "No schedule sleepy-heron was found.");
 
     // Another conversation's schedule stays out of reach by name and by ID alike.
+
     assert_eq!(by("hidden").await, "No schedule hidden was found.");
     assert_eq!(by("14").await, "No schedule 14 was found.");
 

@@ -3,11 +3,11 @@
 
 use super::*;
 
-/// Pages searched in each scheduler for a schedule's owner.
+/// Pages searched in each scheduler for a schedule, by its ID or its name.
 const OWNER_PAGES: u64 = 64;
 
-/// How long finding the scheduler that holds a schedule may take in all, so one scheduler
-/// that reports endless pages cannot stall the turn.
+/// How long finding a schedule, or the scheduler that holds it, may take in all, so one
+/// scheduler that reports endless pages cannot stall the turn.
 const OWNER_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 const OWNER_CALL: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -130,6 +130,15 @@ pub(crate) async fn named(
     let selector = selector.trim();
     let number = selector.parse::<u64>().ok();
     let members = plugins.members(&Capability::Scheduler).await;
+
+    if selector.is_empty() {
+        return Err("Name the schedule, or give its ID.".into());
+    }
+
+    if members.primary.is_none() && members.also.is_empty() {
+        return Err("The scheduler plugin is not installed.".into());
+    }
+
     let deadline = tokio::time::Instant::now() + OWNER_LIMIT;
     let incomplete = || format!("Krabb could not search every schedule for {selector}.");
     let mut found = Vec::new();
