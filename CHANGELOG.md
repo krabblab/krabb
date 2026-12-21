@@ -7,7 +7,8 @@ Semantic Versioning.
 
 ### Fixed
 
-- Tell A2A callers when a task is blocked or failed, and why, instead of leaving them waiting.
+- Tell A2A callers when a task is blocked, instead of showing it as working, and why it blocked or failed.
+- Name the missing tool when a task stops because the model asked for one that does not exist.
 
 ## [0.1.2] - 2026-12-18
 

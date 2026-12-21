@@ -97,20 +97,20 @@ krabb a2a serve --listen 127.0.0.1:8788
   `Content-Length`; chunked bodies get 411.
 - `SendMessage` starts a durable task in the conversation its `contextId` names,
   or in a new one. With `returnImmediately`, it answers at once; otherwise it waits
-  up to a minute for the task to end or block. A repeated `messageId` returns the same task
-  instead of running it again, also without a `contextId`, whose conversation then
-  follows from the `messageId`. Invalid input, such as a `contextId` over 256
+  up to a minute for the task to end or block. A repeated `messageId` returns the
+  same task instead of running it again, also without a `contextId`, whose
+  conversation then follows from the `messageId`. Invalid input, such as a `contextId` over 256
   bytes, gets `-32602`. `GetTask` and `CancelTask` act on the caller's own
   tasks, and another caller's task reads as not found (`-32001`). A task that has
   ended cannot be cancelled (`-32002`). Each task names its `contextId`, also after
   the server restarts.
 - The card advertises two optional extensions, described below.
 - A blocked task, such as one waiting for review or an approval, reads as
-  `TASK_STATE_INPUT_REQUIRED`, with the reason in its status message. The input is
-  the owner's, not the caller's: keep polling with `GetTask`, since the task goes on
-  once the owner acts. A failed task gives its reason the same way.
-- Krabb tasks take no follow-up messages (`-32004`), so send a new message in the same
-  context instead.
+  `TASK_STATE_INPUT_REQUIRED`, with the reason in its status message. It usually needs
+  the owner, not a reply from the caller, so keep polling with `GetTask`: the task
+  goes on once someone acts on it. A failed task gives its reason the same way.
+- Krabb tasks take no follow-up messages (`-32004`), so send a new message in the
+  same context instead.
 - The server stops with its CLI, so it never keeps the port after the command
   ends. It serves eight connections at once, and a caller has ten seconds to send
   its request.

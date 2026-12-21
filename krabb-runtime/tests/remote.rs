@@ -405,7 +405,7 @@ async fn a2a_callers_reach_only_their_granted_agents() {
 
     assert_eq!(absent["error"]["code"], -32001, "{absent}");
 
-    // A task only its owner can move answers the blocking message, and later reads, with why.
+    // A blocked task answers the blocking message, and later reads, with why.
     let request = send("message-2", "museum", STUCK);
     let (_, reply) = http(&address, "POST", "/agents/travel", Some(&token), request).await;
     let stuck = &reply["result"]["task"];

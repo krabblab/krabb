@@ -62,7 +62,7 @@ pub(crate) struct MissingTool(pub String);
 
 impl std::fmt::Display for MissingTool {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let name = approval::facts::clipped(&self.0, TOOL_NAME_LIMIT);
+        let name = approval::facts::clipped(&self.0, TOOL_NAME_LIMIT).replace('`', "'");
 
         write!(formatter, "The model requested unavailable tool `{name}`.")
     }

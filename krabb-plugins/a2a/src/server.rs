@@ -6,7 +6,11 @@
 
 use super::*;
 
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    net::SocketAddr,
+    sync::Arc,
+};
 
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -52,8 +56,8 @@ const REFUSED: i64 = -32600;
 const UNAUTHORIZED: &str = "A valid bearer token is required.";
 
 /// Leads a blocked task's message, before the reason, since a caller may clip a long one.
-const BLOCKED: &str = "This task is blocked until its owner acts on it in Krabb. It takes no \
-    follow-up messages.";
+const BLOCKED: &str = "This task is blocked and usually needs its owner to act in Krabb. It \
+    takes no follow-up messages.";
 
 pub(crate) async fn run(args: &[Value], emitter: &mut Emitter) -> krabb_core::Result<Value> {
     let options = Options::parse(args)?;
@@ -439,7 +443,7 @@ fn card(agent: &str, base: &str) -> Value {
     })
 }
 
-/// Whether waiting longer for TASK is pointless: it ended, or only its owner can move it.
+/// Whether to stop waiting for TASK: it ended, or it is blocked and may stay so for long.
 fn settled(task: &Value) -> bool {
     matches!(
         task["status"]["state"].as_str(),
@@ -485,15 +489,15 @@ fn a2a_task(current: &Value) -> Value {
 
 /// What a task tells its caller, with the kind that names the message: its result, or why it
 /// stopped without one.
-fn message(current: &Value) -> Option<(&'static str, String)> {
+fn message(current: &Value) -> Option<(String, String)> {
     if let Some(text) = current["text"].as_str() {
-        return Some(("result", text.to_owned()));
+        return Some(("result".into(), text.to_owned()));
     }
 
     let reason = current["reason"].as_str();
 
     match current["state"].as_str()? {
-        "failed" => reason.map(|reason| ("failure", reason.to_owned())),
+        "failed" => reason.map(|reason| ("failure".into(), reason.to_owned())),
 
         "blocked" => {
             let approval = current["approval"]["text"].as_str();
@@ -504,7 +508,13 @@ fn message(current: &Value) -> Option<(&'static str, String)> {
                 (None, None) => String::new(),
             };
 
-            Some(("blocked", format!("{BLOCKED}{detail}")))
+            // A task can block again for another reason, which a caller that skips message IDs it
+            // has seen would miss under the same ID.
+            let mut hasher = DefaultHasher::new();
+
+            detail.hash(&mut hasher);
+
+            Some((format!("blocked-{:x}", hasher.finish()), format!("{BLOCKED}{detail}")))
         }
 
         _ => None,
@@ -769,6 +779,15 @@ mod tests {
             text(json!({"task": "t", "state": "failed", "reason": reason})).as_deref(),
             Some(reason)
         );
+
+        let identifier = |reason: &str| {
+            a2a_task(&json!({"task": "t", "state": "blocked", "reason": reason}))["status"]
+                ["message"]["messageId"]
+                .clone()
+        };
+
+        assert_eq!(identifier("One."), identifier("One."));
+        assert_ne!(identifier("One."), identifier("Two."));
 
         for state in ["failed", "running", "paused"] {
             assert_eq!(text(json!({"task": "t", "state": state})), None, "{state}");

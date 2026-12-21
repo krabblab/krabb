@@ -363,10 +363,12 @@ fn a_failure_after_a_concurrent_pause_keeps_the_paused_task() {
 
 #[test]
 fn a_missing_tool_blocks_the_task_by_name_and_other_unknown_failures_stay_generic() {
-    let missing = crate::failure::MissingTool("web_index\n".to_owned() + &"x".repeat(200));
+    let missing = crate::failure::MissingTool("web_index\n`".to_owned() + &"x".repeat(200));
     let named = missing.to_string();
 
     assert!(named.contains("web_index") && !named.contains('\n') && named.len() < 150, "{named}");
+
+    assert_eq!(named.matches('`').count(), 2, "{named}");
 
     // Naming the tool does not change how a turn recovers from the failure.
 

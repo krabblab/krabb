@@ -124,25 +124,26 @@ async fn call(
     Ok(Some(Response::ok(id, result)))
 }
 
-/// What to do next about a task that has no answer yet, since its empty text would print
-/// nothing and hide the task to check.
+/// What to do next about a task that has no answer yet, since its text alone would hide the
+/// task to check.
 fn unanswered(result: &Value) -> Option<String> {
     let task = result["taskId"].as_str()?;
 
     let state = result["status"].as_str()?;
 
-    let empty = result["text"].as_str().is_some_and(str::is_empty);
+    let text = result["text"].as_str()?;
 
-    // Only a task still running moves on its own; one waiting for input needs a reply instead.
     let state = match state {
-        "TASK_STATE_SUBMITTED" => "submitted",
-        "TASK_STATE_WORKING" => "working",
+        "TASK_STATE_SUBMITTED" if text.is_empty() => "submitted",
+        "TASK_STATE_WORKING" if text.is_empty() => "working",
+        "TASK_STATE_INPUT_REQUIRED" => "waiting for input",
+        "TASK_STATE_AUTH_REQUIRED" => "waiting for authorization",
         _ => return None,
     };
 
-    empty.then(|| {
-        format!("Task {task} is {state}.\nCheck it with `krabb a2a status --task {task}`.")
-    })
+    let next = format!("Task {task} is {state}.\nCheck it with `krabb a2a status --task {task}`.");
+
+    Some(if text.is_empty() { next } else { format!("{text}\n\n{next}") })
 }
 
 struct A2aRequest {
@@ -1545,12 +1546,22 @@ mod tests {
         let answered = json!({"taskId": "task-1", "status": "TASK_STATE_WORKING", "text": "Hi"});
         let ended = json!({"taskId": "task-1", "status": "TASK_STATE_FAILED", "text": ""});
         let message = json!({"taskId": null, "status": "message", "text": ""});
-        let input = json!({"taskId": "task-1", "status": "TASK_STATE_INPUT_REQUIRED", "text": ""});
 
         assert_eq!(super::unanswered(&answered), None);
         assert_eq!(super::unanswered(&ended), None);
         assert_eq!(super::unanswered(&message), None);
-        assert_eq!(super::unanswered(&input), None);
+
+        let waiting = |text: &str| {
+            super::unanswered(&json!({"taskId": "task-1", "status": "TASK_STATE_INPUT_REQUIRED",
+                "text": text}))
+            .unwrap()
+        };
+
+        let next = "Task task-1 is waiting for input.\n\
+            Check it with `krabb a2a status --task task-1`.";
+
+        assert_eq!(waiting(""), next);
+        assert_eq!(waiting("Which date?"), format!("Which date?\n\n{next}"));
     }
 
     #[test]
