@@ -141,7 +141,15 @@ fn unanswered(result: &Value) -> Option<String> {
         _ => return None,
     };
 
-    let next = format!("Task {task} is {state}.\nCheck it with `krabb a2a status --task {task}`.");
+    let mut next =
+        format!("Task {task} is {state}.\nCheck it with `krabb a2a status --task {task}`.");
+
+    // Some agents ask the caller a question, which checking alone never answers.
+    if state == "waiting for input" {
+        next.push_str(&format!(
+            "\nIf it asks you something, answer with `krabb a2a send --task {task} ANSWER`."
+        ));
+    }
 
     Some(if text.is_empty() { next } else { format!("{text}\n\n{next}") })
 }
@@ -1558,10 +1566,19 @@ mod tests {
         };
 
         let next = "Task task-1 is waiting for input.\n\
-            Check it with `krabb a2a status --task task-1`.";
+            Check it with `krabb a2a status --task task-1`.\n\
+            If it asks you something, answer with `krabb a2a send --task task-1 ANSWER`.";
 
         assert_eq!(waiting(""), next);
         assert_eq!(waiting("Which date?"), format!("Which date?\n\n{next}"));
+
+        let login = json!({"taskId": "task-1", "status": "TASK_STATE_AUTH_REQUIRED", "text": ""});
+
+        assert_eq!(
+            super::unanswered(&login).unwrap(),
+            "Task task-1 is waiting for authorization.\n\
+            Check it with `krabb a2a status --task task-1`."
+        );
     }
 
     #[test]
