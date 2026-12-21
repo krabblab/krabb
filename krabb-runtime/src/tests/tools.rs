@@ -747,3 +747,103 @@ fn plugins_cannot_register_host_tool_names() {
 
     assert_eq!(super::super::reserved_tool(&registry), None);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn schedules_are_controlled_by_name_or_an_exact_id_written_as_text() {
+    // The listed ID is above 2^53, as older Krabb versions made them: JavaScript would round it.
+    let script = r#"
+import json, sys
+schedules = [{'id': 3282745069994408259, 'name': 'squishy-ferret', 'status': 'active'},
+             {'id': 7, 'name': 'tidy-otter', 'status': 'active'}]
+for line in sys.stdin:
+    request = json.loads(line)
+    method, params = request['method'], request.get('params', {})
+    if method == 'hello':
+        result = {'protocol': {'major': 0, 'minor': 1}, 'id': 'scheduler',
+                  'version': '0.1.0', 'capabilities': ['scheduler']}
+    elif method == 'shutdown':
+        result = {'ok': True}
+    elif 'session' not in json.dumps(params.get('caller')):
+        print(json.dumps({'jsonrpc': '2.0', 'id': request['id'],
+                          'error': {'code': -32000, 'message': 'No caller.'}}), flush=True)
+        continue
+    elif params.get('action') == 'list':
+        result = {'items': schedules, 'total': 2, 'page': 1, 'pages': 1, 'from': 1, 'to': 2}
+    else:
+        result = {'id': params['id'], 'status': 'paused'}
+    print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}), flush=True)
+    if method == 'shutdown':
+        break
+"#;
+
+    let process = Process::start_with("python3", ["-u", "-c", script]).await.unwrap();
+    let plugins = registry([process]).await;
+    let sessions = Arc::new(Mutex::new(super::super::state::Store::default()));
+
+    {
+        let mut store = sessions.lock().unwrap();
+
+        store.create("room", "test").unwrap();
+        store
+            .begin(
+                "room",
+                Message {
+                    id: "turn".into(),
+                    session: "room".into(),
+                    role: Role::User,
+                    sender: None,
+                    content: vec![Content::Text { text: "pause the digest".into() }],
+                },
+            )
+            .unwrap();
+    }
+
+    let pause = async |selector: &str| {
+        let (notices, _events) = tokio::sync::mpsc::channel(4);
+
+        let response = super::super::host_tool(
+            Request::call(
+                7,
+                "host/tool",
+                serde_json::json!({"name": "schedule_pause", "args": {"id": selector}}),
+            ),
+            &plugins,
+            &sessions,
+            "room",
+            "codex",
+            "test",
+            None,
+            true,
+            true,
+            false,
+            super::super::ApprovalMode::Auto,
+            Arc::new(super::super::AsyncMutex::new(super::super::approval::Gate::new().unwrap())),
+            "telegram",
+            "8",
+            None,
+            notices,
+            Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            tokio::time::Instant::now() + std::time::Duration::from_secs(5),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+        match (response.result, response.error) {
+            (Some(result), _) => result["text"].as_str().unwrap().to_owned(),
+            (_, Some(error)) => error.message,
+            _ => unreachable!(),
+        }
+    };
+
+    let paused = "Schedule 3282745069994408259 is now paused.";
+
+    assert_eq!(pause("squishy-ferret").await, paused);
+    assert_eq!(pause("3282745069994408259").await, paused);
+    assert_eq!(pause("tidy-otter").await, "Schedule 7 is now paused.");
+    assert_eq!(pause("sleepy-heron").await, "No schedule named sleepy-heron was found.");
+
+    stop_registry(&plugins).await;
+}

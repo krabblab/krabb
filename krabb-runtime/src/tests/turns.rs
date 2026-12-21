@@ -252,6 +252,85 @@ async fn runs_a_tool_turn_before_replying() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn a_tool_refusal_reaches_the_model_instead_of_ending_the_turn() {
+    let channel_script = r#"first=1; while IFS= read -r line; do request_id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p'); case "$line" in *hello*) printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocol":{"major":0,"minor":1},"id":"telegram","version":"0.1.0","capabilities":["channel"]}}' ;; *poll*) if [ "$first" = 1 ]; then first=0; printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"events":[{"id":1,"chat":7,"private":true,"sender":8,"text":"pause the digest"}]}}'; else printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"events":[]}}'; fi ;; *send*|*edit*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"message_id":99}}' ;; *shutdown*) printf '%s\n' '{"jsonrpc":"2.0","id":9999,"result":{"ok":true}}'; exit 0 ;; esac; done"#;
+    let provider_script = r#"count=0; while IFS= read -r line; do request_id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p'); case "$line" in *'"method":"hello"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"protocol":{"major":0,"minor":1},"id":"codex","version":"0.1.0","capabilities":["model"]}}' ;; *'"method":"generate"'*) if [ "$count" = 0 ]; then count=1; printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"text":"","stop":"tool","events":[{"kind":"tool","name":"file_write","args":{"path":"note.txt","text":"digest"}}]}}'; else case "$line" in *'The tool failed: The disk quota is exceeded.'*) answer='The disk is full, so nothing was saved.' ;; *) answer='missing refusal' ;; esac; printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"text":"'"$answer"'","stop":"stop"}}'; fi ;; *'"method":"shutdown"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"ok":true}}'; exit 0 ;; esac; done"#;
+    let tool_script = r#"while IFS= read -r line; do request_id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p'); case "$line" in *hello*) printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocol":{"major":0,"minor":1},"id":"tools","version":"0.1.0","capabilities":["tool"]}}' ;; *shutdown*) printf '%s\n' '{"jsonrpc":"2.0","id":9999,"result":{"ok":true}}'; exit 0 ;; *) printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"error":{"code":-32000,"message":"The disk quota is exceeded."}}' ;; esac; done"#;
+    let channel = Process::start_with("sh", ["-c", channel_script]).await.unwrap();
+    let provider = Process::start_with("sh", ["-c", provider_script]).await.unwrap();
+    let tool = Process::start_with("sh", ["-c", tool_script]).await.unwrap();
+    let plugins = registry([channel, provider, tool]).await;
+    let root = std::env::temp_dir().join(format!("krabb-tool-refusal-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+
+    let sessions =
+        Arc::new(Mutex::new(super::super::state::Store::load(root.join("sessions.json")).unwrap()));
+
+    let stop = Arc::new(Stop::new());
+    let signal = Arc::clone(&stop);
+    let watched = Arc::clone(&sessions);
+
+    let notifier = tokio::spawn(async move {
+        let answered = tokio::time::timeout(PATIENCE, async {
+            while !watched
+                .lock()
+                .unwrap()
+                .sessions
+                .get("telegram-7")
+                .is_some_and(|session| session.messages.len() >= 4)
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .is_ok();
+
+        signal.signal();
+
+        assert!(answered, "the turn should answer after the refusal");
+    });
+
+    super::super::bridge(
+        &plugins,
+        "telegram",
+        "codex",
+        "test",
+        Arc::clone(&sessions),
+        Arc::clone(&stop),
+        Arc::new(Mutex::new(BTreeMap::new())),
+        BTreeMap::from([(
+            "telegram".into(),
+            super::super::ChannelConfig {
+                allow: vec!["7".into()],
+                tools: Some(true),
+                ..Default::default()
+            },
+        )]),
+        super::super::ApprovalMode::Auto,
+    )
+    .await
+    .unwrap();
+
+    notifier.await.unwrap();
+
+    {
+        let store = sessions.lock().unwrap();
+        let messages = &store.sessions["telegram-7"].messages;
+
+        assert_eq!(messages[2].role, Role::Tool);
+        assert_eq!(
+            messages[3].content[0],
+            Content::Text { text: "The disk is full, so nothing was saved.".into() }
+        );
+    }
+
+    stop_registry(&plugins).await;
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn counts_each_model_tool_invocation_once() {
     for requested in [super::super::TOOL_CALLS, super::super::TOOL_CALLS + 1] {
         let event = serde_json::json!({

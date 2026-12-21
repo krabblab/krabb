@@ -7,6 +7,7 @@ mod dialog;
 mod foreground;
 mod input;
 mod operations;
+mod refusals;
 mod retry;
 mod transitions;
 

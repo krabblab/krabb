@@ -146,6 +146,7 @@ pub(crate) async fn host_tool_with_registry(
     }
 
     let mut failed_tool = None;
+    let changes = mutating(name, &args);
 
     let output = match tokio::time::timeout_at(
         deadline,
@@ -185,7 +186,9 @@ pub(crate) async fn host_tool_with_registry(
         }
 
         Ok(Err(error)) => {
-            if let Some(run) = &registry.run {
+            if let Some(run) = &registry.run
+                && outcome_unknown(changes, error.as_ref(), failed_tool.is_some())
+            {
                 sessions
                     .lock()
                     .map_err(|_| krabb_core::Error::Protocol(state::POISONED.into()))?
@@ -201,7 +204,9 @@ pub(crate) async fn host_tool_with_registry(
         }
 
         Err(_) => {
-            if let Some(run) = &registry.run {
+            if let Some(run) = &registry.run
+                && changes
+            {
                 sessions
                     .lock()
                     .map_err(|_| krabb_core::Error::Protocol(state::POISONED.into()))?
@@ -218,4 +223,20 @@ pub(crate) async fn host_tool_with_registry(
     };
 
     Ok(Response::ok(id, tool_result_value(output)?))
+}
+
+/// Whether a failed call may have changed something the model was not told about: a changing
+/// call whose plugin failed mid-call or whose result the host could not record. A failure the
+/// tool reported reaches the model as its answer, so nothing about it is in doubt.
+fn outcome_unknown(
+    changes: bool,
+    error: &(dyn std::error::Error + 'static),
+    plugin_failed: bool,
+) -> bool {
+    changes && (plugin_failed || host_failed(error))
+}
+
+/// Whether the host itself failed around a call, so its result may not have been recorded.
+pub(crate) fn host_failed(error: &(dyn std::error::Error + 'static)) -> bool {
+    error.is::<std::io::Error>() || error.to_string() == state::POISONED
 }

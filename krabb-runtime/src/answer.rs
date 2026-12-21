@@ -1415,7 +1415,15 @@ pub(crate) async fn answer_with_registry(
                 _ = stop.notified() => return Err("The turn was interrupted.".into()),
                 _ = cancel.cancelled() => return Err("The turn was cancelled.".into()),
                 result = output => match result {
-                    Ok(result) => result?,
+                    Ok(Ok(result)) => result,
+
+                    // A failure the tool reported is its answer for the model to act on; only a
+                    // crashed plugin or an unrecorded result ends the turn, so it is never retried.
+                    Ok(Err(error)) if failed_tool.is_none() && !host_failed(error.as_ref()) => {
+                        ToolResult::text(format!("The tool failed: {}", sentence(error.to_string())))
+                    }
+
+                    Ok(Err(error)) => return Err(error),
 
                     Err(_) => {
                         if failed_tool.is_none()

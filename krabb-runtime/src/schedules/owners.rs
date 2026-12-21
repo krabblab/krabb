@@ -118,6 +118,54 @@ fn chosen<T>(holders: Vec<(String, T)>, primary: Option<(String, T)>) -> Option<
     }
 }
 
+/// The ID of the schedule SELECTOR names: an ID written as text, or the name of one schedule
+/// the CALLER sees. A name two schedulers share is refused rather than guessed.
+pub(crate) async fn named(
+    plugins: &Plugins,
+    id: u64,
+    caller: &Value,
+    selector: &str,
+) -> Result<u64, String> {
+    let selector = selector.trim();
+
+    if let Ok(schedule) = selector.parse::<u64>() {
+        return Ok(schedule);
+    }
+
+    let deadline = tokio::time::Instant::now() + OWNER_LIMIT;
+    let mut found = Vec::new();
+
+    for page in 1..=OWNER_PAGES {
+        if tokio::time::Instant::now() >= deadline {
+            return Err(format!("Finding schedule {selector} took too long; use its ID."));
+        }
+
+        let params = serde_json::json!({"action": "list", "page": page, "caller": caller});
+        let value = list(plugins, id, "control", params).await?;
+
+        let items = value["items"].as_array().into_iter().flatten();
+
+        found.extend(
+            items
+                .filter(|item| item["name"].as_str().is_some_and(|name| name == selector))
+                .filter_map(|item| item["id"].as_u64()),
+        );
+
+        if page >= value["pages"].as_u64().unwrap_or(1) {
+            break;
+        }
+    }
+
+    found.sort_unstable();
+    found.dedup();
+
+    match found.as_slice() {
+        [schedule] => Ok(*schedule),
+        [] => Err(format!("No schedule named {selector} was found.")),
+        _ => Err(format!("Several schedules are named {selector}; use its ID instead.")),
+    }
+}
+
 async fn holds(
     scheduler: &Live,
     id: u64,

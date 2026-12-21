@@ -225,7 +225,8 @@ bounded steps.
 - A task keeps its captured tool, shell, workspace, and approval limits.
 - A safe interrupted step resumes.
 - An uncertain tool action pauses the task, to prevent duplicate effects, and the task stays
-  blocked for review.
+  blocked for review. A change is uncertain only when its result is unknown, such as a timeout
+  or a crashed plugin; a refusal the tool reports goes back to the model to handle.
 - A missing permission or a needed decision also pauses it. Answer in the same conversation
   to resume it.
 

@@ -25,6 +25,7 @@ pub(crate) use calls::tool;
 pub(crate) use calls::{tool_result_text, tool_with_registry};
 pub(crate) use controls::{ScheduledMessage, scheduled_message};
 pub(crate) use gates::prompts;
+pub(crate) use host::host_failed;
 #[cfg(all(test, unix))]
 pub(crate) use host::host_tool;
 pub(crate) use host::host_tool_with_registry;
@@ -470,6 +471,16 @@ pub(crate) async fn execute_tool_with_registry(
             {
                 caller.remove("access");
             }
+        }
+
+        // Resolved with the caller the scheduler checks next, so a name reaches only a schedule
+        // this conversation could already control by its ID.
+        if let Some(selector) = args["id"].as_str() {
+            let selector = selector.to_owned();
+            let schedule =
+                schedules::owners::named(plugins, id, &args["caller"], &selector).await?;
+
+            args["id"] = schedule.into();
         }
     }
 
