@@ -272,12 +272,12 @@ async fn a_tool_refusal_reaches_the_model_instead_of_ending_the_turn() {
 
     let notifier = tokio::spawn(async move {
         let answered = tokio::time::timeout(PATIENCE, async {
-            while !watched
+            while watched
                 .lock()
                 .unwrap()
                 .sessions
                 .get("telegram-7")
-                .is_some_and(|session| session.messages.len() >= 4)
+                .is_none_or(|session| session.messages.len() < 4)
             {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
