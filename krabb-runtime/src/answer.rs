@@ -1342,7 +1342,7 @@ pub(crate) async fn answer_with_registry(
             };
 
             if !specs.iter().any(|tool| tool.name == *name) {
-                return Err(format!("The model requested unavailable tool `{name}`.").into());
+                return Err(failure::MissingTool(name.clone()).into());
             }
 
             if let Err(error) = validate_registered_args(&registry, name, args) {

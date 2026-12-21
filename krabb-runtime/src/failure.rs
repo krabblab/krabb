@@ -55,6 +55,24 @@ pub(crate) fn classify(error: &(dyn std::error::Error + 'static)) -> Failure {
     Failure::new(Kind::Unknown)
 }
 
+/// The model asked for a tool this turn does not have. It has a type so the blocked task can name
+/// the tool, and stays unclassified otherwise, so the turn recovers like any unknown failure.
+#[derive(Debug)]
+pub(crate) struct MissingTool(pub String);
+
+impl std::fmt::Display for MissingTool {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = approval::facts::clipped(&self.0, TOOL_NAME_LIMIT);
+
+        write!(formatter, "The model requested unavailable tool `{name}`.")
+    }
+}
+
+impl std::error::Error for MissingTool {}
+
+/// The model chooses the name, so a notice shows only this many characters of it.
+const TOOL_NAME_LIMIT: usize = 64;
+
 const WAIT_LIMIT: u64 = 30;
 
 const RETRY_LIMIT: u32 = 5;
@@ -186,6 +204,7 @@ pub(crate) fn settle(
     }
 
     let reason = match core(error) {
+        _ if error.is::<MissingTool>() => error.to_string(),
         _ if failure.kind == Kind::Unknown => routing::ERROR.into(),
 
         Some(krabb_core::Error::Denied(reason) | krabb_core::Error::Limit(reason)) => {
