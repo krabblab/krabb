@@ -5,6 +5,8 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-21
+
 ### Fixed
 
 - Tell A2A callers when a task is blocked, instead of showing it as working, and why it blocked or failed.
