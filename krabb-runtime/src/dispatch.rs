@@ -1097,14 +1097,22 @@ pub(crate) fn track_scheduled_tool_response(
     response: Response,
     failures: Option<&Arc<Mutex<Vec<String>>>>,
 ) -> Response {
-    if let (Some(failures), Some(error)) = (failures, response.error.as_ref())
-        && let Ok(mut failures) = failures.lock()
-        && failures.len() < 8
-    {
-        failures.push(clip(diagnostic(&error.message), 500));
+    if let Some(error) = &response.error {
+        record_tool_failure(failures, &error.message);
     }
 
     response
+}
+
+/// Notes a failed call for a background step or scheduled run, which fails it when it ends
+/// even though the model saw the failure and went on.
+pub(crate) fn record_tool_failure(failures: Option<&Arc<Mutex<Vec<String>>>>, message: &str) {
+    if let Some(failures) = failures
+        && let Ok(mut failures) = failures.lock()
+        && failures.len() < 8
+    {
+        failures.push(clip(diagnostic(message), 500));
+    }
 }
 
 pub(crate) async fn restart_tool(plugins: &Plugins, id: &str) {

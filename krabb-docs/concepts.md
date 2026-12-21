@@ -226,7 +226,8 @@ bounded steps.
 - A safe interrupted step resumes.
 - An uncertain tool action pauses the task, to prevent duplicate effects, and the task stays
   blocked for review. A change is uncertain only when it was sent and no usable answer came
-  back, such as after a timeout or a crash; a failure the tool reports goes back to the agent.
+  back, such as after a timeout or a crash; a failure the tool reports goes back to the agent,
+  and the step still fails over it.
 - A missing permission or a needed decision also pauses it. Answer in the same conversation
   to resume it.
 

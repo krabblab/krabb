@@ -1422,6 +1422,8 @@ pub(crate) async fn answer_with_registry(
                     Ok(Err(error)) if failed_tool.is_none() && !unanswered(error.as_ref()) => {
                         let reason = sentence(error.to_string());
 
+                        record_tool_failure(tool_failures.as_ref(), &reason);
+
                         ToolResult::text(format!("The tool failed: {reason}"))
                     }
 
