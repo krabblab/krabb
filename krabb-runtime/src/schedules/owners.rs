@@ -118,40 +118,40 @@ fn chosen<T>(holders: Vec<(String, T)>, primary: Option<(String, T)>) -> Option<
     }
 }
 
-/// The ID of the schedule SELECTOR names: an ID written as text, or the name of one schedule
-/// the CALLER sees. A name two schedulers share is refused rather than guessed.
+/// The schedule SELECTOR names among those the CALLER can control: its name or its ID as
+/// text, with the scheduler holding it when several are installed. A selector two schedules
+/// answer to is refused rather than guessed.
 pub(crate) async fn named(
     plugins: &Plugins,
     id: u64,
     caller: &Value,
     selector: &str,
-) -> Result<u64, String> {
+) -> Result<(Option<String>, u64), String> {
     let selector = selector.trim();
-
-    if let Ok(schedule) = selector.parse::<u64>() {
-        return Ok(schedule);
-    }
-
+    let number = selector.parse::<u64>().ok();
     let deadline = tokio::time::Instant::now() + OWNER_LIMIT;
     let mut found = Vec::new();
+    let mut searched = false;
 
     for page in 1..=OWNER_PAGES {
-        if tokio::time::Instant::now() >= deadline {
-            return Err(format!("Finding schedule {selector} took too long; use its ID."));
-        }
-
         let params = serde_json::json!({"action": "list", "page": page, "caller": caller});
         let value = list(plugins, id, "control", params).await?;
 
-        let items = value["items"].as_array().into_iter().flatten();
+        for item in value["items"].as_array().into_iter().flatten() {
+            let schedule = item["id"].as_u64();
+            let matches = item["name"].as_str() == Some(selector) || number == schedule;
 
-        found.extend(
-            items
-                .filter(|item| item["name"].as_str().is_some_and(|name| name == selector))
-                .filter_map(|item| item["id"].as_u64()),
-        );
+            if let (true, Some(schedule)) = (matches, schedule) {
+                found.push((item["scheduler"].as_str().map(str::to_owned), schedule));
+            }
+        }
 
         if page >= value["pages"].as_u64().unwrap_or(1) {
+            searched = true;
+            break;
+        }
+
+        if tokio::time::Instant::now() >= deadline {
             break;
         }
     }
@@ -159,10 +159,11 @@ pub(crate) async fn named(
     found.sort_unstable();
     found.dedup();
 
-    match found.as_slice() {
-        [schedule] => Ok(*schedule),
-        [] => Err(format!("No schedule named {selector} was found.")),
-        _ => Err(format!("Several schedules are named {selector}; use its ID instead.")),
+    match (found.as_slice(), searched) {
+        ([schedule], _) => Ok(schedule.clone()),
+        ([], true) => Err(format!("No schedule named {selector} was found.")),
+        ([], false) => Err(format!("Krabb could not search every schedule for {selector}.")),
+        _ => Err(format!("Several schedules answer to {selector}; name one exactly.")),
     }
 }
 

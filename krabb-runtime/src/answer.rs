@@ -1418,8 +1418,8 @@ pub(crate) async fn answer_with_registry(
                     Ok(Ok(result)) => result,
 
                     // A failure the tool reported is its answer for the model to act on; only a
-                    // crashed plugin or an unrecorded result ends the turn, so it is never retried.
-                    Ok(Err(error)) if failed_tool.is_none() && !host_failed(error.as_ref()) => {
+                    // call left without an answer ends the turn, so it is never retried.
+                    Ok(Err(error)) if failed_tool.is_none() && !unanswered(error.as_ref()) => {
                         ToolResult::text(format!("The tool failed: {}", sentence(error.to_string())))
                     }
 

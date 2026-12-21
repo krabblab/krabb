@@ -22,10 +22,9 @@ pub(crate) use calls::decode_tool_result;
 pub(crate) use calls::legacy_tool_registry;
 #[cfg(all(test, unix))]
 pub(crate) use calls::tool;
-pub(crate) use calls::{tool_result_text, tool_with_registry};
+pub(crate) use calls::{tool_result_text, tool_with_registry, unanswered};
 pub(crate) use controls::{ScheduledMessage, scheduled_message};
 pub(crate) use gates::prompts;
-pub(crate) use host::host_failed;
 #[cfg(all(test, unix))]
 pub(crate) use host::host_tool;
 pub(crate) use host::host_tool_with_registry;
@@ -477,10 +476,11 @@ pub(crate) async fn execute_tool_with_registry(
         // this conversation could already control by its ID.
         if let Some(selector) = args["id"].as_str() {
             let selector = selector.to_owned();
-            let schedule =
+            let (scheduler, schedule) =
                 schedules::owners::named(plugins, id, &args["caller"], &selector).await?;
 
             args["id"] = schedule.into();
+            args["scheduler"] = scheduler.into();
         }
     }
 

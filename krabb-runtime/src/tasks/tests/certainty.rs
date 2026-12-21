@@ -1,7 +1,8 @@
 use super::*;
 use krabb_core::task::Run;
 
-/// A tool plugin that refuses a write to `refused` and crashes on a write to `crash`.
+/// A tool plugin that crashes on a write to `crash`, answers a write to `garbled` with a result
+/// the host cannot read, and refuses any other write.
 async fn writer(fixture: &Fixture) {
     let script = r#"
 import json, sys
@@ -17,6 +18,8 @@ for line in sys.stdin:
         result = {'ok':True}
     elif 'crash' in line:
         sys.exit(1)
+    elif 'garbled' in line:
+        result = {'content':[{'kind':'text','text':'saved'}] * 9}
     else:
         print(json.dumps({'jsonrpc':'2.0','id':request['id'],'error':{
             'code':-32000,'message':'The disk quota is exceeded.'}}), flush=True)
@@ -118,4 +121,22 @@ async fn a_change_whose_plugin_crashed_mid_call_pauses_the_task() {
     let task = &fixture.context.sessions.lock().unwrap().tasks[&fixture.id];
 
     assert!(task.uncertain, "the write may have happened before the plugin died");
+}
+
+#[tokio::test]
+async fn a_change_answered_with_an_unreadable_result_pauses_the_task() {
+    let fixture = super::operations::fixture();
+
+    writer(&fixture).await;
+
+    let run = running(&fixture);
+
+    assert_eq!(
+        write(&fixture, &run, "garbled").await,
+        "Tool result contains too many content items."
+    );
+
+    let task = &fixture.context.sessions.lock().unwrap().tasks[&fixture.id];
+
+    assert!(task.uncertain, "the write may have happened even though its answer was unusable");
 }

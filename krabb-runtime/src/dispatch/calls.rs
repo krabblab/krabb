@@ -60,7 +60,8 @@ pub(crate) async fn tool_with_registry(
             return Err(error.message.into());
         }
 
-        let value = response.result.ok_or("The SQLite plugin returned no data result.")?;
+        let value =
+            response.result.ok_or(Unanswered::new("The SQLite plugin returned no data result."))?;
 
         return Ok(ToolResult::text(clip(value.to_string(), TEXT_LIMIT)));
     }
@@ -70,11 +71,23 @@ pub(crate) async fn tool_with_registry(
     {
         // A schedule with an ID stays with the scheduler holding it, while a new one always goes
         // to the primary, even in a run an additional scheduler started.
-        let (plugin_id, plugin) = match args["id"].as_u64() {
-            Some(schedule) => schedules::owners::owner(plugins, schedule).await,
-            None => plugins.members(&Capability::Scheduler).await.primary,
-        }
-        .ok_or("The scheduler plugin is not installed.")?;
+        let holder = match args["scheduler"].as_str() {
+            Some(scheduler) => plugins
+                .get(scheduler)
+                .await
+                .filter(|plugin| plugin.supports(Capability::Scheduler))
+                .map(|plugin| (scheduler.to_owned(), plugin)),
+
+            None => None,
+        };
+
+        let holder = match (holder, args["id"].as_u64()) {
+            (Some(holder), _) => Some(holder),
+            (None, Some(schedule)) => schedules::owners::owner(plugins, schedule).await,
+            (None, None) => plugins.members(&Capability::Scheduler).await.primary,
+        };
+
+        let (plugin_id, plugin) = holder.ok_or("The scheduler plugin is not installed.")?;
         let (method, params) = match action {
             "list" => ("list", args.clone()),
             "cancel" => ("remove", serde_json::json!({"id": args["id"]})),
@@ -118,7 +131,7 @@ pub(crate) async fn tool_with_registry(
                     return Err(error.message.into());
                 }
 
-                response.result.ok_or("Scheduler returned no result.")?
+                response.result.ok_or(Unanswered::new("Scheduler returned no result."))?
             };
 
         return Ok(ToolResult::text(match method {
@@ -370,7 +383,7 @@ pub(crate) async fn tool_with_registry(
         }
 
         let mut value =
-            response.result.ok_or_else(|| "The memory plugin returned no result.".to_owned())?;
+            response.result.ok_or(Unanswered::new("The memory plugin returned no result."))?;
 
         if let Some(items) = value.get_mut("items").and_then(serde_json::Value::as_array_mut) {
             for entry in items.iter_mut() {
@@ -470,9 +483,33 @@ pub(crate) async fn tool_with_registry(
         return Err(error.message.into());
     }
 
-    let value = response.result.ok_or("The tool returned no result.")?;
+    let value = response.result.ok_or(Unanswered::new("The tool returned no result."))?;
 
-    decode_tool_result(value)
+    decode_tool_result(value).map_err(|error| Unanswered::new(error.to_string()).into())
+}
+
+/// A call that reached its plugin and came back without a usable answer, so whatever it was
+/// asked to do may have happened. Every other failure is the tool's or the host's answer.
+#[derive(Debug)]
+pub(crate) struct Unanswered(String);
+
+impl Unanswered {
+    fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+impl std::fmt::Display for Unanswered {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unanswered {}
+
+/// Whether a failed call may have done what it was asked without the model learning of it.
+pub(crate) fn unanswered(error: &(dyn std::error::Error + 'static)) -> bool {
+    error.is::<Unanswered>()
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -754,8 +754,12 @@ async fn schedules_are_controlled_by_name_or_an_exact_id_written_as_text() {
     // The listed ID is above 2^53, as older Krabb versions made them: JavaScript would round it.
     let script = r#"
 import json, sys
-schedules = [{'id': 3282745069994408259, 'name': 'squishy-ferret', 'status': 'active'},
-             {'id': 7, 'name': 'tidy-otter', 'status': 'active'}]
+schedules = [{'id': 3282745069994408259, 'name': 'squishy-ferret', 'session': 'room'},
+             {'id': 7, 'name': 'tidy-otter', 'session': 'room'},
+             {'id': 11, 'name': '2024', 'session': 'room'},
+             {'id': 12, 'name': 'twin', 'session': 'room'},
+             {'id': 13, 'name': 'twin', 'session': 'room'},
+             {'id': 14, 'name': 'hidden', 'session': 'elsewhere'}]
 for line in sys.stdin:
     request = json.loads(line)
     method, params = request['method'], request.get('params', {})
@@ -769,9 +773,12 @@ for line in sys.stdin:
                           'error': {'code': -32000, 'message': 'No caller.'}}), flush=True)
         continue
     elif params.get('action') == 'list':
-        result = {'items': schedules, 'total': 2, 'page': 1, 'pages': 1, 'from': 1, 'to': 2}
+        session = params['caller']['session']
+        items = [item for item in schedules if item['session'] == session]
+        result = {'items': items, 'total': len(items), 'page': 1, 'pages': 1,
+                  'from': 1, 'to': len(items)}
     else:
-        result = {'id': params['id'], 'status': 'paused'}
+        result = {'id': params['id'], 'status': 'paused as %d' % params['id']}
     print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}), flush=True)
     if method == 'shutdown':
         break
@@ -838,12 +845,18 @@ for line in sys.stdin:
         }
     };
 
-    let paused = "Schedule 3282745069994408259 is now paused.";
+    let paused = "Schedule 3282745069994408259 is now paused as 3282745069994408259.";
 
     assert_eq!(pause("squishy-ferret").await, paused);
     assert_eq!(pause("3282745069994408259").await, paused);
-    assert_eq!(pause("tidy-otter").await, "Schedule 7 is now paused.");
+    assert_eq!(pause("tidy-otter").await, "Schedule 7 is now paused as 7.");
+    assert_eq!(pause("2024").await, "Schedule 11 is now paused as 11.");
+    assert_eq!(pause("twin").await, "Several schedules answer to twin; name one exactly.");
     assert_eq!(pause("sleepy-heron").await, "No schedule named sleepy-heron was found.");
+
+    // Another conversation's schedule stays out of reach by name and by ID alike.
+    assert_eq!(pause("hidden").await, "No schedule named hidden was found.");
+    assert_eq!(pause("14").await, "No schedule named 14 was found.");
 
     stop_registry(&plugins).await;
 }
