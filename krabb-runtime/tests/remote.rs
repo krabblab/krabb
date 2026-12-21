@@ -27,6 +27,10 @@ use tokio::{
 const ANSWER: &str = "Take the morning train.";
 const INSTRUCTIONS: &str = "Plan trips by rail.";
 
+/// A prompt the model answers by asking for a tool that does not exist, which blocks the task.
+const STUCK: &str = "Look it up in the missing index.";
+const MISSING_TOOL: &str = "missing_index";
+
 #[tokio::main(worker_threads = 2)]
 async fn main() -> ExitCode {
     let executable = std::env::current_exe().unwrap();
@@ -87,7 +91,7 @@ async fn worker(role: impl std::future::Future<Output = ExitCode> + Send + 'stat
     tokio::task::spawn_blocking(move || thread.join().unwrap()).await.unwrap()
 }
 
-/// A model that records what it was asked and always gives the same answer.
+/// A model that records what it was asked and always gives the same answer, except to `STUCK`.
 async fn model() -> krabb_core::Result<()> {
     let hello = Hello {
         formats: Vec::new(),
@@ -112,6 +116,15 @@ async fn model() -> krabb_core::Result<()> {
             .open(home.join("generations.jsonl"))?;
 
         writeln!(ledger, "{params}")?;
+
+        if params.to_string().contains(STUCK) {
+            let event = json!({"kind": "tool", "name": MISSING_TOOL, "args": {}});
+
+            return Ok(Some(Response::ok(
+                id,
+                json!({"text": "", "stop": "tool", "events": [event]}),
+            )));
+        }
 
         Ok(Some(Response::ok(id, json!({"text": ANSWER, "stop": "stop"}))))
     })
@@ -391,6 +404,23 @@ async fn a2a_callers_reach_only_their_granted_agents() {
     let (_, absent) = http(&address, "POST", "/agents/travel", Some(&token), missing).await;
 
     assert_eq!(absent["error"]["code"], -32001, "{absent}");
+
+    // A blocked task answers the blocking message, and later reads, with why.
+    let request = send("message-2", "museum", STUCK);
+    let (_, reply) = http(&address, "POST", "/agents/travel", Some(&token), request).await;
+    let stuck = &reply["result"]["task"];
+
+    let lookup = json!({"jsonrpc": "2.0", "id": 4, "method": "GetTask",
+        "params": {"id": stuck["id"]}});
+
+    let (_, found) = http(&address, "POST", "/agents/travel", Some(&token), lookup).await;
+
+    for task in [stuck, &found["result"]] {
+        let text = task["status"]["message"]["parts"][0]["text"].as_str().unwrap_or_default();
+
+        assert_eq!(task["status"]["state"], "TASK_STATE_INPUT_REQUIRED", "{task}");
+        assert!(text.contains(MISSING_TOOL), "{task}");
+    }
 
     // The agent's instructions reached the model, apart from the caller's text.
     let generations = fs::read_to_string(fixture.home.join("generations.jsonl")).unwrap();

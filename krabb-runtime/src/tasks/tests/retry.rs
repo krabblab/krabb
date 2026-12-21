@@ -360,3 +360,34 @@ fn a_failure_after_a_concurrent_pause_keeps_the_paused_task() {
     assert_eq!(store.tasks[&fixture.id].status, TaskStatus::Paused);
     assert!(store.tasks[&fixture.id].retry.is_none());
 }
+
+#[test]
+fn a_missing_tool_blocks_the_task_by_name_and_other_unknown_failures_stay_generic() {
+    let missing = crate::failure::MissingTool("web_index\n`".to_owned() + &"x".repeat(200));
+    let named = missing.to_string();
+
+    assert!(named.contains("web_index") && !named.contains('\n') && named.len() < 150, "{named}");
+
+    assert_eq!(named.matches('`').count(), 2, "{named}");
+
+    // Naming the tool does not change how a turn recovers from the failure.
+
+    assert_eq!(crate::failure::retry(&missing, 1), crate::failure::Retry::Restart);
+
+    let unknown: PluginError = "A path the caller must not see.".into();
+
+    for (error, expected) in [(missing.into(), named.as_str()), (unknown, crate::routing::ERROR)] {
+        let fixture = Fixture::new(Principal::Client("desktop".into()));
+        let mut store = fixture.context.sessions.lock().unwrap();
+
+        store.ensure_task(&fixture.id, "model").unwrap();
+        store.claim_task(&fixture.id, unix_seconds()).unwrap();
+
+        crate::failure::settle(&mut store, &fixture.id, error.as_ref()).unwrap();
+
+        let task = &store.tasks[&fixture.id];
+
+        assert_eq!(task.status, TaskStatus::Blocked);
+        assert_eq!(task.notice.as_ref().unwrap().text(), expected);
+    }
+}

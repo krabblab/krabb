@@ -6,7 +6,11 @@
 
 use super::*;
 
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    net::SocketAddr,
+    sync::Arc,
+};
 
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -50,6 +54,10 @@ const UNSUPPORTED: i64 = -32004;
 const REFUSED: i64 = -32600;
 
 const UNAUTHORIZED: &str = "A valid bearer token is required.";
+
+/// Leads a blocked task's message, before the reason, since a caller may clip a long one.
+const BLOCKED: &str = "This task is blocked and usually needs its owner to act in Krabb. It \
+    takes no follow-up messages.";
 
 pub(crate) async fn run(args: &[Value], emitter: &mut Emitter) -> krabb_core::Result<Value> {
     let options = Options::parse(args)?;
@@ -317,7 +325,7 @@ impl Server {
         loop {
             let current = self.task(token, &task).await?;
 
-            if !blocking || final_state(&current) || tokio::time::Instant::now() >= deadline {
+            if !blocking || settled(&current) || tokio::time::Instant::now() >= deadline {
                 return Ok(json!({"task": current}));
             }
 
@@ -435,29 +443,36 @@ fn card(agent: &str, base: &str) -> Value {
     })
 }
 
-fn final_state(task: &Value) -> bool {
+/// Whether to stop waiting for TASK: it ended, or it is blocked and may stay so for long.
+fn settled(task: &Value) -> bool {
     matches!(
         task["status"]["state"].as_str(),
-        Some("TASK_STATE_COMPLETED" | "TASK_STATE_FAILED" | "TASK_STATE_CANCELED")
+        Some(
+            "TASK_STATE_COMPLETED"
+                | "TASK_STATE_FAILED"
+                | "TASK_STATE_CANCELED"
+                | "TASK_STATE_INPUT_REQUIRED"
+        )
     )
 }
 
-/// The A2A view of a Krabb task. A task blocked on its owner is still working to the caller,
-/// who cannot act on it.
+/// The A2A view of a Krabb task. A blocked task needs input rather than failed, since its owner
+/// can still resume it and A2A callers stop following a failed task.
 fn a2a_task(current: &Value) -> Value {
     let state = match current["state"].as_str().unwrap_or_default() {
         "queued" => "TASK_STATE_SUBMITTED",
         "completed" | "reporting" => "TASK_STATE_COMPLETED",
         "failed" => "TASK_STATE_FAILED",
         "cancelled" | "cancelling" => "TASK_STATE_CANCELED",
+        "blocked" => "TASK_STATE_INPUT_REQUIRED",
         _ => "TASK_STATE_WORKING",
     };
 
     let id = current["task"].as_str().unwrap_or_default();
     let mut status = json!({"state": state});
 
-    if let Some(text) = current["text"].as_str() {
-        status["message"] = json!({"messageId": format!("{id}-result"), "role": "ROLE_AGENT",
+    if let Some((kind, text)) = message(current) {
+        status["message"] = json!({"messageId": format!("{id}-{kind}"), "role": "ROLE_AGENT",
             "parts": [{"text": text}]});
     }
 
@@ -470,6 +485,40 @@ fn a2a_task(current: &Value) -> Value {
     }
 
     task
+}
+
+/// What a task tells its caller, with the kind that names the message: its result, or why it
+/// stopped without one.
+fn message(current: &Value) -> Option<(String, String)> {
+    if let Some(text) = current["text"].as_str() {
+        return Some(("result".into(), text.to_owned()));
+    }
+
+    let reason = current["reason"].as_str();
+
+    match current["state"].as_str()? {
+        "failed" => reason.map(|reason| ("failure".into(), reason.to_owned())),
+
+        "blocked" => {
+            let approval = current["approval"]["text"].as_str();
+
+            let detail = match (approval, reason) {
+                (Some(action), _) => format!("\nWaiting for approval: {action}"),
+                (None, Some(reason)) => format!("\nReason: {reason}"),
+                (None, None) => String::new(),
+            };
+
+            // A task can block again for another reason, which a caller that skips message IDs it
+            // has seen would miss under the same ID.
+            let mut hasher = DefaultHasher::new();
+
+            detail.hash(&mut hasher);
+
+            Some((format!("blocked-{:x}", hasher.finish()), format!("{BLOCKED}{detail}")))
+        }
+
+        _ => None,
+    }
 }
 
 enum Unreadable {
@@ -687,7 +736,7 @@ mod tests {
         for (state, expected) in [
             ("queued", "TASK_STATE_SUBMITTED"),
             ("running", "TASK_STATE_WORKING"),
-            ("blocked", "TASK_STATE_WORKING"),
+            ("blocked", "TASK_STATE_INPUT_REQUIRED"),
             ("completed", "TASK_STATE_COMPLETED"),
             ("failed", "TASK_STATE_FAILED"),
             ("cancelling", "TASK_STATE_CANCELED"),
@@ -702,6 +751,46 @@ mod tests {
 
         assert_eq!(done["contextId"], "trip");
         assert_eq!(done["status"]["message"]["parts"][0]["text"], "Done.");
-        assert!(final_state(&done));
+        assert!(settled(&done));
+    }
+
+    #[test]
+    fn a_task_that_stopped_tells_the_caller_why() {
+        let text = |task: Value| {
+            a2a_task(&task)["status"]["message"]["parts"][0]["text"].as_str().map(str::to_owned)
+        };
+
+        let reason = "The model requested unavailable tool `search`.";
+
+        assert_eq!(
+            text(json!({"task": "t", "state": "blocked", "reason": reason})),
+            Some(format!("{BLOCKED}\nReason: {reason}"))
+        );
+
+        assert_eq!(
+            text(json!({"task": "t", "state": "blocked", "reason": null,
+                "approval": {"id": "a", "tool": "file_write", "text": "Write trip.md."}})),
+            Some(format!("{BLOCKED}\nWaiting for approval: Write trip.md."))
+        );
+
+        assert_eq!(text(json!({"task": "t", "state": "blocked"})).as_deref(), Some(BLOCKED));
+
+        assert_eq!(
+            text(json!({"task": "t", "state": "failed", "reason": reason})).as_deref(),
+            Some(reason)
+        );
+
+        let identifier = |reason: &str| {
+            a2a_task(&json!({"task": "t", "state": "blocked", "reason": reason}))["status"]
+                ["message"]["messageId"]
+                .clone()
+        };
+
+        assert_eq!(identifier("One."), identifier("One."));
+        assert_ne!(identifier("One."), identifier("Two."));
+
+        for state in ["failed", "running", "paused"] {
+            assert_eq!(text(json!({"task": "t", "state": state})), None, "{state}");
+        }
     }
 }
