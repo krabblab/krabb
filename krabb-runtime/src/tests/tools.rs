@@ -747,3 +747,163 @@ fn plugins_cannot_register_host_tool_names() {
 
     assert_eq!(super::super::reserved_tool(&registry), None);
 }
+
+/// A scheduler plugin named ID holding SCHEDULES, which lists those of the caller's session two
+/// to a page and answers a pause with the ID it received and its own name.
+#[cfg(unix)]
+async fn scheduler(id: &str, schedules: serde_json::Value) -> Process {
+    let script = r#"
+import json, sys
+identity, schedules = sys.argv[1], json.loads(sys.argv[2])
+for line in sys.stdin:
+    request = json.loads(line)
+    method, params = request['method'], request.get('params', {})
+    if method == 'hello':
+        result = {'protocol': {'major': 0, 'minor': 1}, 'id': identity,
+                  'version': '0.1.0', 'capabilities': ['scheduler']}
+    elif method == 'shutdown':
+        result = {'ok': True}
+    elif params.get('action') == 'list':
+        session = params['caller']['session']
+        visible = [item for item in schedules if item.get('session', 'room') == session]
+        page, size = params.get('page', 1), 2
+        items = visible[(page - 1) * size:page * size]
+        result = {'items': items, 'total': len(visible), 'page': page,
+                  'pages': max(1, -(-len(visible) // size)), 'from': 1, 'to': len(items)}
+    else:
+        result = {'id': params['id'], 'status': 'paused as %d by %s' % (params['id'], identity)}
+    print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}), flush=True)
+    if method == 'shutdown':
+        break
+"#;
+
+    Process::start_with("python3", ["-u", "-c", script, id, &schedules.to_string()]).await.unwrap()
+}
+
+/// Pauses a schedule through the host tool path from the `room` session, with ARGS as the
+/// model or a replayed approval would send them.
+#[cfg(unix)]
+async fn pause(plugins: &Plugins, args: serde_json::Value) -> String {
+    let sessions = Arc::new(Mutex::new(super::super::state::Store::default()));
+
+    {
+        let mut store = sessions.lock().unwrap();
+
+        store.create("room", "test").unwrap();
+        store
+            .begin(
+                "room",
+                Message {
+                    id: "turn".into(),
+                    session: "room".into(),
+                    role: Role::User,
+                    sender: None,
+                    content: vec![Content::Text { text: "pause the digest".into() }],
+                },
+            )
+            .unwrap();
+    }
+
+    let (notices, _events) = tokio::sync::mpsc::channel(4);
+
+    let response = super::super::host_tool(
+        Request::call(7, "host/tool", serde_json::json!({"name": "schedule_pause", "args": args})),
+        plugins,
+        &sessions,
+        "room",
+        "codex",
+        "test",
+        None,
+        true,
+        true,
+        false,
+        super::super::ApprovalMode::Auto,
+        Arc::new(super::super::AsyncMutex::new(super::super::approval::Gate::new().unwrap())),
+        "telegram",
+        "8",
+        None,
+        notices,
+        Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        tokio::time::Instant::now() + std::time::Duration::from_secs(5),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    match (response.result, response.error) {
+        (Some(result), _) => result["text"].as_str().unwrap().to_owned(),
+        (_, Some(error)) => error.message,
+        _ => unreachable!(),
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn schedules_are_controlled_by_name_or_an_exact_id_written_as_text() {
+    // The first ID is above 2^53, as older Krabb versions made them: JavaScript would round it.
+    let schedules = serde_json::json!([
+        {"id": 3282745069994408259_u64, "name": "squishy-ferret"},
+        {"id": 7, "name": "tidy-otter"},
+        {"id": 11, "name": "2024"},
+        {"id": 12, "name": "twin"},
+        {"id": 13, "name": "twin"},
+        {"id": 14, "name": "hidden", "session": "elsewhere"}
+    ]);
+
+    let plugins = registry([scheduler("scheduler", schedules).await]).await;
+    let by = async |selector: &str| pause(&plugins, serde_json::json!({"id": selector})).await;
+    let ferret = "Schedule 3282745069994408259 is now paused as 3282745069994408259 by scheduler.";
+
+    assert_eq!(by("squishy-ferret").await, ferret);
+    assert_eq!(by("3282745069994408259").await, ferret);
+    assert_eq!(by("tidy-otter").await, "Schedule 7 is now paused as 7 by scheduler.");
+    assert_eq!(by("2024").await, "Schedule 11 is now paused as 11 by scheduler.");
+    assert_eq!(by("twin").await, "Several schedules answer to twin; name one exactly.");
+    assert_eq!(by("sleepy-heron").await, "No schedule sleepy-heron was found.");
+
+    // Another conversation's schedule stays out of reach by name and by ID alike.
+
+    assert_eq!(by("hidden").await, "No schedule hidden was found.");
+    assert_eq!(by("14").await, "No schedule 14 was found.");
+
+    stop_registry(&plugins).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_named_schedule_is_controlled_on_the_scheduler_holding_it() {
+    // Both schedulers number a schedule 7, so only the resolved scheduler tells them apart.
+    let primary = scheduler("scheduler", serde_json::json!([{"id": 7, "name": "weekly-report"}]));
+    let cron = scheduler("cron", serde_json::json!([{"id": 7, "name": "tidy-otter"}]));
+    let plugins = registry([primary.await, cron.await]).await;
+
+    *plugins.composition.lock().unwrap() = Some(
+        [(
+            "scheduler".to_owned(),
+            crate::composition::Choice {
+                primary: Some("scheduler".into()),
+                also: vec!["cron".into()],
+            },
+        )]
+        .into(),
+    );
+
+    let cron = "Schedule 7 is now paused as 7 by cron.";
+
+    assert_eq!(pause(&plugins, serde_json::json!({"id": "tidy-otter"})).await, cron);
+
+    // An approval replays the arguments it saw, the scheduler resolved before it included.
+    let replayed = serde_json::json!({"id": 7, "scheduler": "cron"});
+
+    assert_eq!(pause(&plugins, replayed).await, cron);
+
+    let removed = serde_json::json!({"id": 7, "scheduler": "timer"});
+
+    assert_eq!(
+        pause(&plugins, removed).await,
+        "The scheduler holding this schedule is no longer installed."
+    );
+
+    stop_registry(&plugins).await;
+}

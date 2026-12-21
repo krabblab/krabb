@@ -22,7 +22,7 @@ pub(crate) use calls::decode_tool_result;
 pub(crate) use calls::legacy_tool_registry;
 #[cfg(all(test, unix))]
 pub(crate) use calls::tool;
-pub(crate) use calls::{tool_result_text, tool_with_registry};
+pub(crate) use calls::{tool_result_text, tool_with_registry, unanswered};
 pub(crate) use controls::{ScheduledMessage, scheduled_message};
 pub(crate) use gates::prompts;
 #[cfg(all(test, unix))]
@@ -448,6 +448,10 @@ pub(crate) async fn execute_tool_with_registry(
 
         let source = registry.source.clone().unwrap_or_else(|| sharing::principal(channel));
 
+        // The schema keeps `scheduler` out of a model's arguments, so it only returns here in a
+        // replayed approval, naming the scheduler its name was resolved to.
+        let resolved = args.get("scheduler").filter(|scheduler| scheduler.is_string()).cloned();
+
         args = serde_json::json!({
             "id": args["id"], "page": args["page"],
             "caller": {
@@ -457,6 +461,10 @@ pub(crate) async fn execute_tool_with_registry(
                     sharing::Data::Schedules, registry.reach(&plugins.config))?
             }
         });
+
+        if let Some(scheduler) = resolved {
+            args["scheduler"] = scheduler;
+        }
 
         if let Some(destinations) = destinations {
             args["destinations"] = serde_json::to_value(destinations)?;
@@ -470,6 +478,16 @@ pub(crate) async fn execute_tool_with_registry(
             {
                 caller.remove("access");
             }
+        }
+
+        // Resolved with the caller the scheduler checks next, so a name reaches only a schedule
+        // this conversation could already control by its ID.
+        if let Some(selector) = args["id"].as_str() {
+            let (scheduler, schedule) =
+                schedules::owners::named(plugins, id, &args["caller"], selector).await?;
+
+            args["id"] = schedule.into();
+            args["scheduler"] = scheduler.into();
         }
     }
 
@@ -1079,14 +1097,22 @@ pub(crate) fn track_scheduled_tool_response(
     response: Response,
     failures: Option<&Arc<Mutex<Vec<String>>>>,
 ) -> Response {
-    if let (Some(failures), Some(error)) = (failures, response.error.as_ref())
-        && let Ok(mut failures) = failures.lock()
-        && failures.len() < 8
-    {
-        failures.push(clip(diagnostic(&error.message), 500));
+    if let Some(error) = &response.error {
+        record_tool_failure(failures, &error.message);
     }
 
     response
+}
+
+/// Notes a failed call for a background step or scheduled run, which fails it when it ends
+/// even though the model saw the failure and went on.
+pub(crate) fn record_tool_failure(failures: Option<&Arc<Mutex<Vec<String>>>>, message: &str) {
+    if let Some(failures) = failures
+        && let Ok(mut failures) = failures.lock()
+        && failures.len() < 8
+    {
+        failures.push(clip(diagnostic(message), 500));
+    }
 }
 
 pub(crate) async fn restart_tool(plugins: &Plugins, id: &str) {

@@ -17,6 +17,10 @@ for line in sys.stdin:
     elif method == 'tools/list':
         result = {'tools':[{'name':'write','description':'Write a file.','schema':{
             'type':'object','properties':{'path':{'type':'string'},'text':{'type':'string'}}}}]}
+    elif method == 'write' and (root / 'refuse').exists():
+        print(json.dumps({'jsonrpc':'2.0','id':request['id'],'error':{
+            'code':-32000,'message':'The disk quota is exceeded.'}}), flush=True)
+        continue
     elif method == 'write':
         with (root / 'effects.jsonl').open('a') as output:
             output.write(json.dumps(request['params'], sort_keys=True) + '\n')
@@ -584,6 +588,57 @@ fn saved_approvals_are_bounded_exact_actions() {
         }))
         .is_err()
     );
+}
+
+#[tokio::test]
+async fn a_refused_tool_reaches_the_model_and_still_fails_the_step() {
+    let fixture = prompted().await;
+    let provider = fixture.provider("live-approval").await;
+    let failures = Arc::new(Mutex::new(Vec::new()));
+    let (sender, _notices) = tokio::sync::mpsc::channel(32);
+    let history = fixture.context.sessions.lock().unwrap().sessions[&fixture.origin].context();
+
+    fs::write(fixture.context.home.join("refuse"), "").unwrap();
+
+    let answer = answer(
+        &provider,
+        &fixture.context.plugins,
+        "model",
+        history,
+        &fixture.origin,
+        "desktop",
+        &fixture.origin,
+        None,
+        &fixture.context.sessions,
+        Some(&fixture.context.home),
+        &fixture.context.home,
+        true,
+        false,
+        false,
+        ApprovalMode::Auto,
+        Arc::clone(&fixture.context.approvals),
+        &Cancellation::new(),
+        &fixture.context.stop,
+        tokio::time::Instant::now() + fixture.context.config.inference.envelope(),
+        &mut 1,
+        &mut None,
+        Some(Arc::clone(&failures)),
+        sender,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    // The model reads the refusal and answers, while the step it belongs to still fails over it.
+
+    assert_eq!(answer.model.text, "The note was skipped.");
+    assert_eq!(*failures.lock().unwrap(), ["The disk quota is exceeded."]);
+    assert!(effects(&fixture).is_empty());
+
+    drop(answer);
+    provider.stop().await.unwrap();
 }
 
 #[tokio::test]

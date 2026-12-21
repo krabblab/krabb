@@ -5,7 +5,7 @@ use krabb_core::{
     task::{Action, Command, Run},
 };
 
-fn fixture() -> Fixture {
+pub(super) fn fixture() -> Fixture {
     let mut fixture = Fixture::new(Principal::Client("desktop".into()));
 
     fixture.context.config.clients.get_mut("desktop").unwrap().tools = Some(true);
