@@ -161,14 +161,17 @@ old data.
 ## Crash Reports
 
 When Krabb or one of its plugins fails with an internal error, it saves a report in
-`logs/crashes/` in the [state folder](storage.md), and prints where. The newest 10 stay.
+`logs/crashes/` in the [state folder](storage.md), and prints where. The newest 10 stay, and a
+new failure at the same place replaces its earlier report.
 
 - **Nothing is sent.** A report leaves your computer only when you share it, on its own or in
   a `krabb doctor --bundle` file.
 - **It says where Krabb failed, not on what.** It holds the version, system, program, place in
   the code, and the functions that led there. An error message appears only when it is fixed
   text or numbers, since others can quote a conversation or a credential.
-- A process the system ends, such as when memory runs out, leaves no report.
+- On Windows, the names of the functions may be missing.
+- A process the system ends, such as when memory runs out, leaves no report. Neither does the
+  separate process that reads a PDF, which may fail on a damaged file without harm.
 - An administrator's commands on a system install leave none either, since they keep no log files.
 
 ## Report A Bug

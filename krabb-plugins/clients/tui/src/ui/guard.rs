@@ -1,6 +1,7 @@
 //! Puts the terminal into the window mode and restores it on exit or panic.
 
 use super::*;
+use std::io::Write as _;
 
 type Hook = Arc<dyn Fn(&std::panic::PanicHookInfo<'_>) + Send + Sync>;
 
@@ -48,7 +49,8 @@ impl TerminalGuard {
             report(info);
 
             if tui {
-                eprintln!("{PANICKED}");
+                // `eprintln!` would panic again when the terminal is already gone.
+                let _ = writeln!(std::io::stderr(), "{PANICKED}");
             }
         }));
 

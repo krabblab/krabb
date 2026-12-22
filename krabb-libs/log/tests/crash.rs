@@ -94,15 +94,19 @@ fn a_crash_leaves_a_private_report_without_data() {
         assert_eq!(files[0].metadata().unwrap().permissions().mode() & 0o777, 0o600);
     }
 
-    // Later crashes replace the oldest reports.
-    for _ in 0..2 {
-        run(&root);
+    // A failure at the same place replaces its report, so restarts never push out the others.
+    let folder = krabb_log::crash::folder(&root);
+
+    for index in 0..9 {
+        std::fs::write(folder.join(format!("older-{index}.json")), "{}").unwrap();
     }
+
+    run(&root);
 
     let kept = reports(&root);
 
     assert_eq!(kept.len(), 10, "{kept:?}");
-    assert!(!kept.contains(&files[0]), "{kept:?}");
+    assert!(files.iter().all(|file| kept.contains(file)), "{kept:?}");
 
     let _ = std::fs::remove_dir_all(root);
 }

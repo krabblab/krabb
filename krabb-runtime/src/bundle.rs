@@ -216,24 +216,22 @@ fn deliveries(store: &state::Store) -> Value {
 fn crashes(root: &Path) -> Value {
     let folder = krabb_log::crash::folder(krabb_file::Layout::of(root).state());
 
-    let mut files = fs::read_dir(folder)
+    let mut reports = fs::read_dir(folder)
         .into_iter()
         .flatten()
         .flatten()
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
-        .collect::<Vec<_>>();
-
-    files.sort();
-
-    files
-        .iter()
         .filter_map(|path| {
             let bytes = krabb_file::load(path, CRASH).ok()??;
 
             serde_json::from_slice::<Value>(&bytes).ok()
         })
-        .collect()
+        .collect::<Vec<_>>();
+
+    reports.sort_by_key(|report| report["created"].as_str().map(str::to_owned));
+
+    Value::Array(reports)
 }
 
 /// The end of each log file, redacted line by line, newest file last.
