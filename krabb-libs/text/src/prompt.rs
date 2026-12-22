@@ -39,7 +39,12 @@ pub fn prose(line: &str) -> String {
     let start = line.trim_start();
 
     if start.starts_with("```") || start.starts_with("~~~") {
-        return start.trim_start_matches(['`', '~']).trim_start().into();
+        // All of them at once, since a second fence could follow the first.
+        return start
+            .trim_start_matches(|character: char| {
+                matches!(character, '`' | '~') || character.is_whitespace()
+            })
+            .into();
     }
 
     line
@@ -197,6 +202,8 @@ mod tests {
         for (line, shown) in [
             ("~~~", ""),
             ("  ```text now", "text now"),
+            ("``` ```text", "text"),
+            ("``` ~~~", ""),
             ("See │ ls -la", "See | ls -la"),
             ("Use `ls` ~ now", "Use `ls` ~ now"),
         ] {

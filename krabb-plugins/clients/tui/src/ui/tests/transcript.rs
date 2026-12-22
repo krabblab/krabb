@@ -1139,7 +1139,7 @@ fn every_row_of_a_wrapped_action_keeps_its_mark() {
 
 #[test]
 fn a_reason_cannot_swallow_the_action_or_its_controls() {
-    for purpose in ["~~~", "```text", "│ ls -la"] {
+    for purpose in ["~~~", "```text", "``` ```text", "``` ~~~", "│ ls -la"] {
         let markdown = format!(
             "{}\n\n{}",
             krabb_text::prompt::literal(purpose),
