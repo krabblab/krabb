@@ -14,6 +14,17 @@ impl Task {
     pub fn ready_at(&self) -> u64 {
         self.retry.as_ref().map_or(self.next, |retry| self.next.max(retry.at))
     }
+
+    /// Whether an approval waits for a person's decision.
+    pub(crate) fn undecided(&self) -> bool {
+        self.approval.as_ref().is_some_and(|approval| approval.decision.is_none())
+    }
+
+    /// Drops an approval nobody decided once the work goes on without it, since it would refuse
+    /// the next one.
+    pub(in crate::state) fn drop_undecided(&mut self) {
+        self.approval.take_if(|approval| approval.decision.is_none());
+    }
 }
 
 impl Store {
@@ -57,6 +68,19 @@ impl Store {
 
         if task.status != TaskStatus::Running || !failure.kind.retryable() {
             return Err(std::io::Error::other("The task cannot admit this retry."));
+        }
+
+        // The step ended while a person could still decide, so the task waits for them, as it
+        // does after a restart. A retry would only ask the same again.
+        if task.undecided() {
+            return self.change(|store| {
+                let task = store.tasks.get_mut(id).unwrap();
+
+                task.status = TaskStatus::Blocked;
+                task.updated = at;
+                task.revision = task.revision.saturating_add(1);
+                Store::approval_notice(task);
+            });
         }
 
         self.change(|store| {

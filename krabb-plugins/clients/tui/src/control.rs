@@ -268,7 +268,15 @@ pub(super) async fn control_as(
                         return Ok(serde_json::json!({"text": ""}));
                     }
 
-                    return Ok(serde_json::json!({"text": unattended_reply(final_text, denied)}));
+                    let mut reply =
+                        serde_json::json!({"text": unattended_reply(final_text, denied)});
+
+                    // A turn that stopped names its task, which tells a refusal from an answer.
+                    if value["task"].is_object() {
+                        reply["task"] = value["task"].clone();
+                    }
+
+                    return Ok(reply);
                 }
 
                 continue;

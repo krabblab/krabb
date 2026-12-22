@@ -546,7 +546,7 @@ fn session_action_errors_are_not_prefixed_with_redundant_operation_text() {
 
 #[test]
 fn offline_plugins_name_their_setup_command() {
-    let home = std::env::temp_dir().join(format!("krabb-tui-offline-{}", std::process::id()));
+    let home = std::env::temp_dir().join(format!("krabb-tui-inventory-{}", std::process::id()));
     let plugins = home.join("plugins");
 
     krabb_file::save(

@@ -58,6 +58,35 @@ pub(crate) fn lock_at(root: &Path, name: &str) -> std::io::Result<DaemonLock> {
 /// can look held for that moment, so a short retry tells it apart from one really held.
 const GRACE: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// Whether another process holds the lock NAME, without taking it over or writing to it, so two
+/// commands that ask at once do not see each other as its holder.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn held(root: &Path, name: &str) -> std::io::Result<bool> {
+    let file = match std::fs::OpenOptions::new().read(true).write(true).open(root.join(name)) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+
+    let deadline = std::time::Instant::now() + GRACE;
+
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(false),
+
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() >= deadline => {
+                return Ok(true);
+            }
+
+            Err(std::fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+
+            Err(std::fs::TryLockError::Error(error)) => return Err(error),
+        }
+    }
+}
+
 pub(crate) fn lock_at_timeout(
     root: &Path,
     name: &str,
@@ -128,4 +157,39 @@ pub(crate) fn lock_at_timeout(
     }
 
     Ok(DaemonLock { _file: file, _legacy: None })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asking_who_holds_a_lock_neither_creates_nor_changes_it() {
+        let root = std::env::temp_dir().join(format!("krabb-locks-held-{}", std::process::id()));
+
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert!(!held(&root, ".fixture.lock").unwrap());
+        assert!(!root.exists());
+
+        let lock = lock_at(&root, ".fixture.lock").unwrap();
+
+        assert!(held(&root, ".fixture.lock").unwrap());
+
+        let busy = lock_at_timeout(&root, ".fixture.lock", std::time::Duration::from_millis(1));
+
+        // The Windows launcher tells a second one apart from a real failure by this kind.
+
+        assert_eq!(busy.err().unwrap().kind(), std::io::ErrorKind::TimedOut);
+
+        drop(lock);
+
+        let owner = std::fs::read_to_string(root.join(".fixture.lock")).unwrap();
+
+        assert!(!held(&root, ".fixture.lock").unwrap());
+        assert_eq!(owner, format!("{}\n", std::process::id()));
+        assert_eq!(std::fs::read_to_string(root.join(".fixture.lock")).unwrap(), owner);
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

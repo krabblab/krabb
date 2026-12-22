@@ -438,7 +438,9 @@ Configuration identity and context-window changes isolate samples.
 
 - Predictions also include warm floors and separate inactivity limits.
 - These priors and synthetic held-out fixtures are not hardware performance guarantees.
-- Requests predicted to exceed the remaining hard allowance fail before generation.
+- Requests predicted from measured rates to exceed the remaining hard allowance fail before
+  generation. Priors alone never refuse one: it runs within what remains of the allowance,
+  unless that is too short to load the model or a call since the last answer ran out of as much.
 - Current forecasts use 512 planned output tokens for fast work and 1,024 for other work, plus
   summary preparation where needed. The provider's actual output bound is kept.
 
@@ -751,7 +753,9 @@ before using it.
   to `operation.input` once.
 - A runner without the method answers `-32601`, and the host blocks the task with a notice
   instead of dropping the answer.
-- An answer the host cannot confirm is reported, never sent again.
+- A runner answers `-32010` when the backend certainly did not take the answer, and the host
+  shows its message. After any other error the host reports that it could not confirm the
+  answer. It never sends an answer again.
 - Backend input requests are surfaced as blockers. Sending more input through an existing
   external handle is not supported yet.
 

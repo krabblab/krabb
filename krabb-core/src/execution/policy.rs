@@ -211,6 +211,12 @@ fn margin(millis: u64) -> u64 {
     millis.saturating_add(millis.div_ceil(2)).saturating_add(2_000)
 }
 
+/// Whether SAMPLE ran for practically all of AVAILABLE. Two attempts at the same limit differ by
+/// the moments spent before each call.
+fn spans(sample: &Sample, available_millis: u64) -> bool {
+    sample.elapsed_millis >= available_millis / 10 * 9
+}
+
 pub fn predict(
     deployment: Deployment,
     work: Work,
@@ -269,15 +275,33 @@ pub fn predict(
     let prefill_micros = rate_or(prefill, prior.prefill_micros);
     let decode_micros = rate_or(decode, prior.decode_micros);
 
-    let ready = load.saturating_add(work.input.saturating_mul(prefill_micros).div_ceil(1_000));
-    let first = margin(ready.saturating_add(decode_micros.div_ceil(1_000)));
+    let forecast = |output: u64, prefill: u64, decode: u64| {
+        let ready = load.saturating_add(work.input.saturating_mul(prefill).div_ceil(1_000));
 
-    let total =
-        margin(ready.saturating_add(work.output.saturating_mul(decode_micros).div_ceil(1_000)));
+        margin(ready.saturating_add(output.saturating_mul(decode).div_ceil(1_000)))
+    };
 
-    if total > available_millis {
-        return Ok(Decision::NeedsBudget { required_millis: total, available_millis });
+    let first = forecast(1, prefill_micros, decode_micros);
+    let predicted = forecast(work.output, prefill_micros, decode_micros);
+
+    // Assumed rates say nothing about this machine, so they never refuse work on their own. A
+    // measured forecast that does not fit does, and so does proof that no rate could help: time
+    // too short to load the model, or a call that already ran out of as much time.
+    let slow = prefill
+        .zip(decode)
+        .is_some_and(|(prefill, decode)| forecast(work.output, prefill, decode) > available_millis);
+
+    let exhausted = samples
+        .iter()
+        .rev()
+        .take_while(|sample| sample.outcome != Outcome::Complete)
+        .any(|sample| sample.outcome == Outcome::TimedOut && spans(sample, available_millis));
+
+    if predicted > available_millis && (slow || exhausted || load >= available_millis) {
+        return Ok(Decision::NeedsBudget { required_millis: predicted, available_millis });
     }
+
+    let total = predicted.min(available_millis);
 
     let idle_floor = if confidence == Confidence::Prior {
         prior.unmeasured_idle_millis

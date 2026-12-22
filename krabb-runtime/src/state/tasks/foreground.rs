@@ -189,6 +189,7 @@ impl Store {
             }) {
                 task.status = TaskStatus::Cancelling;
                 task.restart = false;
+                task.approval = None;
                 task.revision = task.revision.saturating_add(1);
                 task.notice = None;
             }
@@ -197,6 +198,14 @@ impl Store {
 
     pub fn promote_foreground(&mut self, run: &Run, instruction: &str) -> std::io::Result<()> {
         self.check_task_step(&run.id, run.generation)?;
+
+        // Uncertain work never runs again by itself, so a promised result would never come.
+        if self.tasks[&run.id].uncertain {
+            return Err(std::io::Error::other(
+                "An action's outcome is uncertain, so this work cannot continue in the background. \
+                 Review its effects first.",
+            ));
+        }
 
         if instruction.trim().is_empty() || instruction.len() > crate::TOOL_ARGS_LIMIT {
             return Err(std::io::Error::other("A bounded, self-contained goal is required."));
