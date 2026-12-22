@@ -407,3 +407,61 @@ async fn one_shot_turns_deny_approvals_at_once_and_say_where_to_approve() {
 
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn a_one_shot_prompt_the_daemon_refuses_fails_with_the_reason_from_the_socket() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let root = std::env::temp_dir().join(format!("krabb-tui-refused-{}", super::schedule_id()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+
+    std::fs::create_dir_all(root.join("run")).unwrap();
+    std::fs::write(root.join("run/ipc.token"), "fixture-token").unwrap();
+
+    std::fs::write(root.join("run/ipc.port"), listener.local_addr().unwrap().port().to_string())
+        .unwrap();
+
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+
+        let mut socket = BufReader::new(socket);
+        let mut request = String::new();
+
+        socket.read_line(&mut request).await.unwrap();
+
+        let task = json!({"id":"task-1", "state":"blocked", "reason":"Turn limit reached."});
+        let done = json!({"done":true, "text":"", "task":task});
+        let frame = json!({"jsonrpc":"2.0", "id":1, "result":done});
+
+        socket.get_mut().write_all(format!("{frame}\n").as_bytes()).await.unwrap();
+    });
+
+    async fn host(
+        home: String,
+        method: String,
+        params: serde_json::Value,
+    ) -> krabb_core::Result<serde_json::Value> {
+        if method == "session.answer" {
+            return super::daemon_unattended_control(home, method, params).await;
+        }
+
+        mock_control(home, method, params).await
+    }
+
+    let error = super::run_once(
+        root.display().to_string(),
+        "codex".into(),
+        "model".into(),
+        None,
+        "default".into(),
+        "Say hello.".into(),
+        host,
+    )
+    .await
+    .unwrap_err();
+
+    server.await.unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+
+    assert!(matches!(error, krabb_core::Error::Denied(reason) if reason == "Turn limit reached."));
+}

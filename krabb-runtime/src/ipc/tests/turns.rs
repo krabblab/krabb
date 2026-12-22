@@ -801,3 +801,93 @@ for line in sys.stdin:
 
     std::fs::remove_dir_all(&state.home).unwrap();
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_refused_turn_hands_its_client_the_reason_the_conversation_stores() {
+    let mut state = state_at("tui-refused");
+    let _ = std::fs::remove_dir_all(&state.home);
+
+    std::fs::create_dir_all(&state.home).unwrap();
+    state.root = state.home.clone();
+
+    let script = r#"
+import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request['method']
+    answer = {'result': {}}
+    if method == 'hello':
+        answer = {'result': {'protocol': {'major': 0, 'minor': 1}, 'id': 'fixture',
+                             'version': '0.1.0', 'capabilities': ['model']}}
+    elif method == 'generate':
+        answer = {'error': {'code': -32000, 'message': 'The plan is used up.',
+                            'data': {'failure': {'kind': 'exhausted'}}}}
+    elif method == 'shutdown':
+        break
+    print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], **answer}), flush=True)
+"#;
+
+    let process =
+        krabb_core::plugin::Process::start_with("python3", ["-u", "-c", script]).await.unwrap();
+
+    state.plugins.insert(crate::Live::new(process)).await;
+
+    {
+        let mut sessions = state.sessions.lock().unwrap();
+
+        sessions.create("refused", "fixture").unwrap();
+        sessions.reserve("refused", "owner".into()).unwrap();
+        sessions
+            .append_reserved(
+                "refused",
+                "owner",
+                Message {
+                    id: "user-1".into(),
+                    session: "refused".into(),
+                    role: Role::User,
+                    sender: Some("tui".into()),
+                    content: vec![Content::Text { text: "Say hello.".into() }],
+                },
+            )
+            .unwrap();
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+
+    let client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+    let (server, _) = listener.accept().await.unwrap();
+    let (_, mut output) = server.into_split();
+
+    let request = IpcRequest::call(
+        1,
+        "secret",
+        "session.answer",
+        json!({"id": "refused", "plugin": "fixture"}),
+    );
+
+    super::super::session_answer(&request, &state, &mut output).await.unwrap();
+    drop(output);
+
+    let mut input = BufReader::new(client);
+    let mut last = None;
+
+    while let Some(response) = jsonl::read::<IpcResponse>(&mut input, FRAME).await.unwrap() {
+        last = response.result;
+    }
+
+    let last = last.expect("A refused turn should still end with a final frame.");
+
+    let stored =
+        state.sessions.lock().unwrap().sessions["refused"].messages.last().unwrap().content[0]
+            .render();
+
+    assert_eq!(last["done"], true);
+    assert_eq!(last["text"], "");
+    assert_eq!(last["task"]["state"], "blocked");
+    assert_eq!(last["task"]["reason"], stored);
+    assert!(!stored.is_empty());
+
+    state.plugins.get("fixture").await.unwrap().stop().await.unwrap();
+    std::fs::remove_dir_all(&state.home).unwrap();
+}

@@ -412,3 +412,78 @@ fn a_recent_failure_never_trusts_rates_faster_than_the_prior() {
     assert_eq!(recovering.limits.total_millis, prior.limits.total_millis);
     assert_eq!(recovering.limits.first_millis, prior.limits.first_millis);
 }
+
+#[test]
+fn an_unmeasured_model_uses_the_time_that_remains_instead_of_being_refused() {
+    let hour = 3_600_000;
+    let work = Work { input: 6_980, output: 4_096, cold: true, streaming: true };
+    let mut series = Series::default();
+
+    for at in 1_000..1_008 {
+        let estimate = admitted(predict(Deployment::Local, work, &series, at, hour).unwrap());
+
+        assert_eq!(estimate.confidence, Confidence::Prior);
+        assert_eq!(estimate.limits.total_millis, hour);
+
+        series.record(Sample { at, ..calibration().samples[0] }).unwrap();
+    }
+
+    let measured = admitted(predict(Deployment::Local, work, &series, 1_008, hour).unwrap());
+
+    assert_eq!(measured.confidence, Confidence::Measured);
+    assert!(measured.limits.total_millis < hour);
+
+    series.record(censored(1_009, Outcome::Failed)).unwrap();
+
+    let recovering = admitted(predict(Deployment::Local, work, &series, 1_010, hour).unwrap());
+
+    assert_eq!(recovering.limits.total_millis, hour);
+}
+
+#[test]
+fn a_measured_slow_model_and_time_too_short_to_load_one_are_still_refused() {
+    let hour = 3_600_000;
+    let work = Work { input: 2_000, output: 4_096, cold: true, streaming: true };
+    let mut slow = calibration();
+
+    for sample in &mut slow.samples {
+        sample.timing.as_mut().unwrap().decode_millis = Some(500_000);
+        sample.elapsed_millis = 503_000;
+    }
+
+    assert!(matches!(
+        predict(Deployment::Local, work, &slow, 1_010, hour).unwrap(),
+        Decision::NeedsBudget { .. }
+    ));
+
+    assert!(matches!(
+        predict(Deployment::Local, work, &Series::default(), 1_010, 120_000).unwrap(),
+        Decision::NeedsBudget { .. }
+    ));
+}
+
+#[test]
+fn an_unmeasured_model_that_ran_out_of_the_whole_window_is_refused_until_it_answers() {
+    let hour = 3_600_000;
+    let work = Work { input: 6_980, output: 4_096, cold: true, streaming: true };
+    let mut series = Series::default();
+
+    let timed_out =
+        |at, elapsed_millis| Sample { elapsed_millis, ..censored(at, Outcome::TimedOut) };
+
+    // Running out of a short window proves nothing about a longer one.
+    series.record(timed_out(1_000, 200_000)).unwrap();
+    admitted(predict(Deployment::Local, work, &series, 1_001, hour).unwrap());
+
+    series.record(timed_out(1_002, hour - 500)).unwrap();
+
+    assert!(matches!(
+        predict(Deployment::Local, work, &series, 1_003, hour).unwrap(),
+        Decision::NeedsBudget { .. }
+    ));
+
+    admitted(predict(Deployment::Local, work, &series, 1_003, hour * 2).unwrap());
+
+    series.record(Sample { at: 1_004, ..calibration().samples[0] }).unwrap();
+    admitted(predict(Deployment::Local, work, &series, 1_005, hour).unwrap());
+}

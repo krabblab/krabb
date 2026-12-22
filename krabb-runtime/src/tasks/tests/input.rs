@@ -413,6 +413,7 @@ async fn an_unfit_inference_admission_blocks_once_without_generation_budget_use_
     let (fixture, run, _) = admitted_with(Some(&full));
     let budget = fixture.context.sessions.lock().unwrap().tasks[&run.id].budget.clone();
     let provider = fixture.provider("context-local").await;
+    let measured = measure_slow_model(&fixture);
     let worker = fixture.start();
     fixture
         .until(|store| {
@@ -429,7 +430,38 @@ async fn an_unfit_inference_admission_blocks_once_without_generation_budget_use_
     assert!(store.tasks[&run.id].last_notice.contains("predicted inference"));
     assert!(store.tasks[&run.id].last_notice.contains("split the work"));
     assert!(!fixture.context.home.join("generated").exists());
-    assert!(fixture.context.plugins.inference.samples().is_empty());
+    assert_eq!(fixture.context.plugins.inference.samples().len(), measured);
+}
+
+/// Records enough slow calls of the `context-local` model for its measured speed to be trusted,
+/// and returns how many.
+fn measure_slow_model(fixture: &Fixture) -> usize {
+    let profile = serde_json::from_value(json!({
+        "window":{"tokens":65536, "output":2048},
+        "execution":{"deployment":"local", "identity":"fixture-v1", "streaming":true,
+            "cancellation":false, "usage":true, "recoverable":false, "deadlines":true},
+    }))
+    .unwrap();
+
+    let reply = serde_json::from_value(json!({
+        "text":"Slow.", "stop":"stop", "input":1024, "output":32,
+        "timing":{"load_millis":0, "prefill_millis":1_000, "decode_millis":320_000},
+    }))
+    .unwrap();
+
+    let calls = 8;
+
+    for _ in 0..calls {
+        fixture.context.plugins.inference.observe(
+            "fixture",
+            "model",
+            &profile,
+            &reply,
+            std::time::Duration::from_secs(321),
+        );
+    }
+
+    calls
 }
 
 #[test]

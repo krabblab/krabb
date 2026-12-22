@@ -348,17 +348,19 @@ pub(super) async fn session_answer(
 
         Err(error) if error.is::<crate::tasks::Failure>() => {
             let failure = error.downcast_ref::<crate::tasks::Failure>().unwrap();
-            let published = state
-                .sessions
-                .lock()
-                .map_err(lock)
-                .and_then(|mut sessions| sessions.publish_task_notice(&failure.id));
+            let published = state.sessions.lock().map_err(lock).and_then(|mut sessions| {
+                sessions.publish_task_notice(&failure.id)?;
+
+                Ok(sessions.tasks.get(&failure.id).map(|task| task.last_notice.clone()))
+            });
 
             match published {
-                Ok(()) => IpcResponse::ok(
+                // The reason stays out of `text`, since clients that follow the conversation
+                // already show the saved notice and would show it twice.
+                Ok(reason) => IpcResponse::ok(
                     request.id,
-                    json!({"done":true, "text":"",
-                    "task":{"id":failure.id, "state":failure.state}}),
+                    json!({"done":true, "text":"", "task":{"id":failure.id,
+                        "state":failure.state, "reason":reason.unwrap_or_default()}}),
                 ),
 
                 Err(error) => IpcResponse::fail(

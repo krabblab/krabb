@@ -201,6 +201,9 @@ holds its workspace until it ends, so changes in one workspace never mix.
 If the predicted inference cannot fit the admitted envelope, the saved task blocks before
 generation, with a reason to split the request or change its authorized limit.
 
+- A model Krabb has not timed yet still runs, within the time left. It is refused only when that
+  is too short to load it, or when a call since its last answer already ran out of as
+  much time.
 - It does not retry the same deterministic refusal, pile up retry context, or charge an
   inference call that never started.
 - Actual timeouts and interrupted calls keep their separate accounting and recovery.

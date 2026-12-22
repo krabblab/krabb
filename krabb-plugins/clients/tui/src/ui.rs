@@ -1024,6 +1024,9 @@ where
 
                 crate::EngineEvent::GenerationStarted => {}
 
+                // The saved notice reaches the transcript with the conversation.
+                crate::EngineEvent::Unanswered(_) => {}
+
                 crate::EngineEvent::CompactionStarted | crate::EngineEvent::CompactionFinished => {}
 
                 crate::EngineEvent::CommandStarted(_) | crate::EngineEvent::CommandFinished => {}
