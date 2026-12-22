@@ -283,6 +283,10 @@ fn check(event: Event, before: &state::Task, after: &state::Task, trace: &[Event
         assert!(after.deferred.is_none(), "a finished task would resume: {trace:?}");
     }
 
+    if started && event == Event::Claim {
+        assert!(!after.undecided(), "a new step could not ask again: {trace:?}");
+    }
+
     if event == Event::Restart {
         assert!(to != TaskStatus::Running, "a restart left it running: {trace:?}");
         assert!(!to.stopping() || after.observing(), "a restart left it stopping: {trace:?}");
@@ -383,7 +387,7 @@ fn cancelling_a_conversation_ends_the_approval_its_task_waits_for() {
 }
 
 #[test]
-fn an_approval_nobody_answered_holds_up_neither_the_next_nor_the_result() {
+fn a_step_that_ends_before_the_decision_leaves_the_task_waiting_for_it() {
     let fixture = super::operations::fixture();
     let id = fixture.id.as_str();
     let mut store = fixture.context.sessions.lock().unwrap();
@@ -391,14 +395,29 @@ fn an_approval_nobody_answered_holds_up_neither_the_next_nor_the_result() {
     store.ensure_task(id, "model").unwrap();
     apply(&mut store, id, Event::Claim, "claim").unwrap();
     apply(&mut store, id, Event::ProposeApproval, "ask").unwrap();
-    apply(&mut store, id, Event::Retry, "retry").unwrap();
+    apply(&mut store, id, Event::Retry, "timeout").unwrap();
 
-    assert!(store.tasks[id].approval.is_none());
+    assert_eq!(store.tasks[id].status, TaskStatus::Blocked);
+    assert!(store.tasks[id].notice.is_some());
 
-    // The worker tells the conversation about the retry before the next step.
-    apply(&mut store, id, Event::Publish, "tell").unwrap();
-    apply(&mut store, id, Event::Claim, "again").unwrap();
-    apply(&mut store, id, Event::ProposeApproval, "ask-again").unwrap();
+    apply(&mut store, id, Event::Control(Action::Approve), "approve").unwrap();
+
+    assert_eq!(store.tasks[id].approval.as_ref().unwrap().decision, Some(true));
+
+    drop(store);
+
+    let _ = fs::remove_dir_all(&fixture.context.home);
+}
+
+#[test]
+fn a_result_is_delivered_although_an_approval_was_never_decided() {
+    let fixture = super::operations::fixture();
+    let id = fixture.id.as_str();
+    let mut store = fixture.context.sessions.lock().unwrap();
+
+    store.ensure_task(id, "model").unwrap();
+    apply(&mut store, id, Event::Claim, "claim").unwrap();
+    apply(&mut store, id, Event::ProposeApproval, "ask").unwrap();
     apply(&mut store, id, Event::Checkpoint(TaskStatus::Reporting), "report").unwrap();
     apply(&mut store, id, Event::Publish, "publish").unwrap();
 

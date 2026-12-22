@@ -15,7 +15,13 @@ impl Task {
         self.retry.as_ref().map_or(self.next, |retry| self.next.max(retry.at))
     }
 
-    /// Drops an approval nobody decided before its step ended, which would refuse the next one.
+    /// Whether an approval waits for a person's decision.
+    pub(crate) fn undecided(&self) -> bool {
+        self.approval.as_ref().is_some_and(|approval| approval.decision.is_none())
+    }
+
+    /// Drops an approval nobody decided once the work goes on without it, since it would refuse
+    /// the next one.
     pub(in crate::state) fn drop_undecided(&mut self) {
         self.approval.take_if(|approval| approval.decision.is_none());
     }
@@ -64,10 +70,21 @@ impl Store {
             return Err(std::io::Error::other("The task cannot admit this retry."));
         }
 
+        // The step ended while a person could still decide, so the task waits for them, as it
+        // does after a restart. A retry would only ask the same again.
+        if task.undecided() {
+            return self.change(|store| {
+                let task = store.tasks.get_mut(id).unwrap();
+
+                task.status = TaskStatus::Blocked;
+                task.updated = at;
+                task.revision = task.revision.saturating_add(1);
+                Store::approval_notice(task);
+            });
+        }
+
         self.change(|store| {
             let task = store.tasks.get_mut(id).unwrap();
-
-            task.drop_undecided();
             task.failures = task.failures.saturating_add(1);
             let base = 2_u64.saturating_pow(task.failures.min(12)).min(3600);
             let spread =

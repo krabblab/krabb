@@ -366,6 +366,7 @@ impl Store {
             } else if stopping && !task.restart {
                 TaskStatus::Paused
             } else {
+                task.drop_undecided();
                 task.next = now();
                 TaskStatus::Queued
             };
@@ -508,6 +509,9 @@ impl Store {
             // control still acts on a task waiting for review.
             if !task.monitored() {
                 task.status = TaskStatus::Running;
+
+                // Nobody waits for the last step's answer any more, and it would refuse this one's.
+                task.drop_undecided();
                 task.revision = task.revision.saturating_add(1);
             }
 
