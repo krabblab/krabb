@@ -65,17 +65,11 @@ jobs:
           - name: Linux
             runner: ubuntu-latest
 
-          - name: macOS
-            runner: macos-15
-
-          - name: Windows
-            runner: windows-latest
-
-    defaults:
+    defaults: &defaults
       run:
         shell: bash
 
-    env:
+    env: &env
       WHISPER_VERSION: v1.8.7
       WHISPER_COMMIT: 48f628a84833905ee4a0658ee6d4a5c915ce1997
       # Bump when the build steps below change, so the cache holds the new build.
@@ -83,7 +77,7 @@ jobs:
       WHISPER_MODEL: ggml-tiny.en-q5_1.bin
       WHISPER_MODEL_SHA256: c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b
 
-    steps:
+    steps: &steps
       - name: Checkout
         if: inputs.local != 'true'
         uses: actions/checkout@v7
@@ -310,13 +304,36 @@ jobs:
 
           "$python" krabb-plugins/whisper/tests/functional.py
 
+  # These runners can keep a pull request waiting for hours, so they run after each merge, and
+  # for any branch through a manual run of Main.
+  platforms:
+    name: Plugins (${{ matrix.name }})
+    timeout-minutes: 90
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ matrix.runner }}
+
+    strategy:
+      fail-fast: false
+
+      matrix:
+        include:
+          - name: macOS
+            runner: macos-15
+
+          - name: Windows
+            runner: windows-latest
+
+    defaults: *defaults
+
+    env: *env
+
+    steps: *steps
+
   # macOS logs in to a dedicated account's own session through Screen Sharing. It keeps a
   # runner of its own: inside the shared Plugins job that session never drew its desktop.
   computer:
     name: Computer
-    if: >-
-      inputs.packages == '' ||
-      contains(fromJSON(inputs.packages || '[]'), 'krabb-plugin-computer')
+    if: github.event_name != 'pull_request'
     runs-on: macos-15
     # The test reopens the desktop up to three times when the runner's session falls over.
     timeout-minutes: 50
