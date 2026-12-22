@@ -1,4 +1,5 @@
-//! The settings menu: a list above the composer whose choices run ordinary typed commands.
+//! The settings and search menus: a list above the composer whose choices run ordinary typed
+//! commands.
 
 use super::*;
 use crate::settings::Step;
@@ -15,10 +16,21 @@ enum Choice {
     Models(Models),
     /// Runs a command as if it were typed.
     Run(String),
+    /// Shows a message in its conversation.
+    Show(Target),
     /// Puts the start of a command in the composer, for a value only the person knows.
     Fill(String),
     /// Goes back without changing anything.
     Back,
+}
+
+/// A message to bring into view, and the conversation that holds it.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Target {
+    pub(super) session: String,
+    pub(super) message: String,
+    /// Whether the match sits past the part of the message a conversation shows.
+    pub(super) cut: bool,
 }
 
 /// A list of PROVIDER's models that starts on CURRENT and completes the command PREFIX.
@@ -61,6 +73,7 @@ pub(super) struct Menu {
 pub(super) enum Request {
     Settings,
     Models(Models),
+    Search(String),
 }
 
 /// A reply for the menu, with the ticket of the request that asked for it.
@@ -94,7 +107,7 @@ impl Menu {
         self
     }
 
-    fn wrapped(text: &str, width: u16) -> Vec<String> {
+    pub(super) fn wrapped(text: &str, width: u16) -> Vec<String> {
         let width = usize::from(width.saturating_sub(2)).max(1);
 
         let wrap = |line: &str| {
@@ -186,6 +199,12 @@ impl App {
         self.ask_menu(Request::Settings);
     }
 
+    /// Lists the messages that hold every word of QUERY, once the daemon finds them.
+    pub(super) fn open_search(&mut self, query: &str) {
+        self.menu = Some(Menu::notice("Search", format!("Searching for {query}.")));
+        self.ask_menu(Request::Search(query.to_owned()));
+    }
+
     /// Asks the loop for REQUEST under a new ticket, so a late reply to an older one is dropped.
     fn ask_menu(&mut self, request: Request) {
         self.menu_ticket += 1;
@@ -239,6 +258,27 @@ impl App {
 
                 menu.notice = reason.into();
                 self.menu = Some(menu);
+            }
+
+            Choice::Show(target) => {
+                if let Some(reason) = blocked {
+                    menu.notice = reason.into();
+                    self.menu = Some(menu);
+                    return None;
+                }
+
+                let here = target.session == self.session;
+                let command = format!("/session switch {}", session_display_name(&target.session));
+
+                self.target = Some(target);
+                self.target_at = None;
+
+                if !here {
+                    return Some(command);
+                }
+
+                // The next poll sends the whole conversation again, which places the message.
+                self.session_revision = None;
             }
 
             Choice::Fill(command) => {
@@ -297,6 +337,12 @@ impl App {
             // A provider that cannot list its models still takes one the person knows.
             (Request::Models(asked), Err(error)) => {
                 models(&[], &asked, &crate::settings::unavailable(&error))
+            }
+
+            (Request::Search(query), Ok(value)) => found(&value, &query),
+
+            (Request::Search(_), Err(error)) => {
+                Menu::notice("Search", crate::settings::unavailable(&error))
             }
 
             (Request::Settings, Err(error)) => {
@@ -521,6 +567,31 @@ fn channel_menu(channel: &serde_json::Value, id: &str) -> Menu {
     }
 
     Menu { title: format!("Channel {id}"), intro: intro.join("\n"), entries, ..Menu::default() }
+}
+
+/// The messages in VALUE that match QUERY, each under its conversation's name.
+fn found(value: &serde_json::Value, query: &str) -> Menu {
+    let entries = items(&value["items"])
+        .iter()
+        .map(|item| {
+            let session = word(&item["session"]);
+            let name = session_display_name(&session).to_owned();
+            let speaker = if item["role"] == "user" { "You: " } else { "" };
+
+            let target =
+                Target { session, message: word(&item["message"]), cut: item["cut"] == true };
+
+            entry(name, format!("{speaker}{}", word(&item["text"])), Choice::Show(target))
+        })
+        .collect::<Vec<_>>();
+
+    let intro = match (entries.is_empty(), value["more"] == true) {
+        (true, _) => format!("No message matches {query}.\nTry fewer words, or part of one."),
+        (false, true) => "Only the newest are shown, so add a word to narrow it.".into(),
+        (false, false) => String::new(),
+    };
+
+    Menu { title: "Search".into(), intro, entries, ..Menu::default() }
 }
 
 /// The LISTED models, under INTRO, for the request that ASKED for them.

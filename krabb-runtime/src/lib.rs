@@ -237,6 +237,7 @@ pub(crate) use restart::{home_service, restart_service, serves, service_managed}
 
 mod autoupdate;
 mod schema;
+mod search;
 mod selection;
 mod service;
 mod settings;

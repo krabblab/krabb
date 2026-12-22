@@ -155,6 +155,7 @@ pub(super) fn session_help() -> String {
     let commands = [
         ("/session help", "Show these commands."),
         ("/session list [page]", "List sessions, 10 per page, active first, then recent."),
+        ("/search <words>", "Find past messages and open one."),
         ("/session create <id>", "Create and switch to a session."),
         ("/session switch <id>", "Switch to a saved session."),
         ("/session rename <new-id>", "Rename the active session."),

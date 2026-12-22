@@ -50,14 +50,14 @@ use turns::*;
 use views::*;
 
 pub(crate) use compaction::{compaction_boundary, generate, summarize, summarized};
-pub(crate) use views::{delivery, detail, summary};
+pub(crate) use views::{delivery, detail, detail_around, summary};
 
 const FRAME: usize = jsonl::MAX;
 const WRITE_LIMIT: Duration = Duration::from_secs(10);
 /// Connections kept beyond the work slots so task controls stay reachable while work is busy.
 const CONTROL_CONNECTIONS: usize = 16;
 const SUMMARY_LIMIT: usize = 1024;
-const DETAIL_LIMIT: usize = 16 * 1024;
+pub(crate) const DETAIL_LIMIT: usize = 16 * 1024;
 const SHELL_OUTPUT_LIMIT: usize = 16 * 1024;
 const CANCEL_WAIT: Duration = Duration::from_secs(310);
 const AUTO_COMPACT_HISTORY_BYTES: usize = 16 * 1024;
@@ -792,6 +792,14 @@ fn dispatch(request: &IpcRequest, state: &State) -> io::Result<IpcResponse> {
             json!({"items": items})
         }
 
+        "session.search" => {
+            let query = request.params["query"].as_str().unwrap_or_default();
+            let prefix = request.params["prefix"].as_str().unwrap_or_default();
+            let sessions = state.sessions.lock().map_err(lock)?;
+
+            crate::search::search(&sessions, query, prefix).map_err(|error| invalid(&error))?
+        }
+
         "delivery.list" => {
             let sessions = state.sessions.lock().map_err(lock)?;
             json!({"items": sessions.outbox.iter().map(delivery).collect::<Vec<_>>()})
@@ -878,6 +886,13 @@ fn dispatch(request: &IpcRequest, state: &State) -> io::Result<IpcResponse> {
 
             let session =
                 sessions.sessions.get(id).ok_or_else(|| not_found("Session was not found."))?;
+
+            if let Some(message) = request.params["message"].as_str() {
+                let part = crate::search::around(session, message)
+                    .ok_or_else(|| not_found("Message was not found."))?;
+
+                return Ok(IpcResponse::ok(request.id, detail_around(&part, message)));
+            }
 
             let revision = revision(session);
 

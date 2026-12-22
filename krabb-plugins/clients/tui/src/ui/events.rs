@@ -15,6 +15,10 @@ where
         Event::Key(key) if key.kind == KeyEventKind::Press => {
             app.input_cursor_needs_visibility = true;
 
+            // A found message stays in view until the person does something else.
+            app.target = None;
+            app.missed.clear();
+
             if key.code == KeyCode::Esc && app.clear_selection() {
                 return Ok(false);
             }
@@ -57,7 +61,16 @@ where
                 let blocked = app.menu_blocked(engine_finished);
 
                 return match app.menu_key(key.code, blocked) {
-                    Some(command) => run_action(&command, app, command_tx, engine_finished).await,
+                    Some(command) => {
+                        // The command runs as a pressed key, which would drop a found message.
+                        let target = app.target.take();
+                        let quit = run_action(&command, app, command_tx, engine_finished).await;
+
+                        app.target = target;
+
+                        quit
+                    }
+
                     None => Ok(false),
                 };
             }
@@ -286,6 +299,15 @@ where
 
                     if engine_finished && !matches!(command, "/quit" | "/exit") {
                         app.status = app.reconnect.status().into();
+                        return Ok(false);
+                    }
+
+                    if let Some(query) = command.strip_prefix("/search ").map(str::trim) {
+                        let query = query.to_owned();
+
+                        app.input.clear();
+                        app.cursor = 0;
+                        app.open_search(&query);
                         return Ok(false);
                     }
 
@@ -607,6 +629,11 @@ where
         }
 
         Event::Mouse(mouse) => {
+            if !matches!(mouse.kind, MouseEventKind::Moved) {
+                app.target = None;
+                app.missed.clear();
+            }
+
             app.mouse_position = Some((mouse.column, mouse.row));
 
             if let Some(command) = app.point(mouse, Instant::now()) {

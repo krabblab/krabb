@@ -22,7 +22,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     } else if let Some(items) = suggestions.as_ref() {
         items.len().min(7) as u16
     } else {
-        queue_rows(&app.queue).len() as u16
+        waiting_rows(app, frame.area().width).len() as u16
     };
 
     let is_working = app.generation_active
@@ -156,6 +156,24 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     let total_rows = before.end + hovered_lines.len() + layout.rows[after.clone()].len();
 
     app.transcript_scroll.set_extent(total_rows, transcript_height);
+
+    let size = (transcript_area.width, transcript_area.height);
+
+    // A resize wraps the rows again, so the message moves until the person does something else.
+    if let Some(found) = app.target_at.as_mut().filter(|found| {
+        found.shown.is_none() || (app.target.is_some() && found.shown != Some(size))
+    }) {
+        let at = found.start.saturating_sub(app.transcript_trimmed);
+
+        let row = layout
+            .messages
+            .iter()
+            .find(|message| message.title.end > at)
+            .map_or(0, |message| message.rows.start);
+
+        app.transcript_scroll.show_from(row);
+        found.shown = Some(size);
+    }
 
     let start = app.transcript_scroll.offset;
 
@@ -474,7 +492,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
                 Style::default()
             };
 
-            let rows = queue_rows(&app.queue)
+            let rows = waiting_rows(app, frame.area().width)
                 .into_iter()
                 .map(|row| Line::from(vec![Span::styled("▌ ", style), Span::styled(row, style)]))
                 .collect::<Vec<_>>();
@@ -539,6 +557,18 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             frame.set_cursor_position(cursor_position);
         }
     }
+}
+
+/// What stands above the input: why a found message is not on screen, then the queue.
+fn waiting_rows(app: &App, width: u16) -> Vec<String> {
+    let mut rows = Vec::new();
+
+    if !app.missed.is_empty() {
+        rows.extend(menu::Menu::wrapped(&app.missed, width));
+    }
+
+    rows.extend(queue_rows(&app.queue));
+    rows
 }
 
 /// Shows the first queued messages with their positions, and how many more wait after them.

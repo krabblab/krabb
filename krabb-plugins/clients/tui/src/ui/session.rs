@@ -609,6 +609,40 @@ impl App {
         self.dismiss_approvals();
         self.invalidate_transcript_layout();
         self.transcript_scroll.follow_latest();
+        self.find_target(&session.messages);
+    }
+
+    /// Finds where the message a search opened starts, once its conversation's MESSAGES are the
+    /// transcript. The next frame brings it into view.
+    fn find_target(&mut self, messages: &[Message]) {
+        let Some(target) = self.target.as_ref().filter(|target| target.session == self.session)
+        else {
+            return;
+        };
+
+        match messages.iter().position(|message| message.id == target.message) {
+            Some(index) => {
+                let start = render_messages(&messages[..index], &self.name).len();
+
+                self.target_at =
+                    Some(Found { start: self.transcript_trimmed + start, shown: None });
+
+                if target.cut {
+                    self.missed = "The match is further down this message than the window shows.\n\
+                                   Read it all from `krabb session search`."
+                        .into();
+                }
+            }
+
+            // The daemon sends only the end of a very long conversation.
+            None => {
+                self.target = None;
+
+                self.missed = "That message is older than this window shows.\n\
+                               Find it with `krabb session search` in another terminal."
+                    .into();
+            }
+        }
     }
 
     /// Applies a polled snapshot, and returns whether it was applied rather than deferred.
@@ -650,7 +684,10 @@ impl App {
         // never count as messages from elsewhere.
         let seen = session.messages.last().map(|message| message.id.clone());
 
-        if self.session != session.id
+        let looking = self.target.as_ref().is_some_and(|target| target.session == session.id);
+
+        if looking
+            || self.session != session.id
             || self.model != model
             || self.workspace != workspace
             || self.transcript != transcript
