@@ -377,6 +377,12 @@ struct App {
     /// What is left to set up, shown in an empty conversation unless the person hid it.
     checklist: Vec<crate::settings::Step>,
     checklist_hidden: bool,
+    /// The message a search opened, and its place once its conversation is loaded.
+    target: Option<menu::Target>,
+    target_at: Option<Found>,
+    /// Why a found message, or the match in it, is not on screen, until the person does
+    /// something else.
+    missed: String,
     /// The notice that no provider is installed, shown while the conversation is empty.
     startup_notice: String,
     /// The provider this terminal started with when it was not installed.
@@ -543,6 +549,12 @@ impl ScrollState {
         self.follow_end = self.offset == self.max_offset();
     }
 
+    /// Puts ROW at the top, or as near to it as the end of the content allows.
+    fn show_from(&mut self, row: usize) {
+        self.offset = row.min(self.max_offset());
+        self.follow_end = self.offset == self.max_offset();
+    }
+
     fn page_rows(&self) -> usize {
         self.viewport_rows.saturating_sub(1).max(1)
     }
@@ -550,6 +562,13 @@ impl ScrollState {
     fn max_offset(&self) -> usize {
         self.content_rows.saturating_sub(self.viewport_rows)
     }
+}
+
+/// Where a found message starts, counted from the start of the untrimmed transcript, and the
+/// size it was last brought into view at.
+struct Found {
+    start: usize,
+    shown: Option<(u16, u16)>,
 }
 
 struct PendingInteraction {
@@ -603,6 +622,11 @@ fn ask<C, F>(
 {
     let (method, params) = match &request {
         menu::Request::Settings => ("settings.read", serde_json::json!({})),
+
+        menu::Request::Search(query) => (
+            "session.search",
+            serde_json::json!({"query": query, "prefix": crate::tui_session_id("")}),
+        ),
 
         menu::Request::Models(models) => {
             ("model.list", serde_json::json!({"plugin": models.provider}))

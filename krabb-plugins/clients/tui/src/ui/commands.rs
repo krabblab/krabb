@@ -20,6 +20,7 @@ pub(super) const TUI_COMMANDS: &[(&str, &str)] = &[
     ("/plugin", "List installed plugins, by page."),
     ("/session help", "Show session commands."),
     ("/session list", "List sessions, by page."),
+    ("/search <words>", "Find past messages and open one."),
     ("/session create <id>", "Create and switch to a session."),
     ("/session switch <id>", "Switch to a saved session."),
     ("/session rename <new-id>", "Rename the active session."),

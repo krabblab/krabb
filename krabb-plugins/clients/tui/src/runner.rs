@@ -417,6 +417,21 @@ where
                 continue;
             }
 
+            // The full terminal shows results in a menu, so this answers where there is none.
+            if line == "/search" || line.starts_with("/search ") {
+                let query = line.strip_prefix("/search").unwrap_or_default().trim();
+
+                let text = if query.is_empty() {
+                    "Usage: /search <words>.".into()
+                } else {
+                    found(&home, query, host).await
+                };
+
+                output.write_all(format!("{text}\n> ").as_bytes()).await?;
+                output.flush().await?;
+                continue;
+            }
+
             if line == "/session help" {
                 output.write_all(session_help().as_bytes()).await?;
                 output.flush().await?;

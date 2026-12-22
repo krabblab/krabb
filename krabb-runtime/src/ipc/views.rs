@@ -65,6 +65,15 @@ pub(crate) fn delivery(item: &crate::state::Delivery) -> Value {
 }
 
 pub(crate) fn detail(session: &crate::state::Session) -> Value {
+    view(session, None)
+}
+
+/// SESSION with the text of the message ID whole, for the person who opened that one.
+pub(crate) fn detail_around(session: &crate::state::Session, id: &str) -> Value {
+    view(session, Some(id))
+}
+
+fn view(session: &crate::state::Session, whole: Option<&str>) -> Value {
     let mut messages = Vec::new();
     let mut truncated = false;
     let queue = queue::view(session);
@@ -72,7 +81,10 @@ pub(crate) fn detail(session: &crate::state::Session) -> Value {
         serde_json::to_vec(&queue).map_or(FRAME, |bytes| bytes.len()).saturating_add(DETAIL_LIMIT);
 
     for item in session.messages.iter().rev() {
-        let item = message_value(item);
+        let limit =
+            if whole == Some(item.id.as_str()) { crate::search::WHOLE } else { DETAIL_LIMIT };
+
+        let item = message_text(item, limit);
         messages.push(item);
 
         if serde_json::to_vec(&messages)
@@ -97,6 +109,11 @@ pub(crate) fn detail(session: &crate::state::Session) -> Value {
 }
 
 pub(super) fn message_value(message: &Message) -> Value {
+    message_text(message, DETAIL_LIMIT)
+}
+
+/// MESSAGE as clients read it, each of its texts cut to LIMIT bytes.
+fn message_text(message: &Message, limit: usize) -> Value {
     let role = match message.role {
         Role::System => "system",
         Role::User => "user",
@@ -112,7 +129,7 @@ pub(super) fn message_value(message: &Message) -> Value {
                 Content::Context { .. } => return None,
                 Content::Text { text } => json!({
                     "kind": "text",
-                    "text": crate::clip(text.clone(), DETAIL_LIMIT),
+                    "text": crate::clip(text.clone(), limit),
                 }),
 
                 Content::Image { uri, alt } => json!({

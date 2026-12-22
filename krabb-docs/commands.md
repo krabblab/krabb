@@ -354,8 +354,8 @@ as at a turn limit, it prints why and exits with a failure status.
 ### Commands
 
 The TUI supports `/help`, `/status`, `/model`, `/session`, `/workspace`, `/approvals`,
-`/queue`, `/schedule`, `/memory`, `/data`, `/plugin`, `/settings`, and `/setup`. `/help` lists
-the commands available in the current session.
+`/queue`, `/schedule`, `/memory`, `/data`, `/plugin`, `/search`, `/settings`, and `/setup`.
+`/help` lists the commands available in the current session.
 
 - `/data value` manages simple session-scoped values.
 - `/data database`, `/data table`, and `/data column` manage structured records.
@@ -998,7 +998,8 @@ types.
 ```sh
 krabb session new <id> [--model <name>]
 krabb session list [page]
-krabb session show <id>
+krabb session search <words>
+krabb session show <id> [--message <message-id>]
 krabb session fork <source> <target>
 krabb session model <id> <model>
 krabb session cancel <id>
@@ -1010,7 +1011,12 @@ krabb delivery drop --all [--channel <id>] [--yes]
 ```
 
 - Lists are paginated, and `--json` returns structured state.
-- `session show` displays one transcript.
+- `session show` displays one transcript, or with `--message` only that message, in
+  full, and the few around it.
+- `session search` finds the messages that contain every word, in any order and case, newest
+  conversations first. It covers every conversation `session list` shows and prints the command
+  that opens each result. Commands are left out. In the TUI, `/search <words>` covers that client's own conversations
+  and opens the one you choose at the message.
 - Cancellation waits for the turn to stop.
 
 ### Models
