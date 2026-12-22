@@ -19,6 +19,7 @@ fn report() -> serde_json::Value {
             "provider": "ollama", "own_provider": true,
             "secrets": [{"name": "KRABB_TELEGRAM_TOKEN", "state": "set"}],
         }],
+        "terminal": {"provider": "openai", "ready": true},
         "restart": false,
         "steps": [
             {"name": "provider", "done": true, "text": "Provider: openai."},

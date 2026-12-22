@@ -136,6 +136,7 @@ async fn report(state: &State) -> Result<Value, PluginError> {
         .collect::<Vec<_>>();
 
     let owner = crate::access::layered(&config, Role::Owner, None);
+    let terminal = crate::selection::tui(&config, &[]).0;
 
     let mut value = json!({
         "provider": provider,
@@ -145,6 +146,10 @@ async fn report(state: &State) -> Result<Value, PluginError> {
         "access": granted(&owner),
         "presets": presets,
         "channels": channels,
+        "terminal": {
+            "ready": crate::model_plugin_at(&state.home, &terminal).is_ok(),
+            "provider": terminal,
+        },
         "restart": pending(&state.config, &config),
         "steps": [
             provider_step(&provider, ready),
@@ -170,8 +175,13 @@ fn granted(owner: &Grant) -> String {
         text.push_str(&format!(", with admin level {}", owner.elevation));
     }
 
-    if owner.files == Some(Files::System) && owner.preset != Preset::Unrestricted {
-        text.push_str(", with files on the whole machine");
+    match owner.files.filter(|_| owner.files != owner.preset.files()) {
+        Some(Files::Folder) => text.push_str(", with files in its own folder only"),
+        Some(Files::Workspace) => text.push_str(", with files in the workspace only"),
+        Some(Files::Home) => text.push_str(", with files in the home folder"),
+        Some(Files::System) => text.push_str(", with files on the whole machine"),
+
+        None => {}
     }
 
     text
@@ -472,13 +482,17 @@ fn preset(state: &State, value: &str, confirmed: bool) -> Result<Value, PluginEr
     let config = access::choose(&state.home, preset)?;
     let after = owner(&config);
 
-    let mut text = format!("Access is now {preset}.\n{RESTART}");
+    let mut text = format!("Access is now {}.\n{RESTART}", granted(&after));
 
     if before.elevation > after.elevation {
         text.push_str(&format!(
             "\nThe owner's admin level goes from {} to {}.",
             before.elevation, after.elevation
         ));
+    }
+
+    if before.files > after.files {
+        text.push_str("\nThe owner reaches fewer files than before.");
     }
 
     // A place with its own access wins over this choice, which would otherwise look ignored.

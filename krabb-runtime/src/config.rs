@@ -88,27 +88,26 @@ fn change_setting(
     // A home not yet migrated is saved with its keys moved, as the migration would.
     moves::normalize(document.as_table_mut());
 
-    let mut table = document.as_table_mut();
+    // A section may be written inline, such as `tui = { model = "x" }`.
+    let mut table: &mut dyn toml_edit::TableLike = document.as_table_mut();
 
     for part in &parts[..parts.len() - 1] {
         if !table.contains_key(part) {
-            table[*part] = toml_edit::Item::Table(toml_edit::Table::new());
+            table.insert(part, toml_edit::Item::Table(toml_edit::Table::new()));
         }
 
-        table = table[*part]
-            .as_table_mut()
+        table = table
+            .get_mut(part)
+            .and_then(toml_edit::Item::as_table_like_mut)
             .ok_or_else(|| format!("{part} is not a configuration table."))?;
     }
 
     let name = parts[parts.len() - 1];
 
     match value {
-        Some(value) => table[name] = toml_edit::Item::Value(value),
-
-        None => {
-            table.remove(name);
-        }
-    }
+        Some(value) => table.insert(name, toml_edit::Item::Value(value)),
+        None => table.remove(name),
+    };
 
     let rendered = document.to_string();
     let config: Config = toml::from_str(&rendered).map_err(|error| described(error, &rendered))?;
