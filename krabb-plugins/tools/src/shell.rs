@@ -362,9 +362,12 @@ pub(super) async fn elevated(
     command.env_remove("LANGUAGE");
     command.env("LC_MESSAGES", "C");
 
-    // It would win over the message language, so its value moves to the variables below it.
+    // It would win over the message language, so its value moves to the variables below it,
+    // over any value they had while it hid them.
     if let Some(language) = std::env::var_os("LC_ALL").filter(|value| !value.is_empty()) {
-        command.env("LANG", &language).env("LC_CTYPE", language);
+        for name in ["LANG", "LC_CTYPE", "LC_COLLATE", "LC_NUMERIC", "LC_TIME", "LC_MONETARY"] {
+            command.env(name, &language);
+        }
     }
 
     command.env_remove("LC_ALL");

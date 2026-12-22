@@ -121,10 +121,15 @@ fn joined(left: char, right: char) -> bool {
     let word = |value: char| {
         value.is_alphanumeric()
             || matches!(value, '_' | '-' | '\u{200c}' | '\u{200d}')
-            || is_combining_mark(value)
+            || (is_combining_mark(value) && !symbol(value))
     };
 
     word(left) && word(right) && !unspaced(left) && !unspaced(right)
+}
+
+/// Whether VALUE only changes how the symbol before it is drawn, such as an emoji.
+fn symbol(value: char) -> bool {
+    matches!(value, '\u{fe00}'..='\u{fe0f}' | '\u{20d0}'..='\u{20ff}' | '\u{e0100}'..='\u{e01ef}')
 }
 
 fn hangul(value: char) -> bool {

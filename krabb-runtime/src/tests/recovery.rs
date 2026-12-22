@@ -374,6 +374,7 @@ fn covers_routing_helpers() {
             "\u{939}\u{93f}\u{928}\u{94d}\u{926}\u{940}",
         ),
         ("ok mr crab!", "Mr Crab"),
+        ("\u{2764}\u{fe0f}Krabb hi", "krabb"),
         ("STRAUSS?", "Strau\u{df}"),
         ("\u{130}STANBUL!", "istanbul"),
         ("I\u{15e}IK", "\u{131}\u{15f}\u{131}k"),
