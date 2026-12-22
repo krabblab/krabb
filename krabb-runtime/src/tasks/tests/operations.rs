@@ -184,7 +184,8 @@ for line in sys.stdin:
                     'operation.pause','operation.resume','operation.recover']:
         with (root / 'effects.jsonl').open('a') as output:
             output.write(json.dumps(request) + '\n')
-        for refusal, code in [('refuse-input', -32601), ('fail-input', -32000)]:
+        for refusal, code in [('refuse-input', -32601), ('reject-input', -32010),
+                              ('fail-input', -32000)]:
             if method == 'operation.input' and (root / refusal).exists():
                 print(json.dumps({'jsonrpc':'2.0','id':request['id'],'error':{
                     'code':code,'message':'The answer was not taken.'}}), flush=True)
@@ -1643,6 +1644,25 @@ async fn an_unconfirmed_answer_is_reported_and_never_resent() {
     assert!(notice(&fixture).contains("could not confirm"));
 
     fs::remove_file(fixture.context.home.join("fail-input")).unwrap();
+    poll(&fixture).await;
+
+    assert_eq!(sent(&fixture).len(), 1);
+
+    adapter.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_refused_answer_names_the_remote_reason_and_is_never_resent() {
+    let fixture = fixture();
+    let (adapter, _) = waiting(&fixture).await;
+
+    fs::write(fixture.context.home.join("reject-input"), "").unwrap();
+
+    answer(&fixture, Action::Steer, "Use the 2025 report.");
+    poll(&fixture).await;
+
+    assert!(notice(&fixture).contains("did not take your answer. The answer was not taken."));
+
     poll(&fixture).await;
 
     assert_eq!(sent(&fixture).len(), 1);

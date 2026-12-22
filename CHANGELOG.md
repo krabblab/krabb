@@ -5,6 +5,10 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Say that a remote agent refused your answer, and why, instead of that Krabb could not confirm it.
+
 ## [0.1.3] - 2026-12-21
 
 ### Fixed

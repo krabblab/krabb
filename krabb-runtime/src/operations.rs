@@ -270,6 +270,27 @@ pub(crate) async fn start(
 const UNCONFIRMED: &str = "Krabb could not confirm that your answer reached the remote agent. \
     Check the remote task before you answer again.";
 
+/// The longest reason from a remote agent shown in a notice.
+const REASON_LIMIT: usize = 500;
+
+/// Tells a person why their answer to a remote task failed with ERROR, and what to do next.
+fn unanswered(error: &krabb_core::types::RpcError) -> String {
+    match error.code {
+        -32601 => "This runner cannot pass your answer to the remote task. Cancel the task and \
+                   delegate it again with your answer."
+            .into(),
+
+        operation::REFUSED => format!(
+            "The remote agent did not take your answer. {}\nIt may need its own owner to act \
+             first. Check the remote task, or cancel this one and delegate it again with your \
+             answer.",
+            clip(diagnostic(sentence(error.message.trim())), REASON_LIMIT)
+        ),
+
+        _ => UNCONFIRMED.into(),
+    }
+}
+
 /// Sends a start whose reply was lost again, once. A runner that promises the same task for a
 /// repeated start answers with its receipt and the task carries on; any other answer leaves it
 /// blocked for review, as an uncertain start always was.
@@ -475,19 +496,12 @@ pub(crate) async fn monitor(
     // An answer is a remote effect, so one Krabb cannot confirm is reported, never resent.
     if answer.is_some() {
         let refusal = match &result {
-            Ok(response) => response.error.as_ref().map(|error| error.code),
-            Err(_) => Some(-32000),
+            Ok(response) => response.error.as_ref().map(unanswered),
+            Err(_) => Some(UNCONFIRMED.into()),
         };
 
-        if let Some(code) = refusal {
-            let text = if code == -32601 {
-                "This runner cannot pass your answer to the remote task. Cancel the task and \
-                 delegate it again with your answer."
-            } else {
-                UNCONFIRMED
-            };
-
-            store.refuse_operation_input(&task.id, key, text)?;
+        if let Some(text) = refusal {
+            store.refuse_operation_input(&task.id, key, &text)?;
             return Ok(());
         }
 

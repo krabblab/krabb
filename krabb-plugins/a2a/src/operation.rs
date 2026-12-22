@@ -62,7 +62,15 @@ pub(super) async fn call(
         }
 
         operation::INPUT => {
-            answer(client, serde_json::from_value(params)?, emitter, config).await?
+            match answer(client, serde_json::from_value(params)?, emitter, config).await {
+                Err(krabb_core::Error::Failed { message, failure })
+                    if failure.kind == Kind::Denied =>
+                {
+                    return Ok(Response::fail(id, operation::REFUSED, message));
+                }
+
+                result => result?,
+            }
         }
 
         operation::RECOVER => {
