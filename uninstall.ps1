@@ -174,7 +174,10 @@ foreach ($kind in $standard.Keys) {
 
     if (-not $value) { $value = $standard[$kind] }
 
-    $inside = $isHome -and ($value -eq $krabbHome -or
+    # A path that climbs with `..` only starts like the home, and may end anywhere.
+    $climbs = ($value -split '[\\/]') -contains '..'
+
+    $inside = $isHome -and -not $climbs -and ($value -eq $krabbHome -or
         $value.StartsWith("$krabbHome\", [StringComparison]::OrdinalIgnoreCase))
 
     if ($value -eq $standard[$kind] -or $inside) {

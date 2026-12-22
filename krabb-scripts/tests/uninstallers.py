@@ -366,6 +366,19 @@ class Uninstallers(unittest.TestCase):
         self.assertTrue((folder / 'cache/mine.txt').exists())
         self.assertIn('does not look like a Krabb home', result.stdout)
 
+    def test_a_folder_that_climbs_out_of_the_home_is_never_deleted(self):
+        outside = self.root / 'documents'
+        climbing = os.path.join(str(self.home), '..', 'documents')
+
+        self.write(outside / 'mine.txt', 'mine')
+
+        for flags in ([], ['--purge', '--yes']):
+            result = self.run_uninstaller(*flags, KRABB_CACHE_DIR=climbing,
+                                          KRABB_DATA_DIR=climbing)
+
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue((outside / 'mine.txt').exists(), flags)
+
     def test_nothing_installed_says_so(self):
         shutil.rmtree(self.bin.parent if WINDOWS else self.bin)
         shutil.rmtree(self.home)

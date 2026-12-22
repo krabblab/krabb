@@ -76,7 +76,7 @@ jobs:
       # A tag adds a docs version, but the rest of the site always comes from main, so a tag
       # cut behind main never deploys older content.
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
         with:
           ref: ${{ startsWith(github.ref, 'refs/tags/') && 'main' || '' }}
@@ -95,7 +95,7 @@ jobs:
           git fetch --depth=1 origin next:refs/remotes/origin/next || echo "next is not available"
 
       - name: Set Up Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
 
         with:
           node-version-file: krabb-site/.nvmrc
@@ -108,7 +108,7 @@ jobs:
           echo "PIPELINE=${{ hashFiles('krabb-site/pnpm-lock.yaml', 'krabb-site/*.config.ts', 'krabb-site/src/lib/**') }}" >> "$GITHUB_ENV"
 
       - name: Cache pnpm Store
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
 
         with:
           path: ${{ env.PNPM_STORE }}
@@ -118,7 +118,7 @@ jobs:
       # Extracted tags never change, social images are keyed by their inputs, and the content
       # layer skips guides it already rendered, so all three are safe to reuse.
       - name: Cache Site Builds
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
 
         with:
           path: |
@@ -149,7 +149,7 @@ jobs:
         run: pnpm links
 
       - name: Upload Site
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
 
         with:
           name: site
@@ -169,14 +169,16 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+        # The same commit that Build publishes, so a tag behind main is not tested with old tests.
         with:
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && 'main' || '' }}
           fetch-depth: 1
           persist-credentials: false
 
       - name: Set Up Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
 
         with:
           node-version-file: krabb-site/.nvmrc
@@ -187,7 +189,7 @@ jobs:
           echo "PNPM_STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
 
       - name: Cache pnpm Store
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
 
         with:
           path: ${{ env.PNPM_STORE }}
@@ -198,7 +200,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Download Site
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
 
         with:
           name: site
@@ -207,7 +209,7 @@ jobs:
       # The browser build is pinned by the Playwright version, so the lockfile keys its cache.
       - name: Cache Chromium
         id: chromium
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
 
         with:
           path: ~/.cache/ms-playwright
@@ -230,7 +232,7 @@ jobs:
       # Screenshots of every page type are attached to the report for review.
       - name: Upload Report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
 
         with:
           name: site-test-report
@@ -250,14 +252,16 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+        # The same commit that Build publishes, so a tag behind main is not tested with old tests.
         with:
+          ref: ${{ startsWith(github.ref, 'refs/tags/') && 'main' || '' }}
           fetch-depth: 1
           persist-credentials: false
 
       - name: Set Up Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
 
         with:
           node-version-file: krabb-site/.nvmrc
@@ -268,7 +272,7 @@ jobs:
           echo "PNPM_STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
 
       - name: Cache pnpm Store
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
 
         with:
           path: ${{ env.PNPM_STORE }}
@@ -279,7 +283,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Download Site
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
 
         with:
           name: site
@@ -291,7 +295,7 @@ jobs:
 
       - name: Upload Reports
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
 
         with:
           name: site-lighthouse
@@ -326,7 +330,7 @@ jobs:
 
     steps:
       - name: Download Site
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
 
         with:
           name: site
