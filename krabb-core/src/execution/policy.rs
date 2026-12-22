@@ -269,15 +269,26 @@ pub fn predict(
     let prefill_micros = rate_or(prefill, prior.prefill_micros);
     let decode_micros = rate_or(decode, prior.decode_micros);
 
-    let ready = load.saturating_add(work.input.saturating_mul(prefill_micros).div_ceil(1_000));
-    let first = margin(ready.saturating_add(decode_micros.div_ceil(1_000)));
+    let after = |input: u64, output: u64, prefill: u64, decode: u64| {
+        let ready = load.saturating_add(input.saturating_mul(prefill).div_ceil(1_000));
 
-    let total =
-        margin(ready.saturating_add(work.output.saturating_mul(decode_micros).div_ceil(1_000)));
+        margin(ready.saturating_add(output.saturating_mul(decode).div_ceil(1_000)))
+    };
 
-    if total > available_millis {
-        return Ok(Decision::NeedsBudget { required_millis: total, available_millis });
+    let first = after(work.input, 1, prefill_micros, decode_micros);
+    let predicted = after(work.input, work.output, prefill_micros, decode_micros);
+
+    // Assumed rates say nothing about this machine, so only measured ones refuse work that may
+    // well fit. Time too short to load the model is the exception, since no rate could help.
+    let unfit = prefill.zip(decode).is_some_and(|(prefill, decode)| {
+        after(work.input, work.output, prefill, decode) > available_millis
+    });
+
+    if predicted > available_millis && (unfit || load >= available_millis) {
+        return Ok(Decision::NeedsBudget { required_millis: predicted, available_millis });
     }
+
+    let total = predicted.min(available_millis);
 
     let idle_floor = if confidence == Confidence::Prior {
         prior.unmeasured_idle_millis

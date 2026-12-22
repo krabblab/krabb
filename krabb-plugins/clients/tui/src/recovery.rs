@@ -106,6 +106,23 @@ pub(super) fn useful(saved: &Value) -> bool {
         || !matches!(saved["task"]["state"].as_str(), Some("failed" | "cancelled"))
 }
 
+/// Why a live turn ended with its task stopped instead of an answer. Older daemons name only the
+/// task's state.
+pub(super) fn unanswered(value: &Value) -> Option<String> {
+    if value["recovered"] == true || value["replayed"] == true {
+        return None;
+    }
+
+    let state = value["task"]["state"].as_str()?;
+    let reason = value["task"]["reason"].as_str().unwrap_or_default().trim();
+
+    Some(if reason.is_empty() {
+        format!("The request ended without an answer, and its task is {state}.")
+    } else {
+        reason.to_owned()
+    })
+}
+
 pub(super) fn notice(value: &Value) -> Option<String> {
     if value["recovered"] != true && value["replayed"] != true {
         return None;

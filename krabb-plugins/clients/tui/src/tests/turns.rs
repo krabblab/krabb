@@ -190,6 +190,47 @@ async fn one_shot_task_status_returns_the_saved_receipt_without_model_discovery(
 }
 
 #[tokio::test]
+async fn a_refused_one_shot_prompt_fails_with_the_saved_reason() {
+    async fn host(
+        home: String,
+        method: String,
+        params: serde_json::Value,
+    ) -> krabb_core::Result<serde_json::Value> {
+        if method == "session.answer" {
+            let mut task = json!({"id":"task-1", "state":"blocked"});
+
+            // Older daemons send only the state.
+            if home.ends_with("current") {
+                task["reason"] = "Turn limit reached: Raise the limit.".into();
+            }
+
+            return Ok(json!({"done":true, "text":"", "task":task}));
+        }
+
+        mock_control(home, method, params).await
+    }
+
+    for (home, expected) in [
+        ("/tmp/krabb/current", "Turn limit reached: Raise the limit."),
+        ("/tmp/krabb/older", "The request ended without an answer, and its task is blocked."),
+    ] {
+        let error = super::run_once(
+            home.into(),
+            "codex".into(),
+            "model".into(),
+            None,
+            "default".into(),
+            "Say hello.".into(),
+            host,
+        )
+        .await
+        .unwrap_err();
+
+        assert!(matches!(error, krabb_core::Error::Denied(reason) if reason == expected));
+    }
+}
+
+#[tokio::test]
 async fn a_lost_answer_reply_recovers_the_stable_request_without_generating_again() {
     async fn host(
         home: String,

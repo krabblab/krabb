@@ -1311,6 +1311,12 @@ where
 
             let reply = value["text"].as_str().unwrap_or_default();
 
+            if let Some(reason) = recovery::unanswered(&value)
+                && let Some(events) = &engine_events
+            {
+                let _ = events.send(EngineEvent::Unanswered(reason));
+            }
+
             let restored = value["recovered"] == true || value["replayed"] == true;
 
             if !reply.is_empty() && (!streaming_turn || restored) {

@@ -438,7 +438,9 @@ Configuration identity and context-window changes isolate samples.
 
 - Predictions also include warm floors and separate inactivity limits.
 - These priors and synthetic held-out fixtures are not hardware performance guarantees.
-- Requests predicted to exceed the remaining hard allowance fail before generation.
+- Requests predicted from measured rates to exceed the remaining hard allowance fail before
+  generation. Priors alone never refuse one: it gets what remains of the allowance, unless that
+  is too short to load the model.
 - Current forecasts use 512 planned output tokens for fast work and 1,024 for other work, plus
   summary preparation where needed. The provider's actual output bound is kept.
 

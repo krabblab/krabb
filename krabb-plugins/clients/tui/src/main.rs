@@ -206,6 +206,8 @@ enum EngineEvent {
         notice: String,
     },
     ControlNotice(String),
+    /// The turn ended without an answer, for this reason, which the conversation also stores.
+    Unanswered(String),
     InputQueued {
         input: String,
         receipt: String,
@@ -425,7 +427,7 @@ async fn run_one_shot(options: TuiOptions, prompt: String) -> krabb_core::Result
 
     if temporary_session
         && let Some(retained) = recovery::cleanup(&home, &session, daemon_control).await
-        && let Ok(reply) = &mut result
+        && let Ok(reply) | Err(krabb_core::Error::Denied(reply)) = &mut result
     {
         if !reply.is_empty() {
             reply.push('\n');
@@ -624,6 +626,7 @@ where
     let mut reply = String::new();
     let mut failed = false;
     let mut receipt = None;
+    let mut unanswered = None;
 
     while let Ok(event) = event_rx.try_recv() {
         match event {
@@ -631,6 +634,7 @@ where
             EngineEvent::DraftDiscarded => reply.clear(),
             EngineEvent::DraftReplaced(text) => reply = text,
             EngineEvent::ControlNotice(text) => receipt = Some(text),
+            EngineEvent::Unanswered(reason) => unanswered = Some(reason),
 
             EngineEvent::RequestFailed(_)
             | EngineEvent::SystemNotice(_)
@@ -638,6 +642,10 @@ where
 
             _ => {}
         }
+    }
+
+    if let Some(reason) = unanswered {
+        return Err(krabb_core::Error::Denied(reason));
     }
 
     if failed {
