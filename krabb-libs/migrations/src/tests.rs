@@ -535,3 +535,54 @@ fn a_stuck_home_names_one_next_step_without_doubled_punctuation() {
     assert!(linked.ends_with("restored. Try again."), "{linked}");
     assert!(!damaged.contains("..") && !linked.contains(".."), "{damaged} {linked}");
 }
+
+/// Fails as a full disk does after a partial write.
+fn fill(root: &std::path::Path) -> io::Result<()> {
+    fs::write(root.join("data/state.txt"), "part")?;
+
+    Err(io::Error::new(io::ErrorKind::StorageFull, "No space left on device"))
+}
+
+#[test]
+fn a_step_that_fills_the_disk_rolls_back_and_says_to_free_space() {
+    static FILLING: &[Step] = &[Step { name: "fill", paths: &["data"], apply: fill }];
+
+    let (root, state) = large_home("full-step");
+    let error = migrate(&root, &Registry::new(FILLING)).unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "Migration \"fill\" failed and was rolled back: No space left on device. Free some disk \
+         space, then try again."
+    );
+
+    assert_eq!(fs::read_to_string(root.join("data/state.txt")).unwrap(), state);
+    assert!(!root.join(JOURNAL).exists() && !root.join(BACKUP).exists());
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_disk_that_fills_at_any_point_never_loses_the_state() {
+    let registry = Registry::new(STEPS);
+
+    for room in (0..200_000).step_by(20_000) {
+        let (root, state) = large_home(&format!("full-sweep-{room}"));
+        let full = super::recovery::fault::Full::after(room);
+        let outcome = migrate(&root, &registry);
+
+        drop(full);
+
+        if outcome.is_err() {
+            assert_eq!(fs::read_to_string(root.join("data/state.txt")).unwrap(), state, "{room}");
+
+            migrate(&root, &registry).unwrap();
+        }
+
+        assert_eq!(version(&root).unwrap(), STEPS.len() as u32, "{room}");
+        assert_eq!(fs::read_to_string(root.join("data/state.txt")).unwrap(), "migrated");
+        assert!(!root.join(JOURNAL).exists() && !root.join(BACKUP).exists(), "{room}");
+
+        let _ = fs::remove_dir_all(root);
+    }
+}
