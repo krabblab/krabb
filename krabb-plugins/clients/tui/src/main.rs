@@ -608,7 +608,7 @@ where
     let engine = tokio::spawn(run_with(
         engine_input,
         engine_output,
-        EngineConfig { home, plugin, model, model_override, session },
+        EngineConfig { home, plugin, model, model_override, session: session.clone() },
         host,
         EngineEvents {
             engine: Some(engine_events),
@@ -635,6 +635,11 @@ where
             EngineEvent::DraftReplaced(text) => reply = text,
             EngineEvent::ControlNotice(text) => receipt = Some(text),
             EngineEvent::Unanswered(reason) => unanswered = Some(reason),
+
+            // A temporary session's ID means nothing to the person, so such an error stays generic.
+            EngineEvent::RequestFailed(text) if !text.contains(&session) => {
+                unanswered = Some(text);
+            }
 
             EngineEvent::RequestFailed(_)
             | EngineEvent::SystemNotice(_)

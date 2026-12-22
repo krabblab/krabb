@@ -854,6 +854,7 @@ for line in sys.stdin:
     }
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+
     let client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
     let (server, _) = listener.accept().await.unwrap();
     let (_, mut output) = server.into_split();
@@ -876,6 +877,7 @@ for line in sys.stdin:
     }
 
     let last = last.expect("A refused turn should still end with a final frame.");
+
     let stored =
         state.sessions.lock().unwrap().sessions["refused"].messages.last().unwrap().content[0]
             .render();

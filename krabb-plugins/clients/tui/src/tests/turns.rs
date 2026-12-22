@@ -634,3 +634,32 @@ fn a_reason_printed_as_an_error_cannot_drive_the_terminal() {
 
     assert_eq!(shown, "Refused.\u{fffd}]0;title\u{fffd}");
 }
+
+#[tokio::test]
+async fn a_one_shot_prompt_shows_the_error_that_kept_it_from_starting() {
+    async fn host(
+        home: String,
+        method: String,
+        params: serde_json::Value,
+    ) -> krabb_core::Result<serde_json::Value> {
+        if method == "session.answer" {
+            return Err(krabb_core::Error::Denied("The model plugin is not running.".into()));
+        }
+
+        mock_control(home, method, params).await
+    }
+
+    let error = super::run_once(
+        "/tmp/krabb".into(),
+        "codex".into(),
+        "model".into(),
+        None,
+        "tui-once-error".into(),
+        "Say hello.".into(),
+        host,
+    )
+    .await
+    .unwrap_err();
+
+    assert!(error.to_string().contains("The model plugin is not running."), "{error}");
+}

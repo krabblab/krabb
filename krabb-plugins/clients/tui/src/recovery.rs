@@ -112,7 +112,8 @@ pub(super) fn unanswered(value: &Value) -> Option<String> {
     let state = value["task"]["state"].as_str()?;
 
     if value["recovered"] == true || value["replayed"] == true {
-        return matches!(state, "blocked" | "failed" | "cancelled").then(|| notice(value))?;
+        return matches!(state, "blocked" | "failed" | "cancelled" | "paused" | "waiting")
+            .then(|| notice(value))?;
     }
 
     let reason = value["task"]["reason"].as_str().unwrap_or_default().trim();

@@ -202,7 +202,8 @@ If the predicted inference cannot fit the admitted envelope, the saved task bloc
 generation, with a reason to split the request or change its authorized limit.
 
 - A model Krabb has not timed yet still runs, within the time left. It is refused only when that
-  is too short to load it, or when its last call already ran out of as much time.
+  is too short to load it, or when a call since its last answer already ran out of as
+  much time.
 - It does not retry the same deterministic refusal, pile up retry context, or charge an
   inference call that never started.
 - Actual timeouts and interrupted calls keep their separate accounting and recovery.
