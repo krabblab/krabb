@@ -152,7 +152,12 @@ pub(super) async fn control_as(
                     }
 
                     if let Some(events) = &events {
-                        let summary = single_line(command.unwrap_or(text));
+                        // What runs, never the sentence the model wrote about it.
+                        let summary = command.map_or_else(
+                            || format!("{} {}", single_line(tool), single_line(arguments)),
+                            single_line,
+                        );
+
                         let notice = format_approval_notice(id, tool, arguments, command, text);
 
                         let _ =

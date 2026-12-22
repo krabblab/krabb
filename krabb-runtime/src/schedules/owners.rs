@@ -119,8 +119,9 @@ fn chosen<T>(holders: Vec<(String, T)>, primary: Option<(String, T)>) -> Option<
 }
 
 /// The schedule SELECTOR names among those the CALLER can control: its name or its ID as
-/// text, with the scheduler holding it and what to call it in a prompt. A selector two schedules answer to, or a search some
-/// scheduler could not finish, is refused rather than guessed.
+/// text, with the scheduler holding it and what to call it in a prompt. A selector two
+/// schedules answer to, or a search some scheduler could not finish, is refused rather than
+/// guessed.
 pub(crate) async fn named(
     plugins: &Plugins,
     id: u64,

@@ -269,9 +269,9 @@ fn approvals_show_text_literally_without_mentions_and_fit_one_message() {
     assert_eq!(shown["content"], "Clean the \\*build\\*\n\n```\nrm -rf ||x||\n```");
 
     let hostile = "````\nls\n```\n@everyone\n````";
-    let literal = approval_request("ls\n```\n@everyone", Some(hostile), "a", "d").unwrap();
+    let literal = approval_request("│ ls\n│ ```\n│ @everyone", Some(hostile), "a", "d").unwrap();
 
-    assert_eq!(literal["content"], "ls\n\\`\\`\\`\n\\@everyone");
+    assert_eq!(literal["content"], "│ ls\n│ \\`\\`\\`\n│ \\@everyone");
 
     let dashes = "-".repeat(1_500);
     let fenced = approval_request(&dashes, None, "a", "d").unwrap();

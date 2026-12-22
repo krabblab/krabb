@@ -16,15 +16,18 @@ pub(super) fn format_approval_notice(
         return format_legacy_approval_notice(id, tool, arguments, command, details);
     }
 
-    // A daemon from before code blocks labels the exact request instead.
-    let shown = has_code(details)
-        || details
-            .lines()
-            .any(|line| line.starts_with("Command: ") || line.starts_with("Arguments: "));
+    // A daemon from before code blocks sends plain text, which Markdown could change.
+    let mut message = if has_code(details) {
+        format!("Approval needed.\n{}", outline(details))
+    } else {
+        format!("Approval needed.\n{details}")
+    };
 
-    let mut message = format!("Approval needed.\n{}", outline(details));
+    let labelled = details
+        .lines()
+        .any(|line| line.starts_with("Command: ") || line.starts_with("Arguments: "));
 
-    if !shown {
+    if !has_code(details) && !labelled {
         message.push_str(&format!("\n\n{}", outline(&fence(&single_line(arguments)))));
     }
 

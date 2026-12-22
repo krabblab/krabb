@@ -17,6 +17,8 @@ pub(crate) use approvals::{
 };
 
 #[cfg(test)]
+pub(crate) use approvals::prompt;
+#[cfg(test)]
 pub(crate) use calls::decode_tool_result;
 #[cfg(test)]
 pub(crate) use calls::legacy_tool_registry;
@@ -666,14 +668,11 @@ pub(crate) async fn execute_tool_with_registry(
                 let source =
                     registry.source.as_ref().ok_or("This conversation has no settings section.")?;
 
-                let summary = approval::facts::summary(
-                    settings::describe(source, &args)?,
-                    purpose.as_deref(),
-                );
+                let fact = settings::describe(source, &args)?;
+                let blocks = approval::action::blocks(name, &args);
+                let text = approvals::prompt(&fact, &blocks, purpose.as_deref(), true);
 
-                let text = summary.lines().map(krabb_text::prompt::literal).collect::<Vec<_>>();
-
-                (summary, text.join("\n\n"))
+                (approval::facts::summary(fact, purpose.as_deref()), text)
             } else {
                 let mut shown = approval_view(name, &args, channel);
                 let mut described = args.clone();

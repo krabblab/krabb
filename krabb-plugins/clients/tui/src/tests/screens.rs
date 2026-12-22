@@ -122,6 +122,14 @@ fn formats_live_approvals_with_the_fact_purpose_and_exact_request_once() {
 
     let shown = super::format_approval_notice("approval-2", "file_write", "{}", None, write);
 
+    // An older daemon's plain text shows as it came, since Markdown would change it.
+    let legacy = "Delete files and folders: __build__.\nCommand: rm -rf __build__";
+
+    assert!(
+        super::format_approval_notice("approval-4", "shell_run", "{}", None, legacy)
+            .contains(legacy)
+    );
+
     assert_eq!(shown.matches("notes.txt").count(), 2);
     assert_eq!(shown.matches("Arguments: ").count(), 1);
 

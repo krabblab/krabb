@@ -508,7 +508,7 @@ for line in sys.stdin:
                             approval_params(channel, "7", None, &text, &approve, &deny, None)
                                 .unwrap();
                         assert_eq!(params["markdown"], text);
-                        assert_eq!(params["text"], krabb_text::Document::plain(&text));
+                        assert_eq!(params["text"], krabb_text::prompt::outline(&text));
                     }
 
                     assert_eq!(
@@ -681,7 +681,8 @@ for line in sys.stdin:
 
                 assert!(!rejected);
                 assert!(!root.join("note.txt").exists());
-                assert!(question.contains(&format!("│ {text}\n")));
+                // A long line continues on its next marked row.
+                assert!(question.replace("\n│ ", "").contains(&text));
                 assert!(question.contains(&format!("workspace: {}", root.display())));
                 assert!(question.len() <= APPROVAL_TEXT_LIMIT);
 
@@ -818,7 +819,11 @@ async fn settings_changes_always_ask_and_show_the_exact_change() {
                 panic!("A settings change ran without asking for approval.");
             };
 
-            assert_eq!(text, "Set channels.telegram.shell = true in Krabb's config.toml.");
+            assert_eq!(
+                text,
+                "Set channels.telegram.shell = true in Krabb's config.toml.\n\n```\n\
+                    settings_change\nsetting: shell\nvalue: on\n```"
+            );
 
             let denied = approvals.lock().await.resolve(&deny, "telegram", "7", None, true);
 
@@ -1344,4 +1349,19 @@ async fn a_personality_change_while_the_provider_holds_its_turn_waits_for_the_re
 
     assert!(second.contains("already waits"), "{second}");
     assert_eq!(registry.deferred.lock().unwrap().as_ref().unwrap().wishes, "Call yourself Simona.");
+}
+
+#[test]
+fn a_reason_never_replaces_the_fact_of_a_change_that_warns() {
+    let blocks = ["setting: shell\nvalue: on".to_owned()];
+
+    assert_eq!(
+        crate::dispatch::prompt("Set shell = true.", &blocks, Some("Arguments: none"), true),
+        "Arguments: none\n\n```\nsetting: shell\nvalue: on\n```\n\nSet shell = true."
+    );
+
+    assert_eq!(
+        crate::dispatch::prompt("Run it.", &blocks, Some("Turn it on"), false),
+        "Turn it on\n\n```\nsetting: shell\nvalue: on\n```"
+    );
 }

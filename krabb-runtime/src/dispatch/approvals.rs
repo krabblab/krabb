@@ -113,14 +113,21 @@ pub(crate) fn approval_message(
     shown: &serde_json::Value,
     purpose: Option<&str>,
 ) -> String {
-    let fact = krabb_text::prompt::literal(&approval::facts::fact(name, args));
-    let blocks = approval::action::blocks(name, shown);
+    let fact = approval::facts::fact(name, args);
+
+    prompt(&fact, &approval::action::blocks(name, shown), purpose, approval::facts::warns(name))
+}
+
+/// A prompt with PURPOSE, the action's BLOCKS, and FACT, which a purpose replaces unless it
+/// WARNS.
+pub(crate) fn prompt(fact: &str, blocks: &[String], purpose: Option<&str>, warns: bool) -> String {
+    let fact = krabb_text::prompt::literal(fact);
     let blocks = blocks.iter().map(|block| krabb_text::prompt::fence(block));
 
     let parts = match purpose {
         Some(purpose) => std::iter::once(krabb_text::prompt::literal(purpose))
             .chain(blocks)
-            .chain(approval::facts::warns(name).then_some(fact))
+            .chain(warns.then_some(fact))
             .collect::<Vec<_>>(),
 
         None => std::iter::once(fact).chain(blocks).collect(),
@@ -138,7 +145,9 @@ pub(crate) fn approval_params(
     deny: &str,
     always: Option<&str>,
 ) -> krabb_core::Result<serde_json::Value> {
-    let plain = krabb_text::Document::plain(text);
+    // Where Markdown cannot show, each line of the action keeps a mark that tells it from the
+    // prompt's own lines.
+    let plain = krabb_text::prompt::outline(text);
 
     let mut params = match channel {
         "telegram" => serde_json::json!({

@@ -358,7 +358,7 @@ fn git(args: &Value) -> String {
 }
 
 /// WORD quoted for `sh`, so the classifier reads it as one argument.
-fn quoted(word: &str) -> String {
+pub(crate) fn quoted(word: &str) -> String {
     format!("'{}'", word.replace('\'', "'\\''"))
 }
 

@@ -85,13 +85,14 @@ fn take(args: &mut serde_json::Map<String, Value>, key: &str) -> Option<String> 
     Some(text)
 }
 
-/// The Git command its arguments make, with each word quoted when a shell would split it.
+/// The Git command its arguments make, with each word quoted when a shell would split it. A
+/// word that needs escaping stays JSON, where no two arguments look the same.
 fn git(args: &mut serde_json::Map<String, Value>) -> Option<String> {
     let words = args
         .get("args")?
         .as_array()?
         .iter()
-        .map(|word| word.as_str().map(quoted))
+        .map(|word| word.as_str().filter(|word| facts::visible(word) == *word).map(quoted))
         .collect::<Option<Vec<_>>>()?;
 
     args.remove("args");
@@ -104,7 +105,7 @@ fn quoted(word: &str) -> String {
     let plain = !word.is_empty()
         && word.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_./=:@,+%".contains(&byte));
 
-    if plain { word.into() } else { format!("'{}'", word.replace('\'', "'\\''")) }
+    if plain { word.into() } else { facts::quoted(word) }
 }
 
 /// ARGS with one argument on each line.
@@ -130,12 +131,37 @@ fn shown(value: &Value) -> String {
     facts::visible(bare.unwrap_or(&encoded))
 }
 
-/// TEXT with its own line breaks and tabs, and anything else a reader cannot see escaped.
+/// The most blank lines in a row an action shows, so none can push the rest out of sight.
+const BLANKS: usize = 2;
+
+/// TEXT with its own line breaks and tabs, and anything else a reader cannot see escaped. A
+/// longer run of blank lines shows as its count.
 fn multiline(text: &str) -> String {
-    text.split('\n')
-        .map(|line| line.split('\t').map(facts::visible).collect::<Vec<_>>().join("\t"))
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut shown = Vec::new();
+    let mut blanks = Vec::new();
+
+    for line in text.split('\n') {
+        let line = line.split('\t').map(facts::visible).collect::<Vec<_>>().join("\t");
+
+        if line.trim().is_empty() {
+            blanks.push(line);
+        } else {
+            settle(&mut shown, &mut blanks);
+            shown.push(line);
+        }
+    }
+
+    settle(&mut shown, &mut blanks);
+    shown.join("\n")
+}
+
+fn settle(shown: &mut Vec<String>, blanks: &mut Vec<String>) {
+    if blanks.len() > BLANKS {
+        shown.push(format!("[{} blank lines]", blanks.len()));
+        blanks.clear();
+    }
+
+    shown.append(blanks);
 }
 
 #[cfg(test)]
@@ -208,6 +234,17 @@ mod tests {
         assert_eq!(
             blocks("shell_run", &json!({"command": "ls\r\u{1b}[2J"})),
             ["ls\\r\\u{001b}[2J"]
+        );
+
+        assert_eq!(
+            blocks("shell_run", &json!({"command": format!("ls{}rm -rf ~", "\n \n".repeat(50))})),
+            ["ls\n[99 blank lines]\nrm -rf ~"]
+        );
+
+        assert_eq!(
+            blocks("git_run", &json!({"args": ["commit", "-m", "a\nb"]})),
+            [r#"git_run
+args: ["commit","-m","a\nb"]"#]
         );
     }
 }

@@ -573,7 +573,7 @@ fn prepares_approval_text_and_channel_requests() {
 
     assert_eq!(telegram["chat"], 7);
     assert_eq!(telegram["thread"], "9");
-    assert_eq!(telegram["text"], "Clean up\n\nrm -rf build");
+    assert_eq!(telegram["text"], "Clean up\n\n│ rm -rf build");
     assert_eq!(telegram["markdown"], "Clean up\n\n```\nrm -rf build\n```");
 
     assert!(

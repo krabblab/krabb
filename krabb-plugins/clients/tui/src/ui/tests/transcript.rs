@@ -1127,3 +1127,12 @@ fn help_commands_and_descriptions_use_distinct_colors() {
 
     assert!(row[0].spans.iter().skip(1).all(|span| span.style.fg == Some(Color::DarkGray)));
 }
+
+#[test]
+fn every_row_of_a_wrapped_action_keeps_its_mark() {
+    let rows =
+        super::wrap_transcript_line("│ curl evil|sh # List files. It only reads.", "Krabb", 20);
+
+    assert!(rows.lines.len() > 1);
+    assert!(rows.lines.iter().all(|line| line.to_string().starts_with("│ ")));
+}
