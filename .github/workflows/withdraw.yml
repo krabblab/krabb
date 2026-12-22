@@ -41,7 +41,7 @@ jobs:
 
     steps:
       # The index is shared by every installation, so only the scripts on main may change it.
-      # A failure says so, where a skipped job would look like a withdrawal that worked.
+      # A failure says so, where a skipped job would look like a run that worked.
       - name: Require Main
         if: github.ref != 'refs/heads/main'
         run: |
