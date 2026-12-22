@@ -222,6 +222,8 @@ jobs:
   # needs KRABB_CRATES_PUBLISH, which the owner sets once that approval is in place.
   crates:
     name: Crates
+    # Render checks that the version is a stable release, and a published crate stays for good.
+    needs: render
     if: vars.KRABB_CRATES_PUBLISH == 'true'
     runs-on: ubuntu-latest
     environment: crates-io
