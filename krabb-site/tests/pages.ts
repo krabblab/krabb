@@ -10,6 +10,7 @@ export const pageTypes = {
     mascot: '/mascot/',
     covers: '/covers/',
     compatibility: '/compatibility/',
+    cloud: '/cloud/',
 } as const;
 
 export const widths = [320, 390, 768, 1024, 1440] as const;
