@@ -13,6 +13,10 @@ pub const RESULT: &str = "operation.result";
 /// `-32601`, so hosts must not treat it as part of every runner.
 pub const INPUT: &str = "operation.input";
 
+/// The error code for an answer the backend certainly did not take, such as one for a task that
+/// accepts no more messages. Any other error leaves open whether the answer arrived.
+pub const REFUSED: i64 = -32010;
+
 /// Pauses and resumes a remote task with the Krabb task it serves. Optional like `INPUT`: a
 /// runner, or a remote agent, that cannot pause answers `-32601`, and the host keeps following
 /// the task as before.

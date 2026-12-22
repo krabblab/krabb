@@ -753,7 +753,9 @@ before using it.
   to `operation.input` once.
 - A runner without the method answers `-32601`, and the host blocks the task with a notice
   instead of dropping the answer.
-- An answer the host cannot confirm is reported, never sent again.
+- A runner answers `-32010` when the backend certainly did not take the answer, and the host
+  shows its message. After any other error the host reports that it could not confirm the
+  answer. It never sends an answer again.
 - Backend input requests are surfaced as blockers. Sending more input through an existing
   external handle is not supported yet.
 

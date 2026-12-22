@@ -425,3 +425,50 @@ async fn a_lost_start_is_sent_again_only_to_agents_that_promise_the_same_task() 
         assert!(sent.iter().all(|request| request.contains("host-task-1-operation-1")));
     }
 }
+
+#[tokio::test]
+async fn only_an_error_that_proves_no_effect_reports_an_answer_as_refused() {
+    for (code, refused) in [(-32004, true), (-32001, true), (-32009, true), (-32603, false)] {
+        let error = json!({"code":code, "message":"Krabb tasks take no follow-up messages."});
+
+        let (base, server) = mock_server(vec![
+            ("application/json".into(), card("MOCK_ENDPOINT", false)),
+            (
+                "application/json".into(),
+                json!({"jsonrpc":"2.0", "id":1, "error":error}).to_string(),
+            ),
+        ])
+        .await;
+
+        let input = operation::Input {
+            name: "delegate".into(),
+            handle: json!({"card":base, "endpoint":format!("{base}/rpc"), "task":"remote-task-1"})
+                .to_string(),
+            text: "Use the 2025 report.".into(),
+        };
+
+        let (output, _events) = tokio::sync::mpsc::channel(8);
+        let mut emitter = krabb_core::plugin::Emitter::new(output);
+
+        let result = crate::operation::call(
+            &client(),
+            1,
+            operation::INPUT,
+            serde_json::to_value(&input).unwrap(),
+            &mut emitter,
+            &A2aConfig::default(),
+        )
+        .await;
+
+        server.await.unwrap();
+
+        if refused {
+            let error = result.unwrap().error.unwrap();
+
+            assert_eq!(error.code, operation::REFUSED);
+            assert_eq!(error.message, "Krabb tasks take no follow-up messages.");
+        } else {
+            assert!(result.is_err(), "{code}");
+        }
+    }
+}
