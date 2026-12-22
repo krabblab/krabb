@@ -5,6 +5,11 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Answer the first messages on a local model Krabb has not timed yet, instead of refusing them.
+- Show why a request stopped without an answer in `krabb tui --once`, and exit with a failure status.
+
 ## [0.1.3] - 2026-12-21
 
 ### Fixed
