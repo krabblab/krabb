@@ -1309,13 +1309,13 @@ where
                     .await?;
             }
 
-            let reply = value["text"].as_str().unwrap_or_default();
-
             if let Some(reason) = recovery::unanswered(&value)
                 && let Some(events) = &engine_events
             {
                 let _ = events.send(EngineEvent::Unanswered(reason));
             }
+
+            let reply = value["text"].as_str().unwrap_or_default();
 
             let restored = value["recovered"] == true || value["replayed"] == true;
 

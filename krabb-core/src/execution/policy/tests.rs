@@ -461,3 +461,29 @@ fn a_measured_slow_model_and_time_too_short_to_load_one_are_still_refused() {
         Decision::NeedsBudget { .. }
     ));
 }
+
+#[test]
+fn an_unmeasured_model_that_ran_out_of_the_whole_window_is_refused_until_it_answers() {
+    let hour = 3_600_000;
+    let work = Work { input: 6_980, output: 4_096, cold: true, streaming: true };
+    let mut series = Series::default();
+
+    let timed_out =
+        |at, elapsed_millis| Sample { elapsed_millis, ..censored(at, Outcome::TimedOut) };
+
+    // Running out of a short window proves nothing about a longer one.
+    series.record(timed_out(1_000, 200_000)).unwrap();
+    admitted(predict(Deployment::Local, work, &series, 1_001, hour).unwrap());
+
+    series.record(timed_out(1_002, hour - 500)).unwrap();
+
+    assert!(matches!(
+        predict(Deployment::Local, work, &series, 1_003, hour).unwrap(),
+        Decision::NeedsBudget { .. }
+    ));
+
+    admitted(predict(Deployment::Local, work, &series, 1_003, hour * 2).unwrap());
+
+    series.record(Sample { at: 1_004, ..calibration().samples[0] }).unwrap();
+    admitted(predict(Deployment::Local, work, &series, 1_005, hour).unwrap());
+}

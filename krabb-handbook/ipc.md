@@ -44,7 +44,8 @@ Call `task.receipt` with the conversation, the client, and the request's saved m
 - Repeated reserved message appends are idempotent while the saved message remains. Reusing
   its identity with different content is rejected.
 - A turn that stops without an answer ends with `done: true`, an empty `text`, and
-  `task: {id, state, reason}`, where `reason` is the notice the conversation stores.
+  `task: {id, state, reason}`, where `reason` is the notice the conversation stores, clipped to
+  2,000 bytes. It is empty when the task saved none.
 - Unknown IDs must match the latest saved user message before admission.
 - Reusing an accepted identity with a different provider is rejected.
 

@@ -112,7 +112,7 @@ async fn main() -> std::process::ExitCode {
             Ok(()) => std::process::ExitCode::SUCCESS,
 
             Err(error) => {
-                eprintln!("{}", cli_error_message(&error));
+                eprintln!("{}", printable(&cli_error_message(&error)));
                 std::process::ExitCode::FAILURE
             }
         };
@@ -427,13 +427,13 @@ async fn run_one_shot(options: TuiOptions, prompt: String) -> krabb_core::Result
 
     if temporary_session
         && let Some(retained) = recovery::cleanup(&home, &session, daemon_control).await
-        && let Ok(reply) | Err(krabb_core::Error::Denied(reply)) = &mut result
+        && let Ok(shown) | Err(krabb_core::Error::Denied(shown)) = &mut result
     {
-        if !reply.is_empty() {
-            reply.push('\n');
+        if !shown.is_empty() {
+            shown.push('\n');
         }
 
-        reply.push_str(&retained);
+        shown.push_str(&retained);
     }
 
     result
@@ -644,7 +644,13 @@ where
         }
     }
 
-    if let Some(reason) = unanswered {
+    if let Some(mut reason) = unanswered {
+        // Text beside a refusal is the note about tool actions `--once` denied.
+        if !reply.is_empty() {
+            reason.push_str("\n\n");
+            reason.push_str(&reply);
+        }
+
         return Err(krabb_core::Error::Denied(reason));
     }
 

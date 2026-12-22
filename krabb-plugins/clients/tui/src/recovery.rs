@@ -106,18 +106,22 @@ pub(super) fn useful(saved: &Value) -> bool {
         || !matches!(saved["task"]["state"].as_str(), Some("failed" | "cancelled"))
 }
 
-/// Why a live turn ended with its task stopped instead of an answer. Older daemons name only the
-/// task's state.
+/// Why a turn ended with its task stopped instead of an answer. Older daemons name only the
+/// task's state, and a recovered receipt has no reason either.
 pub(super) fn unanswered(value: &Value) -> Option<String> {
+    let state = value["task"]["state"].as_str()?;
+
     if value["recovered"] == true || value["replayed"] == true {
-        return None;
+        return matches!(state, "blocked" | "failed" | "cancelled").then(|| notice(value))?;
     }
 
-    let state = value["task"]["state"].as_str()?;
     let reason = value["task"]["reason"].as_str().unwrap_or_default().trim();
 
     Some(if reason.is_empty() {
-        format!("The request ended without an answer, and its task is {state}.")
+        format!(
+            "The request ended without an answer, and its task is {state}.\nRun `krabb doctor` to \
+             check the setup."
+        )
     } else {
         reason.to_owned()
     })

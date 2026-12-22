@@ -372,8 +372,8 @@ foreground. A service that runs but still starts its plugins gets up to 30 secon
 ### One Prompt
 
 `krabb tui --once "prompt"` sends one prompt without opening the full-screen client. Pass
-`--session` to continue an existing session. When a request gets no answer, such as at a turn
-limit, it prints why and exits with a failure status.
+`--session` to continue an existing session. When a request stops without an answer, such
+as at a turn limit, it prints why and exits with a failure status.
 
 > [!NOTE]
 > Nobody can approve a tool action during `--once`, so it denies each one at once, and the

@@ -212,7 +212,11 @@ async fn a_refused_one_shot_prompt_fails_with_the_saved_reason() {
 
     for (home, expected) in [
         ("/tmp/krabb/current", "Turn limit reached: Raise the limit."),
-        ("/tmp/krabb/older", "The request ended without an answer, and its task is blocked."),
+        (
+            "/tmp/krabb/older",
+            "The request ended without an answer, and its task is blocked.\nRun `krabb doctor` to \
+             check the setup.",
+        ),
     ] {
         let error = super::run_once(
             home.into(),
@@ -278,8 +282,11 @@ async fn a_lost_answer_reply_recovers_the_stable_request_without_generating_agai
             "Prepare the report.".into(),
             host,
         )
-        .await
-        .unwrap();
+        .await;
+
+        assert_eq!(reply.is_err(), state == "blocked");
+
+        let reply = reply.unwrap_or_else(|error| error.to_string());
 
         if state == "completed" {
             assert_eq!(reply, "The exact saved report.");
@@ -617,4 +624,13 @@ async fn exact_task_commands_are_received_while_inference_is_busy() {
     assert!(!text.contains("A turn is still running"));
 
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_reason_printed_as_an_error_cannot_drive_the_terminal() {
+    let error = krabb_core::Error::Denied("Refused.\u{1b}]0;title\u{7}".into());
+
+    let shown = super::printable(&super::cli_error_message(&error));
+
+    assert_eq!(shown, "Refused.\u{fffd}]0;title\u{fffd}");
 }
