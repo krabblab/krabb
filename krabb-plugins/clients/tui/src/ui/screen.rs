@@ -157,6 +157,16 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
 
     app.transcript_scroll.set_extent(total_rows, transcript_height);
 
+    if let Some(at) = app.target_at.take() {
+        let row = layout
+            .messages
+            .iter()
+            .find(|message| message.title.end > at)
+            .map_or(0, |message| message.rows.start);
+
+        app.transcript_scroll.show_from(row);
+    }
+
     let start = app.transcript_scroll.offset;
 
     let visible_rows = layout.rows[before]

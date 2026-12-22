@@ -792,6 +792,14 @@ fn dispatch(request: &IpcRequest, state: &State) -> io::Result<IpcResponse> {
             json!({"items": items})
         }
 
+        "session.search" => {
+            let query = request.params["query"].as_str().unwrap_or_default();
+            let prefix = request.params["prefix"].as_str().unwrap_or_default();
+            let sessions = state.sessions.lock().map_err(lock)?;
+
+            crate::search::search(&sessions, query, prefix).map_err(|error| invalid(&error))?
+        }
+
         "delivery.list" => {
             let sessions = state.sessions.lock().map_err(lock)?;
             json!({"items": sessions.outbox.iter().map(delivery).collect::<Vec<_>>()})
@@ -878,6 +886,13 @@ fn dispatch(request: &IpcRequest, state: &State) -> io::Result<IpcResponse> {
 
             let session =
                 sessions.sessions.get(id).ok_or_else(|| not_found("Session was not found."))?;
+
+            if let Some(message) = request.params["message"].as_str() {
+                let part = crate::search::around(session, message)
+                    .ok_or_else(|| not_found("Message was not found."))?;
+
+                return Ok(IpcResponse::ok(request.id, detail(&part)));
+            }
 
             let revision = revision(session);
 

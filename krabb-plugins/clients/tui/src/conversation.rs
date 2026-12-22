@@ -355,6 +355,39 @@ pub(super) fn parse_session_list_page(command: &str) -> Result<usize, ()> {
     Ok(page)
 }
 
+/// The past messages that hold every word of QUERY, as lines for a plain terminal.
+pub(super) async fn found<C, F>(home: &str, query: &str, host: C) -> String
+where
+    C: Fn(String, String, Value) -> F,
+    F: Future<Output = krabb_core::Result<Value>>,
+{
+    let params = serde_json::json!({"query": query, "prefix": tui_session_id("")});
+
+    let value = match host(home.into(), "session.search".into(), params).await {
+        Ok(value) => value,
+        Err(error) => return settings::unavailable(&error),
+    };
+
+    let items = value["items"].as_array().map(Vec::as_slice).unwrap_or_default();
+
+    if items.is_empty() {
+        return format!("No message matches {query}.\nTry fewer words, or part of one.");
+    }
+
+    let mut lines = vec!["Messages Found".to_owned()];
+
+    for item in items {
+        let id = item["session"].as_str().unwrap_or_default();
+        let name = tui_session_name(id).unwrap_or(id);
+
+        lines.push(String::new());
+        lines.push(item["text"].as_str().unwrap_or_default().to_owned());
+        lines.push(format!("Open it with /session switch {name}"));
+    }
+
+    lines.join("\n")
+}
+
 pub(super) fn format_sessions(
     value: &Value,
     active_session: &str,

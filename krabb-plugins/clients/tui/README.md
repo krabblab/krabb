@@ -13,6 +13,7 @@ curl -fsSL https://krabb.sh/install.sh | sh -s -- tui
 - [Tabs](#tabs)
 - [Commands](#commands)
 - [Tools And Safety](#tools-and-safety)
+- [Search](#search)
 - [Setup And Settings](#setup-and-settings)
 - [Preferences And History](#preferences-and-history)
 
@@ -203,6 +204,12 @@ commands entered with `!`, also set `shell = true`; restart the daemon after
 changing that setting. A typed `!` command is an explicit user action, while
 shell commands requested by the model remain subject to approval policy.
 Workspace tools stay confined to the active session workspace.
+
+## Search
+
+`/search <words>` lists past messages that contain every word, in any order and case, from this
+client's conversations. Choose one with the arrow keys and Enter to open its conversation at
+that message. `krabb session search <words>` searches every conversation from a shell.
 
 ## Setup And Settings
 

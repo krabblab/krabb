@@ -377,6 +377,9 @@ struct App {
     /// What is left to set up, shown in an empty conversation unless the person hid it.
     checklist: Vec<crate::settings::Step>,
     checklist_hidden: bool,
+    /// The message a search opened, and where it starts in the transcript once that is loaded.
+    target: Option<menu::Target>,
+    target_at: Option<usize>,
     /// The notice that no provider is installed, shown while the conversation is empty.
     startup_notice: String,
     /// The provider this terminal started with when it was not installed.
@@ -543,6 +546,12 @@ impl ScrollState {
         self.follow_end = self.offset == self.max_offset();
     }
 
+    /// Puts ROW at the top, or as near to it as the end of the content allows.
+    fn show_from(&mut self, row: usize) {
+        self.offset = row.min(self.max_offset());
+        self.follow_end = self.offset == self.max_offset();
+    }
+
     fn page_rows(&self) -> usize {
         self.viewport_rows.saturating_sub(1).max(1)
     }
@@ -603,6 +612,11 @@ fn ask<C, F>(
 {
     let (method, params) = match &request {
         menu::Request::Settings => ("settings.read", serde_json::json!({})),
+
+        menu::Request::Search(query) => (
+            "session.search",
+            serde_json::json!({"query": query, "prefix": crate::tui_session_id("")}),
+        ),
 
         menu::Request::Models(models) => {
             ("model.list", serde_json::json!({"plugin": models.provider}))

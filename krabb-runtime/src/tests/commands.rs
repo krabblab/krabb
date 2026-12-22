@@ -85,7 +85,7 @@ async fn manages_local_sessions_and_plugins() {
     local_session(SessionCommand::List(super::super::ListOutput { page: 1, json: true }), &root)
         .unwrap();
 
-    local_session(SessionCommand::Show(crate::cli::SessionId { id: "main".into() }), &root)
+    local_session(SessionCommand::Show(crate::cli::SessionShow { id: "main".into(), message: None }), &root)
         .unwrap();
 
     local_session(
