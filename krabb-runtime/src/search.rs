@@ -94,6 +94,7 @@ fn excerpt(message: &Message, words: &[String]) -> Option<String> {
 
     let part = part.split_whitespace().collect::<Vec<_>>().join(" ");
     let before = if start > 0 { "..." } else { "" };
+
     let after = if start + EXCERPT < total { "..." } else { "" };
 
     Some(format!("{before}{part}{after}"))
@@ -146,21 +147,21 @@ pub(crate) fn text(value: &Value) -> String {
     }
 
     let noun = if items.len() == 1 { "Message" } else { "Messages" };
+
     let mut lines = vec![format!("{} {noun} Found", items.len())];
 
     for (index, item) in items.iter().enumerate() {
         let session = word(&item["session"]);
-        let open = format!("{} --message {}", argument(&session), argument(&word(&item["message"])));
+        let open =
+            format!("{} --message {}", argument(&session), argument(&word(&item["message"])));
 
         let speaker = if item["role"] == "user" { "you" } else { "Krabb" };
+
         let archived = if item["archived"] == true { " | archived" } else { "" };
 
         lines.push(crate::format_tree_entry(
             &format!("{session} | {speaker}{archived}"),
-            &[
-                word(&item["text"]),
-                format!("Open it with `krabb session show {open}`"),
-            ],
+            &[word(&item["text"]), format!("Open it with `krabb session show {open}`")],
             index + 1 == items.len(),
         ));
     }

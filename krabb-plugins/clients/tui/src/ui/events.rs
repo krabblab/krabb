@@ -60,7 +60,16 @@ where
                 let blocked = app.menu_blocked(engine_finished);
 
                 return match app.menu_key(key.code, blocked) {
-                    Some(command) => run_action(&command, app, command_tx, engine_finished).await,
+                    Some(command) => {
+                        // The command runs as a pressed key, which would drop a found message.
+                        let target = app.target.take();
+                        let quit = run_action(&command, app, command_tx, engine_finished).await;
+
+                        app.target = target;
+
+                        quit
+                    }
+
                     None => Ok(false),
                 };
             }

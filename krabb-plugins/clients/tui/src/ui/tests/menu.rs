@@ -1,4 +1,4 @@
-use super::super::menu::{Loaded, Models, Request};
+use super::super::menu::{Loaded, Models, Request, Target};
 use super::*;
 
 fn report() -> serde_json::Value {
@@ -375,4 +375,129 @@ async fn a_long_list_says_where_it_is_and_moves_by_page() {
     let shown = screen(&mut app, 80, 24);
 
     assert!(shown.contains("Model 9 of 41") && shown.contains("› model-8"), "{shown}");
+}
+
+fn conversation(id: &str, count: usize) -> SessionView {
+    let messages = (0..count)
+        .map(|index| Message {
+            id: format!("m{index}"),
+            session: id.into(),
+            role: Role::User,
+            sender: None,
+            content: vec![krabb_core::types::Content::Text {
+                text: format!("message number {index}"),
+            }],
+        })
+        .collect();
+
+    SessionView {
+        id: id.into(),
+        model: "gpt-5".into(),
+        workspace: None,
+        context_usage: None,
+        messages,
+        working: false,
+        queue: Vec::new(),
+    }
+}
+
+/// Searches from the conversation in APP and picks message m40 of tui-work.
+async fn picked(app: &mut App) -> String {
+    app.input = "/search number".chars().collect();
+
+    app.cursor = app.input.len();
+
+    press(app, KeyCode::Enter).await;
+
+    let request = app.menu_request.take().unwrap();
+
+    assert_eq!(request, Request::Search("number".into()));
+
+    let found = serde_json::json!({"more": true, "items": [
+        {"session": "tui-main", "message": "a", "role": "assistant", "text": "another number"},
+        {"session": "tui-work", "message": "m40", "role": "user", "text": "message number 40"},
+    ]});
+
+    reply(app, request, found);
+
+    let shown = screen(app, 80, 24);
+
+    assert!(shown.contains("› main  another number"), "{shown}");
+    assert!(shown.contains("  work  You: message number 40"), "{shown}");
+    assert!(shown.contains("Only the newest are shown"), "{shown}");
+
+    press(app, KeyCode::Down).await;
+    press(app, KeyCode::Enter).await
+}
+
+#[tokio::test]
+async fn a_found_message_opens_in_its_conversation_and_stays_in_view_until_a_key() {
+    let mut app = App { name: "Krabb".into(), session: "tui-main".into(), ..App::default() };
+
+    assert_eq!(picked(&mut app).await, "/session switch work");
+
+    app.apply_session(conversation("tui-work", 80));
+
+    let top = |shown: &str| shown.lines().take(4).collect::<Vec<_>>().join(" ");
+    let shown = screen(&mut app, 80, 24);
+
+    assert!(top(&shown).contains("message number 40"), "{shown}");
+
+    // A snapshot that redraws the conversation must not lose the place.
+    app.restore_session(conversation("tui-work", 81));
+
+    let shown = screen(&mut app, 80, 24);
+
+    assert!(top(&shown).contains("message number 40"), "{shown}");
+
+    press(&mut app, KeyCode::Char('x')).await;
+    app.restore_session(conversation("tui-work", 82));
+
+    let shown = screen(&mut app, 80, 24);
+
+    assert!(shown.contains("message number 81"), "{shown}");
+}
+
+#[tokio::test]
+async fn a_message_in_the_open_conversation_is_found_without_switching() {
+    let mut app = App { name: "Krabb".into(), ..App::default() };
+
+    app.restore_session(conversation("tui-work", 80));
+    app.session_revision = Some(("tui-work".into(), "same".into()));
+
+    assert_eq!(picked(&mut app).await, "");
+    assert!(app.session_revision.is_none());
+    assert!(app.refresh_session(conversation("tui-work", 80)));
+
+    let shown = screen(&mut app, 80, 24);
+
+    assert!(shown.contains("message number 40") && !shown.contains("message number 79"), "{shown}");
+}
+
+#[test]
+fn a_message_too_old_to_load_says_where_to_read_it() {
+    let mut app = App { name: "Krabb".into(), ..App::default() };
+
+    app.target = Some(Target { session: "tui-work".into(), message: "gone".into() });
+    app.restore_session(conversation("tui-work", 3));
+
+    let shown = screen(&mut app, 80, 24);
+
+    assert!(shown.contains("That message is older than this window shows."), "{shown}");
+    assert!(shown.contains("krabb session search"), "{shown}");
+}
+
+#[test]
+fn a_search_without_results_says_what_to_try() {
+    let mut app = App { name: "Krabb".into(), ..App::default() };
+
+    app.open_search("absent");
+
+    let request = app.menu_request.take().unwrap();
+
+    reply(&mut app, request, serde_json::json!({"items": [], "more": false}));
+
+    let shown = screen(&mut app, 80, 24);
+
+    assert!(shown.contains("No message matches absent."), "{shown}");
 }

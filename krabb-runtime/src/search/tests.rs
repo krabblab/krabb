@@ -13,6 +13,7 @@ fn message(id: &str, role: Role, text: &str) -> Message {
 /// A store under LABEL's own folder with each conversation and its messages.
 fn store(label: &str, conversations: &[(&str, Vec<Message>)]) -> Store {
     let root = crate::tests::test_root(label);
+
     let mut store = Store::load(root.join("data/sessions/index.json")).unwrap();
 
     for (id, messages) in conversations {
@@ -63,18 +64,21 @@ fn work_other_clients_commands_and_system_replies_stay_out() {
     let mut store = store(
         "search-visibility",
         &[
-            ("tui-main", vec![
-                message("mine", Role::User, "deploy the site"),
-                message("command", Role::User, "/search deploy"),
-                message("tui-system-1", Role::Assistant, "3 deploy results"),
-                message("tool", Role::Tool, "deploy log"),
-            ]),
+            (
+                "tui-main",
+                vec![
+                    message("mine", Role::User, "deploy the site"),
+                    message("command", Role::User, "/search deploy"),
+                    message("tui-system-1", Role::Assistant, "3 deploy results"),
+                    message("tool", Role::Tool, "deploy log"),
+                ],
+            ),
             ("telegram-7", vec![message("chat", Role::User, "deploy it")]),
-            ("task-1", vec![message("work", Role::User, "deploy quietly")]),
+            ("background", vec![message("work", Role::User, "deploy quietly")]),
         ],
     );
 
-    store.sessions.get_mut("task-1").unwrap().kind = crate::state::SessionKind::Task;
+    store.sessions.get_mut("background").unwrap().kind = crate::state::SessionKind::Task;
 
     assert_eq!(ids(&search(&store, "deploy", "tui-").unwrap()), ["mine"]);
 
