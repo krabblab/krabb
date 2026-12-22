@@ -20,7 +20,7 @@ pub(super) fn fixture() -> Fixture {
     fixture
 }
 
-fn spec(cancel: bool) -> Spec {
+pub(super) fn spec(cancel: bool) -> Spec {
     Spec {
         name: "delegate".into(),
         description: "Produce the external report.".into(),

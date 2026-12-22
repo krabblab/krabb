@@ -12,6 +12,8 @@ Semantic Versioning.
 - Service commands on Windows no longer take up to two minutes on Windows on Arm.
 - Report when the Windows service does not start, instead of saying it started.
 - Say when a remote agent refused your answer, and why, instead of saying Krabb could not confirm it.
+- Cancelling a conversation whose task waits for an approval works, and no longer keeps Krabb from starting.
+- A task whose approval nobody answered in time waits for the decision, instead of getting stuck.
 
 ## [0.1.3] - 2026-12-21
 

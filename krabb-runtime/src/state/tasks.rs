@@ -283,6 +283,12 @@ impl Store {
         let mut changed = self.restore_inputs()?;
 
         for task in self.tasks.values_mut() {
+            // Versions up to 0.1.3 could save a task being cancelled, or reporting its result, with
+            // an approval. It could then never end, or kept Krabb from starting.
+            if matches!(task.status, TaskStatus::Cancelling | TaskStatus::Reporting) {
+                changed |= task.approval.take().is_some();
+            }
+
             if let Some(budget) = &mut task.budget {
                 changed |= budget.recover().map_err(std::io::Error::other)?;
             }
@@ -359,6 +365,7 @@ impl Store {
             } else if stopping && !task.restart {
                 TaskStatus::Paused
             } else {
+                task.drop_undecided();
                 task.next = now();
                 TaskStatus::Queued
             };
@@ -501,6 +508,9 @@ impl Store {
             // control still acts on a task waiting for review.
             if !task.monitored() {
                 task.status = TaskStatus::Running;
+
+                // Nobody waits for the last step's answer any more, and it would refuse this one's.
+                task.drop_undecided();
                 task.revision = task.revision.saturating_add(1);
             }
 
@@ -637,6 +647,12 @@ impl Store {
 
             if status == TaskStatus::Reporting {
                 task.result = message.map(str::to_owned);
+                task.approval = None;
+            }
+
+            // A person can still decide what a blocked task waits for; any other step asks again.
+            if status != TaskStatus::Blocked {
+                task.drop_undecided();
             }
 
             task.checkpoint = checkpoint.into();
@@ -730,6 +746,7 @@ impl Store {
 
                 task.restart = false;
                 task.deferred = None;
+                task.approval = None;
                 task.revision = task.revision.saturating_add(1);
                 task.notice = None;
                 task.updated = now();
@@ -754,6 +771,7 @@ impl Store {
             let task = tasks.get_mut(id).unwrap();
 
             task.status = TaskStatus::Failed;
+            task.approval = None;
             task.revision = task.revision.saturating_add(1);
             task.updated = now();
 
