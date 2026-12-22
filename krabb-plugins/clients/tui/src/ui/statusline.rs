@@ -113,8 +113,9 @@ pub(super) fn save_preferences(
     path: &std::path::Path,
     statusline: StatuslineOptions,
     typewriter: bool,
+    checklist_hidden: bool,
 ) -> krabb_core::Result<()> {
-    let preferences = TuiPreferences { statusline, typewriter };
+    let preferences = TuiPreferences { statusline, typewriter, checklist_hidden };
 
     let content = toml::to_string(&preferences)
         .map_err(|error| krabb_core::Error::Denied(error.to_string()))?;

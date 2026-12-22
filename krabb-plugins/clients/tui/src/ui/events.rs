@@ -44,6 +44,24 @@ where
                 }
             }
 
+            // The menu takes every key but Ctrl+C, so none edits the draft or changes the tab
+            // behind it.
+            let leaving =
+                key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL);
+
+            if app.menu.is_some() && !leaving {
+                if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+                    return Ok(false);
+                }
+
+                let blocked = app.menu_blocked(engine_finished);
+
+                return match app.menu_key(key.code, blocked) {
+                    Some(command) => run_action(&command, app, command_tx, engine_finished).await,
+                    None => Ok(false),
+                };
+            }
+
             if app.statusline_picker {
                 match key.code {
                     KeyCode::Up => {
@@ -271,6 +289,13 @@ where
                         return Ok(false);
                     }
 
+                    if command == "/settings" {
+                        app.input.clear();
+                        app.cursor = 0;
+                        app.open_settings();
+                        return Ok(false);
+                    }
+
                     let busy = app.generation_active
                         || app.session_working
                         || !app.pending_interactions.is_empty()
@@ -401,6 +426,10 @@ where
                         app.pending_model = Some(model.to_owned());
                     }
 
+                    if let Some(model) = line.strip_prefix("/settings model ").map(str::trim) {
+                        app.pending_model = Some(model.to_owned());
+                    }
+
                     if let Some(workspace) = line.strip_prefix("/workspace ").map(str::trim)
                         && !workspace.is_empty()
                     {
@@ -514,6 +543,21 @@ where
                         return Ok(false);
                     }
 
+                    if matches!(line.as_str(), "/setup hide" | "/setup show") {
+                        app.checklist_hidden = line == "/setup hide";
+                        app.statusline_changed = true;
+
+                        let message = if app.checklist_hidden {
+                            "The setup list stays hidden.\nSee it any time with /setup."
+                        } else {
+                            "The setup list shows in empty conversations until all is done."
+                        };
+
+                        app.push_bot(format!("{message}\n"));
+                        app.complete_local_interaction(message.into());
+                        return Ok(false);
+                    }
+
                     if line == "/quit" || line == "/exit" {
                         app.exiting = true;
                         return Ok(true);
@@ -604,6 +648,8 @@ where
 
             if let Some(attachments) = crate::attachments::pasted(&text) {
                 app.attach(attachments);
+            } else if app.menu.is_some() {
+                app.status = "Close the menu before pasting.".into();
             } else if app.statusline_picker {
                 app.status = "Close the status line picker before pasting.".into();
             } else {
@@ -654,7 +700,7 @@ pub(super) async fn run_action<W>(
 where
     W: AsyncWrite + Unpin,
 {
-    if app.statusline_picker {
+    if app.statusline_picker || app.menu.is_some() {
         return Ok(false);
     }
 

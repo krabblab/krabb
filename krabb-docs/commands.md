@@ -352,8 +352,8 @@ foreground. A service that runs but still starts its plugins gets up to 30 secon
 ### Commands
 
 The TUI supports `/help`, `/status`, `/model`, `/session`, `/workspace`, `/approvals`,
-`/queue`, `/schedule`, `/memory`, `/data`, and `/plugin`. `/help` lists the commands
-available in the current session.
+`/queue`, `/schedule`, `/memory`, `/data`, `/plugin`, `/settings`, and `/setup`. `/help` lists
+the commands available in the current session.
 
 - `/data value` manages simple session-scoped values.
 - `/data database`, `/data table`, and `/data column` manage structured records.

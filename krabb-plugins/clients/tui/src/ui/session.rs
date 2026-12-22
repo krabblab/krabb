@@ -553,6 +553,18 @@ impl App {
 
             crate::EngineEvent::SystemNotice(text) => self.push_system(&text),
 
+            // An empty conversation shows this in place of its transcript, where the setup list
+            // can take over from it, so nothing is saved.
+            crate::EngineEvent::ProviderMissing { provider, notice } => {
+                if self.transcript.is_empty() {
+                    self.startup_notice = notice;
+                } else {
+                    self.push_system(&notice);
+                }
+
+                self.missing_provider = Some(provider);
+            }
+
             crate::EngineEvent::Approval { id, summary, notice } => {
                 self.issued.insert(id, summary);
                 self.push_system(&notice);
@@ -680,6 +692,10 @@ impl App {
             let confirmation = format!("Using model {model}.");
 
             if self.context_output.contains(&confirmation) {
+                self.model = model;
+                self.pending_model = None;
+            } else if self.context_output.contains(&crate::settings::adopted(&model)) {
+                self.chosen_model = Some(model.clone());
                 self.model = model;
                 self.pending_model = None;
             }

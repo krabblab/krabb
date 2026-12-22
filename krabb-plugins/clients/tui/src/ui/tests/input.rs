@@ -878,7 +878,7 @@ async fn accepts_multiline_input_and_persists_statusline() {
     assert!(!app.statusline_picker);
     assert!(!app.statusline.model);
 
-    save_preferences(&app.preferences_path, app.statusline, app.typewriter).unwrap();
+    save_preferences(&app.preferences_path, app.statusline, app.typewriter, false).unwrap();
 
     let saved = krabb_file::load(&app.preferences_path, 16 * 1024).unwrap().unwrap();
 
@@ -907,7 +907,7 @@ async fn accepts_multiline_input_and_persists_statusline() {
 
     assert_eq!(app.statusline, StatuslineOptions::default());
 
-    save_preferences(&app.preferences_path, app.statusline, app.typewriter).unwrap();
+    save_preferences(&app.preferences_path, app.statusline, app.typewriter, false).unwrap();
 
     let saved = krabb_file::load(&app.preferences_path, 16 * 1024).unwrap().unwrap();
 
