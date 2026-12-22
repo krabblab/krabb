@@ -30,6 +30,8 @@ Semantic Versioning.
 - Stopping the service lets Krabb finish its work and stop its plugins, instead of ending it at once.
 - Scheduled runs recall their conversation's memory and start their provider when needed.
 - Uninstalling a scheduler ends its runs in flight, so their conversation can be deleted.
+- Cancelling a conversation whose task waits for an approval works, and no longer keeps Krabb from starting.
+- A task delivers its result, and can ask again, after nobody answered one of its approvals in time.
 
 ## [0.1.3] - 2026-12-21
 

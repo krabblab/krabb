@@ -1,0 +1,2 @@
+{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"caf\u00e9"}]}}
+{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"No.","data":null}}

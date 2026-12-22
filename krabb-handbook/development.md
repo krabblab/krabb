@@ -8,6 +8,7 @@ linking Krabb and its plugins from source.
 
 - [Formatting](#formatting)
 - [Builds And Coverage](#builds-and-coverage)
+- [Fuzzing](#fuzzing)
 - [Continuous Integration](#continuous-integration)
 - [Repository Scripts](#repository-scripts)
 
@@ -35,6 +36,37 @@ in Rust and Python, and checks JavaScript block spacing.
 | Parallel jobs | Make targets, Git hooks, and engineering loops build with two parallel jobs, to bound memory. Raise it on larger machines with `make gate JOBS=4` or `CARGO_BUILD_JOBS`. |
 | Debug info | Dev builds keep only line tables, which keeps backtrace files and line numbers while cutting link memory and test binary size. |
 | Coverage | `make coverage` tests the runner, then measures each package with fresh workspace coverage data. Dependency builds stay cached. Cleanup, test, and threshold failures fail the gate. |
+
+## Fuzzing
+
+`krabb-fuzz` feeds generated input to the code that reads what others wrote. The weekly Fuzz
+workflow runs each target for ten minutes, and pull requests only replay the saved seeds.
+
+| Target | What It Checks |
+| --- | --- |
+| `frames` | A line from a plugin or a client is refused, or what Krabb sends on matches what it received. |
+| `settings` | A `config.toml` is refused with a reason, or reads the same once it is saved. |
+| `krabbfile` | A Krabbfile is refused with a reason, or reads again once it is saved. |
+| `migration` | A damaged home is migrated once, or refused with its `config.toml` unchanged or put back. |
+
+To fuzz one target, install cargo-fuzz and name the target and the seconds:
+
+```sh
+cargo install cargo-fuzz --version 0.13.2 --locked
+make fuzz FUZZ=settings FUZZ_SECONDS=300
+```
+
+`make fuzz` saves an input that finds a defect in `krabb-fuzz/artifacts/<target>/`. The
+workflow only names the place that failed and the command that searches again from the same
+seed, since its logs are public.
+
+1. Check out the commit it names and run that command to get the input, for longer if your
+   machine is slower.
+2. If someone could exploit the defect, report it privately, as the
+   [security policy](../SECURITY.md) describes, and continue there.
+3. Copy the file to `krabb-fuzz/seeds/<target>/` with a name that says what it holds.
+   `cargo test -p krabb-runtime-zmmzf54v fuzzing` then fails until the defect is fixed, and
+   keeps checking it on every pull request.
 
 ## Continuous Integration
 

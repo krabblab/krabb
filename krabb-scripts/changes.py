@@ -43,6 +43,10 @@ DISTRIBUTION = (
 MANIFEST = 'krabb-plugin.toml'
 MANIFEST_READER = 'krabb-runtime-zmmzf54v'
 
+# Its own workspace, whose seeds the runtime's tests replay.
+FUZZ = 'krabb-fuzz/'
+FUZZ_READER = 'krabb-runtime-zmmzf54v'
+
 
 def inert(path):
     name = path.rsplit('/', 1)[-1]
@@ -69,6 +73,10 @@ def select(changed, members, dependencies):
 
     for path in changed:
         if inert(path):
+            continue
+
+        if path.startswith(FUZZ):
+            selected.add(FUZZ_READER)
             continue
 
         package = owner(path, members)

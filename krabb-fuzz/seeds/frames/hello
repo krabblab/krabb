@@ -1,0 +1,2 @@
+{"jsonrpc":"2.0","id":0,"result":{"id":"echo","version":"0.1.0","protocol":{"major":1,"minor":0},"capabilities":["tool","channel"]}}
+{"id":"echo","version":"0.1.0","protocol":{"major":1,"minor":0},"capabilities":["tool"],"commands":[{"name":"ping","description":"Answer."}]}

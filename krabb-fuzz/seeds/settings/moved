@@ -1,0 +1,13 @@
+# Keys from before they were grouped.
+updates = "frequent" # stays
+update = "auto"
+hatch = "member"
+shares = ["KRABB_KEY"]
+
+[scheduler]
+timezone = "Asia/Kathmandu"
+missed = "run"
+
+[channels.telegram]
+updates = "off"
+allow = []

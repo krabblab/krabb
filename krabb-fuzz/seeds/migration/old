@@ -1,0 +1,5 @@
+update = "auto"
+updates = "frequent"
+[channels.telegram]
+owner = "1"
+preset = "chat"

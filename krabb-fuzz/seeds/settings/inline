@@ -1,0 +1,3 @@
+update = "off"
+channels = { telegram = { updates = "frequent", allow = [] } }
+scheduler = { timezone = "UTC" }

@@ -1,0 +1,3 @@
+version = "0.1"
+config = {}
+plugins = [{ id = "a", source = "x", revision = "", version = "1", capabilities = [] }, { id = "a", source = "x", revision = "", version = "1", capabilities = [] }]

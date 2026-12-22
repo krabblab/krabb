@@ -1,0 +1,50 @@
+[package]
+name = "krabb-fuzz"
+description = "Fuzz targets for the text and state Krabb reads"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace, so libFuzzer never reaches an ordinary build.
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+krabb-runtime = { path = "../krabb-runtime", package = "krabb-runtime-zmmzf54v" }
+libfuzzer-sys = "0.4"
+
+[profile.release]
+debug = 1
+overflow-checks = true
+debug-assertions = true
+
+[[bin]]
+name = "frames"
+path = "targets/frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "settings"
+path = "targets/settings.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "krabbfile"
+path = "targets/krabbfile.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "migration"
+path = "targets/migration.rs"
+test = false
+doc = false
+bench = false

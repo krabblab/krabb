@@ -14,6 +14,11 @@ impl Task {
     pub fn ready_at(&self) -> u64 {
         self.retry.as_ref().map_or(self.next, |retry| self.next.max(retry.at))
     }
+
+    /// Drops an approval nobody decided before its step ended, which would refuse the next one.
+    pub(in crate::state) fn drop_undecided(&mut self) {
+        self.approval.take_if(|approval| approval.decision.is_none());
+    }
 }
 
 impl Store {
@@ -61,6 +66,8 @@ impl Store {
 
         self.change(|store| {
             let task = store.tasks.get_mut(id).unwrap();
+
+            task.drop_undecided();
             task.failures = task.failures.saturating_add(1);
             let base = 2_u64.saturating_pow(task.failures.min(12)).min(3600);
             let spread =
