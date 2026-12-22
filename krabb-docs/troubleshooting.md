@@ -152,7 +152,7 @@ old data.
 | Message | What It Means | What to Do |
 | --- | --- | --- |
 | "The recovery point could not be saved, so nothing was migrated" | Your data is untouched. | Free some disk space and run the update again. |
-| "failed and was rolled back" or "was rolled back" | Your data is as it was before the update. | If the disk was full, free some space. Then run the update again. |
+| "was rolled back" | Your data is as it was before the update. | If the disk was full, free some space. Then run the update again. |
 | "The home could not be put back from its recovery point" | Krabb keeps the recovery point, and the daemon does not start until it is restored. | Free disk space if it is full, then run `krabb update` again. |
 
 > [!WARNING]

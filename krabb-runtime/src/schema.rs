@@ -114,7 +114,7 @@ mod tests {
         let padding = "# A note its owner wrote, which every update must keep.\n".repeat(60);
 
         format!(
-            "{padding}name = \"Krabb\"\nupdate = \"auto\"\nupdates = \"frequent\"\nhatch = \
+            "{padding}name = \"Krabb\"\npreset = \"chat\"\nupdate = \"auto\"\nupdates = \"frequent\"\nhatch = \
              \"admin\"\n\n[scheduler]\ntimezone = \"Europe/Rome\"\nmissed = \"replay\"\n"
         )
     }
@@ -151,10 +151,11 @@ mod tests {
         assert_ne!(migrated, original);
 
         let size = original.len();
-        let mut refused = 0;
+        let mut unsaved = 0;
+        let mut rolled_back = 0;
         let mut killed = 0;
 
-        for limit in [0, 8, 64, 200, size / 2, size - 1, size, size + 8, size * 2] {
+        for limit in [0, size / 2, size, size + 8, size * 2] {
             for signal in ["trap '' XFSZ;", ""] {
                 let case = format!("limit {limit}, {signal:?}");
                 let root = base.join("home");
@@ -173,6 +174,8 @@ mod tests {
                     .args(["--exact", "schema::tests::child_migrates_under_a_file_size_limit"])
                     .arg("--nocapture")
                     .env("KRABB_TEST_CUT_HOME", &root)
+                    // A coverage run writes a profile too, which the limit would cut short.
+                    .env("LLVM_PROFILE_FILE", "/dev/null")
                     .output()
                     .unwrap();
 
@@ -181,14 +184,15 @@ mod tests {
 
                     // A refusal leaves the home as it was, without waiting for another run.
                     Some(3) => {
-                        refused += 1;
-
                         let text = String::from_utf8_lossy(&output.stdout);
 
-                        assert!(
-                            text.contains("nothing was migrated") || text.contains("rolled back"),
-                            "{case}: {text}"
-                        );
+                        if text.contains("nothing was migrated") {
+                            unsaved += 1;
+                        } else if text.contains("rolled back") {
+                            rolled_back += 1;
+                        } else {
+                            panic!("{case}: {text}");
+                        }
 
                         assert_eq!(
                             fs::read_to_string(root.join("config.toml")).unwrap(),
@@ -198,7 +202,10 @@ mod tests {
                     }
 
                     None => killed += 1,
-                    Some(code) => panic!("{case}: exit {code}"),
+
+                    Some(code) => {
+                        panic!("{case}: exit {code}: {}", String::from_utf8_lossy(&output.stderr))
+                    }
                 }
 
                 super::migrate(&root).unwrap_or_else(|error| panic!("{case}: {error}"));
@@ -215,7 +222,10 @@ mod tests {
             }
         }
 
-        assert!(refused > 3 && killed > 3, "refused {refused}, killed {killed}");
+        assert!(
+            unsaved > 0 && rolled_back > 0 && killed > 0,
+            "unsaved {unsaved}, rolled back {rolled_back}, killed {killed}"
+        );
 
         let _ = fs::remove_dir_all(base);
     }

@@ -93,15 +93,9 @@ fn next_step(source: &io::Error) -> &'static str {
     }
 }
 
-/// Adds what to do when SOURCE is a full disk. Other causes already say it, or need the step's fix.
-fn full_disk(formatter: &mut fmt::Formatter<'_>, source: &io::Error) -> fmt::Result {
-    if source.kind() != io::ErrorKind::StorageFull {
-        return Ok(());
-    }
-
-    let end = if source.to_string().ends_with('.') { "" } else { "." };
-
-    write!(formatter, "{end} {}", next_step(source))
+/// SOURCE without the period its text may end in, so a sentence around it has only one.
+fn cause(source: &io::Error) -> String {
+    source.to_string().trim_end_matches('.').to_owned()
 }
 
 impl fmt::Display for Error {
@@ -117,23 +111,29 @@ impl fmt::Display for Error {
             Self::Invalid(message) => formatter.write_str(message),
 
             Self::Step { name, source } => {
-                write!(formatter, "Migration \"{name}\" failed and was rolled back: {source}")?;
+                let cause = cause(source);
 
-                full_disk(formatter, source)
+                write!(formatter, "Migration \"{name}\" failed and was rolled back: {cause}")?;
+
+                // Other causes are the step's own, so only a full disk has a known way out.
+                if source.kind() == io::ErrorKind::StorageFull {
+                    write!(formatter, ". {}", next_step(source))?;
+                }
+
+                Ok(())
             }
 
-            Self::Unmarked(source) => {
-                write!(
-                    formatter,
-                    "The migration could not be finished and was rolled back: {source}"
-                )?;
-
-                full_disk(formatter, source)
-            }
+            Self::Unmarked(source) => write!(
+                formatter,
+                "The migration could not be finished and was rolled back: {}. {}",
+                cause(source),
+                next_step(source)
+            ),
 
             Self::Unsaved(source) => write!(
                 formatter,
-                "The recovery point could not be saved, so nothing was migrated: {source}. {}",
+                "The recovery point could not be saved, so nothing was migrated: {}. {}",
+                cause(source),
                 next_step(source)
             ),
 
@@ -325,8 +325,12 @@ fn roll_back(root: &Path, failed: Error) -> Error {
 
     // A step's own message says it was rolled back, which is what just failed.
     let failed = match failed {
-        Error::Step { name, source } => format!("Migration \"{name}\" failed: {source}."),
-        Error::Unmarked(source) => format!("The migration could not be finished: {source}."),
+        Error::Step { name, source } => format!("Migration \"{name}\" failed: {}.", cause(&source)),
+
+        Error::Unmarked(source) => {
+            format!("The migration could not be finished: {}.", cause(&source))
+        }
+
         other => format!("{other}."),
     };
 
