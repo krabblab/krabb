@@ -94,6 +94,8 @@ TUI messages. Model-facing prompts and tool results are exempt.
   like any other.
 - Mark finished steps with `✓` and a full sentence that names the kind of thing, such as
   `✓ Installed openai provider.`
+- Mark a step that is still to do with `○` in a list that also shows finished ones, and put the
+  command that completes it on the next line.
 - Set titles, `✓` marks, and the selection in bold Coral, questions in the normal text
   color, hints in faint text, examples in faint italics, and values that must stand out,
   such as links, in bold.

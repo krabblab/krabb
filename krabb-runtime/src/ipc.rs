@@ -6,6 +6,7 @@ mod proxy;
 mod queue;
 mod remote;
 mod requests;
+mod settings;
 mod tasks;
 mod terminal;
 mod turns;
@@ -275,6 +276,8 @@ async fn handle(
         "delivery.drop" => drop_deliveries(&request, &state).await,
         "capability.call" => capability_call(&request, &state).await,
         "model.list" => model_list(&request, &state).await,
+        "settings.read" => settings::read(&request, &state).await,
+        "settings.write" => settings::write(&request, &state).await,
         "command.run" => command(&request, &state).await,
 
         "remote.call" if request.params["operation"] == "command_run" => {
@@ -426,7 +429,15 @@ async fn model_list(request: &IpcRequest, state: &State) -> IpcResponse {
     {
         Ok(response) => match (response.error, response.result) {
             (Some(error), _) => IpcResponse::fail(request.id, error.code, error.message),
-            (None, Some(value)) => IpcResponse::ok(request.id, value),
+
+            (None, Some(mut value)) => {
+                // Clients that offer the models as choices need the ids without the text around.
+                if let Some(text) = value["text"].as_str() {
+                    value["models"] = json!(crate::onboard::model_ids(text));
+                }
+
+                IpcResponse::ok(request.id, value)
+            }
 
             (None, None) => {
                 IpcResponse::fail(request.id, -32000, "The model plugin returned no model list.")
