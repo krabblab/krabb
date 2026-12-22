@@ -5,6 +5,10 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Service commands on Windows answer in about a second, where Windows on Arm took up to two minutes.
+
 ## [0.1.3] - 2026-12-21
 
 ### Fixed

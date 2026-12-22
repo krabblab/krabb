@@ -148,12 +148,6 @@ function Test-Service {
     $status = Invoke-Krabb --json service status
     if ($status.status -ne "installed") { throw "Service status reported '$($status.status)'." }
 
-    # PROBE
-    foreach ($i in 1..2) {
-      Invoke-Native "probe" { powershell.exe -NoProfile -NonInteractive -Command "(Get-ScheduledTask -TaskName Krabb).State" }
-      Invoke-Native "probe" { powershell.exe -NoProfile -NonInteractive -Command "1" }
-      Invoke-Native "probe" { schtasks.exe /Query /TN Krabb }
-    }
     Invoke-Native "krabb service start failed." { krabb service start }
     Wait-Daemon "running"
     Invoke-Krabb --json session new service-flow | Out-Null
