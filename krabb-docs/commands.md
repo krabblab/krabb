@@ -572,13 +572,17 @@ krabb update --lockfile krabb.lock          # on every other machine
 - The file holds no settings, secrets, or paths, so you can commit it and share it. It works on
   every system Krabb publishes builds for.
 - An update from a lockfile installs exactly the versions it names, older plugin versions
-  included. It fails before changing anything when a published archive has another digest.
+  included, or nothing. It stops before changing anything when an archive it downloads has
+  another digest. A plugin already at its version is not downloaded or checked again.
 - It still previews, asks, keeps a recovery point, and only moves Krabb itself forward.
 - Plugins the file does not name stay as they are, and so do plugins from a local build, a
   link, or your own source. Plugins it names that are not installed are not added.
-- A Krabb built from a branch or managed by a package manager refuses the update.
-- Later updates follow your settings again. To keep the set, turn off
-  [plugin and scheduled updates](configuration.md#scheduled-updates).
+- A Krabb built from source or managed by a package manager refuses the update.
+- A lockfile with a release candidate needs the unstable channel. Add `--unstable` to follow it
+  and install the locked candidate.
+- Later updates follow your settings again. With `updates.plugins = "auto"`, that includes the
+  first start after this update, so set it to `prompt` or `off` first to keep the set. Turn off
+  [scheduled updates](configuration.md#scheduled-updates) too.
 
 ### Checks And Scheduled Updates
 

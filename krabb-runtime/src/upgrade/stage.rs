@@ -78,6 +78,8 @@ pub(super) struct Staged {
     /// Official plugins an update from a lockfile leaves as they are, since it does not name
     /// them; none for any other update.
     pub unlocked: Option<Vec<String>>,
+    /// Why the project withdrew a version a lockfile still names, keyed by plugin.
+    pub withdrawn: BTreeMap<String, String>,
     keep: bool,
 }
 
@@ -125,6 +127,7 @@ pub(super) fn prepare(
         unlisted: Vec::new(),
         unchecked: Vec::new(),
         unlocked: None,
+        withdrawn: BTreeMap::new(),
         keep: false,
     };
 
@@ -176,6 +179,7 @@ pub(super) fn built(root: &Path, build: &crate::branch::Build) -> Result<Staged,
         unlisted: Vec::new(),
         unchecked: Vec::new(),
         unlocked: None,
+        withdrawn: BTreeMap::new(),
         keep: false,
     };
 
@@ -385,6 +389,10 @@ pub(super) fn locked(
         let choice = index::select(published, id, Some(&release.version), host)?;
 
         release.verify(id, &choice.artifact.sha256)?;
+
+        if let Some(reason) = &choice.release.yanked {
+            staged.withdrawn.insert(id.clone(), reason.clone());
+        }
 
         // A pin moves with the plugin, and a pre-release needs one on the stable channel.
         let pinned = pin.is_some() || (!prereleases && !releases::stable(&release.version));

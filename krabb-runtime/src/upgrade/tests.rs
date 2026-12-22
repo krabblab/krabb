@@ -1410,6 +1410,52 @@ async fn an_update_cut_off_before_activation_finished_restores_the_previous_vers
     }
 }
 
+/// A lockfile can move only the plugins, so both versions are the same.
+#[tokio::test]
+async fn a_cut_off_update_of_only_the_plugins_says_it_was_restored() {
+    let (root, home, binaries) = interrupted_update("cut-plugins");
+
+    snapshot::create(&home, "0.1.0", "0.1.0", &binaries, None, true).unwrap();
+
+    let outcome = interrupted::recover_locked(&home, &no_service(&root), "0.1.0", Caller::Command)
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert!(outcome.restored && !outcome.finished(), "{}", outcome.notice());
+    assert!(outcome.notice().contains("was restored"), "{}", outcome.notice());
+
+    // Records of older releases do not say, and their updates always changed the version.
+    let older = r#"{"from":"0.1.0","to":"0.2.0","kept":"0.2.0","at":1}"#;
+
+    assert!(serde_json::from_str::<interrupted::Outcome>(older).unwrap().finished());
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn only_the_published_build_counts_as_the_same_version() {
+    let root = temp_root("lockfile-same");
+
+    fs::create_dir_all(&root).unwrap();
+
+    let path = |name: &str| root.join(name);
+    let installed = [path("krabb"), path("krabb-daemon")];
+    let staged = [path("staged"), path("staged-daemon")];
+
+    for file in installed.iter().chain(&staged) {
+        fs::write(file, "published").unwrap();
+    }
+
+    assert!(same(&installed, [&staged[0], &staged[1]]).unwrap());
+
+    fs::write(&installed[1], "built here").unwrap();
+
+    assert!(!same(&installed, [&staged[0], &staged[1]]).unwrap());
+
+    let _ = fs::remove_dir_all(root);
+}
+
 /// The state a host leaves when it finished activating but its update died before accepting.
 fn finished_update(name: &str) -> (PathBuf, PathBuf, [PathBuf; 2]) {
     let (root, home, binaries) = interrupted_update(name);
@@ -1858,6 +1904,11 @@ fn invalid_lockfiles_name_their_problem() {
             "The echo entry",
         ),
         ("version = 1\nextra = 1\n[krabb]\nversion = '0.2.0'\ndigests = {}\n", "extra"),
+        (
+            "version = 1\n[krabb]\nversion = '0.2.0'\ndigests = {}\n\
+             [plugins.\"\\u001b[2J\"]\nversion = '0.2.0'\ndigests = {}\n",
+            "The \u{fffd}[2J entry",
+        ),
     ] {
         fs::write(&path, text).unwrap();
 

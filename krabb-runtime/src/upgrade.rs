@@ -70,8 +70,8 @@ pub(super) struct Options {
         long,
         value_name = "FILE",
         conflicts_with_all = [
-            "version", "rollback", "stable", "unstable", "check", "pause", "resume", "snooze",
-            "scheduled", "requested",
+            "version", "rollback", "stable", "check", "pause", "resume", "snooze", "scheduled",
+            "requested",
         ],
         help = "Install exactly the Krabb and official plugin versions a lockfile names."
     )]
@@ -280,14 +280,18 @@ async fn apply(options: Options, root: &Path, json: bool) -> Result<(), PluginEr
             return Err(interrupted::BUSY.into());
         };
 
-        let from = snapshot::load(root)?.map(|point| point.to);
+        // Undoing an update that moved only the plugins leaves no release behind.
+        let from =
+            snapshot::load(root)?.filter(|point| point.from != point.to).map(|point| point.to);
 
         snapshot::rollback(root, &service, options.yes || moved, json).await?;
 
         // A cancelled rollback keeps its recovery point, and with it what status reports.
         if snapshot::load(root)?.is_none() {
             // The schedule leaves the release a person just left, until a newer one is out.
-            if let Err(error) = record::change(root, |record| record.skipped = from) {
+            if from.is_some()
+                && let Err(error) = record::change(root, |record| record.skipped = from)
+            {
                 warn!(%error, "Scheduled updates could not note the release rolled back from.");
             }
 
@@ -517,9 +521,15 @@ async fn update(
         }
 
         Some(version) if channel == Channel::Stable && !releases::stable(&version) => {
+            // Without the lockfile, the command would install the newest candidate instead.
+            let lockfile = run
+                .locked
+                .map(|locked| format!(" --lockfile {}", locked.path.display()))
+                .unwrap_or_default();
+
             return Err(format!(
                 "Krabb follows the stable channel, and {version} is a release candidate.\nFollow \
-                 release candidates with `krabb update --unstable`."
+                 release candidates with `krabb update --unstable{lockfile}`."
             )
             .into());
         }
@@ -745,6 +755,16 @@ async fn install(
             .krabb
             .verify("Krabb", &staged.digest)
             .map_err(|error| unchanged(error, retried))?;
+
+        // The same version is replaced only by itself, never a local build that shares it.
+        if version == VERSION && !same(&binaries, [&staged.krabb, &staged.daemon])? {
+            return Err(format!(
+                "This Krabb {VERSION} is not the published build, so a lockfile does not \
+                 replace it.\nThe installation was not changed.\nInstall the published release \
+                 first, or update this build the way it was made."
+            )
+            .into());
+        }
     }
 
     let inspection =
@@ -936,6 +956,15 @@ async fn install(
 
     let result = activate(root, &staged, &binaries, running, json).await;
 
+    // Other updates accept a plugin that stays behind; a lockfile promises the whole set.
+    let result = match (result, run.locked, finish::report(&staged.dir)) {
+        (Ok(()), Some(_), Some(report)) if !report.kept.is_empty() => {
+            Err(PluginError::from(incomplete(&report.kept)))
+        }
+
+        (result, ..) => result,
+    };
+
     if let Err(error) = result {
         let failure = sentence(error.to_string());
 
@@ -1042,9 +1071,35 @@ async fn install(
     Ok(())
 }
 
+/// Whether the INSTALLED files hold the same bytes as the STAGED ones.
+fn same(installed: &[PathBuf; 2], staged: [&PathBuf; 2]) -> std::io::Result<bool> {
+    for (installed, staged) in installed.iter().zip(staged) {
+        if std::fs::read(installed)? != std::fs::read(staged)? {
+            return Ok(false);
+        }
+    }
+
+    Ok(true)
+}
+
+/// Names the plugins that could not move to the version a lockfile names.
+fn incomplete(kept: &[finish::Kept]) -> String {
+    let plugins = kept
+        .iter()
+        .map(|kept| format!("Plugin {} could not leave {}: {}", kept.id, kept.version, kept.reason))
+        .collect::<Vec<_>>();
+
+    plugins.join("\n")
+}
+
 /// Records a finished update: a scheduled one or one a conversation asked for is reported, and
 /// any update clears what held the schedule, since the version that held it is installed.
 fn settle(root: &Path, version: &str, run: Run<'_>) {
+    // A lockfile that moved only the plugins says nothing about the release that was held.
+    if run.locked.is_some() && version == VERSION {
+        return;
+    }
+
     let saved = if run.scheduled {
         let text = format!("Krabb updated itself to {version} in its window.");
 
@@ -1399,6 +1454,14 @@ fn preview(
         };
 
         rows.push(format!("{id}: {} → {}{pin}", entry.version, manifest.version));
+
+        if let Some(reason) = staged.withdrawn.get(id) {
+            rows.push(format!(
+                "{id} {} was withdrawn: {}",
+                manifest.version,
+                sentence(reason.as_str())
+            ));
+        }
 
         let authority = [
             ("permissions", &entry.permissions, &manifest.permissions),

@@ -13,6 +13,14 @@ use super::*;
 const FORMAT: u32 = 1;
 const LIMIT: u64 = 256 * 1024;
 
+/// ERROR on lines a terminal can show, since it may quote a lockfile someone else wrote.
+fn plain(error: &str) -> String {
+    error
+        .chars()
+        .map(|value| if value.is_control() && value != '\n' { '\u{fffd}' } else { value })
+        .collect()
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Lockfile {
@@ -90,7 +98,8 @@ pub(super) fn read(path: &Path) -> Result<Lockfile, PluginError> {
         format!("The lockfile {shown} is unreadable: {}", sentence(error.to_string()))
     })?;
 
-    parse(&bytes).map_err(|error| format!("The lockfile {shown} is invalid: {error}").into())
+    parse(&bytes)
+        .map_err(|error| format!("The lockfile {shown} is invalid: {}", plain(&error)).into())
 }
 
 fn parse(bytes: &[u8]) -> Result<Lockfile, String> {
@@ -134,9 +143,13 @@ pub(super) fn write(root: &Path, path: &Path, json: bool) -> Result<(), PluginEr
         .into());
     }
 
-    if path.exists() && read(path).is_err() {
+    // A link counts as existing even when its target is missing, and is never followed.
+    let existing = std::fs::symlink_metadata(path).ok();
+
+    if existing.is_some_and(|file| !file.is_file()) || (path.exists() && read(path).is_err()) {
         return Err(format!(
-            "The file {} exists and is not a lockfile, so it was left alone.\nChoose another file.",
+            "The file {} exists and is not a lockfile this Krabb can read, so it was left \
+             alone.\nChoose another file.",
             path.display()
         )
         .into());
@@ -153,7 +166,18 @@ pub(super) fn write(root: &Path, path: &Path, json: bool) -> Result<(), PluginEr
         toml::to_string_pretty(&lockfile)?
     );
 
-    std::fs::write(path, text).map_err(|error| {
+    // Renamed into place, so a write cut short never leaves half a lockfile.
+    let mut temporary = path.as_os_str().to_owned();
+
+    temporary.push(format!(".tmp-{}", std::process::id()));
+
+    let written = std::fs::write(&temporary, text).and_then(|()| std::fs::rename(&temporary, path));
+
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+
+    written.map_err(|error| {
         format!("{} could not be written: {}", path.display(), sentence(error.to_string()))
     })?;
 
@@ -223,6 +247,14 @@ pub(super) fn resolve(
                     entry.version
                 )
             })?;
+
+        if let Some(reason) = &release.yanked {
+            eprintln!(
+                "{id} {} was withdrawn, and the lockfile still names it: {}",
+                entry.version,
+                sentence(reason.as_str())
+            );
+        }
 
         let digests = release
             .artifacts
