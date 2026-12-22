@@ -535,3 +535,104 @@ fn a_stuck_home_names_one_next_step_without_doubled_punctuation() {
     assert!(linked.ends_with("restored. Try again."), "{linked}");
     assert!(!damaged.contains("..") && !linked.contains(".."), "{damaged} {linked}");
 }
+
+/// Fails as a full disk does after a partial write.
+fn fill(root: &std::path::Path) -> io::Result<()> {
+    fs::write(root.join("data/state.txt"), "part")?;
+
+    Err(io::Error::new(io::ErrorKind::StorageFull, "No space left on device"))
+}
+
+#[test]
+fn a_step_that_fills_the_disk_rolls_back_and_says_to_free_space() {
+    static FILLING: &[Step] = &[Step { name: "fill", paths: &["data"], apply: fill }];
+
+    let (root, state) = large_home("full-step");
+    let error = migrate(&root, &Registry::new(FILLING)).unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "Migration \"fill\" failed and was rolled back: No space left on device. Free some disk \
+         space, then try again."
+    );
+
+    assert_eq!(fs::read_to_string(root.join("data/state.txt")).unwrap(), state);
+    assert!(!root.join(JOURNAL).exists() && !root.join(BACKUP).exists());
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_disk_that_fills_at_any_point_never_loses_the_state() {
+    let registry = Registry::new(FAILING);
+    let mut seen = [0; 3];
+
+    // From no room at all to room for the recovery point and for putting it back.
+    for room in (0..=400_000).step_by(40_000) {
+        let (root, state) = large_home(&format!("full-sweep-{room}"));
+        let full = super::recovery::fault::Full::after(room);
+        let error = migrate(&root, &registry).unwrap_err();
+
+        drop(full);
+
+        match error {
+            Error::Unsaved(_) => seen[0] += 1,
+
+            Error::Stuck { .. } => {
+                seen[1] += 1;
+
+                assert!(restore(&root).unwrap(), "{room}");
+            }
+
+            Error::Step { .. } => seen[2] += 1,
+            other => panic!("{room}: {other:?}"),
+        }
+
+        assert_eq!(fs::read_to_string(root.join("data/state.txt")).unwrap(), state, "{room}");
+        assert!(!root.join(JOURNAL).exists() && !root.join(BACKUP).exists(), "{room}");
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    assert!(seen.iter().all(|count| *count > 0), "{seen:?}");
+}
+
+/// Puts a folder where the schema marker goes, so saving the marker fails.
+fn block(root: &std::path::Path) -> io::Result<()> {
+    fs::write(root.join("data/state.txt"), "migrated")?;
+    fs::create_dir(root.join(MARKER))
+}
+
+#[test]
+fn a_marker_that_cannot_be_saved_rolls_the_migration_back() {
+    static BLOCKED: &[Step] = &[Step { name: "block", paths: &["data"], apply: block }];
+
+    let (root, state) = large_home("unmarked");
+    let error = migrate(&root, &Registry::new(BLOCKED)).unwrap_err();
+
+    assert!(matches!(error, Error::Unmarked(_)), "{error:?}");
+    assert!(error.to_string().ends_with(". Try again."), "{error}");
+    assert_eq!(fs::read_to_string(root.join("data/state.txt")).unwrap(), state);
+    assert_eq!(version(&root).unwrap(), 0);
+    assert!(!root.join(JOURNAL).exists() && !root.join(BACKUP).exists());
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_cause_that_ends_in_a_period_is_not_given_another() {
+    let full = || io::Error::new(io::ErrorKind::StorageFull, "The disk is full.");
+
+    for error in [
+        Error::Unsaved(full()),
+        Error::Unmarked(full()),
+        Error::Step { name: "fill", source: full() },
+    ] {
+        let text = error.to_string();
+
+        assert!(
+            text.ends_with("The disk is full. Free some disk space, then try again."),
+            "{text}"
+        );
+    }
+}

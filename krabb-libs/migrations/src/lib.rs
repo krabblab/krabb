@@ -71,6 +71,8 @@ pub enum Error {
         name: &'static str,
         source: io::Error,
     },
+    /// The migrated home could not be marked with its new schema, so it was rolled back.
+    Unmarked(io::Error),
     /// The recovery point could not be saved, so nothing was migrated.
     Unsaved(io::Error),
     /// The home could not be put back from its recovery point, which stays for the next try.
@@ -91,6 +93,11 @@ fn next_step(source: &io::Error) -> &'static str {
     }
 }
 
+/// SOURCE without the period its text may end in, so a sentence around it has only one.
+fn cause(source: &io::Error) -> String {
+    source.to_string().trim_end_matches('.').to_owned()
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -104,12 +111,29 @@ impl fmt::Display for Error {
             Self::Invalid(message) => formatter.write_str(message),
 
             Self::Step { name, source } => {
-                write!(formatter, "Migration \"{name}\" failed and was rolled back: {source}")
+                let cause = cause(source);
+
+                write!(formatter, "Migration \"{name}\" failed and was rolled back: {cause}")?;
+
+                // Other causes are the step's own, so only a full disk has a known way out.
+                if source.kind() == io::ErrorKind::StorageFull {
+                    write!(formatter, ". {}", next_step(source))?;
+                }
+
+                Ok(())
             }
+
+            Self::Unmarked(source) => write!(
+                formatter,
+                "The migration could not be finished and was rolled back: {}. {}",
+                cause(source),
+                next_step(source)
+            ),
 
             Self::Unsaved(source) => write!(
                 formatter,
-                "The recovery point could not be saved, so nothing was migrated: {source}. {}",
+                "The recovery point could not be saved, so nothing was migrated: {}. {}",
+                cause(source),
                 next_step(source)
             ),
 
@@ -145,7 +169,10 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Step { source, .. } | Self::Unsaved(source) | Self::Io(source) => Some(source),
+            Self::Step { source, .. }
+            | Self::Unsaved(source)
+            | Self::Unmarked(source)
+            | Self::Io(source) => Some(source),
             Self::Stuck { source, .. } => Some(source.as_ref()),
             _ => None,
         }
@@ -164,9 +191,10 @@ impl From<Error> for io::Error {
             Error::Newer { .. } | Error::Invalid(_) => io::ErrorKind::InvalidData,
             Error::Busy => io::ErrorKind::WouldBlock,
 
-            Error::Step { source, .. } | Error::Unsaved(source) | Error::Io(source) => {
-                source.kind()
-            }
+            Error::Step { source, .. }
+            | Error::Unsaved(source)
+            | Error::Unmarked(source)
+            | Error::Io(source) => source.kind(),
 
             Error::Stuck { .. } => io::ErrorKind::Other,
         };
@@ -267,7 +295,7 @@ pub fn migrate(root: &Path, registry: &Registry) -> Result<Plan, Error> {
     let marker = serde_json::to_vec(&Marker { schema: plan.to }).map_err(io::Error::other)?;
 
     if let Err(error) = krabb_file::save(root.join(MARKER), marker) {
-        return Err(roll_back(root, Error::Io(error)));
+        return Err(roll_back(root, Error::Unmarked(error)));
     }
 
     journal::remove(root)?;
@@ -297,7 +325,12 @@ fn roll_back(root: &Path, failed: Error) -> Error {
 
     // A step's own message says it was rolled back, which is what just failed.
     let failed = match failed {
-        Error::Step { name, source } => format!("Migration \"{name}\" failed: {source}."),
+        Error::Step { name, source } => format!("Migration \"{name}\" failed: {}.", cause(&source)),
+
+        Error::Unmarked(source) => {
+            format!("The migration could not be finished: {}.", cause(&source))
+        }
+
         other => format!("{other}."),
     };
 
