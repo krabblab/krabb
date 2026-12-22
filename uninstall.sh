@@ -242,7 +242,8 @@ for kind in data config state cache runtime; do
     fi
 
     # A cache that is the home itself is no cache: emptying it would take the data along.
-    if [ "$kind" = cache ] && [ -n "$home" ] && [ "${value%/}" = "${home%/}" ]; then
+    # Compared as folders, since `home//` and `home/.` are the home under another spelling.
+    if [ "$kind" = cache ] && [ -n "$home" ] && [ "$value" -ef "$home" ]; then
         inside=false
     fi
 

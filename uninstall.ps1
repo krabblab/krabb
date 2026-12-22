@@ -184,7 +184,9 @@ foreach ($kind in $standard.Keys) {
     $inside = $isHome -and ($value -eq $krabbHome -or ($below -and -not $climbs))
 
     # A cache that is the home itself is no cache: emptying it would take the data along.
-    $isWholeHome = $isHome -and $value.TrimEnd('\', '/') -eq $krabbHome.TrimEnd('\', '/')
+    # Compared as full paths, since `home\.` is the home under another spelling.
+    $isWholeHome = $isHome -and ([IO.Path]::GetFullPath($value).TrimEnd('\', '/') -eq
+        [IO.Path]::GetFullPath($krabbHome).TrimEnd('\', '/'))
 
     if ($kind -eq 'cache' -and $isWholeHome) { $inside = $false }
 

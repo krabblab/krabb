@@ -379,10 +379,16 @@ class Uninstallers(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue((outside / 'mine.txt').exists(), flags)
 
-    def test_a_home_whose_own_path_climbs_is_still_purged(self):
+    def test_a_home_whose_own_path_climbs_is_still_krabbs(self):
         climbing = os.path.join(str(self.home.parent), 'elsewhere', '..', self.home.name)
 
         (self.home.parent / 'elsewhere').mkdir()
+
+        plain = self.run_uninstaller(KRABB_HOME=climbing)
+
+        self.assertEqual(plain.returncode, 0, plain.stdout + plain.stderr)
+        self.assertFalse((self.home / 'cache').exists())
+        self.assertTrue((self.home / 'config.toml').exists())
 
         result = self.run_uninstaller('--purge', '--yes', KRABB_HOME=climbing)
 
@@ -390,11 +396,12 @@ class Uninstallers(unittest.TestCase):
         self.assertFalse((self.home / 'config.toml').exists())
 
     def test_a_cache_set_to_the_home_does_not_take_the_data_along(self):
-        result = self.run_uninstaller(KRABB_CACHE_DIR=str(self.home))
+        for spelling in ['', os.sep, os.sep * 2, os.sep + '.']:
+            result = self.run_uninstaller(KRABB_CACHE_DIR=str(self.home) + spelling)
 
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertTrue((self.home / 'config.toml').exists())
-        self.assertTrue((self.home / 'credentials.json').exists())
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue((self.home / 'config.toml').exists(), spelling)
+            self.assertTrue((self.home / 'credentials.json').exists(), spelling)
 
     def test_nothing_installed_says_so(self):
         shutil.rmtree(self.bin.parent if WINDOWS else self.bin)
