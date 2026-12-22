@@ -262,6 +262,14 @@ fn plain_messages_ping_nobody() {
 
     assert_eq!(body["content"], "@everyone look");
     assert_eq!(body["allowed_mentions"], json!({"parse": []}));
+
+    let edits = edit_requests("http://x", "1", "2", &"@everyone ".repeat(300)).unwrap();
+
+    assert!(edits.len() > 1);
+
+    for (_, _, body) in edits {
+        assert_eq!(body["allowed_mentions"], json!({"parse": []}));
+    }
 }
 
 #[test]
@@ -429,7 +437,7 @@ fn prepares_message_edits() {
 
     assert_eq!(method, reqwest::Method::PATCH);
     assert_eq!(url, "https://discord.test/api/v10/channels/1/messages/2");
-    assert_eq!(body, json!({"content": "hello"}));
+    assert_eq!(body, json!({"content": "hello", "allowed_mentions": {"parse": []}}));
 
     let requests =
         edit_requests("https://discord.test/api/v10", "1", "2", &"x".repeat(2_001)).unwrap();

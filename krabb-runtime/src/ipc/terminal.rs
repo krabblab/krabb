@@ -123,15 +123,20 @@ pub(super) async fn session_command(
                 })
         } else if shell {
             let (notices, mut receiver) = tokio::sync::mpsc::channel(8);
-            let confinement = terminal_confinement(state, &grant, workspace)?;
-            let command_task = run_terminal_command(
-                &command,
-                workspace,
-                confinement.as_ref(),
-                notices,
-                Arc::clone(&cancel),
-                tokio::time::Instant::now() + crate::TURN_LIMIT,
-            );
+            let confinement = terminal_confinement(state, &grant, workspace);
+
+            let command_task = async {
+                run_terminal_command(
+                    &command,
+                    workspace,
+                    // A sandbox that cannot be built is told like any other failed command.
+                    confinement?.as_ref(),
+                    notices,
+                    Arc::clone(&cancel),
+                    tokio::time::Instant::now() + crate::TURN_LIMIT,
+                )
+                .await
+            };
 
             tokio::pin!(command_task);
             let text = loop {

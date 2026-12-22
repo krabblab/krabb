@@ -1493,14 +1493,30 @@ async fn applies_approved_patches() {
 
     assert!(patch_paths(&policy, &past).is_err());
 
-    // Git skips a hunk header it cannot read, so the file header after it is one to Git.
-    for broken in ["@@ -1,2 +1,2", "@@ -1,2 +1,2 @", "@@ -1,+2 +1,2 @@", "@@ -1,2 1,2 @@"] {
+    // Git does not take these as hunk headers, so the file header after one is a header to it.
+    for broken in ["@@ -1,2 +1,2", "@@ -1,2 +1,2 @", "@@ -1,+2 +1,2 @@"] {
         let hidden = format!(
             "{comment}{broken}\n--- /dev/null\n+++ b/../../outside\n@@ -0,0 +1 @@\n+data\n"
         );
 
         assert!(patch_paths(&policy, &hidden).is_err(), "{broken}");
     }
+
+    // Git reads a name with spaces whole, so its first word must not pass for the path.
+    for spaced in [
+        "--- /dev/null\n+++ b/note.txt x/../../outside\n",
+        "--- /dev/null\n+++ /dev/null\u{a0}q\n",
+        "diff --git a/note.txt b/note.txt x\n",
+        "diff --git a/note.txt b/note.txt\nrename from note.txt\nrename to note.txt\tz\n",
+    ] {
+        let error = patch_paths(&policy, spaced).unwrap_err().to_string();
+
+        assert!(error.contains("spaces"), "{spaced}: {error}");
+    }
+
+    assert!(
+        patch_paths(&policy, "--- a/note.txt\t2026-01-01\n+++ b/note.txt\t2026-01-01\n").is_ok()
+    );
 
     assert_eq!(super::hunk("@@ -3,2 +3 @@ fn main() {"), Some((2, 1)));
 

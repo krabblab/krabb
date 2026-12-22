@@ -47,6 +47,20 @@ pub(super) const PATCH_MOVES: [&str; 6] =
 pub(super) const PATCH_MODES: [&str; 4] =
     ["new file mode ", "deleted file mode ", "new mode ", "old mode "];
 
+/// NAME when it holds no space of any kind. Git reads a name with spaces whole, so checking
+/// only its first word would check another path than the one Git writes.
+fn plain(name: &str) -> krabb_core::Result<&str> {
+    if name.is_empty() || name.contains(char::is_whitespace) {
+        return Err(spaced());
+    }
+
+    Ok(name)
+}
+
+fn spaced() -> krabb_core::Error {
+    denied("Patch file names must not contain spaces")
+}
+
 #[cfg(test)]
 pub(super) fn patch_paths(policy: &Policy, text: &str) -> krabb_core::Result<()> {
     patch_paths_at(policy, text, None)
@@ -95,17 +109,20 @@ pub(super) fn patch_paths_at(
 
             let mut parts = value.split_whitespace();
 
-            if let (Some(from), Some(to)) = (parts.next(), parts.next()) {
-                paths.extend([(from, true), (to, true)]);
-            }
+            let (Some(from), Some(to), None) = (parts.next(), parts.next(), parts.next()) else {
+                return Err(spaced());
+            };
+
+            paths.extend([(from, true), (to, true)]);
         } else if let Some(value) = line.strip_prefix("--- ").or_else(|| line.strip_prefix("+++ "))
-            && let Some(path) = value.split_whitespace().next()
         {
-            paths.push((path, true));
+            // Git ends these names at a tab, where a date may follow.
+            let name = value.split_once('\t').map_or(value, |(name, _)| name);
+
+            paths.push((plain(name)?, true));
         } else if let Some(value) = PATCH_MOVES.iter().find_map(|prefix| line.strip_prefix(prefix))
-            && let Some(path) = value.split_whitespace().next()
         {
-            paths.push((path, false));
+            paths.push((plain(value)?, false));
         }
     }
 
