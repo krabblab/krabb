@@ -1,16 +1,16 @@
 """The inventory lists what the released binaries are built from, and nothing else."""
 
+import importlib.util
 import json
 from pathlib import Path
-import sys
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
 
-sys.path.insert(0, str(ROOT / 'krabb-scripts'))
-
-import inventory  # noqa: E402
+SPEC = importlib.util.spec_from_file_location('krabb_inventory', ROOT / 'krabb-scripts/inventory.py')
+inventory = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(inventory)
 
 
 def package(name, source=inventory.REGISTRY, licence='MIT/Apache-2.0', kind='lib'):
