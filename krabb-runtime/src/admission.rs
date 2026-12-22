@@ -71,15 +71,47 @@ pub(crate) fn channel_shell_allowed(
     shell_enabled || (policy.shell == Some(true) && tools_allowed(policy, event, chat, approvals))
 }
 
+/// Whether TEXT names MARKER as a word of its own, in any script and either case.
 pub(crate) fn mentions(text: &str, marker: &str) -> bool {
-    let marker = marker.trim();
+    let marker = marker.trim().trim_start_matches('@').to_lowercase();
 
-    if marker.is_empty() {
+    let (Some(first), Some(last)) = (marker.chars().next(), marker.chars().next_back()) else {
         return true;
-    }
+    };
 
-    text.split(|value: char| !value.is_alphanumeric() && value != '_' && value != '-')
-        .any(|value| value.eq_ignore_ascii_case(marker.trim_start_matches('@')))
+    let text = text.to_lowercase();
+
+    text.match_indices(&marker).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + marker.len()..].chars().next();
+
+        !before.is_some_and(|before| joined(before, first))
+            && !after.is_some_and(|after| joined(last, after))
+    })
+}
+
+/// Whether two neighboring characters belong to one word.
+fn joined(left: char, right: char) -> bool {
+    let word =
+        |value: char| value.is_alphanumeric() || matches!(value, '_' | '-' | '\u{300}'..='\u{36f}');
+
+    word(left) && word(right) && !unspaced(left) && !unspaced(right)
+}
+
+/// Whether VALUE is from a script that puts no space between words, or that attaches particles to
+/// a name, so what stands beside a name there says nothing about where it ends.
+fn unspaced(value: char) -> bool {
+    matches!(value,
+        '\u{e00}'..='\u{eff}' // Thai and Lao
+        | '\u{1000}'..='\u{109f}' // Myanmar
+        | '\u{1780}'..='\u{17ff}' // Khmer
+        | '\u{3040}'..='\u{30ff}' // Hiragana and Katakana
+        | '\u{3400}'..='\u{9fff}' // Han
+        | '\u{ac00}'..='\u{d7af}' // Hangul
+        | '\u{f900}'..='\u{faff}' // Compatibility Han
+        | '\u{ff66}'..='\u{ff9d}' // Halfwidth Katakana
+        | '\u{20000}'..='\u{3ffff}' // Rare Han
+    )
 }
 
 pub(crate) fn same_id(value: &serde_json::Value, expected: &str) -> bool {

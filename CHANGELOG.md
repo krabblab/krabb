@@ -30,6 +30,10 @@ Semantic Versioning.
 - Stopping the service lets Krabb finish its work and stop its plugins, instead of ending it at once.
 - Scheduled runs recall their conversation's memory and start their provider when needed.
 - Uninstalling a scheduler ends its runs in flight, so their conversation can be deleted.
+- Krabb hears its name in a group in any script and case, not only in English.
+- Git shows file names in any language to the agent, instead of numeric codes.
+- A refused `sudo` password is recognized when the system is not in English.
+- The Windows service keeps its settings when Windows is not in English.
 
 ## [0.1.3] - 2026-12-21
 

@@ -356,6 +356,31 @@ fn covers_routing_helpers() {
     assert!(super::super::mentions("hello", ""));
     assert!(super::super::mentions("Hi @Krabb", "@krabb"));
     assert!(!super::super::mentions("Hi there", "krabb"));
+    assert!(!super::super::mentions("krabby krabb-bot", "krabb"));
+
+    for (text, marker) in [
+        ("\u{c9}LODIE, are you there?", "@\u{e9}lodie"),
+        (
+            "\u{41f}\u{440}\u{438}\u{432}\u{435}\u{442}, \u{41a}\u{420}\u{410}\u{411}!",
+            "\u{43a}\u{440}\u{430}\u{431}",
+        ),
+        (
+            "\u{30af}\u{30e9}\u{30d6}\u{3055}\u{3093}\u{3001}\u{304a}\u{9858}\u{3044}",
+            "\u{30af}\u{30e9}\u{30d6}",
+        ),
+        ("krabb\u{3055}\u{3093}", "@krabb"),
+        (
+            "\u{939}\u{93f}\u{928}\u{94d}\u{926}\u{940} \u{938}\u{941}\u{928}\u{94b}",
+            "\u{939}\u{93f}\u{928}\u{94d}\u{926}\u{940}",
+        ),
+        ("ok mr crab!", "Mr Crab"),
+    ] {
+        assert!(super::super::mentions(text, marker), "{marker} in {text}");
+    }
+
+    assert!(!super::super::mentions("\u{e9}lodies", "\u{e9}lodie"));
+
+    assert!(!super::super::mentions("jose\u{301}", "jose"));
     assert!(super::super::same_id(&serde_json::json!(7), "7"));
     assert!(!super::super::same_id(&serde_json::Value::Null, "7"));
 

@@ -33,6 +33,11 @@ with a standard such as WCAG.
   Set `theme = false` under `[clients.tui]` to use your terminal's own colors.
 - `/animation off` in the terminal interface shows replies at once instead of
   typing them out.
+- Redirected output has no color, animation, or banner, and `--json` prints one document.
+- Everything a click does in the terminal interface also has a typed command or a key, except
+  selecting text to copy.
+- Messages, file names, and searches work in any script, and Krabb recognizes its name in a
+  group in either case. Saved times are in UTC, whatever the system's language or time zone.
 - Most errors name the problem and the next step in text, not only in color.
 
 ## Known Limitations
@@ -40,7 +45,9 @@ with a standard such as WCAG.
 - The full-screen terminal interface has not been tested with screen readers,
   and redrawn regions may be announced poorly. Use `krabb tui --once`, the
   command line, or a chat channel instead.
-- Help output starts with a decorative text banner, and some lists use box-drawing
+- Copying from the terminal interface needs a mouse. From the keyboard, print the
+  conversation with `krabb session show <id>` and copy it with your terminal.
+- In a terminal, help output starts with a decorative text banner. Some lists use box-drawing
   characters, which screen readers may read aloud.
 - Krabb can transcribe voice notes, but replies are text only for now.
 

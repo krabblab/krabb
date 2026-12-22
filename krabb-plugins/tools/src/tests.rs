@@ -475,6 +475,60 @@ async fn tools_read_write_list_and_search_within_root() {
     let _ = fs::remove_dir_all(root);
 }
 
+#[tokio::test]
+async fn names_and_text_in_any_script_survive_every_file_tool() {
+    let root = test_root("krabb-tools-unicode");
+    let _ = fs::remove_dir_all(&root);
+
+    fs::create_dir_all(&root).unwrap();
+
+    let policy = policy(&root);
+
+    let samples = [
+        ("caf\u{e9} \u{fc}ber.txt", "na\u{ef}ve r\u{e9}sum\u{e9}"),
+        (
+            "\u{65e5}\u{672c}\u{8a9e} \u{30e1}\u{30e2}.txt",
+            "\u{4f1a}\u{8b70}\u{306f}\u{4e5d}\u{6642}",
+        ),
+        ("\u{639}\u{631}\u{628}\u{64a}.txt", "\u{645}\u{631}\u{62d}\u{628}\u{627}"),
+        (
+            "\u{939}\u{93f}\u{928}\u{94d}\u{926}\u{940}.txt",
+            "\u{928}\u{92e}\u{938}\u{94d}\u{924}\u{947}",
+        ),
+        ("\u{1f468}\u{200d}\u{1f4bb}.txt", "\u{1f980} \u{1f1ee}\u{1f1f9}"),
+    ];
+
+    for (name, text) in samples {
+        fs::write(root.join(name), text).unwrap();
+
+        let mut hits = Vec::new();
+
+        search(&root, &policy, text, &mut hits).unwrap();
+
+        assert_eq!(hits.len(), 1, "{name}: {hits:?}");
+        assert!(hits[0].contains(name), "{name}: {hits:?}");
+    }
+
+    for args in [vec!["init", "--quiet"], vec!["add", "--intent-to-add", "."]] {
+        let args = args.into_iter().map(str::to_owned).collect::<Vec<_>>();
+
+        assert!(git(&args, &root).await.unwrap().status.success());
+    }
+
+    let status = git(&["status".into(), "--short".into()], &root).await.unwrap();
+    let status = String::from_utf8_lossy(&status.stdout).into_owned();
+
+    let diff = git(&["diff".into()], &root).await.unwrap();
+    let diff = String::from_utf8_lossy(&diff.stdout).into_owned();
+
+    for (name, text) in samples {
+        assert!(status.contains(name), "{status}");
+        assert!(diff.contains(&format!("b/{name}")) && diff.contains(text), "{diff}");
+    }
+
+    let _ = fs::remove_dir_all(root);
+}
+
 #[test]
 fn list_enforces_entry_limit_while_reading() {
     let root = test_root("krabb-tools-list");
@@ -1183,7 +1237,7 @@ async fn only_an_elevated_shell_may_gain_privileges_and_it_has_no_terminal() {
     fs::create_dir_all(&root).unwrap();
 
     let probe = "echo $$; cut -d' ' -f6 /proc/$$/stat; grep NoNewPrivs /proc/$$/status; \
-                 echo ${SUDO_ASKPASS:-unset}";
+                 echo ${SUDO_ASKPASS:-unset}; echo ${LC_ALL:-unset} ${LANGUAGE:-unset}";
 
     let status = fs::read_to_string("/proc/self/status").unwrap();
     let inherited = status.lines().find(|line| line.starts_with("NoNewPrivs")).unwrap();
@@ -1199,6 +1253,7 @@ async fn only_an_elevated_shell_may_gain_privileges_and_it_has_no_terminal() {
     assert_eq!(lines[0], lines[1], "the shell leads its own session, so it has no terminal");
     assert_eq!(lines[2], inherited.trim());
     assert_eq!(lines[3], "unset");
+    assert_eq!(lines[4], "C.UTF-8 unset", "sudo must refuse in the language Krabb recognizes");
     assert!(String::from_utf8_lossy(&locked.stdout).contains("NoNewPrivs:\t1"));
 
     let _ = fs::remove_dir_all(root);
