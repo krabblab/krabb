@@ -1,5 +1,5 @@
 id = "a2a"
-version = "0.1.3"
+version = "0.1.4"
 capabilities = ["agent"]
 permissions = ["network"]
 secrets = ["KRABB_A2A_TOKEN", "KRABB_A2A_CLIENT_SECRET"]

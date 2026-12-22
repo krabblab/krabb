@@ -1,5 +1,5 @@
 id = "telegram"
-version = "0.1.3"
+version = "0.1.4"
 capabilities = ["channel"]
 permissions = ["network", "filesystem"]
 secrets = ["KRABB_TELEGRAM_TOKEN"]
