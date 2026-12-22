@@ -16,7 +16,7 @@ pub(crate) use approvals::{
     approval_display, approval_message, approval_params, approval_text, approval_view,
 };
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) use approvals::prompt;
 #[cfg(test)]
 pub(crate) use calls::decode_tool_result;
