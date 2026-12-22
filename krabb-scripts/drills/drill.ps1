@@ -11,8 +11,13 @@ function Invoke-Krabb {
 }
 
 function Invoke-Native([string] $Failure, [scriptblock] $Command) {
+  $clock = [Diagnostics.Stopwatch]::StartNew()
   & $Command
-  if ($LASTEXITCODE -ne 0) { throw $Failure }
+  $code = $LASTEXITCODE
+
+  # Slow runners come close to the command limits, so each step shows what it took.
+  Write-Host ("[{0:n1} s]{1}" -f $clock.Elapsed.TotalSeconds, "$Command".TrimEnd())
+  if ($code -ne 0) { throw $Failure }
 }
 
 function Show-Logs {
