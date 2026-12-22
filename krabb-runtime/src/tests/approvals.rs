@@ -222,6 +222,12 @@ for line in sys.stdin:
     fs::remove_dir_all(root).unwrap();
 }
 
+/// QUESTION with its marked rows joined, since a long line, such as a deep folder's path, takes as
+/// many as the terminal's width needs.
+fn unwrapped(question: &str) -> String {
+    question.replace("\n│ ", "")
+}
+
 /// Whether TEXT shows every value in ARGS exactly, whichever way its line writes it.
 fn discloses(text: &str, args: &Value) -> bool {
     match args {
@@ -681,10 +687,11 @@ for line in sys.stdin:
 
                 assert!(!rejected);
                 assert!(!root.join("note.txt").exists());
-                // A long line continues on its next marked row.
 
-                assert!(question.replace("\n│ ", "").contains(&text));
-                assert!(question.contains(&format!("workspace: {}", root.display())));
+                let shown = unwrapped(question);
+
+                assert!(shown.contains(&text));
+                assert!(shown.contains(&format!("workspace: {}", root.display())));
                 assert!(question.len() <= APPROVAL_TEXT_LIMIT);
 
                 decision
@@ -734,14 +741,13 @@ for line in sys.stdin:
 
     dispatched.as_object_mut().unwrap().remove("approve");
 
-    assert_eq!(
-        question,
-        format!(
-            "Save the note\n\n│ path: note.txt\n│ workspace: {}\n\n│ hi\n\nWrite the file \
-                note.txt (1 line, 2 bytes). It replaces any file already there.\n\nApprove?",
-            root.display()
-        )
+    let expected = format!(
+        "Save the note\n\n│ path: note.txt\n│ workspace: {}\n\n│ hi\n\nWrite the file note.txt (1 \
+            line, 2 bytes). It replaces any file already there.\n\nApprove?",
+        root.display()
     );
+
+    assert_eq!(unwrapped(&question), unwrapped(&expected));
 
     assert_eq!(dispatched, reviewed);
 
