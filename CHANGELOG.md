@@ -17,6 +17,9 @@ Semantic Versioning.
 - Install Krabb with Homebrew, Scoop, winget, the AUR, Nix, Cargo, or a `.deb` or `.rpm`.
 - Check which workflow and commit built a release file with `gh attestation verify`.
 - Each release lists every dependency it is built from, in CycloneDX format.
+- Change the model, provider, access, and channels from the TUI with `/settings`.
+- Find past messages with `krabb session search`, or `/search` in the TUI, which opens them in place.
+- A new Krabb lists what is left to set up in the TUI, and `/setup` shows it any time.
 - Build main or next from your own fork or mirror, and keep updating from it.
 
 ### Changed
@@ -32,6 +35,7 @@ Semantic Versioning.
 - Stopping the service lets Krabb finish its work and stop its plugins, instead of ending it at once.
 - Scheduled runs recall their conversation's memory and start their provider when needed.
 - Uninstalling a scheduler ends its runs in flight, so their conversation can be deleted.
+- An update that runs out of disk space while migrating says to free some, after rolling back.
 
 ## [0.1.3] - 2026-12-21
 

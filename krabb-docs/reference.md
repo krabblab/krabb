@@ -788,6 +788,18 @@ krabb session list [OPTIONS] [PAGE]
 | `<PAGE>` | Page number to display. |
 | `--json` | Print every page as JSON. |
 
+### `krabb session search`
+
+Find past messages by the words in them.
+
+```text
+krabb session search [OPTIONS] <WORDS>...
+```
+
+| Argument | Description |
+| --- | --- |
+| `<WORDS>` | Words the message must contain. |
+
 ### `krabb session show`
 
 Show a session transcript and metadata.
@@ -799,6 +811,7 @@ krabb session show [OPTIONS] <ID>
 | Argument | Description |
 | --- | --- |
 | `<ID>` | Session ID, as `krabb session list` shows it. |
+| `--message <MESSAGE>` | Show only this message and the few around it, as `krabb session search` finds it. |
 
 ### `krabb session fork`
 

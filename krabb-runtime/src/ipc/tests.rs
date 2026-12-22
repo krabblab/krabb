@@ -35,6 +35,7 @@ mod connections;
 mod dispatch;
 mod lifecycle;
 mod proxy;
+mod settings;
 mod terminal;
 mod turns;
 
