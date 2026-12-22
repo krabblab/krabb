@@ -551,6 +551,9 @@ impl App {
 
             crate::EngineEvent::ControlNotice(text) => self.push_control_notice(&text),
 
+            // The saved notice reaches the transcript with the conversation.
+            crate::EngineEvent::Unanswered(_) => {}
+
             crate::EngineEvent::SystemNotice(text) => self.push_system(&text),
 
             crate::EngineEvent::Approval { id, summary, notice } => {

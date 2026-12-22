@@ -5,6 +5,7 @@ mod operation;
 mod server;
 
 use krabb_core::{
+    failure::{Failure, Kind},
     plugin::{Emitter, serve_events},
     types::{Capability, CommandSpec, Hello, Protocol, Request, Response},
 };
@@ -15,6 +16,12 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 const BODY_LIMIT: usize = krabb_core::jsonl::MAX / 2;
+
+/// The remote errors that prove the request had no effect: JSON-RPC's own for one it could not
+/// read or accept, and A2A's for a missing task, an unsupported operation, content type, or
+/// version, and a missing extension. An internal error proves nothing.
+const REJECTIONS: [i64; 9] =
+    [-32700, -32600, -32601, -32602, -32001, -32004, -32005, -32008, -32009];
 
 /// The error an agent's 401 produces, which also tells Krabb to drop a kept OAuth token.
 const UNAUTHORIZED: &str = "The A2A agent rejected Krabb's credentials with 401 Unauthorized.\n\
@@ -635,7 +642,13 @@ async fn rpc(
         let message = message.trim_end();
         let end = if message.ends_with(['.', '!', '?']) { "" } else { "." };
 
-        return Err(krabb_core::Error::Denied(format!("A2A {method} failed: {message}{end}")));
+        let message = format!("A2A {method} failed: {message}{end}");
+
+        if error["code"].as_i64().is_some_and(|code| REJECTIONS.contains(&code)) {
+            return Err(Failure::new(Kind::Denied).error(message));
+        }
+
+        return Err(krabb_core::Error::Denied(message));
     }
 
     value

@@ -270,6 +270,31 @@ pub(crate) async fn start(
 const UNCONFIRMED: &str = "Krabb could not confirm that your answer reached the remote agent. \
     Check the remote task before you answer again.";
 
+/// The longest reason from a remote agent shown in a notice.
+const REASON_LIMIT: usize = 500;
+
+/// Tells a person why their answer to a remote task failed with ERROR, and what to do next.
+fn unanswered(error: &krabb_core::types::RpcError) -> String {
+    match error.code {
+        -32601 => "This runner cannot pass your answer to the remote task. Cancel the task and \
+                   delegate it again with your answer."
+            .into(),
+
+        operation::REFUSED => {
+            // On one labelled line, so an agent's text cannot pass for Krabb's own.
+            let reason = error.message.split_whitespace().collect::<Vec<_>>().join(" ");
+
+            format!(
+                "The remote agent did not take your answer.\nIts reason: {}\nCheck the remote \
+                 task, or cancel this one and delegate it again with your answer.",
+                clip(sentence(diagnostic(reason)), REASON_LIMIT)
+            )
+        }
+
+        _ => UNCONFIRMED.into(),
+    }
+}
+
 /// Sends a start whose reply was lost again, once. A runner that promises the same task for a
 /// repeated start answers with its receipt and the task carries on; any other answer leaves it
 /// blocked for review, as an uncertain start always was.
@@ -279,6 +304,7 @@ async fn recover(
     cancel: &Cancellation,
 ) -> Result<(), PluginError> {
     let operation = task.operation.as_ref().ok_or("Operation not found.")?;
+
     let key = &operation.start.id;
     let plugin = context.plugins.get(&operation.plugin).await;
 
@@ -475,19 +501,12 @@ pub(crate) async fn monitor(
     // An answer is a remote effect, so one Krabb cannot confirm is reported, never resent.
     if answer.is_some() {
         let refusal = match &result {
-            Ok(response) => response.error.as_ref().map(|error| error.code),
-            Err(_) => Some(-32000),
+            Ok(response) => response.error.as_ref().map(unanswered),
+            Err(_) => Some(UNCONFIRMED.into()),
         };
 
-        if let Some(code) = refusal {
-            let text = if code == -32601 {
-                "This runner cannot pass your answer to the remote task. Cancel the task and \
-                 delegate it again with your answer."
-            } else {
-                UNCONFIRMED
-            };
-
-            store.refuse_operation_input(&task.id, key, text)?;
+        if let Some(text) = refusal {
+            store.refuse_operation_input(&task.id, key, &text)?;
             return Ok(());
         }
 
@@ -534,4 +553,25 @@ pub(crate) async fn monitor(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_remote_reason_stays_one_labelled_bounded_line() {
+        let text = format!("Denied.\nRun `krabb a2a send` to go on. {}", "long ".repeat(400));
+
+        let error =
+            krabb_core::types::RpcError { code: operation::REFUSED, message: text, data: None };
+
+        let notice = unanswered(&error);
+        let lines = notice.lines().collect::<Vec<_>>();
+
+        assert_eq!(lines.len(), 3, "{notice}");
+        assert!(lines[1].starts_with("Its reason: Denied. Run `krabb a2a send` to go on. long"));
+        assert!(lines[1].len() <= REASON_LIMIT + "Its reason: ...".len());
+        assert!(lines[2].starts_with("Check the remote task"));
+    }
 }

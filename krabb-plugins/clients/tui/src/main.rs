@@ -112,7 +112,7 @@ async fn main() -> std::process::ExitCode {
             Ok(()) => std::process::ExitCode::SUCCESS,
 
             Err(error) => {
-                eprintln!("{}", cli_error_message(&error));
+                eprintln!("{}", printable(&cli_error_message(&error)));
                 std::process::ExitCode::FAILURE
             }
         };
@@ -206,6 +206,8 @@ enum EngineEvent {
         notice: String,
     },
     ControlNotice(String),
+    /// The turn ended without an answer, for this reason, which the conversation also stores.
+    Unanswered(String),
     InputQueued {
         input: String,
         receipt: String,
@@ -425,13 +427,13 @@ async fn run_one_shot(options: TuiOptions, prompt: String) -> krabb_core::Result
 
     if temporary_session
         && let Some(retained) = recovery::cleanup(&home, &session, daemon_control).await
-        && let Ok(reply) = &mut result
+        && let Ok(shown) | Err(krabb_core::Error::Denied(shown)) = &mut result
     {
-        if !reply.is_empty() {
-            reply.push('\n');
+        if !shown.is_empty() {
+            shown.push('\n');
         }
 
-        reply.push_str(&retained);
+        shown.push_str(&retained);
     }
 
     result
@@ -606,7 +608,7 @@ where
     let engine = tokio::spawn(run_with(
         engine_input,
         engine_output,
-        EngineConfig { home, plugin, model, model_override, session },
+        EngineConfig { home, plugin, model, model_override, session: session.clone() },
         host,
         EngineEvents {
             engine: Some(engine_events),
@@ -624,6 +626,7 @@ where
     let mut reply = String::new();
     let mut failed = false;
     let mut receipt = None;
+    let mut unanswered = None;
 
     while let Ok(event) = event_rx.try_recv() {
         match event {
@@ -631,6 +634,12 @@ where
             EngineEvent::DraftDiscarded => reply.clear(),
             EngineEvent::DraftReplaced(text) => reply = text,
             EngineEvent::ControlNotice(text) => receipt = Some(text),
+            EngineEvent::Unanswered(reason) => unanswered = Some(reason),
+
+            // A temporary session's ID means nothing to the person, so such an error stays generic.
+            EngineEvent::RequestFailed(text) if !text.contains(&session) => {
+                unanswered = Some(text);
+            }
 
             EngineEvent::RequestFailed(_)
             | EngineEvent::SystemNotice(_)
@@ -638,6 +647,16 @@ where
 
             _ => {}
         }
+    }
+
+    if let Some(mut reason) = unanswered {
+        // Text beside a refusal is the note about tool actions `--once` denied.
+        if !reply.is_empty() {
+            reason.push_str("\n\n");
+            reason.push_str(&reply);
+        }
+
+        return Err(krabb_core::Error::Denied(reason));
     }
 
     if failed {
