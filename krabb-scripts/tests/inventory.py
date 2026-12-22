@@ -8,8 +8,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 
-SPEC = importlib.util.spec_from_file_location('krabb_inventory', ROOT / 'krabb-scripts/inventory.py')
+SPEC = importlib.util.spec_from_file_location('inventory', ROOT / 'krabb-scripts/inventory.py')
 inventory = importlib.util.module_from_spec(SPEC)
+
 SPEC.loader.exec_module(inventory)
 
 
