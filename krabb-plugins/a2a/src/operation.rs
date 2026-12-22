@@ -63,10 +63,15 @@ pub(super) async fn call(
 
         operation::INPUT => {
             match answer(client, serde_json::from_value(params)?, emitter, config).await {
+                // `rpc` gives this type only to errors that prove the answer had no effect.
                 Err(krabb_core::Error::Failed { message, failure })
                     if failure.kind == Kind::Denied =>
                 {
-                    return Ok(Response::fail(id, operation::REFUSED, message));
+                    // The host names the action itself, so it gets only the agent's reason.
+                    let reason =
+                        message.split_once(" failed: ").map_or(&*message, |(_, reason)| reason);
+
+                    return Ok(Response::fail(id, operation::REFUSED, reason));
                 }
 
                 result => result?,

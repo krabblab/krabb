@@ -428,7 +428,7 @@ async fn a_lost_start_is_sent_again_only_to_agents_that_promise_the_same_task() 
 
 #[tokio::test]
 async fn only_an_error_that_proves_no_effect_reports_an_answer_as_refused() {
-    for (code, refused) in [(-32004, true), (-32001, true), (-32603, false)] {
+    for (code, refused) in [(-32004, true), (-32001, true), (-32009, true), (-32603, false)] {
         let error = json!({"code":code, "message":"Krabb tasks take no follow-up messages."});
 
         let (base, server) = mock_server(vec![
@@ -466,7 +466,7 @@ async fn only_an_error_that_proves_no_effect_reports_an_answer_as_refused() {
             let error = result.unwrap().error.unwrap();
 
             assert_eq!(error.code, operation::REFUSED);
-            assert!(error.message.contains("take no follow-up messages"), "{}", error.message);
+            assert_eq!(error.message, "Krabb tasks take no follow-up messages.");
         } else {
             assert!(result.is_err(), "{code}");
         }

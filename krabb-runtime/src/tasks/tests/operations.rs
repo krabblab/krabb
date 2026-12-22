@@ -1661,7 +1661,12 @@ async fn a_refused_answer_names_the_remote_reason_and_is_never_resent() {
     answer(&fixture, Action::Steer, "Use the 2025 report.");
     poll(&fixture).await;
 
-    assert!(notice(&fixture).contains("did not take your answer. The answer was not taken."));
+    assert!(notice(&fixture).contains("Its reason: The answer was not taken.\n"));
+
+    assert_eq!(
+        fixture.context.sessions.lock().unwrap().tasks[&fixture.id].status,
+        TaskStatus::Blocked
+    );
 
     poll(&fixture).await;
 

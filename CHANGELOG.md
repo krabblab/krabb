@@ -7,7 +7,7 @@ Semantic Versioning.
 
 ### Fixed
 
-- Say that a remote agent refused your answer, and why, instead of that Krabb could not confirm it.
+- Say when a remote agent refused your answer, and why, instead of saying Krabb could not confirm it.
 
 ## [0.1.3] - 2026-12-21
 

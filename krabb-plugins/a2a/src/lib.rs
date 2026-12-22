@@ -17,10 +17,11 @@ use std::time::Duration;
 
 const BODY_LIMIT: usize = krabb_core::jsonl::MAX / 2;
 
-/// The remote errors that prove the request had no effect: an invalid request, method, or
-/// parameters, and A2A's own codes for a missing task, an unsupported operation, and an
-/// unsupported content type. An internal error proves nothing.
-const REJECTIONS: [i64; 6] = [-32600, -32601, -32602, -32001, -32004, -32005];
+/// The remote errors that prove the request had no effect: JSON-RPC's own for one it could not
+/// read or accept, and A2A's for a missing task, an unsupported operation, content type, or
+/// version, and a missing extension. An internal error proves nothing.
+const REJECTIONS: [i64; 9] =
+    [-32700, -32600, -32601, -32602, -32001, -32004, -32005, -32008, -32009];
 
 /// The error an agent's 401 produces, which also tells Krabb to drop a kept OAuth token.
 const UNAUTHORIZED: &str = "The A2A agent rejected Krabb's credentials with 401 Unauthorized.\n\
