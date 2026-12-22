@@ -1708,3 +1708,163 @@ async fn a_conversations_update_that_cannot_begin_still_answers_it() {
 
     let _ = fs::remove_dir_all(&home);
 }
+
+/// A lockfile that names Krabb 0.2.0 and echo 0.2.0 as published under ROOT.
+fn locked(root: &Path, base: &str, location: &str) -> lockfile::Lockfile {
+    let mut lock = Lock::default();
+
+    lock.plugins.insert("echo".into(), entry("0.2.0", "index:echo", false));
+    lock.plugins.insert("tui".into(), entry("0.1.0", "/src/tui", true));
+
+    let load = || index::load_from(root, location);
+    let (lockfile, skipped) = lockfile::resolve(&lock, "0.2.0", Some(base), &load).unwrap();
+
+    assert_eq!(skipped, ["tui"]);
+
+    // Every use reads the file back, as another machine does.
+    let path = root.join("krabb.lock");
+
+    fs::write(&path, toml::to_string_pretty(&lockfile).unwrap()).unwrap();
+    lockfile::read(&path).unwrap()
+}
+
+#[test]
+fn a_lockfile_moves_the_plugins_it_names_and_leaves_the_others() {
+    let root = temp_root("lockfile");
+    let home = root.join("home");
+    let base = format!("file://{}", release(&root, "0.2.0").display());
+    let location = publish(&root, ECHO, "0.2.0");
+    let load = || index::load_from(&home, &location);
+    let lockfile = locked(&root, &base, &location);
+
+    fs::create_dir_all(&home).unwrap();
+
+    let mut lock = Lock::default();
+    let mut tui = entry("0.1.0", "/src/tui", true);
+    let mut codex = entry("0.1.0", "index:codex", false);
+
+    tui.protocol = NEXT;
+    codex.protocol = NEXT;
+    lock.plugins.insert("tui".into(), tui);
+    lock.plugins.insert("codex".into(), codex);
+
+    // A newer version goes back to the locked one, and its pin goes with it.
+    lock.plugins.insert("echo".into(), entry("0.3.0", "index:echo@0.3.0", false));
+
+    assert!(!lockfile.matches(&lock));
+
+    let mut staged = stage::prepare(&home, "0.2.0", Some(&base)).unwrap();
+
+    lockfile.krabb.verify("Krabb", &staged.digest).unwrap();
+
+    stage::locked(&mut staged, &lock, &inspection(Some(NEXT)), &lockfile, false, &load).unwrap();
+
+    let plan = stage::plan(&staged.dir).unwrap();
+
+    assert_eq!(plan.plugins.len(), 1);
+    assert_eq!(plan.plugins[0].id, "echo");
+    assert_eq!(plan.plugins[0].pin.as_deref(), Some("0.2.0"));
+
+    let schema = stage::Schema { from: 1, to: 1, steps: Vec::new() };
+    let service = root.join("none.service");
+    let shown = preview(("0.2.0", "0.2.0"), &lock, &staged, &schema, &service, false, false);
+
+    for row in [
+        "Update the plugins of Krabb 0.2.0",
+        "krabb and krabb-daemon: stay at 0.2.0",
+        "echo: 0.3.0 → 0.2.0 (pinned to 0.2.0)",
+        "codex: stays at 0.1.0 (not in the lockfile)",
+        "tui: stays as it is (linked development build)",
+        "restores the previous versions",
+    ] {
+        assert!(shown.text.contains(row), "{row}\n{}", shown.text);
+    }
+
+    assert_eq!(shown.value["refresh"], serde_json::json!([]));
+
+    lock.plugins.insert("echo".into(), entry("0.2.0", "index:echo", false));
+
+    assert!(lockfile.matches(&lock));
+
+    // A plugin the lockfile leaves alone must still load on the locked Krabb.
+    lock.plugins.get_mut("codex").unwrap().protocol = Protocol { major: 0, minor: 1 };
+
+    let error = stage::locked(&mut staged, &lock, &inspection(Some(NEXT)), &lockfile, false, &load)
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("codex"), "{error}");
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_lockfile_refuses_archives_with_another_digest() {
+    let root = temp_root("lockfile-digest");
+    let home = root.join("home");
+    let base = format!("file://{}", release(&root, "0.2.0").display());
+    let location = publish(&root, ECHO, "0.2.0");
+    let load = || index::load_from(&home, &location);
+
+    locked(&root, &base, &location);
+
+    let path = root.join("krabb.lock");
+    let text = fs::read_to_string(&path).unwrap();
+    let mut staged = stage::prepare(&home, "0.2.0", Some(&base)).unwrap();
+    let plugin = staged.digest.clone();
+    let host = "0".repeat(64);
+
+    // The host's digest is replaced everywhere it appears, and echo's by the host's.
+    fs::write(&path, text.replace(&staged.digest, &host)).unwrap();
+
+    let error = lockfile::read(&path).unwrap().krabb.verify("Krabb", &staged.digest).unwrap_err();
+
+    assert!(error.to_string().contains("not the one the lockfile names"), "{error}");
+
+    let index = load().unwrap();
+    let artifacts = &index.plugins["echo"][1].artifacts;
+    let echo = &artifacts.values().next().unwrap().sha256;
+
+    fs::write(&path, text.replace(echo, &plugin)).unwrap();
+
+    let mut lock = Lock::default();
+
+    lock.plugins.insert("echo".into(), entry("0.1.0", "index:echo", false));
+
+    let changed = lockfile::read(&path).unwrap();
+
+    let error = stage::locked(&mut staged, &lock, &inspection(Some(NEXT)), &changed, false, &load)
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("echo 0.2.0 is not the one the lockfile names"), "{error}");
+    assert!(staged.plan.plugins.is_empty());
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn invalid_lockfiles_name_their_problem() {
+    let root = temp_root("lockfile-invalid");
+    let path = root.join("krabb.lock");
+
+    for (text, expected) in [
+        ("", "Missing field `version`"),
+        ("version = 2\nfuture = true\n", "It uses format 2"),
+        ("version = 1\n[krabb]\nversion = '../x'\ndigests = {}\n", "The krabb entry"),
+        (
+            "version = 1\n[krabb]\nversion = '0.2.0'\ndigests = {}\n\
+             [plugins.echo]\nversion = '0.2.0'\ndigests = {linux = 'short'}\n",
+            "The echo entry",
+        ),
+        ("version = 1\nextra = 1\n[krabb]\nversion = '0.2.0'\ndigests = {}\n", "extra"),
+    ] {
+        fs::write(&path, text).unwrap();
+
+        let error = lockfile::read(&path).unwrap_err().to_string();
+
+        assert!(error.contains(expected), "{expected}: {error}");
+    }
+
+    let _ = fs::remove_dir_all(root);
+}

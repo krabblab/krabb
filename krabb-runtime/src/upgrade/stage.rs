@@ -65,6 +65,8 @@ pub(super) struct Staged {
     pub dir: PathBuf,
     pub krabb: PathBuf,
     pub daemon: PathBuf,
+    /// Digest of the host archive, which a lockfile checks before the new host runs.
+    pub digest: String,
     pub plan: Plan,
     pub manifests: BTreeMap<String, Manifest>,
     /// State migrations the staged plugins run when they start, keyed by plugin.
@@ -73,6 +75,9 @@ pub(super) struct Staged {
     pub unlisted: Vec<String>,
     /// Official plugins left as they are because the index could not be read.
     pub unchecked: Vec<String>,
+    /// Official plugins an update from a lockfile leaves as they are, since it does not name
+    /// them; none for any other update.
+    pub unlocked: Option<Vec<String>>,
     keep: bool,
 }
 
@@ -108,6 +113,7 @@ pub(super) fn prepare(
         dir: dir.clone(),
         krabb: PathBuf::new(),
         daemon: PathBuf::new(),
+        digest: String::new(),
         plan: Plan {
             version: version.to_owned(),
             plugins: Vec::new(),
@@ -118,15 +124,19 @@ pub(super) fn prepare(
         migrations: BTreeMap::new(),
         unlisted: Vec::new(),
         unchecked: Vec::new(),
+        unlocked: None,
         keep: false,
     };
 
-    let core = fetch(&dir, &releases::source_at(version, base)?)?;
+    let source = releases::source_at(version, base)?;
+    let core = fetch(&dir, &source)?;
     let unpacked = dir.join("core");
 
     std::fs::create_dir(&unpacked)?;
     unpack(&core, &unpacked)?;
 
+    staged.digest =
+        releases::parts(&source).map(|(_, digest)| digest.to_owned()).unwrap_or_default();
     staged.krabb = binary(&unpacked, "krabb")?;
     staged.daemon = binary(&unpacked, "krabb-daemon")?;
 
@@ -154,6 +164,7 @@ pub(super) fn built(root: &Path, build: &crate::branch::Build) -> Result<Staged,
         dir: dir.clone(),
         krabb: binary(&dir.join("core"), "krabb")?,
         daemon: binary(&dir.join("core"), "krabb-daemon")?,
+        digest: String::new(),
         plan: Plan {
             version: build.version.clone(),
             plugins: Vec::new(),
@@ -164,6 +175,7 @@ pub(super) fn built(root: &Path, build: &crate::branch::Build) -> Result<Staged,
         migrations: BTreeMap::new(),
         unlisted: Vec::new(),
         unchecked: Vec::new(),
+        unlocked: None,
         keep: false,
     };
 
@@ -298,24 +310,92 @@ pub(super) fn plugins(
             continue;
         }
 
-        let archive = index::pull(published, id, &choice, &staged.dir)?;
-        let digest = choice.artifact.sha256.clone();
         let version = &choice.release.version;
         let pin = (pinned_prerelease && !releases::stable(version)).then(|| version.clone());
-        let manifest = inspect_plugin(id, &archive, &digest)?;
-        let file = archive.file_name().map(|name| name.to_string_lossy().into_owned());
 
-        staged.manifests.insert(id.clone(), manifest);
-        staged.plan.plugins.push(Artifact {
-            id: id.clone(),
-            file: file.unwrap_or_default(),
-            sha256: digest,
-            pin,
-            built: false,
-        });
+        add(staged, published, id, &choice, pin)?;
     }
 
     save(staged)
+}
+
+/// Downloads CHOICE of plugin ID, verifies it, and adds it to the staged update.
+fn add(
+    staged: &mut Staged,
+    published: &index::Index,
+    id: &str,
+    choice: &index::Choice<'_>,
+    pin: Option<String>,
+) -> Result<(), PluginError> {
+    let archive = index::pull(published, id, choice, &staged.dir)?;
+    let digest = choice.artifact.sha256.clone();
+    let manifest = inspect_plugin(id, &archive, &digest)?;
+    let file = archive.file_name().map(|name| name.to_string_lossy().into_owned());
+
+    staged.manifests.insert(id.to_owned(), manifest);
+    staged.plan.plugins.push(Artifact {
+        id: id.to_owned(),
+        file: file.unwrap_or_default(),
+        sha256: digest,
+        pin,
+        built: false,
+    });
+
+    Ok(())
+}
+
+/// Stages exactly the plugin versions LOCKFILE names, newer or older than the installed ones,
+/// and leaves every other plugin as it is while the downloaded host can load it.
+pub(super) fn locked(
+    staged: &mut Staged,
+    lock: &Lock,
+    inspection: &Inspection,
+    lockfile: &lockfile::Lockfile,
+    prereleases: bool,
+    load: &dyn Fn() -> Result<std::sync::Arc<index::Index>, PluginError>,
+) -> Result<(), PluginError> {
+    let protocol = inspection.protocol.unwrap_or(Protocol::CURRENT);
+    let host = index::Host { protocol, version: &inspection.version };
+    let mut unlocked = Vec::new();
+    let mut published = None;
+
+    for (id, entry) in &lock.plugins {
+        let official = index::official(entry);
+        let named = official.and_then(|(_, pin)| Some((pin, lockfile.plugins.get(id)?)));
+
+        let Some((pin, release)) = named else {
+            if official.is_some() {
+                unlocked.push(id.clone());
+            }
+
+            continue;
+        };
+
+        let rebuilt = crate::branch::plugin(&entry.source).is_some();
+
+        if !rebuilt && release.version == entry.version && protocol.compatible(entry.protocol) {
+            continue;
+        }
+
+        let published = match &published {
+            Some(index) => index,
+            None => published.insert(load()?),
+        };
+
+        let choice = index::select(published, id, Some(&release.version), host)?;
+
+        release.verify(id, &choice.artifact.sha256)?;
+
+        // A pin moves with the plugin, and a pre-release needs one on the stable channel.
+        let pinned = pin.is_some() || (!prereleases && !releases::stable(&release.version));
+
+        add(staged, published, id, &choice, pinned.then(|| release.version.clone()))?;
+    }
+
+    staged.unlocked = Some(unlocked);
+
+    save(staged)?;
+    loadable(staged, lock, inspection)
 }
 
 pub(super) fn save(staged: &Staged) -> Result<(), PluginError> {
@@ -353,9 +433,8 @@ pub(super) fn readable(root: &Path, staged: &mut Staged, lock: &Lock) -> Result<
     Ok(())
 }
 
-/// Rejects installed plugins that the branch build did not make and the new host cannot load,
-/// before
-/// anything is replaced.
+/// Rejects installed plugins that a branch build or a lockfile does not replace and the new host
+/// cannot load, before anything is replaced.
 pub(super) fn loadable(
     staged: &Staged,
     lock: &Lock,

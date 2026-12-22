@@ -535,6 +535,8 @@ A new conversation it starts begins after its current reply.
 ```sh
 krabb update [<version>|--stable|--unstable] [-y|--yes]
 krabb update --rollback [-y|--yes]
+krabb update --write-lockfile <FILE>
+krabb update --lockfile <FILE> [-y|--yes]
 krabb update --check
 krabb update --pause|--resume|--snooze <DURATION>
 ```
@@ -556,6 +558,27 @@ the newest one unless a version is given.
   reinstall.
 
 See [Release Channels](workflows.md#release-channels).
+
+### Lockfiles
+
+A lockfile names one version of Krabb and of each official plugin, with the digest of every
+published archive. Use it to move several machines to the set you tested on one of them.
+
+```sh
+krabb update --write-lockfile krabb.lock    # on the machine you tested
+krabb update --lockfile krabb.lock          # on every other machine
+```
+
+- The file holds no settings, secrets, or paths, so you can commit it and share it. It works on
+  every system Krabb publishes builds for.
+- An update from a lockfile installs exactly the versions it names, older plugin versions
+  included. It fails before changing anything when a published archive has another digest.
+- It still previews, asks, keeps a recovery point, and only moves Krabb itself forward.
+- Plugins the file does not name stay as they are, and so do plugins from a local build, a
+  link, or your own source. Plugins it names that are not installed are not added.
+- A Krabb built from a branch or managed by a package manager refuses the update.
+- Later updates follow your settings again. To keep the set, turn off
+  [plugin and scheduled updates](configuration.md#scheduled-updates).
 
 ### Checks And Scheduled Updates
 
