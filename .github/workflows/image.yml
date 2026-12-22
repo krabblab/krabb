@@ -2,11 +2,11 @@ name: Image
 
 # Builds the Krabb container image, tests it, and optionally publishes it with its Helm chart.
 # Called by Main with the binaries its Build job produced, and by Release with the archives
-# it published. It sets no permissions of its own, so each caller's grant applies, and
-# callers grant `packages: write` only when they publish: a pull request's code never runs
-# with it. Every run tests the image the way people run it: from Compose, as a non-root user
-# on a read-only root, healthy, and stopping cleanly. Runs that publish or start from a
-# release also build it twice from scratch, which must give the same image.
+# it published. It sets no permissions of its own, so each caller's grant applies. Only the
+# steps that publish get the token, so the code of a pull request never sees it. Every run
+# tests the image the way people run it: from Compose, as a non-root user on a read-only
+# root, healthy, and stopping cleanly. Runs that publish or start from a release also build
+# it twice from scratch, which must give the same image.
 on:
   workflow_call:
     inputs:

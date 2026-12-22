@@ -153,22 +153,11 @@ jobs:
 
           exit 1
 
-  # Pull requests test the image without any right to publish it.
+  # Every run tests the image. Pushes to main and next then publish it under the branch's name.
+  # Nothing else signs in to a registry, and a fork's token cannot write whatever this grants.
   image:
     name: Image
     needs: build
-    if: github.event_name != 'push'
-    uses: ./.github/workflows/image.yml
-
-    with:
-      source: build
-      artifact: krabb-build-*
-
-  # Pushes to main and next publish their image under the branch's name, after the same test.
-  publish-image:
-    name: Publish Image
-    needs: build
-    if: github.event_name == 'push'
 
     permissions:
       contents: read
@@ -179,10 +168,10 @@ jobs:
     with:
       source: build
       artifact: krabb-build-*
-      publish: true
+      publish: ${{ github.event_name == 'push' }}
 
     secrets:
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+      DOCKERHUB_TOKEN: ${{ github.event_name == 'push' && secrets.DOCKERHUB_TOKEN || '' }}
 
   integration:
     name: Integration
