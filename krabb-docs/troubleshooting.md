@@ -10,6 +10,7 @@ Use these checks to diagnose installation, channel, tool, and provider problems.
 - [Provider Errors](#provider-errors)
 - [Stale State](#stale-state)
 - [A Failed Update](#a-failed-update)
+- [Crash Reports](#crash-reports)
 - [Report A Bug](#report-a-bug)
 
 ## Check The Installation
@@ -156,6 +157,19 @@ old data.
 
 > [!WARNING]
 > Do not delete `.migration`.
+
+## Crash Reports
+
+When Krabb or one of its plugins fails with an internal error, it saves a report in
+`logs/crashes/` in the [state folder](storage.md), and prints where. The newest 10 stay.
+
+- **Nothing is sent.** A report leaves your computer only when you share it, on its own or in
+  a `krabb doctor --bundle` file.
+- **It says where Krabb failed, not on what.** It holds the version, system, program, place in
+  the code, and the functions that led there. An error message appears only when it is fixed
+  text or numbers, since others can quote a conversation or a credential.
+- A process the system ends, such as when memory runs out, leaves no report.
+- An administrator's commands on a system install leave none either, since they keep no log files.
 
 ## Report A Bug
 

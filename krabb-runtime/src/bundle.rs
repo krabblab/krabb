@@ -24,6 +24,9 @@ pub(crate) const LIMIT: usize = 10 * 1024 * 1024;
 /// How much of the end of each log file a bundle starts from, before it trims to `LIMIT`.
 const TAIL: u64 = 2 * 1024 * 1024;
 
+/// The largest crash report a bundle takes, far above what a backtrace needs.
+const CRASH: u64 = 512 * 1024;
+
 /// The settings, by the last part of their name, a bundle shows as they are; others show only
 /// that they are set, since names, IDs, and addresses can identify people.
 const SHOWN: &[&str] =
@@ -41,6 +44,10 @@ pub(crate) async fn write(root: &Path, path: &Path) -> Result<Value, Error> {
 
     // Secrets and the home folder's path can appear anywhere, such as in a start failure.
     let mut bundle = scrub(&collect(root, runtime.as_ref())?);
+
+    // Added after, since redaction would cut function names such as `token::refresh`.
+    bundle["crashes"] = crashes(root);
+
     let text = fit(&mut bundle)?;
 
     krabb_file::save(path, text.as_bytes())?;
@@ -203,6 +210,30 @@ fn deliveries(store: &state::Store) -> Value {
     let dead = store.dead.iter().map(|delivery| entry(delivery, true));
 
     outbox.chain(dead).collect()
+}
+
+/// The saved crash reports, oldest first, which hold no data by construction.
+fn crashes(root: &Path) -> Value {
+    let folder = krabb_log::crash::folder(krabb_file::Layout::of(root).state());
+
+    let mut files = fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
+        .collect::<Vec<_>>();
+
+    files.sort();
+
+    files
+        .iter()
+        .filter_map(|path| {
+            let bytes = krabb_file::load(path, CRASH).ok()??;
+
+            serde_json::from_slice::<Value>(&bytes).ok()
+        })
+        .collect()
 }
 
 /// The end of each log file, redacted line by line, newest file last.

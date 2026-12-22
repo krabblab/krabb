@@ -318,6 +318,7 @@ report.
 | Installed plugin versions, and what a running daemon loaded or failed to start. | Message text. |
 | Each task and delivery, by ID and status. | |
 | The end of the logs. | |
+| Saved [crash reports](troubleshooting.md#crash-reports). | |
 
 - Its health is `healthy` only when the local checks pass and the running daemon started
   every plugin. Otherwise it is `degraded`, with each reason.

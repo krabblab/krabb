@@ -2,8 +2,12 @@
 
 use super::*;
 
+type Hook = Arc<dyn Fn(&std::panic::PanicHookInfo<'_>) + Send + Sync>;
+
 pub(super) struct TerminalGuard {
     output: File,
+    /// The panic hook from before, which also saves crash reports.
+    previous: Hook,
 }
 
 impl TerminalGuard {
@@ -31,7 +35,8 @@ impl TerminalGuard {
         }
 
         let tui_thread = thread::current().id();
-        let previous = std::panic::take_hook();
+        let previous = Hook::from(std::panic::take_hook());
+        let report = Arc::clone(&previous);
 
         std::panic::set_hook(Box::new(move |info| {
             let tui = thread::current().id() == tui_thread;
@@ -40,14 +45,14 @@ impl TerminalGuard {
                 leave(&restore);
             }
 
-            previous(info);
+            report(info);
 
             if tui {
                 eprintln!("{PANICKED}");
             }
         }));
 
-        Ok(Self { output })
+        Ok(Self { output, previous })
     }
 }
 
@@ -57,7 +62,9 @@ impl Drop for TerminalGuard {
             return;
         }
 
-        let _ = std::panic::take_hook();
+        let previous = Arc::clone(&self.previous);
+
+        std::panic::set_hook(Box::new(move |info| previous(info)));
 
         leave(&self.output);
     }
