@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// A message of TEXT that pings nobody: the text is a model's or a tool's, and a name in it
+/// such as `@everyone` must stay a word.
+pub(super) fn quiet(text: &str) -> Value {
+    json!({"content": text, "allowed_mentions": {"parse": []}})
+}
+
 pub(super) async fn send_content(
     client: &reqwest::Client,
     channel: &str,
@@ -24,7 +30,7 @@ pub(super) async fn send_content(
             reqwest::Method::POST,
             format!("{base}/channels/{channel}/messages"),
             token,
-            json!({"content": part}),
+            quiet(&part),
         )
         .await?;
 
@@ -41,7 +47,7 @@ pub(super) async fn send_content(
                             reqwest::Method::POST,
                             format!("{base}/channels/{channel}/messages"),
                             token,
-                            json!({"content": part}),
+                            quiet(&part),
                         )
                         .await?;
 
@@ -89,7 +95,7 @@ pub(super) async fn send_content(
                     reqwest::Method::POST,
                     format!("{base}/channels/{channel}/messages"),
                     token,
-                    json!({"content": text}),
+                    quiet(&text),
                 )
                 .await?;
             }
@@ -132,7 +138,7 @@ async fn upload(
 
     let filename = safe_name(name).unwrap_or_else(|| "attachment.bin".into());
     let part = reqwest::multipart::Part::bytes(bytes).file_name(filename);
-    let payload = json!({"content": caption});
+    let payload = quiet(caption);
 
     let response = client
         .post(format!("{base}/channels/{channel}/messages"))

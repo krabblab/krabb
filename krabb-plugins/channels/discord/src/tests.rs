@@ -257,6 +257,14 @@ fn prepares_channel_operations() {
 }
 
 #[test]
+fn plain_messages_ping_nobody() {
+    let body = super::quiet("@everyone look");
+
+    assert_eq!(body["content"], "@everyone look");
+    assert_eq!(body["allowed_mentions"], json!({"parse": []}));
+}
+
+#[test]
 fn approvals_show_text_literally_without_mentions_and_fit_one_message() {
     let body = approval_request("Note: @everyone *now*\nrm -rf ||x||", None, "a", "d").unwrap();
 

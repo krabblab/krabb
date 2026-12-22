@@ -3,19 +3,28 @@
 use super::*;
 
 /// The old and new line counts of a hunk header such as `@@ -3,2 +3 @@`, where a missing count
-/// is one line.
+/// is one line. Only the exact form Git reads counts: Git skips any other line, so what follows
+/// it would be a file header to Git while it was content here.
 pub(super) fn hunk(line: &str) -> Option<(usize, usize)> {
-    let mut ranges = line.strip_prefix("@@ -")?.split(' ');
+    let (old, rest) = line.strip_prefix("@@ -")?.split_once(" +")?;
+    let (new, _) = rest.split_once(" @@")?;
 
-    let count = |range: &str| match range.split_once(',') {
-        Some((_, count)) => count.parse().ok(),
-        None => range.parse::<usize>().ok().map(|_| 1),
+    Some((count(old)?, count(new)?))
+}
+
+/// The line count of one side of a hunk header, written `start` or `start,count`.
+fn count(range: &str) -> Option<usize> {
+    // A number parser alone would also take a sign, which Git does not.
+    let number = |text: &str| {
+        let digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+
+        digits.then(|| text.parse::<usize>().ok()).flatten()
     };
 
-    let old = count(ranges.next()?)?;
-    let new = count(ranges.next()?.strip_prefix('+')?)?;
-
-    Some((old, new))
+    match range.split_once(',') {
+        Some((start, count)) => number(start).and(number(count)),
+        None => number(range).map(|_| 1),
+    }
 }
 
 /// What a hunk's body still holds after LINE, or none when its counts do not allow LINE, which
