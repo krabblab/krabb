@@ -7,7 +7,8 @@ Semantic Versioning.
 
 ### Fixed
 
-- Service commands on Windows answer in about a second, where Windows on Arm took up to two minutes.
+- Service commands on Windows no longer take up to two minutes on Windows on Arm.
+- Report when the Windows service does not start, instead of saying it started.
 
 ## [0.1.3] - 2026-12-21
 

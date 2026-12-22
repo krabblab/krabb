@@ -16,7 +16,7 @@ pub(crate) use transfer::{MOVED, Moved, during_update, pending, transfer};
 #[cfg(any(target_os = "windows", test))]
 use std::path::{Path, PathBuf};
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(target_os = "windows")]
 use crate::*;
 
 /// The task's name in the person's Task Scheduler library.
@@ -29,7 +29,11 @@ const SHUTDOWN_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How long a start waits for the launcher, so a command right after it finds the service running.
 #[cfg(target_os = "windows")]
-const START_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+const START_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How long a start waits before it asks Task Scheduler again.
+#[cfg(target_os = "windows")]
+const START_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// How long a launcher retries its lock, which a command that checks for one holds for a moment.
 #[cfg(target_os = "windows")]
@@ -77,10 +81,8 @@ fn launcher_path(path: &Path) -> PathBuf {
 /// Whether a launcher for the task at PATH runs, which Task Scheduler may no longer show after
 /// ending the task.
 #[cfg(target_os = "windows")]
-fn launching(path: &Path) -> bool {
-    let folder = path.parent().unwrap_or(Path::new("."));
-
-    matches!(crate::lock_at(folder, LAUNCHER), Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists)
+fn launching(path: &Path) -> std::io::Result<bool> {
+    crate::held(path.parent().unwrap_or(Path::new(".")), LAUNCHER)
 }
 
 /// The launcher beside the daemon at DAEMON.
@@ -379,7 +381,7 @@ pub(crate) fn act(path: &Path, action: ServiceAction) -> Result<(), PluginError>
         );
     }
 
-    let running = state == ServiceState::Active || launching(path);
+    let running = state == ServiceState::Active || launching(path)?;
 
     match action {
         ServiceAction::Start if running => Ok(()),
@@ -389,19 +391,36 @@ pub(crate) fn act(path: &Path, action: ServiceAction) -> Result<(), PluginError>
         ServiceAction::Start | ServiceAction::Restart => {
             let _ = std::fs::remove_file(stop_path(path));
 
-            schtasks(&["/Run", "/TN", TASK], "start the logon task")?;
-
-            let deadline = std::time::Instant::now() + START_WAIT;
-
-            while !launching(path) && std::time::Instant::now() < deadline {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-
-            Ok(())
+            start(path)
         }
 
         ServiceAction::Stop => stop(path),
     }
+}
+
+/// Starts the task at PATH and waits until its launcher runs.
+///
+/// Task Scheduler ignores a start while it still counts the last run, which it does for a moment
+/// after a stop, so the start is asked for again until a launcher holds its lock.
+#[cfg(target_os = "windows")]
+fn start(path: &Path) -> Result<(), PluginError> {
+    let deadline = std::time::Instant::now() + START_WAIT;
+
+    while std::time::Instant::now() < deadline {
+        schtasks(&["/Run", "/TN", TASK], "start the logon task")?;
+
+        let retry = std::time::Instant::now() + START_RETRY;
+
+        while std::time::Instant::now() < retry {
+            if launching(path)? {
+                return Ok(());
+            }
+
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
+    Err("The logon task did not start, so find the cause with `krabb doctor`.".into())
 }
 
 /// Stops the launcher of the task at PATH and the daemon it runs, waiting until the launcher
@@ -415,7 +434,7 @@ fn stop(path: &Path) -> Result<(), PluginError> {
         let deadline = std::time::Instant::now() + STOP_WAIT;
 
         while std::time::Instant::now() < deadline {
-            if !launching(path) {
+            if matches!(launching(path), Ok(false)) {
                 return true;
             }
 
@@ -484,7 +503,7 @@ pub(crate) fn state() -> Result<ServiceState, PluginError> {
         return Ok(ServiceState::NotInstalled);
     }
 
-    Ok(if launching(&crate::service_path()) {
+    Ok(if launching(&crate::service_path())? {
         ServiceState::Active
     } else {
         ServiceState::Inactive
@@ -514,7 +533,7 @@ pub async fn task(saved: PathBuf) -> Result<(), PluginError> {
 
     let _launcher = match crate::lock_at_timeout(folder, LAUNCHER, LAUNCHER_WAIT) {
         Ok(lock) => lock,
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::TimedOut => return Ok(()),
         Err(error) => return Err(error.into()),
     };
 
