@@ -478,13 +478,56 @@ async fn a_message_in_the_open_conversation_is_found_without_switching() {
 fn a_message_too_old_to_load_says_where_to_read_it() {
     let mut app = App { name: "Krabb".into(), ..App::default() };
 
-    app.target = Some(Target { session: "tui-work".into(), message: "gone".into() });
+    app.target = Some(Target { session: "tui-work".into(), message: "gone".into(), cut: false });
     app.restore_session(conversation("tui-work", 3));
 
     let shown = screen(&mut app, 80, 24);
 
     assert!(shown.contains("That message is older than this window shows."), "{shown}");
     assert!(shown.contains("krabb session search"), "{shown}");
+    assert!(app.completed_system_messages.is_empty(), "the notice must not join the conversation");
+}
+
+#[tokio::test]
+async fn a_found_message_keeps_its_place_when_the_window_changes_until_a_key() {
+    let mut app = App { name: "Krabb".into(), ..App::default() };
+
+    app.restore_session(conversation("tui-work", 80));
+    picked(&mut app).await;
+    app.refresh_session(conversation("tui-work", 80));
+
+    for (width, height) in [(80, 24), (12, 24), (60, 16)] {
+        screen(&mut app, width, height);
+
+        let found = app.target_at.as_ref().unwrap();
+        let layout = app.transcript_layout.as_ref().unwrap();
+
+        let row = layout
+            .messages
+            .iter()
+            .find(|message| message.title.end > found.start)
+            .map(|message| message.rows.start);
+
+        assert_eq!(Some(app.transcript_scroll.offset), row, "{width}x{height}");
+    }
+
+    press(&mut app, KeyCode::PageUp).await;
+
+    let offset = app.transcript_scroll.offset;
+
+    screen(&mut app, 60, 16);
+
+    assert_eq!(app.transcript_scroll.offset, offset);
+}
+
+#[test]
+fn a_match_past_the_shown_part_of_a_message_is_said() {
+    let mut app = App { name: "Krabb".into(), ..App::default() };
+
+    app.target = Some(Target { session: "tui-work".into(), message: "m2".into(), cut: true });
+    app.restore_session(conversation("tui-work", 3));
+
+    assert!(app.status.contains("past what this window shows"), "{}", app.status);
 }
 
 #[test]

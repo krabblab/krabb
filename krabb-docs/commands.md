@@ -993,11 +993,11 @@ krabb delivery drop --all [--channel <id>] [--yes]
 ```
 
 - Lists are paginated, and `--json` returns structured state.
-- `session show` displays one transcript, or with `--message` only that message and the few
-  around it.
+- `session show` displays one transcript, or with `--message` only that message, in
+  full, and the few around it.
 - `session search` finds the messages that contain every word, in any order and case, newest
   conversations first. It covers every conversation `session list` shows and prints the command
-  that opens each result. In the TUI, `/search <words>` covers that client's own conversations
+  that opens each result. Commands are left out. In the TUI, `/search <words>` covers that client's own conversations
   and opens the one you choose at the message.
 - Cancellation waits for the turn to stop.
 

@@ -122,6 +122,60 @@ fn an_excerpt_surrounds_the_match_on_one_safe_line() {
 }
 
 #[test]
+fn slashes_and_marks_that_are_not_commands_are_found() {
+    let texts = ["/etc/hosts is wrong", "!wrong again", "/wrong one", "/status wrong"];
+
+    let messages = || {
+        texts
+            .iter()
+            .enumerate()
+            .map(|(index, text)| message(&format!("m{index}"), Role::User, text))
+            .collect::<Vec<_>>()
+    };
+
+    let store = store("search-slash", &[("telegram-7", messages()), ("tui-main", messages())]);
+
+    let chat = search(&store, "wrong", "telegram-").unwrap();
+    let terminal = search(&store, "wrong", "tui-").unwrap();
+
+    assert_eq!(ids(&chat), ["m2", "m1", "m0"]);
+    assert_eq!(ids(&terminal), ["m0"]);
+}
+
+#[test]
+fn an_excerpt_holds_its_match_after_characters_that_grow_in_lowercase() {
+    let text = format!("{}needle", "\u{130}".repeat(300));
+    let store = store("search-growing", &[("tui-main", vec![message("one", Role::User, &text)])]);
+
+    let value = search(&store, "needle", "").unwrap();
+
+    assert!(value["items"][0]["text"].as_str().unwrap().ends_with("needle"), "{value}");
+}
+
+#[test]
+fn a_match_deep_in_a_long_message_is_marked_and_opens_whole() {
+    let text = format!("{}needle", "log ".repeat(6000));
+
+    let store = store(
+        "search-deep",
+        &[(
+            "tui-main",
+            vec![message("long", Role::User, &text), message("two", Role::User, &text)],
+        )],
+    );
+
+    assert_eq!(search(&store, "needle", "").unwrap()["items"][0]["cut"], true);
+    assert_eq!(search(&store, "log", "").unwrap()["items"][0]["cut"], false);
+
+    let part = around(&store.sessions["tui-main"], "long").unwrap();
+    let value = crate::ipc::detail_around(&part, "long");
+    let shown = |index: usize| value["messages"][index]["content"][0]["text"].as_str().unwrap();
+
+    assert_eq!(shown(0), text);
+    assert!(!shown(1).contains("needle"));
+}
+
+#[test]
 fn a_message_opens_with_the_few_around_it() {
     let messages =
         (0..20).map(|index| message(&format!("m{index}"), Role::User, "text")).collect::<Vec<_>>();

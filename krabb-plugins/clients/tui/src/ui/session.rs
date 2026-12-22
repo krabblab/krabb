@@ -622,7 +622,14 @@ impl App {
 
         match messages.iter().position(|message| message.id == target.message) {
             Some(index) => {
-                self.target_at = Some(render_messages(&messages[..index], &self.name).len());
+                let start = render_messages(&messages[..index], &self.name).len();
+
+                self.target_at =
+                    Some(Found { start: self.transcript_trimmed + start, shown: None });
+
+                if target.cut {
+                    self.status = "The match is further down, past what this window shows.".into();
+                }
             }
 
             // The daemon sends only the end of a very long conversation.
@@ -631,7 +638,7 @@ impl App {
                               session search` in another terminal.";
 
                 self.target = None;
-                self.push_system(notice);
+                self.push_control_notice(notice);
             }
         }
     }

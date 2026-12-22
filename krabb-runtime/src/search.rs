@@ -20,6 +20,10 @@ const QUERY: usize = 256;
 const EXCERPT: usize = 160;
 const LEAD: usize = 40;
 
+/// Longest text a person sees whole in the message they open, in bytes. Even with every
+/// character escaped, it fits the frame that carries it.
+pub(crate) const WHOLE: usize = 1024 * 1024;
+
 /// Messages shown on each side of the one a person opens.
 const AROUND: usize = 3;
 
@@ -49,7 +53,9 @@ pub(crate) fn search(store: &Store, query: &str, prefix: &str) -> Result<Value, 
     let mut found = sessions
         .into_iter()
         .flat_map(|session| session.conversation().rev().map(move |message| (session, message)))
-        .filter_map(|(session, message)| Some(result(session, message, excerpt(message, &words)?)));
+        .filter_map(|(session, message)| {
+            Some(result(session, message, &excerpt(session, message, &words)?))
+        });
 
     let items = found.by_ref().take(RESULTS).collect::<Vec<_>>();
     let more = found.next().is_some();
@@ -57,21 +63,29 @@ pub(crate) fn search(store: &Store, query: &str, prefix: &str) -> Result<Value, 
     Ok(json!({"items": items, "more": more}))
 }
 
-fn result(session: &Session, message: &Message, text: String) -> Value {
+/// The part of a message around its first match, and whether a conversation view, which cuts
+/// long texts, leaves the match out.
+struct Excerpt {
+    text: String,
+    cut: bool,
+}
+
+fn result(session: &Session, message: &Message, excerpt: &Excerpt) -> Value {
     json!({
         "session": session.id,
         "message": message.id,
         "role": message.role,
         "archived": session.archived,
         "updated": session.updated,
-        "text": text,
+        "text": excerpt.text,
+        "cut": excerpt.cut,
     })
 }
 
 /// The part of MESSAGE around its first match, or nothing when a word is missing. Commands and
 /// system replies are left out, or a search would find itself.
-fn excerpt(message: &Message, words: &[String]) -> Option<String> {
-    let text = spoken(message)?;
+fn excerpt(session: &Session, message: &Message, words: &[String]) -> Option<Excerpt> {
+    let text = spoken(session, message)?;
     let lower = text.to_lowercase();
 
     if !words.iter().all(|word| lower.contains(word.as_str())) {
@@ -80,8 +94,19 @@ fn excerpt(message: &Message, words: &[String]) -> Option<String> {
 
     let at = words.iter().filter_map(|word| lower.find(word.as_str())).min()?;
 
-    // Lowercasing can change a character's length in bytes, so the match is placed by counting.
-    let start = lower[..at].chars().count().saturating_sub(LEAD);
+    // Lowercasing can change how many bytes and characters one takes, so the match is placed by
+    // walking the original.
+    let mut passed = 0;
+
+    let before = text
+        .chars()
+        .take_while(|character| {
+            passed += character.to_lowercase().map(char::len_utf8).sum::<usize>();
+            passed <= at
+        })
+        .collect::<String>();
+
+    let start = before.chars().count().saturating_sub(LEAD);
     let total = text.chars().count();
 
     // Line breaks and terminal control characters would break the one line a result takes.
@@ -93,15 +118,19 @@ fn excerpt(message: &Message, words: &[String]) -> Option<String> {
         .collect::<String>();
 
     let part = part.split_whitespace().collect::<Vec<_>>().join(" ");
-    let before = if start > 0 { "..." } else { "" };
+    let opening = if start > 0 { "..." } else { "" };
 
-    let after = if start + EXCERPT < total { "..." } else { "" };
+    let ending = if start + EXCERPT < total { "..." } else { "" };
 
-    Some(format!("{before}{part}{after}"))
+    Some(Excerpt {
+        text: format!("{opening}{part}{ending}"),
+        cut: before.len() + words.iter().map(String::len).max().unwrap_or(0) + 3
+            > crate::ipc::DETAIL_LIMIT,
+    })
 }
 
-/// What a person or Krabb said in MESSAGE.
-fn spoken(message: &Message) -> Option<String> {
+/// What a person or Krabb said in MESSAGE, one of SESSION's.
+fn spoken(session: &Session, message: &Message) -> Option<String> {
     let system = message.id.starts_with("tui-system-")
         || message.sender.as_deref() == Some(krabb_core::types::SYSTEM);
 
@@ -119,9 +148,26 @@ fn spoken(message: &Message) -> Option<String> {
         .collect::<Vec<_>>()
         .join("\n");
 
-    let command = message.role == Role::User && text.starts_with(['/', '!']);
+    let command = message.role == Role::User && command(session, &text);
 
     (!command && !text.is_empty()).then_some(text)
+}
+
+/// Whether TEXT was a command in SESSION rather than a message. The terminal has commands of its
+/// own and runs `!` lines in a shell; elsewhere both can start an ordinary message.
+fn command(session: &Session, text: &str) -> bool {
+    if krabb_core::slash::parse(text).is_some() {
+        return true;
+    }
+
+    if !session.id.starts_with("tui-") {
+        return false;
+    }
+
+    let name = text.split_whitespace().next().unwrap_or_default();
+
+    // A path, such as /etc/hosts, has a second slash.
+    text.starts_with('!') || name.strip_prefix('/').is_some_and(|name| !name.contains('/'))
 }
 
 /// SESSION with only the message ID and the few on each side of it.

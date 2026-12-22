@@ -29,6 +29,8 @@ enum Choice {
 pub(super) struct Target {
     pub(super) session: String,
     pub(super) message: String,
+    /// Whether the match sits past the part of the message a conversation shows.
+    pub(super) cut: bool,
 }
 
 /// A list of PROVIDER's models that starts on CURRENT and completes the command PREFIX.
@@ -575,7 +577,8 @@ fn found(value: &serde_json::Value, query: &str) -> Menu {
             let name = session_display_name(&session).to_owned();
             let speaker = if item["role"] == "user" { "You: " } else { "" };
 
-            let target = Target { session, message: word(&item["message"]) };
+            let target =
+                Target { session, message: word(&item["message"]), cut: item["cut"] == true };
 
             entry(name, format!("{speaker}{}", word(&item["text"])), Choice::Show(target))
         })

@@ -157,7 +157,14 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
 
     app.transcript_scroll.set_extent(total_rows, transcript_height);
 
-    if let Some(at) = app.target_at.take() {
+    let size = (transcript_area.width, transcript_area.height);
+
+    // A resize wraps the rows again, so the message moves until the person does something else.
+    if let Some(found) = app.target_at.as_mut().filter(|found| {
+        found.shown.is_none() || (app.target.is_some() && found.shown != Some(size))
+    }) {
+        let at = found.start.saturating_sub(app.transcript_trimmed);
+
         let row = layout
             .messages
             .iter()
@@ -165,6 +172,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             .map_or(0, |message| message.rows.start);
 
         app.transcript_scroll.show_from(row);
+        found.shown = Some(size);
     }
 
     let start = app.transcript_scroll.offset;

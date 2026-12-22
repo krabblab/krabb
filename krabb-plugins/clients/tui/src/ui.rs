@@ -377,9 +377,9 @@ struct App {
     /// What is left to set up, shown in an empty conversation unless the person hid it.
     checklist: Vec<crate::settings::Step>,
     checklist_hidden: bool,
-    /// The message a search opened, and where it starts in the transcript once that is loaded.
+    /// The message a search opened, and its place once its conversation is loaded.
     target: Option<menu::Target>,
-    target_at: Option<usize>,
+    target_at: Option<Found>,
     /// The notice that no provider is installed, shown while the conversation is empty.
     startup_notice: String,
     /// The provider this terminal started with when it was not installed.
@@ -559,6 +559,13 @@ impl ScrollState {
     fn max_offset(&self) -> usize {
         self.content_rows.saturating_sub(self.viewport_rows)
     }
+}
+
+/// Where a found message starts, counted from the start of the untrimmed transcript, and the
+/// size it was last brought into view at.
+struct Found {
+    start: usize,
+    shown: Option<(u16, u16)>,
 }
 
 struct PendingInteraction {

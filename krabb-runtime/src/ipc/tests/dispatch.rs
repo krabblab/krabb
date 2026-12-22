@@ -1034,6 +1034,59 @@ fn session_lists_show_conversations_but_not_work_sessions() {
 }
 
 #[test]
+fn a_search_stays_in_its_prefix_and_opens_each_message_it_finds() {
+    let state = state_at("-search");
+
+    {
+        let mut sessions = state.sessions.lock().unwrap();
+
+        for id in ["tui-main", "telegram-7"] {
+            sessions.create(id, "model").unwrap();
+
+            for index in 0..9 {
+                let message = Message {
+                    id: format!("m{index}"),
+                    session: id.into(),
+                    role: Role::User,
+                    sender: None,
+                    content: vec![Content::Text { text: format!("note {index}") }],
+                };
+
+                sessions.append(id, message).unwrap();
+            }
+        }
+    }
+
+    let call = |method: &str, params: serde_json::Value| {
+        dispatch(&IpcRequest::call(1, "secret", method, params), &state)
+    };
+
+    let result =
+        |method: &str, params: serde_json::Value| call(method, params).unwrap().result.unwrap();
+
+    let own = result("session.search", json!({"query": "note 4", "prefix": "tui-"}));
+    let every = result("session.search", json!({"query": "note 4"}));
+
+    assert_eq!(own["items"].as_array().unwrap().len(), 1);
+    assert_eq!(own["items"][0]["session"], "tui-main");
+    assert_eq!(every["items"].as_array().unwrap().len(), 2);
+
+    let shown = result("session.get", json!({"id": "tui-main", "message": "m4"}));
+
+    let ids = shown["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].as_str().unwrap())
+        .collect::<Vec<_>>();
+
+    assert_eq!(ids, ["m1", "m2", "m3", "m4", "m5", "m6", "m7"]);
+
+    assert!(call("session.search", json!({"query": " "})).is_err());
+    assert!(call("session.get", json!({"id": "tui-main", "message": "gone"})).is_err());
+}
+
+#[test]
 fn bounds_session_list_payloads() {
     let state = state_at("-large");
 

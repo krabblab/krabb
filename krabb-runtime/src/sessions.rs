@@ -577,7 +577,7 @@ fn shown(store: &state::Store, args: &crate::cli::SessionShow) -> Result<Value, 
 
     let part = crate::search::around(session, message).ok_or("Message was not found.")?;
 
-    Ok(ipc::detail(&part))
+    Ok(ipc::detail_around(&part, message))
 }
 
 pub(crate) fn session_text(value: &serde_json::Value) -> String {
@@ -623,5 +623,6 @@ pub(crate) fn session_text(value: &serde_json::Value) -> String {
         lines.push(format_tree_list(&entries));
     }
 
-    lines.join("\n")
+    // Anyone in a chat can write escape sequences, and none may reach this terminal.
+    terminal::printable(&lines.join("\n"))
 }

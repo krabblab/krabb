@@ -385,6 +385,11 @@ where
         lines.push(format!("Open it with /session switch {name}"));
     }
 
+    if value["more"] == true {
+        lines.push(String::new());
+        lines.push("Only the newest are shown, so add a word to narrow it.".into());
+    }
+
     lines.join("\n")
 }
 
