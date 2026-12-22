@@ -87,7 +87,9 @@ where
         );
 
         if let Some(events) = &engine_events {
-            let _ = events.send(EngineEvent::ProviderMissing(message));
+            let provider = plugin.clone();
+
+            let _ = events.send(EngineEvent::ProviderMissing { provider, notice: message });
         } else {
             output.write_all(format!("{message}\n> ").as_bytes()).await?;
         }
@@ -314,7 +316,8 @@ where
 
             if line == "/setup" || line.starts_with("/setup ") {
                 let command = line.strip_prefix("/setup").unwrap_or_default().trim();
-                let text = settings::setup_command(home.clone(), command, host).await;
+                let missing = (!model_plugin_available).then_some(plugin.as_str());
+                let text = settings::setup_command(home.clone(), command, missing, host).await;
 
                 output.write_all(text.as_bytes()).await?;
                 output.flush().await?;

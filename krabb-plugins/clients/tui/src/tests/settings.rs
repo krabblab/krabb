@@ -15,7 +15,7 @@ fn report() -> serde_json::Value {
 
 #[tokio::test]
 async fn setup_lists_each_step_with_the_command_that_completes_it() {
-    let text = setup_command("home".into(), "", |_, method, _| async move {
+    let text = setup_command("home".into(), "", None, |_, method, _| async move {
         assert_eq!(method, "settings.read");
 
         Ok(report())
@@ -102,14 +102,14 @@ async fn a_new_model_reaches_this_conversation_only_when_its_provider_matches() 
 
 #[tokio::test]
 async fn settings_say_what_to_do_when_the_daemon_is_stopped_or_older() {
-    let older = setup_command("home".into(), "", |_, _, _| async {
+    let older = setup_command("home".into(), "", None, |_, _, _| async {
         Err(krabb_core::Error::Denied("Method not found.".into()))
     })
     .await;
 
     assert!(older.contains("Update it with `krabb update`."), "{older}");
 
-    let stopped = setup_command("home".into(), "", |_, _, _| async {
+    let stopped = setup_command("home".into(), "", None, |_, _, _| async {
         Err(krabb_core::Error::Io(std::io::ErrorKind::ConnectionRefused.into()))
     })
     .await;

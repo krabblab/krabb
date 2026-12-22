@@ -201,7 +201,10 @@ enum EngineEvent {
     RequestFailed(String),
     SystemNotice(String),
     /// The notice at the start that no provider is installed, which the setup list also says.
-    ProviderMissing(String),
+    ProviderMissing {
+        provider: String,
+        notice: String,
+    },
     /// An approval the daemon issued: its ID, what it runs in one line, and the notice to show.
     Approval {
         id: String,

@@ -9,10 +9,12 @@ pub(super) const FORMS: &[(&str, &str)] = &[
     ("/settings model <model>", "Set the model new conversations use."),
     ("/settings provider <provider>", "Set the provider new conversations use."),
     ("/settings access <preset>", "Set how much Krabb may do without asking."),
+    ("/settings access <preset> confirm", "Accept the risk of a more open preset."),
     ("/settings channel <channel> owner <sender>", "Set who owns Krabb in a channel."),
     ("/settings channel <channel> allow <chat>", "Let Krabb answer in a group chat."),
     ("/settings channel <channel> remove <chat>", "Stop Krabb answering in a group chat."),
     ("/settings channel <channel> model <model>", "Set the model a channel uses."),
+    ("/settings channel <channel> model inherit", "Use the default model in a channel again."),
 ];
 
 /// One thing a new Krabb needs, whether it is done, and the shell command that does it.
@@ -24,7 +26,20 @@ pub(super) struct Step {
 }
 
 /// The setup steps in a `settings.read` reply; empty when a daemon sent none.
-pub(super) fn steps(value: &Value) -> Vec<Step> {
+///
+/// The terminal keeps the provider it started with, so one that was MISSING then still fails
+/// after another is installed. The chat step says so, or the first message would not work.
+pub(super) fn steps(value: &Value, missing: Option<&str>) -> Vec<Step> {
+    let provider = value["provider"].as_str().unwrap_or_default();
+
+    let ready = value["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|step| step["name"] == "provider" && step["done"] == true);
+
+    let restart = ready && missing.is_some_and(|missing| missing != provider);
+
     let items = value["steps"].as_array().map(Vec::as_slice).unwrap_or_default();
 
     items
@@ -32,7 +47,13 @@ pub(super) fn steps(value: &Value) -> Vec<Step> {
         .filter_map(|item| {
             Some(Step {
                 done: item["done"].as_bool()?,
-                text: item["text"].as_str()?.to_owned(),
+                text: if restart && item["name"] == "chat" {
+                    format!(
+                        "First chat: leave with /quit and run `krabb tui` again to use {provider}."
+                    )
+                } else {
+                    item["text"].as_str()?.to_owned()
+                },
                 next: item["next"].as_str().map(str::to_owned),
             })
         })
@@ -69,7 +90,12 @@ pub(super) fn unavailable(error: &krabb_core::Error) -> String {
     }
 }
 
-pub(super) async fn setup_command<C, F>(home: String, command: &str, host: C) -> String
+pub(super) async fn setup_command<C, F>(
+    home: String,
+    command: &str,
+    missing: Option<&str>,
+    host: C,
+) -> String
 where
     C: Fn(String, String, Value) -> F,
     F: Future<Output = krabb_core::Result<Value>>,
@@ -83,7 +109,7 @@ where
         Err(error) => return format!("{}\n> ", unavailable(&error)),
     };
 
-    let steps = steps(&value);
+    let steps = steps(&value, missing);
     let mut lines = checklist(&steps);
 
     if steps.iter().all(|step| step.done) {

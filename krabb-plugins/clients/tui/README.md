@@ -207,7 +207,7 @@ Workspace tools stay confined to the active session workspace.
 ## Setup And Settings
 
 A new Krabb lists what is left to set up in an empty conversation: a provider, a channel, and
-a first chat. Each step names the command that completes it, and the list goes away once all
+a first chat. Each step says how to complete it, and the list goes away once all
 three are done. `/setup` shows it any time, and `/setup hide` keeps it out of empty
 conversations.
 

@@ -6,7 +6,7 @@
 use super::*;
 
 use crate::access::command as access;
-use crate::access::{Preset, Role};
+use crate::access::{Files, Grant, Preset, Role};
 use crate::{ChannelConfig, Config, PluginError, sentence};
 
 /// Who wrote a message, apart from the access roles this module also names.
@@ -17,6 +17,12 @@ const ID_LIMIT: usize = 256;
 
 /// Chats one channel may list, so the menu and the configuration stay readable.
 const CHATS: usize = 256;
+
+/// The model name that makes a channel follow the default again, as `krabb session model` has it.
+const INHERIT: &str = "inherit";
+
+/// A provider and model that a channel or client chose for itself.
+type Scope<'a> = (Option<&'a str>, Option<&'a str>);
 
 const RESTART: &str = "It applies after the daemon restarts, for example with `krabb service \
                        restart`.";
@@ -81,17 +87,21 @@ async fn report(state: &State) -> Result<Value, PluginError> {
         let loaded = state.plugins.get(id).await.is_some();
         let policy = config.channels.get(id).cloned().unwrap_or_default();
 
+        let scope = (policy.provider.as_deref(), policy.model.as_deref());
+
         let variables = lock.plugins.get(id).map(|entry| entry.variables.as_slice());
 
         let secrets = variables
             .unwrap_or_default()
             .iter()
             .map(|name| {
-                let set = secrets
-                    .as_ref()
-                    .map(|saved| saved.get(name).is_some_and(|value| !value.is_empty()));
+                let state = match &secrets {
+                    Some(saved) if saved.get(name).is_some_and(|value| !value.is_empty()) => "set",
+                    Some(_) => "not set",
+                    None => "unknown",
+                };
 
-                json!({"name": name, "set": set})
+                json!({"name": name, "state": state})
             })
             .collect::<Vec<_>>();
 
@@ -102,6 +112,8 @@ async fn report(state: &State) -> Result<Value, PluginError> {
         channels.push(json!({
             "id": id,
             "running": loaded,
+            "provider": crate::selection::current(&config, scope, (None, None)).0,
+            "own_provider": policy.provider.is_some(),
             "owner": policy.owner,
             "allow": policy.allow,
             "model": policy.model,
@@ -123,11 +135,14 @@ async fn report(state: &State) -> Result<Value, PluginError> {
         })
         .collect::<Vec<_>>();
 
+    let owner = crate::access::layered(&config, Role::Owner, None);
+
     let mut value = json!({
         "provider": provider,
         "model": model,
         "providers": with("model"),
-        "preset": config.preset,
+        "preset": (!owner.legacy).then_some(owner.preset),
+        "access": granted(&owner),
         "presets": presets,
         "channels": channels,
         "restart": pending(&state.config, &config),
@@ -143,7 +158,27 @@ async fn report(state: &State) -> Result<Value, PluginError> {
     Ok(value)
 }
 
-/// Whether a person has had an answer in any conversation. Commands do not count.
+/// What the owner may do, with any rights beyond the ones their preset gives.
+fn granted(owner: &Grant) -> String {
+    if owner.legacy {
+        return "not set".into();
+    }
+
+    let mut text = owner.preset.to_string();
+
+    if owner.elevation != owner.preset.elevation() {
+        text.push_str(&format!(", with admin level {}", owner.elevation));
+    }
+
+    if owner.files == Some(Files::System) && owner.preset != Preset::Unrestricted {
+        text.push_str(", with files on the whole machine");
+    }
+
+    text
+}
+
+/// Whether a person has had an answer in any conversation. Commands do not count, and neither
+/// does a failure, which is saved as a system reply.
 fn chatted(state: &State) -> Result<bool, PluginError> {
     let store = state.sessions.lock().map_err(lock)?;
 
@@ -154,10 +189,25 @@ fn chatted(state: &State) -> Result<bool, PluginError> {
             })
     };
 
-    Ok(store.sessions.values().filter(|session| !session.is_work()).any(|session| {
-        let mut messages = session.messages.iter().skip_while(|message| !asked(message));
+    let system = |message: &Message| {
+        message.id.starts_with("tui-system-")
+            || message.sender.as_deref() == Some(krabb_core::types::SYSTEM)
+    };
 
-        messages.any(|message| message.role == Speaker::Assistant)
+    Ok(store.sessions.values().filter(|session| !session.is_work()).any(|session| {
+        let mut waiting = false;
+
+        session.messages.iter().any(|message| {
+            match message.role {
+                Speaker::User => waiting = asked(message),
+                Speaker::Assistant if waiting && !system(message) => return true,
+                Speaker::Assistant => waiting = false,
+
+                _ => {}
+            }
+
+            false
+        })
     }))
 }
 
@@ -201,7 +251,7 @@ fn channel_step(installed: &[String], running: &[String]) -> Value {
 
 fn chat_step(done: bool) -> Value {
     let text = if done {
-        "First chat: done."
+        "First chat: Krabb has answered you."
     } else {
         "First chat: type a message below and press Enter."
     };
@@ -220,7 +270,13 @@ fn pending(running: &Config, saved: &Config) -> bool {
             channel.model = None;
         }
 
-        json!([config.preset, config.roles, channels])
+        let clients = config
+            .clients
+            .iter()
+            .map(|(id, client)| json!([id, client.preset, client.roles]))
+            .collect::<Vec<_>>();
+
+        json!([config.preset, config.roles, channels, clients])
     };
 
     view(running) != view(saved)
@@ -231,11 +287,9 @@ fn overview(value: &Value) -> String {
 
     let mut lines = vec![
         "Settings".to_owned(),
-        format!("Model: {} with {}.", word(&value["provider"]), word(&value["model"])),
-        match value["preset"].as_str() {
-            Some(preset) => format!("Access: {preset}."),
-            None => "Access: no preset is set.".into(),
-        },
+        format!("Model: {}.", word(&value["model"])),
+        format!("Provider: {}.", word(&value["provider"])),
+        format!("Access: {}.", word(&value["access"])),
     ];
 
     let channels = value["channels"].as_array().map(Vec::as_slice).unwrap_or_default();
@@ -270,14 +324,12 @@ fn overview(value: &Value) -> String {
             lines.push(format!("Model: {model}."));
         }
 
-        for secret in channel["secrets"].as_array().into_iter().flatten() {
-            let state = match secret["set"].as_bool() {
-                Some(true) => "set",
-                Some(false) => "not set",
-                None => "unknown",
-            };
+        if channel["own_provider"] == true {
+            lines.push(format!("Provider: {}.", word(&channel["provider"])));
+        }
 
-            lines.push(format!("{}: {state}.", word(&secret["name"])));
+        for secret in channel["secrets"].as_array().into_iter().flatten() {
+            lines.push(format!("{}: {}.", word(&secret["name"]), word(&secret["state"])));
         }
     }
 
@@ -289,23 +341,21 @@ fn overview(value: &Value) -> String {
         lines.push(String::new());
     }
 
-    lines.push("Change them with `/settings model`, `access`, or `channel`.".into());
-    lines.push("See every form with `/settings help`.".into());
+    lines.push("Change them with `/settings`.".into());
+    lines.push("See every command with `/settings help`.".into());
     lines.join("\n")
 }
 
 /// Sets the default model of new conversations, which the running daemon uses at once.
 fn model(state: &State, value: &str) -> Result<Value, PluginError> {
     identifier(value, "model")?;
+    selectable(&crate::load_config_at(&state.home)?, (None, None))?;
 
     let config = crate::save_setting(&state.home, "model", value.into())?;
     let (provider, used) = applied(state, &config)?;
 
     if used != value {
-        return saved(format!(
-            "Saved model {value}, but KRABB_MODEL makes Krabb use {used} instead.\nUnset it to use \
-             the saved model."
-        ));
+        return saved(outranked(value, &used));
     }
 
     Ok(json!({
@@ -313,6 +363,30 @@ fn model(state: &State, value: &str) -> Result<Value, PluginError> {
         "provider": provider,
         "text": format!("New conversations use {value} from {provider}."),
     }))
+}
+
+/// Refuses a model for SCOPE while the environment picks another provider than the saved one,
+/// since it would be saved beside a provider that does not have it.
+fn selectable(config: &Config, scope: Scope<'_>) -> Result<(), PluginError> {
+    let own = crate::selection::resolve(config, scope, (None, None), (None, None)).0;
+    let used = crate::selection::current(config, scope, (None, None)).0;
+
+    if own == used {
+        return Ok(());
+    }
+
+    Err(format!(
+        "KRABB_MODEL_PLUGIN makes Krabb use {used} instead of {own}.\nUnset it before you choose a \
+         model."
+    )
+    .into())
+}
+
+fn outranked(model: &str, used: &str) -> String {
+    format!(
+        "Saved model {model}, but KRABB_MODEL makes Krabb use {used} instead.\nUnset it to use the \
+         saved model."
+    )
 }
 
 /// Sets the default provider, whose own default model replaces the previous provider's.
@@ -328,8 +402,26 @@ fn provider(state: &State, value: &str) -> Result<Value, PluginError> {
         return saved(format!("Krabb already uses {value}."));
     }
 
-    // The model goes first: one the new provider does not know must never be saved beside it.
+    // Models go first: one the new provider does not know must never be saved beside it. That
+    // includes the ones channels and clients chose while they follow the default provider.
     crate::save_setting(&state.home, "model", "default".into())?;
+
+    let channels = current
+        .channels
+        .iter()
+        .map(|(id, policy)| ("channels", id, policy.model.is_some() && policy.provider.is_none()));
+
+    let clients = current
+        .clients
+        .iter()
+        .map(|(id, client)| ("clients", id, client.model.is_some() && client.provider.is_none()));
+
+    let mut reset = Vec::new();
+
+    for (section, id, _) in channels.chain(clients).filter(|(_, _, stale)| *stale) {
+        crate::clear_setting(&state.home, &format!("{section}.{id}.model"))?;
+        reset.push(id.as_str());
+    }
 
     let config = crate::save_setting(&state.home, "provider", value.into())?;
     let (used, _) = applied(state, &config)?;
@@ -341,10 +433,19 @@ fn provider(state: &State, value: &str) -> Result<Value, PluginError> {
         ));
     }
 
-    saved(format!(
-        "Channels now use {value} with its default model.\nThe terminal uses it the next time you \
+    let mut text = format!(
+        "Krabb now uses {value} with its default model.\nThe terminal uses it the next time you \
          run `krabb tui`."
-    ))
+    );
+
+    if !reset.is_empty() {
+        text.push_str(&format!(
+            "\nThe model chosen for {} belonged to the previous provider, so it is reset.",
+            reset.join(", ")
+        ));
+    }
+
+    saved(text)
 }
 
 /// Puts CONFIG's selection in use and returns the provider and model it resolves to.
@@ -365,21 +466,36 @@ fn preset(state: &State, value: &str, confirmed: bool) -> Result<Value, PluginEr
         }));
     }
 
+    let owner = |config: &Config| crate::access::layered(config, Role::Owner, None);
+
+    let before = owner(&crate::load_config_at(&state.home)?);
     let config = access::choose(&state.home, preset)?;
+    let after = owner(&config);
+
     let mut text = format!("Access is now {preset}.\n{RESTART}");
 
-    // The terminal's own preset wins over this one, which would otherwise look ignored.
-    let own = access::here(&config, krabb_core::client::TUI)
-        .into_iter()
-        .find(|grant| grant.role == Role::Owner)
-        .map(|grant| grant.preset)
-        .filter(|own| *own != preset);
-
-    if let Some(own) = own {
+    if before.elevation > after.elevation {
         text.push_str(&format!(
-            "\nThe terminal keeps its own preset, {own}.\nChange it with `krabb access set tui \
-             owner {preset}`."
+            "\nThe owner's admin level goes from {} to {}.",
+            before.elevation, after.elevation
         ));
+    }
+
+    // A place with its own access wins over this choice, which would otherwise look ignored.
+    for (place, grants) in access::configured(&config) {
+        let own = grants.iter().find(|grant| grant.role == Role::Owner).filter(|own| {
+            (own.preset, own.elevation, own.files) != (after.preset, after.elevation, after.files)
+        });
+
+        if let Some(own) = own.filter(|_| place != "global") {
+            let id = place.split_once('.').map_or(place.as_str(), |(_, id)| id);
+
+            text.push_str(&format!(
+                "\n{id} keeps its own access: {}.\nChange it with `krabb access set {id} owner \
+                 {preset}`.",
+                granted(own)
+            ));
+        }
     }
 
     if preset == Preset::Unrestricted {
@@ -420,9 +536,26 @@ fn channel(state: &State, id: &str, field: &str, value: &str) -> Result<Value, P
             identifier(value, "model")?;
 
             let key = format!("channels.{id}.model");
+
+            if value == INHERIT {
+                applied(state, &crate::clear_setting(&state.home, &key)?)?;
+
+                return saved(format!("New conversations in {id} use the default model."));
+            }
+
+            let scope = (policy.provider.as_deref(), Some(value));
+
+            selectable(&config, scope)?;
+
             let config = crate::save_setting(&state.home, &key, value.into())?;
 
             applied(state, &config)?;
+
+            let used = crate::selection::current(&config, scope, (None, None)).1;
+
+            if used != value {
+                return saved(outranked(value, &used));
+            }
 
             saved(format!("New conversations in {id} use {value}."))
         }

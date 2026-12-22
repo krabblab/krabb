@@ -1,4 +1,4 @@
-use super::super::menu::{Loaded, Request};
+use super::super::menu::{Loaded, Models, Request};
 use super::*;
 
 fn report() -> serde_json::Value {
@@ -7,6 +7,7 @@ fn report() -> serde_json::Value {
         "model": "gpt-5",
         "providers": ["codex", "openai"],
         "preset": "standard",
+        "access": "standard",
         "presets": [
             {"name": "standard", "about": "Standard: asks for the rest", "risk": null},
             {"name": "unrestricted", "about": "Unrestricted: never asks",
@@ -14,8 +15,9 @@ fn report() -> serde_json::Value {
                       and as root when needed, at your risk."},
         ],
         "channels": [{
-            "id": "telegram", "running": true, "owner": "42", "allow": ["-100"], "model": null,
-            "secrets": [{"name": "KRABB_TELEGRAM_TOKEN", "set": true}],
+            "id": "telegram", "running": true, "owner": "42", "allow": ["-100"], "model": "llama",
+            "provider": "ollama", "own_provider": true,
+            "secrets": [{"name": "KRABB_TELEGRAM_TOKEN", "state": "set"}],
         }],
         "restart": false,
         "steps": [
@@ -100,7 +102,7 @@ async fn the_menu_shows_each_setting_and_runs_the_chosen_command() {
 
     let request = app.menu_request.take().unwrap();
 
-    assert!(matches!(&request, Request::Models { provider, .. } if provider == "openai"));
+    assert!(matches!(&request, Request::Models(Models { provider, .. }) if provider == "openai"));
 
     let models = serde_json::json!({"models": ["gpt-5", "gpt-6", "bad model"]});
 
@@ -109,6 +111,7 @@ async fn the_menu_shows_each_setting_and_runs_the_chosen_command() {
     let shown = screen(&mut app, 80, 24);
 
     assert!(shown.contains("gpt-6") && !shown.contains("bad model"), "{shown}");
+    assert!(shown.contains("› gpt-5  in use"), "{shown}");
 
     press(&mut app, KeyCode::Down).await;
 
@@ -157,6 +160,10 @@ async fn channel_values_are_typed_in_the_composer_and_secrets_show_only_whether_
 
     assert!(shown.contains("KRABB_TELEGRAM_TOKEN: set."), "{shown}");
     assert!(shown.contains("krabb plugin setup telegram"), "{shown}");
+
+    press(&mut app, KeyCode::Enter).await;
+
+    assert!(screen(&mut app, 80, 24).contains("such as 123456789 on Telegram"));
 
     press(&mut app, KeyCode::Enter).await;
 
@@ -251,18 +258,120 @@ fn preferences_leave_the_checklist_out_until_it_is_hidden() {
 fn a_missing_provider_shows_the_steps_until_the_conversation_starts() {
     let mut app = App { name: "Krabb".into(), ..App::default() };
     let notice = "No intelligence plugin is installed at codex.".to_owned();
+    let provider = "codex".to_owned();
 
-    app.apply_engine_event(crate::EngineEvent::ProviderMissing(notice));
+    app.apply_engine_event(crate::EngineEvent::ProviderMissing { provider, notice });
+
+    assert!(app.transcript.is_empty() && app.completed_system_messages.is_empty());
 
     assert!(screen(&mut app, 80, 24).contains("No intelligence plugin is installed"));
 
     reply(&mut app, Request::Settings, report());
 
-    assert!(screen(&mut app, 80, 24).contains("Finish Setting Up"));
+    let shown = screen(&mut app, 80, 24);
+
+    assert!(shown.contains("Finish Setting Up"), "{shown}");
+    assert!(shown.contains("run `krabb tui` again to use openai."), "{shown}");
 
     app.push_user("/status");
 
     let shown = screen(&mut app, 80, 24);
 
     assert!(shown.contains("/status") && !shown.contains("Finish Setting Up"), "{shown}");
+}
+
+#[tokio::test]
+async fn a_choice_made_while_krabb_works_stays_open_and_says_why() {
+    let mut app = opened().await;
+
+    app.generation_active = true;
+
+    for code in [KeyCode::Down, KeyCode::Enter, KeyCode::Up] {
+        press(&mut app, code).await;
+    }
+
+    assert_eq!(press(&mut app, KeyCode::Enter).await, "");
+
+    let shown = screen(&mut app, 80, 24);
+
+    assert!(shown.contains("Krabb is working, so choose again"), "{shown}");
+    assert!(shown.contains("› codex"), "{shown}");
+
+    app.generation_active = false;
+
+    assert_eq!(press(&mut app, KeyCode::Enter).await, "/settings provider codex");
+}
+
+#[tokio::test]
+async fn a_risk_that_does_not_fit_cannot_be_accepted() {
+    let mut app = opened().await;
+
+    for code in [KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Down, KeyCode::Enter] {
+        press(&mut app, code).await;
+    }
+
+    press(&mut app, KeyCode::Down).await;
+    screen(&mut app, 30, 8);
+
+    assert_eq!(press(&mut app, KeyCode::Enter).await, "");
+    assert!(screen(&mut app, 60, 24).contains("Make the window taller"));
+    assert_eq!(press(&mut app, KeyCode::Enter).await, "/settings access unrestricted confirm");
+}
+
+#[tokio::test]
+async fn a_channel_lists_its_own_providers_models_and_can_stop_choosing_one() {
+    let mut app = opened().await;
+
+    for code in [KeyCode::End, KeyCode::Enter, KeyCode::Down, KeyCode::Enter] {
+        press(&mut app, code).await;
+    }
+
+    let request = app.menu_request.take().unwrap();
+
+    assert!(matches!(&request, Request::Models(Models { provider, .. }) if provider == "ollama"));
+
+    let ticket = app.menu_ticket;
+    let result = Err(krabb_core::Error::Denied("The key was refused.".into()));
+
+    app.menu_loaded(Loaded { ticket, request, result });
+
+    let shown = screen(&mut app, 80, 24);
+
+    assert!(shown.contains("The key was refused."), "{shown}");
+    assert!(shown.contains("› Use the default model"), "{shown}");
+
+    let command = press(&mut app, KeyCode::Enter).await;
+
+    assert_eq!(command, "/settings channel telegram model inherit");
+}
+
+#[tokio::test]
+async fn keys_with_control_leave_the_draft_and_the_tab_behind_the_menu_alone() {
+    let mut app = opened().await;
+    let (mut command_tx, _command_rx) = duplex(64);
+
+    for code in [KeyCode::Char('o'), KeyCode::Char('t'), KeyCode::PageDown, KeyCode::Enter] {
+        let key = Event::Key(KeyEvent::new(code, KeyModifiers::CONTROL));
+
+        handle_event(key, &mut app, &mut command_tx, false).await.unwrap();
+    }
+
+    assert!(app.menu.is_some() && app.input.is_empty() && app.tab_request.is_none());
+}
+
+#[tokio::test]
+async fn a_long_list_says_where_it_is_and_moves_by_page() {
+    let mut app = opened().await;
+
+    press(&mut app, KeyCode::Enter).await;
+
+    let request = app.menu_request.take().unwrap();
+    let models = (0..40).map(|index| format!("model-{index}")).collect::<Vec<_>>();
+
+    reply(&mut app, request, serde_json::json!({"models": models}));
+    press(&mut app, KeyCode::PageDown).await;
+
+    let shown = screen(&mut app, 80, 24);
+
+    assert!(shown.contains("Model 9 of 41") && shown.contains("› model-8"), "{shown}");
 }

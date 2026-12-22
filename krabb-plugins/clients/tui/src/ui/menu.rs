@@ -11,14 +11,24 @@ const ROWS: usize = 8;
 enum Choice {
     /// Shows a menu that is ready.
     Open(Menu),
-    /// Asks PROVIDER for its models, then shows them for the command PREFIX.
-    Models { provider: String, prefix: String },
+    /// Asks a provider for its models, then shows them.
+    Models(Models),
     /// Runs a command as if it were typed.
     Run(String),
     /// Puts the start of a command in the composer, for a value only the person knows.
     Fill(String),
     /// Goes back without changing anything.
     Back,
+}
+
+/// A list of PROVIDER's models that starts on CURRENT and completes the command PREFIX.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Models {
+    pub(super) provider: String,
+    prefix: String,
+    current: String,
+    /// The entry that stops choosing a model here, where one was chosen.
+    inherit: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -34,19 +44,23 @@ fn entry(label: impl Into<String>, detail: impl Into<String>, choice: Choice) ->
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Menu {
-    pub(super) title: String,
+    title: String,
+    /// Why the last key did nothing, shown until the next one.
+    notice: String,
     /// Text above the choices, such as a risk to accept or why nothing can be chosen.
     intro: String,
     entries: Vec<Entry>,
     selected: usize,
     parent: Option<Box<Menu>>,
+    /// Whether the text above names a risk, which must be readable in full to accept it.
+    risky: bool,
 }
 
 /// What the loop asks the daemon for on the menu's behalf, away from drawing and keys.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Request {
     Settings,
-    Models { provider: String, prefix: String },
+    Models(Models),
 }
 
 /// A reply for the menu, with the ticket of the request that asked for it.
@@ -56,19 +70,31 @@ pub(super) struct Loaded {
     pub(super) result: krabb_core::Result<serde_json::Value>,
 }
 
-/// What a key asked the caller to do once the menu handled it.
-#[derive(Debug, PartialEq)]
-pub(super) enum Outcome {
-    Nothing,
-    Run(String),
-}
-
 impl Menu {
     fn notice(title: &str, intro: impl Into<String>) -> Self {
         Self { title: title.into(), intro: intro.into(), ..Self::default() }
     }
 
-    fn lines(&self, width: u16) -> Vec<String> {
+    /// The title, with the place in a list too long to show at once.
+    pub(super) fn heading(&self) -> String {
+        if self.entries.len() <= ROWS {
+            return self.title.clone();
+        }
+
+        format!("{} {} of {}", self.title, self.selected + 1, self.entries.len())
+    }
+
+    /// Starts on the entry labelled CURRENT and marks it.
+    fn starting_at(mut self, current: &str) -> Self {
+        if let Some(index) = self.entries.iter().position(|entry| entry.label == current) {
+            self.entries[index].detail = "in use".into();
+            self.selected = index;
+        }
+
+        self
+    }
+
+    fn wrapped(text: &str, width: u16) -> Vec<String> {
         let width = usize::from(width.saturating_sub(2)).max(1);
 
         let wrap = |line: &str| {
@@ -81,11 +107,13 @@ impl Menu {
                 .collect::<Vec<_>>()
         };
 
-        self.intro.lines().flat_map(wrap).collect()
+        text.lines().flat_map(wrap).collect()
     }
 
     pub(super) fn rows(&self, width: u16) -> u16 {
-        let rows = self.lines(width).len() + self.entries.len().min(ROWS);
+        let text =
+            Self::wrapped(&self.notice, width).len() + Self::wrapped(&self.intro, width).len();
+        let rows = text + self.entries.len().min(ROWS);
 
         u16::try_from(rows).unwrap_or(u16::MAX)
     }
@@ -100,14 +128,18 @@ impl Menu {
         vec![("↑/↓", "Move"), ("Enter", "Choose"), back]
     }
 
-    pub(super) fn draw(&self, frame: &mut ratatui::Frame<'_>, area: Rect, themed: bool) {
+    /// Draws the menu and returns whether all of its text fits in AREA.
+    pub(super) fn draw(&self, frame: &mut ratatui::Frame<'_>, area: Rect, themed: bool) -> bool {
         let style = |style: Style| if themed { style } else { Style::default() };
 
         let quiet = style(Style::default().fg(Color::DarkGray));
 
-        let mut lines = self
-            .lines(area.width)
+        let intro = Self::wrapped(&self.intro, area.width);
+        let fits = intro.len() + self.entries.len().min(1) <= usize::from(area.height);
+
+        let mut lines = Self::wrapped(&self.notice, area.width)
             .into_iter()
+            .chain(intro)
             .map(|line| Line::from(vec![Span::styled("▌ ", quiet), Span::raw(line)]))
             .collect::<Vec<_>>();
 
@@ -142,6 +174,8 @@ impl Menu {
         }
 
         frame.render_widget(Paragraph::new(lines), area);
+
+        fits
     }
 }
 
@@ -158,23 +192,28 @@ impl App {
         self.menu_request = Some(request);
     }
 
-    pub(super) fn menu_key(&mut self, code: KeyCode) -> Outcome {
-        let Some(menu) = self.menu.as_mut() else { return Outcome::Nothing };
+    /// Handles CODE and returns the command it chose. BLOCKED says why none can run right now.
+    pub(super) fn menu_key(&mut self, code: KeyCode, blocked: Option<&str>) -> Option<String> {
+        let menu = self.menu.as_mut()?;
+
+        menu.notice.clear();
 
         let last = menu.entries.len().saturating_sub(1);
 
         match code {
             KeyCode::Up => menu.selected = menu.selected.saturating_sub(1),
             KeyCode::Down => menu.selected = (menu.selected + 1).min(last),
+            KeyCode::PageUp => menu.selected = menu.selected.saturating_sub(ROWS),
+            KeyCode::PageDown => menu.selected = (menu.selected + ROWS).min(last),
             KeyCode::Home => menu.selected = 0,
             KeyCode::End => menu.selected = last,
             KeyCode::Esc => self.menu_back(),
-            KeyCode::Enter => return self.menu_choose(),
+            KeyCode::Enter => return self.menu_choose(blocked),
 
             _ => {}
         }
 
-        Outcome::Nothing
+        None
     }
 
     fn menu_back(&mut self) {
@@ -183,16 +222,24 @@ impl App {
         self.menu_request = None;
     }
 
-    fn menu_choose(&mut self) -> Outcome {
-        let Some(menu) = self.menu.take() else { return Outcome::Nothing };
+    fn menu_choose(&mut self, blocked: Option<&str>) -> Option<String> {
+        let mut menu = self.menu.take()?;
 
         let Some(choice) = menu.entries.get(menu.selected).map(|entry| entry.choice.clone()) else {
             self.menu = Some(menu);
-            return Outcome::Nothing;
+            return None;
         };
 
         match choice {
-            Choice::Run(command) => return Outcome::Run(command),
+            Choice::Run(command) => {
+                let unread = (menu.risky && !self.menu_fits)
+                    .then_some("Make the window taller to read the whole risk first.");
+
+                let Some(reason) = blocked.or(unread) else { return Some(command) };
+
+                menu.notice = reason.into();
+                self.menu = Some(menu);
+            }
 
             Choice::Fill(command) => {
                 self.input = command.chars().collect();
@@ -203,11 +250,12 @@ impl App {
                 self.menu = Some(Menu { parent: Some(Box::new(menu)), ..next });
             }
 
-            Choice::Models { provider, prefix } => {
-                let next = Menu::notice("Model", format!("Asking {provider} for its models."));
+            Choice::Models(models) => {
+                let asking = format!("Asking {} for its models.", models.provider);
+                let next = Menu::notice("Model", asking);
 
                 self.menu = Some(Menu { parent: Some(Box::new(menu)), ..next });
-                self.ask_menu(Request::Models { provider, prefix });
+                self.ask_menu(Request::Models(models));
             }
 
             Choice::Back => {
@@ -216,13 +264,13 @@ impl App {
             }
         }
 
-        Outcome::Nothing
+        None
     }
 
     /// Fills the open menu with LOADED, unless the person has moved on since asking.
     pub(super) fn menu_loaded(&mut self, loaded: Loaded) {
         if let (Request::Settings, Ok(value)) = (&loaded.request, &loaded.result) {
-            self.checklist = crate::settings::steps(value);
+            self.checklist = crate::settings::steps(value, self.missing_provider.as_deref());
         }
 
         if loaded.ticket != self.menu_ticket {
@@ -233,10 +281,23 @@ impl App {
 
         let next = match (loaded.request, loaded.result) {
             (Request::Settings, Ok(value)) => settings(&value),
-            (Request::Models { prefix, .. }, Ok(value)) => models(&value, &prefix),
+
+            (Request::Models(asked), Ok(value)) => {
+                let listed = items(&value["models"]);
+
+                let intro = if listed.is_empty() {
+                    "The provider listed no models, so type one."
+                } else {
+                    ""
+                };
+
+                models(listed, &asked, intro)
+            }
 
             // A provider that cannot list its models still takes one the person knows.
-            (Request::Models { prefix, .. }, Err(_)) => models(&serde_json::Value::Null, &prefix),
+            (Request::Models(asked), Err(error)) => {
+                models(&[], &asked, &crate::settings::unavailable(&error))
+            }
 
             (Request::Settings, Err(error)) => {
                 Menu::notice("Settings", crate::settings::unavailable(&error))
@@ -246,14 +307,26 @@ impl App {
         self.menu = Some(Menu { parent: menu.parent, ..next });
     }
 
-    /// The steps to show in place of an empty conversation, while any is left. The notice that no
-    /// provider is installed leaves it empty, since the steps say so and how to fix it.
+    /// The steps to show in place of an empty conversation, while any is left.
     pub(super) fn open_steps(&self) -> Option<&[Step]> {
         let left = self.checklist.iter().any(|step| !step.done);
 
-        let empty = self.transcript.is_empty() || self.transcript == self.startup_notice;
+        (left && !self.checklist_hidden && self.transcript.is_empty()).then_some(&self.checklist)
+    }
 
-        (left && !self.checklist_hidden && empty).then_some(&self.checklist)
+    /// Why a chosen command cannot run now, in the words the menu shows. ENDED means the
+    /// session's connection is gone for the moment.
+    pub(super) fn menu_blocked(&self, ended: bool) -> Option<&'static str> {
+        if ended {
+            return Some("Krabb is reconnecting, so choose again once it is back.");
+        }
+
+        let working = self.generation_active
+            || self.compaction_active
+            || self.session_working
+            || !self.pending_interactions.is_empty();
+
+        working.then_some("Krabb is working, so choose again when it finishes.")
     }
 }
 
@@ -268,17 +341,17 @@ fn items(value: &serde_json::Value) -> &[serde_json::Value] {
 fn settings(value: &serde_json::Value) -> Menu {
     let provider = word(&value["provider"]);
 
-    let access = match value["preset"].as_str() {
-        Some(preset) => preset.to_owned(),
-        None => "not set".into(),
-    };
-
-    let model = Choice::Models { provider: provider.clone(), prefix: "/settings model ".into() };
+    let model = Choice::Models(Models {
+        provider: provider.clone(),
+        prefix: "/settings model ".into(),
+        current: word(&value["model"]),
+        inherit: false,
+    });
 
     let mut entries = vec![
         entry("Model", word(&value["model"]), model),
         entry("Provider", provider.clone(), Choice::Open(providers(value, &provider))),
-        entry("Access", access, Choice::Open(access_menu(value))),
+        entry("Access", word(&value["access"]), Choice::Open(access_menu(value))),
     ];
 
     for channel in items(&value["channels"]) {
@@ -286,7 +359,7 @@ fn settings(value: &serde_json::Value) -> Menu {
 
         let id = word(&channel["id"]);
 
-        let menu = channel_menu(channel, &id, &provider);
+        let menu = channel_menu(channel, &id);
 
         entries.push(entry(format!("Channel {id}"), state, Choice::Open(menu)));
     }
@@ -304,11 +377,7 @@ fn providers(value: &serde_json::Value, current: &str) -> Menu {
     let entries = items(&value["providers"])
         .iter()
         .map(word)
-        .map(|id| {
-            let detail = if id == current { "in use" } else { "" };
-
-            entry(id.clone(), detail, Choice::Run(format!("/settings provider {id}")))
-        })
+        .map(|id| entry(id.clone(), "", Choice::Run(format!("/settings provider {id}"))))
         .collect();
 
     Menu {
@@ -317,6 +386,7 @@ fn providers(value: &serde_json::Value, current: &str) -> Menu {
         entries,
         ..Menu::default()
     }
+    .starting_at(current)
 }
 
 fn access_menu(value: &serde_json::Value) -> Menu {
@@ -341,44 +411,82 @@ fn access_menu(value: &serde_json::Value) -> Menu {
                             Choice::Run(format!("{command} confirm")),
                         ),
                     ],
+                    risky: true,
                     ..Menu::default()
                 }),
 
                 None => Choice::Run(command),
             };
 
-            let detail = if current == Some(&name) { "in use" } else { "" };
-
-            entry(word(&preset["about"]), detail, choice)
+            entry(word(&preset["about"]), "", choice)
         })
         .collect::<Vec<_>>();
 
-    let selected = items(&value["presets"])
+    let current = items(&value["presets"])
         .iter()
-        .position(|preset| preset["name"].as_str() == current)
+        .find(|preset| preset["name"].as_str() == current)
+        .map(|preset| word(&preset["about"]))
         .unwrap_or_default();
 
     Menu {
         title: "Access".into(),
         intro: "How much may Krabb do without asking?".into(),
         entries,
-        selected,
         ..Menu::default()
     }
+    .starting_at(&current)
 }
 
-fn channel_menu(channel: &serde_json::Value, id: &str, provider: &str) -> Menu {
+/// A menu that says what an ID is before the composer takes one.
+fn typed(title: &str, intro: &str, label: &str, command: String) -> Choice {
+    Choice::Open(Menu {
+        title: title.into(),
+        intro: intro.into(),
+        entries: vec![entry(label, "", Choice::Fill(command))],
+        ..Menu::default()
+    })
+}
+
+fn channel_menu(channel: &serde_json::Value, id: &str) -> Menu {
     let command = format!("/settings channel {id}");
     let owner = channel["owner"].as_str().unwrap_or("not set");
-    let model = channel["model"].as_str().unwrap_or("same as everywhere");
+    let provider = word(&channel["provider"]);
+
+    let model = match channel["model"].as_str() {
+        Some(model) => model.to_owned(),
+        None if channel["own_provider"] == true => format!("the default of {provider}"),
+        None => "same as everywhere".into(),
+    };
+
     let allow = items(&channel["allow"]);
 
-    let models = Choice::Models { provider: provider.into(), prefix: format!("{command} model ") };
+    let models = Choice::Models(Models {
+        provider,
+        prefix: format!("{command} model "),
+        current: word(&channel["model"]),
+        inherit: channel["model"].is_string(),
+    });
+
+    let owner_menu = typed(
+        "Owner",
+        "The owner is the one sender with your full access here.\nUse the sender's ID, such as \
+         123456789 on Telegram.",
+        "Type the owner's ID",
+        format!("{command} owner "),
+    );
+
+    let allow_menu = typed(
+        "Allow A Chat",
+        "Krabb answers in the group chats you allow.\nUse the chat's ID, such as -1001234567890 on \
+         Telegram.",
+        "Type the chat's ID",
+        format!("{command} allow "),
+    );
 
     let mut entries = vec![
-        entry("Owner", owner, Choice::Fill(format!("{command} owner "))),
+        entry("Owner", owner, owner_menu),
         entry("Model", model, models),
-        entry("Allow a group chat", "", Choice::Fill(format!("{command} allow "))),
+        entry("Allow a group chat", "", allow_menu),
     ];
 
     if !allow.is_empty() {
@@ -402,15 +510,7 @@ fn channel_menu(channel: &serde_json::Value, id: &str, provider: &str) -> Menu {
 
     let mut intro = items(&channel["secrets"])
         .iter()
-        .map(|secret| {
-            let state = match secret["set"].as_bool() {
-                Some(true) => "set",
-                Some(false) => "not set",
-                None => "unknown",
-            };
-
-            format!("{}: {state}.", word(&secret["name"]))
-        })
+        .map(|secret| format!("{}: {}.", word(&secret["name"]), word(&secret["state"])))
         .collect::<Vec<_>>();
 
     if !intro.is_empty() {
@@ -423,21 +523,27 @@ fn channel_menu(channel: &serde_json::Value, id: &str, provider: &str) -> Menu {
     Menu { title: format!("Channel {id}"), intro: intro.join("\n"), entries, ..Menu::default() }
 }
 
-fn models(value: &serde_json::Value, prefix: &str) -> Menu {
-    let known = items(&value["models"])
+/// The LISTED models, under INTRO, for the request that ASKED for them.
+fn models(listed: &[serde_json::Value], asked: &Models, intro: &str) -> Menu {
+    let prefix = &asked.prefix;
+
+    let mut entries = listed
         .iter()
         .map(word)
         .filter(|id| crate::valid_model(id))
         .map(|id| entry(id.clone(), "", Choice::Run(format!("{prefix}{id}"))))
         .collect::<Vec<_>>();
 
-    let intro = if known.is_empty() { "The provider listed no models, so type one." } else { "" };
+    if asked.inherit {
+        let choice = Choice::Run(format!("{prefix}inherit"));
 
-    let mut entries = known;
+        entries.push(entry("Use the default model", "", choice));
+    }
 
-    entries.push(entry("Type another model", "", Choice::Fill(prefix.into())));
+    entries.push(entry("Type another model", "", Choice::Fill(prefix.clone())));
 
     Menu { title: "Model".into(), intro: intro.into(), entries, ..Menu::default() }
+        .starting_at(&asked.current)
 }
 
 /// The checklist as it fills an empty conversation.

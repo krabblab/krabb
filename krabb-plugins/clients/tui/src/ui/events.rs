@@ -44,13 +44,21 @@ where
                 }
             }
 
-            if app.menu.is_some() && !key.modifiers.contains(KeyModifiers::CONTROL) {
-                return match app.menu_key(key.code) {
-                    menu::Outcome::Nothing => Ok(false),
+            // The menu takes every key but Ctrl+C, so none edits the draft or changes the tab
+            // behind it.
+            let leaving =
+                key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL);
 
-                    menu::Outcome::Run(command) => {
-                        run_action(&command, app, command_tx, engine_finished).await
-                    }
+            if app.menu.is_some() && !leaving {
+                if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+                    return Ok(false);
+                }
+
+                let blocked = app.menu_blocked(engine_finished);
+
+                return match app.menu_key(key.code, blocked) {
+                    Some(command) => run_action(&command, app, command_tx, engine_finished).await,
+                    None => Ok(false),
                 };
             }
 

@@ -81,7 +81,7 @@ async fn settings_say_what_is_set_without_ever_showing_a_secret() {
     let text = value.to_string();
 
     assert!(!text.contains("very-secret") && !text.contains("123:"), "{text}");
-    assert_eq!(value["channels"][0]["secrets"][0], json!({"name": TOKEN, "set": true}));
+    assert_eq!(value["channels"][0]["secrets"][0], json!({"name": TOKEN, "state": "set"}));
     assert!(value["text"].as_str().unwrap().contains("KRABB_TELEGRAM_TOKEN: set."));
     assert_eq!(value["restart"], false);
 
@@ -132,6 +132,11 @@ async fn the_checklist_ticks_off_a_provider_and_a_real_first_chat() {
 
     assert_eq!(done(&read(&state).await), [true, false, false], "a command is not a chat");
 
+    append(message("failed-ask", Role::User, "Hello?"));
+    append(message("tui-system-1", Role::Assistant, "The provider refused the key."));
+
+    assert_eq!(done(&read(&state).await), [true, false, false], "a failure is not an answer");
+
     append(message("three", Role::User, "Hello"));
     append(message("four", Role::Assistant, "Hi."));
 
@@ -174,9 +179,18 @@ async fn a_new_provider_must_be_installed_and_never_keeps_the_old_model() {
     assert!(error.contains("Ready providers: codex, openai"), "{error}");
     assert!(saved(&state).contains("gpt-next"));
 
-    write(&state, json!({"setting": "provider", "value": "codex"})).await.unwrap();
+    let stale = json!({"setting": "channel", "channel": "telegram", "field": "model",
+        "value": "gpt-small"});
+
+    write(&state, stale).await.unwrap();
+
+    let value = write(&state, json!({"setting": "provider", "value": "codex"})).await.unwrap();
+
+    assert!(value["text"].as_str().unwrap().contains("The model chosen for telegram"), "{value}");
 
     let config = crate::load_config_at(&state.home).unwrap();
+
+    assert_eq!(config.channels["telegram"].model, None);
 
     assert_eq!(config.provider.as_deref(), Some("codex"));
     assert_eq!(config.model.as_deref(), Some("default"));
@@ -249,6 +263,10 @@ async fn channels_change_their_owner_chats_and_model_and_keep_the_rest() {
 
     assert_eq!(policy.channel("telegram").1, "gpt-small");
 
+    write(&state, change("model", "inherit")).await.unwrap();
+
+    assert_eq!(crate::load_config_at(&state.home).unwrap().channels["telegram"].model, None);
+
     let before = saved(&state);
 
     for (params, expected) in [
@@ -265,6 +283,43 @@ async fn channels_change_their_owner_chats_and_model_and_keep_the_rest() {
     }
 
     assert_eq!(saved(&state), before);
+
+    let _ = std::fs::remove_dir_all(&state.home);
+}
+
+#[tokio::test]
+async fn access_shows_and_removes_rights_added_to_the_owner_and_names_places_that_keep_theirs() {
+    use crate::access::{Elevation, Preset, Role};
+
+    let config = "preset = \"standard\"\n\n[roles]\nowner = { elevation = \"full\", files = \
+                  \"system\" }\n\n[channels.telegram.roles]\nowner = \"unrestricted\"\n";
+
+    let state = home("settings-reach", config);
+    let shown = read(&state).await;
+
+    assert_eq!(shown["access"], "standard, with admin level full, with files on the whole machine");
+
+    let value = write(&state, json!({"setting": "access", "value": "hardened"})).await.unwrap();
+    let text = value["text"].as_str().unwrap();
+
+    assert!(text.contains("The owner's admin level goes from full to none."), "{text}");
+    assert!(text.contains("telegram keeps its own access: unrestricted"), "{text}");
+    assert!(text.contains("krabb access set telegram owner hardened"), "{text}");
+
+    let config = crate::load_config_at(&state.home).unwrap();
+    let owner = crate::access::layered(&config, Role::Owner, None);
+
+    assert_eq!((owner.elevation, owner.files), (Elevation::None, Preset::Hardened.files()));
+
+    let _ = std::fs::remove_dir_all(&state.home);
+}
+
+#[tokio::test]
+async fn a_role_that_outranks_the_preset_is_the_access_shown() {
+    let config = "preset = \"standard\"\n\n[roles]\nowner = \"unrestricted\"\n";
+    let state = home("settings-outranked", config);
+
+    assert_eq!(read(&state).await["preset"], "unrestricted");
 
     let _ = std::fs::remove_dir_all(&state.home);
 }

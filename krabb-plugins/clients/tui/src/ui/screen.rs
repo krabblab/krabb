@@ -99,7 +99,13 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
 
     let title = composer_title(app, popup, border_style);
 
-    let checklist = app.open_steps().map(|steps| menu::checklist_lines(steps, app.theme_enabled));
+    // An empty conversation shows what is left to set up, or that no provider is installed.
+    let opening = match app.open_steps() {
+        Some(steps) => Some(menu::checklist_lines(steps, app.theme_enabled)),
+
+        None => (app.transcript.is_empty() && !app.startup_notice.is_empty())
+            .then(|| app.startup_notice.lines().map(|line| Line::raw(line.to_owned())).collect()),
+    };
 
     let layout = app.transcript_layout.as_mut().expect("layout was refreshed");
 
@@ -233,11 +239,11 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
 
     let footer = Paragraph::new(footer_line).alignment(Alignment::Right).style(footer_style);
 
-    match checklist {
+    match opening {
         Some(lines) => {
-            let checklist = Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false });
+            let opening = Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false });
 
-            frame.render_widget(checklist, transcript_area);
+            frame.render_widget(opening, transcript_area);
         }
 
         None => frame.render_widget(transcript, transcript_area),
@@ -372,7 +378,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
 
             frame.render_widget(List::new(items), popup_area);
         } else if let Some(menu) = &app.menu {
-            menu.draw(frame, popup_area, app.theme_enabled);
+            app.menu_fits = menu.draw(frame, popup_area, app.theme_enabled);
         } else if !approvals.is_empty() {
             let summary = app.issued.get(&approvals[0]).cloned();
             let rows =

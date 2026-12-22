@@ -52,6 +52,19 @@ pub(crate) fn save_setting(
     key: &str,
     value: toml_edit::Value,
 ) -> Result<Config, PluginError> {
+    change_setting(root, key, Some(value))
+}
+
+/// Removes KEY, so what it overrode applies again.
+pub(crate) fn clear_setting(root: &Path, key: &str) -> Result<Config, PluginError> {
+    change_setting(root, key, None)
+}
+
+fn change_setting(
+    root: &Path,
+    key: &str,
+    value: Option<toml_edit::Value>,
+) -> Result<Config, PluginError> {
     let path = crate::home::at(root, "config.toml");
     let text = load_config_text(root)?.ok_or("Configuration was not found.")?;
     let parts = key.split('.').collect::<Vec<_>>();
@@ -87,14 +100,22 @@ pub(crate) fn save_setting(
             .ok_or_else(|| format!("{part} is not a configuration table."))?;
     }
 
-    table[parts[parts.len() - 1]] = toml_edit::Item::Value(value);
+    let name = parts[parts.len() - 1];
+
+    match value {
+        Some(value) => table[name] = toml_edit::Item::Value(value),
+
+        None => {
+            table.remove(name);
+        }
+    }
 
     let rendered = document.to_string();
     let config: Config = toml::from_str(&rendered).map_err(|error| described(error, &rendered))?;
 
     config.validate().map_err(|error| -> PluginError { error.into() })?;
     secure(&path, rendered.as_bytes())?;
-    info!(key, "Configuration value saved.");
+    info!(key, "Configuration value changed.");
 
     Ok(config)
 }

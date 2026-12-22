@@ -553,14 +553,16 @@ impl App {
 
             crate::EngineEvent::SystemNotice(text) => self.push_system(&text),
 
-            crate::EngineEvent::ProviderMissing(text) => {
-                let fresh = self.transcript.is_empty();
-
-                self.push_system(&text);
-
-                if fresh {
-                    self.startup_notice.clone_from(&self.transcript);
+            // An empty conversation shows this in place of its transcript, where the setup list
+            // can take over from it, so nothing is saved.
+            crate::EngineEvent::ProviderMissing { provider, notice } => {
+                if self.transcript.is_empty() {
+                    self.startup_notice = notice;
+                } else {
+                    self.push_system(&notice);
                 }
+
+                self.missing_provider = Some(provider);
             }
 
             crate::EngineEvent::Approval { id, summary, notice } => {

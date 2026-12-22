@@ -37,7 +37,7 @@ fn composer_state(app: &App, popup: Popup) -> (String, Vec<(&'static str, &'stat
     }
 
     if let Some(menu) = &app.menu {
-        return (menu.title.clone(), menu.keys());
+        return (menu.heading(), menu.keys());
     }
 
     if app.compaction_active {

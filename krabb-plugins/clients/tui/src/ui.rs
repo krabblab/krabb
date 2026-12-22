@@ -372,11 +372,15 @@ struct App {
     menu: Option<menu::Menu>,
     menu_request: Option<menu::Request>,
     menu_ticket: u64,
+    /// Whether the menu's text fit the last time it was drawn.
+    menu_fits: bool,
     /// What is left to set up, shown in an empty conversation unless the person hid it.
     checklist: Vec<crate::settings::Step>,
     checklist_hidden: bool,
-    /// The transcript when it holds only the notice that no provider is installed.
+    /// The notice that no provider is installed, shown while the conversation is empty.
     startup_notice: String,
+    /// The provider this terminal started with when it was not installed.
+    missing_provider: Option<String>,
     /// The model `/settings` chose, which tabs opened from now on start with.
     chosen_model: Option<String>,
     preferences_path: PathBuf,
@@ -600,8 +604,8 @@ fn ask<C, F>(
     let (method, params) = match &request {
         menu::Request::Settings => ("settings.read", serde_json::json!({})),
 
-        menu::Request::Models { provider, .. } => {
-            ("model.list", serde_json::json!({"plugin": provider}))
+        menu::Request::Models(models) => {
+            ("model.list", serde_json::json!({"plugin": models.provider}))
         }
     };
 
@@ -1069,7 +1073,9 @@ where
                 crate::EngineEvent::ControlNotice(text) => app.push_control_notice(&text),
 
                 crate::EngineEvent::SystemNotice(text)
-                | crate::EngineEvent::ProviderMissing(text) => app.push_system(&text),
+                | crate::EngineEvent::ProviderMissing { notice: text, .. } => {
+                    app.push_system(&text)
+                }
 
                 crate::EngineEvent::Approval { id, summary, notice } => {
                     app.issued.insert(id, summary);
