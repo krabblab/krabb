@@ -425,7 +425,7 @@ fn wrap_rail_message(
     rows
 }
 
-fn wrap_message_body(body: &[&str], name: &str, width: usize, rich: bool) -> Rows {
+pub(super) fn wrap_message_body(body: &[&str], name: &str, width: usize, rich: bool) -> Rows {
     let mut rows = Rows::default();
     let mut index = 0;
 
@@ -875,12 +875,40 @@ pub(super) fn wrap_styled_segments(segments: &[(String, Style)], width: usize) -
     builder.finish()
 }
 
+/// The mark an approval puts before each line of the action it shows.
+const CODE_MARK: &str = "│ ";
+
+/// CODE wrapped with its mark on every row, so no part of an action passes for the prompt's own
+/// words.
+fn wrap_code(code: &str, width: usize) -> Rows {
+    let columns = UnicodeWidthStr::width(CODE_MARK);
+    let room = width.saturating_sub(columns).max(1);
+    let mut rows = wrap_styled_segments(&[(code.to_owned(), Style::default())], room);
+    let columns = columns as u16;
+
+    for (index, (line, mark)) in rows.lines.iter_mut().zip(&mut rows.marks).enumerate() {
+        line.spans.insert(0, Span::raw(CODE_MARK));
+
+        if index == 0 {
+            mark.width = mark.width.saturating_add(columns);
+        } else {
+            mark.skip = mark.skip.saturating_add(columns);
+        }
+    }
+
+    rows
+}
+
 pub(super) fn wrap_transcript_line(line: &str, name: &str, width: usize) -> Rows {
     if line.is_empty() {
         let mut rows = Rows::default();
 
         rows.text(Line::raw(""), Joint::Break);
         return rows;
+    }
+
+    if let Some(code) = line.strip_prefix(CODE_MARK) {
+        return wrap_code(code, width);
     }
 
     let segments = if line == "You" || line.starts_with("You | ") {

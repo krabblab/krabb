@@ -10,6 +10,7 @@ use serde_json::Value;
 use subtle::ConstantTimeEq;
 use tokio::sync::{oneshot, watch};
 
+pub(crate) mod action;
 pub(crate) mod facts;
 pub(crate) mod purpose;
 mod shell;

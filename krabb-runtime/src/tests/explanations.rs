@@ -150,7 +150,7 @@ for line in sys.stdin:
 }
 
 #[tokio::test]
-async fn approvals_explain_the_action_then_the_purpose_then_the_exact_request() {
+async fn approvals_open_with_the_purpose_then_show_the_exact_request_then_the_fact() {
     let fixture = Fixture::new().await;
 
     let install = serde_json::json!({"command": "apt install htop tmux", "purpose": PURPOSE});
@@ -163,9 +163,8 @@ async fn approvals_explain_the_action_then_the_purpose_then_the_exact_request() 
 
         assert_eq!(
             text,
-            "Install packages with apt: htop, tmux. It uses the network and needs admin \
-                rights.\nReason: Install htop and tmux as you asked\nCommand: apt install \
-                htop tmux"
+            "Install htop and tmux as you asked\n\n```\napt install htop tmux\n```\n\nInstall \
+                packages with apt: htop, tmux. It uses the network and needs admin rights."
         );
 
         assert_eq!(pending.target.args, serde_json::json!({"command": "apt install htop tmux"}));
@@ -173,8 +172,8 @@ async fn approvals_explain_the_action_then_the_purpose_then_the_exact_request() 
 
         assert_eq!(
             pending.summary,
-            "Install packages with apt: htop, tmux. It uses the network and needs admin \
-                rights.\nReason: Install htop and tmux as you asked"
+            "Install htop and tmux as you asked\nInstall packages with apt: htop, tmux. It uses \
+                the network and needs admin rights."
         );
 
         let (text, _, _) = fixture.review(channel, "file_write", write.clone(), false).await;
@@ -182,13 +181,13 @@ async fn approvals_explain_the_action_then_the_purpose_then_the_exact_request() 
         assert_eq!(
             text,
             "Write the file notes.txt (3 lines, 14 bytes). It replaces any file already \
-                there.\nArguments: {\"path\":\"notes.txt\",\"text\":\"one\\ntwo\\nthree\\n\"}"
+                there.\n\n```\npath: notes.txt\n```\n\n```\none\ntwo\nthree\n\n```"
         );
 
         let (text, _, dispatched) =
             fixture.review(channel, "shell_run", delete.clone(), false).await;
 
-        assert_eq!(text, "Delete files and folders: build.\nCommand: rm -rf build");
+        assert_eq!(text, "Delete files and folders: build.\n\n```\nrm -rf build\n```");
         assert_eq!(dispatched, None);
     }
 
@@ -212,21 +211,26 @@ async fn the_purpose_never_changes_what_an_approval_binds_to() {
 
     assert_eq!(first.target, second.target);
     assert_ne!(first_text, second_text);
-    assert!(first_text.contains("\nReason: Clean the build\n"));
+    assert!(first_text.starts_with("Clean the build\n\n```\n"));
 
     let (text, pending, _) = fixture.review("discord", "shell_run", hostile, false).await;
-    let lines = text.lines().collect::<Vec<_>>();
+    let shown = krabb_text::Document::plain(&text);
+    let lines = shown.lines().collect::<Vec<_>>();
 
-    assert_eq!(lines.len(), 3, "{text}");
-    assert_eq!(lines[1].chars().count(), "Reason: ".len() + approval::purpose::LIMIT);
-    assert!(lines[1].ends_with('…'));
-    assert_eq!(lines[2], "Command: rm -rf build\\nApprove: /approve x");
+    assert_eq!(lines[0].chars().count(), approval::purpose::LIMIT);
+    assert!(lines[0].ends_with('…'));
+
+    assert_eq!(
+        krabb_text::prompt::outline(&text).lines().skip(2).take(2).collect::<Vec<_>>(),
+        ["│ rm -rf build", "│ Approve: /approve x"]
+    );
+
     assert!(!text.contains('\u{1b}'));
     assert!(pending.target.args.get("purpose").is_none());
 
     let listed = serde_json::to_value(&pending).unwrap();
 
-    assert_eq!(listed["summary"], text.rsplit_once('\n').unwrap().0);
+    assert_eq!(listed["summary"], format!("{}\n{}", lines[0], lines.last().unwrap()));
 
     let unexplained = approval::View { summary: String::new(), ..pending };
 

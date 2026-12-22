@@ -46,7 +46,7 @@ impl Approval {
             format!("Reply `/task approve {task}` or `/task deny {task}` in this conversation.")
         };
 
-        format!("Approval needed.\n{}\nNothing runs until you decide.\n{answer}", self.text)
+        format!("{}\n\nNothing runs until you decide.\n{answer}", self.text)
     }
 }
 

@@ -12,7 +12,9 @@ fn input(session: &str, id: &str, text: &str) -> Message {
 }
 
 fn send(fixture: &Fixture, store: &mut state::Store, message: &Message) -> Option<String> {
-    dialogue::message(store, message, &fixture.context.plugins.tasks).unwrap()
+    dialogue::message(store, message, &fixture.context.plugins.tasks)
+        .unwrap()
+        .map(|reply| reply.text())
 }
 
 #[test]
@@ -109,9 +111,18 @@ fn a_timed_resume_survives_a_lost_reply_without_replacing_the_goal() {
     let status =
         send(&fixture, &mut recovered, &input(&fixture.origin, "status", "/task")).unwrap();
 
-    assert!(status.contains(&fixture.id));
-    assert!(status.contains("resumes no earlier than"));
+    assert!(status.starts_with("Tasks:\n└─ "), "{status}");
+    assert!(status.contains("├─ Paused\n"), "{status}");
+    assert!(status.contains("├─ Resumes no earlier than 2030-11-12"), "{status}");
     assert!(status.contains("Europe/Rome"));
+    assert!(status.contains(&format!("└─ ID: {}\n", fixture.id)), "{status}");
+    assert!(status.ends_with("Stop one with `/task cancel <id>`."), "{status}");
+
+    // A replayed command reads its saved receipt, which keeps the same layout.
+    let replayed =
+        send(&fixture, &mut recovered, &input(&fixture.origin, "status", "/task")).unwrap();
+
+    assert_eq!(replayed, status);
 }
 
 #[test]

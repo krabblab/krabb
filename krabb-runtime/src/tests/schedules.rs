@@ -131,6 +131,9 @@ fn schedule_notices_distinguish_continue_from_pause() {
         "Scheduled task failed, next run remains active"
     );
 
+    // A repeating schedule stays active after a run that worked, which is not a pause.
+
+    assert_eq!(super::super::scheduled_result_heading("active"), "Scheduled task completed");
     assert_eq!(super::super::scheduled_result_heading("paused"), "Scheduled task paused");
 }
 

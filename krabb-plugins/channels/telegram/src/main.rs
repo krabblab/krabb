@@ -238,6 +238,11 @@ async fn call_as(
             let (url, mut body) =
                 approval_request(base, chat, &text, &approve, &deny, thread.as_deref())?;
 
+            if let Some(formatted) = params["markdown"].as_str().and_then(formatting::whole) {
+                body["text"] = formatted["text"].clone();
+                body["entities"] = formatted["entities"].clone();
+            }
+
             if let Some(always) = always {
                 let button = json!({"text": "Always allow", "callback_data": always});
 
@@ -1494,6 +1499,18 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn an_approval_shows_its_exact_action_in_a_code_block() {
+        let source = "Clean the build folder\n\n```\nrm -rf __build__\n```";
+        let shown = super::formatting::whole(source).unwrap();
+
+        assert_eq!(shown["text"], "Clean the build folder\n\nrm -rf __build__");
+        assert_eq!(shown["entities"].as_array().unwrap().len(), 1);
+        assert_eq!(shown["entities"][0]["type"], "pre");
+
+        assert!(super::formatting::whole(&"x".repeat(5_000)).is_none());
     }
 
     #[test]

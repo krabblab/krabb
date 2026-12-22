@@ -587,7 +587,8 @@ pub(crate) async fn acknowledge_schedule_report(
 
 pub(crate) fn scheduled_result_heading(status: &str) -> &'static str {
     match status {
-        "completed" => "Scheduled task completed",
+        // A repeating schedule stays active after a run that succeeded.
+        "completed" | "active" => "Scheduled task completed",
         "skipped" => "Scheduled task skipped",
         "retrying" => "Scheduled task failed, retry queued",
         "continuing" => "Scheduled task failed, next run remains active",

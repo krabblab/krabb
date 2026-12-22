@@ -9,8 +9,9 @@ use crate::*;
 pub(crate) const NAME: &str = "purpose";
 pub(crate) const LIMIT: usize = 160;
 
-const DESCRIPTION: &str = "One short sentence, in the user's language, saying why you need this \
-    action. The approval prompt shows it as your description.";
+const DESCRIPTION: &str = "One short, natural sentence in the conversation's language, as you \
+    would say it to the person: what you are about to do and why. The approval prompt opens with \
+    it, and the exact action follows, so do not repeat the command.";
 
 /// Adds the optional purpose property to each tool in SPECS that may need approval.
 pub(crate) fn offer(specs: &mut [ToolSpec]) {
@@ -36,11 +37,6 @@ pub(crate) fn take(specs: &[ToolSpec], name: &str, args: &mut Value) -> Option<S
     let purpose = args.as_object_mut()?.remove(NAME)?;
 
     clean(purpose.as_str()?)
-}
-
-/// The labelled line PURPOSE takes in an approval prompt.
-pub(crate) fn line(purpose: &str) -> String {
-    format!("Reason: {purpose}")
 }
 
 fn clean(purpose: &str) -> Option<String> {

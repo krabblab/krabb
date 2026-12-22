@@ -87,11 +87,27 @@ pub(crate) fn fact(name: &str, args: &Value) -> String {
     }
 }
 
-/// The part of an approval above the exact arguments: FACT, then PURPOSE when the model gave
-/// one.
+/// Whether the fact line of NAME says more than its exact arguments do, such as what a command
+/// deletes or what unattended work may use. Such a line shows even beside the model's purpose.
+pub(crate) fn warns(name: &str) -> bool {
+    matches!(
+        name,
+        "shell_run"
+            | "git_run"
+            | "file_write"
+            | "file_patch"
+            | "data_query"
+            | "message_send"
+            | "schedule_propose"
+            | routing::NAME
+    )
+}
+
+/// The parts of an approval besides the exact arguments: PURPOSE when the model gave one, then
+/// FACT.
 pub(crate) fn summary(fact: String, purpose: Option<&str>) -> String {
     match purpose {
-        Some(purpose) => format!("{fact}\n{}", super::purpose::line(purpose)),
+        Some(purpose) => format!("{purpose}\n{fact}"),
         None => fact,
     }
 }
@@ -342,7 +358,7 @@ fn git(args: &Value) -> String {
 }
 
 /// WORD quoted for `sh`, so the classifier reads it as one argument.
-fn quoted(word: &str) -> String {
+pub(crate) fn quoted(word: &str) -> String {
     format!("'{}'", word.replace('\'', "'\\''"))
 }
 

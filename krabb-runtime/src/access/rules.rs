@@ -453,6 +453,13 @@ fn pending(value: &serde_json::Value) -> String {
         return "Nothing is waiting for approval.".into();
     }
 
+    // Piped output keeps each line whole, for whatever reads it.
+    let columns = if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+        usize::from(crate::terminal::columns()).saturating_sub(4)
+    } else {
+        usize::MAX
+    };
+
     let lines: Vec<String> = items
         .iter()
         .map(|item| {
@@ -464,7 +471,7 @@ fn pending(value: &serde_json::Value) -> String {
             format!(
                 "  {}  {place}  {tool}\n    {}",
                 item["id"].as_str().unwrap_or_default(),
-                fact.replace('\n', "\n    ")
+                krabb_text::prompt::outline_within(&fact, columns).replace('\n', "\n    ")
             )
         })
         .collect();

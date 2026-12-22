@@ -94,7 +94,9 @@ pub(super) fn operation(
                 .into(),
             text: params["text"]
                 .as_str()
-                .filter(|value| !value.is_empty() && value.len() <= 2_000)
+                // Discord's limit counts characters, and `markdown` may fit when this does not, so
+                // the finished message decides.
+                .filter(|value| !value.is_empty() && value.len() <= APPROVAL_LIMIT)
                 .ok_or_else(|| {
                     krabb_core::Error::Denied(
                         "approval.text is empty or exceeds the Discord limit.".into(),

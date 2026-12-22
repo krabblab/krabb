@@ -20,6 +20,24 @@ pub fn parts(source: &str, draft: bool) -> Vec<Value> {
         .collect()
 }
 
+/// SOURCE as the content of one message, or nothing when it needs more than one or holds a fence
+/// Discord would end early.
+pub fn whole(source: &str) -> Option<String> {
+    let document = Document::parse(source, true);
+
+    if document.text.contains("```") {
+        return None;
+    }
+
+    let mut parts = parts(source, false);
+
+    if parts.len() != 1 {
+        return None;
+    }
+
+    parts.remove(0)["content"].as_str().map(str::to_owned)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

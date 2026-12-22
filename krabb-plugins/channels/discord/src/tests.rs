@@ -258,22 +258,52 @@ fn prepares_channel_operations() {
 
 #[test]
 fn approvals_show_text_literally_without_mentions_and_fit_one_message() {
-    let body = approval_request("Reason: @everyone *now*\nrm -rf ||x||", "a", "d").unwrap();
+    let body = approval_request("Note: @everyone *now*\nrm -rf ||x||", None, "a", "d").unwrap();
 
-    assert_eq!(body["content"], "Reason: \\@everyone \\*now\\*\nrm \\-rf \\|\\|x\\|\\|");
+    assert_eq!(body["content"], "Note: \\@everyone \\*now\\*\nrm \\-rf \\|\\|x\\|\\|");
     assert_eq!(body["allowed_mentions"], json!({"parse": []}));
 
+    let markdown = "Clean the \\*build\\*\n\n```\nrm -rf ||x||\n```";
+    let shown = approval_request("Clean", Some(markdown), "a", "d").unwrap();
+
+    assert_eq!(shown["content"], "Clean the \\*build\\*\n\n```\nrm -rf ||x||\n```");
+
+    let hostile = "````\nls\n```\n@everyone\n````";
+    let literal = approval_request("│ ls\n│ ```\n│ @everyone", Some(hostile), "a", "d").unwrap();
+
+    assert_eq!(literal["content"], "│ ls\n│ \\`\\`\\`\n│ \\@everyone");
+
     let dashes = "-".repeat(1_500);
-    let fenced = approval_request(&dashes, "a", "d").unwrap();
+    let fenced = approval_request(&dashes, None, "a", "d").unwrap();
 
     assert_eq!(fenced["content"], format!("```\n{dashes}\n```"));
-    assert!(approval_request(&"-".repeat(1_995), "a", "d").is_err());
-    assert!(approval_request(&format!("```{}", "-".repeat(1_100)), "a", "d").is_err());
+    assert!(approval_request(&"-".repeat(1_995), None, "a", "d").is_err());
+    assert!(approval_request(&format!("```{}", "-".repeat(1_100)), None, "a", "d").is_err());
+}
+
+#[test]
+fn a_many_line_approval_shows_when_its_markdown_fits() {
+    let code = "a line of the file\n".repeat(90);
+    let markdown = format!("Save it\n\n```\n{code}```");
+    let text = krabb_text::prompt::outline(&markdown);
+
+    assert!(markdown.len() < 2_000 && text.len() > 2_000);
+
+    let params = json!({
+        "channel": "1", "text": text, "markdown": markdown, "approve": "a", "deny": "d"
+    });
+
+    assert!(operation("approval", &params).unwrap().is_some());
+
+    let body = approval_request(&text, Some(&markdown), "a", "d").unwrap();
+
+    assert_eq!(body["content"].as_str().unwrap().matches("a line of the file").count(), 90);
+    assert!(!body["content"].as_str().unwrap().contains('│'));
 }
 
 #[test]
 fn prepares_approval_controls_and_normalizes_interactions() {
-    let body = approval_request("Approve write?", "approve-token", "deny-token").unwrap();
+    let body = approval_request("Approve write?", None, "approve-token", "deny-token").unwrap();
 
     assert_eq!(body["content"], "Approve write?");
     assert_eq!(body["components"][0]["type"], 1);
@@ -281,7 +311,7 @@ fn prepares_approval_controls_and_normalizes_interactions() {
     assert_eq!(body["components"][0]["components"][0]["custom_id"], "approve-token");
     assert_eq!(body["components"][0]["components"][1]["label"], "Deny");
     assert_eq!(body["components"][0]["components"][1]["custom_id"], "deny-token");
-    assert!(approval_request("Approve?", "same", "same").is_err());
+    assert!(approval_request("Approve?", None, "same", "same").is_err());
 
     let event = normalize_interaction(&json!({
         "type": 3,

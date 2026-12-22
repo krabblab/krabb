@@ -30,12 +30,21 @@ fn literal(text: &str) -> String {
     shown
 }
 
-pub(super) fn approval_request(text: &str, approve: &str, deny: &str) -> krabb_core::Result<Value> {
+/// An approval message with its buttons. MARKDOWN shows the request in a code block when it fits
+/// one message, and TEXT is the same request for when it does not.
+pub(super) fn approval_request(
+    text: &str,
+    markdown: Option<&str>,
+    approve: &str,
+    deny: &str,
+) -> krabb_core::Result<Value> {
     if approve == deny || !custom_id(approve) || !custom_id(deny) {
         return Err(krabb_core::Error::Denied("Approval callback data is invalid.".into()));
     }
 
-    let content = match literal(text) {
+    let formatted = markdown.and_then(formatting::whole);
+
+    let content = match formatted.unwrap_or_else(|| literal(text)) {
         content if content.chars().count() <= 2_000 => content,
         _ if !text.contains("```") && text.chars().count() <= 1_992 => format!("```\n{text}\n```"),
 

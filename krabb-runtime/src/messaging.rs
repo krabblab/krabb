@@ -53,7 +53,7 @@ mod tests {
     #[test]
     fn research_reply_keeps_source_urls_without_markdown() {
         let input = "I couldn't verify **`krabblab`**. [The direct GitHub page](https://github.com/krabblab) failed.\n\n- An *unconfirmed* match.";
-        let expected = "I couldn't verify krabblab. The direct GitHub page (https://github.com/krabblab) failed.\n\n• An unconfirmed match.";
+        let expected = "I couldn't verify krabblab. The direct GitHub page (https://github.com/krabblab) failed.\n\n- An unconfirmed match.";
 
         assert_eq!(render(input), expected);
     }
@@ -80,7 +80,7 @@ mod tests {
 
         assert_eq!(
             render(input),
-            "Title\n\n3. old\n4. new\n  • nested\n• [x] done\n—\nquote\n\nA\tB\n1\t2"
+            "Title\n\n3. old\n4. new\n  - nested\n- [x] done\n---\nquote\n\nA\tB\n1\t2"
         );
 
         assert_eq!(render("one  \ntwo\nthree"), "one\ntwo\nthree");

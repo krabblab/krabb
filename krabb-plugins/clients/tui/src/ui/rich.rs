@@ -197,8 +197,8 @@ fn marker(text: &str) -> (usize, &str, Option<bool>) {
     let indent = text.bytes().take_while(|byte| *byte == b' ').count();
     let rest = &text[indent..];
 
-    let bullet = if rest.starts_with("• ") {
-        "• ".len()
+    let bullet = if rest.starts_with("- ") {
+        "- ".len()
     } else {
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
 
@@ -235,7 +235,7 @@ fn list_line(item: &str, first: bool, segments: Segments, width: usize) -> Rows 
     let accent = Style::default().fg(super::ACCENT_COLOR).add_modifier(Modifier::BOLD);
 
     let prefix = if first {
-        let bullet = if label.starts_with('•') {
+        let bullet = if label.starts_with('-') {
             format!("{} ", BULLETS[depth % BULLETS.len()])
         } else {
             label.to_owned()

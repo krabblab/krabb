@@ -1,6 +1,7 @@
 //! Approval notices, the approval list, and approval actions.
 
 use super::*;
+use krabb_text::prompt::{fence, has_code, outline, prose};
 
 pub(super) fn format_approval_notice(
     id: &str,
@@ -15,14 +16,22 @@ pub(super) fn format_approval_notice(
         return format_legacy_approval_notice(id, tool, arguments, command, details);
     }
 
-    let mut message = format!("Approval needed.\n{details}");
+    // A daemon from before code blocks sends plain text, which Markdown could change.
+    let mut message = if has_code(details) {
+        format!("Approval needed.\n{}", outline(details))
+    } else {
+        format!("Approval needed.\n{details}")
+    };
 
-    if !details.lines().any(|line| line.starts_with("Command: ") || line.starts_with("Arguments: "))
-    {
-        message.push_str(&format!("\nArguments: {arguments}"));
+    let labelled = details
+        .lines()
+        .any(|line| line.starts_with("Command: ") || line.starts_with("Arguments: "));
+
+    if !has_code(details) && !labelled {
+        message.push_str(&format!("\n\n{}", outline(&fence(&single_line(arguments)))));
     }
 
-    message.push_str(&format!("\nApprove: /approve {id}\nDeny: /deny {id}"));
+    message.push_str(&format!("\n\nApprove: /approve {id}\nDeny: /deny {id}"));
 
     message
 }
@@ -114,12 +123,16 @@ pub(super) fn format_approvals(value: &Value) -> String {
                 .and_then(|values| values.remove("text"))
                 .and_then(|text| text.as_str().map(str::to_owned));
 
+            let request = outline(&fence(&request(&args)));
+
             let heading = match item["summary"].as_str().filter(|summary| !summary.is_empty()) {
                 Some(summary) => {
-                    format!("{id}: {tool} for {session}\n{summary}\nArguments: {args}")
+                    let summary = summary.lines().map(prose).collect::<Vec<_>>().join("\n");
+
+                    format!("{id}: {tool} for {session}\n{summary}\n{request}")
                 }
 
-                None => format!("{id}: {tool} for {session} — {args}"),
+                None => format!("{id}: {tool} for {session}\n{request}"),
             };
 
             Some(match text {
@@ -140,6 +153,17 @@ pub(super) fn format_approvals(value: &Value) -> String {
     }
 
     format!("Pending approvals:\n{}\nUse /approve <id> or /deny <id>.\n> ", rows.join("\n"))
+}
+
+/// ARGS as they run: a command alone as itself, with its own lines, and anything else as JSON.
+fn request(args: &Value) -> String {
+    match (args["command"].as_str(), args.as_object()) {
+        (Some(command), Some(values)) if values.len() == 1 => {
+            command.split('\n').map(single_line).collect::<Vec<_>>().join("\n")
+        }
+
+        _ => single_line(&args.to_string()),
+    }
 }
 
 /// TEXT on one line, with line breaks, control characters, and invisible reordering marks

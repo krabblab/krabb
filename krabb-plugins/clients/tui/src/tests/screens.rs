@@ -100,9 +100,9 @@ fn formats_approval() {
 
 #[test]
 fn formats_live_approvals_with_the_fact_purpose_and_exact_request_once() {
-    let install = "Install packages with apt: htop, tmux. It uses the network and needs \
-            admin rights.\nReason: Install htop and tmux as you asked\nCommand: apt install \
-            htop tmux";
+    let install = "I'll install htop and tmux, as you asked.\n\n```\napt install htop \
+            tmux\n```\n\nInstall packages with apt: htop, tmux. It uses the network and needs \
+            admin rights.";
 
     assert_eq!(
         super::format_approval_notice(
@@ -112,15 +112,23 @@ fn formats_live_approvals_with_the_fact_purpose_and_exact_request_once() {
             Some("apt install htop tmux"),
             install,
         ),
-        format!(
-            "Approval needed.\n{install}\nApprove: /approve approval-1\nDeny: /deny approval-1"
-        )
+        "Approval needed.\nI'll install htop and tmux, as you asked.\n\n│ apt install htop \
+            tmux\n\nInstall packages with apt: htop, tmux. It uses the network and needs admin \
+            rights.\n\nApprove: /approve approval-1\nDeny: /deny approval-1"
     );
 
     let write = "Write the file notes.txt (3 lines, 14 bytes). It replaces any file already \
             there.\nArguments: {\"path\":\"notes.txt\",\"text\":\"one\\ntwo\\nthree\\n\"}";
 
     let shown = super::format_approval_notice("approval-2", "file_write", "{}", None, write);
+
+    // An older daemon's plain text shows as it came, since Markdown would change it.
+    let legacy = "Delete files and folders: __build__.\nCommand: rm -rf __build__";
+
+    assert!(
+        super::format_approval_notice("approval-4", "shell_run", "{}", None, legacy)
+            .contains(legacy)
+    );
 
     assert_eq!(shown.matches("notes.txt").count(), 2);
     assert_eq!(shown.matches("Arguments: ").count(), 1);
@@ -136,7 +144,7 @@ fn formats_live_approvals_with_the_fact_purpose_and_exact_request_once() {
             settings
         ),
         format!(
-            "Approval needed.\n{settings}\nArguments: {{\"setting\":\"shell\"}}\nApprove: \
+            "Approval needed.\n{settings}\n\n│ {{\"setting\":\"shell\"}}\n\nApprove: \
                     /approve approval-3\nDeny: /deny approval-3"
         )
     );
@@ -147,7 +155,7 @@ fn lists_pending_approvals_with_their_summary_when_the_daemon_sends_one() {
     let value = json!({
         "items": [{
             "id": "0123456789abcdef01234567",
-            "summary": "Delete files and folders: build.\nReason: Clean up",
+            "summary": "I'll clean up the build.\nDelete files and folders: build.",
             "target": {
                 "session": "tui-default",
                 "tool": "shell_run",
@@ -158,9 +166,8 @@ fn lists_pending_approvals_with_their_summary_when_the_daemon_sends_one() {
 
     assert_eq!(
         super::format_approvals(&value),
-        "Pending approvals:\n0123456789abcdef01234567: shell_run for tui-default\nDelete \
-                files and folders: build.\nReason: Clean up\nArguments: \
-                {\"command\":\"rm -rf build\"}\nUse /approve <id> or /deny <id>.\n> "
+        "Pending approvals:\n0123456789abcdef01234567: shell_run for tui-default\nI'll clean \
+                up the build.\nDelete files and folders: build.\n│ rm -rf build\nUse /approve <id> or /deny <id>.\n> "
     );
 }
 
@@ -273,7 +280,7 @@ fn formats_pending_approvals() {
 
     assert_eq!(
         super::format_approvals(&value),
-        "Pending approvals:\n0123456789abcdef01234567: write for telegram-7 — {\"path\":\"note.txt\"}\nUse /approve <id> or /deny <id>.\n> "
+        "Pending approvals:\n0123456789abcdef01234567: write for telegram-7\n│ {\"path\":\"note.txt\"}\nUse /approve <id> or /deny <id>.\n> "
     );
 
     assert_eq!(super::format_approvals(&json!({"items": []})), "Pending approvals: none.\n> ");
@@ -292,7 +299,7 @@ fn formats_pending_approvals() {
     });
 
     assert!(super::format_approvals(&value).contains(&format!(
-        "file_write for tui-default — {{\"path\":\"report.html\"}}\n--- text of \
+        "file_write for tui-default\n│ {{\"path\":\"report.html\"}}\n--- text of \
              0123456789abcdef01234567: {} bytes, 2 lines ---\n    <!doctype html>\n    \
              <h1>Weather</h1>\n--- end of \
              0123456789abcdef01234567 ---\n",

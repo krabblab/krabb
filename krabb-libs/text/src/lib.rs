@@ -3,6 +3,7 @@
 mod citation;
 pub mod commit;
 pub mod listing;
+pub mod prompt;
 pub mod reply;
 pub mod tree;
 
@@ -107,7 +108,7 @@ impl Document {
                                 doc.text.push_str(&format!("{number}. "));
                                 *number = number.saturating_add(1);
                             } else {
-                                doc.text.push_str("• ");
+                                doc.text.push_str("- ");
                             }
                         }
 
@@ -186,7 +187,7 @@ impl Document {
 
                 Event::Rule => {
                     newline(&mut doc.text);
-                    doc.text.push_str("—\n");
+                    doc.text.push_str("---\n");
                 }
 
                 Event::TaskListMarker(checked) => {
@@ -623,7 +624,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        assert_eq!(text(Style::Item), ["• one\n  • [x] two\n", "  • [x] two"]);
+        assert_eq!(text(Style::Item), ["- one\n  - [x] two\n", "  - [x] two"]);
         assert_eq!(text(Style::Table), ["a\tb\n1\t2"]);
     }
 
@@ -638,7 +639,7 @@ mod tests {
             Document::plain(
                 "3. three\n4. four\n   - inner\n\n- [x] done\n\n---\n\n| A | B |\n|---|---|\n| 1 | 2 |"
             ),
-            "3. three\n4. four\n  • inner\n• [x] done\n—\nA\tB\n1\t2"
+            "3. three\n4. four\n  - inner\n- [x] done\n---\nA\tB\n1\t2"
         );
 
         assert_eq!(Document::plain("one  \ntwo\nthree"), "one\ntwo\nthree");

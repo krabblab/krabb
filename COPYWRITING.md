@@ -18,7 +18,7 @@ rules for any text a person reads, whether a person or an agent writes it.
 ## Voice
 
 - **Plain and professional.** Write like a capable colleague: direct, calm, and exact. No
-  hype, jokes at the reader's expense, or emoji in Krabb's own text.
+  hype, jokes at the reader's expense, em dashes, middle dots, or emoji in Krabb's own text.
 - **Short.** One idea per sentence, and the fewest words that stay clear.
 - **Honest.** Say what happened, what did not, and what Krabb could not check. Never
   claim success without evidence.
@@ -62,8 +62,9 @@ as `utils`, `helpers`, `common`, `misc`, or `manager`. Tool names follow
 - **Never blame the reader.** "That is not an address." is fine; "You entered an invalid
   address." is not.
 - **Show limits with their values and units**, such as "at most 2,000 characters".
-- **Krabb's reasons are labelled plainly**, as `Reason:` in an approval, never as quotes
-  from Krabb.
+- **An approval reads like a conversation.** It opens with the model's own sentence, in the
+  person's language and without a label, then shows the exact action in a code block, then
+  what Krabb itself knows the action does.
 - **Secrets never appear** in messages, logs, or examples, not even masked.
 
 ## Terminal Text

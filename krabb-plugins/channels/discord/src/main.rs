@@ -43,6 +43,7 @@ use tokio::{
 const MENU_RETRY: Duration = Duration::from_secs(300);
 const BODY_LIMIT: usize = krabb_core::jsonl::MAX / 2;
 const TEXT_LIMIT: usize = 256 * 1024;
+const APPROVAL_LIMIT: usize = 16 * 1024;
 const MEDIA_LIMIT: usize = 4 * 1024 * 1024;
 const ATTACHMENTS: usize = 256;
 const MEDIA_CACHE_LIMIT: u64 = 64 * 1024 * 1024;
@@ -438,7 +439,8 @@ async fn call_with_state(
         }
 
         Operation::Approval { channel, text, approve, deny, always } => {
-            let mut body = approval_request(&text, &approve, &deny)?;
+            let markdown = params["markdown"].as_str();
+            let mut body = approval_request(&text, markdown, &approve, &deny)?;
 
             if let Some(always) = always {
                 let button =

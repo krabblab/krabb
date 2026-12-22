@@ -162,7 +162,7 @@ for line in sys.stdin:
                         assert_eq!(command.as_deref(), args["command"].as_str());
                         assert!(text.contains(args["command"].as_str().unwrap()));
                     } else {
-                        assert!(text.contains(&args["args"].to_string()));
+                        assert!(discloses(&text, &args["args"]));
                     }
                 }
 
@@ -222,6 +222,23 @@ for line in sys.stdin:
     fs::remove_dir_all(root).unwrap();
 }
 
+/// QUESTION with its marked rows joined, since a long line, such as a deep folder's path, takes as
+/// many as the terminal's width needs.
+fn unwrapped(question: &str) -> String {
+    question.replace("\n│ ", "")
+}
+
+/// Whether TEXT shows every value in ARGS exactly, whichever way its line writes it.
+fn discloses(text: &str, args: &Value) -> bool {
+    match args {
+        Value::Object(values) => values.values().all(|value| discloses(text, value)),
+        Value::Array(values) => values.iter().all(|value| discloses(text, value)),
+        Value::String(value) => text.contains(value) || text.contains(&args.to_string()),
+        Value::Null => true,
+        value => text.contains(&value.to_string()),
+    }
+}
+
 #[test]
 fn approval_text_discloses_complete_mutation_arguments() {
     for (name, args) in [
@@ -256,7 +273,7 @@ fn approval_text_discloses_complete_mutation_arguments() {
     ] {
         let text = approval_text(name, &args, None);
 
-        assert!(text.contains(&args.to_string()), "Incomplete {name} approval: {text}");
+        assert!(discloses(&text, &args), "Incomplete {name} approval: {text}");
 
         let mut other = args.clone();
 
@@ -473,7 +490,17 @@ for line in sys.stdin:
                     let shown = approval_view(name, target, channel).to_string();
 
                     assert_eq!(arguments, shown);
-                    assert!(text.contains(&shown), "{name}: {text}");
+                    assert!(
+                        discloses(&text, &approval_view(name, target, channel)["instruction"]),
+                        "{name}: {text}"
+                    );
+
+                    for block in
+                        approval::action::blocks(name, &approval_view(name, target, channel))
+                    {
+                        assert!(text.contains(&block), "{name}: {text}");
+                    }
+
                     assert!(text.len() <= 2_000);
 
                     if *name == "schedule_propose" {
@@ -486,7 +513,8 @@ for line in sys.stdin:
                         let params =
                             approval_params(channel, "7", None, &text, &approve, &deny, None)
                                 .unwrap();
-                        assert_eq!(params["text"], text);
+                        assert_eq!(params["markdown"], text);
+                        assert_eq!(params["text"], krabb_text::prompt::outline(&text));
                     }
 
                     assert_eq!(
@@ -659,7 +687,11 @@ for line in sys.stdin:
 
                 assert!(!rejected);
                 assert!(!root.join("note.txt").exists());
-                assert!(question.contains(&reviewed.to_string()));
+
+                let shown = unwrapped(question);
+
+                assert!(shown.contains(&text));
+                assert!(shown.contains(&format!("workspace: {}", root.display())));
                 assert!(question.len() <= APPROVAL_TEXT_LIMIT);
 
                 decision
@@ -709,13 +741,13 @@ for line in sys.stdin:
 
     dispatched.as_object_mut().unwrap().remove("approve");
 
-    assert_eq!(
-        question,
-        format!(
-            "Write the file note.txt (1 line, 2 bytes). It replaces any file already there.\n\
-                Reason: Save the note\nArguments: {reviewed}\nApprove?"
-        )
+    let expected = format!(
+        "Save the note\n\n│ path: note.txt\n│ workspace: {}\n\n│ hi\n\nWrite the file note.txt (1 \
+            line, 2 bytes). It replaces any file already there.\n\nApprove?",
+        root.display()
     );
+
+    assert_eq!(unwrapped(&question), unwrapped(&expected));
 
     assert_eq!(dispatched, reviewed);
 
@@ -794,7 +826,11 @@ async fn settings_changes_always_ask_and_show_the_exact_change() {
                 panic!("A settings change ran without asking for approval.");
             };
 
-            assert_eq!(text, "Set channels.telegram.shell = true in Krabb's config.toml.");
+            assert_eq!(
+                text,
+                "Set channels.telegram.shell = true in Krabb's config.toml.\n\n```\n\
+                    settings_change\nsetting: shell\nvalue: on\n```"
+            );
 
             let denied = approvals.lock().await.resolve(&deny, "telegram", "7", None, true);
 
@@ -1320,4 +1356,19 @@ async fn a_personality_change_while_the_provider_holds_its_turn_waits_for_the_re
 
     assert!(second.contains("already waits"), "{second}");
     assert_eq!(registry.deferred.lock().unwrap().as_ref().unwrap().wishes, "Call yourself Simona.");
+}
+
+#[test]
+fn a_reason_never_replaces_the_fact_of_a_change_that_warns() {
+    let blocks = ["setting: shell\nvalue: on".to_owned()];
+
+    assert_eq!(
+        crate::dispatch::prompt("Set shell = true.", &blocks, Some("Arguments: none"), true),
+        "Arguments: none\n\n```\nsetting: shell\nvalue: on\n```\n\nSet shell = true."
+    );
+
+    assert_eq!(
+        crate::dispatch::prompt("Run it.", &blocks, Some("Turn it on"), false),
+        "Turn it on\n\n```\nsetting: shell\nvalue: on\n```"
+    );
 }

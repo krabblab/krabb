@@ -169,8 +169,13 @@ pub(crate) fn publish(
         let digest = hex_digest(Sha256::digest(serde_json::to_vec(destination)?));
         let id = format!("schedule-{job}-run-{run}-to-{digest}");
         let text = if dispatch.report {
+            let schedule = match task["name"].as_str().filter(|name| !name.is_empty()) {
+                Some(name) => krabb_text::prompt::literal(name),
+                None => job.to_string(),
+            };
+
             format!(
-                "{} (schedule {job}):\n{}",
+                "{}: {schedule}\n\n{}",
                 scheduled_result_heading(status),
                 clip(text.to_owned(), 3_000)
             )

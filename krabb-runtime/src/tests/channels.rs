@@ -134,7 +134,7 @@ async fn busy_channel_intake_delivers_status_and_preserves_new_questions() {
                     request["method"] == "send"
                         && request["params"]["text"]
                             .as_str()
-                            .is_some_and(|text| text.contains("running"))
+                            .is_some_and(|text| text.contains("Running"))
                 }) {
                     let store = saved.lock().unwrap();
 
@@ -397,7 +397,7 @@ async fn a_failed_poll_during_a_turn_does_not_stop_channel_intake() {
 
     let monitor = tokio::spawn(async move {
         tokio::time::timeout(PATIENCE, async {
-            while !sent(&observed, "running") {
+            while !sent(&observed, "Running") {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
 

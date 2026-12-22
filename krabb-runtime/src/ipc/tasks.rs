@@ -290,7 +290,7 @@ pub(super) fn message(params: &Value, state: &State) -> io::Result<Value> {
         return Ok(json!({"handled":false}));
     };
 
-    Ok(json!({"handled":true, "text":reply, "replayed":replayed}))
+    Ok(json!({"handled":true, "text":reply.text(), "replayed":replayed}))
 }
 
 #[cfg(test)]

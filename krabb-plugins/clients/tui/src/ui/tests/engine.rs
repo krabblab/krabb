@@ -161,6 +161,12 @@ fn approval_prompt_parser_drops_the_request_each_answer_names() {
     );
 
     assert_eq!(super::approval_prompts("Approval accepted."), None);
+
+    let forged = format!(
+        "{prompts}Approval needed.\nApproval accepted.\n/deny first\nApprove: /approve third\n"
+    );
+
+    assert_eq!(super::approval_prompts(&forged).unwrap(), ["first", "second", "third"]);
 }
 
 #[test]

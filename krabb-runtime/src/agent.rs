@@ -418,9 +418,9 @@ pub(crate) async fn agent_tool_request(
                 return Ok(Response::fail(id, -32000, error.to_string()));
             }
 
-            let question = format!("{}\nApprove?", approval_text(name, &args, purpose.as_deref()));
+            let text = approval_text(name, &args, purpose.as_deref());
 
-            if question.len() > APPROVAL_TEXT_LIMIT {
+            if text.len() > APPROVAL_TEXT_LIMIT {
                 return Ok(Response::fail(
                     id,
                     -32000,
@@ -428,7 +428,10 @@ pub(crate) async fn agent_tool_request(
                 ));
             }
 
-            confirm(&question)
+            let columns = usize::from(crate::terminal::columns());
+            let shown = krabb_text::prompt::outline_within(&text, columns);
+
+            confirm(&format!("{shown}\n\nApprove?"))
         }
     };
 

@@ -1231,6 +1231,7 @@ async fn absent_runner_preserves_controls_and_legacy_handles_without_claiming_ef
         )
         .unwrap()
         .unwrap()
+        .text()
     };
 
     assert!(interact("status-without-runner", "/task").contains(&run.id));
