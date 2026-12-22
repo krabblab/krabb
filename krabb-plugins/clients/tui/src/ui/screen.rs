@@ -22,7 +22,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     } else if let Some(items) = suggestions.as_ref() {
         items.len().min(7) as u16
     } else {
-        queue_rows(&app.queue).len() as u16
+        waiting_rows(app, frame.area().width).len() as u16
     };
 
     let is_working = app.generation_active
@@ -492,7 +492,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
                 Style::default()
             };
 
-            let rows = queue_rows(&app.queue)
+            let rows = waiting_rows(app, frame.area().width)
                 .into_iter()
                 .map(|row| Line::from(vec![Span::styled("▌ ", style), Span::styled(row, style)]))
                 .collect::<Vec<_>>();
@@ -557,6 +557,18 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             frame.set_cursor_position(cursor_position);
         }
     }
+}
+
+/// What stands above the input: why a found message is not on screen, then the queue.
+fn waiting_rows(app: &App, width: u16) -> Vec<String> {
+    let mut rows = Vec::new();
+
+    if !app.missed.is_empty() {
+        rows.extend(menu::Menu::wrapped(&app.missed, width));
+    }
+
+    rows.extend(queue_rows(&app.queue));
+    rows
 }
 
 /// Shows the first queued messages with their positions, and how many more wait after them.

@@ -166,6 +166,7 @@ fn a_match_deep_in_a_long_message_is_marked_and_opens_whole() {
 
     assert_eq!(search(&store, "needle", "").unwrap()["items"][0]["cut"], true);
     assert_eq!(search(&store, "log", "").unwrap()["items"][0]["cut"], false);
+    assert_eq!(search(&store, "log needle", "").unwrap()["items"][0]["cut"], true);
 
     let part = around(&store.sessions["tui-main"], "long").unwrap();
     let value = crate::ipc::detail_around(&part, "long");
@@ -173,6 +174,17 @@ fn a_match_deep_in_a_long_message_is_marked_and_opens_whole() {
 
     assert_eq!(shown(0), text);
     assert!(!shown(1).contains("needle"));
+}
+
+#[test]
+fn a_match_in_a_later_text_is_not_marked_when_every_text_is_whole() {
+    let mut found = message("files", Role::User, &"log ".repeat(2500));
+
+    found.content.push(Content::Text { text: format!("{}needle", "row ".repeat(2500)) });
+
+    let store = store("search-texts", &[("tui-main", vec![found])]);
+
+    assert_eq!(search(&store, "needle", "").unwrap()["items"][0]["cut"], false);
 }
 
 #[test]

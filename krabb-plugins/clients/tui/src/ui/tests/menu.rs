@@ -486,6 +486,11 @@ fn a_message_too_old_to_load_says_where_to_read_it() {
     assert!(shown.contains("That message is older than this window shows."), "{shown}");
     assert!(shown.contains("krabb session search"), "{shown}");
     assert!(app.completed_system_messages.is_empty(), "the notice must not join the conversation");
+    assert!(app.refresh_session(conversation("tui-work", 3)));
+
+    let shown = screen(&mut app, 80, 24);
+
+    assert!(shown.contains("That message is older"), "a poll must not remove it: {shown}");
 }
 
 #[tokio::test]
@@ -520,14 +525,22 @@ async fn a_found_message_keeps_its_place_when_the_window_changes_until_a_key() {
     assert_eq!(app.transcript_scroll.offset, offset);
 }
 
-#[test]
-fn a_match_past_the_shown_part_of_a_message_is_said() {
+#[tokio::test]
+async fn a_match_past_the_shown_part_of_a_message_is_said() {
     let mut app = App { name: "Krabb".into(), ..App::default() };
 
     app.target = Some(Target { session: "tui-work".into(), message: "m2".into(), cut: true });
     app.restore_session(conversation("tui-work", 3));
+    app.refresh_session(conversation("tui-work", 3));
 
-    assert!(app.status.contains("past what this window shows"), "{}", app.status);
+    let shown = screen(&mut app, 50, 24);
+
+    assert!(shown.contains("The match is further down this message"), "{shown}");
+    assert!(shown.contains("krabb session search"), "{shown}");
+
+    press(&mut app, KeyCode::Down).await;
+
+    assert!(!screen(&mut app, 50, 24).contains("The match is further down"));
 }
 
 #[test]

@@ -380,6 +380,9 @@ struct App {
     /// The message a search opened, and its place once its conversation is loaded.
     target: Option<menu::Target>,
     target_at: Option<Found>,
+    /// Why a found message, or the match in it, is not on screen, until the person does
+    /// something else.
+    missed: String,
     /// The notice that no provider is installed, shown while the conversation is empty.
     startup_notice: String,
     /// The provider this terminal started with when it was not installed.

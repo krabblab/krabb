@@ -124,8 +124,18 @@ fn excerpt(session: &Session, message: &Message, words: &[String]) -> Option<Exc
 
     Some(Excerpt {
         text: format!("{opening}{part}{ending}"),
-        cut: before.len() + words.iter().map(String::len).max().unwrap_or(0) + 3
-            > crate::ipc::DETAIL_LIMIT,
+        cut: !words.iter().all(|word| viewed(message, word)),
+    })
+}
+
+/// Whether a conversation view, which cuts each long text, still shows WORD in MESSAGE.
+fn viewed(message: &Message, word: &str) -> bool {
+    message.content.iter().any(|content| match content {
+        Content::Text { text } => {
+            crate::clip(text.clone(), crate::ipc::DETAIL_LIMIT).to_lowercase().contains(word)
+        }
+
+        _ => false,
     })
 }
 

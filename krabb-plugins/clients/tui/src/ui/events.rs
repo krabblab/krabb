@@ -17,6 +17,7 @@ where
 
             // A found message stays in view until the person does something else.
             app.target = None;
+            app.missed.clear();
 
             if key.code == KeyCode::Esc && app.clear_selection() {
                 return Ok(false);
@@ -630,6 +631,7 @@ where
         Event::Mouse(mouse) => {
             if !matches!(mouse.kind, MouseEventKind::Moved) {
                 app.target = None;
+                app.missed.clear();
             }
 
             app.mouse_position = Some((mouse.column, mouse.row));

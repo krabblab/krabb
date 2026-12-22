@@ -107,7 +107,7 @@ impl Menu {
         self
     }
 
-    fn wrapped(text: &str, width: u16) -> Vec<String> {
+    pub(super) fn wrapped(text: &str, width: u16) -> Vec<String> {
         let width = usize::from(width.saturating_sub(2)).max(1);
 
         let wrap = |line: &str| {
@@ -271,6 +271,7 @@ impl App {
                 let command = format!("/session switch {}", session_display_name(&target.session));
 
                 self.target = Some(target);
+                self.target_at = None;
 
                 if !here {
                     return Some(command);

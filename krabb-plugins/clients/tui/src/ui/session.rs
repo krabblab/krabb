@@ -628,17 +628,19 @@ impl App {
                     Some(Found { start: self.transcript_trimmed + start, shown: None });
 
                 if target.cut {
-                    self.status = "The match is further down, past what this window shows.".into();
+                    self.missed = "The match is further down this message than the window shows.\n\
+                                   Read it all from `krabb session search`."
+                        .into();
                 }
             }
 
             // The daemon sends only the end of a very long conversation.
             None => {
-                let notice = "That message is older than this window shows.\nFind it with `krabb \
-                              session search` in another terminal.";
-
                 self.target = None;
-                self.push_control_notice(notice);
+
+                self.missed = "That message is older than this window shows.\n\
+                               Find it with `krabb session search` in another terminal."
+                    .into();
             }
         }
     }
