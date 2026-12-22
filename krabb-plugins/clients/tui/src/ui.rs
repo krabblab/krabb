@@ -9,6 +9,7 @@ mod generation;
 mod guard;
 mod highlight;
 mod history;
+mod menu;
 mod messages;
 mod output;
 mod parked;
@@ -161,6 +162,10 @@ struct TuiPreferences {
     statusline: StatuslineOptions,
     #[serde(default = "default_typewriter")]
     typewriter: bool,
+    /// Whether the setup checklist stays hidden. Left out unless set, since an older terminal
+    /// rejects preferences it does not know.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    checklist_hidden: bool,
 }
 
 #[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
@@ -263,7 +268,7 @@ fn default_typewriter() -> bool {
 
 impl Default for TuiPreferences {
     fn default() -> Self {
-        Self { statusline: StatuslineOptions::default(), typewriter: true }
+        Self { statusline: StatuslineOptions::default(), typewriter: true, checklist_hidden: false }
     }
 }
 
@@ -363,6 +368,17 @@ struct App {
     statusline_selection: usize,
     statusline_started: Option<Instant>,
     statusline_changed: bool,
+    /// The open settings menu, what it asked the daemon for, and the latest request's ticket.
+    menu: Option<menu::Menu>,
+    menu_request: Option<menu::Request>,
+    menu_ticket: u64,
+    /// What is left to set up, shown in an empty conversation unless the person hid it.
+    checklist: Vec<crate::settings::Step>,
+    checklist_hidden: bool,
+    /// The transcript when it holds only the notice that no provider is installed.
+    startup_notice: String,
+    /// The model `/settings` chose, which tabs opened from now on start with.
+    chosen_model: Option<String>,
     preferences_path: PathBuf,
     typewriter: bool,
     theme_enabled: bool,
@@ -570,6 +586,34 @@ pub(super) struct ModelOptions {
     pub(super) model_override: Option<String>,
 }
 
+/// Asks the daemon for REQUEST away from the loop, so a slow provider never holds up a key.
+fn ask<C, F>(
+    replies: &mpsc::UnboundedSender<menu::Loaded>,
+    home: &str,
+    ticket: u64,
+    request: menu::Request,
+    host: C,
+) where
+    C: Fn(String, String, serde_json::Value) -> F,
+    F: std::future::Future<Output = krabb_core::Result<serde_json::Value>> + Send + 'static,
+{
+    let (method, params) = match &request {
+        menu::Request::Settings => ("settings.read", serde_json::json!({})),
+
+        menu::Request::Models { provider, .. } => {
+            ("model.list", serde_json::json!({"plugin": provider}))
+        }
+    };
+
+    let reply = host(home.to_owned(), method.into(), params);
+    let replies = replies.clone();
+
+    tokio::spawn(async move {
+        let result = reply.await;
+        let _ = replies.send(menu::Loaded { ticket, request, result });
+    });
+}
+
 /// Runs the TUI until the person quits, returning why it closed when they did not choose to.
 pub async fn run<C, F>(
     output: File,
@@ -583,7 +627,7 @@ where
     C: Fn(String, String, serde_json::Value) -> F + Copy + Send + Sync + 'static,
     F: std::future::Future<Output = krabb_core::Result<serde_json::Value>> + Send + 'static,
 {
-    let ModelOptions { plugin, model, model_override } = model_options;
+    let ModelOptions { plugin, mut model, model_override } = model_options;
 
     host(home.clone(), "session.ensure".into(), serde_json::json!({"id": session, "model": model}))
         .await?;
@@ -614,6 +658,7 @@ where
 
     let statusline = preferences.statusline;
     let typewriter = preferences.typewriter;
+    let checklist_hidden = preferences.checklist_hidden;
     // Old terminals print escape sequences they do not know, so they get neither colors nor
     // OSC 8 links.
     let plain_terminal =
@@ -679,6 +724,7 @@ where
         statusline,
         preferences_path,
         typewriter,
+        checklist_hidden,
         theme_enabled,
         hyperlinks: !plain_terminal,
         generation_message: random_generation_message(),
@@ -699,6 +745,11 @@ where
         open_tabs.restore(saved, &app, &home, &plugin, &model, host).await;
     }
 
+    let (menu_tx, mut menu_rx) = mpsc::unbounded_channel();
+
+    // The checklist loads beside the first frame, which never waits for it.
+    ask(&menu_tx, &home, app.menu_ticket, menu::Request::Settings, host);
+
     let mut buffer = [0_u8; 4096];
     let mut quit = false;
     let mut closed = None;
@@ -714,6 +765,14 @@ where
     let mut redraw = true;
 
     while !quit {
+        if let Some(request) = app.menu_request.take() {
+            ask(&menu_tx, &home, app.menu_ticket, request, host);
+        }
+
+        if let Some(chosen) = app.chosen_model.take() {
+            model = chosen;
+        }
+
         if let Some(request) = app.tab_request.take() {
             open_tabs
                 .carry_out(
@@ -771,7 +830,7 @@ where
                         retry_unsaved(&home, &mut app, host).await;
                     }
 
-                    if (app.pointer.selection.is_some() && is_escape(&event))
+                    if ((app.pointer.selection.is_some() || app.menu.is_some()) && is_escape(&event))
                         || !interrupt_generation(&event, &mut app, &live.interrupt_tx)
                     {
                         quit = handle_event(event, &mut app, &mut live.command_tx, live.engine_finished).await?;
@@ -799,6 +858,7 @@ where
                             &app.preferences_path,
                             app.statusline,
                             app.typewriter,
+                            app.checklist_hidden,
                         )?;
 
                         app.statusline_changed = false;
@@ -873,7 +933,14 @@ where
 
             _ = statusline_refresh.tick() => {}
 
+            Some(loaded) = menu_rx.recv() => app.menu_loaded(loaded),
+
             _ = background_refresh.tick() => {
+                // Steps done in another terminal tick off here while the list is on screen.
+                if app.open_steps().is_some() && app.menu.is_none() {
+                    ask(&menu_tx, &home, app.menu_ticket, menu::Request::Settings, host);
+                }
+
                 redraw = open_tabs.poll(&home, host).await;
             }
 
@@ -1001,7 +1068,8 @@ where
 
                 crate::EngineEvent::ControlNotice(text) => app.push_control_notice(&text),
 
-                crate::EngineEvent::SystemNotice(text) => app.push_system(&text),
+                crate::EngineEvent::SystemNotice(text)
+                | crate::EngineEvent::ProviderMissing(text) => app.push_system(&text),
 
                 crate::EngineEvent::Approval { id, summary, notice } => {
                     app.issued.insert(id, summary);

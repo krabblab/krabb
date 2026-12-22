@@ -248,6 +248,11 @@ fn heading(title: &str, (number, total): (usize, usize), color: bool) -> String 
     }
 }
 
+/// PRESET's one-line promise, as init offers it.
+pub(crate) fn promise(preset: Preset) -> &'static str {
+    PRESETS.iter().find(|(offered, _)| *offered == preset).map_or("", |(_, line)| *line)
+}
+
 /// The preset NAME names.
 fn preset(name: &str) -> Result<crate::access::Preset, String> {
     use serde::Deserialize;
@@ -1440,7 +1445,7 @@ async fn listed(root: &Path, config: &crate::Config, provider: &str) -> Vec<Stri
 }
 
 /// Reads the indented `id - name` lines a provider's model list prints, keeping usable ids.
-fn model_ids(text: &str) -> Vec<String> {
+pub(crate) fn model_ids(text: &str) -> Vec<String> {
     text.lines()
         .filter_map(|line| line.strip_prefix("  "))
         .filter_map(|line| line.split_once(" - "))

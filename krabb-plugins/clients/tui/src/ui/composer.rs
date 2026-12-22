@@ -36,6 +36,10 @@ fn composer_state(app: &App, popup: Popup) -> (String, Vec<(&'static str, &'stat
         return ("Statusline".into(), keys);
     }
 
+    if let Some(menu) = &app.menu {
+        return (menu.title.clone(), menu.keys());
+    }
+
     if app.compaction_active {
         return ("Compacting Conversation…".into(), Vec::new());
     }

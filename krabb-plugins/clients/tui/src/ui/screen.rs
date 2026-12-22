@@ -15,6 +15,8 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     let suggestions = command_suggestions(&input_text, &app.command_options);
     let popup_rows = if app.statusline_picker {
         STATUSLINE_ITEMS.len().min(u16::MAX as usize) as u16
+    } else if let Some(menu) = &app.menu {
+        menu.rows(input_width)
     } else if !approvals.is_empty() {
         3
     } else if let Some(items) = suggestions.as_ref() {
@@ -96,6 +98,8 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     };
 
     let title = composer_title(app, popup, border_style);
+
+    let checklist = app.open_steps().map(|steps| menu::checklist_lines(steps, app.theme_enabled));
 
     let layout = app.transcript_layout.as_mut().expect("layout was refreshed");
 
@@ -229,10 +233,15 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
 
     let footer = Paragraph::new(footer_line).alignment(Alignment::Right).style(footer_style);
 
-    frame.render_widget(
-        transcript,
-        Rect::new(areas[0].x, areas[0].y, areas[0].width, transcript_height as u16),
-    );
+    match checklist {
+        Some(lines) => {
+            let checklist = Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false });
+
+            frame.render_widget(checklist, transcript_area);
+        }
+
+        None => frame.render_widget(transcript, transcript_area),
+    }
 
     if app.hyperlinks {
         let shown = before.end..before.end + hovered_lines.len();
@@ -362,6 +371,8 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
                 .collect::<Vec<_>>();
 
             frame.render_widget(List::new(items), popup_area);
+        } else if let Some(menu) = &app.menu {
+            menu.draw(frame, popup_area, app.theme_enabled);
         } else if !approvals.is_empty() {
             let summary = app.issued.get(&approvals[0]).cloned();
             let rows =

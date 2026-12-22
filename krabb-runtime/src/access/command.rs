@@ -126,6 +126,27 @@ pub(crate) fn save(
     Ok(key)
 }
 
+/// Makes PRESET the owner's in every place without one of its own, and returns the configuration.
+///
+/// A setting of the owner's role would win over it, so that one follows. The most open preset
+/// writes out its reach over the whole machine; leaving it takes that reach back too, or the
+/// owner would keep full admin rights under a preset that promises none.
+pub(crate) fn choose(root: &Path, preset: Preset) -> Result<Config, PluginError> {
+    let owner = current(&crate::load_config_at(root)?, "global", Role::Owner);
+
+    if preset == Preset::Unrestricted {
+        save(root, "global", Role::Owner, preset, None)?;
+    } else if owner.preset == Some(Preset::Unrestricted) {
+        let setting = RoleSetting { preset: Some(preset), files: None, elevation: None, ..owner };
+
+        crate::save_setting(root, "roles.owner", value(setting))?;
+    } else if owner.preset.is_some() {
+        save(root, "global", Role::Owner, preset, None)?;
+    }
+
+    crate::save_setting(root, "preset", preset.name().into())
+}
+
 /// ROLE's own setting in PLACE as config.toml has it, before any layering.
 fn current(config: &Config, place: &str, role: Role) -> RoleSetting {
     let roles = match place {

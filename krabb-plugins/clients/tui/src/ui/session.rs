@@ -553,6 +553,16 @@ impl App {
 
             crate::EngineEvent::SystemNotice(text) => self.push_system(&text),
 
+            crate::EngineEvent::ProviderMissing(text) => {
+                let fresh = self.transcript.is_empty();
+
+                self.push_system(&text);
+
+                if fresh {
+                    self.startup_notice.clone_from(&self.transcript);
+                }
+            }
+
             crate::EngineEvent::Approval { id, summary, notice } => {
                 self.issued.insert(id, summary);
                 self.push_system(&notice);
@@ -680,6 +690,10 @@ impl App {
             let confirmation = format!("Using model {model}.");
 
             if self.context_output.contains(&confirmation) {
+                self.model = model;
+                self.pending_model = None;
+            } else if self.context_output.contains(&crate::settings::adopted(&model)) {
+                self.chosen_model = Some(model.clone());
                 self.model = model;
                 self.pending_model = None;
             }

@@ -246,6 +246,7 @@ impl App {
             interrupted_at,
             unread,
             waiting,
+            startup_notice,
         );
     }
 

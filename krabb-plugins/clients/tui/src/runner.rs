@@ -87,7 +87,7 @@ where
         );
 
         if let Some(events) = &engine_events {
-            let _ = events.send(EngineEvent::SystemNotice(message));
+            let _ = events.send(EngineEvent::ProviderMissing(message));
         } else {
             output.write_all(format!("{message}\n> ").as_bytes()).await?;
         }
@@ -306,6 +306,31 @@ where
 
             if line == "/status" {
                 let text = status_screen(&home, host).await;
+
+                output.write_all(text.as_bytes()).await?;
+                output.flush().await?;
+                continue;
+            }
+
+            if line == "/setup" || line.starts_with("/setup ") {
+                let command = line.strip_prefix("/setup").unwrap_or_default().trim();
+                let text = settings::setup_command(home.clone(), command, host).await;
+
+                output.write_all(text.as_bytes()).await?;
+                output.flush().await?;
+                continue;
+            }
+
+            if line == "/settings" || line.starts_with("/settings ") {
+                let command = line.strip_prefix("/settings").unwrap_or_default().trim();
+
+                let (text, chosen) =
+                    settings::settings_command(home.clone(), &session, &plugin, command, host)
+                        .await;
+
+                if let Some(chosen) = chosen {
+                    model = chosen;
+                }
 
                 output.write_all(text.as_bytes()).await?;
                 output.flush().await?;
