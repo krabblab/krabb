@@ -271,6 +271,7 @@ impl Store {
             } else if task.uncertain {
                 TaskStatus::Blocked
             } else if task.restart {
+                task.drop_undecided();
                 task.next = now();
                 TaskStatus::Queued
             } else {
