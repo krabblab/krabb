@@ -1,6 +1,7 @@
 //! Decides whether a channel event may reach the agent, use tools, schedule, or run shell.
 
 use super::*;
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 pub(crate) fn allowed(policy: &ChannelConfig, event: &serde_json::Value, chat: &str) -> bool {
     let private = event["private"] == true;
@@ -73,33 +74,65 @@ pub(crate) fn channel_shell_allowed(
 
 /// Whether TEXT names MARKER as a word of its own, in any script and either case.
 pub(crate) fn mentions(text: &str, marker: &str) -> bool {
-    let marker = marker.trim().trim_start_matches('@').to_lowercase();
+    let marker = folded(marker.trim().trim_start_matches('@'));
 
     let (Some(first), Some(last)) = (marker.chars().next(), marker.chars().next_back()) else {
         return true;
     };
 
-    let text = text.to_lowercase();
+    let text = folded(text);
 
     text.match_indices(&marker).any(|(at, _)| {
         let before = text[..at].chars().next_back();
         let after = text[at + marker.len()..].chars().next();
 
-        !before.is_some_and(|before| joined(before, first))
-            && !after.is_some_and(|after| joined(last, after))
+        // Korean attaches particles after a name but puts a space before it.
+        let begins =
+            before.is_none_or(|before| !joined(before, first) || hangul(before) != hangul(first));
+
+        let ends = after.is_none_or(|after| !joined(last, after) || hangul(after));
+
+        begins && ends
     })
+}
+
+/// TEXT in one form for every way to write it: composed or not, and in either case, also where
+/// the two cases differ in length or by position, such as the German sharp s, the Greek final
+/// sigma, and the Turkish dotted and dotless i.
+fn folded(text: &str) -> String {
+    const DOT_ABOVE: char = '\u{307}';
+
+    let mut folded = String::with_capacity(text.len());
+
+    let characters = text.nfd().flat_map(char::to_uppercase).flat_map(char::to_lowercase);
+
+    for value in characters {
+        if value != DOT_ABOVE || !folded.ends_with('i') {
+            folded.push(value);
+        }
+    }
+
+    folded.nfc().collect()
 }
 
 /// Whether two neighboring characters belong to one word.
 fn joined(left: char, right: char) -> bool {
-    let word =
-        |value: char| value.is_alphanumeric() || matches!(value, '_' | '-' | '\u{300}'..='\u{36f}');
+    // Marks and the invisible joiners continue a word, as in the scripts of India.
+    let word = |value: char| {
+        value.is_alphanumeric()
+            || matches!(value, '_' | '-' | '\u{200c}' | '\u{200d}')
+            || is_combining_mark(value)
+    };
 
     word(left) && word(right) && !unspaced(left) && !unspaced(right)
 }
 
-/// Whether VALUE is from a script that puts no space between words, or that attaches particles to
-/// a name, so what stands beside a name there says nothing about where it ends.
+fn hangul(value: char) -> bool {
+    matches!(value, '\u{1100}'..='\u{11ff}' | '\u{3130}'..='\u{318f}' | '\u{ac00}'..='\u{d7af}')
+}
+
+/// Whether VALUE is from a script that puts no space between words, so what stands beside a name
+/// there says nothing about where it ends.
 fn unspaced(value: char) -> bool {
     matches!(value,
         '\u{e00}'..='\u{eff}' // Thai and Lao
@@ -107,7 +140,6 @@ fn unspaced(value: char) -> bool {
         | '\u{1780}'..='\u{17ff}' // Khmer
         | '\u{3040}'..='\u{30ff}' // Hiragana and Katakana
         | '\u{3400}'..='\u{9fff}' // Han
-        | '\u{ac00}'..='\u{d7af}' // Hangul
         | '\u{f900}'..='\u{faff}' // Compatibility Han
         | '\u{ff66}'..='\u{ff9d}' // Halfwidth Katakana
         | '\u{20000}'..='\u{3ffff}' // Rare Han

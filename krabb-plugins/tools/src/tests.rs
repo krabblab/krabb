@@ -1237,7 +1237,7 @@ async fn only_an_elevated_shell_may_gain_privileges_and_it_has_no_terminal() {
     fs::create_dir_all(&root).unwrap();
 
     let probe = "echo $$; cut -d' ' -f6 /proc/$$/stat; grep NoNewPrivs /proc/$$/status; \
-                 echo ${SUDO_ASKPASS:-unset}; echo ${LC_ALL:-unset} ${LANGUAGE:-unset}";
+                 echo ${SUDO_ASKPASS:-unset}; echo ${LC_MESSAGES:-unset} ${LC_ALL:-unset} ${LANGUAGE:-unset}";
 
     let status = fs::read_to_string("/proc/self/status").unwrap();
     let inherited = status.lines().find(|line| line.starts_with("NoNewPrivs")).unwrap();
@@ -1253,7 +1253,7 @@ async fn only_an_elevated_shell_may_gain_privileges_and_it_has_no_terminal() {
     assert_eq!(lines[0], lines[1], "the shell leads its own session, so it has no terminal");
     assert_eq!(lines[2], inherited.trim());
     assert_eq!(lines[3], "unset");
-    assert_eq!(lines[4], "C.UTF-8 unset", "sudo must refuse in the language Krabb recognizes");
+    assert_eq!(lines[4], "C unset unset", "sudo must refuse in the language Krabb recognizes");
     assert!(String::from_utf8_lossy(&locked.stdout).contains("NoNewPrivs:\t1"));
 
     let _ = fs::remove_dir_all(root);

@@ -36,8 +36,9 @@ with a standard such as WCAG.
 - Redirected output has no color, animation, or banner, and `--json` prints one document.
 - Everything a click does in the terminal interface also has a typed command or a key, except
   selecting text to copy.
-- Messages, file names, and searches work in any script, and Krabb recognizes its name in a
-  group in either case. Saved times are in UTC, whatever the system's language or time zone.
+- Messages, file names, and searches work in any script, and the `mention` name that wakes
+  Krabb in a group is recognized in any script and either case. Saved timestamps are in UTC,
+  whatever the system's language or time zone.
 - Most errors name the problem and the next step in text, not only in color.
 
 ## Known Limitations

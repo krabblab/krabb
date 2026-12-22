@@ -161,6 +161,54 @@ pub fn registration(name: &str) -> io::Result<Option<Registration>> {
     }))
 }
 
+/// Replaces the environment variables of the service NAME, each as `NAME=value`, or removes them.
+/// `reg.exe` would split a value that contains `\0`, such as a folder whose name starts with 0.
+pub fn set_environment(name: &str, values: Option<&[String]>) -> io::Result<()> {
+    let key = wide(&format!(r"SYSTEM\CurrentControlSet\Services\{name}"))?;
+    let entry = wide("Environment")?;
+
+    let code = match values {
+        Some(values) => {
+            let units = joined(values)?;
+            let size = u32::try_from(units.len() * 2).map_err(io::Error::other)?;
+
+            // SAFETY: the strings end in NUL, and `size` is the length of `units` in bytes.
+            unsafe {
+                RegSetKeyValueW(
+                    HKEY_LOCAL_MACHINE,
+                    key.as_ptr(),
+                    entry.as_ptr(),
+                    REG_MULTI_SZ,
+                    units.as_ptr().cast(),
+                    size,
+                )
+            }
+        }
+
+        // SAFETY: the strings end in NUL.
+        None => unsafe { RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), entry.as_ptr()) },
+    };
+
+    match code {
+        ERROR_SUCCESS => Ok(()),
+        ERROR_FILE_NOT_FOUND if values.is_none() => Ok(()),
+        code => Err(io::Error::from_raw_os_error(code as i32)),
+    }
+}
+
+/// VALUES as the registry stores several strings: each ends in NUL, and one more ends the list.
+fn joined(values: &[String]) -> io::Result<Vec<u16>> {
+    let mut units = Vec::new();
+
+    for value in values {
+        units.extend(wide(value)?);
+    }
+
+    units.push(0);
+
+    Ok(units)
+}
+
 /// The value NAME under KEY of the local machine, as 16-bit units.
 fn value(key: &[u16], name: &str, kinds: u32) -> io::Result<Option<Vec<u16>>> {
     let name = wide(name)?;
@@ -229,7 +277,7 @@ fn status(state: u32, exit: u32) -> SERVICE_STATUS {
 
 fn wide(name: &str) -> io::Result<Vec<u16>> {
     if name.contains('\0') {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Service name contains NUL."));
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "A service setting contains NUL."));
     }
 
     Ok(name.encode_utf16().chain(Some(0)).collect())
@@ -246,6 +294,13 @@ mod tests {
         assert!(service.command.to_lowercase().contains("svchost.exe"), "{}", service.command);
         assert!(service.start <= 4);
         assert!(registration("KrabbMissingService").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_value_with_a_backslash_and_zero_stays_whole() {
+        let values = ["HOME=C:\\Users\\0x".to_owned(), "NAME=krabb".to_owned()];
+
+        assert_eq!(strings(&joined(&values).unwrap()), values);
     }
 
     #[test]

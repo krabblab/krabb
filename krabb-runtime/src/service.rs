@@ -732,7 +732,7 @@ pub(crate) fn daemon_executable() -> std::io::Result<PathBuf> {
 pub(crate) struct WindowsServiceSnapshot {
     pub(crate) bin_path: String,
     pub(crate) start: &'static str,
-    pub(crate) environment: Option<String>,
+    pub(crate) environment: Option<Vec<String>>,
 }
 
 #[cfg(target_os = "windows")]
@@ -834,31 +834,11 @@ pub(crate) fn windows_service_install(
 
         windows_service_recovery()?;
 
-        let data = environment
-            .iter()
-            .map(|(name, value)| format!("{name}={value}"))
-            .collect::<Vec<_>>()
-            .join("\\0");
+        let environment =
+            environment.iter().map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>();
 
-        let output = command_output(std::process::Command::new("reg.exe").args([
-            "add",
-            r"HKLM\SYSTEM\CurrentControlSet\Services\Krabb",
-            "/v",
-            "Environment",
-            "/t",
-            "REG_MULTI_SZ",
-            "/d",
-            data.as_str(),
-            "/f",
-        ]))?;
-
-        if !output.status.success() {
-            return Err(format!(
-                "Could not install the service environment. {}",
-                windows_command_detail(&output)
-            )
-            .into());
-        }
+        krabb_process::service::set_environment("Krabb", Some(&environment))
+            .map_err(|error| format!("Could not install the service environment: {error}."))?;
 
         // A new record goes in the config folder, which may not exist yet.
         if let Some(parent) = path.parent() {
@@ -1129,10 +1109,11 @@ pub(crate) fn windows_service_snapshot()
         _ => return Err("The service has an unsupported start type.".into()),
     };
 
-    // `reg.exe` takes several strings with a literal \0 between them.
-    let environment = service.environment.map(|values| values.join(r"\0"));
-
-    Ok(Some(WindowsServiceSnapshot { bin_path: service.command, start, environment }))
+    Ok(Some(WindowsServiceSnapshot {
+        bin_path: service.command,
+        start,
+        environment: service.environment,
+    }))
 }
 
 #[cfg(target_os = "windows")]
@@ -1149,34 +1130,10 @@ pub(crate) fn windows_service_rollback(
             errors.push(error.to_string());
         }
 
-        let environment = match &snapshot.environment {
-            Some(value) => command_output(std::process::Command::new("reg.exe").args([
-                "add",
-                r"HKLM\SYSTEM\CurrentControlSet\Services\Krabb",
-                "/v",
-                "Environment",
-                "/t",
-                "REG_MULTI_SZ",
-                "/d",
-                value,
-                "/f",
-            ])),
-            None => command_output(std::process::Command::new("reg.exe").args([
-                "delete",
-                r"HKLM\SYSTEM\CurrentControlSet\Services\Krabb",
-                "/v",
-                "Environment",
-                "/f",
-            ])),
-        };
+        let environment = snapshot.environment.as_deref();
 
-        match environment {
-            Ok(output) if output.status.success() => {}
-            Ok(output) => errors.push(format!(
-                "could not restore service environment: {}",
-                windows_command_detail(&output)
-            )),
-            Err(error) => errors.push(format!("could not restore service environment: {error}")),
+        if let Err(error) = krabb_process::service::set_environment("Krabb", environment) {
+            errors.push(format!("could not restore service environment: {error}"));
         }
     } else if created && let Err(error) = windows_service_remove() {
         errors.push(error.to_string());

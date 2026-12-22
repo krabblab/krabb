@@ -374,6 +374,14 @@ fn covers_routing_helpers() {
             "\u{939}\u{93f}\u{928}\u{94d}\u{926}\u{940}",
         ),
         ("ok mr crab!", "Mr Crab"),
+        ("STRAUSS?", "Strau\u{df}"),
+        ("\u{130}STANBUL!", "istanbul"),
+        ("I\u{15e}IK", "\u{131}\u{15f}\u{131}k"),
+        ("\u{39d}\u{399}\u{39a}\u{39f}\u{3a3}:", "\u{39d}\u{3b9}\u{3ba}\u{3bf}\u{3c2}"),
+        ("jose\u{301}, hi", "jos\u{e9}"),
+        ("jos\u{e9}, hi", "jose\u{301}"),
+        ("\u{bbfc}\u{c544}", "\u{bbfc}"),
+        ("\u{c548}\u{b155} krabb\u{b2d8}", "krabb"),
     ] {
         assert!(super::super::mentions(text, marker), "{marker} in {text}");
     }
@@ -381,6 +389,16 @@ fn covers_routing_helpers() {
     assert!(!super::super::mentions("\u{e9}lodies", "\u{e9}lodie"));
 
     assert!(!super::super::mentions("jose\u{301}", "jose"));
+
+    // The marker is only the start of a longer Hindi word, and the end of a longer Korean one.
+
+    assert!(!super::super::mentions(
+        "\u{938}\u{941}\u{928}\u{94d}\u{926}\u{930}",
+        "\u{938}\u{941}\u{928}"
+    ));
+
+    assert!(!super::super::mentions("\u{ad6d}\u{bbfc}", "\u{bbfc}"));
+
     assert!(super::super::same_id(&serde_json::json!(7), "7"));
     assert!(!super::super::same_id(&serde_json::Value::Null, "7"));
 
