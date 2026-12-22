@@ -171,7 +171,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-        # The same commit that Build publishes, so a tag behind main is not tested with old tests.
+        # A tag is tested as main, which is what Build publishes for it.
         with:
           ref: ${{ startsWith(github.ref, 'refs/tags/') && 'main' || '' }}
           fetch-depth: 1
@@ -254,7 +254,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-        # The same commit that Build publishes, so a tag behind main is not tested with old tests.
+        # A tag is tested as main, which is what Build publishes for it.
         with:
           ref: ${{ startsWith(github.ref, 'refs/tags/') && 'main' || '' }}
           fetch-depth: 1

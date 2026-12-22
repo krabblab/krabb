@@ -174,11 +174,19 @@ foreach ($kind in $standard.Keys) {
 
     if (-not $value) { $value = $standard[$kind] }
 
-    # A path that climbs with `..` only starts like the home, and may end anywhere.
-    $climbs = ($value -split '[\\/]') -contains '..'
+    $below = $isHome -and
+        $value.StartsWith("$krabbHome\", [StringComparison]::OrdinalIgnoreCase)
 
-    $inside = $isHome -and -not $climbs -and ($value -eq $krabbHome -or
-        $value.StartsWith("$krabbHome\", [StringComparison]::OrdinalIgnoreCase))
+    # What follows the home must stay below it: a `..` there climbs out again, so the path
+    # only starts like the home and may end anywhere.
+    $climbs = $below -and (($value.Substring($krabbHome.Length) -split '[\\/]') -contains '..')
+
+    $inside = $isHome -and ($value -eq $krabbHome -or ($below -and -not $climbs))
+
+    # A cache that is the home itself is no cache: emptying it would take the data along.
+    $isWholeHome = $isHome -and $value.TrimEnd('\', '/') -eq $krabbHome.TrimEnd('\', '/')
+
+    if ($kind -eq 'cache' -and $isWholeHome) { $inside = $false }
 
     if ($value -eq $standard[$kind] -or $inside) {
         Add-Folder $value

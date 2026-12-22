@@ -226,12 +226,24 @@ for kind in data config state cache runtime; do
     value=${value:-$standard}
     inside=false
 
-    # A path that climbs with `..` only starts like the home, and may end anywhere.
     if [ -n "$home" ]; then
         case "$value" in
-            */../* | */..) ;;
-            "$home" | "$home"/*) inside=$krabb_home ;;
+            "$home") inside=$krabb_home ;;
+
+            # What follows the home must stay below it: a `..` there climbs out again, so the
+            # path only starts like the home and may end anywhere.
+            "$home"/*)
+                case "${value#"$home"}" in
+                    */../* | */..) ;;
+                    *) inside=$krabb_home ;;
+                esac
+                ;;
         esac
+    fi
+
+    # A cache that is the home itself is no cache: emptying it would take the data along.
+    if [ "$kind" = cache ] && [ -n "$home" ] && [ "${value%/}" = "${home%/}" ]; then
+        inside=false
     fi
 
     if [ "$value" = "$standard" ] || [ "$inside" = true ]; then
