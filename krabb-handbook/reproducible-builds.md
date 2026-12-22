@@ -21,7 +21,7 @@ yourself.
 | Rust dependencies | `Cargo.lock` pins every crate with its checksum, and releases build with `--locked`. |
 | The Linux linker and C compiler | `cargo-zigbuild` and `ziglang` are pinned by hash in `package.yml`. |
 | The glibc version | Linux builds link against 2.28, whatever the runner has. |
-| The commit a build reports | `KRABB_COMMIT` comes from the same commit, so it does not vary. |
+| The commit a build reports | `package.sh` sets `KRABB_COMMIT` from the same commit. Windows builds do not set it. |
 
 No crate in the workspace has a build script of its own.
 
@@ -31,14 +31,15 @@ No crate in the workspace has a build script of its own.
 | --- | --- | --- |
 | The build and Cargo home folders, which panic messages carry as absolute paths | Every binary | Remap both with `--remap-path-prefix`. |
 | The Rust patch version: `1.100` takes the newest patch | Every binary | Name the full version, and record it with the release. |
+| The plugins built in the same `cargo build`, since Cargo shares features between them | Every binary | Build Krabb on its own, before the plugins. |
 | File times, owners, and order in `tar` archives, and the time in the gzip header | Linux and macOS archives | Set `--sort`, `--mtime`, `--owner`, and `--group` from the commit, and compress with `gzip -n`. |
 | File times in `Compress-Archive` output | Windows archives | Write the archive with a script that sets each entry's time. |
 | The time and debug ID that the Microsoft linker writes into each program | Windows binaries | Link with `/Brepro`. |
 | The Xcode and Visual Studio versions on GitHub's runners | macOS and Windows binaries, and C code in crates | Record the runner image and compiler versions with each release. They cannot be pinned the way the Linux ones are. |
 | C code in crates, which can record its own paths and times | Every binary with such a crate | Pass `-ffile-prefix-map` to the C compiler and set `SOURCE_DATE_EPOCH`. |
 
-The first row is confirmed: a local build of `krabb-daemon` holds over a thousand paths below
-the builder's home folder. The others come from reading the build scripts and each tool's
+The first row is confirmed: a local debug build of `krabb-daemon` holds over a thousand paths
+below the builder's home folder. The others come from reading the build scripts and each tool's
 documentation, so step 1 measures them.
 
 ## Steps
@@ -48,8 +49,9 @@ documentation, so step 1 measures them.
    what it finds.
 2. **Fix the archives.** Build them the same way on every platform with one script that sets
    times, owners, and order. This is safe on its own, and leaves only the binaries to compare.
-3. **Fix the Linux binaries.** Name the full Rust version and remap paths. Linux comes first
-   because its whole toolchain is already pinned.
+3. **Fix the Linux binaries.** Name the full Rust version, remap paths, and build Krabb on its
+   own. Linux comes first
+   because its linker and C compiler are already pinned.
 4. **Keep it that way.** Add a weekly job that builds the newest release twice and fails when
    the bytes differ. It stays out of pull requests, since it doubles the build.
 5. **Publish the recipe.** Attach a file to each release with the Rust version, the compiler

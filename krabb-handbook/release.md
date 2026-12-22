@@ -181,9 +181,12 @@ When the workspace version has no published GitHub Release, the Release workflow
 - Publish signs a statement for every attached file and every new plugin archive that names the
   workflow and commit that built it. GitHub keeps these attestations, so there is no signing
   key to protect.
-- It runs before anything is published, so a failure publishes nothing.
+- Each job attests before it publishes, so a file is never published without its statement.
+  Plugins go first, so they can be out already when Krabb's own attestation fails.
 - `krabb-scripts/inventory.py` writes the dependency inventory from `Cargo.lock`. Package runs
   it, so every dry run tests it. Dry runs attest nothing.
+- The inventory counts features as the whole workspace turns them on, since one build can hold
+  Krabb and plugins. It may name a crate too many, and never misses one.
 - [Check Where A File Came From](../krabb-docs/workflows.md#check-where-a-file-came-from) has
   the command people use.
 - [Reproducible Builds](reproducible-builds.md) is the plan for checking a release without

@@ -3,10 +3,12 @@
 
 Usage: inventory.py VERSION FILE
 
-It lists every crate the `krabb` and `krabb-daemon` binaries are built from, on any platform,
-as Cargo.lock pins them. A crate marked `excluded` only helps to build them, such as a build
-script's own dependencies. The same commit always gives the same bytes, so the file holds no
-date and no random serial number.
+It lists every crate the `krabb` and `krabb-daemon` binaries are built from, on every platform a
+release covers, as Cargo.lock pins them. A crate marked `excluded` only helps to build them, such
+as a macro or a build script's own dependencies. One build can hold Krabb and plugins, and Cargo
+then shares features between them, so features count as the whole workspace turns them on: the
+list may name a crate too many, and never misses one. The same commit always gives the same
+bytes, so the file holds no date, and its serial number comes from the version.
 """
 
 import json
@@ -14,6 +16,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tomllib
+import uuid
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,8 +37,9 @@ def linked(node, kinds):
     }
 
 
-def reached(nodes, roots, kinds):
-    """The IDs reachable from ROOTS through dependencies of one of KINDS, the roots included."""
+def reached(nodes, roots, kinds, stops=frozenset()):
+    """The IDs reachable from ROOTS through dependencies of one of KINDS, the roots included, and
+    neither STOPS nor anything only they need."""
 
     found = set()
     waiting = list(roots)
@@ -43,7 +47,7 @@ def reached(nodes, roots, kinds):
     while waiting:
         identity = waiting.pop()
 
-        if identity in found:
+        if identity in found or identity in stops:
             continue
 
         found.add(identity)
@@ -93,12 +97,28 @@ def component(package, sums, shipped):
     return entry
 
 
-def inventory(metadata, lock, version):
-    """The CycloneDX document for Krabb VERSION, from `cargo metadata` and the parsed LOCK."""
+def merged(platforms):
+    """The packages of every `cargo metadata` answer in PLATFORMS, and each one's dependencies on
+    any of them."""
 
-    packages = {package['id']: package for package in metadata['packages']}
-    nodes = {node['id']: node for node in metadata['resolve']['nodes']}
-    members = set(metadata['workspace_members'])
+    packages = {}
+    nodes = {}
+
+    for metadata in platforms:
+        packages.update((package['id'], package) for package in metadata['packages'])
+
+        for node in metadata['resolve']['nodes']:
+            nodes.setdefault(node['id'], {'deps': []})['deps'].extend(node['deps'])
+
+    return packages, nodes
+
+
+def inventory(platforms, lock, version):
+    """The CycloneDX document for Krabb VERSION, from one `cargo metadata` answer for each of its
+    PLATFORMS and the parsed LOCK."""
+
+    packages, nodes = merged(platforms)
+    members = set(platforms[0]['workspace_members'])
 
     roots = [
         identity for identity in members if packages[identity]['name'] in BINARIES
@@ -107,8 +127,14 @@ def inventory(metadata, lock, version):
     if len(roots) != len(BINARIES):
         raise Failure(f"The workspace must hold {' and '.join(BINARIES)}.")
 
-    # Cargo names a normal dependency with no kind at all.
-    shipped = reached(nodes, roots, (None,))
+    macros = {
+        identity for identity, package in packages.items()
+        if any('proc-macro' in target['kind'] for target in package['targets'])
+    }
+
+    # Cargo names a normal dependency with no kind at all. A macro is one too, and runs only
+    # while the crate that uses it is compiled.
+    shipped = reached(nodes, roots, (None,), macros)
     every = reached(nodes, roots, (None, 'build'))
 
     sums = {
@@ -139,6 +165,8 @@ def inventory(metadata, lock, version):
     return {
         'bomFormat': 'CycloneDX',
         'specVersion': '1.6',
+        # GitHub refuses to attest an inventory without one.
+        'serialNumber': f'urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, product)}',
         'version': 1,
         'metadata': {
             'component': {
@@ -158,6 +186,16 @@ def inventory(metadata, lock, version):
     }
 
 
+def metadata(target):
+    """What `cargo metadata` answers for TARGET."""
+
+    command = ['cargo', 'metadata', '--locked', '--format-version', '1', '--filter-platform']
+
+    return json.loads(subprocess.run(
+        [*command, target], cwd=ROOT, stdout=subprocess.PIPE, check=True,
+    ).stdout)
+
+
 def main(argv=None):
     arguments = sys.argv[1:] if argv is None else argv
 
@@ -168,13 +206,10 @@ def main(argv=None):
     version, target = arguments
 
     try:
-        output = subprocess.run(
-            ['cargo', 'metadata', '--locked', '--format-version', '1'],
-            cwd=ROOT, stdout=subprocess.PIPE, check=True,
-        ).stdout
-
+        targets = json.loads((ROOT / 'krabb-scripts/targets.json').read_text())
+        platforms = [metadata(entry['target']) for entry in targets]
         lock = tomllib.loads((ROOT / 'Cargo.lock').read_text())
-        document = inventory(json.loads(output), lock, version)
+        document = inventory(platforms, lock, version)
     except (Failure, subprocess.CalledProcessError) as error:
         print(f'[ERROR] {error}', file=sys.stderr)
         return 2

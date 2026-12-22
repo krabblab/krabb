@@ -75,7 +75,7 @@ jobs:
           merge-multiple: true
 
       # GitHub signs which workflow and commit built each archive, without a key to keep. It runs
-      # first, so nothing is published without its provenance.
+      # first, so no plugin is published without its provenance.
       - if: inputs.plugins != ''
         name: Attest The Plugins
         uses: actions/attest@v4

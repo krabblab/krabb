@@ -32,11 +32,13 @@ where one comes from before you install it. See [Plugins](security.md#plugins).
 2. The daemon checks who sent it and what that person may do. See [Access](access.md).
 3. It adds the conversation so far, and what other conversations are allowed to share. See
    [Visibility And Worktrees](sharing.md).
-4. It sends the result to the provider you chose. This is the step where text leaves your
-   machine, unless the model runs on it.
+4. It sends the result to the provider you chose, which can be a model on this machine.
 5. When the model asks for a tool, the daemon decides whether it runs, asks you first, or is
    refused. See [Safety](safety.md).
-6. It saves the reply before it sends it, so a crash loses neither.
+6. It saves the reply before it sends it.
+
+So text leaves your machine in three ways: to a provider that runs elsewhere, through the chat
+platform of a channel, and through tools that use the network, such as web search.
 
 ## What Is Yours
 
@@ -45,14 +47,18 @@ account, no server, and no telemetry.
 
 | Data | Where It Is | In A Backup | Who Else Sees It |
 | --- | --- | --- | --- |
-| Settings | The config folder | Yes | Nobody. |
+| Settings | The config folder | Yes | The provider sees a summary of the ones that apply to the conversation, never a secret. |
 | Conversations, tasks, and memory | The data folder | Yes | The provider sees what a request needs. The chat platform sees the messages you exchange on it. |
 | Credentials | The data folder, encrypted | Only with `--include-secrets` | Only the plugin that declares each one. |
-| The workspace | The data folder, unless you moved it | Yes, unless excluded | The provider sees what a tool reads for a request. |
-| Logs | The state folder | No | Nobody. Credentials are redacted. |
+| The workspace, with your instructions in `KRAB.md` and `KLAW.md` | The data folder, unless you moved it | Yes, while it is in the data folder | The provider sees your instructions, and what a tool reads for a request. |
+| Logs | The state folder | No | Nobody, unless you share them. Krabb redacts the credentials it recognizes, but logs can hold message text and names of chats and files. |
 
-- **Your files stay yours.** Krabb never deletes workspace files, credentials, or plugins on
-  its own. [Retention](storage.md#retention) lists what it does clean up.
+- **Your files stay yours.** Krabb never deletes the files you or the agent put in the
+  workspace, credentials, or plugins on its own. It does remove attachments that no
+  conversation uses any more, its older backups, and what [Retention](storage.md#retention)
+  lists.
+- **Back up what you moved.** A backup covers the config and data folders. A workspace or
+  another folder you keep elsewhere needs its own.
 - **Take it with you.** `krabb backup create` copies it into a plain folder that
   `krabb backup restore` reads on another machine. See
   [Backup And Restore](workflows.md#backup-and-restore).
@@ -71,7 +77,7 @@ For the provider and the model, the first one that is set wins:
 4. The top of `config.toml`
 5. The built-in default
 
-[Provider And Model Precedence](configuration.md#provider-and-model-precedence) has the
+A conversation with a model of its own keeps it. [Provider And Model Precedence](configuration.md#provider-and-model-precedence) has the
 details. Access follows its own order, from one chat's role to the preset for everyone. See
 [Precedence](access.md#precedence).
 
@@ -93,13 +99,14 @@ A provider's own limits, such as its rate limit or your plan's quota, come on to
 ## Upgrades
 
 - **You decide when.** Krabb asks GitHub about every six hours whether a newer release exists,
-  sending nothing about you. It installs one on its own only with `updates.krabb = "auto"`, and
-  changes to plugins only with `updates.plugins = "auto"`. See
-  [Update Policy](configuration.md#update-policy).
+  sending nothing about you. It installs one on its own only with `updates.krabb = "auto"`,
+  and official plugins move with it. With `updates.plugins = "auto"`, plugins also update when
+  the daemon starts. See [Update Policy](configuration.md#update-policy).
 - **A failed update undoes itself.** Krabb goes back to the previous version, its data, and
-  its service.
+  its service. A plugin that no longer loads is only reported, and the new version stays.
 - **You can go back.** `krabb update --rollback` restores the version from before the last
-  update.
+  update, with its data. Conversations, tasks, and settings changed since then are lost, so it
+  asks first.
 - **Your data moves forward with it.** A newer Krabb converts older data and backups. An older
   one refuses newer data without changing it.
 - **Replaced commands and settings keep working through the next release.** They say what to
@@ -109,14 +116,15 @@ A provider's own limits, such as its rate limit or your plan's quota, come on to
 
 ## When Something Fails
 
-Start with these two. Neither changes anything:
+Start with these two. Neither changes your settings or conversations:
 
 ```sh
 krabb doctor
 krabb status
 ```
 
-- `krabb doctor` checks the installation and names the fix for each problem.
-- `krabb status` shows what runs, what waits for you, and the latest backup.
+- `krabb doctor` checks the installation and names the next step.
+- `krabb status` shows what runs, unfinished tasks, and the latest backup.
+- Like most commands, both first settle an update that was interrupted.
 
 [Troubleshooting](troubleshooting.md) covers the common problems one by one.

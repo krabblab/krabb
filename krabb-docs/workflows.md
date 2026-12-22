@@ -388,16 +388,20 @@ built it, and from which commit. Releases after 0.1 carry it for every file, sig
 Check a downloaded file with the [GitHub CLI](https://cli.github.com):
 
 ```sh
-gh attestation verify krabb-v<version>-<target>.tar.gz --repo krabblab/krabb
+gh attestation verify krabb-v<version>-<target>.tar.gz --repo krabblab/krabb \
+  --signer-workflow krabblab/krabb/.github/workflows/publish.yml
 ```
 
 It fails when the file was changed, or was built anywhere else. The archive of an official
-plugin is checked the same way.
+plugin published after 0.1 is checked the same way.
 
-**The dependency inventory** lists every crate in the `krabb` and `krabb-daemon` binaries,
-with its version, license, and checksum, in the [CycloneDX](https://cyclonedx.org) format. Give
-it to a scanner to look for known problems. A crate marked `excluded` only helped to build
-them.
+**The dependency inventory** lists every crate the `krabb` and `krabb-daemon` binaries are
+built from, on every platform, with its version and license, in the
+[CycloneDX](https://cyclonedx.org) format. Crates from crates.io carry their checksum. Give it to
+a scanner to look for known problems.
+
+- A crate marked `excluded` only helped to build them.
+- It covers all platforms at once, so yours may not use every crate.
 
 ### Local Development
 

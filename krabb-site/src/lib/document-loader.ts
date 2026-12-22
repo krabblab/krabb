@@ -24,7 +24,7 @@ export function compatibility(body: string): string {
 
     return [
         '# Compatibility',
-        'Where Krabb has been checked by a person on a real installation. A build or an automated '
+        'Where Krabb has been checked on a real installation. A build or an automated '
             + 'test alone does not count.',
         ...tables,
         '## What Each Check Covers',
