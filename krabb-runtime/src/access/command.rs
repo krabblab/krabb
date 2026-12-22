@@ -128,16 +128,21 @@ pub(crate) fn save(
 
 /// Makes PRESET the owner's in every place without one of its own, and returns the configuration.
 ///
-/// A setting of the owner's role would win over it, so that one follows. Admin rights and reach
-/// over the whole machine that were added to the role go too, or the owner would keep them under
-/// a preset that promises neither. The most open preset writes out both.
+/// A setting of the owner's role would win over it, so that one follows. Admin rights and file
+/// reach beyond what PRESET gives go too, or the owner would keep them under a preset that
+/// promises neither; a narrower limit someone set stays. The most open preset writes out both.
 pub(crate) fn choose(root: &Path, preset: Preset) -> Result<Config, PluginError> {
     let owner = current(&crate::load_config_at(root)?, "global", Role::Owner);
 
     if preset == Preset::Unrestricted {
         save(root, "global", Role::Owner, preset, None)?;
     } else if owner.preset.is_some() || owner.files.is_some() || owner.elevation.is_some() {
-        let setting = RoleSetting { preset: Some(preset), files: None, elevation: None, ..owner };
+        let setting = RoleSetting {
+            preset: Some(preset),
+            files: owner.files.filter(|files| Some(*files) < preset.files()),
+            elevation: owner.elevation.filter(|elevation| *elevation < preset.elevation()),
+            ..owner
+        };
 
         crate::save_setting(root, "roles.owner", value(setting))?;
     }

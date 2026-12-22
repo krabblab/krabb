@@ -1086,10 +1086,9 @@ where
 
                 crate::EngineEvent::ControlNotice(text) => app.push_control_notice(&text),
 
-                crate::EngineEvent::SystemNotice(text)
-                | crate::EngineEvent::ProviderMissing { notice: text, .. } => {
-                    app.push_system(&text)
-                }
+                crate::EngineEvent::SystemNotice(text) => app.push_system(&text),
+
+                crate::EngineEvent::ProviderMissing { notice, .. } => app.push_system(&notice),
 
                 crate::EngineEvent::Approval { id, summary, notice } => {
                     app.issued.insert(id, summary);

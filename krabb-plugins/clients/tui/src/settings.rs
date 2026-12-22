@@ -28,32 +28,28 @@ pub(super) struct Step {
 /// The setup steps in a `settings.read` reply; empty when a daemon sent none.
 ///
 /// The terminal keeps the provider it started with, so one that was MISSING then still fails
-/// after another is installed. The chat step says so, or the first message would not work.
+/// after another is ready. The chat step says so, or the next message would not work.
 pub(super) fn steps(value: &Value, missing: Option<&str>) -> Vec<Step> {
-    let provider = value["provider"].as_str().unwrap_or_default();
-
-    let ready = value["steps"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|step| step["name"] == "provider" && step["done"] == true);
-
-    let restart = ready && missing.is_some_and(|missing| missing != provider);
+    let terminal = &value["terminal"];
+    let provider = terminal["provider"].as_str().unwrap_or_default();
+    let restart = terminal["ready"] == true && missing.is_some_and(|missing| missing != provider);
 
     let items = value["steps"].as_array().map(Vec::as_slice).unwrap_or_default();
 
     items
         .iter()
         .filter_map(|item| {
+            if restart && item["name"] == "chat" {
+                let text = format!(
+                    "First chat: leave with /quit and run `krabb tui` again to use {provider}."
+                );
+
+                return Some(Step { done: false, text, next: None });
+            }
+
             Some(Step {
                 done: item["done"].as_bool()?,
-                text: if restart && item["name"] == "chat" {
-                    format!(
-                        "First chat: leave with /quit and run `krabb tui` again to use {provider}."
-                    )
-                } else {
-                    item["text"].as_str()?.to_owned()
-                },
+                text: item["text"].as_str()?.to_owned(),
                 next: item["next"].as_str().map(str::to_owned),
             })
         })

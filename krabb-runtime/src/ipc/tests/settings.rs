@@ -323,3 +323,41 @@ async fn a_role_that_outranks_the_preset_is_the_access_shown() {
 
     let _ = std::fs::remove_dir_all(&state.home);
 }
+
+#[tokio::test]
+async fn a_narrower_limit_someone_set_survives_a_more_open_preset() {
+    use crate::access::{Elevation, Files, Role};
+
+    let config = "preset = \"standard\"\n\n[roles]\nowner = { elevation = \"none\", files = \
+                  \"folder\" }\n";
+
+    let state = home("settings-narrow", config);
+    let loose = json!({"setting": "access", "value": "loose", "confirmed": true});
+    let value = write(&state, loose).await.unwrap();
+
+    let text = value["text"].as_str().unwrap();
+
+    assert!(text.starts_with("Access is now loose, with admin level none"), "{text}");
+
+    let config = crate::load_config_at(&state.home).unwrap();
+    let owner = crate::access::layered(&config, Role::Owner, None);
+
+    assert_eq!((owner.elevation, owner.files), (Elevation::None, Some(Files::Folder)));
+
+    let _ = std::fs::remove_dir_all(&state.home);
+}
+
+#[tokio::test]
+async fn a_provider_change_resets_a_model_written_inline() {
+    let config = "provider = \"openai\"\n\n[clients]\ntui = { model = \"gpt-small\" }\n";
+    let state = home("settings-inline", config);
+
+    write(&state, json!({"setting": "provider", "value": "codex"})).await.unwrap();
+
+    let config = crate::load_config_at(&state.home).unwrap();
+
+    assert_eq!(config.provider.as_deref(), Some("codex"));
+    assert_eq!(config.clients["tui"].model, None);
+
+    let _ = std::fs::remove_dir_all(&state.home);
+}
