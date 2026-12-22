@@ -251,9 +251,9 @@ async fn a_schedule_name_resolves_to_the_scheduler_holding_it() {
         crate::schedules::owners::named(&plugins, 1, &caller, selector).await
     };
 
-    assert_eq!(named("tidy-otter").await, Ok(("cron".into(), 7)));
-    assert_eq!(named("weekly-report").await, Ok(("scheduler".into(), 7)));
-    assert_eq!(named("9").await, Ok(("cron".into(), 9)));
+    assert_eq!(named("tidy-otter").await, Ok(("cron".into(), 7, "tidy-otter".into())));
+    assert_eq!(named("weekly-report").await, Ok(("scheduler".into(), 7, "weekly-report".into())));
+    assert_eq!(named("9").await, Ok(("cron".into(), 9, "twin (9)".into())));
 
     for ambiguous in ["7", "twin"] {
         let error = named(ambiguous).await.unwrap_err();

@@ -547,10 +547,13 @@ fn prepares_approval_text_and_channel_requests() {
     assert_eq!(
         text("git_run", serde_json::json!({"args": ["-C", "repo", "push", "origin"]})),
         "Run a Git command. It changes the repository, uses the network, and may run \
-            repository-configured programs.\nArguments: {\"args\":[\"-C\",\"repo\",\"push\",\"origin\"]}"
+            repository-configured programs.\n\n```\ngit -C repo push origin\n```"
     );
 
-    assert_eq!(text("file_read", serde_json::json!({})), "Run the file_read tool.\nArguments: {}");
+    assert_eq!(
+        text("file_read", serde_json::json!({})),
+        "Run the file_read tool.\n\n```\nfile_read\n```"
+    );
 
     assert!(
         text("task_pause", serde_json::json!({"id":"task-1"}))
@@ -561,7 +564,7 @@ fn prepares_approval_text_and_channel_requests() {
         "telegram",
         "7",
         Some("9"),
-        "Approve?",
+        "Clean up\n\n```\nrm -rf build\n```",
         "allow",
         "deny",
         None,
@@ -570,6 +573,8 @@ fn prepares_approval_text_and_channel_requests() {
 
     assert_eq!(telegram["chat"], 7);
     assert_eq!(telegram["thread"], "9");
+    assert_eq!(telegram["text"], "Clean up\n\nrm -rf build");
+    assert_eq!(telegram["markdown"], "Clean up\n\n```\nrm -rf build\n```");
 
     assert!(
         super::super::approval_params("telegram", "bad", None, "Approve?", "a", "d", None).is_err()

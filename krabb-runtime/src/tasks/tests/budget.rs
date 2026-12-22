@@ -510,7 +510,9 @@ fn a_conversational_extension_grants_bounded_allowance_once_within_the_host_ceil
             content: vec![Content::Text { text: format!("/task extend {} {minutes}", run.id) }],
         };
 
-        crate::tasks::dialog::message(&mut store, &input, &signals).unwrap()
+        crate::tasks::dialog::message(&mut store, &input, &signals)
+            .unwrap()
+            .map(|reply| reply.text())
     };
 
     let limit = || {
@@ -588,7 +590,7 @@ fn a_conversational_extension_reviews_legacy_usage_without_forgetting_held_expos
             content: vec![Content::Text { text: format!("/task extend {} 10", fixture.id) }],
         };
 
-        crate::tasks::dialog::message(&mut store, &input, &signals).unwrap().unwrap()
+        crate::tasks::dialog::message(&mut store, &input, &signals).unwrap().unwrap().text()
     };
 
     assert!(reply.contains("now 10 minutes and 30 seconds"), "{reply}");

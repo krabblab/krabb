@@ -157,23 +157,35 @@ The Windows sandbox has limits of its own:
 Every approval has the same three parts, in Telegram, Discord, any other channel that shows
 approvals, the TUI, ACP, and saved task approvals:
 
-1. **A fact line** Krabb writes from the tool and its arguments, never from the model: the
+1. **What Krabb is about to do and why**, in the model's own words and the conversation's
+   language, when it gave a reason. It is clipped to one line of 160 characters, with control
+   characters escaped.
+2. **The exact action**, once, in a code block: the command, the patch, the file, or the tool
+   with one argument on each line. Terminals mark each of its lines with `│`.
+3. **A fact line** Krabb writes from the tool and its arguments, never from the model: the
    kind of action, its targets, and whether it writes, deletes, uses the network, or needs
    admin rights. It reads POSIX shells, cmd, and PowerShell, including `apt`, `brew`,
    `winget`, and `choco` installs, and `rm`, `del`, `rmdir`, and `Remove-Item`.
-2. **The model's reason**, labelled `Reason:`, when it gave one. It is clipped to one line
-   of 160 characters, with control characters escaped.
-3. **The exact command** or arguments, once.
 
-```text
-Install packages with apt: htop, tmux. It uses the network and needs admin rights.
-Reason: Install htop and tmux as you asked
-Command: apt install htop tmux
+````text
+I'll install htop and tmux, as you asked.
+
+```
+apt install htop tmux
 ```
 
+Install packages with apt: htop, tmux. It uses the network and needs admin rights.
+````
+
+- Without a reason from the model, the fact line comes first.
+- With one, the fact line is left out when the action says as much itself, such as running a
+  schedule by its name.
+- Krabb leaves out what it adds to a call on its own, such as which conversation asked. Any
+  other argument always shows.
+
 > [!IMPORTANT]
-> The fact line is a reading aid, so review the exact request under it. The reason never
-> changes what an approval binds to: the same action with a different reason matches the
+> The first sentence comes from the model, so review the exact action under it. That sentence
+> never changes what an approval binds to: the same action with a different reason matches the
 > same approval.
 
 ## Container Sandbox

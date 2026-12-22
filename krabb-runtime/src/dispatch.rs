@@ -426,6 +426,8 @@ pub(crate) async fn execute_tool_with_registry(
         return Err("Schedule listing is available only to local administrators.".into());
     }
 
+    let mut schedule_label = None;
+
     if matches!(
         name,
         "schedule_list"
@@ -483,9 +485,10 @@ pub(crate) async fn execute_tool_with_registry(
         // Resolved with the caller the scheduler checks next, so a name reaches only a schedule
         // this conversation could already control by its ID.
         if let Some(selector) = args["id"].as_str() {
-            let (scheduler, schedule) =
+            let (scheduler, schedule, label) =
                 schedules::owners::named(plugins, id, &args["caller"], selector).await?;
 
+            schedule_label = Some(label);
             args["id"] = schedule.into();
             args["scheduler"] = scheduler.into();
         }
@@ -668,13 +671,22 @@ pub(crate) async fn execute_tool_with_registry(
                     purpose.as_deref(),
                 );
 
-                (summary.clone(), summary)
+                let text = summary.lines().map(krabb_text::prompt::literal).collect::<Vec<_>>();
+
+                (summary, text.join("\n\n"))
             } else {
-                let shown = approval_view(name, &args, channel);
+                let mut shown = approval_view(name, &args, channel);
+                let mut described = args.clone();
+
+                // A person knows a schedule by its name, while the approval binds to its ID.
+                if let Some(label) = schedule_label {
+                    shown["id"] = label.into();
+                    described["id"] = shown["id"].clone();
+                }
 
                 (
-                    approval_summary(name, &args, purpose.as_deref()),
-                    approval_message(name, &args, &shown, purpose.as_deref()),
+                    approval_summary(name, &described, purpose.as_deref()),
+                    approval_message(name, &described, &shown, purpose.as_deref()),
                 )
             };
 

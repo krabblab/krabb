@@ -1,4 +1,4 @@
-use super::{LIMIT, NAME, line, offer, take};
+use super::{LIMIT, NAME, offer, take};
 use krabb_core::types::ToolSpec;
 use serde_json::json;
 
@@ -72,6 +72,4 @@ fn takes_a_bounded_one_line_purpose_from_the_arguments() {
 
     assert_eq!(take(&specs, "custom", &mut args), None);
     assert_eq!(args["purpose"], "kept for the plugin");
-
-    assert_eq!(line("Install htop"), "Reason: Install htop");
 }

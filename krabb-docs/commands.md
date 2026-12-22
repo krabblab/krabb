@@ -405,7 +405,7 @@ Exact commands also work while the model is busy or unavailable:
 
 | Command | Effect |
 | --- | --- |
-| `/task` | Lists unfinished tasks in this conversation. |
+| `/task` | Lists unfinished tasks in this conversation with their state and ID. |
 | `/task pause\|resume\|cancel <id>` | Controls one task. |
 | `/task approve\|deny <id>` | Decides a saved action. Only the user can. |
 | `/task steer <id> <instruction>` | Adds a clarification to the task's goal. |

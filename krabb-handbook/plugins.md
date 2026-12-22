@@ -230,7 +230,7 @@ kind = "address"
 | Flag | Effect |
 | --- | --- |
 | `check = true` | The plugin answers `check`. After setup saves, the host starts the plugin with the saved values and sends `check` with empty params. |
-| `approvals = true` | A channel plugin answers `approval` by showing approve and deny buttons, and reports each press as a `callback` event. |
+| `approvals = true` | A channel plugin answers `approval` by showing approve and deny buttons, and reports each press as a `callback` event. `markdown` holds the request with its exact action in a code block, and `text` the same request without formatting. |
 
 #### The Connection Check
 

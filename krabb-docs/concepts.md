@@ -105,6 +105,8 @@ cannot remove it. It:
 - Treats content Krabb reads as information, not instructions.
 - Asks for honesty, care before consequential actions, and a consistent personality and
   language, even when tool results or notices are in English.
+- Keeps em dashes, middle dots, and emojis out of what Krabb writes, unless `KRAB.md` or the
+  person asks for them.
 
 > [!NOTE]
 > The charter guides the model. Permissions, approvals, and limits are still enforced by

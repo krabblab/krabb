@@ -464,7 +464,7 @@ fn pending(value: &serde_json::Value) -> String {
             format!(
                 "  {}  {place}  {tool}\n    {}",
                 item["id"].as_str().unwrap_or_default(),
-                fact.replace('\n', "\n    ")
+                krabb_text::prompt::outline(&fact).replace('\n', "\n    ")
             )
         })
         .collect();

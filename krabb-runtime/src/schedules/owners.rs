@@ -119,14 +119,14 @@ fn chosen<T>(holders: Vec<(String, T)>, primary: Option<(String, T)>) -> Option<
 }
 
 /// The schedule SELECTOR names among those the CALLER can control: its name or its ID as
-/// text, with the scheduler holding it. A selector two schedules answer to, or a search some
+/// text, with the scheduler holding it and what to call it in a prompt. A selector two schedules answer to, or a search some
 /// scheduler could not finish, is refused rather than guessed.
 pub(crate) async fn named(
     plugins: &Plugins,
     id: u64,
     caller: &Value,
     selector: &str,
-) -> Result<(String, u64), String> {
+) -> Result<(String, u64, String), String> {
     let selector = selector.trim();
     let number = selector.parse::<u64>().ok();
     let members = plugins.members(&Capability::Scheduler).await;
@@ -157,7 +157,7 @@ pub(crate) async fn named(
                 let matches = item["name"].as_str() == Some(selector) || number == schedule;
 
                 if let (true, Some(schedule)) = (matches, schedule) {
-                    found.push((scheduler_id.clone(), schedule));
+                    found.push((scheduler_id.clone(), schedule, label(item, schedule, selector)));
                 }
             }
 
@@ -175,6 +175,16 @@ pub(crate) async fn named(
         [schedule] => Ok(schedule.clone()),
         [] => Err(format!("No schedule {selector} was found.")),
         _ => Err(format!("Several schedules answer to {selector}; name one exactly.")),
+    }
+}
+
+/// What a prompt calls schedule ID: its name, with the ID unless SELECTOR was that name, since
+/// another schedule may share it.
+fn label(item: &Value, id: u64, selector: &str) -> String {
+    match item["name"].as_str().filter(|name| !name.is_empty()) {
+        Some(name) if name == selector => name.into(),
+        Some(name) => format!("{name} ({id})"),
+        None => id.to_string(),
     }
 }
 

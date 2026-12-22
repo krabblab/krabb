@@ -77,6 +77,14 @@ pub fn parts(text: &str, draft: bool) -> Vec<Value> {
         .collect()
 }
 
+/// SOURCE as the text and entities of one message, or nothing when it needs more than one, since
+/// an approval's buttons must sit under everything it asks for.
+pub fn whole(source: &str) -> Option<Value> {
+    let mut parts = parts(source, false);
+
+    (parts.len() == 1).then(|| parts.remove(0))
+}
+
 pub fn edits(
     base: &str,
     chat: i64,

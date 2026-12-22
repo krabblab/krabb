@@ -418,7 +418,8 @@ pub(crate) async fn agent_tool_request(
                 return Ok(Response::fail(id, -32000, error.to_string()));
             }
 
-            let question = format!("{}\nApprove?", approval_text(name, &args, purpose.as_deref()));
+            let text = approval_text(name, &args, purpose.as_deref());
+            let question = format!("{}\n\nApprove?", krabb_text::prompt::outline(&text));
 
             if question.len() > APPROVAL_TEXT_LIMIT {
                 return Ok(Response::fail(

@@ -180,7 +180,7 @@ impl Intake {
 const PART: usize = 1_900;
 
 /// REPLY as the channel messages that carry it, each within `PART`.
-fn pieces(reply: &Reply) -> Vec<String> {
+pub(crate) fn pieces(reply: &Reply) -> Vec<String> {
     reply.parts(PART).iter().map(Reply::markdown).collect()
 }
 
@@ -436,7 +436,7 @@ pub(crate) async fn run(
         "plugin" => Ok(plugin(host).await),
         "memory" => memory(host, caller, spec, arguments).await,
         "data" => data(host, caller, arguments).await,
-        "task" => task(host, caller, arguments).map(Reply::from),
+        "task" => task(host, caller, arguments),
         "schedule" => schedule(host).await.map(Reply::from),
         _ => Ok(usage(spec)),
     }
@@ -1459,7 +1459,7 @@ async fn read(
     Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
 }
 
-fn task(host: &Host<'_>, caller: &Caller<'_>, arguments: &str) -> Result<String, PluginError> {
+fn task(host: &Host<'_>, caller: &Caller<'_>, arguments: &str) -> Result<Reply, PluginError> {
     let action = arguments.split_whitespace().next().unwrap_or_default();
 
     if caller.origin == Origin::Tool && matches!(action, "approve" | "deny") {

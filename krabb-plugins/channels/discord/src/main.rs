@@ -438,7 +438,8 @@ async fn call_with_state(
         }
 
         Operation::Approval { channel, text, approve, deny, always } => {
-            let mut body = approval_request(&text, &approve, &deny)?;
+            let markdown = params["markdown"].as_str();
+            let mut body = approval_request(&text, markdown, &approve, &deny)?;
 
             if let Some(always) = always {
                 let button =

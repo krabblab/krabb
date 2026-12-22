@@ -138,14 +138,22 @@ pub(super) fn command_suggestions(
 }
 
 /// Approval prompts in TRANSCRIPT that no later line resolved. A resolution matches the id
-/// of the `/approve` or `/deny` sent before it, or the only prompt when none was given.
+/// of the `/approve` or `/deny` sent before it, or the only prompt when none was given. Lines
+/// inside a prompt never count, since the model writes one of them.
 pub(super) fn approval_prompts(transcript: &str) -> Option<Vec<String>> {
     let mut requests = Vec::<String>::new();
     let mut answered = None;
+    let mut inside = false;
 
     for line in transcript.lines() {
         if let Some(id) = line.strip_prefix("Approve: /approve ") {
             requests.push(id.trim().to_owned());
+            inside = false;
+        } else if line == "Approval needed." {
+            inside = true;
+        } else if inside {
+            // A prompt cut short ends where the next speaker starts.
+            inside = !line.starts_with("You | ") && !line.starts_with("System | ");
         } else if let Some(id) = line.strip_prefix("/approve ").or(line.strip_prefix("/deny ")) {
             answered = Some(id.trim().to_owned());
         } else if matches!(line, "Approval accepted." | "Approval denied.") {

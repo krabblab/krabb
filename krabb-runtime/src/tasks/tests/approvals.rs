@@ -204,7 +204,7 @@ fn reply(fixture: &Fixture, id: &str, action: &str) -> String {
         }],
     };
 
-    dialogue::message(&mut store, &input, &fixture.context.plugins.tasks).unwrap().unwrap()
+    dialogue::message(&mut store, &input, &fixture.context.plugins.tasks).unwrap().unwrap().text()
 }
 
 fn notices_matching(fixture: &Fixture, text: &str) -> usize {
@@ -236,7 +236,7 @@ async fn a_pending_approval_survives_restart_and_runs_the_exact_action_once() {
     assert_eq!(
         notices_matching(
             &fixture,
-            "Approval needed.\nRun the write tool.\nReason: Save the note\nArguments: {\"path\""
+            "Save the note\n\n```\nwrite\npath: note.txt\ntext: orchid-17\n```\n\nNothing runs until you decide."
         ),
         1
     );
@@ -315,7 +315,7 @@ async fn a_pending_approval_survives_restart_and_runs_the_exact_action_once() {
     assert_eq!(
         notices_matching(
             &fixture,
-            "Approval needed.\nRun the write tool.\nReason: Save the note\nArguments: {\"path\""
+            "Save the note\n\n```\nwrite\npath: note.txt\ntext: orchid-17\n```\n\nNothing runs until you decide."
         ),
         1
     );
@@ -336,7 +336,7 @@ async fn under_a_preset_an_approved_task_action_runs_once_without_asking_again()
     fixture.stop(worker).await;
 
     assert_eq!(effects(&fixture).len(), 1);
-    assert_eq!(notices_matching(&fixture, "Approval needed.\nRun the write tool."), 1);
+    assert_eq!(notices_matching(&fixture, "Nothing runs until you decide."), 1);
 
     provider.stop().await.unwrap();
 }
@@ -367,7 +367,7 @@ async fn denial_continues_without_the_action_and_other_conversations_cannot_deci
         let refused =
             dialogue::message(&mut store, &foreign, &fixture.context.plugins.tasks).unwrap();
 
-        assert!(refused.unwrap().contains("not applied"));
+        assert!(refused.unwrap().text().contains("not applied"));
 
         assert_eq!(store.tasks[&id].revision, revision);
         assert_eq!(store.tasks[&id].approval.as_ref().unwrap().decision, None);
@@ -725,7 +725,7 @@ async fn a_live_approval_lost_with_its_turn_resumes_from_the_saved_proposal() {
     assert_eq!(
         notices_matching(
             &fixture,
-            "Approval needed.\nRun the write tool.\nReason: Save the note\nArguments: {\"path\""
+            "Save the note\n\n```\nwrite\npath: note.txt\ntext: orchid-17\n```\n\nNothing runs until you decide."
         ),
         1
     );

@@ -173,14 +173,17 @@ operations and plugin guides for detailed schedule and memory behavior.
 The TUI is the owner. What each role may do in channels, and how far tools reach, is in
 [Access](../../../krabb-docs/access.md).
 
-Live approvals and `/approvals` show what the action does in plain words, the reason
-Krabb gives for it, and then the complete tool arguments once:
+Live approvals open with what Krabb is about to do, then show the exact action with `│` before
+each of its lines, and then what the action does. `/approvals` lists the same parts:
 
 ```text
 Approval needed.
+I'll remove the old build before rebuilding.
+
+│ rm -rf build
+
 Delete files and folders: build.
-Reason: Clean the old build before rebuilding
-Command: rm -rf build
+
 Approve: /approve 3f2a…
 Deny: /deny 3f2a…
 ```

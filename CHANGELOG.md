@@ -5,6 +5,16 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- Approvals open with what Krabb is about to do, in your language, then show the exact action in a code block.
+- `/task` lists tasks in the same layout as every other list, with each task's goal, state, and ID.
+- Krabb writes without em dashes, middle dots, or emojis unless you ask for them.
+
+### Fixed
+
+- A scheduled run that worked no longer says "Scheduled task paused", and names its schedule.
+
 ## [0.1.3] - 2026-12-21
 
 ### Fixed
