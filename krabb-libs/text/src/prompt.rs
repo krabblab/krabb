@@ -9,8 +9,9 @@ const GUTTER: &str = "│ ";
 
 /// LINE as Markdown that shows exactly LINE, escaped only when Markdown would change it.
 pub fn literal(line: &str) -> String {
-    // HTML can pass for plain text alone and still swallow the block after it.
-    if !line.contains('<') {
+    // HTML can pass for plain text alone and still swallow the block after it, and a list item or
+    // a rule reads the same once shown.
+    if !line.contains('<') && !line.trim_start().starts_with('-') {
         let shown = Document::parse(line, true);
 
         if shown.text == line && shown.spans.is_empty() {
@@ -31,6 +32,19 @@ pub fn literal(line: &str) -> String {
     escaped
 }
 
+/// LINE without what would make a terminal show it, or the lines after it, as code: the mark of
+/// a code line anywhere, since wrapping can bring it to the start of a row, and an opening fence.
+pub fn prose(line: &str) -> String {
+    let line = line.replace('│', "|");
+    let start = line.trim_start();
+
+    if start.starts_with("```") || start.starts_with("~~~") {
+        return start.trim_start_matches(['`', '~']).trim_start().into();
+    }
+
+    line
+}
+
 /// TEXT as a code block whose fence is longer than any run of backticks in TEXT, so nothing in
 /// it can close the block early.
 pub fn fence(text: &str) -> String {
@@ -39,6 +53,7 @@ pub fn fence(text: &str) -> String {
 
     for character in text.chars() {
         run = if character == '`' { run + 1 } else { 0 };
+
         longest = longest.max(run);
     }
 
@@ -77,11 +92,8 @@ pub fn outline_within(markdown: &str, columns: usize) -> String {
 
         if code {
             lines.extend(pieces(line, room).into_iter().map(|piece| format!("{GUTTER}{piece}")));
-        } else if let Some(rest) = line.strip_prefix('│') {
-            // A sentence must not start with the mark of a line of code.
-            lines.push(format!("|{rest}"));
         } else {
-            lines.push(line.to_owned());
+            lines.push(prose(line));
         }
 
         start = end + 1;
@@ -153,6 +165,8 @@ mod tests {
             "<!X",
             "<![CDATA[",
             "<div>",
+            "---",
+            "- - -",
             "a <!-- b",
             "```",
             "~~~",
@@ -175,6 +189,22 @@ mod tests {
             assert_eq!(document.text, format!("{line}\n\n{command}\n\n{line}"), "{line}");
             assert_eq!(document.spans.len(), 1, "{line}: {:?}", document.spans);
             assert!(matches!(document.spans[0].style, Style::Pre(_)), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_sentence_cannot_show_as_code() {
+        for (line, shown) in [
+            ("~~~", ""),
+            ("  ```text now", "text now"),
+            ("See │ ls -la", "See | ls -la"),
+            ("Use `ls` ~ now", "Use `ls` ~ now"),
+        ] {
+            let prompt = format!("{}\n\n{}", literal(line), fence("rm -rf build"));
+
+            assert_eq!(prose(line), shown);
+            assert!(outline(&prompt).ends_with("│ rm -rf build"), "{line}");
+            assert!(!outline(&prompt).contains("~~~") && !outline(&prompt).contains("```"));
         }
     }
 

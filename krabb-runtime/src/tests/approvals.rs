@@ -682,6 +682,7 @@ for line in sys.stdin:
                 assert!(!rejected);
                 assert!(!root.join("note.txt").exists());
                 // A long line continues on its next marked row.
+
                 assert!(question.replace("\n│ ", "").contains(&text));
                 assert!(question.contains(&format!("workspace: {}", root.display())));
                 assert!(question.len() <= APPROVAL_TEXT_LIMIT);

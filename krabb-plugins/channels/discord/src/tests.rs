@@ -282,6 +282,26 @@ fn approvals_show_text_literally_without_mentions_and_fit_one_message() {
 }
 
 #[test]
+fn a_many_line_approval_shows_when_its_markdown_fits() {
+    let code = "a line of the file\n".repeat(90);
+    let markdown = format!("Save it\n\n```\n{code}```");
+    let text = krabb_text::prompt::outline(&markdown);
+
+    assert!(markdown.len() < 2_000 && text.len() > 2_000);
+
+    let params = json!({
+        "channel": "1", "text": text, "markdown": markdown, "approve": "a", "deny": "d"
+    });
+
+    assert!(operation("approval", &params).unwrap().is_some());
+
+    let body = approval_request(&text, Some(&markdown), "a", "d").unwrap();
+
+    assert_eq!(body["content"].as_str().unwrap().matches("a line of the file").count(), 90);
+    assert!(!body["content"].as_str().unwrap().contains('│'));
+}
+
+#[test]
 fn prepares_approval_controls_and_normalizes_interactions() {
     let body = approval_request("Approve write?", None, "approve-token", "deny-token").unwrap();
 

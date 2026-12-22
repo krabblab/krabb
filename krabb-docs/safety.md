@@ -161,7 +161,9 @@ approvals, the TUI, ACP, and saved task approvals:
    language, when it gave a reason. It is clipped to one line of 160 characters, with control
    characters escaped.
 2. **The exact action**, once, in a code block: the command, the patch, the file, or the tool
-   with one argument on each line. Terminals mark each of its lines with `│`.
+   with one argument on each line. Terminals, and messages that cannot hold a code block,
+   mark each of its lines with `│`. More than two blank lines in a row show as their count,
+   such as `[40 blank lines]`, so a gap cannot push the rest out of sight.
 3. **A fact line** Krabb writes from the tool and its arguments, never from the model: the
    kind of action, its targets, and whether it writes, deletes, uses the network, or needs
    admin rights. It reads POSIX shells, cmd, and PowerShell, including `apt`, `brew`,

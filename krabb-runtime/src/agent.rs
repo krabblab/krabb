@@ -428,7 +428,7 @@ pub(crate) async fn agent_tool_request(
                 ));
             }
 
-            let columns = crossterm::terminal::size().map_or(80, |(columns, _)| columns.into());
+            let columns = usize::from(crate::terminal::columns());
             let shown = krabb_text::prompt::outline_within(&text, columns);
 
             confirm(&format!("{shown}\n\nApprove?"))

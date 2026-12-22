@@ -43,6 +43,7 @@ use tokio::{
 const MENU_RETRY: Duration = Duration::from_secs(300);
 const BODY_LIMIT: usize = krabb_core::jsonl::MAX / 2;
 const TEXT_LIMIT: usize = 256 * 1024;
+const APPROVAL_LIMIT: usize = 16 * 1024;
 const MEDIA_LIMIT: usize = 4 * 1024 * 1024;
 const ATTACHMENTS: usize = 256;
 const MEDIA_CACHE_LIMIT: u64 = 64 * 1024 * 1024;

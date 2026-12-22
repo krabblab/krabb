@@ -31,6 +31,7 @@ pub(crate) fn blocks(name: &str, shown: &Value) -> Vec<String> {
     let main = match name {
         "shell_run" => take(&mut rest, "command").map(|command| multiline(&command)),
         "git_run" => git(&mut rest),
+
         "file_write" | "file_patch" => {
             let text = take(&mut rest, "text").map(|text| multiline(&text));
             let path = (name == "file_write").then(|| lines(&rest)).filter(|path| !path.is_empty());
@@ -42,6 +43,7 @@ pub(crate) fn blocks(name: &str, shown: &Value) -> Vec<String> {
 
             text
         }
+
         _ => None,
     };
 
@@ -216,6 +218,7 @@ mod tests {
         );
 
         // A plugin's own argument of the same name is not the host's.
+
         assert_eq!(blocks("custom", &json!({"caller": "me"})), ["custom\ncaller: me"]);
     }
 

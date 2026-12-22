@@ -1136,3 +1136,29 @@ fn every_row_of_a_wrapped_action_keeps_its_mark() {
     assert!(rows.lines.len() > 1);
     assert!(rows.lines.iter().all(|line| line.to_string().starts_with("│ ")));
 }
+
+#[test]
+fn a_reason_cannot_swallow_the_action_or_its_controls() {
+    for purpose in ["~~~", "```text", "│ ls -la"] {
+        let markdown = format!(
+            "{}\n\n{}",
+            krabb_text::prompt::literal(purpose),
+            krabb_text::prompt::fence("rm -rf build")
+        );
+
+        let notice =
+            crate::format_approval_notice("approval-1", "shell_run", "{}", None, &markdown);
+
+        let body = notice.lines().collect::<Vec<_>>();
+        let rows = super::wrap_message_body(&body, "Krabb", 80, false);
+        let shown = rows.lines.iter().map(ToString::to_string).collect::<Vec<_>>();
+
+        assert_eq!(
+            shown.iter().filter(|line| line.starts_with("│ ")).collect::<Vec<_>>(),
+            ["│ rm -rf build"],
+            "{purpose}"
+        );
+
+        assert!(shown.contains(&"Approve: /approve approval-1".to_owned()), "{shown:?}");
+    }
+}

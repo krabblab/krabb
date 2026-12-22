@@ -425,7 +425,7 @@ fn wrap_rail_message(
     rows
 }
 
-fn wrap_message_body(body: &[&str], name: &str, width: usize, rich: bool) -> Rows {
+pub(super) fn wrap_message_body(body: &[&str], name: &str, width: usize, rich: bool) -> Rows {
     let mut rows = Rows::default();
     let mut index = 0;
 

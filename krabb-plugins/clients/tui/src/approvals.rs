@@ -1,7 +1,7 @@
 //! Approval notices, the approval list, and approval actions.
 
 use super::*;
-use krabb_text::prompt::{fence, has_code, outline};
+use krabb_text::prompt::{fence, has_code, outline, prose};
 
 pub(super) fn format_approval_notice(
     id: &str,
@@ -126,7 +126,12 @@ pub(super) fn format_approvals(value: &Value) -> String {
             let request = outline(&fence(&request(&args)));
 
             let heading = match item["summary"].as_str().filter(|summary| !summary.is_empty()) {
-                Some(summary) => format!("{id}: {tool} for {session}\n{summary}\n{request}"),
+                Some(summary) => {
+                    let summary = summary.lines().map(prose).collect::<Vec<_>>().join("\n");
+
+                    format!("{id}: {tool} for {session}\n{summary}\n{request}")
+                }
+
                 None => format!("{id}: {tool} for {session}\n{request}"),
             };
 
