@@ -27,6 +27,14 @@ pub(crate) const TASK: &str = "Krabb";
 #[cfg(target_os = "windows")]
 const SHUTDOWN_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// How long a start waits for the launcher, so a command right after it finds the service running.
+#[cfg(target_os = "windows")]
+const START_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How long a launcher retries its lock, which a command that checks for one holds for a moment.
+#[cfg(target_os = "windows")]
+const LAUNCHER_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// How long a stop waits for the daemon to end on its own before ending the task.
 #[cfg(target_os = "windows")]
 const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -154,16 +162,6 @@ pub(crate) fn sid(line: &str) -> Option<String> {
     let sid = line.trim().rsplit(',').next()?.trim().trim_matches('"');
 
     sid.starts_with("S-1-").then(|| sid.to_owned())
-}
-
-/// The service state for a task STATE as PowerShell names it.
-#[cfg(any(target_os = "windows", test))]
-pub(crate) fn task_state(state: &str) -> ServiceState {
-    match state.trim() {
-        "Running" => ServiceState::Active,
-        "Queued" => ServiceState::Starting,
-        _ => ServiceState::Inactive,
-    }
 }
 
 /// Whether this Windows install runs as a logon task: not a system install, and not one an
@@ -391,7 +389,15 @@ pub(crate) fn act(path: &Path, action: ServiceAction) -> Result<(), PluginError>
         ServiceAction::Start | ServiceAction::Restart => {
             let _ = std::fs::remove_file(stop_path(path));
 
-            schtasks(&["/Run", "/TN", TASK], "start the logon task")
+            schtasks(&["/Run", "/TN", TASK], "start the logon task")?;
+
+            let deadline = std::time::Instant::now() + START_WAIT;
+
+            while !launching(path) && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+
+            Ok(())
         }
 
         ServiceAction::Stop => stop(path),
@@ -466,24 +472,23 @@ fn shutdown(path: &Path) -> Result<(), PluginError> {
     Ok(())
 }
 
-/// The task's state. PowerShell reports it in English whatever the system's language, unlike
-/// `schtasks /Query`.
+/// The task's state. Only whether the task exists comes from Task Scheduler, through the exit
+/// status, since `schtasks` translates the state it prints. PowerShell reports it in English, but
+/// loading its module for each command is slow. The launcher's lock tells whether it runs.
 #[cfg(target_os = "windows")]
 pub(crate) fn state() -> Result<ServiceState, PluginError> {
-    let query = format!("(Get-ScheduledTask -TaskName '{TASK}' -ErrorAction Stop).State");
+    let program = krabb_process::elevation::system("schtasks.exe");
+    let query = command_output(std::process::Command::new(program).args(["/Query", "/TN", TASK]))?;
 
-    let output = command_output(std::process::Command::new("powershell.exe").args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        &query,
-    ]))?;
-
-    if !output.status.success() {
+    if !query.status.success() {
         return Ok(ServiceState::NotInstalled);
     }
 
-    Ok(task_state(&String::from_utf8_lossy(&output.stdout)))
+    Ok(if launching(&crate::service_path()) {
+        ServiceState::Active
+    } else {
+        ServiceState::Inactive
+    })
 }
 
 #[cfg(target_os = "windows")]
@@ -507,7 +512,7 @@ pub async fn task(saved: PathBuf) -> Result<(), PluginError> {
     let settings = read(&saved)?;
     let folder = saved.parent().ok_or("The logon task's settings have no folder.")?;
 
-    let _launcher = match crate::lock_at(folder, LAUNCHER) {
+    let _launcher = match crate::lock_at_timeout(folder, LAUNCHER, LAUNCHER_WAIT) {
         Ok(lock) => lock,
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
         Err(error) => return Err(error.into()),
@@ -624,8 +629,6 @@ mod tests {
         assert!(utf16_units(&[0xFF]).is_empty());
         assert!(task_text(&bytes));
         assert!(!task_text(b"<service>"));
-        assert_eq!(task_state("Running\r\n"), ServiceState::Active);
-        assert_eq!(task_state("Ready"), ServiceState::Inactive);
         assert_eq!(
             sid("\"desk\\ada\",\"S-1-5-21-7-8-9-1001\"\r\n").as_deref(),
             Some("S-1-5-21-7-8-9-1001")
