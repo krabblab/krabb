@@ -123,7 +123,9 @@ pub(super) async fn session_command(
                 })
         } else if shell {
             let (notices, mut receiver) = tokio::sync::mpsc::channel(8);
-            let confinement = terminal_confinement(state, &grant, workspace);
+            let confinement = terminal_confinement(state, &grant, workspace).map_err(|error| {
+                io::Error::new(error.kind(), format!("its sandbox could not be set up: {error}"))
+            });
 
             let command_task = async {
                 run_terminal_command(

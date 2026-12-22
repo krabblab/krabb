@@ -116,10 +116,9 @@ pub(super) fn patch_paths_at(
             paths.extend([(from, true), (to, true)]);
         } else if let Some(value) = line.strip_prefix("--- ").or_else(|| line.strip_prefix("+++ "))
         {
-            // Git ends these names at a tab, where a date may follow.
-            let name = value.split_once('\t').map_or(value, |(name, _)| name);
-
-            paths.push((plain(name)?, true));
+            // A date after the name is refused with it: where Git ends the name then depends on
+            // what the date looks like.
+            paths.push((plain(value)?, true));
         } else if let Some(value) = PATCH_MOVES.iter().find_map(|prefix| line.strip_prefix(prefix))
         {
             paths.push((plain(value)?, false));

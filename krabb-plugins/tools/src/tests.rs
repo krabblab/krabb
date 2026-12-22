@@ -1506,6 +1506,8 @@ async fn applies_approved_patches() {
     for spaced in [
         "--- /dev/null\n+++ b/note.txt x/../../outside\n",
         "--- /dev/null\n+++ /dev/null\u{a0}q\n",
+        "--- /dev/null\n+++ b/ok\t/.env 2020-01-01 00:00:00.000000000 +0000\n",
+        "--- a/note.txt\t2026-01-01\n+++ b/note.txt\t2026-01-01\n",
         "diff --git a/note.txt b/note.txt x\n",
         "diff --git a/note.txt b/note.txt\nrename from note.txt\nrename to note.txt\tz\n",
     ] {
@@ -1513,10 +1515,6 @@ async fn applies_approved_patches() {
 
         assert!(error.contains("spaces"), "{spaced}: {error}");
     }
-
-    assert!(
-        patch_paths(&policy, "--- a/note.txt\t2026-01-01\n+++ b/note.txt\t2026-01-01\n").is_ok()
-    );
 
     assert_eq!(super::hunk("@@ -3,2 +3 @@ fn main() {"), Some((2, 1)));
 
