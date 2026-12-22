@@ -322,7 +322,9 @@ async fn apply(options: Options, root: &Path, json: bool) -> Result<(), PluginEr
             .map(|path| -> Result<_, PluginError> { Ok((lockfile::read(path)?, path)) })
             .transpose()?;
 
-        let locked = locked.as_ref().map(|(file, path)| Locked { file, path });
+        let locked =
+            locked.as_ref().map(|(file, path)| Locked { file, path, unstable: options.unstable });
+
         let version = locked.map(|locked| locked.file.krabb.version.clone()).or(options.version);
         let run = Run { yes: options.yes, scheduled: false, request: None, locked };
 
@@ -379,6 +381,17 @@ struct Run<'a> {
 struct Locked<'a> {
     file: &'a lockfile::Lockfile,
     path: &'a Path,
+    /// Whether it also moves the installation to the unstable channel, once it is installed.
+    unstable: bool,
+}
+
+impl Locked<'_> {
+    /// The arguments that repeat this update, ready to paste.
+    fn arguments(&self) -> String {
+        let channel = if self.unstable { "--unstable " } else { "" };
+
+        format!("{channel}--lockfile {}", lockfile::pasted(&self.path.to_string_lossy()))
+    }
 }
 
 /// The conversation whose `/update` started an update, and the new access it approved.
@@ -474,7 +487,7 @@ async fn update(
     run: Run<'_>,
     json: bool,
 ) -> Result<(), PluginError> {
-    use crate::channel::{Channel, Record};
+    use crate::channel::Channel;
 
     let yes = run.yes;
 
@@ -498,13 +511,12 @@ async fn update(
         return update_from_source(root, record.channel, branch, yes, json).await;
     }
 
-    // The switch holds even when nothing newer is out yet, so the next update follows it.
-    if let Some(channel) = switch.filter(|channel| *channel != record.channel) {
-        crate::channel::save(&Record { channel, repository: None })?;
+    // The switch holds even when nothing newer is out yet, so the next update follows it. A
+    // lockfile changes everything or nothing, so its switch waits until the set is installed.
+    let switched = switch.filter(|channel| *channel != record.channel);
 
-        if !json {
-            eprintln!("Krabb now follows the {} channel.", channel.as_str());
-        }
+    if let Some(channel) = switched.filter(|_| run.locked.is_none()) {
+        follow(channel, json)?;
     }
 
     let channel = switch.unwrap_or(record.channel);
@@ -522,10 +534,8 @@ async fn update(
 
         Some(version) if channel == Channel::Stable && !releases::stable(&version) => {
             // Without the lockfile, the command would install the newest candidate instead.
-            let lockfile = run
-                .locked
-                .map(|locked| format!(" --lockfile {}", locked.path.display()))
-                .unwrap_or_default();
+            let lockfile =
+                run.locked.map(|locked| format!(" {}", locked.arguments())).unwrap_or_default();
 
             return Err(format!(
                 "Krabb follows the stable channel, and {version} is a release candidate.\nFollow \
@@ -596,6 +606,10 @@ async fn update(
         std::cmp::Ordering::Equal if differs => {}
 
         std::cmp::Ordering::Equal => {
+            if let Some(channel) = switched.filter(|_| run.locked.is_some()) {
+                follow(channel, json)?;
+            }
+
             report_current(json)?;
             return Ok(());
         }
@@ -604,6 +618,17 @@ async fn update(
     }
 
     install(root, version, None, run, json).await
+}
+
+/// Records that this installation follows CHANNEL from now on.
+fn follow(channel: crate::channel::Channel, json: bool) -> Result<(), PluginError> {
+    crate::channel::save(&crate::channel::Record { channel, repository: None })?;
+
+    if !json {
+        eprintln!("Krabb now follows the {} channel.", channel.as_str());
+    }
+
+    Ok(())
 }
 
 /// Moves a main or next installation to the newest commit of its branch that builds on the
@@ -677,7 +702,7 @@ async fn install(
 ) -> Result<(), PluginError> {
     let yes = run.yes;
     // A branch update repeats as plain `krabb update`, which follows the branch.
-    let lockfile = run.locked.map(|locked| format!("--lockfile {}", locked.path.display()));
+    let lockfile = run.locked.map(|locked| locked.arguments());
     let retried = lockfile.as_deref().or(build.is_none().then_some(version.as_str()));
 
     // Branch builds can share a version, so people read them by their commits.
@@ -784,6 +809,8 @@ async fn install(
 
     // A branch build staged its plugins itself; releases take theirs from the index.
     if let Some(locked) = run.locked {
+        let prereleases = prereleases || locked.unstable;
+
         stage::locked(&mut staged, &lock, &inspection, locked.file, prereleases, &load)
             .map_err(|error| unchanged(error, retried))?;
     } else if build.is_none() {
@@ -956,15 +983,6 @@ async fn install(
 
     let result = activate(root, &staged, &binaries, running, json).await;
 
-    // Other updates accept a plugin that stays behind; a lockfile promises the whole set.
-    let result = match (result, run.locked, finish::report(&staged.dir)) {
-        (Ok(()), Some(_), Some(report)) if !report.kept.is_empty() => {
-            Err(PluginError::from(incomplete(&report.kept)))
-        }
-
-        (result, ..) => result,
-    };
-
     if let Err(error) = result {
         let failure = sentence(error.to_string());
 
@@ -1005,6 +1023,10 @@ async fn install(
     snapshot::accept(root, &mut point)?;
     staged.discard();
     settle(root, &version, run);
+
+    if run.locked.is_some_and(|locked| locked.unstable) && !prereleases {
+        follow(crate::channel::Channel::Unstable, json)?;
+    }
 
     if !json {
         // Only a lockfile moves the plugins of the Krabb version already installed.
@@ -1080,16 +1102,6 @@ fn same(installed: &[PathBuf; 2], staged: [&PathBuf; 2]) -> std::io::Result<bool
     }
 
     Ok(true)
-}
-
-/// Names the plugins that could not move to the version a lockfile names.
-fn incomplete(kept: &[finish::Kept]) -> String {
-    let plugins = kept
-        .iter()
-        .map(|kept| format!("Plugin {} could not leave {}: {}", kept.id, kept.version, kept.reason))
-        .collect::<Vec<_>>();
-
-    plugins.join("\n")
 }
 
 /// Records a finished update: a scheduled one or one a conversation asked for is reported, and

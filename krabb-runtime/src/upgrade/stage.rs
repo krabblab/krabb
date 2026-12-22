@@ -22,6 +22,10 @@ pub(super) struct Plan {
     /// Plugins the operator had detached, which must stay detached after activation.
     #[serde(default)]
     pub detached: Vec<String>,
+    /// Whether every plugin must move, as a lockfile promises; other updates go on without one
+    /// whose new version fails.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exact: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -121,6 +125,7 @@ pub(super) fn prepare(
             plugins: Vec::new(),
             attached: Vec::new(),
             detached: Vec::new(),
+            exact: false,
         },
         manifests: BTreeMap::new(),
         migrations: BTreeMap::new(),
@@ -173,6 +178,7 @@ pub(super) fn built(root: &Path, build: &crate::branch::Build) -> Result<Staged,
             plugins: Vec::new(),
             attached: Vec::new(),
             detached: Vec::new(),
+            exact: false,
         },
         manifests: BTreeMap::new(),
         migrations: BTreeMap::new(),
@@ -401,6 +407,7 @@ pub(super) fn locked(
     }
 
     staged.unlocked = Some(unlocked);
+    staged.plan.exact = true;
 
     save(staged)?;
     loadable(staged, lock, inspection)

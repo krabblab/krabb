@@ -1434,6 +1434,15 @@ async fn a_cut_off_update_of_only_the_plugins_says_it_was_restored() {
 }
 
 #[test]
+fn a_lockfile_path_is_one_argument() {
+    assert_eq!(lockfile::pasted("sets/krabb.lock"), "sets/krabb.lock");
+
+    let spaced = if cfg!(windows) { "\"my set.lock\"" } else { "'my set.lock'" };
+
+    assert_eq!(lockfile::pasted("my set.lock"), spaced);
+}
+
+#[test]
 fn only_the_published_build_counts_as_the_same_version() {
     let root = temp_root("lockfile-same");
 
@@ -1683,6 +1692,7 @@ fn activation_keeps_a_plugin_whose_new_version_fails_only_while_the_old_one_stil
         plugins: vec![staged("memory"), staged("sqlite")],
         attached: Vec::new(),
         detached: Vec::new(),
+        exact: false,
     };
 
     let kept = finish::plugins(&root, &dir, &plan).unwrap();
@@ -1713,6 +1723,14 @@ fn activation_keeps_a_plugin_whose_new_version_fails_only_while_the_old_one_stil
     let error = finish::plugins(&root, &dir, &plan).unwrap_err();
 
     assert!(error.to_string().starts_with("Plugin memory failed:"), "{error}");
+
+    // A lockfile promises the whole set, so nothing is kept back even when it still loads.
+    lock.plugins.get_mut("memory").unwrap().protocol = Protocol::CURRENT;
+    save_lock_at(&root, &lock).unwrap();
+
+    let error = finish::plugins(&root, &dir, &stage::Plan { exact: true, ..plan }).unwrap_err();
+
+    assert!(error.to_string().starts_with("Plugin memory could not move"), "{error}");
 }
 
 #[test]

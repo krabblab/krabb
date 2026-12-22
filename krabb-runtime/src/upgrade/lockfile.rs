@@ -13,6 +13,19 @@ use super::*;
 const FORMAT: u32 = 1;
 const LIMIT: u64 = 256 * 1024;
 
+/// PATH as one argument of a command to paste.
+pub(super) fn pasted(path: &str) -> String {
+    let plain = |value: char| value.is_alphanumeric() || "._-/\\:~".contains(value);
+
+    if path.chars().all(plain) {
+        path.to_owned()
+    } else if cfg!(windows) {
+        format!("\"{path}\"")
+    } else {
+        format!("'{}'", path.replace('\'', r"'\''"))
+    }
+}
+
 /// ERROR on lines a terminal can show, since it may quote a lockfile someone else wrote.
 fn plain(error: &str) -> String {
     error
