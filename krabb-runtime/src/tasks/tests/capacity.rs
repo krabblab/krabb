@@ -52,6 +52,20 @@ fn the_conversation_with_the_most_blocked_replies_makes_room_first() {
 }
 
 #[test]
+fn the_oldest_blocked_reply_goes_when_conversations_hold_equally_many() {
+    let fixture = full(0);
+    let mut store = fixture.context.sessions.lock().unwrap();
+
+    for (index, task) in store.tasks.values_mut().enumerate() {
+        task.origin.session = format!("chat-{index:02}");
+    }
+
+    store.tasks.get_mut("task-30").unwrap().updated = 1;
+
+    assert_eq!(store.retiring().unwrap().as_deref(), Some("task-30"));
+}
+
+#[test]
 fn a_finished_task_makes_room_before_any_blocked_reply() {
     let fixture = full(40);
     let mut store = fixture.context.sessions.lock().unwrap();

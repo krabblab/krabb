@@ -16,6 +16,7 @@ pub(crate) use retry::Retry;
 
 use super::*;
 use crate::origin::{Destination, Origin};
+use std::cmp::Reverse;
 
 pub(crate) const LIMIT: usize = 64;
 pub(crate) const CHECKPOINT_LIMIT: usize = 32 * 1024;
@@ -439,10 +440,14 @@ impl Store {
         }
 
         abandoned
-            .into_values()
-            .max_by_key(Vec::len)
-            .and_then(|tasks| tasks.into_iter().min_by_key(|task| task.updated))
-            .map(|task| Some(task.id.clone()))
+            .values()
+            .filter_map(|tasks| {
+                let oldest = tasks.iter().min_by_key(|task| task.updated)?;
+
+                Some((tasks.len(), oldest))
+            })
+            .max_by_key(|(held, oldest)| (*held, Reverse(oldest.updated)))
+            .map(|(_, oldest)| Some(oldest.id.clone()))
             .ok_or_else(|| std::io::Error::other("Task capacity is full."))
     }
 

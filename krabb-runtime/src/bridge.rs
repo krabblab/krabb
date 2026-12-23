@@ -1260,7 +1260,12 @@ pub(crate) async fn bridge_with_media(
                     if let Some(failure) = error.downcast_ref::<tasks::Failure>() {
                         {
                             let mut store = sessions.lock().map_err(|_| state::POISONED)?;
-                            store.publish_task_notice(&failure.id)?;
+
+                            // A full table may already have given this reply's place away.
+                            if store.tasks.contains_key(&failure.id) {
+                                store.publish_task_notice(&failure.id)?;
+                            }
+
                             store.clear(
                                 &session_name,
                                 if stop.is_signaled() { "interrupted" } else { "idle" },
