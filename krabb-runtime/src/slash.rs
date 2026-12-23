@@ -34,6 +34,11 @@ type Confirmations = BTreeMap<(String, String), (String, Instant)>;
 static CONFIRMATIONS: std::sync::LazyLock<Mutex<Confirmations>> =
     std::sync::LazyLock::new(|| Mutex::new(BTreeMap::new()));
 
+const NO_ARCHIVE: &str = "There is no room to archive this conversation. The owner can delete an \
+    old one, or you can send /session clear to delete this one's history.";
+
+const FAILED: &str = "This command failed, and the log says why.";
+
 /// Conversations that start fresh once the reply that asked for it has finished.
 static FRESH: std::sync::LazyLock<Mutex<BTreeSet<String>>> =
     std::sync::LazyLock::new(|| Mutex::new(BTreeSet::new()));
@@ -376,7 +381,22 @@ pub(crate) async fn channel(
             Err(reply) => reply.into(),
         }
     } else {
-        run(host, &caller, invocation).await?
+        match run(host, &caller, invocation).await {
+            Ok(reply) => reply,
+
+            // The command runs again after a restart of Krabb.
+            Err(error) if host.stop.is_signaled() => return Err(error),
+
+            // The channel would stop at an error, and again at the same message after it starts,
+            // so a command could silence everybody.
+            Err(error) => {
+                let command = invocation.spec.name;
+
+                warn!(command, error = %diagnostic(sentence(error.to_string())), "Command failed.");
+
+                FAILED.into()
+            }
+        }
     };
 
     let mut store = host.sessions.lock().map_err(|_| state::POISONED)?;
@@ -508,8 +528,8 @@ pub(crate) fn settle(store: &mut state::Store, session: &str) -> Result<(), Plug
 
     let fresh = FRESH.lock().map_err(|_| state::POISONED)?.remove(session);
 
-    if fresh {
-        restart(store, session)?;
+    if fresh && !restart(store, session)? {
+        warn!(session, "Conversation continues because there is no room to archive it.");
     }
 
     Ok(())
@@ -1101,7 +1121,9 @@ fn session(
         "new" if working => Ok(WORKING.into()),
 
         "new" => {
-            restart(&mut store, caller.session)?;
+            if !restart(&mut store, caller.session)? {
+                return Ok(NO_ARCHIVE.into());
+            }
 
             Ok("Started a new conversation, and earlier messages are archived.".into())
         }
@@ -1168,18 +1190,25 @@ fn clear(store: &mut state::Store, caller: &Caller<'_>, code: &str) -> Result<St
     ))
 }
 
-fn restart(store: &mut state::Store, session: &str) -> Result<(), PluginError> {
+/// Copies the conversation to an archive and empties it, or returns false without room for the
+/// copy. The conversation itself stays, with its chat, workspace, and tasks.
+fn restart(store: &mut state::Store, session: &str) -> Result<bool, PluginError> {
     if !store.sessions.contains_key(session) {
-        return Ok(());
+        return Ok(true);
+    }
+
+    if store.full() {
+        return Ok(false);
     }
 
     let archive = format!("{session}-{}", unix_seconds());
 
-    store.rename_session(session, &archive)?;
+    store.fork(session, &archive)?;
     store.archive_session(&archive, true)?;
+    store.clear_history(session)?;
     info!(session, "Conversation restarted by command.");
 
-    Ok(())
+    Ok(true)
 }
 
 fn workspace(host: &Host<'_>, caller: &Caller<'_>) -> Result<String, PluginError> {

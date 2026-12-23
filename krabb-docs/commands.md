@@ -510,7 +510,8 @@ runs or the provider is unavailable.
 
 ### Session Commands
 
-- `/session new` archives the earlier messages.
+- `/session new` archives the earlier messages. An archive counts as one of the 100
+  conversations Krabb keeps, and without room for it the conversation stays as it is.
 - `/session clear` deletes history only after the same sender repeats it with the four-digit
   code it returns, within two minutes.
 - `/compact` replaces all but the last two exchanges with a summary in what the model sees.
