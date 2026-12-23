@@ -52,7 +52,7 @@ jobs:
     outputs:
       packages: ${{ inputs.packages }}
 
-    env:
+    env: &env
       KRABB_COVERAGE_PACKAGES: ${{ join(fromJSON(inputs.packages || '[]'), ' ') }}
 
     strategy:
@@ -82,44 +82,7 @@ jobs:
             coverage_package_min: 80
             coverage_runtime_min: 80
 
-          - name: macOS x86_64
-            os: macos
-            arch: x86_64
-            runner: macos-15-intel
-            target: x86_64-apple-darwin
-            coverage: true
-            coverage_profile: platform
-            coverage_package_min: 60
-            coverage_runtime_min: 40
-
-          - name: macOS aarch64
-            os: macos
-            arch: aarch64
-            runner: macos-15
-            target: aarch64-apple-darwin
-            coverage: true
-            coverage_profile: platform
-            coverage_package_min: 60
-            coverage_runtime_min: 40
-
-          - name: Windows x86_64
-            os: windows
-            arch: x86_64
-            runner: windows-2025
-            target: x86_64-pc-windows-msvc
-            coverage: true
-            coverage_profile: platform
-            coverage_package_min: 60
-            coverage_runtime_min: 40
-
-          - name: Windows aarch64
-            os: windows
-            arch: aarch64
-            runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            coverage: false
-
-    steps:
+    steps: &steps
       - name: Checkout
         if: inputs.local != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -260,3 +223,56 @@ jobs:
 
           # Runners have Smart App Control off, so the check must let the install go on.
           Test-SmartAppControl
+
+  # These runners can keep a pull request waiting for hours, so they run after each merge, and
+  # for any branch through a manual run of Main.
+  platforms:
+    name: Krabb (${{ matrix.target }})
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ matrix.runner }}
+
+    env: *env
+
+    strategy:
+      fail-fast: false
+
+      matrix:
+        include:
+          - name: macOS x86_64
+            os: macos
+            arch: x86_64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            coverage: true
+            coverage_profile: platform
+            coverage_package_min: 60
+            coverage_runtime_min: 40
+
+          - name: macOS aarch64
+            os: macos
+            arch: aarch64
+            runner: macos-15
+            target: aarch64-apple-darwin
+            coverage: true
+            coverage_profile: platform
+            coverage_package_min: 60
+            coverage_runtime_min: 40
+
+          - name: Windows x86_64
+            os: windows
+            arch: x86_64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            coverage: true
+            coverage_profile: platform
+            coverage_package_min: 60
+            coverage_runtime_min: 40
+
+          - name: Windows aarch64
+            os: windows
+            arch: aarch64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            coverage: false
+
+    steps: *steps
