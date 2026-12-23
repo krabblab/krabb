@@ -43,6 +43,10 @@ Semantic Versioning.
 - File search passes over files and folders it may not open, instead of failing.
 - Deleting a conversation no longer makes everything else wait while Git removes its worktree.
 - A release check whose result cannot be saved waits before the next one, instead of repeating every minute.
+- Krabb hears its name in a group in any script and case, not only in English.
+- Git shows file names in any language to the agent, instead of numeric codes.
+- A refused `sudo` password is recognized when the system is not in English.
+- The Windows service keeps its settings when Windows is not in English.
 
 ## [0.1.3] - 2026-12-21
 
