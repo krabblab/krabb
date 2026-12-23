@@ -8,6 +8,7 @@
 
 mod finish;
 mod interrupted;
+mod lockfile;
 mod snapshot;
 mod space;
 mod stage;
@@ -65,6 +66,26 @@ pub(super) struct Options {
     /// The clone a main or next installer built from, which Krabb keeps.
     #[arg(long, hide = true, value_name = "DIRECTORY", requires = "adopt")]
     source: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "FILE",
+        conflicts_with_all = [
+            "version", "rollback", "stable", "check", "pause", "resume", "snooze", "scheduled",
+            "requested",
+        ],
+        help = "Install exactly the Krabb and official plugin versions a lockfile names."
+    )]
+    lockfile: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "FILE",
+        conflicts_with_all = [
+            "version", "rollback", "stable", "unstable", "check", "pause", "resume", "snooze",
+            "scheduled", "requested", "lockfile", "yes",
+        ],
+        help = "Write the installed Krabb and official plugin versions to a lockfile."
+    )]
+    write_lockfile: Option<PathBuf>,
     #[arg(short, long, help = "Apply without a confirmation prompt.")]
     yes: bool,
     #[arg(long, hide = true, value_name = "DIRECTORY", conflicts_with_all = ["version", "rollback"])]
@@ -148,6 +169,10 @@ pub(super) async fn run(mut options: Options, root: &Path, json: bool) -> Result
             .ok_or_else(|| format!("{name} is not a channel Krabb can follow."))?;
 
         return crate::branch::adopt(root, channel, options.source.as_deref());
+    }
+
+    if let Some(path) = options.write_lockfile.take() {
+        return lockfile::write(root, &path, json);
     }
 
     if options.check {
@@ -255,14 +280,18 @@ async fn apply(options: Options, root: &Path, json: bool) -> Result<(), PluginEr
             return Err(interrupted::BUSY.into());
         };
 
-        let from = snapshot::load(root)?.map(|point| point.to);
+        // Undoing an update that moved only the plugins leaves no release behind.
+        let from =
+            snapshot::load(root)?.filter(|point| point.from != point.to).map(|point| point.to);
 
         snapshot::rollback(root, &service, options.yes || moved, json).await?;
 
         // A cancelled rollback keeps its recovery point, and with it what status reports.
         if snapshot::load(root)?.is_none() {
             // The schedule leaves the release a person just left, until a newer one is out.
-            if let Err(error) = record::change(root, |record| record.skipped = from) {
+            if from.is_some()
+                && let Err(error) = record::change(root, |record| record.skipped = from)
+            {
                 warn!(%error, "Scheduled updates could not note the release rolled back from.");
             }
 
@@ -287,12 +316,22 @@ async fn apply(options: Options, root: &Path, json: bool) -> Result<(), PluginEr
     });
 
     if !options.scheduled && request.is_none() {
-        let run = Run { yes: options.yes, scheduled: false, request: None };
+        let locked = options
+            .lockfile
+            .as_deref()
+            .map(|path| -> Result<_, PluginError> { Ok((lockfile::read(path)?, path)) })
+            .transpose()?;
 
-        return update(root, options.version, switch, run, json).await;
+        let locked =
+            locked.as_ref().map(|(file, path)| Locked { file, path, unstable: options.unstable });
+
+        let version = locked.map(|locked| locked.file.krabb.version.clone()).or(options.version);
+        let run = Run { yes: options.yes, scheduled: false, request: None, locked };
+
+        return update(root, version, switch, run, json).await;
     }
 
-    let run = Run { yes: true, scheduled: options.scheduled, request };
+    let run = Run { yes: true, scheduled: options.scheduled, request, locked: None };
     let started = crate::now();
     let result = update(root, options.version, None, run, json).await;
 
@@ -327,13 +366,32 @@ fn unrecorded(root: &Path, run: Run<'_>, result: &Result<(), PluginError>) -> st
     }
 }
 
-/// How an update was asked for: confirmed ahead with YES, started by the schedule, or asked for
-/// by a conversation's `/update`.
+/// How an update was asked for: confirmed ahead with YES, started by the schedule, asked for by
+/// a conversation's `/update`, or from a lockfile.
 #[derive(Clone, Copy)]
 struct Run<'a> {
     yes: bool,
     scheduled: bool,
     request: Option<Request<'a>>,
+    locked: Option<Locked<'a>>,
+}
+
+/// The lockfile an update installs, and where it was read from.
+#[derive(Clone, Copy)]
+struct Locked<'a> {
+    file: &'a lockfile::Lockfile,
+    path: &'a Path,
+    /// Whether it also moves the installation to the unstable channel, once it is installed.
+    unstable: bool,
+}
+
+impl Locked<'_> {
+    /// The arguments that repeat this update, ready to paste.
+    fn arguments(&self) -> String {
+        let channel = if self.unstable { "--unstable " } else { "" };
+
+        format!("{channel}--lockfile {}", lockfile::pasted(&self.path.to_string_lossy()))
+    }
 }
 
 /// The conversation whose `/update` started an update, and the new access it approved.
@@ -429,7 +487,7 @@ async fn update(
     run: Run<'_>,
     json: bool,
 ) -> Result<(), PluginError> {
-    use crate::channel::{Channel, Record};
+    use crate::channel::Channel;
 
     let yes = run.yes;
 
@@ -453,13 +511,12 @@ async fn update(
         return update_from_source(root, record.channel, branch, yes, json).await;
     }
 
-    // The switch holds even when nothing newer is out yet, so the next update follows it.
-    if let Some(channel) = switch.filter(|channel| *channel != record.channel) {
-        crate::channel::save(&Record { channel, repository: None })?;
+    // The switch holds even when nothing newer is out yet, so the next update follows it. A
+    // lockfile changes everything or nothing, so its switch waits until the set is installed.
+    let switched = switch.filter(|channel| *channel != record.channel);
 
-        if !json {
-            eprintln!("Krabb now follows the {} channel.", channel.as_str());
-        }
+    if let Some(channel) = switched.filter(|_| run.locked.is_none()) {
+        follow(channel, json)?;
     }
 
     let channel = switch.unwrap_or(record.channel);
@@ -476,9 +533,13 @@ async fn update(
         }
 
         Some(version) if channel == Channel::Stable && !releases::stable(&version) => {
+            // Without the lockfile, the command would install the newest candidate instead.
+            let lockfile =
+                run.locked.map(|locked| format!(" {}", locked.arguments())).unwrap_or_default();
+
             return Err(format!(
                 "Krabb follows the stable channel, and {version} is a release candidate.\nFollow \
-                 release candidates with `krabb update --unstable`."
+                 release candidates with `krabb update --unstable{lockfile}`."
             )
             .into());
         }
@@ -501,6 +562,12 @@ async fn update(
                 None => return wait_for_stable(json),
             }
         }
+    };
+
+    // The plugins can still differ from a lockfile that names the installed Krabb.
+    let differs = match run.locked {
+        Some(locked) => !locked.file.matches(&load_lock_at(root)?),
+        None => false,
     };
 
     match releases::compare(&version, VERSION) {
@@ -536,7 +603,13 @@ async fn update(
             .into());
         }
 
+        std::cmp::Ordering::Equal if differs => {}
+
         std::cmp::Ordering::Equal => {
+            if let Some(channel) = switched.filter(|_| run.locked.is_some()) {
+                follow(channel, json)?;
+            }
+
             report_current(json)?;
             return Ok(());
         }
@@ -545,6 +618,17 @@ async fn update(
     }
 
     install(root, version, None, run, json).await
+}
+
+/// Records that this installation follows CHANNEL from now on.
+fn follow(channel: crate::channel::Channel, json: bool) -> Result<(), PluginError> {
+    crate::channel::save(&crate::channel::Record { channel, repository: None })?;
+
+    if !json {
+        eprintln!("Krabb now follows the {} channel.", channel.as_str());
+    }
+
+    Ok(())
 }
 
 /// Moves a main or next installation to the newest commit of its branch that builds on the
@@ -602,7 +686,9 @@ async fn update_from_source(
 
     let version = build.version.clone();
 
-    install(root, version, Some(build), Run { yes, scheduled: false, request: None }, json).await
+    let run = Run { yes, scheduled: false, request: None, locked: None };
+
+    install(root, version, Some(build), run, json).await
 }
 
 /// Stages VERSION, downloaded or built from a branch, previews it, and applies it in one
@@ -616,7 +702,8 @@ async fn install(
 ) -> Result<(), PluginError> {
     let yes = run.yes;
     // A branch update repeats as plain `krabb update`, which follows the branch.
-    let retried = build.is_none().then_some(version.as_str());
+    let lockfile = run.locked.map(|locked| locked.arguments());
+    let retried = lockfile.as_deref().or(build.is_none().then_some(version.as_str()));
 
     // Branch builds can share a version, so people read them by their commits.
     let (from, to) = match &build {
@@ -687,6 +774,24 @@ async fn install(
     }
     .map_err(|error| unchanged(error, retried))?;
 
+    if let Some(locked) = run.locked {
+        locked
+            .file
+            .krabb
+            .verify("Krabb", &staged.digest)
+            .map_err(|error| unchanged(error, retried))?;
+
+        // The same version is replaced only by itself, never a local build that shares it.
+        if version == VERSION && !same(&binaries, [&staged.krabb, &staged.daemon])? {
+            return Err(format!(
+                "This Krabb {VERSION} is not the published build, so a lockfile does not \
+                 replace it.\nThe installation was not changed.\nInstall the published release \
+                 first, or update this build the way it was made."
+            )
+            .into());
+        }
+    }
+
     let inspection =
         stage::inspect(&staged.krabb, root).map_err(|error| unchanged(error, retried))?;
 
@@ -699,12 +804,18 @@ async fn install(
         .into());
     }
 
+    let prereleases = crate::channel::prereleases();
+    let load = || index::load(root);
+
     // A branch build staged its plugins itself; releases take theirs from the index.
-    if build.is_none() {
-        stage::plugins(&mut staged, &lock, &inspection, crate::channel::prereleases(), &|| {
-            index::load(root)
-        })
-        .map_err(|error| unchanged(error, retried))?;
+    if let Some(locked) = run.locked {
+        let prereleases = prereleases || locked.unstable;
+
+        stage::locked(&mut staged, &lock, &inspection, locked.file, prereleases, &load)
+            .map_err(|error| unchanged(error, retried))?;
+    } else if build.is_none() {
+        stage::plugins(&mut staged, &lock, &inspection, prereleases, &load)
+            .map_err(|error| unchanged(error, retried))?;
     } else {
         stage::loadable(&staged, &lock, &inspection)?;
     }
@@ -913,14 +1024,27 @@ async fn install(
     staged.discard();
     settle(root, &version, run);
 
+    if run.locked.is_some_and(|locked| locked.unstable) && !prereleases {
+        follow(crate::channel::Channel::Unstable, json)?;
+    }
+
     if !json {
+        // Only a lockfile moves the plugins of the Krabb version already installed.
+        let (done, back) = if from == to {
+            (format!("Updated the plugins of Krabb {to}."), "the previous versions")
+        } else {
+            (format!("Updated Krabb {from} to {to}."), from.as_str())
+        };
+
         println!(
-            "Updated Krabb {from} to {to}.\nRun `krabb update --rollback` to return to \
-            {from}.\nThe recovery point is kept until the next update."
+            "{done}\nRun `krabb update --rollback` to return to {back}.\nThe recovery point is \
+             kept until the next update."
         );
     }
 
-    let unofficial = lock.plugins.values().any(|entry| unofficial(entry).is_some());
+    // A refresh also moves official plugins, which would leave the set the lockfile names.
+    let unofficial =
+        run.locked.is_none() && lock.plugins.values().any(|entry| unofficial(entry).is_some());
 
     let refreshed = if !unofficial {
         Refresh::None
@@ -969,9 +1093,25 @@ async fn install(
     Ok(())
 }
 
+/// Whether the INSTALLED files hold the same bytes as the STAGED ones.
+fn same(installed: &[PathBuf; 2], staged: [&PathBuf; 2]) -> std::io::Result<bool> {
+    for (installed, staged) in installed.iter().zip(staged) {
+        if std::fs::read(installed)? != std::fs::read(staged)? {
+            return Ok(false);
+        }
+    }
+
+    Ok(true)
+}
+
 /// Records a finished update: a scheduled one or one a conversation asked for is reported, and
 /// any update clears what held the schedule, since the version that held it is installed.
 fn settle(root: &Path, version: &str, run: Run<'_>) {
+    // A lockfile that moved only the plugins says nothing about the release that was held.
+    if run.locked.is_some() && version == VERSION {
+        return;
+    }
+
     let saved = if run.scheduled {
         let text = format!("Krabb updated itself to {version} in its window.");
 
@@ -1194,7 +1334,7 @@ fn ending(failure: &str, state: &str, version: Option<&str>) -> String {
     format!("{cause}\n{state}\n{action}")
 }
 
-/// The command that repeats an update, keeping the version the user asked for.
+/// The command that repeats an update, keeping the version or lockfile the user asked for.
 fn retry(version: Option<&str>) -> String {
     version.map_or_else(|| "krabb update".into(), |version| format!("krabb update {version}"))
 }
@@ -1292,7 +1432,9 @@ fn preview(
     running: bool,
     definition: bool,
 ) -> Preview {
-    let mut rows = vec![format!("krabb and krabb-daemon: {from} → {to}")];
+    let host = if from == to { format!("stay at {to}") } else { format!("{from} → {to}") };
+
+    let mut rows = vec![format!("krabb and krabb-daemon: {host}")];
     let mut plugins = Vec::new();
     let mut widened = Vec::new();
 
@@ -1309,6 +1451,7 @@ fn preview(
             .and_then(|artifact| artifact.pin.as_deref());
 
         let pin = match (index::parse(&entry.source).and_then(|(_, pinned)| pinned), staged_pin) {
+            (_, Some(pin)) if releases::stable(pin) => format!(" (pinned to {pin})"),
             (_, Some(pin)) => format!(" (pinned to pre-release {pin})"),
 
             (Some(pinned), None) if !releases::stable(pinned) => {
@@ -1323,6 +1466,14 @@ fn preview(
         };
 
         rows.push(format!("{id}: {} → {}{pin}", entry.version, manifest.version));
+
+        if let Some(reason) = staged.withdrawn.get(id) {
+            rows.push(format!(
+                "{id} {} was withdrawn: {}",
+                manifest.version,
+                sentence(reason.as_str())
+            ));
+        }
 
         let authority = [
             ("permissions", &entry.permissions, &manifest.permissions),
@@ -1373,6 +1524,12 @@ fn preview(
 
     for (id, entry) in lock.plugins.iter().filter(|(id, _)| !staged.manifests.contains_key(*id)) {
         if let Some(source) = unofficial(entry) {
+            if staged.unlocked.is_some() {
+                kept.push(id);
+                rows.push(format!("{id}: stays as it is ({source})"));
+                continue;
+            }
+
             refreshed.push(id);
             rows.push(format!("{id}: refreshes from its {source} after the update"));
             continue;
@@ -1380,7 +1537,9 @@ fn preview(
 
         let pinned = index::official(entry).and_then(|(_, version)| version);
 
-        let reason = if let Some(version) = pinned {
+        let reason = if staged.unlocked.as_ref().is_some_and(|unlocked| unlocked.contains(id)) {
+            Some("not in the lockfile".to_owned())
+        } else if let Some(version) = pinned {
             Some(format!("pinned to {version}"))
         } else if entry.pinned {
             Some("pinned to a revision".to_owned())
@@ -1423,9 +1582,14 @@ fn preview(
         rows.push("service definition: refreshes to the current format".into());
     }
 
+    let (title, back) = if from == to {
+        (format!("Update the plugins of Krabb {to}"), "the previous versions")
+    } else {
+        (format!("Update Krabb {from} to {to}"), from)
+    };
+
     let text = format!(
-        "Update Krabb {from} to {to}\n{}\n\nA recovery point is kept.\n`krabb update \
-        --rollback` restores {from}.",
+        "{title}\n{}\n\nA recovery point is kept.\n`krabb update --rollback` restores {back}.",
         format_tree_list(&rows)
     );
 

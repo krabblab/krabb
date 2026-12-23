@@ -305,6 +305,37 @@ fn source_from(version: &str, base: Option<&str>, os: &str, arch: &str) -> Resul
     Ok(format!("{base}/{archive}#sha256={digest}"))
 }
 
+/// The digest of Krabb's archive for each target VERSION publishes, for a lockfile.
+pub(super) fn digests(
+    version: &str,
+    base: Option<&str>,
+) -> Result<std::collections::BTreeMap<String, String>, Error> {
+    let base = base.map_or_else(|| format!("{BASE}/v{version}"), str::to_owned);
+
+    let sums = checksums(base.trim_end_matches('/')).map_err(|error| {
+        format!(
+            "Release v{version} is unavailable: {}\nOnly a published release can be locked.",
+            super::sentence(error.to_string())
+        )
+    })?;
+
+    let digests = TARGETS
+        .iter()
+        .filter_map(|(_, _, target, extension)| {
+            let digest = checksum(&sums, &archive("core", version, target, extension))
+                .or_else(|| checksum(&sums, &legacy_archive(version, target, extension)))?;
+
+            Some(((*target).to_owned(), digest))
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+
+    if digests.is_empty() {
+        return Err(format!("Release v{version} lists no Krabb archives.").into());
+    }
+
+    Ok(digests)
+}
+
 /// Published targets: OS, architecture, target triple, and archive extension.
 const TARGETS: [(&str, &str, &str, &str); 6] = [
     ("linux", "x86_64", "x86_64-unknown-linux-gnu", "tar.gz"),
