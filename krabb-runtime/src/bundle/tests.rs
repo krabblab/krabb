@@ -131,3 +131,28 @@ fn the_home_folder_is_shown_as_a_tilde_only_as_a_whole_path() {
     assert_eq!(shown["longer"], format!("{home}ed/x"));
     assert!(!shown["secret"].as_str().unwrap().contains("sk-abcdefghijklmnopqrstuvwxyz0123"));
 }
+
+#[tokio::test]
+async fn crash_reports_keep_their_function_names() {
+    let root = home("crashes");
+    let folder = krabb_log::crash::folder(krabb_file::Layout::of(&root).state());
+
+    fs::create_dir_all(&folder).unwrap();
+
+    let frame = "3: krabb_core::token::refresh";
+
+    let report = json!({"backtrace": [frame]}).to_string();
+
+    krabb_file::save(folder.join("2026-12-05-krabb-1.json"), report).unwrap();
+    krabb_file::save(folder.join("2026-12-06-krabb-1.json"), "cut off").unwrap();
+
+    let path = root.join("bundle.json");
+
+    write(&root, &path).await.unwrap();
+
+    let bundle = serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap();
+
+    assert_eq!(bundle["crashes"], json!([{"backtrace": [frame]}]));
+
+    let _ = fs::remove_dir_all(root);
+}
