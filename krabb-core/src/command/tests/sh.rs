@@ -415,11 +415,7 @@ fn deletions_services_and_packages_are_named() {
             ("systemctl --no-pager status nginx", Unknown, "`systemctl` looks up services"),
             ("service nginx status", Unknown, "`service` looks up services"),
             ("service --status-all", Unknown, "`service` looks up services"),
-            (
-                "service --status-all stop",
-                Services,
-                "`service` starts, stops, or changes services",
-            ),
+            ("service --status-all stop", Services, "`service` starts, stops, or changes services"),
             (
                 "systemctl stop nginx status",
                 Services,
