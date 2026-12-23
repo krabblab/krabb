@@ -281,6 +281,7 @@ fn substitutions_and_shell_syntax_are_not_read_only() {
             ),
             ("{ pip install x; }", Installs, "`pip` installs packages"),
             ("builtin ls", Unknown, "`builtin` is not on the read-only list"),
+            ("coproc pip install x", Installs, "`pip` installs packages"),
             ("exec ls", Unknown, "`exec` is not on the read-only list"),
             ("python3 -c 'print(1)'", Unknown, "`python3` runs arbitrary code"),
             ("sed -n 1p file", Unknown, "`sed` runs arbitrary code"),

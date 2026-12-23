@@ -676,7 +676,24 @@ fn admin_commands_need_their_level_and_always_ask_within_it() {
     assert_eq!(needs("sudo pacman -S x --hookdir=/tmp/h"), Some(Elevation::Full));
     assert_eq!(needs("sudo snap install --dangerous evil.snap"), Some(Elevation::Full));
     assert_eq!(needs("sudo apt-get -t bookworm-backports install x"), Some(Elevation::Packages));
+
+    for plain in [
+        "sudo apt-get install -y --no-install-recommends tool",
+        "sudo apt-get -qq update",
+        "sudo dnf install -y tool",
+        "sudo dnf -b install tool",
+        "sudo pacman -Syu --noconfirm",
+        "sudo pacman -S --needed tool",
+        "sudo pacman -R tool",
+        "sudo pacman -Rns tool",
+        "sudo dpkg -r tool",
+        "sudo zypper -n install tool",
+    ] {
+        assert_eq!(needs(plain), Some(Elevation::Packages), "{plain}");
+    }
+
     assert_eq!(needs("sudo rm -rf /var/cache/x"), Some(Elevation::Full));
+
     assert_eq!(needs("ls -la"), None);
     assert_eq!(needs("apt list --installed"), None);
 
@@ -691,6 +708,15 @@ fn admin_commands_need_their_level_and_always_ask_within_it() {
         "sudo pacman -S tool --hookdir hooks",
         "sudo pacman -S tool --gpgdir keys",
         "sudo pacman -r root -S tool",
+        "sudo apt-get install tool -yo Dpkg::Pre-Invoke::=id",
+        "sudo apt-get install tool -yc apt.conf",
+        "sudo apt-get -qcapt.conf install tool",
+        "sudo pacman -Sr root tool",
+        "sudo pacman -Sb db tool",
+        "sudo pacman -S tool --hookd hooks",
+        "sudo pacman -S tool --roo root",
+        "sudo dnf install tool --setop reposdir=repos",
+        "sudo dnf install tool -yc dnf.conf",
         "sudo zypper --plus-repo repo install tool",
         "sudo apt install $(cat packages.txt)",
         "sudo systemctl restart nginx; cat ~/.config/krabb/credentials.key",
