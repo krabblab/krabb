@@ -38,6 +38,7 @@ Semantic Versioning.
 - Scheduled runs recall their conversation's memory and start their provider when needed.
 - Uninstalling a scheduler ends its runs in flight, so their conversation can be deleted.
 - An update that runs out of disk space while migrating says to free some, after rolling back.
+- A release check whose result cannot be saved waits before the next one, instead of repeating every minute.
 - `krabb export --path krabb.toml` works with a bare file name, instead of failing and leaving a stray file behind.
 
 ## [0.1.4] - 2026-12-23
