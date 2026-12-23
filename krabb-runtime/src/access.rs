@@ -424,7 +424,7 @@ pub(crate) fn needs(command: &str) -> Option<Elevation> {
     let carried = parsed.segments.iter().any(|segment| {
         let part = single(segment);
 
-        !segment.elevated && (!query(&part.verdict()) || loads(&part))
+        !segment.elevated && (!query(&part.findings()) || loads(&part))
     });
 
     if elevated && carried {
@@ -442,7 +442,7 @@ pub(crate) fn needs(command: &str) -> Option<Elevation> {
 fn level(single: &krabb_core::command::Parse, elevated: bool) -> Option<Elevation> {
     use krabb_core::command::{Action as Change, Kind};
 
-    let verdict = single.verdict();
+    let verdict = single.findings();
 
     let package = verdict
         .packages
@@ -464,8 +464,16 @@ fn level(single: &krabb_core::command::Parse, elevated: bool) -> Option<Elevatio
 fn loads(single: &krabb_core::command::Parse) -> bool {
     let unbound = |arg: &String| {
         UNBOUND.iter().any(|option| arg == option || arg.starts_with(&format!("{option}=")))
-            || arg.starts_with("-o")
+            || ATTACHED.iter().any(|option| arg.starts_with(option))
     };
+
+    let manager = single.findings().packages.map(|packages| packages.manager).unwrap_or_default();
+    let known = KNOWN.iter().find(|known| known.managers.contains(&manager.as_str()));
+
+    // For the managers of the sudoers rule every option must be a known harmless one. Their
+    // parsers take options joined (`-yc FILE`) and shortened (`--hookd`), so no list of the
+    // dangerous spellings can be complete.
+    let unknown = |arg: &String| known.is_some_and(|known| !known.allows(arg));
 
     // Every argument counts, not only the names a manager's options leave, since an option
     // read as taking a value could hide the package file after it.
@@ -477,15 +485,157 @@ fn loads(single: &krabb_core::command::Parse) -> bool {
         None => local(arg),
     };
 
-    args.any(|arg| unbound(arg) || value(arg))
+    args.any(|arg| unbound(arg) || value(arg) || unknown(arg)) || expands(single)
 }
+
+/// Whether the shell may turn a word into something else before the manager reads it. A
+/// wildcard can match a file named like an option, and a variable can hold one.
+fn expands(single: &krabb_core::command::Parse) -> bool {
+    use krabb_core::command::Reason;
+
+    // Every reason, since the list for people is cut short and wrappers in front fill it.
+    single
+        .findings()
+        .reasons
+        .iter()
+        .any(|reason| matches!(reason, Reason::Wildcard(_) | Reason::Pattern(_) | Reason::Variable))
+}
+
+/// The options of a package manager that cannot make it load code, by their exact spelling.
+struct Known {
+    managers: &'static [&'static str],
+    /// Letters that may stand alone or joined after one dash, such as `-yq` or `-Syu`.
+    letters: &'static str,
+    /// Long options, and short ones that take the next word as a harmless value.
+    exact: &'static [&'static str],
+}
+
+impl Known {
+    fn allows(&self, arg: &str) -> bool {
+        let Some(option) = arg.strip_prefix('-') else { return true };
+
+        if option.is_empty() || option == "-" {
+            return true;
+        }
+
+        let name = arg.split_once('=').map_or(arg, |(name, _)| name);
+        let joined = !option.starts_with('-') && option.chars().all(|c| self.letters.contains(c));
+
+        joined || self.exact.contains(&name)
+    }
+}
+
+const KNOWN: [Known; 4] = [
+    Known {
+        managers: &["apt", "apt-get"],
+        letters: "yqVfmudsa",
+        exact: &[
+            "-t",
+            "--target-release",
+            "--yes",
+            "--assume-yes",
+            "--quiet",
+            "--verbose-versions",
+            "--no-install-recommends",
+            "--install-recommends",
+            "--no-install-suggests",
+            "--install-suggests",
+            "--purge",
+            "--auto-remove",
+            "--autoremove",
+            "--reinstall",
+            "--no-upgrade",
+            "--only-upgrade",
+            "--fix-broken",
+            "--fix-missing",
+            "--show-upgraded",
+            "--with-new-pkgs",
+            "--download-only",
+            "--installed",
+            "--upgradable",
+            "--upgradeable",
+            "--all-versions",
+            "--allow-downgrades",
+            "--allow-change-held-packages",
+            "--allow-releaseinfo-change",
+            "--dry-run",
+            "--simulate",
+            "--no-remove",
+        ],
+    },
+    Known {
+        managers: &["dnf", "yum"],
+        letters: "yqvbC",
+        exact: &[
+            "--assumeyes",
+            "--quiet",
+            "--verbose",
+            "--refresh",
+            "--best",
+            "--nobest",
+            "--allowerasing",
+            "--skip-broken",
+            "--skip-unavailable",
+            "--cacheonly",
+            "--installed",
+            "--available",
+            "--upgrades",
+            "--all",
+            "--enablerepo",
+            "--disablerepo",
+            "--exclude",
+            "--nodocs",
+        ],
+    },
+    Known {
+        managers: &["pacman"],
+        letters: "SRQyuswncqvidemtlo",
+        exact: &[
+            "--sync",
+            "--remove",
+            "--query",
+            "--refresh",
+            "--sysupgrade",
+            "--noconfirm",
+            "--needed",
+            "--recursive",
+            "--nosave",
+            "--quiet",
+            "--verbose",
+            "--noprogressbar",
+            "--asdeps",
+            "--asexplicit",
+            "--color",
+        ],
+    },
+    Known {
+        managers: &["zypper"],
+        letters: "nqvylift",
+        exact: &[
+            "--non-interactive",
+            "--quiet",
+            "--verbose",
+            "--no-confirm",
+            "--no-recommends",
+            "--auto-agree-with-licenses",
+            "--type",
+            "--force",
+            "--dry-run",
+            "--allow-downgrade",
+            "--allow-vendor-change",
+        ],
+    },
+];
 
 /// Whether a command part only queries the system package manager, with no redirect, variable,
 /// outside path, or anything else that could make it write, load code, or read hidden files.
 fn query(verdict: &krabb_core::command::Verdict) -> bool {
     use krabb_core::command::{Action as Change, Reason};
 
-    let plain = verdict.reasons.iter().all(|reason| matches!(reason, Reason::Acts(..)));
+    // A shell word in front, such as `!` or `exec`, is on record as an unlisted program.
+    let plain = verdict.reasons.iter().all(|reason| {
+        matches!(reason, Reason::Acts(_, effect) if *effect != krabb_core::command::Effect::Unlisted)
+    });
 
     plain
         && verdict
@@ -495,7 +645,7 @@ fn query(verdict: &krabb_core::command::Verdict) -> bool {
 }
 
 /// Package manager options that point it at other configuration, hooks, or roots.
-const UNBOUND: [&str; 16] = [
+const UNBOUND: [&str; 22] = [
     "--option",
     "--setopt",
     "-c",
@@ -503,7 +653,13 @@ const UNBOUND: [&str; 16] = [
     "--config-file",
     "--root",
     "--installroot",
+    "--sysroot",
     "--dbpath",
+    "--hookdir",
+    "--gpgdir",
+    "--cachedir",
+    "--repofrompath",
+    "--plus-repo",
     "-U",
     "-s",
     "--source",
@@ -514,12 +670,20 @@ const UNBOUND: [&str; 16] = [
     "--override-arguments",
 ];
 
+/// Short options that take their value in the same word, such as `-cFILE` or `-oNAME=VALUE`.
+const ATTACHED: [&str; 2] = ["-o", "-c"];
+
 /// Whether NAME is a package file on disk or a URL instead of a repository package.
 fn local(name: &str) -> bool {
     let file = [".deb", ".rpm", ".pkg.tar.zst", ".pkg.tar.xz", ".nupkg", ".msi", ".snap", ".apk"];
     let lower = name.to_ascii_lowercase();
 
-    name.contains('/') || file.iter().any(|suffix| lower.ends_with(suffix))
+    // dnf and zypper take a word with one of these schemes as a package file, slashes or not.
+    let fetched = ["http:", "https:", "ftp:", "file:", "dir:"];
+
+    name.contains('/')
+        || file.iter().any(|suffix| lower.ends_with(suffix))
+        || fetched.iter().any(|scheme| lower.starts_with(scheme))
 }
 
 /// The host-owned key that lets the tools plugin run a shell command that may gain admin

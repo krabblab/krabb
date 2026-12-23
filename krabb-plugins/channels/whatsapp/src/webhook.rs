@@ -181,7 +181,10 @@ pub(super) fn challenge_with(request: &str, expected: &str) -> Result<(u16, Stri
         }
     }
 
-    if mode.as_deref() == Some("subscribe") && token.as_deref() == Some(expected) {
+    // Compared in constant time, like the signature: anyone can call this, and guess.
+    let matches = token.is_some_and(|token| constant_time(token.as_bytes(), expected.as_bytes()));
+
+    if mode.as_deref() == Some("subscribe") && matches {
         return Ok((200, challenge.unwrap_or_default()));
     }
 

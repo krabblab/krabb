@@ -79,7 +79,10 @@ pub(super) async fn callback(
         client,
         gateway,
         id,
-        json!({"type": 7, "data": {"content": text, "components": []}}),
+        json!({
+            "type": 7,
+            "data": {"content": text, "components": [], "allowed_mentions": {"parse": []}},
+        }),
         base,
     )
     .await?;
@@ -130,7 +133,7 @@ pub(super) fn edit_request(
     (
         reqwest::Method::PATCH,
         format!("{base}/channels/{channel}/messages/{message_id}"),
-        json!({"content": text}),
+        quiet(text),
     )
 }
 
@@ -150,11 +153,7 @@ pub(super) fn edit_requests(
     let mut requests = vec![edit_request(base, channel, message_id, &first)];
 
     requests.extend(parts.map(|part| {
-        (
-            reqwest::Method::POST,
-            format!("{base}/channels/{channel}/messages"),
-            json!({"content": part}),
-        )
+        (reqwest::Method::POST, format!("{base}/channels/{channel}/messages"), quiet(&part))
     }));
 
     Ok(requests)

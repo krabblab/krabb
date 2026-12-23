@@ -43,6 +43,7 @@ impl Fixture {
         let mut store = self.sessions.lock().unwrap();
 
         store.ensure_channel(id, "default-model").unwrap();
+        store.route(id, "telegram", "7", None, true).unwrap();
 
         for index in 0..messages {
             store
@@ -172,9 +173,88 @@ async fn new_conversations_archive_history_and_wait_for_running_replies() {
     assert!(send(&fixture, &text, "/session new").await.starts_with("Started a new"));
 
     let store = fixture.sessions.lock().unwrap();
+    let archive = store.sessions.values().find(|session| session.archived).unwrap();
 
-    assert!(!store.sessions.contains_key("telegram-7"));
-    assert!(store.sessions.values().any(|session| session.archived));
+    assert_eq!(archive.messages.len(), 2);
+    assert!(store.sessions["telegram-7"].messages.is_empty());
+    assert_eq!(store.sessions["telegram-7"].chat.as_deref(), Some("7"));
+}
+
+#[tokio::test]
+async fn a_new_conversation_after_a_cancelled_reply_hears_the_next_message() {
+    let fixture = Fixture::new("slash-cancelled");
+    let text = caller("telegram-7", Origin::Text);
+
+    fixture.conversation("telegram-7", 1);
+
+    let question = Message {
+        id: "question".into(),
+        session: "telegram-7".into(),
+        role: Role::User,
+        sender: Some("7".into()),
+        content: vec![Content::Text { text: "hello".into() }],
+    };
+
+    {
+        let mut store = fixture.sessions.lock().unwrap();
+
+        store.begin("telegram-7", question).unwrap();
+        store.interrupt_foreground("telegram-7").unwrap();
+    }
+
+    assert_eq!(send(&fixture, &text, "/session new").await, ENDING);
+
+    fixture.sessions.lock().unwrap().clear("telegram-7", "cancelled").unwrap();
+
+    assert!(send(&fixture, &text, "/session new").await.starts_with("Started a new"));
+    assert!(!fixture.sessions.lock().unwrap().cancelling("telegram-7").unwrap());
+}
+
+#[tokio::test]
+async fn a_conversation_without_room_for_its_archive_keeps_its_history() {
+    let fixture = Fixture::new("slash-full");
+    let text = caller("telegram-7", Origin::Text);
+
+    fixture.conversation("telegram-7", 2);
+
+    for index in 1..state::LIMIT {
+        fixture.conversation(&format!("telegram-other-{index}"), 0);
+    }
+
+    assert_eq!(send(&fixture, &text, "/session new").await, NO_ARCHIVE);
+    assert_eq!(fixture.sessions.lock().unwrap().sessions["telegram-7"].messages.len(), 2);
+}
+
+#[tokio::test]
+async fn a_failed_command_answers_instead_of_stopping_the_channel() {
+    let fixture = Fixture::new("slash-failed");
+    let policy = ChannelConfig { allow: vec!["7".into()], ..Default::default() };
+
+    fixture.conversation("telegram-7", 1);
+
+    // Every name the archive could get is taken, so archiving fails. They are counted from one
+    // clock reading and not saved, because a slow disk would leave gaps between them.
+    {
+        let mut store = fixture.sessions.lock().unwrap();
+        let start = unix_seconds();
+
+        for second in 0..60 {
+            let mut taken = store.sessions["telegram-7"].clone();
+
+            taken.id = format!("telegram-7-{}", start + second);
+            taken.messages.clear();
+            store.sessions.insert(taken.id.clone(), taken);
+        }
+    }
+
+    let event = serde_json::json!({"id": 41, "chat": 7, "sender": 7, "private": true,
+        "text": "/session new"});
+
+    let command =
+        channel(&fixture.host(), "telegram", &event, &policy, ApprovalMode::Prompt).await.unwrap();
+
+    assert!(matches!(command, Command::Handled));
+    assert_eq!(fixture.sessions.lock().unwrap().outbox[0].text, FAILED);
 }
 
 #[tokio::test]
@@ -194,12 +274,12 @@ async fn the_model_can_only_defer_a_new_conversation() {
         store.set_status("telegram-7", "working").unwrap();
         settle(&mut store, "telegram-7").unwrap();
 
-        assert!(store.sessions.contains_key("telegram-7"));
+        assert_eq!(store.sessions["telegram-7"].messages.len(), 1);
 
         store.set_status("telegram-7", "idle").unwrap();
         settle(&mut store, "telegram-7").unwrap();
 
-        assert!(!store.sessions.contains_key("telegram-7"));
+        assert!(store.sessions["telegram-7"].messages.is_empty());
     }
 
     let cancel = serde_json::json!({"name": "session", "arguments": "cancel"});

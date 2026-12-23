@@ -1132,6 +1132,29 @@ fn a_foreground_journal_references_its_conversation_instead_of_copying_it() {
 }
 
 #[test]
+fn an_unfinished_reply_keeps_its_history_when_its_conversation_restarts() {
+    let fixture = fixture();
+    let path = fixture.context.home.join("data/sessions/index.json");
+    let id = admit_with(&fixture, &[("memory", Role::System)]);
+
+    let expected = {
+        let mut store = fixture.context.sessions.lock().unwrap();
+        let expected = store.resolved_context(&id).unwrap();
+
+        store.clear(&fixture.origin, "idle").unwrap();
+        store.restart_session(&fixture.origin, "archive").unwrap();
+        expected
+    };
+
+    later(&fixture);
+
+    let recovered = state::Store::load(&path).unwrap();
+
+    assert_eq!(recovered.resolved_context(&id).unwrap(), expected);
+    assert!(recovered.sessions["archive"].archived);
+}
+
+#[test]
 fn saved_journal_copies_migrate_to_conversation_references() {
     let fixture = fixture();
     let path = fixture.context.home.join("data/sessions/index.json");

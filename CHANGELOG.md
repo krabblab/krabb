@@ -16,6 +16,7 @@ Semantic Versioning.
 ### Fixed
 
 - Uninstalling never deletes a folder whose path climbs out of the Krabb home with `..`.
+- `/session new` works in channels again, instead of silencing the whole channel, and a command that fails now says so.
 - Answer the first messages on a local model Krabb has not timed yet, instead of refusing them.
 - Show why a request stopped without an answer in `krabb tui --once`, and exit with a failure status.
 - A model that names a missing tool or sends wrong arguments hears what was wrong and can correct itself, instead of ending the reply.
@@ -26,10 +27,23 @@ Semantic Versioning.
 - Many addresses at once no longer lock new callers out of the API.
 - Say when a remote agent refused your answer, and why, instead of saying Krabb could not confirm it.
 - Cancelling a conversation whose task waits for an approval works, and no longer keeps Krabb from starting.
+- Commands end quietly when their output is cut short, as in `krabb status | head`, instead of showing a crash.
+- `krabb doctor` names a client that lacks a token, instead of hiding the reason.
 - A task whose approval nobody answered in time waits for the decision, instead of getting stuck.
 - A scheduled run that worked no longer says "Scheduled task paused", and names its schedule.
 - A new chat no longer silences a channel for everybody once 100 conversations are kept; it waits, and known chats keep getting answers.
 - Replies left blocked, such as by a provider outage, no longer fill the task table and stop every chat from answering.
+- A file patch can no longer change files that the path check did not see, by hiding them behind a damaged hunk line.
+- A typed terminal command is refused when its sandbox cannot be built, instead of running without one.
+- Messages Krabb sends to Discord no longer ping `@everyone`, roles, or members.
+- File search passes over files and folders it may not open, instead of failing.
+- Deleting a conversation no longer makes everything else wait while Git removes its worktree.
+- A command after a shell word such as `!`, `exec`, `then`, or `do` is judged for what it does, so an install or a service change behind one asks as it should.
+- Package commands with `apt`, `dnf`, `pacman`, or `zypper` stay at the `packages` admin level only with options known to be harmless, so one that loads configuration, hooks, or another root needs `full` however it is spelled.
+- An admin command that runs out of time is stopped and reported, instead of being left running when its limit and the host's ended together.
+- Commands on Windows no longer run the AutoRun commands of the registry first.
+- A service command counts as a lookup only when its action is one, so `systemctl stop x status` asks like any other stop.
+- Reach an A2A agent on this machine by its IPv6 address, `[::1]`.
 
 ## [0.1.3] - 2026-12-21
 

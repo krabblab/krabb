@@ -73,7 +73,10 @@ const FETCH_BODY_LIMIT: usize = 2 * 1024 * 1024;
 const FETCH_TEXT_LIMIT: usize = 48 * 1024;
 const FETCH_REDIRECT_LIMIT: usize = 3;
 
-const COMMAND_LIMIT: Duration = Duration::from_secs(120);
+/// Shorter than the two minutes the host waits for a call. At the same length the host gave up
+/// first and restarted this plugin, which left an admin command running in its own session with
+/// nobody to stop it or to say so.
+const COMMAND_LIMIT: Duration = Duration::from_secs(110);
 static SEARCHES: OnceLock<Arc<Semaphore>> = OnceLock::new();
 static FETCHES: OnceLock<Arc<Semaphore>> = OnceLock::new();
 static TEMP_FILES: AtomicU64 = AtomicU64::new(0);

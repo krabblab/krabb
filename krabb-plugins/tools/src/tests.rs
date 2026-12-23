@@ -519,6 +519,38 @@ fn search_skips_symlinks() {
 }
 
 #[cfg(unix)]
+#[test]
+fn search_passes_over_entries_it_cannot_open() {
+    use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
+
+    let root = test_root("krabb-tools-closed");
+    let _ = fs::remove_dir_all(&root);
+    let closed = root.join("closed");
+    let odd = root.join(std::ffi::OsStr::from_bytes(b"odd-\xff.txt"));
+
+    fs::create_dir_all(&closed).unwrap();
+    fs::write(closed.join("inside.txt"), "needle").unwrap();
+    fs::write(root.join("open.txt"), "needle").unwrap();
+    fs::write(&odd, "needle").unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let mut hits = Vec::new();
+    let result = search(&root, &policy(&root), "needle", &mut hits);
+
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+
+    result.unwrap();
+
+    // The closed folder holds a third match, which only root would reach.
+
+    assert!(hits.len() >= 2, "{hits:?}");
+    assert!(hits.iter().any(|hit| hit.contains("open.txt")));
+    assert!(hits.iter().any(|hit| hit.contains("odd-")));
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn rejects_dangling_write_symlinks() {
     use std::os::unix::fs::symlink;
@@ -1460,6 +1492,31 @@ async fn applies_approved_patches() {
     let past = format!("{comment}--- a/../../outside\n+++ b/../../outside\n");
 
     assert!(patch_paths(&policy, &past).is_err());
+
+    // Git does not take these as hunk headers, so the file header after one is a header to it.
+    for broken in ["@@ -1,2 +1,2", "@@ -1,2 +1,2 @", "@@ -1,+2 +1,2 @@"] {
+        let hidden = format!(
+            "{comment}{broken}\n--- /dev/null\n+++ b/../../outside\n@@ -0,0 +1 @@\n+data\n"
+        );
+
+        assert!(patch_paths(&policy, &hidden).is_err(), "{broken}");
+    }
+
+    // Git reads a name with spaces whole, so its first word must not pass for the path.
+    for spaced in [
+        "--- /dev/null\n+++ b/note.txt x/../../outside\n",
+        "--- /dev/null\n+++ /dev/null\u{a0}q\n",
+        "--- /dev/null\n+++ b/ok\t/.env 2020-01-01 00:00:00.000000000 +0000\n",
+        "--- a/note.txt\t2026-01-01\n+++ b/note.txt\t2026-01-01\n",
+        "diff --git a/note.txt b/note.txt x\n",
+        "diff --git a/note.txt b/note.txt\nrename from note.txt\nrename to note.txt\tz\n",
+    ] {
+        let error = patch_paths(&policy, spaced).unwrap_err().to_string();
+
+        assert!(error.contains("spaces"), "{spaced}: {error}");
+    }
+
+    assert_eq!(super::hunk("@@ -3,2 +3 @@ fn main() {"), Some((2, 1)));
 
     assert!(
         patch_paths(&policy, "--- x/note.txt\n+++ x/note.txt\n")

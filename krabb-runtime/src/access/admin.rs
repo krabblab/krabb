@@ -27,7 +27,7 @@ pub(crate) fn permitted(command: &str, level: Elevation) -> bool {
 
     let parsed = krabb_core::command::parse(command, super::dialect());
 
-    if !plain(&parsed.verdict().reasons) {
+    if !plain(&parsed.findings().reasons) {
         return false;
     }
 
@@ -71,7 +71,7 @@ fn located(command: &str) -> bool {
 fn located(command: &str) -> bool {
     use krabb_core::command::Reason;
 
-    let verdict = krabb_core::command::parse(command, super::dialect()).verdict();
+    let verdict = krabb_core::command::parse(command, super::dialect()).findings();
 
     !verdict.reasons.iter().any(|reason| matches!(reason, Reason::ProgramPath(_)))
 }
