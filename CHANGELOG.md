@@ -30,6 +30,11 @@ Semantic Versioning.
 - A scheduled run that worked no longer says "Scheduled task paused", and names its schedule.
 - A new chat no longer silences a channel for everybody once 100 conversations are kept; it waits, and known chats keep getting answers.
 - Replies left blocked, such as by a provider outage, no longer fill the task table and stop every chat from answering.
+- A file patch can no longer change files that the path check did not see, by hiding them behind a damaged hunk line.
+- A typed terminal command is refused when its sandbox cannot be built, instead of running without one.
+- Messages Krabb sends to Discord no longer ping `@everyone`, roles, or members.
+- File search passes over files and folders it may not open, instead of failing.
+- Deleting a conversation no longer makes everything else wait while Git removes its worktree.
 
 ## [0.1.3] - 2026-12-21
 
