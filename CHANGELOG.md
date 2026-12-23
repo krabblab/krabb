@@ -21,6 +21,7 @@ Semantic Versioning.
 - Cancelling a conversation whose task waits for an approval works, and no longer keeps Krabb from starting.
 - A task whose approval nobody answered in time waits for the decision, instead of getting stuck.
 - A scheduled run that worked no longer says "Scheduled task paused", and names its schedule.
+- Reach an A2A agent on this machine by its IPv6 address, `[::1]`.
 
 ## [0.1.3] - 2026-12-21
 
