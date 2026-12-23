@@ -108,19 +108,7 @@ impl Store {
 
         let run = Run { id: task.id.clone(), generation: task.step };
 
-        let retire = if self.tasks.len() >= LIMIT {
-            Some(
-                self.tasks
-                    .values()
-                    .filter(|task| !task.protected())
-                    .min_by_key(|task| task.updated)
-                    .ok_or_else(|| std::io::Error::other("Task capacity is full."))?
-                    .id
-                    .clone(),
-            )
-        } else {
-            None
-        };
+        let retire = self.retiring()?;
 
         if retire.is_none() && self.work_session_count() >= WORK_SESSION_LIMIT {
             return Err(std::io::Error::new(

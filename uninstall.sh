@@ -227,7 +227,24 @@ for kind in data config state cache runtime; do
     inside=false
 
     if [ -n "$home" ]; then
-        case "$value" in "$home" | "$home"/*) inside=$krabb_home ;; esac
+        case "$value" in
+            "$home") inside=$krabb_home ;;
+
+            # What follows the home must stay below it: a `..` there climbs out again, so the
+            # path only starts like the home and may end anywhere.
+            "$home"/*)
+                case "${value#"$home"}" in
+                    */../* | */..) ;;
+                    *) inside=$krabb_home ;;
+                esac
+                ;;
+        esac
+    fi
+
+    # A cache that is the home itself is no cache: emptying it would take the data along.
+    # Compared as folders, since `home//` and `home/.` are the home under another spelling.
+    if [ "$kind" = cache ] && [ -n "$home" ] && [ "$value" -ef "$home" ]; then
+        inside=false
     fi
 
     if [ "$value" = "$standard" ] || [ "$inside" = true ]; then
