@@ -13,16 +13,19 @@ Semantic Versioning.
 
 ### Fixed
 
+- Uninstalling never deletes a folder whose path climbs out of the Krabb home with `..`.
 - Answer the first messages on a local model Krabb has not timed yet, instead of refusing them.
 - Show why a request stopped without an answer in `krabb tui --once`, and exit with a failure status.
+- A model that names a missing tool or sends wrong arguments hears what was wrong and can correct itself, instead of ending the reply.
+- An error of Krabb's own no longer restarts the model provider, which cut off replies in other chats and clients.
 - Service commands on Windows no longer take up to two minutes on Windows on Arm.
 - Report when the Windows service does not start, instead of saying it started.
 - Say when a remote agent refused your answer, and why, instead of saying Krabb could not confirm it.
 - Cancelling a conversation whose task waits for an approval works, and no longer keeps Krabb from starting.
 - A task whose approval nobody answered in time waits for the decision, instead of getting stuck.
 - A scheduled run that worked no longer says "Scheduled task paused", and names its schedule.
-- A model that names a missing tool or sends wrong arguments hears what was wrong and can correct itself, instead of ending the reply.
-- An error of Krabb's own no longer restarts the model provider, which cut off replies in other chats and clients.
+- A new chat no longer silences a channel for everybody once 100 conversations are kept; it waits, and known chats keep getting answers.
+- Replies left blocked, such as by a provider outage, no longer fill the task table and stop every chat from answering.
 
 ## [0.1.3] - 2026-12-21
 

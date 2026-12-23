@@ -1,6 +1,7 @@
 mod approvals;
 mod barriers;
 mod budget;
+mod capacity;
 mod certainty;
 mod controls;
 mod defer;

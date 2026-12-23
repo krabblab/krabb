@@ -1391,7 +1391,131 @@ done
     assert_eq!(offset, 2);
     assert!(!sessions.lock().unwrap().known("telegram", "2"));
 
+    {
+        let mut store = sessions.lock().unwrap();
+
+        for index in 1..super::super::state::LIMIT {
+            store.ensure_channel(&format!("telegram-other-{index}"), "test").unwrap();
+        }
+    }
+
+    let stranger = super::super::ChannelConfig { allow: vec!["8".into()], ..Default::default() };
+
+    let processed = super::super::queue_during_turn(
+        &channel,
+        "telegram",
+        "test",
+        &serde_json::json!({"id": 3, "chat": 8, "private": true, "text": "no room"}),
+        &stranger,
+        &sessions,
+        &mut offset,
+        &mut call,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert!(processed, "a new chat without room should not hold up the channel");
+    assert_eq!(offset, 4);
+    assert!(!sessions.lock().unwrap().has_deferred_event("telegram", "3"));
+
     channel.stop().await.unwrap();
+}
+
+/// Fills every conversation, defers DEFERRED messages of new chats, then lets a new chat and a
+/// known one write. Returns what is deferred once the known chat has its answer.
+#[cfg(unix)]
+async fn crowded(label: &str, deferred: usize) -> usize {
+    let channel_script = r#"polls=0; while IFS= read -r line; do request_id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p'); case "$line" in *hello*) printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocol":{"major":0,"minor":1},"id":"telegram","version":"0.1.0","capabilities":["channel"]}}' ;; *'"method":"poll"'*) polls=$((polls + 1)); case "$polls" in 1) events='{"id":1,"chat":8,"private":true,"sender":8,"text":"let me in"}' ;; 2) events='{"id":2,"chat":7,"private":true,"sender":7,"text":"still there?"}' ;; *) sleep 0.05; events='' ;; esac; printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"events":['"$events"']}}' ;; *shutdown*) printf '%s\n' '{"jsonrpc":"2.0","id":9999,"result":{"ok":true}}'; exit 0 ;; *) printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"message_id":99}}' ;; esac; done"#;
+    let provider_script = r#"while IFS= read -r line; do request_id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p'); case "$line" in *'"method":"hello"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"protocol":{"major":0,"minor":1},"id":"codex","version":"0.1.0","capabilities":["model"]}}' ;; *'"method":"generate"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"text":"Still here.","stop":"stop"}}' ;; *'"method":"shutdown"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"ok":true}}'; exit 0 ;; esac; done"#;
+    let channel = Process::start_with("sh", ["-c", channel_script]).await.unwrap();
+    let provider = Process::start_with("sh", ["-c", provider_script]).await.unwrap();
+    let plugins = registry([channel, provider]).await;
+    let root = std::env::temp_dir().join(format!("krabb-crowded-{label}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let mut store = super::super::state::Store::load(root.join("sessions.json")).unwrap();
+
+    store.ensure_channel("telegram-7", "test").unwrap();
+
+    for index in 1..super::super::state::LIMIT {
+        store.ensure_channel(&format!("telegram-known-{index}"), "test").unwrap();
+    }
+
+    for index in 0..deferred {
+        let event = serde_json::json!({
+            "id": format!("waiting-{index}"), "chat": 9, "private": true, "sender": 9,
+            "text": "let me in",
+        });
+
+        store.defer_event("telegram", event).unwrap();
+    }
+
+    let sessions = Arc::new(Mutex::new(store));
+    let stop = Arc::new(Stop::new());
+    let signal = Arc::clone(&stop);
+    let watched = Arc::clone(&sessions);
+
+    let notifier = tokio::spawn(async move {
+        let answered = tokio::time::timeout(PATIENCE, async {
+            while watched.lock().unwrap().sessions["telegram-7"].messages.len() < 2 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .is_ok();
+
+        signal.signal();
+
+        assert!(answered, "a known chat should get its answer");
+    });
+
+    super::super::bridge(
+        &plugins,
+        "telegram",
+        "codex",
+        "test",
+        Arc::clone(&sessions),
+        Arc::clone(&stop),
+        Arc::new(Mutex::new(BTreeMap::new())),
+        BTreeMap::from([(
+            "telegram".into(),
+            super::super::ChannelConfig {
+                allow: vec!["7".into(), "8".into(), "9".into()],
+                ..Default::default()
+            },
+        )]),
+        super::super::ApprovalMode::Auto,
+    )
+    .await
+    .unwrap();
+
+    notifier.await.unwrap();
+    stop_registry(&plugins).await;
+
+    let store = sessions.lock().unwrap();
+
+    let held = (0..deferred)
+        .filter(|index| store.has_deferred_event("telegram", &format!("waiting-{index}")))
+        .count();
+
+    let _ = fs::remove_dir_all(root);
+
+    held + usize::from(store.has_deferred_event("telegram", "1"))
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_new_chat_waits_for_room_while_known_chats_get_answers() {
+    assert_eq!(crowded("waiting", 0).await, 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn known_chats_get_answers_when_deferred_storage_is_full_too() {
+    let limit = super::super::state::LIMIT;
+
+    assert_eq!(crowded("full", limit).await, limit);
 }
 
 #[cfg(unix)]

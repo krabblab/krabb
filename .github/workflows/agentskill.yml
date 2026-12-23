@@ -45,18 +45,30 @@ jobs:
     steps:
       - name: Checkout
         if: inputs.local != 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+        with:
+          persist-credentials: false
 
       - name: Install Agentskill
 
         env:
           AGENTSKILL_VERSION: "2.1.0"
+          # Kept here, since sums fetched from the release would change with a replaced file.
+          AGENTSKILL_SHA256_AARCH64: 3ed8d7e0f36822650a2c88b2adb0cee2e0e4c6d07b19822cae76ec0795acc238
+          AGENTSKILL_SHA256_X86_64: 542966550df40446ac20c8f8a5cf89b7759147f8cadd22d460c1b3716e1b6ff4
 
         run: |
           set -euo pipefail
           case "$(uname -m)" in
-            aarch64|arm64) target="aarch64-unknown-linux-gnu" ;;
-            x86_64|amd64) target="x86_64-unknown-linux-gnu" ;;
+            aarch64|arm64)
+              target="aarch64-unknown-linux-gnu"
+              expected="$AGENTSKILL_SHA256_AARCH64"
+              ;;
+            x86_64|amd64)
+              target="x86_64-unknown-linux-gnu"
+              expected="$AGENTSKILL_SHA256_X86_64"
+              ;;
             *) printf 'Unsupported architecture: %s\n' "$(uname -m)" >&2; exit 1 ;;
           esac
 
@@ -69,12 +81,6 @@ jobs:
             "https://github.com/airscripts/agentskill/releases/download/${AGENTSKILL_VERSION}/${archive}" \
             --output "${work}/${archive}"
 
-          curl --fail --silent --show-error --location \
-            "https://github.com/airscripts/agentskill/releases/download/${AGENTSKILL_VERSION}/SHA256SUMS" \
-            --output "${work}/SHA256SUMS"
-
-          expected="$(awk -v archive="$archive" '$2 == archive { print $1 }' "${work}/SHA256SUMS")"
-          test -n "$expected"
           printf '%s  %s\n' "$expected" "${work}/${archive}" | sha256sum --check --strict
 
           tar -xzf "${work}/${archive}" -C "$work"

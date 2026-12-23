@@ -788,7 +788,7 @@ pub(crate) async fn bridge_with_media(
                 let workspace = if cancelling || store.cancelling(&session_name)? {
                     commit = true;
                     None
-                } else if !store.sessions.contains_key(&session_name) && store.full() {
+                } else if store.crowded(&session_name) {
                     warn!(session = %session_name, event = %event_id, "Session capacity reached, message deferred.");
                     defer = true;
                     None
@@ -936,12 +936,34 @@ pub(crate) async fn bridge_with_media(
                     continue;
                 }
 
-                let deferred = {
+                let (deferred, crowded) = {
                     let mut store = sessions.lock().map_err(|_| state::POISONED)?;
-                    store.defer_event(channel_id, event.clone())
+
+                    (store.defer_event(channel_id, event.clone()), store.crowded(&session_name))
                 };
 
                 if let Err(error) = deferred {
+                    // Left uncommitted, it would come back first and hold up every conversation.
+                    if crowded && error.kind() == std::io::ErrorKind::WouldBlock {
+                        warn!(
+                            session = %session_name,
+                            event = %event_id,
+                            "Message dropped because session and deferred storage are full."
+                        );
+                        commit_event(
+                            &channel,
+                            &sessions,
+                            channel_id,
+                            &event_key,
+                            next_offset,
+                            &mut offset,
+                            gateway_sequence,
+                            &mut call,
+                        )
+                        .await?;
+                        continue;
+                    }
+
                     if error.kind() == std::io::ErrorKind::WouldBlock {
                         warn!(
                             session = %session_name,
@@ -1260,7 +1282,12 @@ pub(crate) async fn bridge_with_media(
                     if let Some(failure) = error.downcast_ref::<tasks::Failure>() {
                         {
                             let mut store = sessions.lock().map_err(|_| state::POISONED)?;
-                            store.publish_task_notice(&failure.id)?;
+
+                            // A full table may already have given this reply's place away.
+                            if store.tasks.contains_key(&failure.id) {
+                                store.publish_task_notice(&failure.id)?;
+                            }
+
                             store.clear(
                                 &session_name,
                                 if stop.is_signaled() { "interrupted" } else { "idle" },
