@@ -47,35 +47,13 @@ jobs:
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
 
-          # Apple Silicon cross-compiles the Intel target faster than the Intel runner builds it.
-          - name: macOS x86_64
-            os: macos
-            arch: x86_64
-            runner: macos-15
-            target: x86_64-apple-darwin
-
-          - name: macOS aarch64
-            os: macos
-            arch: aarch64
-            runner: macos-15
-            target: aarch64-apple-darwin
-
-          - name: Windows x86_64
-            os: windows
-            arch: x86_64
-            runner: windows-2025
-            target: x86_64-pc-windows-msvc
-
-          - name: Windows aarch64
-            os: windows
-            arch: aarch64
-            runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
-
-    steps:
+    steps: &steps
       - name: Checkout
         if: inputs.local != 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+        with:
+          persist-credentials: false
 
       - name: Install Rust Toolchain
         if: inputs.local != 'true'
@@ -114,3 +92,43 @@ jobs:
         run: |
           .\target\${{ matrix.target }}\release\krabb.exe version
           .\target\${{ matrix.target }}\release\krabb.exe version
+
+  # These runners can keep a pull request waiting for hours, so they run after each merge, and
+  # for any branch through a manual run of Main.
+  platforms:
+    name: Krabb (${{ matrix.target }})
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+
+    strategy:
+      fail-fast: false
+
+      matrix:
+        include:
+          # Apple Silicon cross-compiles the Intel target faster than the Intel runner builds it.
+          - name: macOS x86_64
+            os: macos
+            arch: x86_64
+            runner: macos-15
+            target: x86_64-apple-darwin
+
+          - name: macOS aarch64
+            os: macos
+            arch: aarch64
+            runner: macos-15
+            target: aarch64-apple-darwin
+
+          - name: Windows x86_64
+            os: windows
+            arch: x86_64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+
+          - name: Windows aarch64
+            os: windows
+            arch: aarch64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+
+    steps: *steps

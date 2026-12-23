@@ -349,7 +349,10 @@ pub(super) async fn session_answer(
         Err(error) if error.is::<crate::tasks::Failure>() => {
             let failure = error.downcast_ref::<crate::tasks::Failure>().unwrap();
             let published = state.sessions.lock().map_err(lock).and_then(|mut sessions| {
-                sessions.publish_task_notice(&failure.id)?;
+                // A full table may already have given this reply's place away.
+                if sessions.tasks.contains_key(&failure.id) {
+                    sessions.publish_task_notice(&failure.id)?;
+                }
 
                 Ok(sessions.tasks.get(&failure.id).map(|task| task.last_notice.clone()))
             });

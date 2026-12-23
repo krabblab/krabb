@@ -297,8 +297,13 @@ runner adds no other task database.
 #### Capacity
 
 - At most 64 task records are kept.
-- Capacity reclaims terminal records whose notifications are published, and protects active,
-  paused, and blocked work.
+- Capacity reclaims terminal records whose notifications are published, and protects active
+  and paused work.
+- When no such record is left, a new task takes the place of the oldest blocked reply that
+  nothing waits on, from the conversation holding the most of them, so a provider outage never
+  keeps other conversations from starting. That reply can no longer be resumed, and its
+  receipt says cancelled. Blocked background tasks, and replies waiting on an approval, are
+  kept.
 - Cancelled tasks with outstanding operations, and tasks with uncertain effects, stay
   protected from eviction.
 

@@ -13,6 +13,7 @@ Semantic Versioning.
 
 ### Fixed
 
+- Uninstalling never deletes a folder whose path climbs out of the Krabb home with `..`.
 - Answer the first messages on a local model Krabb has not timed yet, instead of refusing them.
 - Show why a request stopped without an answer in `krabb tui --once`, and exit with a failure status.
 - Service commands on Windows no longer take up to two minutes on Windows on Arm.
@@ -22,6 +23,7 @@ Semantic Versioning.
 - A task whose approval nobody answered in time waits for the decision, instead of getting stuck.
 - A scheduled run that worked no longer says "Scheduled task paused", and names its schedule.
 - A new chat no longer silences a channel for everybody once 100 conversations are kept; it waits, and known chats keep getting answers.
+- Replies left blocked, such as by a provider outage, no longer fill the task table and stop every chat from answering.
 - A command after a shell word such as `!`, `exec`, `then`, or `do` is judged for what it does, so an install or a service change behind one asks as it should.
 - Package commands with `apt`, `dnf`, `pacman`, or `zypper` stay at the `packages` admin level only with options known to be harmless, so one that loads configuration, hooks, or another root needs `full` however it is spelled.
 - An admin command that runs out of time is stopped and reported, instead of being left running when its limit and the host's ended together.
