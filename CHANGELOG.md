@@ -15,6 +15,8 @@ Semantic Versioning.
 - Talk to Krabb on LINE, in private chats and groups.
 - Run Krabb with Docker, Podman, Compose, or Kubernetes from the official image.
 - Install Krabb with Homebrew, Scoop, winget, the AUR, Nix, Cargo, or a `.deb` or `.rpm`.
+- Check which workflow and commit built a release file with `gh attestation verify`.
+- Each release lists every dependency it is built from, in CycloneDX format.
 - Change the model, provider, access, and channels from the TUI with `/settings`.
 - Find past messages with `krabb session search`, or `/search` in the TUI, which opens them in place.
 - A new Krabb lists what is left to set up in the TUI, and `/setup` shows it any time.

@@ -166,8 +166,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq rpm > /dev/null
           cd krabb-scripts/tests
-          python -B -m unittest bump changes channels coverage links notes package plugins previous \
-            scratch spacing
+          python -B -m unittest bump changes channels coverage inventory links notes package plugins \
+            previous scratch spacing
 
       - name: Check Unix Installer Inputs
         if: runner.os != 'Windows'

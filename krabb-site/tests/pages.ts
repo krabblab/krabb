@@ -9,6 +9,7 @@ export const pageTypes = {
     notFound: '/missing-page/',
     mascot: '/mascot/',
     covers: '/covers/',
+    compatibility: '/compatibility/',
     cloud: '/cloud/',
 } as const;
 
