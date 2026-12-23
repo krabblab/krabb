@@ -69,7 +69,6 @@ pub(crate) async fn bridge_with_media(
     sessions.lock().map_err(|_| state::POISONED)?.media_root = Some(media_root.clone());
     let mut channel_failures = 0_u32;
     let mut provider_failures = 0_u32;
-    let mut crowded = BTreeSet::new();
 
     // A worker that failed mid-turn left its sessions working, which would hold their queues.
     let released = sessions.lock().map_err(|_| state::POISONED)?.release(channel_id)?;
@@ -219,13 +218,7 @@ pub(crate) async fn bridge_with_media(
         };
 
         let deferred = if provider_ready {
-            let store = sessions.lock().map_err(|_| state::POISONED)?;
-
-            if !store.full() {
-                crowded.clear();
-            }
-
-            store.deferred_event(channel_id, &crowded)
+            sessions.lock().map_err(|_| state::POISONED)?.deferred_event(channel_id)
         } else {
             None
         };
@@ -787,19 +780,17 @@ pub(crate) async fn bridge_with_media(
 
             let mut retry_message = message.clone();
             let event_id = message.id.clone();
-            let (workspace, prepared, commit, defer, crowd) = {
+            let (workspace, prepared, commit, defer) = {
                 let mut store = sessions.lock().map_err(|_| state::POISONED)?;
                 let mut commit = false;
                 let mut defer = false;
-                let mut crowd = false;
                 // A cancel can arrive while the message's media is prepared.
                 let workspace = if cancelling || store.cancelling(&session_name)? {
                     commit = true;
                     None
-                } else if !store.sessions.contains_key(&session_name) && store.full() {
+                } else if store.crowded(&session_name) {
                     warn!(session = %session_name, event = %event_id, "Session capacity reached, message deferred.");
                     defer = true;
-                    crowd = true;
                     None
                 } else {
                     workspace.clone()
@@ -811,7 +802,6 @@ pub(crate) async fn bridge_with_media(
                     if error.kind() == std::io::ErrorKind::WouldBlock {
                         warn!(session = %session_name, event = %event_id, "Session capacity reached, message deferred.");
                         defer = true;
-                        crowd = true;
                         None
                     } else {
                         error!(session = %session_name, error = %diagnostic(sentence(error.to_string())), "Session creation failed.");
@@ -928,21 +918,12 @@ pub(crate) async fn bridge_with_media(
                     }
                 };
 
-                (workspace, prepared, commit, defer, crowd)
+                (workspace, prepared, commit, defer)
             };
 
             drop(admission);
 
             if defer {
-                // Waits for a conversation to be deleted, while the others keep getting answers.
-                if crowd {
-                    crowded.insert(event_key.clone());
-                }
-
-                if retained_event && crowd {
-                    continue;
-                }
-
                 if retained_event {
                     tokio::select! {
                         biased;
@@ -955,14 +936,15 @@ pub(crate) async fn bridge_with_media(
                     continue;
                 }
 
-                let deferred = {
+                let (deferred, crowded) = {
                     let mut store = sessions.lock().map_err(|_| state::POISONED)?;
-                    store.defer_event(channel_id, event.clone())
+
+                    (store.defer_event(channel_id, event.clone()), store.crowded(&session_name))
                 };
 
                 if let Err(error) = deferred {
                     // Left uncommitted, it would come back first and hold up every conversation.
-                    if crowd && error.kind() == std::io::ErrorKind::WouldBlock {
+                    if crowded && error.kind() == std::io::ErrorKind::WouldBlock {
                         warn!(
                             session = %session_name,
                             event = %event_id,

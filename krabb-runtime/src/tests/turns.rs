@@ -1357,6 +1357,35 @@ done
     assert_eq!(offset, 2);
     assert!(!sessions.lock().unwrap().known("telegram", "2"));
 
+    {
+        let mut store = sessions.lock().unwrap();
+
+        for index in 1..super::super::state::LIMIT {
+            store.ensure_channel(&format!("telegram-other-{index}"), "test").unwrap();
+        }
+    }
+
+    let stranger = super::super::ChannelConfig { allow: vec!["8".into()], ..Default::default() };
+
+    let processed = super::super::queue_during_turn(
+        &channel,
+        "telegram",
+        "test",
+        &serde_json::json!({"id": 3, "chat": 8, "private": true, "text": "no room"}),
+        &stranger,
+        &sessions,
+        &mut offset,
+        &mut call,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert!(processed, "a new chat without room should not hold up the channel");
+    assert_eq!(offset, 4);
+    assert!(!sessions.lock().unwrap().has_deferred_event("telegram", "3"));
+
     channel.stop().await.unwrap();
 }
 

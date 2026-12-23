@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use super::*;
 
 #[test]
@@ -19,11 +17,11 @@ fn retains_deferred_events_across_offset_commits() {
 
     assert_eq!(recovered.offset("telegram"), 8);
     assert!(recovered.known("telegram", "7"));
-    assert_eq!(recovered.deferred_event("telegram", &Default::default()), Some(event));
+    assert_eq!(recovered.deferred_event("telegram"), Some(event));
 
     recovered.commit("telegram", "7", Some(8)).unwrap();
 
-    assert_eq!(Store::load(&path).unwrap().deferred_event("telegram", &Default::default()), None);
+    assert_eq!(Store::load(&path).unwrap().deferred_event("telegram"), None);
 
     let _ = std::fs::remove_dir_all(root);
 }
@@ -51,7 +49,7 @@ fn records_deferred_acknowledgements_until_the_event_is_committed() {
     let recovered = Store::load(&path).unwrap();
 
     assert!(!recovered.deferred_acknowledged("telegram", "7"));
-    assert!(recovered.deferred_event("telegram", &Default::default()).is_none());
+    assert!(recovered.deferred_event("telegram").is_none());
 
     let _ = std::fs::remove_dir_all(root);
 }
@@ -68,7 +66,7 @@ fn defers_events_only_when_the_serialized_state_fits_the_byte_limit() {
     let error = store.defer_event("telegram", event).unwrap_err();
 
     assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
-    assert!(store.deferred_event("telegram", &Default::default()).is_none());
+    assert!(store.deferred_event("telegram").is_none());
 }
 
 #[test]
@@ -158,15 +156,36 @@ fn keeps_new_seen_keys_when_trimming_by_age() {
 }
 
 #[test]
-fn a_waiting_event_lets_the_next_one_pass() {
+fn a_deferred_event_waits_only_while_its_chat_finds_no_room() {
     let mut store = Store::default();
 
-    for id in ["first", "second"] {
-        store.defer_event("telegram", serde_json::json!({"id": id})).unwrap();
+    for (id, chat) in [("new", 8), ("known", 7)] {
+        let event = serde_json::json!({"id": id, "chat": chat});
+
+        store.defer_event("telegram", event).unwrap();
     }
 
-    let waiting = BTreeSet::from(["first".to_owned()]);
+    let next = |store: &Store| store.deferred_event("telegram").unwrap()["id"].clone();
 
-    assert_eq!(store.deferred_event("telegram", &waiting).unwrap()["id"], "second");
-    assert_eq!(store.deferred_event("telegram", &BTreeSet::new()).unwrap()["id"], "first");
+    store.ensure_channel("telegram-7", "model").unwrap();
+
+    for index in 2..super::super::LIMIT {
+        store.ensure_channel(&format!("telegram-other-{index}"), "model").unwrap();
+    }
+
+    assert_eq!(next(&store), "new");
+
+    store.ensure_channel("telegram-last", "model").unwrap();
+
+    assert_eq!(next(&store), "known");
+
+    store.sessions.remove("telegram-last");
+
+    assert_eq!(next(&store), "new");
+
+    // A later message of the same chat may have taken the free place first.
+    store.ensure_channel("telegram-8", "model").unwrap();
+
+    assert!(store.full());
+    assert_eq!(next(&store), "new");
 }
