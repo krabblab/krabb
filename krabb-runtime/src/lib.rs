@@ -312,6 +312,8 @@ const SCHEDULE_HISTORY_PAGE_SIZE: usize = 5;
 const SCHEDULE_HISTORY_LINE_LIMIT: usize = 64 * 1024;
 
 const TOOL_CALLS: usize = 16;
+/// Tool calls in a row that may name no tool or carry wrong arguments before the turn stops.
+const TOOL_MISTAKES: usize = 3;
 // Bound complete approval displays, including captured schedule context and channel text.
 const APPROVAL_ARGUMENT_LIMIT: usize = 512;
 const APPROVAL_SCHEDULE_LIMIT: usize = 1_024;

@@ -16,6 +16,8 @@ Semantic Versioning.
 - Uninstalling never deletes a folder whose path climbs out of the Krabb home with `..`.
 - Answer the first messages on a local model Krabb has not timed yet, instead of refusing them.
 - Show why a request stopped without an answer in `krabb tui --once`, and exit with a failure status.
+- A model that names a missing tool or sends wrong arguments hears what was wrong and can correct itself, instead of ending the reply.
+- An error of Krabb's own no longer restarts the model provider, which cut off replies in other chats and clients.
 - Service commands on Windows no longer take up to two minutes on Windows on Arm.
 - Report when the Windows service does not start, instead of saying it started.
 - Remote clients with tools and approval off, the default, get answers again, and tools that change anything stay refused.

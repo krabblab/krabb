@@ -231,7 +231,10 @@ for line in sys.stdin:
             result = {'text':'The external report is verified and complete.', 'stop':'stop'}
         elif mode == 'context-success':
             result = {'text':'Verified report includes the orchid dataset.', 'stop':'stop'}
-        elif mode in ['foreground', 'foreground-success']:
+        elif mode == 'mistaken' and count == 1:
+            result = {'text':'','stop':'tool','events':[
+                {'kind':'tool','name':'web_index','args':{'page':page}} for page in range(3)]}
+        elif mode in ['foreground', 'foreground-success', 'mistaken']:
             result = {'text':'The saved request is complete.', 'stop':'stop'}
         elif mode == 'draft' and count == 1:
             result = {'text':'Verified complete report. ' * 250, 'stop':'stop'}

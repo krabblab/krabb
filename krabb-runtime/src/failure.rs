@@ -56,7 +56,7 @@ pub(crate) fn classify(error: &(dyn std::error::Error + 'static)) -> Failure {
 }
 
 /// The model asked for a tool this turn does not have. It has a type so the blocked task can name
-/// the tool, and stays unclassified otherwise, so the turn recovers like any unknown failure.
+/// the tool, and stays unclassified otherwise, so the turn recovers like any error of Krabb's own.
 #[derive(Debug)]
 pub(crate) struct MissingTool(pub String);
 
@@ -88,7 +88,8 @@ pub(crate) enum Retry {
 }
 
 /// Decides how a failed turn recovers: final refusals stop, a healthy provider's retryable
-/// answer waits for its hint a few times, and transport or timeout faults restart the plugin.
+/// answer or an error of Krabb's own waits a few times, and transport or timeout faults restart
+/// the plugin.
 /// A hint beyond the wait limit ends the retries so the user can resend later.
 pub(crate) fn retry(error: &(dyn std::error::Error + 'static), attempts: u32) -> Retry {
     if attempts > RETRY_LIMIT
@@ -124,8 +125,27 @@ pub(crate) fn retry(error: &(dyn std::error::Error + 'static), attempts: u32) ->
             Retry::After(Duration::from_secs(wait))
         }
 
-        _ => Retry::Restart,
+        Some(_) => Retry::Restart,
+
+        None if disconnected(error) => Retry::Restart,
+
+        // Krabb's own errors say nothing about the provider, whose process also serves other
+        // conversations: a restart here would cut off their replies.
+        None => Retry::After(super::retry_delay(attempts)),
     }
+}
+
+/// Whether ERROR is a broken connection to a plugin's process.
+fn disconnected(error: &(dyn std::error::Error + 'static)) -> bool {
+    error.downcast_ref::<std::io::Error>().is_some_and(|error| {
+        matches!(
+            error.kind(),
+            std::io::ErrorKind::BrokenPipe
+                | std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::ConnectionAborted
+                | std::io::ErrorKind::UnexpectedEof
+        )
+    })
 }
 
 /// Whether a foreground task's failure came from a provider fault that needs a restart; the
@@ -250,7 +270,9 @@ mod tests {
         let unknown: PluginError = Failure::new(Kind::Unknown).error("Model failed.").into();
         let throttled: PluginError = Failure::new(Kind::Throttled).error("Slow down.").into();
         let stopped: PluginError = krabb_core::Error::Protocol("Plugin is stopped.".into()).into();
-        let host: PluginError = "The provider process exited.".into();
+        let host: PluginError = "The turn exceeded the tool step limit.".into();
+        let full: PluginError = std::io::Error::other("Task capacity is full.").into();
+        let missing: PluginError = MissingTool("web_index".into()).into();
 
         let hinted: PluginError = Failure { kind: Kind::Throttled, retry_after_seconds: Some(20) }
             .error("Slow down.")
@@ -277,8 +299,12 @@ mod tests {
         assert_eq!(retry(throttled.as_ref(), RETRY_LIMIT + 1), Retry::Never);
         assert_eq!(retry(hinted.as_ref(), 1), Retry::After(Duration::from_secs(20)));
 
-        for error in [&expired, &stopped, &host] {
+        for error in [&expired, &stopped] {
             assert_eq!(retry(error.as_ref(), 1), Retry::Restart, "{error}");
+        }
+
+        for error in [&host, &full, &missing] {
+            assert_eq!(retry(error.as_ref(), 1), Retry::After(Duration::from_secs(2)), "{error}");
         }
 
         assert_eq!(
@@ -323,6 +349,8 @@ mod tests {
         let crashed = std::io::Error::from(std::io::ErrorKind::BrokenPipe);
 
         assert!(restarts(&task(crashed.into())));
+        assert!(!restarts(&task(MissingTool("web_index".into()).into())));
+        assert!(!restarts(&task(std::io::Error::other("Task capacity is full.").into())));
         assert!(!restarts(&task(blocked("Tools are disabled."))));
         assert!(!restarts(&task(Failure::new(Kind::Denied).error("The key is invalid.").into())));
     }

@@ -250,17 +250,21 @@ async fn runs_a_tool_turn_before_replying() {
     let _ = fs::remove_dir_all(root);
 }
 
+/// Runs a turn whose model first makes CALL, then answers ANSWER once it reads REASON.
 #[cfg(unix)]
-#[tokio::test]
-async fn a_tool_refusal_reaches_the_model_instead_of_ending_the_turn() {
+async fn corrects(label: &str, call: &str, reason: &str, answer: &str) {
     let channel_script = r#"first=1; while IFS= read -r line; do request_id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p'); case "$line" in *hello*) printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocol":{"major":0,"minor":1},"id":"telegram","version":"0.1.0","capabilities":["channel"]}}' ;; *poll*) if [ "$first" = 1 ]; then first=0; printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"events":[{"id":1,"chat":7,"private":true,"sender":8,"text":"pause the digest"}]}}'; else printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"events":[]}}'; fi ;; *send*|*edit*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"message_id":99}}' ;; *shutdown*) printf '%s\n' '{"jsonrpc":"2.0","id":9999,"result":{"ok":true}}'; exit 0 ;; esac; done"#;
-    let provider_script = r#"count=0; while IFS= read -r line; do request_id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p'); case "$line" in *'"method":"hello"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"protocol":{"major":0,"minor":1},"id":"codex","version":"0.1.0","capabilities":["model"]}}' ;; *'"method":"generate"'*) if [ "$count" = 0 ]; then count=1; printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"text":"","stop":"tool","events":[{"kind":"tool","name":"file_write","args":{"path":"note.txt","text":"digest"}}]}}'; else case "$line" in *'The tool failed: The disk quota is exceeded.'*) answer='The disk is full, so nothing was saved.' ;; *) answer='missing refusal' ;; esac; printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"text":"'"$answer"'","stop":"stop"}}'; fi ;; *'"method":"shutdown"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"ok":true}}'; exit 0 ;; esac; done"#;
+    let provider_script = r#"count=0; while IFS= read -r line; do request_id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p'); case "$line" in *'"method":"hello"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"protocol":{"major":0,"minor":1},"id":"codex","version":"0.1.0","capabilities":["model"]}}' ;; *'"method":"generate"'*) if [ "$count" = 0 ]; then count=1; printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"text":"","stop":"tool","events":[CALL]}}'; else case "$line" in *'REASON'*) answer='ANSWER' ;; *) answer='missing refusal' ;; esac; printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"text":"'"$answer"'","stop":"stop"}}'; fi ;; *'"method":"shutdown"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"ok":true}}'; exit 0 ;; esac; done"#;
+
+    let provider_script =
+        provider_script.replace("CALL", call).replace("REASON", reason).replace("ANSWER", answer);
+
     let tool_script = r#"while IFS= read -r line; do request_id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p'); case "$line" in *hello*) printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocol":{"major":0,"minor":1},"id":"tools","version":"0.1.0","capabilities":["tool"]}}' ;; *shutdown*) printf '%s\n' '{"jsonrpc":"2.0","id":9999,"result":{"ok":true}}'; exit 0 ;; *) printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"error":{"code":-32000,"message":"The disk quota is exceeded."}}' ;; esac; done"#;
     let channel = Process::start_with("sh", ["-c", channel_script]).await.unwrap();
-    let provider = Process::start_with("sh", ["-c", provider_script]).await.unwrap();
+    let provider = Process::start_with("sh", ["-c", provider_script.as_str()]).await.unwrap();
     let tool = Process::start_with("sh", ["-c", tool_script]).await.unwrap();
     let plugins = registry([channel, provider, tool]).await;
-    let root = std::env::temp_dir().join(format!("krabb-tool-refusal-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("krabb-tool-{label}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
 
     let sessions =
@@ -318,20 +322,50 @@ async fn a_tool_refusal_reaches_the_model_instead_of_ending_the_turn() {
         let messages = &store.sessions["telegram-7"].messages;
 
         assert_eq!(messages[2].role, Role::Tool);
-        assert_eq!(
-            messages[2].content[0],
-            Content::Text { text: "The tool failed: The disk quota is exceeded.".into() }
-        );
+        assert_eq!(messages[2].content[0], Content::Text { text: reason.into() });
 
-        assert_eq!(
-            messages[3].content[0],
-            Content::Text { text: "The disk is full, so nothing was saved.".into() }
-        );
+        assert_eq!(messages[3].content[0], Content::Text { text: answer.into() });
     }
 
     stop_registry(&plugins).await;
 
     let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_tool_refusal_reaches_the_model_instead_of_ending_the_turn() {
+    corrects(
+        "refusal",
+        r#"{"kind":"tool","name":"file_write","args":{"path":"note.txt","text":"digest"}}"#,
+        "The tool failed: The disk quota is exceeded.",
+        "The disk is full, so nothing was saved.",
+    )
+    .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_wrong_tool_name_reaches_the_model_instead_of_ending_the_turn() {
+    corrects(
+        "missing",
+        r#"{"kind":"tool","name":"web_index","args":{}}"#,
+        "The tool failed: The model requested unavailable tool `web_index`.",
+        "I have no such tool.",
+    )
+    .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn wrong_tool_arguments_reach_the_model_instead_of_ending_the_turn() {
+    corrects(
+        "arguments",
+        r#"{"kind":"tool","name":"file_write","args":{"path":"note.txt","content":"digest"}}"#,
+        "The tool failed: Tool arguments are invalid: Tool argument `text` is required.",
+        "I used the wrong argument.",
+    )
+    .await;
 }
 
 #[cfg(unix)]
@@ -1482,4 +1516,96 @@ async fn known_chats_get_answers_when_deferred_storage_is_full_too() {
     let limit = super::super::state::LIMIT;
 
     assert_eq!(crowded("full", limit).await, limit);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_model_that_keeps_naming_a_missing_tool_stops_with_its_name() {
+    let call = r#"{"kind":"tool","name":"web_index","args":{}}"#;
+    let notice = "The model requested unavailable tool `web_index`.";
+    let channel_script = r#"first=1; while IFS= read -r line; do request_id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p'); case "$line" in *hello*) printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocol":{"major":0,"minor":1},"id":"telegram","version":"0.1.0","capabilities":["channel"]}}' ;; *poll*) if [ "$first" = 1 ]; then first=0; printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"events":[{"id":1,"chat":7,"private":true,"sender":8,"text":"pause the digest"}]}}'; else printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"events":[]}}'; fi ;; *send*|*edit*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"message_id":99}}' ;; *shutdown*) printf '%s\n' '{"jsonrpc":"2.0","id":9999,"result":{"ok":true}}'; exit 0 ;; esac; done"#;
+    let root = std::env::temp_dir().join(format!("krabb-tool-persists-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+
+    fs::create_dir_all(&root).unwrap();
+
+    let starts = root.join("starts");
+    let provider_script = r#"echo start >> "$1"; while IFS= read -r line; do request_id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p'); case "$line" in *'"method":"hello"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"protocol":{"major":0,"minor":1},"id":"codex","version":"0.1.0","capabilities":["model"]}}' ;; *'"method":"generate"'*) echo call >> "$1"; printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"text":"","stop":"tool","events":[CALL]}}' ;; *'"method":"shutdown"'*) printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"result":{"ok":true}}'; exit 0 ;; esac; done"#;
+    let provider_script = provider_script.replace("CALL", call);
+    let tool_script = r#"while IFS= read -r line; do request_id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p'); case "$line" in *hello*) printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocol":{"major":0,"minor":1},"id":"tools","version":"0.1.0","capabilities":["tool"]}}' ;; *shutdown*) printf '%s\n' '{"jsonrpc":"2.0","id":9999,"result":{"ok":true}}'; exit 0 ;; *) printf '%s\n' '{"jsonrpc":"2.0","id":'"$request_id"',"error":{"code":-32000,"message":"The disk quota is exceeded."}}' ;; esac; done"#;
+    let channel = Process::start_with("sh", ["-c", channel_script]).await.unwrap();
+
+    let provider =
+        Process::start_with("sh", ["-c", provider_script.as_str(), "sh", starts.to_str().unwrap()])
+            .await
+            .unwrap();
+
+    let tool = Process::start_with("sh", ["-c", tool_script]).await.unwrap();
+    let plugins = registry([channel, provider, tool]).await;
+
+    let sessions =
+        Arc::new(Mutex::new(super::super::state::Store::load(root.join("sessions.json")).unwrap()));
+
+    let told = move |messages: &[Message]| {
+        messages.iter().any(|message| {
+            message.role == Role::Assistant
+                && message.content == [Content::Text { text: notice.into() }]
+        })
+    };
+
+    let stop = Arc::new(Stop::new());
+    let signal = Arc::clone(&stop);
+    let watched = Arc::clone(&sessions);
+
+    let notifier = tokio::spawn(async move {
+        let answered = tokio::time::timeout(PATIENCE, async {
+            while watched
+                .lock()
+                .unwrap()
+                .sessions
+                .get("telegram-7")
+                .is_none_or(|session| !told(&session.messages))
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .is_ok();
+
+        signal.signal();
+
+        assert!(answered, "the turn should stop and name the tool");
+    });
+
+    super::super::bridge(
+        &plugins,
+        "telegram",
+        "codex",
+        "test",
+        Arc::clone(&sessions),
+        Arc::clone(&stop),
+        Arc::new(Mutex::new(BTreeMap::new())),
+        BTreeMap::from([(
+            "telegram".into(),
+            super::super::ChannelConfig {
+                allow: vec!["7".into()],
+                tools: Some(true),
+                ..Default::default()
+            },
+        )]),
+        super::super::ApprovalMode::Auto,
+    )
+    .await
+    .unwrap();
+
+    notifier.await.unwrap();
+
+    let log = fs::read_to_string(&starts).unwrap();
+
+    assert_eq!(log.matches("start").count(), 1, "the provider should keep running");
+    assert_eq!(log.matches("call").count(), super::super::TOOL_MISTAKES);
+
+    stop_registry(&plugins).await;
+
+    let _ = fs::remove_dir_all(root);
 }

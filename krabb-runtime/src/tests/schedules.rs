@@ -114,6 +114,15 @@ fn scheduled_turn_tracks_tool_errors_even_when_the_model_can_continue() {
         Some(&failures),
     );
 
+    let corrected = super::super::track_scheduled_tool_response(
+        super::super::Response::fail(
+            3,
+            super::super::WRONG_ARGUMENTS,
+            "Tool arguments are invalid.",
+        ),
+        Some(&failures),
+    );
+
     let succeeded = super::super::track_scheduled_tool_response(
         super::super::Response::ok(2, serde_json::json!({"text": "Read completed."})),
         Some(&failures),
@@ -121,6 +130,7 @@ fn scheduled_turn_tracks_tool_errors_even_when_the_model_can_continue() {
 
     assert_eq!(failed.error.unwrap().message, "The file operation failed.");
     assert!(succeeded.error.is_none());
+    assert!(corrected.error.is_some());
     assert_eq!(failures.lock().unwrap().as_slice(), ["The file operation failed."]);
 }
 

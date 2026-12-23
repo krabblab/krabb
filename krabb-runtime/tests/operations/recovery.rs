@@ -247,6 +247,9 @@ pub async fn lost_cancel() {
     fixture.finish().await;
 }
 
+/// How many replies in a row may get a tool call wrong before the task is blocked.
+const MISTAKES: usize = 3;
+
 pub async fn missing_card() {
     let mut fixture = Fixture::new("missing-card").await;
 
@@ -259,7 +262,7 @@ pub async fn missing_card() {
         .await;
 
     assert_eq!(fixture.effects("SendMessage"), 0);
-    assert_eq!(generations(&fixture), 1);
+    assert_eq!(generations(&fixture), MISTAKES);
     assert_eq!(blocked["uncertain"], false);
     assert!(blocked["operation"].is_null());
     assert!(blocked["result"].is_null());
@@ -276,7 +279,7 @@ pub async fn missing_card() {
     assert_eq!(restored["budget"], budget);
     assert_eq!(restored["uncertain"], false);
     assert_eq!(fixture.effects("SendMessage"), 0);
-    assert_eq!(generations(&fixture), 1);
+    assert_eq!(generations(&fixture), MISTAKES);
 
     fixture.finish().await;
 }

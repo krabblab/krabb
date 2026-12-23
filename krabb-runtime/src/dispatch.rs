@@ -1104,11 +1104,17 @@ pub(crate) fn tool_result_value(result: ToolResult) -> krabb_core::Result<serde_
     Ok(value)
 }
 
+/// How the host answers a call whose arguments do not fit, before anything runs.
+pub(crate) const WRONG_ARGUMENTS: i64 = -32602;
+
 pub(crate) fn track_scheduled_tool_response(
     response: Response,
     failures: Option<&Arc<Mutex<Vec<String>>>>,
 ) -> Response {
-    if let Some(error) = &response.error {
+    // A call with wrong arguments ran nothing, and the model may have corrected it since.
+    if let Some(error) = &response.error
+        && error.code != WRONG_ARGUMENTS
+    {
         record_tool_failure(failures, &error.message);
     }
 
