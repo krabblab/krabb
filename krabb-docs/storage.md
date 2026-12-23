@@ -380,6 +380,10 @@ Keep these records with the task journals when you back up.
 - Cleanup keeps subfolders, links, and transaction files.
 - Unfinished or unacknowledged deliveries are protected. When storage is full, Krabb applies
   backpressure rather than deleting them.
+- At most 100 conversations are kept. After that, messages of new chats wait until you delete
+  a conversation with `krabb session delete`, and known chats keep getting answers. Up to 100
+  messages wait for each channel, and later ones from new chats are dropped with a warning in
+  the log.
 - Pending input is durable data, so `data/media` is not the disposable `cache/`.
   Conversation media has its own [bounded retention](sharing.md#files-and-attachments).
 

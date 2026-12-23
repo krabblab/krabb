@@ -13,6 +13,7 @@ Semantic Versioning.
 
 ### Fixed
 
+- Uninstalling never deletes a folder whose path climbs out of the Krabb home with `..`.
 - Answer the first messages on a local model Krabb has not timed yet, instead of refusing them.
 - Show why a request stopped without an answer in `krabb tui --once`, and exit with a failure status.
 - Service commands on Windows no longer take up to two minutes on Windows on Arm.
@@ -21,6 +22,7 @@ Semantic Versioning.
 - Cancelling a conversation whose task waits for an approval works, and no longer keeps Krabb from starting.
 - A task whose approval nobody answered in time waits for the decision, instead of getting stuck.
 - A scheduled run that worked no longer says "Scheduled task paused", and names its schedule.
+- A new chat no longer silences a channel for everybody once 100 conversations are kept; it waits, and known chats keep getting answers.
 - A file patch can no longer change files that the path check did not see, by hiding them behind a damaged hunk line.
 - A typed terminal command is refused when its sandbox cannot be built, instead of running without one.
 - Messages Krabb sends to Discord no longer ping `@everyone`, roles, or members.

@@ -173,6 +173,11 @@ impl Store {
         self.user_session_count() >= LIMIT
     }
 
+    /// Whether the conversation ID does not exist and finds no room.
+    pub(crate) fn crowded(&self, id: &str) -> bool {
+        self.full() && !self.sessions.contains_key(id)
+    }
+
     pub(super) fn user_session_count(&self) -> usize {
         self.sessions.values().filter(|session| !session.is_work()).count()
     }
