@@ -356,6 +356,41 @@ async fn terminal_command_stays_in_the_os_sandbox() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn terminal_command_is_refused_when_its_sandbox_cannot_be_built() {
+    use crate::access::{Elevation, Files, Grant, Preset, Role, Visibility};
+
+    let state = state_at("terminal-missing-workspace");
+    let missing = state.home.join("gone");
+
+    let grant = |files, legacy| Grant {
+        role: Role::Admin,
+        preset: Preset::Standard,
+        visibility: Visibility::Chat,
+        files: Some(files),
+        elevation: Elevation::None,
+        search: None,
+        legacy,
+    };
+
+    let confined =
+        super::super::terminal_confinement(&state, &grant(Files::Workspace, false), &missing);
+
+    let unconfined =
+        super::super::terminal_confinement(&state, &grant(Files::Workspace, true), &missing);
+
+    // Without presets the shell runs on the host, so there is no sandbox to build.
+
+    assert!(unconfined.unwrap().is_none());
+
+    if krabb_process::Mechanism::current().is_some() {
+        assert!(confined.is_err());
+    } else {
+        assert!(confined.unwrap().is_none());
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn terminal_command_retires_cancellation_after_cleanup_and_pins_reservation() {

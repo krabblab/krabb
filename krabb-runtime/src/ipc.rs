@@ -1176,6 +1176,9 @@ fn dispatch(request: &IpcRequest, state: &State) -> io::Result<IpcResponse> {
                 sessions.remove(id)?;
             }
 
+            // Git can take minutes on a stuck tree, and everything else waits for this lock.
+            drop(sessions);
+
             let worktree = match super::state::remove_worktree(&state.home, id) {
                 Ok(()) => json!({"status": "removed"}),
                 Err(error) => json!({
