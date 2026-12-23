@@ -21,6 +21,7 @@ Semantic Versioning.
 - Change the model, provider, access, and channels from the TUI with `/settings`.
 - Find past messages with `krabb session search`, or `/search` in the TUI, which opens them in place.
 - A new Krabb lists what is left to set up in the TUI, and `/setup` shows it any time.
+- Internal errors leave a crash report on your computer, without your data and never sent.
 - Build main or next from your own fork or mirror, and keep updating from it.
 
 ### Changed
