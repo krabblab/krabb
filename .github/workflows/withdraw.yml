@@ -40,8 +40,16 @@ jobs:
       packages: write
 
     steps:
+      # The index is shared by every installation, so only the scripts on main may change it.
+      # A failure says so, where a skipped job would look like a run that worked.
+      - name: Require Main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Start this workflow from main, not from ${GITHUB_REF_NAME}."
+          exit 1
+
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
         with:
           persist-credentials: false

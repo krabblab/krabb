@@ -29,7 +29,8 @@ impl Store {
                 source: task.origin.source(),
                 request,
                 task: task.id,
-                state: task.status,
+                // A blocked reply that made room can no longer be resumed, as if cancelled.
+                state: if task.status.terminal() { task.status } else { TaskStatus::Cancelled },
             });
         }
     }
@@ -45,7 +46,7 @@ impl Store {
         })
     }
 
-    pub(in crate::state) fn validate_retired(&self) -> std::io::Result<()> {
+    pub(crate) fn validate_retired(&self) -> std::io::Result<()> {
         if self.retired.len() > RETIRED_LIMIT
             || self.retired.iter().any(|retired| {
                 retired.request.is_empty()
