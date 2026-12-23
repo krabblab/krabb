@@ -156,7 +156,7 @@ jobs:
   # Every run tests the image. Pushes to main and next then publish it under the branch's name.
   # Nothing else signs in to a registry, and a fork's token cannot write whatever this grants.
   image:
-    name: Image
+    name: Publish
     needs: build
 
     permissions:
