@@ -3,6 +3,10 @@
 use std::process::{Command, Output, Stdio};
 
 fn krabb(user: &std::path::Path, args: &[&str]) -> Output {
+    krabb_in(user, args, &[])
+}
+
+fn krabb_in(user: &std::path::Path, args: &[&str], environment: &[(&str, &str)]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_krabb"))
         .args(args)
         .env("KRABB_HOME", user.join(".krabb"))
@@ -11,6 +15,7 @@ fn krabb(user: &std::path::Path, args: &[&str]) -> Output {
         .env("XDG_CONFIG_HOME", user.join(".config"))
         .env_remove("NO_COLOR")
         .env("TERM", "xterm-256color")
+        .envs(environment.iter().copied())
         .stdin(Stdio::null())
         .output()
         .unwrap()
@@ -103,4 +108,52 @@ fn json_usage_errors_are_one_document_with_exit_code_two() {
     }
 
     let _ = std::fs::remove_dir_all(user);
+}
+
+#[test]
+fn stored_values_do_not_depend_on_the_language_or_the_time_zone() {
+    let base = std::env::temp_dir().join(format!("krabb-locale-{}", std::process::id()));
+
+    let mut settings = Vec::new();
+    let mut times = Vec::new();
+
+    // The zones are 25 hours apart, so a local time in a backup would break the order below.
+    for (index, (language, zone)) in [
+        ("tr_TR.UTF-8", "Pacific/Kiritimati"),
+        ("ar_EG.UTF-8", "Pacific/Pago_Pago"),
+        ("C", "Pacific/Kiritimati"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let user = base.join(index.to_string());
+
+        let backup = user.join("backup");
+
+        std::fs::create_dir_all(&user).unwrap();
+
+        let environment = [("LC_ALL", language), ("LANG", language), ("TZ", zone)];
+
+        for args in [
+            &["--json", "init"][..],
+            &["--json", "backup", "create", "--to", backup.to_str().unwrap()],
+        ] {
+            let output = krabb_in(&user, args, &environment);
+
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        }
+
+        let manifest = std::fs::read_to_string(backup.join("manifest.json")).unwrap();
+
+        let manifest = serde_json::from_str::<serde_json::Value>(&manifest).unwrap();
+
+        times.push(manifest["created"].as_str().unwrap().to_owned());
+        settings.push(std::fs::read_to_string(user.join(".krabb/config.toml")).unwrap());
+    }
+
+    assert!(times.iter().all(|time| time.ends_with('Z')), "{times:?}");
+    assert!(times.is_sorted(), "{times:?}");
+    assert!(settings.iter().all(|text| *text == settings[0]), "{settings:?}");
+
+    let _ = std::fs::remove_dir_all(base);
 }

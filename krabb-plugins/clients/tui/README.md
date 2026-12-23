@@ -13,6 +13,8 @@ curl -fsSL https://krabb.sh/install.sh | sh -s -- tui
 - [Tabs](#tabs)
 - [Commands](#commands)
 - [Tools And Safety](#tools-and-safety)
+- [Search](#search)
+- [Setup And Settings](#setup-and-settings)
 - [Preferences And History](#preferences-and-history)
 
 ## Start And Chat
@@ -202,6 +204,30 @@ commands entered with `!`, also set `shell = true`; restart the daemon after
 changing that setting. A typed `!` command is an explicit user action, while
 shell commands requested by the model remain subject to approval policy.
 Workspace tools stay confined to the active session workspace.
+
+## Search
+
+`/search <words>` lists past messages that contain every word, in any order and case, from this
+client's conversations. Choose one with the arrow keys and Enter to open its conversation at
+that message. `krabb session search <words>` searches every conversation from a shell.
+
+## Setup And Settings
+
+A new Krabb lists what is left to set up in an empty conversation: a provider, a channel, and
+a first chat. Each step says how to complete it, and the list goes away once all
+three are done. `/setup` shows it any time, and `/setup hide` keeps it out of empty
+conversations.
+
+`/settings` opens a menu to change the model, the provider, what Krabb may do without asking,
+and each channel's owner, group chats, and model. Move with the arrow keys, choose with Enter,
+and go back with Esc. Every choice runs a command you can also type, which `/settings help`
+lists, so the menu is optional.
+
+- The daemon checks each value before it saves it.
+- A new model or provider applies at once. Access, owners, and group chats apply after a
+  restart, and `/settings` says when one is waiting.
+- Access that lets Krabb do more than the default asks you to confirm its risk first.
+- Secrets show only as set or not set. Change them with `krabb plugin setup <channel>`.
 
 ## Preferences And History
 

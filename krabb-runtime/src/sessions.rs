@@ -214,15 +214,31 @@ pub(crate) async fn session_at_json(
             }
         }
 
-        SessionCommand::Show(args) => {
+        SessionCommand::Search(args) => {
+            let query = args.words.join(" ");
+
             let value = if let Some(value) =
-                control_at("session.get", serde_json::json!({"id": args.id}), root).await?
+                control_at("session.search", serde_json::json!({"query": query}), root).await?
             {
                 value
             } else {
                 let _offline_lock = offline_lock(root)?;
-                let store = sessions_at(root)?;
-                ipc::detail(store.sessions.get(&args.id).ok_or("Session was not found.")?)
+
+                crate::search::search(&sessions_at(root)?, &query, "")?
+            };
+
+            print_found(&value, json)?;
+        }
+
+        SessionCommand::Show(args) => {
+            let params = serde_json::json!({"id": args.id, "message": args.message});
+
+            let value = if let Some(value) = control_at("session.get", params, root).await? {
+                value
+            } else {
+                let _offline_lock = offline_lock(root)?;
+
+                shown(&sessions_at(root)?, &args)?
             };
 
             if json {
@@ -419,9 +435,12 @@ pub(crate) fn local_session_json(
             }
         }
 
+        SessionCommand::Search(args) => {
+            print_found(&crate::search::search(&store, &args.words.join(" "), "")?, json)?;
+        }
+
         SessionCommand::Show(args) => {
-            let session = store.sessions.get(&args.id).ok_or("Session was not found.")?;
-            let value = ipc::detail(session);
+            let value = shown(&store, &args)?;
 
             if json {
                 println!("{}", serde_json::to_string_pretty(&value)?);
@@ -540,6 +559,27 @@ pub(crate) fn local_session_json(
     Ok(())
 }
 
+fn print_found(value: &Value, json: bool) -> Result<(), PluginError> {
+    if json {
+        println!("{}", serde_json::to_string_pretty(value)?);
+    } else {
+        println!("{}", crate::search::text(value));
+    }
+
+    Ok(())
+}
+
+/// The session ARGS name, or only the part of it around their message.
+fn shown(store: &state::Store, args: &crate::cli::SessionShow) -> Result<Value, PluginError> {
+    let session = store.sessions.get(&args.id).ok_or("Session was not found.")?;
+
+    let Some(message) = &args.message else { return Ok(ipc::detail(session)) };
+
+    let part = crate::search::around(session, message).ok_or("Message was not found.")?;
+
+    Ok(ipc::detail_around(&part, message))
+}
+
 pub(crate) fn session_text(value: &serde_json::Value) -> String {
     let mut lines = vec![
         format!("Session: {}", value["id"].as_str().unwrap_or("unknown")),
@@ -583,5 +623,6 @@ pub(crate) fn session_text(value: &serde_json::Value) -> String {
         lines.push(format_tree_list(&entries));
     }
 
-    lines.join("\n")
+    // Anyone in a chat can write escape sequences, and none may reach this terminal.
+    terminal::printable(&lines.join("\n"))
 }

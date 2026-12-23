@@ -24,6 +24,7 @@ the install command, every `krabb init` step, and the checks. When something fai
 | --- | --- |
 | [Installation](installation.md) | Install Krabb, set it up, and send your first message. |
 | [Product](product.md) | Learn what Krabb does and where its boundaries are. |
+| [How It Works](how-it-works.md) | See what runs, what is yours, and which rules decide. |
 | [Workflows](workflows.md) | Update, back up, set up by hand, install another way, and uninstall. |
 | [Configuration](configuration.md) | Set paths, credentials, channel policy, and defaults. |
 | [Concepts](concepts.md) | Understand sessions, tasks, instructions, and turns. |

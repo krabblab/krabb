@@ -252,14 +252,34 @@ pub(crate) struct SessionId {
     pub(crate) id: String,
 }
 
+#[derive(Debug, Args)]
+pub(crate) struct SessionShow {
+    #[arg(value_name = "ID", help = "Session ID, as `krabb session list` shows it.")]
+    pub(crate) id: String,
+    #[arg(
+        long,
+        value_name = "MESSAGE",
+        help = "Show only this message and the few around it, as `krabb session search` finds it."
+    )]
+    pub(crate) message: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SessionSearch {
+    #[arg(required = true, value_name = "WORDS", help = "Words the message must contain.")]
+    pub(crate) words: Vec<String>,
+}
+
 #[derive(Debug, Subcommand)]
 pub(crate) enum SessionCommand {
     #[command(about = "Create a durable session.")]
     New(SessionNew),
     #[command(about = "List durable sessions.")]
     List(ListOutput),
+    #[command(about = "Find past messages by the words in them.")]
+    Search(SessionSearch),
     #[command(about = "Show a session transcript and metadata.")]
-    Show(SessionId),
+    Show(SessionShow),
     #[command(about = "Fork a session into a new session.")]
     Fork(Fork),
     #[command(about = "Change the model used by a session.")]

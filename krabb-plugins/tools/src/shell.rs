@@ -351,12 +351,26 @@ pub(super) async fn host_shell(
 /// Runs an approved admin command without the no-new-privileges lock or the macOS sudo guard.
 /// Its own session has no terminal and stdin is empty, so sudo fails at once instead of waiting
 /// for a password, and the session's process group still lets a timeout stop the whole command.
+/// Messages are in English, whatever the system's language, so that refusal is recognized. The
+/// order of text, numbers, and the character set stay the system's.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) async fn elevated(
     mut command: Command,
     input: Option<&[u8]>,
 ) -> std::io::Result<std::process::Output> {
     command.env_remove("SUDO_ASKPASS");
+    command.env_remove("LANGUAGE");
+    command.env("LC_MESSAGES", "C");
+
+    // It would win over the message language, so its value moves to the variables below it,
+    // over any value they had while it hid them.
+    if let Some(language) = std::env::var_os("LC_ALL").filter(|value| !value.is_empty()) {
+        for name in ["LANG", "LC_CTYPE", "LC_COLLATE", "LC_NUMERIC", "LC_TIME", "LC_MONETARY"] {
+            command.env(name, &language);
+        }
+    }
+
+    command.env_remove("LC_ALL");
     krabb_process::isolate_session(command.as_std_mut());
 
     capture(command, input, Group::Session).await

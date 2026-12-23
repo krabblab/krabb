@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { expect, test } from '@playwright/test';
 
 test.describe('docs', () => {
@@ -230,5 +232,19 @@ test.describe('hero mark', () => {
 
         expect(await page.evaluate(() => (window as unknown as { shift: number }).shift)).toBe(0);
         await context.close();
+    });
+});
+
+test.describe('compatibility', () => {
+    test('the page shows every row of COMPATIBILITY.md, and ticks only checked ones', async ({ page }) => {
+        const source = readFileSync(new URL('../../COMPATIBILITY.md', import.meta.url), 'utf8');
+        const ticks = source.split('\n').filter((line) => line.startsWith('|')).join('\n');
+
+        await page.goto('/compatibility/');
+
+        await expect(page.getByRole('heading', { level: 1 })).toHaveText('Compatibility');
+        await expect(page.getByRole('cell', { name: 'Yes' })).toHaveCount(ticks.split('[x]').length - 1);
+        await expect(page.getByRole('cell', { name: 'Not yet' })).toHaveCount(ticks.split('[ ]').length - 1);
+        await expect(page.getByText('[x]')).toHaveCount(0);
     });
 });
