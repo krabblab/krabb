@@ -310,6 +310,7 @@ Each release on [GitHub Releases](https://github.com/krabblab/krabb/releases) pu
 - The same archives under their old name, `krabb-core-v<version>-<target>`, until 0.3
 - `install.sh`, `install.ps1`, `uninstall.sh`, and `uninstall.ps1`
 - `compose.yaml` and `krabb.container`, to run Krabb in a [container](containers.md)
+- `krabb-v<version>-dependencies.cdx.json`, the [dependency inventory](#check-where-a-file-came-from)
 - A `SHA256SUMS` file that covers them all
 
 | Platform | Target | Archive |
@@ -378,6 +379,29 @@ Then:
 
 Run `krabb init`. The binaries end up where the install scripts put them, so `krabb update`
 works the same way afterwards.
+
+### Check Where A File Came From
+
+A checksum shows that a file arrived whole. Provenance shows that Krabb's own release workflow
+built it, and from which commit. Releases after 0.1 carry it for every file, signed by GitHub.
+
+Check a downloaded file with the [GitHub CLI](https://cli.github.com):
+
+```sh
+gh attestation verify krabb-v<version>-<target>.tar.gz --repo krabblab/krabb \
+  --signer-workflow krabblab/krabb/.github/workflows/publish.yml
+```
+
+It fails when the file was changed, or was built anywhere else. The archive of an official
+plugin published after 0.1 is checked the same way.
+
+**The dependency inventory** lists every crate the `krabb` and `krabb-daemon` binaries are
+built from, on every platform, with its version and license, in the
+[CycloneDX](https://cyclonedx.org) format. Crates from crates.io carry their checksum. Give it to
+a scanner to look for known problems.
+
+- A crate marked `excluded` only helped to build them.
+- It covers all platforms at once, so yours may not use every crate.
 
 ### Local Development
 

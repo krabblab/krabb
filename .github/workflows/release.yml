@@ -202,7 +202,9 @@ jobs:
             needs.image.result == 'success' && needs.distribution.result == 'success')) }}
 
     permissions:
+      attestations: write
       contents: write
+      id-token: write
       packages: write
 
     uses: ./.github/workflows/publish.yml

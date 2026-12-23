@@ -16,6 +16,7 @@ on:
       - 'llms.txt'
       - 'CHANGELOG.md'
       - 'ROADMAP.md'
+      - 'COMPATIBILITY.md'
       - 'PRIVACY.md'
       - 'install.sh'
       - 'install.ps1'

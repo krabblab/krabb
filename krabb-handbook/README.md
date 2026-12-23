@@ -39,6 +39,7 @@ cover installing and using it.
 | Page | Read It To |
 | --- | --- |
 | [Release](release.md) | Package, check, and publish Krabb and its plugins. |
+| [Reproducible Builds](reproducible-builds.md) | Follow the plan for rebuilding a release and comparing the bytes. |
 | [Unattended Provisioning](provisioning.md) | Set Krabb up from a script, from install to service. |
 | [Functional Test Matrix](../FUNCTIONAL.md) | See the tested crates and plugins across platforms. |
 | [Deprecations](../DEPRECATIONS.md) | See how old interfaces and saved data retire, and what is pending. |

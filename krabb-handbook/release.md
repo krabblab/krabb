@@ -17,6 +17,7 @@ A version with an `-rc.N` suffix is a pre-release.
 - [Release Workflow](#release-workflow)
 - [Dry Runs](#dry-runs)
 - [Krabb Releases](#krabb-releases)
+- [Provenance](#provenance)
 - [Plugin Releases](#plugin-releases)
 - [Release Checklist](#release-checklist)
 - [Packaging](#packaging)
@@ -150,8 +151,9 @@ When the workspace version has no published GitHub Release, the Release workflow
 1. Builds the host archive (`krabb` and `krabb-daemon`) for Linux, macOS, and Windows on
    x86_64 and ARM64.
 2. Attaches the installers and uninstallers it drilled.
-3. Emits `SHA256SUMS` for all of them.
-4. Publishes the release as `vX.Y.Z`. It stays a draft until every file is attached.
+3. Attaches the dependency inventory, and emits `SHA256SUMS` for all of them.
+4. Attests every file, as [Provenance](#provenance) describes.
+5. Publishes the release as `vX.Y.Z`. It stays a draft until every file is attached.
 
 ### Release Notes
 
@@ -173,6 +175,22 @@ When the workspace version has no published GitHub Release, the Release workflow
 - When the README names a version, as it did for release candidates, `make bump` keeps it on
   the bumped version, whether it sets `KRABB_VERSION` or fetches
   `releases/download/vX.Y.Z/install.sh`.
+
+## Provenance
+
+- Publish signs a statement for every attached file and every new plugin archive that names the
+  workflow and commit that built it. GitHub keeps these attestations, so there is no signing
+  key to protect.
+- Each job attests before it publishes, so a file is never published without its statement.
+  Plugins go first, so they can be out already when Krabb's own attestation fails.
+- `krabb-scripts/inventory.py` writes the dependency inventory from `Cargo.lock`. Package runs
+  it, so every dry run tests it. Dry runs attest nothing.
+- The inventory counts features as the whole workspace turns them on, since one build can hold
+  Krabb and plugins. It may name a crate too many, and never misses one.
+- [Check Where A File Came From](../krabb-docs/workflows.md#check-where-a-file-came-from) has
+  the command people use.
+- [Reproducible Builds](reproducible-builds.md) is the plan for checking a release without
+  trusting GitHub.
 
 ## Plugin Releases
 
