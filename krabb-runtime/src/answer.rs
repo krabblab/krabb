@@ -1333,6 +1333,7 @@ pub(crate) async fn answer_with_registry(
         }
 
         let mut called = false;
+        let mut mistaken = false;
 
         for event in &parsed.events {
             let Event::Tool { name, args, .. } = event else {
@@ -1350,17 +1351,19 @@ pub(crate) async fn answer_with_registry(
             }
 
             // A wrong name or wrong arguments ran nothing, so the model hears what was wrong and
-            // may correct itself, unless it keeps making the same kind of mistake.
+            // may correct itself, unless it keeps making mistakes. A reply counts once, since the
+            // model wrote all of its calls before it could hear about the first.
             if let Some(error) = mistake(&registry, &specs, name, args) {
-                mistakes += 1;
+                if !mistaken {
+                    mistakes += 1;
+                    mistaken = true;
+                }
 
                 if mistakes >= TOOL_MISTAKES {
                     return Err(error);
                 }
 
                 let reason = sentence(error.to_string());
-
-                record_tool_failure(tool_failures.as_ref(), &reason);
 
                 *call += 1;
 

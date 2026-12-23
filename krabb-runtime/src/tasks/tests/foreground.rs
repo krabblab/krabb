@@ -81,46 +81,79 @@ async fn generate_controlled(
     result
 }
 
+/// Saves a request that waits for the worker, as a remote client's does.
+fn queue(fixture: &Fixture, question: &str) -> String {
+    let mut store = fixture.context.sessions.lock().unwrap();
+
+    let context = capture(
+        &store,
+        "fixture",
+        "model",
+        &fixture.context.home,
+        "desktop",
+        &fixture.origin,
+        None,
+        &fixture.origin,
+        false,
+        false,
+    )
+    .unwrap();
+
+    let route = routing::Route {
+        kind: routing::Kind::Fast,
+        message: String::new(),
+        instruction: question.into(),
+        language: None,
+    };
+
+    let task = record(&route, &context).unwrap();
+
+    let input = Message {
+        id: "queued-user".into(),
+        session: fixture.origin.clone(),
+        role: Role::User,
+        sender: Some("desktop".into()),
+        content: vec![Content::Text { text: route.instruction }],
+    };
+
+    let mut history = store.sessions[&fixture.origin].context();
+
+    history.push(input.clone());
+
+    store.queue_foreground(task, history, input).unwrap().id
+}
+
+#[tokio::test]
+async fn a_corrected_tool_mistake_does_not_fail_a_queued_request() {
+    let fixture = fixture();
+    let provider = fixture.provider("mistaken").await;
+    let id = queue(&fixture, "Look the dataset up.");
+
+    fixture.context.sessions.lock().unwrap().clear(&fixture.origin, "idle").unwrap();
+
+    let worker = fixture.start();
+
+    fixture
+        .until(|store| {
+            matches!(store.tasks[&id].status, TaskStatus::Completed | TaskStatus::Blocked)
+        })
+        .await;
+
+    fixture.stop(worker).await;
+    provider.stop().await.unwrap();
+
+    let store = fixture.context.sessions.lock().unwrap();
+
+    assert_eq!(store.tasks[&id].status, TaskStatus::Completed);
+    assert_eq!(store.tasks[&id].result.as_deref(), Some("The saved request is complete."));
+}
+
 #[tokio::test]
 async fn queued_questions_wait_for_the_active_turn_and_use_its_completed_context() {
     let fixture = fixture();
     let provider = fixture.provider("foreground-success").await;
 
-    let id = {
-        let mut store = fixture.context.sessions.lock().unwrap();
-        let context = capture(
-            &store,
-            "fixture",
-            "model",
-            &fixture.context.home,
-            "desktop",
-            &fixture.origin,
-            None,
-            &fixture.origin,
-            false,
-            false,
-        )
-        .unwrap();
-        let route = routing::Route {
-            kind: routing::Kind::Fast,
-            message: String::new(),
-            instruction: "Explain the second dataset.".into(),
-            language: None,
-        };
-
-        let task = record(&route, &context).unwrap();
-        let input = Message {
-            id: "queued-user".into(),
-            session: fixture.origin.clone(),
-            role: Role::User,
-            sender: Some("desktop".into()),
-            content: vec![Content::Text { text: route.instruction }],
-        };
-
-        let mut history = store.sessions[&fixture.origin].context();
-        history.push(input.clone());
-        store.queue_foreground(task, history, input).unwrap().id
-    };
+    let id = queue(&fixture, "Explain the second dataset.");
 
     let worker = fixture.start();
 
