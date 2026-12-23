@@ -1008,6 +1008,10 @@ async fn model(
 
             let mut store = host.sessions.lock().map_err(|_| state::POISONED)?;
 
+            if store.crowded(caller.session) {
+                return Ok("Krabb has no room for another conversation right now.".into());
+            }
+
             if !store.sessions.contains_key(caller.session) {
                 store.ensure_channel(caller.session, name)?;
             }
