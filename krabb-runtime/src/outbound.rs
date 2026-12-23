@@ -712,7 +712,7 @@ pub(crate) async fn queue_during_turn(
     {
         let mut store = sessions.lock().map_err(|_| state::POISONED)?;
 
-        if !store.sessions.contains_key(&session) && store.full() {
+        if store.crowded(&session) {
             deferred = true;
         } else {
             if !store.sessions.contains_key(&session)
@@ -779,10 +779,31 @@ pub(crate) async fn queue_during_turn(
             return Ok(false);
         }
 
-        let result =
-            sessions.lock().map_err(|_| state::POISONED)?.defer_event(channel_id, event.clone());
+        let (result, crowded) = {
+            let mut store = sessions.lock().map_err(|_| state::POISONED)?;
+
+            (store.defer_event(channel_id, event.clone()), store.crowded(&session))
+        };
 
         if let Err(error) = result {
+            // Left uncommitted, it would come back first and hold up every conversation.
+            if crowded && error.kind() == std::io::ErrorKind::WouldBlock {
+                warn!(event = %id, "Message dropped because session and deferred storage are full.");
+                commit_event(
+                    channel,
+                    sessions,
+                    channel_id,
+                    &id,
+                    next_offset,
+                    offset,
+                    gateway_sequence,
+                    call,
+                )
+                .await?;
+
+                return Ok(true);
+            }
+
             if error.kind() == std::io::ErrorKind::WouldBlock {
                 warn!(event = %id, "Message remains uncommitted because deferred storage is full.");
                 return Ok(false);
