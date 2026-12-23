@@ -352,7 +352,34 @@ pub(super) enum Outcome {
     Unrecognized { option: String, elevates: bool },
 }
 
+/// Shell words that run the command after them, so that command is the one to judge. `exec`
+/// is not among them, as it has options of its own.
+const KEYWORDS: &[&str] =
+    &["!", "{", "if", "then", "else", "elif", "while", "until", "do", "builtin", "coproc"];
+
+const EXEC: Spec = Spec { flags: "cl", values: "a", long_flags: &[], long_values: &[] };
+
+/// The command after a shell keyword. The keyword stays on record as an unlisted program, so
+/// what follows it is judged in full but never passes as read-only.
+fn keyword(name: &str, args: &[&str]) -> Option<Outcome> {
+    let skip = match name {
+        "exec" => walk(args, &EXEC).ok()?.end,
+        name if KEYWORDS.contains(&name) => 0,
+        _ => return None,
+    };
+
+    let notes = vec![Reason::Acts(name.to_owned(), Effect::Unlisted)];
+
+    (skip < args.len()).then(|| Outcome::Runs(Unwrap { skip, notes, ..Unwrap::default() }))
+}
+
 pub(super) fn unwrap(dialect: Dialect, name: &str, args: &[&str]) -> Option<Outcome> {
+    if dialect == Dialect::Sh
+        && let Some(outcome) = keyword(name, args)
+    {
+        return Some(outcome);
+    }
+
     let wrapper = WRAPPERS
         .iter()
         .find(|wrapper| wrapper.name == name && (wrapper.portable || dialect == Dialect::Sh))?;

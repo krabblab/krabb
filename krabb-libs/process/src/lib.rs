@@ -24,9 +24,10 @@ pub fn busy(error: &std::io::Error) -> bool {
 
 /// The arguments that make `cmd.exe` run COMMAND exactly as written. Without `/S` cmd strips the
 /// first and last quote of a script that starts with one, which can turn a quoted `&` into a
-/// second command the approval check never saw.
+/// second command the approval check never saw. `/D` leaves out the AutoRun commands of the
+/// registry, which would run before every command, with admin rights for an admin command.
 pub fn cmd_arguments(command: &str) -> String {
-    format!("/S /C \"{command}\"")
+    format!("/D /S /C \"{command}\"")
 }
 
 #[cfg(target_os = "linux")]
@@ -84,6 +85,6 @@ mod tests {
     fn cmd_keeps_a_quoted_script_whole() {
         let arguments = super::cmd_arguments(r#""sudo" choco install "x & calc""#);
 
-        assert_eq!(arguments, r#"/S /C ""sudo" choco install "x & calc"""#);
+        assert_eq!(arguments, r#"/D /S /C ""sudo" choco install "x & calc"""#);
     }
 }

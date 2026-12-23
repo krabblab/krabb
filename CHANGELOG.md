@@ -35,6 +35,10 @@ Semantic Versioning.
 - Messages Krabb sends to Discord no longer ping `@everyone`, roles, or members.
 - File search passes over files and folders it may not open, instead of failing.
 - Deleting a conversation no longer makes everything else wait while Git removes its worktree.
+- A command after a shell word such as `!`, `exec`, `then`, or `do` is judged for what it does, so an install or a service change behind one asks as it should.
+- Package commands with `apt`, `dnf`, `pacman`, or `zypper` stay at the `packages` admin level only with options known to be harmless, so one that loads configuration, hooks, or another root needs `full` however it is spelled.
+- An admin command that runs out of time is stopped and reported, instead of being left running when its limit and the host's ended together.
+- Commands on Windows no longer run the AutoRun commands of the registry first.
 
 ## [0.1.3] - 2026-12-21
 
