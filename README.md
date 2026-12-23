@@ -175,7 +175,7 @@ Common starting points:
 ## Development
 
 Use Rust 1.96 or newer and Cargo. Run the fast local gate before opening a pull
-request; CI then runs the full checks on every target:
+request; CI then runs the full checks on Linux, and on every target after the merge:
 
 ```sh
 lefthook install
