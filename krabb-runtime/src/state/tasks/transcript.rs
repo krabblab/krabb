@@ -111,6 +111,41 @@ impl Store {
         Ok(join(self.reference(id), session.messages.clone()))
     }
 
+    /// Gives each unfinished reply of the conversation ORIGIN its own copy of the history it reads
+    /// there, so it can still finish after that history is gone.
+    pub(in crate::state) fn keep_references(&mut self, origin: &str) -> std::io::Result<()> {
+        let unfinished = self
+            .tasks
+            .values()
+            .filter(|task| task.origin.session == origin && !task.status.terminal())
+            .map(|task| task.id.clone())
+            .collect::<Vec<_>>();
+
+        for id in unfinished {
+            if self.sessions.get(&id).is_none_or(|journal| journal.reference.is_none()) {
+                continue;
+            }
+
+            let history = self.resolved_context(&id)?;
+
+            self.change(|store| {
+                let journal = store.sessions.get_mut(&id).unwrap();
+
+                // A compacted journal already holds all it needs.
+                if journal.compacted_context.is_none() {
+                    journal.messages = history;
+                    journal.context_usage = None;
+
+                    compact_messages(&mut journal.messages);
+                }
+
+                journal.reference = None;
+            })?;
+        }
+
+        Ok(())
+    }
+
     fn reference(&self, id: &str) -> Vec<Message> {
         let (Some(task), Some(journal)) = (self.tasks.get(id), self.sessions.get(id)) else {
             return Vec::new();

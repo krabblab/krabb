@@ -21,7 +21,7 @@ Semantic Versioning.
 - Cancelling a conversation whose task waits for an approval works, and no longer keeps Krabb from starting.
 - A task whose approval nobody answered in time waits for the decision, instead of getting stuck.
 - A scheduled run that worked no longer says "Scheduled task paused", and names its schedule.
-- `/session new` works in channels again, instead of silencing the whole channel, and no failing command stops a channel anymore.
+- `/session new` works in channels again, instead of silencing the whole channel, and a command that fails now says so.
 
 ## [0.1.3] - 2026-12-21
 

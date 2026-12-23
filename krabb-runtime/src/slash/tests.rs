@@ -168,6 +168,36 @@ async fn new_conversations_archive_history_and_wait_for_running_replies() {
 }
 
 #[tokio::test]
+async fn a_new_conversation_after_a_cancelled_reply_hears_the_next_message() {
+    let fixture = Fixture::new("slash-cancelled");
+    let text = caller("telegram-7", Origin::Text);
+
+    fixture.conversation("telegram-7", 1);
+
+    let question = Message {
+        id: "question".into(),
+        session: "telegram-7".into(),
+        role: Role::User,
+        sender: Some("7".into()),
+        content: vec![Content::Text { text: "hello".into() }],
+    };
+
+    {
+        let mut store = fixture.sessions.lock().unwrap();
+
+        store.begin("telegram-7", question).unwrap();
+        store.interrupt_foreground("telegram-7").unwrap();
+    }
+
+    assert_eq!(send(&fixture, &text, "/session new").await, ENDING);
+
+    fixture.sessions.lock().unwrap().clear("telegram-7", "cancelled").unwrap();
+
+    assert!(send(&fixture, &text, "/session new").await.starts_with("Started a new"));
+    assert!(!fixture.sessions.lock().unwrap().cancelling("telegram-7").unwrap());
+}
+
+#[tokio::test]
 async fn a_conversation_without_room_for_its_archive_keeps_its_history() {
     let fixture = Fixture::new("slash-full");
     let text = caller("telegram-7", Origin::Text);

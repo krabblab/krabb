@@ -14,6 +14,7 @@ const CONFIRM: Duration = Duration::from_secs(120);
 const PENDING: usize = 256;
 const LIST: usize = 20;
 const WORKING: &str = "A reply is in progress, so send /session cancel first.";
+const ENDING: &str = "The last reply is still stopping, so try again in a moment.";
 const SHORT: &str = "There is not enough history to compact yet.";
 const NO_REPLY: &str = "There is no reply to answer again yet.";
 const AGAIN_WORKING: &str = "Send /again when the current reply finishes.";
@@ -528,8 +529,17 @@ pub(crate) fn settle(store: &mut state::Store, session: &str) -> Result<(), Plug
 
     let fresh = FRESH.lock().map_err(|_| state::POISONED)?.remove(session);
 
-    if fresh && !restart(store, session)? {
-        warn!(session, "Conversation continues because there is no room to archive it.");
+    if !fresh {
+        return Ok(());
+    }
+
+    match restart(store, session) {
+        Ok(true) => {}
+        Ok(false) => warn!(session, "Conversation goes on without room for its archive."),
+
+        Err(error) => {
+            warn!(session, error = %diagnostic(sentence(error.to_string())), "Conversation restart failed.");
+        }
     }
 
     Ok(())
@@ -1095,6 +1105,7 @@ fn session(
     let mut store = host.sessions.lock().map_err(|_| state::POISONED)?;
     let current = store.sessions.get(caller.session);
     let working = current.is_some_and(|session| session.status == "working");
+    let ending = current.is_some_and(|session| session.inflight.is_some());
     let count = current.map_or(0, |session| session.conversation().count());
 
     match action {
@@ -1119,6 +1130,7 @@ fn session(
         }
 
         "new" if working => Ok(WORKING.into()),
+        "new" if ending => Ok(ENDING.into()),
 
         "new" => {
             if !restart(&mut store, caller.session)? {
@@ -1203,9 +1215,7 @@ fn restart(store: &mut state::Store, session: &str) -> Result<bool, PluginError>
 
     let archive = format!("{session}-{}", unix_seconds());
 
-    store.fork(session, &archive)?;
-    store.archive_session(&archive, true)?;
-    store.clear_history(session)?;
+    store.restart_session(session, &archive)?;
     info!(session, "Conversation restarted by command.");
 
     Ok(true)
