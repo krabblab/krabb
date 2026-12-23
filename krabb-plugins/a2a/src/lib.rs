@@ -591,7 +591,8 @@ fn validate_url(value: &str) -> krabb_core::Result<Url> {
     let url =
         Url::parse(value).map_err(|_| krabb_core::Error::Denied("A2A URL is invalid.".into()))?;
 
-    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1"));
+    // The parser keeps the brackets of an IPv6 host.
+    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
 
     if url.username() != "" || url.password().is_some() || url.fragment().is_some() {
         return Err(krabb_core::Error::Denied(
@@ -1222,6 +1223,19 @@ mod tests {
             );
 
             assert!(requests[0].contains(method));
+        }
+    }
+
+    #[test]
+    fn plain_http_is_accepted_only_on_this_machine() {
+        for local in ["http://localhost:9000/a", "http://127.0.0.1:9000/a", "http://[::1]:9000/a"] {
+            assert!(validate_url(local).is_ok(), "{local}");
+        }
+
+        for remote in
+            ["http://agent.example/a", "http://[2001:db8::1]:9000/a", "http://[::ffff:127.0.0.1]/a"]
+        {
+            assert!(validate_url(remote).is_err(), "{remote}");
         }
     }
 
