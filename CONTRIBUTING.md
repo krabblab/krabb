@@ -37,9 +37,13 @@ checks formatting and the spacing of files changed since `origin/main` (set
 changes affect. It takes seconds for documentation and minutes for most code.
 
 CI is the full gate: pull requests run formatting, Clippy, documentation, the
-Windows GNU check, tests and coverage on all six targets, builds, and the
+Windows GNU check, and on Linux the tests, coverage, builds, and the
 browser, computer, and sandbox integration checks. Checks and tests cover only
 the packages and files a change affects; builds and `main` run everything.
+macOS and Windows follow after each merge into `main` or `next`, so a pull request
+never waits for their runners. For a change that depends on the platform, start the
+Main workflow on its branch: a manual run covers all six targets. When `main` or
+`next` fails on one of them, fix that before merging more.
 `make gate` runs the same checks locally on one machine, for a deep check before
 a release or when CI is unavailable. Provider tests use local fixtures and never
 call paid APIs. Resolve coverage failures without lowering thresholds.
@@ -129,13 +133,14 @@ This keeps action-flow debugging separate from normal implementation checks.
 On GitHub, `main.yml` runs Changes, then Check (formatting, spacing, loops,
 Clippy on the minimum Rust version, documentation, and the Windows GNU target)
 beside Agentskill and Security. Test then runs on six targets, and Build
-(release binaries for six targets) and Integration run after it. Integration runs
+(release binaries for six targets) and Integration run after it; pull requests
+run the Linux ones alone. Integration runs
 every plugin's functional check in one Plugins job per operating system, plus a
 Linux Sandbox job. Pull requests test only the packages
 `krabb-scripts/changes.py` selects and skip everything but Agentskill and
 Security when no code changed; main and manual runs test every package.
-Integration runs the checks of the plugins a change touches on Linux, macOS, and
-Windows, and skips when it touches none.
+In a pull request, Integration runs the checks of the plugins it touches, and skips
+when it touches none.
 
 When changing CLI commands, update the completion command tests and verify at
 least one generated script contains the new command. The completion command
