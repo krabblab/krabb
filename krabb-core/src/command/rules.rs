@@ -247,6 +247,11 @@ const SERVICE_FLAGS: &[&str] = &[
 /// Whether the action of a service command only looks things up. Only the action counts: a
 /// query word further on is a unit name, and `systemctl stop x status` stops `x`.
 fn service_query(name: &str, args: &[&str]) -> bool {
+    // The one lookup that is spelled as an option.
+    if name == "service" && args == ["--status-all"] {
+        return true;
+    }
+
     let leading = args.iter().take_while(|arg| arg.starts_with('-')).count();
     let (options, operands) = args.split_at(leading);
 

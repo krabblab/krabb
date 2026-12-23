@@ -675,6 +675,15 @@ fn admin_commands_need_their_level_and_always_ask_within_it() {
     assert_eq!(needs("sudo dnf install --repofrompath=r,/tmp/r x"), Some(Elevation::Full));
     assert_eq!(needs("sudo pacman -S x --hookdir=/tmp/h"), Some(Elevation::Full));
     assert_eq!(needs("sudo snap install --dangerous evil.snap"), Some(Elevation::Full));
+
+    // Wrappers in front must not push the wildcard out of the reasons that are read.
+    for crowded in [
+        "/bin/env /usr/bin/env //bin/env ///bin/env ////bin/env /bin//env sudo apt-get install *",
+        "! builtin exec nohup flock l time -o f env -i sudo apt-get install $x",
+    ] {
+        assert_eq!(needs(crowded), Some(Elevation::Full), "{crowded}");
+    }
+
     assert_eq!(needs("sudo apt-get -t bookworm-backports install x"), Some(Elevation::Packages));
 
     for plain in [

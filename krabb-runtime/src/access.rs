@@ -424,7 +424,7 @@ pub(crate) fn needs(command: &str) -> Option<Elevation> {
     let carried = parsed.segments.iter().any(|segment| {
         let part = single(segment);
 
-        !segment.elevated && (!query(&part.verdict()) || loads(&part))
+        !segment.elevated && (!query(&part.findings()) || loads(&part))
     });
 
     if elevated && carried {
@@ -442,7 +442,7 @@ pub(crate) fn needs(command: &str) -> Option<Elevation> {
 fn level(single: &krabb_core::command::Parse, elevated: bool) -> Option<Elevation> {
     use krabb_core::command::{Action as Change, Kind};
 
-    let verdict = single.verdict();
+    let verdict = single.findings();
 
     let package = verdict
         .packages
@@ -467,7 +467,7 @@ fn loads(single: &krabb_core::command::Parse) -> bool {
             || ATTACHED.iter().any(|option| arg.starts_with(option))
     };
 
-    let manager = single.verdict().packages.map(|packages| packages.manager).unwrap_or_default();
+    let manager = single.findings().packages.map(|packages| packages.manager).unwrap_or_default();
     let known = KNOWN.iter().find(|known| known.managers.contains(&manager.as_str()));
 
     // For the managers of the sudoers rule every option must be a known harmless one. Their
@@ -493,8 +493,9 @@ fn loads(single: &krabb_core::command::Parse) -> bool {
 fn expands(single: &krabb_core::command::Parse) -> bool {
     use krabb_core::command::Reason;
 
+    // Every reason, since the list for people is cut short and wrappers in front fill it.
     single
-        .verdict()
+        .findings()
         .reasons
         .iter()
         .any(|reason| matches!(reason, Reason::Wildcard(_) | Reason::Pattern(_) | Reason::Variable))
