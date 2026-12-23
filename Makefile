@@ -1,6 +1,10 @@
 CARGO ?= cargo
 BASELINE ?= target/baseline.json
 SOAK ?= target/soak.json
+FUZZ ?= frames
+FUZZ_SECONDS ?= 60
+FUZZ_SEED ?= 1
+FUZZ_CORPUS ?= krabb-fuzz/corpus/$(FUZZ)
 SOAK_MINUTES ?= 30
 JOBS ?= 2
 COVERAGE_PROFILE ?= full
@@ -8,7 +12,7 @@ BASE ?= origin/main
 comma := ,
 .DEFAULT_GOAL := all
 .PHONY: all help install hooks precommit fmt spacing clippy check test coverage build release \
-        bump metrics baseline soak ci revloop secloop testloop contribloop loops gate \
+        bump metrics baseline soak fuzz ci revloop secloop testloop contribloop loops gate \
         reference
 
 all: build
@@ -33,6 +37,7 @@ help:
 	@printf '%s\n' '  reference Rewrite krabb-docs/reference.md from the CLI'
 	@printf '%s\n' '  baseline  Measure the reference load in release mode (BASELINE=report path)'
 	@printf '%s\n' '  soak      Run the load against a local model (SOAK_URL, SOAK_MODEL, SOAK_MINUTES)'
+	@printf '%s\n' '  fuzz      Fuzz one target with cargo-fuzz (FUZZ, FUZZ_SECONDS, FUZZ_SEED, FUZZ_CORPUS)'
 	@printf '%s\n' '  ci        Run local preflight, then the non-release CI pipeline with act'
 	@printf '%s\n' '  revloop   Run independent reviews until verified clean'
 	@printf '%s\n' '  secloop   Audit and remediate validated security weaknesses'
@@ -90,6 +95,15 @@ soak:
 	CARGO_BUILD_JOBS=$(JOBS) KRABB_BASELINE="$(abspath $(SOAK))" KRABB_SOAK_MODEL="$(SOAK_URL)" \
 		KRABB_SOAK_MODEL_NAME="$(SOAK_MODEL)" KRABB_SOAK_MINUTES="$(SOAK_MINUTES)" \
 		$(CARGO) test --release --locked -p krabb-runtime-zmmzf54v --test baseline
+
+# The same versions Krabb ships are fuzzed, and new inputs go in the first folder, so the seeds
+# stay the ones chosen by hand.
+fuzz:
+	cp Cargo.lock krabb-fuzz/Cargo.lock
+	mkdir -p $(FUZZ_CORPUS)
+	CARGO_BUILD_JOBS=$(JOBS) $(CARGO) fuzz run --fuzz-dir krabb-fuzz --sanitizer none $(FUZZ) \
+		$(FUZZ_CORPUS) krabb-fuzz/seeds/$(FUZZ) -- \
+		-seed=$(FUZZ_SEED) -max_total_time=$(FUZZ_SECONDS) -max_len=8192 -timeout=20
 
 ci:
 	bash krabb-ci/ci.sh

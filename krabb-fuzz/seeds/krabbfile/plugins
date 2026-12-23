@@ -1,0 +1,16 @@
+version = "0.1"
+
+[config]
+approval = "auto"
+update = "off"
+
+[config.channels.telegram]
+allow = ["7"]
+updates = "frequent"
+
+[[plugins]]
+id = "telegram"
+source = "krabb-plugins/channels/telegram"
+revision = "local"
+version = "0.1.0"
+capabilities = ["channel"]

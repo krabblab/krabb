@@ -65,6 +65,9 @@ class SelectTests(unittest.TestCase):
             ['krabb', 'krabb-plugin-slack', RUNTIME],
         )
 
+    def test_a_fuzz_seed_selects_the_runtime_that_replays_it(self):
+        self.assertEqual(select('krabb-fuzz/seeds/frames/hello'), ['krabb', RUNTIME])
+
     def test_markdown_that_a_crate_compiles_is_code(self):
         self.assertEqual(select('krabb-runtime/src/templates/KRAB.md'), ['krabb', RUNTIME])
 

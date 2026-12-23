@@ -1,0 +1,19 @@
+name = "Krabb"
+provider = "codex"
+model = "gpt"
+timezone = "Europe/Rome"
+approval = "prompt"
+
+[updates]
+plugins = "prompt"
+krabb = "check"
+
+[channels.telegram]
+allow = ["-1001234567890"]
+mention = "@krabb"
+owner = "42"
+tools = false
+
+[clients.tui]
+tools = true
+shell = false

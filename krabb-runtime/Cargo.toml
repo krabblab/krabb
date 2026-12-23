@@ -63,3 +63,7 @@ harness = false
 [[test]]
 name = "remote"
 harness = false
+
+# cargo-fuzz sets `fuzzing` for the targets in `krabb-fuzz`.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }

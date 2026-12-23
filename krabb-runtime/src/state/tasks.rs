@@ -880,6 +880,7 @@ impl Store {
 
                     task.restart = false;
                     task.deferred = None;
+                    task.approval = None;
                     task.notice = None;
                 }
 

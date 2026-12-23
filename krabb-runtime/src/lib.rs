@@ -78,6 +78,9 @@ mod doctor;
 mod external;
 mod failure;
 mod frame;
+#[cfg(any(test, fuzzing))]
+#[doc(hidden)]
+pub mod fuzzing;
 mod generation;
 mod hatch;
 mod home;

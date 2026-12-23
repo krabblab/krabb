@@ -351,6 +351,14 @@ pub(crate) fn read_krabbfile(
         }
     })?;
 
+    parse_krabbfile(source, path)
+}
+
+/// Reads SOURCE, the text of the Krabbfile at PATH.
+pub(crate) fn parse_krabbfile(
+    source: String,
+    path: &Path,
+) -> Result<Krabbfile, Box<dyn std::error::Error + Send + Sync>> {
     // A Krabbfile exported before a key moved still applies, as the home it came from would.
     let source = normalized(source);
 

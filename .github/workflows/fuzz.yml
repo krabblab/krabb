@@ -1,0 +1,76 @@
+name: Fuzz
+run-name: >-
+  ${{ format('test(fuzz): search for inputs that break Krabb on {0}', github.ref_name) }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "Seconds to fuzz each target"
+        required: false
+        type: number
+        default: 600
+  schedule:
+    - cron: "41 3 * * 6"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  fuzz:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    strategy:
+      fail-fast: false
+
+      matrix:
+        target: [frames, settings, krabbfile, migration]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+        with:
+          persist-credentials: false
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100
+
+        with:
+          toolchain: "1.100"
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --version 0.13.2 --locked
+
+      - name: Fuzz
+        env:
+          SECONDS_EACH: ${{ inputs.seconds || 600 }}
+          TARGET: ${{ matrix.target }}
+          # The migration target writes a home for each input, which a disk would slow down.
+          TMPDIR: /dev/shm
+
+        # The log and the artifacts of a public repository are public, and an input that breaks
+        # Krabb may be exploitable, so only the place that failed is shown.
+        run: |
+          seed="$GITHUB_RUN_NUMBER"
+
+          if make fuzz JOBS=4 FUZZ="$TARGET" FUZZ_SECONDS="$SECONDS_EACH" \
+            FUZZ_SEED="$seed" > fuzz.log 2>&1; then
+            grep '^Done' fuzz.log
+            exit 0
+          fi
+
+          grep -oE "panicked at [A-Za-z0-9_./-]+:[0-9]+|^error.*|SUMMARY: libFuzzer: [a-z -]+" \
+            fuzz.log | head -20 || true
+
+          # Inputs saved by earlier runs would change the search, so it starts from none.
+          printf 'Find the input at commit %s with:\n' "$GITHUB_SHA"
+          printf 'make fuzz FUZZ=%s FUZZ_SECONDS=%s FUZZ_SEED=%s FUZZ_CORPUS="$(mktemp -d)"\n' \
+            "$TARGET" "$SECONDS_EACH" "$seed"
+
+          exit 1

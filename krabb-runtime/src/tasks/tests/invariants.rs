@@ -44,6 +44,7 @@ enum Event {
     CancelConversation,
     InterruptForeground,
     PromoteForeground,
+    EndOrphans,
     Prepare,
     Reject,
     Receive(operation::State),
@@ -57,7 +58,7 @@ enum Event {
     Restart,
 }
 
-const EVENTS: [Event; 46] = [
+const EVENTS: [Event; 47] = [
     Event::Control(Action::Pause),
     Event::Control(Action::Resume),
     Event::Control(Action::Resume),
@@ -90,6 +91,7 @@ const EVENTS: [Event; 46] = [
     Event::CancelConversation,
     Event::InterruptForeground,
     Event::PromoteForeground,
+    Event::EndOrphans,
     Event::Prepare,
     Event::Reject,
     Event::Receive(operation::State::Running),
@@ -233,6 +235,7 @@ fn apply(store: &mut state::Store, id: &str, event: Event, name: &str) -> std::i
         Event::InterruptForeground => store.interrupt_foreground(&task.origin.session),
         Event::PromoteForeground if !task.foreground => Ok(()),
         Event::PromoteForeground => store.promote_foreground(&run, "Continue in the background."),
+        Event::EndOrphans => store.end_orphaned_schedule_runs(&[]).map(drop),
 
         Event::Prepare => {
             let spec = super::operations::spec(true);
