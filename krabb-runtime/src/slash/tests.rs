@@ -138,6 +138,19 @@ async fn status_and_model_stay_scoped_to_the_conversation() {
     assert!(model(&fixture.host(), &caller, "list").await.unwrap().contains("not running"));
 }
 
+#[tokio::test]
+async fn a_new_chat_without_room_is_told_so_when_it_switches_the_model() {
+    let fixture = Fixture::new("slash-crowded");
+
+    for index in 0..state::LIMIT {
+        fixture.conversation(&format!("telegram-other-{index}"), 1);
+    }
+
+    let reply = model_change(&fixture, &caller("telegram-7", Origin::Text), "gpt-test").await;
+
+    assert!(reply.contains("no room"), "{reply}");
+}
+
 async fn model_change(fixture: &Fixture, caller: &Caller<'_>, name: &str) -> String {
     model(&fixture.host(), caller, name).await.unwrap()
 }

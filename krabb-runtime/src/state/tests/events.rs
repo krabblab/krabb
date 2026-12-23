@@ -154,3 +154,38 @@ fn keeps_new_seen_keys_when_trimming_by_age() {
     assert!(!store.known("telegram", "00001"));
     assert!(store.known("telegram", "09999"));
 }
+
+#[test]
+fn a_deferred_event_waits_only_while_its_chat_finds_no_room() {
+    let mut store = Store::default();
+
+    for (id, chat) in [("new", 8), ("known", 7)] {
+        let event = serde_json::json!({"id": id, "chat": chat});
+
+        store.defer_event("telegram", event).unwrap();
+    }
+
+    let next = |store: &Store| store.deferred_event("telegram").unwrap()["id"].clone();
+
+    store.ensure_channel("telegram-7", "model").unwrap();
+
+    for index in 2..super::super::LIMIT {
+        store.ensure_channel(&format!("telegram-other-{index}"), "model").unwrap();
+    }
+
+    assert_eq!(next(&store), "new");
+
+    store.ensure_channel("telegram-last", "model").unwrap();
+
+    assert_eq!(next(&store), "known");
+
+    store.sessions.remove("telegram-last");
+
+    assert_eq!(next(&store), "new");
+
+    // A later message of the same chat may have taken the free place first.
+    store.ensure_channel("telegram-8", "model").unwrap();
+
+    assert!(store.full());
+    assert_eq!(next(&store), "new");
+}
