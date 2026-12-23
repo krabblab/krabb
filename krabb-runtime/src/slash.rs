@@ -1105,7 +1105,8 @@ fn session(
     let mut store = host.sessions.lock().map_err(|_| state::POISONED)?;
     let current = store.sessions.get(caller.session);
     let working = current.is_some_and(|session| session.status == "working");
-    let ending = current.is_some_and(|session| session.inflight.is_some());
+    let ending =
+        current.is_some_and(|session| session.inflight.is_some() || session.reservation_active);
     let count = current.map_or(0, |session| session.conversation().count());
 
     match action {
