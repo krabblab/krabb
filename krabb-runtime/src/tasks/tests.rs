@@ -719,7 +719,7 @@ fn live_client_permission_revocation_blocks_a_captured_task() {
 }
 
 #[test]
-fn approval_off_lets_only_a_remote_client_run_turns_with_tools() {
+fn approval_off_runs_only_the_foreground_turns_of_a_remote_client() {
     let mut fixture = Fixture::new(Principal::Client("partner".into()));
 
     let client = fixture.context.config.clients.get_mut("partner").unwrap();
@@ -727,14 +727,22 @@ fn approval_off_lets_only_a_remote_client_run_turns_with_tools() {
     client.tools = Some(true);
     client.token = Some("hash".into());
 
-    let mut task = fixture.context.sessions.lock().unwrap().tasks[&fixture.id].clone();
+    let mut turn = fixture.context.sessions.lock().unwrap().tasks[&fixture.id].clone();
 
-    task.tools = true;
+    turn.tools = true;
+    turn.foreground = true;
 
-    let validate =
-        |config: &Config| super::policy::validate(&task, config, &fixture.context.plugins.clients);
+    let mut background = turn.clone();
 
-    validate(&fixture.context.config).unwrap();
+    background.foreground = false;
+
+    let refused = |task: &state::Task, config: &Config| {
+        super::policy::validate(task, config, &fixture.context.plugins.clients)
+            .is_err_and(|error| error.to_string().contains("approval policy"))
+    };
+
+    assert!(!refused(&turn, &fixture.context.config));
+    assert!(refused(&background, &fixture.context.config));
 
     let mut local = fixture.context.config.clone();
     let client = local.clients.get_mut("partner").unwrap();
@@ -742,7 +750,7 @@ fn approval_off_lets_only_a_remote_client_run_turns_with_tools() {
     client.token = None;
     client.approval = Some("off".into());
 
-    assert!(validate(&local).unwrap_err().to_string().contains("approval policy"));
+    assert!(refused(&turn, &local));
 }
 
 #[test]
