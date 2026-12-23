@@ -1,0 +1,52 @@
+---
+import Pinch from '../components/pinch/Pinch.astro';
+import Page from '../layouts/Page.astro';
+
+const seo = {
+    title: 'Krabb Kloud',
+    description: 'Your own Krabb, running day and night. Krabb Kloud is not open yet, and Krabb itself is free to run yourself.',
+    path: '/cloud/',
+
+    // Remove once the page explains the offer.
+    noindex: true,
+};
+---
+<Page seo={seo} compactFooter>
+    <section class="wrap cloud">
+        <Pinch pose="working" size={256} />
+        <h1 class="display enter title">Krabb Kloud Is Not Open Yet.</h1>
+        <p class="enter enter-1 line">We are still building it. Krabb itself is free, and you can run it yourself today.</p>
+        <div class="enter enter-2 actions">
+            <a href="/docs/installation/" class="btn btn-primary">Run Krabb Yourself</a>
+        </div>
+    </section>
+</Page>
+
+<style>
+    .cloud {
+        padding-block: 4.5rem 7rem;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 1.375rem;
+        text-align: center;
+    }
+
+    .title {
+        font-size: clamp(2.5rem, 5vw, 4.5rem);
+        line-height: .95;
+    }
+
+    .line {
+        font-size: 1.1875rem;
+        line-height: 1.6;
+        max-width: 35rem;
+    }
+
+    .actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: .75rem;
+    }
+</style>

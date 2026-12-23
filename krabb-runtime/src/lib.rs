@@ -201,7 +201,7 @@ pub(crate) use completion::{
 
 #[cfg(test)]
 pub(crate) use config::setting_value;
-pub(crate) use config::{config_command, save_setting};
+pub(crate) use config::{clear_setting, config_command, save_setting};
 
 pub(crate) use diagnostics::{
     acts, conclude, diagnostic, format_cli_error, sentence, toml_position,
@@ -240,6 +240,7 @@ pub(crate) use restart::{home_service, restart_service, serves, service_managed}
 
 mod autoupdate;
 mod schema;
+mod search;
 mod selection;
 mod service;
 mod settings;

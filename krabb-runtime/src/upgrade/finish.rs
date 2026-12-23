@@ -255,6 +255,14 @@ pub(super) fn plugins(
         let id = &artifact.id;
         let reason = sentence(error.to_string());
 
+        // Refused before the service starts, so the outgoing host restores an idle home.
+        if plan.exact {
+            return Err(format!(
+                "Plugin {id} could not move to the version the lockfile names: {reason}"
+            )
+            .into());
+        }
+
         // The version already installed stays when it still loads, so one plugin's broken
         // release costs only its own update.
         let Some(previous) = installed.plugins.get(id).filter(|entry| loads(root, id, entry))

@@ -23,6 +23,8 @@ use tracing_subscriber::{
     util::SubscriberInitExt,
 };
 
+pub mod crash;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Command { verbosity: Verbosity, json: bool },
@@ -233,6 +235,11 @@ fn initialize_with_command_log_enabled(mode: Mode, capture: bool) -> Option<Path
     };
 
     let command_path = writer.command_path.clone();
+
+    // Unit tests panic on purpose, and share the real home.
+    if !cfg!(test) {
+        crash::install(writer.directory.join("crashes"));
+    }
 
     let file_layer = match settings.format {
         Format::Text => tracing_subscriber::fmt::layer()
@@ -451,6 +458,7 @@ where
     F: Future<Output = Result<(), E>>,
     E: std::fmt::Display,
 {
+    crash::name(id);
     initialize(Mode::Plugin);
     tracing::info!(plugin = id, "Plugin process started.");
 

@@ -67,6 +67,7 @@ export const site = {
                 { label: 'Blog', href: '/blog/' },
                 { label: 'Releases', href: `${repo}/releases` },
                 { label: 'Roadmap', href: '/roadmap/' },
+                { label: 'Compatibility', href: '/compatibility/' },
             ],
         },
         {

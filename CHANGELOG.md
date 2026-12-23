@@ -15,6 +15,13 @@ Semantic Versioning.
 - Talk to Krabb on LINE, in private chats and groups.
 - Run Krabb with Docker, Podman, Compose, or Kubernetes from the official image.
 - Install Krabb with Homebrew, Scoop, winget, the AUR, Nix, Cargo, or a `.deb` or `.rpm`.
+- Move several machines to the same Krabb and plugin versions with a lockfile.
+- Check which workflow and commit built a release file with `gh attestation verify`.
+- Each release lists every dependency it is built from, in CycloneDX format.
+- Change the model, provider, access, and channels from the TUI with `/settings`.
+- Find past messages with `krabb session search`, or `/search` in the TUI, which opens them in place.
+- A new Krabb lists what is left to set up in the TUI, and `/setup` shows it any time.
+- Internal errors leave a crash report on your computer, without your data and never sent.
 - Build main or next from your own fork or mirror, and keep updating from it.
 
 ### Changed
@@ -30,6 +37,18 @@ Semantic Versioning.
 - Stopping the service lets Krabb finish its work and stop its plugins, instead of ending it at once.
 - Scheduled runs recall their conversation's memory and start their provider when needed.
 - Uninstalling a scheduler ends its runs in flight, so their conversation can be deleted.
+- An update that runs out of disk space while migrating says to free some, after rolling back.
+- Uninstalling never deletes a folder whose path climbs out of the Krabb home with `..`.
+- A file patch can no longer change files that the path check did not see, by hiding them behind a damaged hunk line.
+- A typed terminal command is refused when its sandbox cannot be built, instead of running without one.
+- Messages Krabb sends to Discord no longer ping `@everyone`, roles, or members.
+- File search passes over files and folders it may not open, instead of failing.
+- Deleting a conversation no longer makes everything else wait while Git removes its worktree.
+- A release check whose result cannot be saved waits before the next one, instead of repeating every minute.
+- Krabb hears its name in a group in any script and case, not only in English.
+- Git shows file names in any language to the agent, instead of numeric codes.
+- A refused `sudo` password is recognized when the system is not in English.
+- The Windows service keeps its settings when Windows is not in English.
 - Cancelling a conversation whose task waits for an approval works, and no longer keeps Krabb from starting.
 - A task whose approval nobody answered in time waits for the decision, instead of getting stuck.
 

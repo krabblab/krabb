@@ -185,7 +185,7 @@ KRABB_HOME/
       conversations/<session>/   # private history, memory, structured records
   run/                           # daemon.lock, ipc.token, ipc.port
   cache/                         # disposable files only
-  logs/                          # daily diagnostics, debug/, schedules/
+  logs/                          # daily diagnostics, debug/, schedules/, crashes/
   workspace/                     # ordinary user/agent content and attachments/
   worktrees/<session>/           # private content, attachments/, Git .git pointer
 ```

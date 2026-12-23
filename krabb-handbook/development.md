@@ -78,8 +78,11 @@ seed, since its logs are public.
   tests, coverage, and plugin integrations run for those alone.
 - Changes to only documentation or assets skip the Rust jobs.
 - Shared files such as `Cargo.lock`, workflows, and scripts select every package.
-- Pushes to `main` and manual runs always test everything before a release.
-- Plugin integrations run on Linux, macOS, and Windows for the plugins a change touches.
+- Pull requests run on Linux alone, because macOS and Windows runners can keep them waiting for
+  hours. Pushes to `main` and `next` and manual runs test everything on all six targets, and a
+  release waits for that run on `main`.
+- Start the Main workflow on the branch of a change that depends on the platform, before it merges.
+- Plugin integrations run for the plugins a change touches, and on every system after the merge.
 
 ### Testing Workflows Locally
 

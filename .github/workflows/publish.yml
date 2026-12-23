@@ -53,24 +53,35 @@ jobs:
     runs-on: ubuntu-latest
 
     permissions:
+      attestations: write
       contents: read
+      id-token: write
       packages: write
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
         with:
           persist-credentials: false
 
       - if: inputs.plugins != ''
         name: Download Archives
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
 
         with:
           pattern: krabb-release-*
           path: dist
           merge-multiple: true
+
+      # GitHub signs which workflow and commit built each archive, without a key to keep. It runs
+      # first, so no plugin is published without its provenance.
+      - if: inputs.plugins != ''
+        name: Attest The Plugins
+        uses: actions/attest@v4
+
+        with:
+          subject-path: dist/krabb-plugin-*
 
       - name: Install ORAS
         uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
@@ -99,18 +110,20 @@ jobs:
     runs-on: ubuntu-latest
 
     permissions:
+      attestations: write
       contents: write
+      id-token: write
 
     steps:
       - name: Download Release Notes
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
 
         with:
           name: krabb-notes
           path: notes
 
       - name: Download Archives
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
 
         with:
           pattern: krabb-release-*
@@ -130,17 +143,18 @@ jobs:
           cp dist/*/krabb-v"$KRABB_VERSION"-* dist/*/krabb-core-v"$KRABB_VERSION"-* release/
           cp dist/krabb-release-installers/{install,uninstall}.{sh,ps1} release/
           cp dist/krabb-release-installers/{compose.yaml,krabb.container} release/
+          cp dist/krabb-release-installers/krabb-v"$KRABB_VERSION"-dependencies.cdx.json release/
           cat dist/*/SHA256SUMS | sort -k 2 > release/SHA256SUMS
-          test "$(find release -name 'krabb-v*' | wc -l)" -eq "$targets"
+          test "$(find release -name 'krabb-v*' ! -name '*.json' | wc -l)" -eq "$targets"
           test "$(find release -name 'krabb-core-*' | wc -l)" -eq "$targets"
-          test "$(wc -l < release/SHA256SUMS)" -eq "$((2 * targets + 6))"
+          test "$(wc -l < release/SHA256SUMS)" -eq "$((2 * targets + 7))"
           grep -qxF "stamp='$KRABB_VERSION'" release/install.sh
           grep -qxF "\$stamp = \"$KRABB_VERSION\"" release/install.ps1
           (cd release && sha256sum --check --strict SHA256SUMS)
 
       - if: ${{ !inputs.prerelease }}
         name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
         with:
           persist-credentials: false
@@ -169,6 +183,22 @@ jobs:
           sort -k 2 -o release/SHA256SUMS release/SHA256SUMS
           mv packages/* release/
           (cd release && sha256sum --check --strict SHA256SUMS)
+
+      - name: Attest The Release
+        uses: actions/attest@v4
+
+        with:
+          subject-path: release/*
+
+      # Ties the inventory to the archives it describes.
+      - name: Attest The Dependency Inventory
+        uses: actions/attest@v4
+
+        with:
+          subject-path: |
+            release/krabb-v*.tar.gz
+            release/krabb-v*.zip
+          sbom-path: release/krabb-v${{ inputs.version }}-dependencies.cdx.json
 
       # The release stays a draft until every file is attached, so installers that read the
       # latest release never see it half uploaded.

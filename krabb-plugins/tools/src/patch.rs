@@ -3,19 +3,28 @@
 use super::*;
 
 /// The old and new line counts of a hunk header such as `@@ -3,2 +3 @@`, where a missing count
-/// is one line.
+/// is one line. Only the exact form Git reads counts: Git skips any other line, so what follows
+/// it would be a file header to Git while it was content here.
 pub(super) fn hunk(line: &str) -> Option<(usize, usize)> {
-    let mut ranges = line.strip_prefix("@@ -")?.split(' ');
+    let (old, rest) = line.strip_prefix("@@ -")?.split_once(" +")?;
+    let (new, _) = rest.split_once(" @@")?;
 
-    let count = |range: &str| match range.split_once(',') {
-        Some((_, count)) => count.parse().ok(),
-        None => range.parse::<usize>().ok().map(|_| 1),
+    Some((count(old)?, count(new)?))
+}
+
+/// The line count of one side of a hunk header, written `start` or `start,count`.
+fn count(range: &str) -> Option<usize> {
+    // A number parser alone would also take a sign, which Git does not.
+    let number = |text: &str| {
+        let digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+
+        digits.then(|| text.parse::<usize>().ok()).flatten()
     };
 
-    let old = count(ranges.next()?)?;
-    let new = count(ranges.next()?.strip_prefix('+')?)?;
-
-    Some((old, new))
+    match range.split_once(',') {
+        Some((start, count)) => number(start).and(number(count)),
+        None => number(range).map(|_| 1),
+    }
 }
 
 /// What a hunk's body still holds after LINE, or none when its counts do not allow LINE, which
@@ -37,6 +46,20 @@ pub(super) const PATCH_MOVES: [&str; 6] =
 /// The patch header lines that carry a file's mode.
 pub(super) const PATCH_MODES: [&str; 4] =
     ["new file mode ", "deleted file mode ", "new mode ", "old mode "];
+
+/// NAME when it holds no space of any kind. Git reads a name with spaces whole, so checking
+/// only its first word would check another path than the one Git writes.
+fn plain(name: &str) -> krabb_core::Result<&str> {
+    if name.is_empty() || name.contains(char::is_whitespace) {
+        return Err(spaced());
+    }
+
+    Ok(name)
+}
+
+fn spaced() -> krabb_core::Error {
+    denied("Patch file names must not contain spaces")
+}
 
 #[cfg(test)]
 pub(super) fn patch_paths(policy: &Policy, text: &str) -> krabb_core::Result<()> {
@@ -86,17 +109,19 @@ pub(super) fn patch_paths_at(
 
             let mut parts = value.split_whitespace();
 
-            if let (Some(from), Some(to)) = (parts.next(), parts.next()) {
-                paths.extend([(from, true), (to, true)]);
-            }
+            let (Some(from), Some(to), None) = (parts.next(), parts.next(), parts.next()) else {
+                return Err(spaced());
+            };
+
+            paths.extend([(from, true), (to, true)]);
         } else if let Some(value) = line.strip_prefix("--- ").or_else(|| line.strip_prefix("+++ "))
-            && let Some(path) = value.split_whitespace().next()
         {
-            paths.push((path, true));
+            // A date after the name is refused with it: where Git ends the name then depends on
+            // what the date looks like.
+            paths.push((plain(value)?, true));
         } else if let Some(value) = PATCH_MOVES.iter().find_map(|prefix| line.strip_prefix(prefix))
-            && let Some(path) = value.split_whitespace().next()
         {
-            paths.push((path, false));
+            paths.push((plain(value)?, false));
         }
     }
 

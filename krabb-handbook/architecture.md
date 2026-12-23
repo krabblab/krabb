@@ -143,6 +143,9 @@ Plugin onboarding is host-owned.
 
 The TUI is a terminal client, not a second agent runtime.
 
+- `settings.read` reports the saved provider, model, access, and channels, what they may change
+  to, and the setup steps left. `settings.write` checks and saves one of them. A secret is
+  reported only as set or not set, and neither method accepts one.
 - It submits turns over authenticated local IPC. The daemon selects the model plugin, applies
   tool and approval policy, runs tools, and saves every interaction.
 - Terminal rendering, the typewriter reveal, and scroll state stay inside the TUI plugin.

@@ -18,6 +18,9 @@ pub(super) fn git_command(
     process.arg(format!("core.hooksPath={DISABLED_HOOKS}"));
     process.args(["-c", "core.fsmonitor=false", "-c", "diff.external="]);
 
+    // Git writes a name outside ASCII as octal escapes, which no other tool finds a file by.
+    process.args(["-c", "core.quotePath=false"]);
+
     if args.first().is_some_and(|argument| argument == "diff") {
         process.arg("diff").args(["--no-ext-diff", "--no-textconv"]).args(&args[1..]);
     } else {

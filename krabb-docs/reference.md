@@ -596,6 +596,8 @@ krabb update [OPTIONS] [VERSION]
 | `--rollback` | Restore the retained recovery point. |
 | `--stable` | Follow stable releases from now on, moving when one is newer. |
 | `--unstable` | Follow the newest release, release candidate or stable, from now on. |
+| `--lockfile <FILE>` | Install exactly the Krabb and official plugin versions a lockfile names. |
+| `--write-lockfile <FILE>` | Write the installed Krabb and official plugin versions to a lockfile. |
 | `-y, --yes` | Apply without a confirmation prompt. |
 | `--check` | Look for a newer release without installing it. |
 | `--pause` | Pause scheduled updates until --resume. |
@@ -788,6 +790,18 @@ krabb session list [OPTIONS] [PAGE]
 | `<PAGE>` | Page number to display. |
 | `--json` | Print every page as JSON. |
 
+### `krabb session search`
+
+Find past messages by the words in them.
+
+```text
+krabb session search [OPTIONS] <WORDS>...
+```
+
+| Argument | Description |
+| --- | --- |
+| `<WORDS>` | Words the message must contain. |
+
 ### `krabb session show`
 
 Show a session transcript and metadata.
@@ -799,6 +813,7 @@ krabb session show [OPTIONS] <ID>
 | Argument | Description |
 | --- | --- |
 | `<ID>` | Session ID, as `krabb session list` shows it. |
+| `--message <MESSAGE>` | Show only this message and the few around it, as `krabb session search` finds it. |
 
 ### `krabb session fork`
 

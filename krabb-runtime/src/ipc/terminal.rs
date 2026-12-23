@@ -123,15 +123,22 @@ pub(super) async fn session_command(
                 })
         } else if shell {
             let (notices, mut receiver) = tokio::sync::mpsc::channel(8);
-            let confinement = terminal_confinement(state, &grant, workspace)?;
-            let command_task = run_terminal_command(
-                &command,
-                workspace,
-                confinement.as_ref(),
-                notices,
-                Arc::clone(&cancel),
-                tokio::time::Instant::now() + crate::TURN_LIMIT,
-            );
+            let confinement = terminal_confinement(state, &grant, workspace).map_err(|error| {
+                io::Error::new(error.kind(), format!("its sandbox could not be set up: {error}"))
+            });
+
+            let command_task = async {
+                run_terminal_command(
+                    &command,
+                    workspace,
+                    // A sandbox that cannot be built is told like any other failed command.
+                    confinement?.as_ref(),
+                    notices,
+                    Arc::clone(&cancel),
+                    tokio::time::Instant::now() + crate::TURN_LIMIT,
+                )
+                .await
+            };
 
             tokio::pin!(command_task);
             let text = loop {
@@ -525,7 +532,9 @@ pub(super) fn contained_text(value: &Value) -> String {
 
 /// The sandbox a typed command under GRANT runs in: the same folders a `shell_run` call from
 /// that client reaches, or none when the machine has no sandbox or the role runs unconfined.
-fn terminal_confinement(
+/// A folder that cannot be resolved is an error: running unconfined instead would widen the
+/// role's reach.
+pub(super) fn terminal_confinement(
     state: &State,
     grant: &crate::access::Grant,
     workspace: &Path,
@@ -535,7 +544,7 @@ fn terminal_confinement(
     let home = crate::access::files::user_home();
 
     match krabb_process::roots(level, workspace, home.as_deref()) {
-        Some(roots) if krabb_process::supports(&roots) => {
+        Some(roots) if krabb_process::Mechanism::current().is_some() => {
             let hidden = crate::access::files::hidden(&state.home);
 
             #[cfg(windows)]

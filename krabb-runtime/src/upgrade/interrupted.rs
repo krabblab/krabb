@@ -40,11 +40,15 @@ pub(crate) struct Outcome {
     /// Whether recovery put the previous binaries and home back.
     #[serde(default)]
     pub restored: bool,
+    /// Whether the update had finished; missing from records of older releases, whose updates
+    /// always changed the version.
+    #[serde(default)]
+    pub finished: Option<bool>,
 }
 
 impl Outcome {
     pub fn finished(&self) -> bool {
-        self.kept == self.to
+        self.finished.unwrap_or(self.kept == self.to)
     }
 
     /// One sentence for the terminal, said once when recovery runs.
@@ -207,11 +211,11 @@ pub(super) async fn recover_locked(
             let outcome = if finish::reported(&staged) {
                 snapshot::accept(root, &mut point)?;
 
-                outcome_of(&point.from, &point.to, &point.to, false)
+                outcome_of(&point.from, &point.to, &point.to, End::Finished)
             } else {
                 snapshot::restore_with(root, &point, service, true, manages, false).await?;
 
-                outcome_of(&point.from, &point.to, &point.from, true)
+                outcome_of(&point.from, &point.to, &point.from, End::Restored)
             };
 
             // The staged release is only needed while the update runs, so failing to remove it
@@ -228,7 +232,7 @@ pub(super) async fn recover_locked(
             Some(intent) => {
                 let starts = manages && intent.service;
 
-                (outcome_of(&intent.from, &intent.to, version, false), starts)
+                (outcome_of(&intent.from, &intent.to, version, End::Unchanged), starts)
             }
 
             None => return Ok(None),
@@ -293,8 +297,24 @@ fn automatic(point: &snapshot::Point, version: &str) -> bool {
     versions && installed && binaries && home
 }
 
-fn outcome_of(from: &str, to: &str, kept: &str, restored: bool) -> Outcome {
-    Outcome { from: from.into(), to: to.into(), kept: kept.into(), at: unix_seconds(), restored }
+/// How recovery left the installation. The versions alone cannot tell, since a lockfile can move
+/// only the plugins.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum End {
+    Finished,
+    Restored,
+    Unchanged,
+}
+
+fn outcome_of(from: &str, to: &str, kept: &str, end: End) -> Outcome {
+    Outcome {
+        from: from.into(),
+        to: to.into(),
+        kept: kept.into(),
+        at: unix_seconds(),
+        restored: end == End::Restored,
+        finished: Some(end == End::Finished),
+    }
 }
 
 /// Starts the installed service unless it already runs; a missing definition needs nothing.

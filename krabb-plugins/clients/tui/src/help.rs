@@ -61,6 +61,10 @@ pub(super) fn command_help(home: &str, has_model: bool, daemon: bool) -> String 
         ("/workspace <path>", "Set this session's workspace folder."),
         ("/workspace reset", "Use the default workspace folder again."),
         ("/clear", "Clear this session's conversation."),
+        ("/settings", "Change the model, access, and channels."),
+        ("/settings help", "Show every settings command."),
+        ("/setup", "Show what is left to set up."),
+        ("/setup hide", "Hide the setup list in empty conversations."),
         ("/statusline", "Choose the statusline details."),
         ("/statusline reset", "Restore the default statusline."),
         ("/animation", "Show the typewriter animation setting."),
@@ -151,6 +155,7 @@ pub(super) fn session_help() -> String {
     let commands = [
         ("/session help", "Show these commands."),
         ("/session list [page]", "List sessions, 10 per page, active first, then recent."),
+        ("/search <words>", "Find past messages and open one."),
         ("/session create <id>", "Create and switch to a session."),
         ("/session switch <id>", "Switch to a saved session."),
         ("/session rename <new-id>", "Rename the active session."),
