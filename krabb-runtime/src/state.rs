@@ -18,6 +18,8 @@ pub(crate) use tasks::{
 };
 
 pub(crate) use tasks::Approval;
+#[cfg(all(test, unix))]
+pub(crate) use tasks::LIMIT as TASK_LIMIT;
 
 pub use runs::{Receipt, Run, Target};
 
