@@ -485,7 +485,19 @@ fn loads(single: &krabb_core::command::Parse) -> bool {
         None => local(arg),
     };
 
-    args.any(|arg| unbound(arg) || value(arg) || unknown(arg))
+    args.any(|arg| unbound(arg) || value(arg) || unknown(arg)) || expands(single)
+}
+
+/// Whether the shell may turn a word into something else before the manager reads it. A
+/// wildcard can match a file named like an option, and a variable can hold one.
+fn expands(single: &krabb_core::command::Parse) -> bool {
+    use krabb_core::command::Reason;
+
+    single
+        .verdict()
+        .reasons
+        .iter()
+        .any(|reason| matches!(reason, Reason::Wildcard(_) | Reason::Pattern(_) | Reason::Variable))
 }
 
 /// The options of a package manager that cannot make it load code, by their exact spelling.
@@ -515,7 +527,7 @@ impl Known {
 const KNOWN: [Known; 4] = [
     Known {
         managers: &["apt", "apt-get"],
-        letters: "yqVfmud",
+        letters: "yqVfmudsa",
         exact: &[
             "-t",
             "--target-release",
@@ -542,6 +554,12 @@ const KNOWN: [Known; 4] = [
             "--upgradable",
             "--upgradeable",
             "--all-versions",
+            "--allow-downgrades",
+            "--allow-change-held-packages",
+            "--allow-releaseinfo-change",
+            "--dry-run",
+            "--simulate",
+            "--no-remove",
         ],
     },
     Known {
@@ -561,11 +579,16 @@ const KNOWN: [Known; 4] = [
             "--installed",
             "--available",
             "--upgrades",
+            "--all",
+            "--enablerepo",
+            "--disablerepo",
+            "--exclude",
+            "--nodocs",
         ],
     },
     Known {
         managers: &["pacman"],
-        letters: "SRQUyuswncqvi",
+        letters: "SRQyuswncqvidemtlo",
         exact: &[
             "--sync",
             "--remove",
@@ -586,7 +609,7 @@ const KNOWN: [Known; 4] = [
     },
     Known {
         managers: &["zypper"],
-        letters: "nqvyl",
+        letters: "nqvylift",
         exact: &[
             "--non-interactive",
             "--quiet",
@@ -594,6 +617,11 @@ const KNOWN: [Known; 4] = [
             "--no-confirm",
             "--no-recommends",
             "--auto-agree-with-licenses",
+            "--type",
+            "--force",
+            "--dry-run",
+            "--allow-downgrade",
+            "--allow-vendor-change",
         ],
     },
 ];

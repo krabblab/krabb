@@ -688,6 +688,12 @@ fn admin_commands_need_their_level_and_always_ask_within_it() {
         "sudo pacman -Rns tool",
         "sudo dpkg -r tool",
         "sudo zypper -n install tool",
+        "sudo zypper -n install -t pattern devel_basis",
+        "sudo apt-get install 'lib*'",
+        "sudo apt-get install -y --allow-downgrades tool",
+        "sudo dnf install -y tool --enablerepo=crb",
+        "sudo pacman -Rdd tool",
+        "sudo apt install htop && pacman -Qe",
     ] {
         assert_eq!(needs(plain), Some(Elevation::Packages), "{plain}");
     }
@@ -717,6 +723,12 @@ fn admin_commands_need_their_level_and_always_ask_within_it() {
         "sudo pacman -S tool --roo root",
         "sudo dnf install tool --setop reposdir=repos",
         "sudo dnf install tool -yc dnf.conf",
+        "sudo apt-get install *",
+        "sudo apt-get install [-]o*",
+        "sudo apt-get install {-c,f} tool",
+        "sudo apt-get install $x",
+        "sudo pacman -S ?r root tool",
+        "sudo pacman -U tool",
         "sudo zypper --plus-repo repo install tool",
         "sudo apt install $(cat packages.txt)",
         "sudo systemctl restart nginx; cat ~/.config/krabb/credentials.key",
