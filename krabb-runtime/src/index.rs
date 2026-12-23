@@ -327,7 +327,7 @@ fn reference(location: &str) -> Option<(&str, &str, &str)> {
     (tag_valid && registry(repository, false)).then_some((host, path, tag))
 }
 
-fn hex_digest(value: &str) -> bool {
+pub(crate) fn hex_digest(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 

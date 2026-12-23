@@ -596,6 +596,8 @@ krabb update [OPTIONS] [VERSION]
 | `--rollback` | Restore the retained recovery point. |
 | `--stable` | Follow stable releases from now on, moving when one is newer. |
 | `--unstable` | Follow the newest release, release candidate or stable, from now on. |
+| `--lockfile <FILE>` | Install exactly the Krabb and official plugin versions a lockfile names. |
+| `--write-lockfile <FILE>` | Write the installed Krabb and official plugin versions to a lockfile. |
 | `-y, --yes` | Apply without a confirmation prompt. |
 | `--check` | Look for a newer release without installing it. |
 | `--pause` | Pause scheduled updates until --resume. |
