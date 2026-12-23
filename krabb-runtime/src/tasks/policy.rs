@@ -14,7 +14,12 @@ pub(super) fn validate(
     let principal = task.origin.source();
     let approval = sharing::approval(config, &principal, config.approval_mode());
 
-    if !approval.enabled() && (!task.foreground || task.tools || task.shell) {
+    // Off is a remote client's default: its turns run, and each tool that changes anything is
+    // refused where it is called. Everywhere else, off withdraws the work itself.
+    let remote = matches!(&principal, sharing::Principal::Client(id)
+        if config.clients.get(id).is_some_and(|policy| policy.token.is_some()));
+
+    if !approval.enabled() && !remote && (!task.foreground || task.tools || task.shell) {
         return Err(crate::failure::blocked(
             "The originating approval policy no longer permits background work.",
         ));

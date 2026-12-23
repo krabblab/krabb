@@ -719,6 +719,33 @@ fn live_client_permission_revocation_blocks_a_captured_task() {
 }
 
 #[test]
+fn approval_off_lets_only_a_remote_client_run_turns_with_tools() {
+    let mut fixture = Fixture::new(Principal::Client("partner".into()));
+
+    let client = fixture.context.config.clients.get_mut("partner").unwrap();
+
+    client.tools = Some(true);
+    client.token = Some("hash".into());
+
+    let mut task = fixture.context.sessions.lock().unwrap().tasks[&fixture.id].clone();
+
+    task.tools = true;
+
+    let validate =
+        |config: &Config| super::policy::validate(&task, config, &fixture.context.plugins.clients);
+
+    validate(&fixture.context.config).unwrap();
+
+    let mut local = fixture.context.config.clone();
+    let client = local.clients.get_mut("partner").unwrap();
+
+    client.token = None;
+    client.approval = Some("off".into());
+
+    assert!(validate(&local).unwrap_err().to_string().contains("approval policy"));
+}
+
+#[test]
 fn failed_notification_commit_preserves_the_report_and_retries_once() {
     let fixture = Fixture::new(Principal::Channel("telegram".into()));
     let mut store = fixture.context.sessions.lock().unwrap();

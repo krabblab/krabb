@@ -30,9 +30,13 @@ impl Limiter {
         if windows.len() >= ADDRESSES && !windows.contains_key(&peer) {
             windows.retain(|_, (start, _)| now.duration_since(*start) < WINDOW);
 
-            // A flood of new addresses waits for older windows to end, so memory stays bounded.
-            if windows.len() >= ADDRESSES {
-                return false;
+            // A flood of new addresses pushes out the oldest window, so memory stays bounded and
+            // the flood never locks out an address that did not take part.
+            if windows.len() >= ADDRESSES
+                && let Some(oldest) =
+                    windows.iter().min_by_key(|(_, (start, _))| *start).map(|(peer, _)| *peer)
+            {
+                windows.remove(&oldest);
             }
         }
 
@@ -68,17 +72,24 @@ mod tests {
     }
 
     #[test]
-    fn remembers_a_bounded_number_of_addresses() {
+    fn a_flood_of_addresses_stays_bounded_and_locks_nobody_out() {
         let limiter = Limiter::new(1);
-        let now = Instant::now();
+        let start = Instant::now();
+        let address = |index: usize| IpAddr::from(u32::try_from(index).unwrap().to_be_bytes());
+        let visitor = IpAddr::from([255, 255, 255, 255]);
 
         for index in 0..ADDRESSES {
-            let octets = u32::try_from(index).unwrap().to_be_bytes();
+            let now = start + Duration::from_millis(index as u64);
 
-            assert!(limiter.allow(IpAddr::from(octets), now));
+            assert!(limiter.allow(address(index), now));
         }
 
-        assert!(!limiter.allow(IpAddr::from([255, 255, 255, 255]), now));
-        assert!(limiter.allow(IpAddr::from([255, 255, 255, 255]), now + WINDOW));
+        let now = start + Duration::from_millis(ADDRESSES as u64);
+
+        assert!(limiter.allow(visitor, now));
+        assert!(!limiter.allow(visitor, now));
+        assert!(!limiter.allow(address(ADDRESSES - 1), now));
+
+        assert_eq!(limiter.windows.lock().unwrap().len(), ADDRESSES);
     }
 }
