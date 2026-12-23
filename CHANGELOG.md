@@ -21,6 +21,7 @@ Semantic Versioning.
 - Cancelling a conversation whose task waits for an approval works, and no longer keeps Krabb from starting.
 - A task whose approval nobody answered in time waits for the decision, instead of getting stuck.
 - A scheduled run that worked no longer says "Scheduled task paused", and names its schedule.
+- A service command counts as a lookup only when its action is one, so `systemctl stop x status` asks like any other stop.
 
 ## [0.1.3] - 2026-12-21
 
