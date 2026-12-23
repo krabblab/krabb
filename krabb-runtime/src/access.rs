@@ -464,7 +464,7 @@ fn level(single: &krabb_core::command::Parse, elevated: bool) -> Option<Elevatio
 fn loads(single: &krabb_core::command::Parse) -> bool {
     let unbound = |arg: &String| {
         UNBOUND.iter().any(|option| arg == option || arg.starts_with(&format!("{option}=")))
-            || arg.starts_with("-o")
+            || ATTACHED.iter().any(|option| arg.starts_with(option) && !arg.starts_with("--"))
     };
 
     // Every argument counts, not only the names a manager's options leave, since an option
@@ -495,15 +495,25 @@ fn query(verdict: &krabb_core::command::Verdict) -> bool {
 }
 
 /// Package manager options that point it at other configuration, hooks, or roots.
-const UNBOUND: [&str; 16] = [
+const UNBOUND: [&str; 26] = [
     "--option",
     "--setopt",
     "-c",
     "--config",
     "--config-file",
     "--root",
+    "-r",
+    "-R",
     "--installroot",
+    "--sysroot",
     "--dbpath",
+    "-b",
+    "--hookdir",
+    "--gpgdir",
+    "--cachedir",
+    "--repofrompath",
+    "--plus-repo",
+    "-p",
     "-U",
     "-s",
     "--source",
@@ -513,6 +523,9 @@ const UNBOUND: [&str; 16] = [
     "--ia",
     "--override-arguments",
 ];
+
+/// Short options that take their value in the same word, such as `-cFILE` or `-oNAME=VALUE`.
+const ATTACHED: [&str; 2] = ["-o", "-c"];
 
 /// Whether NAME is a package file on disk or a URL instead of a repository package.
 fn local(name: &str) -> bool {
