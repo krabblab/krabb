@@ -11,8 +11,17 @@ impl Store {
         self.seen.contains_key(&seen_key(channel, id))
     }
 
-    pub fn deferred_event(&self, channel: &str) -> Option<serde_json::Value> {
-        self.deferred.get(channel).and_then(|events| events.first()).cloned()
+    /// The oldest deferred event of CHANNEL that is not in WAITING.
+    pub fn deferred_event(
+        &self,
+        channel: &str,
+        waiting: &BTreeSet<String>,
+    ) -> Option<serde_json::Value> {
+        self.deferred
+            .get(channel)?
+            .iter()
+            .find(|event| crate::event_id(&event["id"]).is_none_or(|id| !waiting.contains(&id)))
+            .cloned()
     }
 
     pub fn has_deferred_event(&self, channel: &str, id: &str) -> bool {

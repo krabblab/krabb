@@ -103,7 +103,7 @@ for line in sys.stdin:
 
         assert_eq!(store.offset("telegram"), 4);
         assert_eq!(store.known("telegram", "7"), acknowledged);
-        assert_eq!(store.deferred_event("telegram"), Some(event.clone()));
+        assert_eq!(store.deferred_event("telegram", &Default::default()), Some(event.clone()));
         assert_eq!(store.deferred_acknowledged("telegram", "7"), acknowledged);
         assert_eq!(serde_json::to_value(&*store).unwrap(), before);
     }
@@ -145,7 +145,7 @@ for line in sys.stdin:
         assert!(store.known("other", "untouched"));
         assert_eq!(store.has_deferred_event("telegram", "7"), retained);
         assert_eq!(
-            store.deferred_event("telegram"),
+            store.deferred_event("telegram", &Default::default()),
             Some(if retained { event } else { following })
         );
 

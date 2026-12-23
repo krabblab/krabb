@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use super::*;
 
 #[test]
@@ -17,11 +19,11 @@ fn retains_deferred_events_across_offset_commits() {
 
     assert_eq!(recovered.offset("telegram"), 8);
     assert!(recovered.known("telegram", "7"));
-    assert_eq!(recovered.deferred_event("telegram"), Some(event));
+    assert_eq!(recovered.deferred_event("telegram", &Default::default()), Some(event));
 
     recovered.commit("telegram", "7", Some(8)).unwrap();
 
-    assert_eq!(Store::load(&path).unwrap().deferred_event("telegram"), None);
+    assert_eq!(Store::load(&path).unwrap().deferred_event("telegram", &Default::default()), None);
 
     let _ = std::fs::remove_dir_all(root);
 }
@@ -49,7 +51,7 @@ fn records_deferred_acknowledgements_until_the_event_is_committed() {
     let recovered = Store::load(&path).unwrap();
 
     assert!(!recovered.deferred_acknowledged("telegram", "7"));
-    assert!(recovered.deferred_event("telegram").is_none());
+    assert!(recovered.deferred_event("telegram", &Default::default()).is_none());
 
     let _ = std::fs::remove_dir_all(root);
 }
@@ -66,7 +68,7 @@ fn defers_events_only_when_the_serialized_state_fits_the_byte_limit() {
     let error = store.defer_event("telegram", event).unwrap_err();
 
     assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
-    assert!(store.deferred_event("telegram").is_none());
+    assert!(store.deferred_event("telegram", &Default::default()).is_none());
 }
 
 #[test]
@@ -153,4 +155,18 @@ fn keeps_new_seen_keys_when_trimming_by_age() {
     assert_eq!(store.seen.len(), 10_000);
     assert!(!store.known("telegram", "00001"));
     assert!(store.known("telegram", "09999"));
+}
+
+#[test]
+fn a_waiting_event_lets_the_next_one_pass() {
+    let mut store = Store::default();
+
+    for id in ["first", "second"] {
+        store.defer_event("telegram", serde_json::json!({"id": id})).unwrap();
+    }
+
+    let waiting = BTreeSet::from(["first".to_owned()]);
+
+    assert_eq!(store.deferred_event("telegram", &waiting).unwrap()["id"], "second");
+    assert_eq!(store.deferred_event("telegram", &BTreeSet::new()).unwrap()["id"], "first");
 }

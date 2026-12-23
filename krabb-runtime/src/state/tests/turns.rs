@@ -128,7 +128,7 @@ fn starting_a_retained_queued_event_clears_it_atomically() {
 
     let recovered = Store::load(&path).unwrap();
 
-    assert!(recovered.deferred_event("telegram").is_none());
+    assert!(recovered.deferred_event("telegram", &Default::default()).is_none());
     assert_eq!(recovered.sessions["main"].queued[0].id, "7");
 
     let _ = std::fs::remove_dir_all(root);
