@@ -173,7 +173,8 @@ fn inspect(root: &Path) -> Result<Inspection, Box<dyn std::error::Error + Send +
     if config_present {
         let config: Config = load_config_at(root)?;
 
-        config.validate().map_err(|error| format!("Config is invalid: {error}"))?;
+        // On its own line, since a line with a colon that mentions a token is redacted as a whole.
+        config.validate().map_err(|error| format!("Config is invalid.\n{error}"))?;
         config_valid = Some(true);
         preset = Some(match (config.preset, crate::access::legacy(&config)) {
             // The most open preset is named with its reach, so a check never reads as routine.

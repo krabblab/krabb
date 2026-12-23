@@ -237,6 +237,7 @@ Destructive or duplicate-prone commands ask first in an interactive terminal.
 | `0` | The command succeeded, or you declined a confirmation prompt, and the output says the action was cancelled. |
 | `1` | The command failed, including a prompt that could not be shown because input is not a terminal or `--json` was passed. |
 | `2` | The arguments were invalid, such as an unknown option or a missing value. |
+| `141` | The program reading the output stopped early, as in `krabb status \| head`. |
 
 ### Commands That Ask First
 

@@ -27,6 +27,8 @@ Semantic Versioning.
 - Many addresses at once no longer lock new callers out of the API.
 - Say when a remote agent refused your answer, and why, instead of saying Krabb could not confirm it.
 - Cancelling a conversation whose task waits for an approval works, and no longer keeps Krabb from starting.
+- Commands end quietly when their output is cut short, as in `krabb status | head`, instead of showing a crash.
+- `krabb doctor` names a client that lacks a token, instead of hiding the reason.
 - A task whose approval nobody answered in time waits for the decision, instead of getting stuck.
 - A scheduled run that worked no longer says "Scheduled task paused", and names its schedule.
 - A new chat no longer silences a channel for everybody once 100 conversations are kept; it waits, and known chats keep getting answers.
