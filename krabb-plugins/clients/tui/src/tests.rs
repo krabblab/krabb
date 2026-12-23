@@ -10,6 +10,7 @@ mod replies;
 mod runner;
 mod schedules;
 mod screens;
+mod settings;
 mod startup;
 mod stores;
 mod streaming;

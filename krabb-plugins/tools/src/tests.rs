@@ -475,6 +475,60 @@ async fn tools_read_write_list_and_search_within_root() {
     let _ = fs::remove_dir_all(root);
 }
 
+#[tokio::test]
+async fn names_and_text_in_any_script_survive_every_file_tool() {
+    let root = test_root("krabb-tools-unicode");
+    let _ = fs::remove_dir_all(&root);
+
+    fs::create_dir_all(&root).unwrap();
+
+    let policy = policy(&root);
+
+    let samples = [
+        ("caf\u{e9} \u{fc}ber.txt", "na\u{ef}ve r\u{e9}sum\u{e9}"),
+        (
+            "\u{65e5}\u{672c}\u{8a9e} \u{30e1}\u{30e2}.txt",
+            "\u{4f1a}\u{8b70}\u{306f}\u{4e5d}\u{6642}",
+        ),
+        ("\u{639}\u{631}\u{628}\u{64a}.txt", "\u{645}\u{631}\u{62d}\u{628}\u{627}"),
+        (
+            "\u{939}\u{93f}\u{928}\u{94d}\u{926}\u{940}.txt",
+            "\u{928}\u{92e}\u{938}\u{94d}\u{924}\u{947}",
+        ),
+        ("\u{1f468}\u{200d}\u{1f4bb}.txt", "\u{1f980} \u{1f1ee}\u{1f1f9}"),
+    ];
+
+    for (name, text) in samples {
+        fs::write(root.join(name), text).unwrap();
+
+        let mut hits = Vec::new();
+
+        search(&root, &policy, text, &mut hits).unwrap();
+
+        assert_eq!(hits.len(), 1, "{name}: {hits:?}");
+        assert!(hits[0].contains(name), "{name}: {hits:?}");
+    }
+
+    for args in [vec!["init", "--quiet"], vec!["add", "--intent-to-add", "."]] {
+        let args = args.into_iter().map(str::to_owned).collect::<Vec<_>>();
+
+        assert!(git(&args, &root).await.unwrap().status.success());
+    }
+
+    let status = git(&["status".into(), "--short".into()], &root).await.unwrap();
+    let status = String::from_utf8_lossy(&status.stdout).into_owned();
+
+    let diff = git(&["diff".into()], &root).await.unwrap();
+    let diff = String::from_utf8_lossy(&diff.stdout).into_owned();
+
+    for (name, text) in samples {
+        assert!(status.contains(name), "{status}");
+        assert!(diff.contains(&format!("b/{name}")) && diff.contains(text), "{diff}");
+    }
+
+    let _ = fs::remove_dir_all(root);
+}
+
 #[test]
 fn list_enforces_entry_limit_while_reading() {
     let root = test_root("krabb-tools-list");
@@ -516,6 +570,38 @@ fn search_skips_symlinks() {
 
     let _ = fs::remove_dir_all(root);
     let _ = fs::remove_file(outside);
+}
+
+#[cfg(unix)]
+#[test]
+fn search_passes_over_entries_it_cannot_open() {
+    use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
+
+    let root = test_root("krabb-tools-closed");
+    let _ = fs::remove_dir_all(&root);
+    let closed = root.join("closed");
+    let odd = root.join(std::ffi::OsStr::from_bytes(b"odd-\xff.txt"));
+
+    fs::create_dir_all(&closed).unwrap();
+    fs::write(closed.join("inside.txt"), "needle").unwrap();
+    fs::write(root.join("open.txt"), "needle").unwrap();
+    fs::write(&odd, "needle").unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let mut hits = Vec::new();
+    let result = search(&root, &policy(&root), "needle", &mut hits);
+
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+
+    result.unwrap();
+
+    // The closed folder holds a third match, which only root would reach.
+
+    assert!(hits.len() >= 2, "{hits:?}");
+    assert!(hits.iter().any(|hit| hit.contains("open.txt")));
+    assert!(hits.iter().any(|hit| hit.contains("odd-")));
+
+    let _ = fs::remove_dir_all(root);
 }
 
 #[cfg(unix)]
@@ -1183,7 +1269,7 @@ async fn only_an_elevated_shell_may_gain_privileges_and_it_has_no_terminal() {
     fs::create_dir_all(&root).unwrap();
 
     let probe = "echo $$; cut -d' ' -f6 /proc/$$/stat; grep NoNewPrivs /proc/$$/status; \
-                 echo ${SUDO_ASKPASS:-unset}";
+                 echo ${SUDO_ASKPASS:-unset}; echo ${LC_MESSAGES:-unset} ${LC_ALL:-unset} ${LANGUAGE:-unset}";
 
     let status = fs::read_to_string("/proc/self/status").unwrap();
     let inherited = status.lines().find(|line| line.starts_with("NoNewPrivs")).unwrap();
@@ -1199,6 +1285,7 @@ async fn only_an_elevated_shell_may_gain_privileges_and_it_has_no_terminal() {
     assert_eq!(lines[0], lines[1], "the shell leads its own session, so it has no terminal");
     assert_eq!(lines[2], inherited.trim());
     assert_eq!(lines[3], "unset");
+    assert_eq!(lines[4], "C unset unset", "sudo must refuse in the language Krabb recognizes");
     assert!(String::from_utf8_lossy(&locked.stdout).contains("NoNewPrivs:\t1"));
 
     let _ = fs::remove_dir_all(root);
@@ -1460,6 +1547,31 @@ async fn applies_approved_patches() {
     let past = format!("{comment}--- a/../../outside\n+++ b/../../outside\n");
 
     assert!(patch_paths(&policy, &past).is_err());
+
+    // Git does not take these as hunk headers, so the file header after one is a header to it.
+    for broken in ["@@ -1,2 +1,2", "@@ -1,2 +1,2 @", "@@ -1,+2 +1,2 @@"] {
+        let hidden = format!(
+            "{comment}{broken}\n--- /dev/null\n+++ b/../../outside\n@@ -0,0 +1 @@\n+data\n"
+        );
+
+        assert!(patch_paths(&policy, &hidden).is_err(), "{broken}");
+    }
+
+    // Git reads a name with spaces whole, so its first word must not pass for the path.
+    for spaced in [
+        "--- /dev/null\n+++ b/note.txt x/../../outside\n",
+        "--- /dev/null\n+++ /dev/null\u{a0}q\n",
+        "--- /dev/null\n+++ b/ok\t/.env 2020-01-01 00:00:00.000000000 +0000\n",
+        "--- a/note.txt\t2026-01-01\n+++ b/note.txt\t2026-01-01\n",
+        "diff --git a/note.txt b/note.txt x\n",
+        "diff --git a/note.txt b/note.txt\nrename from note.txt\nrename to note.txt\tz\n",
+    ] {
+        let error = patch_paths(&policy, spaced).unwrap_err().to_string();
+
+        assert!(error.contains("spaces"), "{spaced}: {error}");
+    }
+
+    assert_eq!(super::hunk("@@ -3,2 +3 @@ fn main() {"), Some((2, 1)));
 
     assert!(
         patch_paths(&policy, "--- x/note.txt\n+++ x/note.txt\n")

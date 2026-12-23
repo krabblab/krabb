@@ -31,6 +31,7 @@ cover installing and using it.
 | --- | --- |
 | [Engineering Principles](principles.md) | Learn the architecture, delivery, and verification rules. |
 | [Development](development.md) | Run formatting, coverage, CI, and the repository scripts. |
+| [Hardcoded Behavior](hardcoded.md) | See which limits, defaults, and texts are fixed, and which could become settings. |
 | [Engineering Loops](loops.md) | Use independent review, security hardening, test-gap, and flaky-test loops. |
 
 ## Release And Operate
@@ -38,6 +39,7 @@ cover installing and using it.
 | Page | Read It To |
 | --- | --- |
 | [Release](release.md) | Package, check, and publish Krabb and its plugins. |
+| [Reproducible Builds](reproducible-builds.md) | Follow the plan for rebuilding a release and comparing the bytes. |
 | [Unattended Provisioning](provisioning.md) | Set Krabb up from a script, from install to service. |
 | [Functional Test Matrix](../FUNCTIONAL.md) | See the tested crates and plugins across platforms. |
 | [Deprecations](../DEPRECATIONS.md) | See how old interfaces and saved data retire, and what is pending. |

@@ -15,12 +15,14 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     let suggestions = command_suggestions(&input_text, &app.command_options);
     let popup_rows = if app.statusline_picker {
         STATUSLINE_ITEMS.len().min(u16::MAX as usize) as u16
+    } else if let Some(menu) = &app.menu {
+        menu.rows(input_width)
     } else if !approvals.is_empty() {
         3
     } else if let Some(items) = suggestions.as_ref() {
         items.len().min(7) as u16
     } else {
-        queue_rows(&app.queue).len() as u16
+        waiting_rows(app, frame.area().width).len() as u16
     };
 
     let is_working = app.generation_active
@@ -97,6 +99,14 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
 
     let title = composer_title(app, popup, border_style);
 
+    // An empty conversation shows what is left to set up, or that no provider is installed.
+    let opening = match app.open_steps() {
+        Some(steps) => Some(menu::checklist_lines(steps, app.theme_enabled)),
+
+        None => (app.transcript.is_empty() && !app.startup_notice.is_empty())
+            .then(|| app.startup_notice.lines().map(|line| Line::raw(line.to_owned())).collect()),
+    };
+
     let layout = app.transcript_layout.as_mut().expect("layout was refreshed");
 
     let hovered_message = if app.pointer.selecting() {
@@ -146,6 +156,24 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     let total_rows = before.end + hovered_lines.len() + layout.rows[after.clone()].len();
 
     app.transcript_scroll.set_extent(total_rows, transcript_height);
+
+    let size = (transcript_area.width, transcript_area.height);
+
+    // A resize wraps the rows again, so the message moves until the person does something else.
+    if let Some(found) = app.target_at.as_mut().filter(|found| {
+        found.shown.is_none() || (app.target.is_some() && found.shown != Some(size))
+    }) {
+        let at = found.start.saturating_sub(app.transcript_trimmed);
+
+        let row = layout
+            .messages
+            .iter()
+            .find(|message| message.title.end > at)
+            .map_or(0, |message| message.rows.start);
+
+        app.transcript_scroll.show_from(row);
+        found.shown = Some(size);
+    }
 
     let start = app.transcript_scroll.offset;
 
@@ -229,10 +257,15 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
 
     let footer = Paragraph::new(footer_line).alignment(Alignment::Right).style(footer_style);
 
-    frame.render_widget(
-        transcript,
-        Rect::new(areas[0].x, areas[0].y, areas[0].width, transcript_height as u16),
-    );
+    match opening {
+        Some(lines) => {
+            let opening = Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false });
+
+            frame.render_widget(opening, transcript_area);
+        }
+
+        None => frame.render_widget(transcript, transcript_area),
+    }
 
     if app.hyperlinks {
         let shown = before.end..before.end + hovered_lines.len();
@@ -362,6 +395,8 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
                 .collect::<Vec<_>>();
 
             frame.render_widget(List::new(items), popup_area);
+        } else if let Some(menu) = &app.menu {
+            app.menu_fits = menu.draw(frame, popup_area, app.theme_enabled);
         } else if !approvals.is_empty() {
             let summary = app.issued.get(&approvals[0]).cloned();
             let rows =
@@ -457,7 +492,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
                 Style::default()
             };
 
-            let rows = queue_rows(&app.queue)
+            let rows = waiting_rows(app, frame.area().width)
                 .into_iter()
                 .map(|row| Line::from(vec![Span::styled("▌ ", style), Span::styled(row, style)]))
                 .collect::<Vec<_>>();
@@ -522,6 +557,18 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
             frame.set_cursor_position(cursor_position);
         }
     }
+}
+
+/// What stands above the input: why a found message is not on screen, then the queue.
+fn waiting_rows(app: &App, width: u16) -> Vec<String> {
+    let mut rows = Vec::new();
+
+    if !app.missed.is_empty() {
+        rows.extend(menu::Menu::wrapped(&app.missed, width));
+    }
+
+    rows.extend(queue_rows(&app.queue));
+    rows
 }
 
 /// Shows the first queued messages with their positions, and how many more wait after them.

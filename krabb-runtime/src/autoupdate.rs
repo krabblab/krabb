@@ -118,6 +118,17 @@ fn tick(home: &Path, sessions: &Mutex<state::Store>, stop: &crate::Stop, now: u6
     until_check.min(until_window).min(NAP)
 }
 
+/// The record to go on with after a check whose result could not be saved. The saved one still
+/// says a check is due, so without a wait of its own every pass would ask the release server
+/// again, a minute apart, for as long as saving fails.
+fn unsaved(home: &Path, now: u64) -> Record {
+    let mut record = record::load(home);
+
+    record.next_check = now + backoff(record.failures.saturating_add(1));
+
+    record
+}
+
 /// Checks the channel for a newer release and records what it found, spacing failed checks.
 fn check(home: &Path, config: &Config, now: u64) -> Record {
     let pin = config.updates.pin.as_deref();
@@ -145,7 +156,7 @@ fn check(home: &Path, config: &Config, now: u64) -> Record {
 
     let record = changed.unwrap_or_else(|error| {
         warn!(%error, "The scheduled update record could not be saved.");
-        record::load(home)
+        unsaved(home, now)
     });
 
     // One outcome per check, so the record's one slot never alternates and resends: a newer

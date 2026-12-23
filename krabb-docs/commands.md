@@ -353,8 +353,8 @@ foreground. A service that runs but still starts its plugins gets up to 30 secon
 ### Commands
 
 The TUI supports `/help`, `/status`, `/model`, `/session`, `/workspace`, `/approvals`,
-`/queue`, `/schedule`, `/memory`, `/data`, and `/plugin`. `/help` lists the commands
-available in the current session.
+`/queue`, `/schedule`, `/memory`, `/data`, `/plugin`, `/search`, `/settings`, and `/setup`.
+`/help` lists the commands available in the current session.
 
 - `/data value` manages simple session-scoped values.
 - `/data database`, `/data table`, and `/data column` manage structured records.
@@ -536,6 +536,8 @@ A new conversation it starts begins after its current reply.
 ```sh
 krabb update [<version>|--stable|--unstable] [-y|--yes]
 krabb update --rollback [-y|--yes]
+krabb update --write-lockfile <FILE>
+krabb update --lockfile <FILE> [-y|--yes]
 krabb update --check
 krabb update --pause|--resume|--snooze <DURATION>
 ```
@@ -557,6 +559,31 @@ the newest one unless a version is given.
   reinstall.
 
 See [Release Channels](workflows.md#release-channels).
+
+### Lockfiles
+
+A lockfile names one version of Krabb and of each official plugin, with the digest of every
+published archive. Use it to move several machines to the set you tested on one of them.
+
+```sh
+krabb update --write-lockfile krabb.lock    # on the machine you tested
+krabb update --lockfile krabb.lock          # on every other machine
+```
+
+- The file holds no settings, secrets, or paths, so you can commit it and share it. It works on
+  every system Krabb publishes builds for.
+- An update from a lockfile installs exactly the versions it names, older plugin versions
+  included, or nothing. It stops before changing anything when an archive it downloads has
+  another digest. A plugin already at its version is not downloaded or checked again.
+- It still previews, asks, keeps a recovery point, and only moves Krabb itself forward.
+- Plugins the file does not name stay as they are, and so do plugins from a local build, a
+  link, or your own source. Plugins it names that are not installed are not added.
+- A Krabb built from source or managed by a package manager refuses the update.
+- A lockfile with a release candidate needs the unstable channel. Add `--unstable` to follow it
+  and install the locked candidate.
+- Later updates follow your settings again. With `updates.plugins = "auto"`, that includes the
+  first start after this update, so set it to `prompt` or `off` first to keep the set. Turn off
+  [scheduled updates](configuration.md#scheduled-updates) too.
 
 ### Checks And Scheduled Updates
 
@@ -981,7 +1008,8 @@ types.
 ```sh
 krabb session new <id> [--model <name>]
 krabb session list [page]
-krabb session show <id>
+krabb session search <words>
+krabb session show <id> [--message <message-id>]
 krabb session fork <source> <target>
 krabb session model <id> <model>
 krabb session cancel <id>
@@ -993,7 +1021,12 @@ krabb delivery drop --all [--channel <id>] [--yes]
 ```
 
 - Lists are paginated, and `--json` returns structured state.
-- `session show` displays one transcript.
+- `session show` displays one transcript, or with `--message` only that message, in
+  full, and the few around it.
+- `session search` finds the messages that contain every word, in any order and case, newest
+  conversations first. It covers every conversation `session list` shows and prints the command
+  that opens each result. Commands are left out. In the TUI, `/search <words>` covers that client's own conversations
+  and opens the one you choose at the message.
 - Cancellation waits for the turn to stop.
 
 ### Models

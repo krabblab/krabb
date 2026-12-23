@@ -44,7 +44,8 @@ env:
 
 jobs:
 
-  # The installers a release attaches, stamped with its version, and their SHA256SUMS lines.
+  # The installers a release attaches, stamped with its version, its dependency inventory, and
+  # their SHA256SUMS lines.
   installers:
     name: Installers
     if: contains(format(' {0} ', inputs.names), ' core ')
@@ -56,16 +57,22 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
         with:
           persist-credentials: false
 
-      - name: Write The Installers
+      - name: Write The Installers And The Dependency Inventory
         run: |
           set -euo pipefail
           version=$(bash krabb-scripts/version.sh)
           python3 krabb-scripts/installers.py "$version" "$RUNNER_TEMP/installers"
+
+          # What the binaries are built from, so anyone can check a release for a known problem.
+          inventory="krabb-v$version-dependencies.cdx.json"
+          python3 krabb-scripts/inventory.py "$version" "$RUNNER_TEMP/installers/$inventory"
+          (cd "$RUNNER_TEMP/installers" && sha256sum "$inventory" >> SHA256SUMS)
+
           (cd "$RUNNER_TEMP/installers" && sha256sum --check --strict SHA256SUMS)
 
       - id: targets
@@ -79,7 +86,7 @@ jobs:
           echo "version=$(bash krabb-scripts/version.sh)" >> "$GITHUB_OUTPUT"
 
       - name: Upload Installers
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
 
         with:
           name: ${{ inputs.artifact }}-installers
@@ -99,7 +106,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
         with:
           persist-credentials: false
@@ -475,7 +482,7 @@ jobs:
           if (Get-ScheduledTask -TaskName Krabb -ErrorAction SilentlyContinue) { throw "Windows still has the Krabb logon task." }
 
       - name: Upload Archives
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
 
         with:
           name: ${{ inputs.artifact }}-${{ matrix.target }}

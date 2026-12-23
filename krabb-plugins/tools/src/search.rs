@@ -111,6 +111,12 @@ pub(super) fn search_at(
     search_confined(&path, needle, hits, budget, depth)
 }
 
+/// Whether an entry that failed to open with ERROR is left out of a search without ending it.
+#[cfg(unix)]
+fn skippable(error: &std::io::Error) -> bool {
+    matches!(error.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound)
+}
+
 pub(super) fn search_confined(
     path: &Confined,
     needle: &str,
@@ -120,9 +126,17 @@ pub(super) fn search_confined(
 ) -> krabb_core::Result<()> {
     #[cfg(unix)]
     {
-        let fd = path
-            .open(OFlags::RDONLY | OFlags::NONBLOCK)
-            .map_err(|error| denied(format!("Search failed: {error}")))?;
+        use std::os::unix::ffi::OsStrExt;
+
+        let fd = match path.open(OFlags::RDONLY | OFlags::NONBLOCK) {
+            Ok(fd) => fd,
+
+            // One entry that is closed to this user, or gone since it was listed, must not end
+            // the search of everything else. The folder that was asked for still has to open.
+            Err(error) if depth > 0 && skippable(&error) => return Ok(()),
+
+            Err(error) => return Err(denied(format!("Search failed: {error}"))),
+        };
 
         let metadata = std::fs::File::from(
             fd.try_clone().map_err(|error| denied(format!("Search failed: {error}")))?,
@@ -148,7 +162,8 @@ pub(super) fn search_confined(
                     continue;
                 }
 
-                let name = OsString::from(entry_name.as_ref());
+                // The name as stored, since a lossy copy of other bytes would no longer open.
+                let name = std::ffi::OsStr::from_bytes(entry.file_name().to_bytes()).to_owned();
 
                 if state_homes().contains(&path.display.join(&name)) {
                     continue;

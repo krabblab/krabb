@@ -12,6 +12,9 @@ use crate::{Answer, Inbox, Limits, Rejection, Request, StageError};
 /// The most connections served at once; more wait in the kernel's backlog until one ends.
 const CONNECTIONS: usize = 64;
 
+/// How long the listener waits after it could not accept a connection.
+const ACCEPT_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// What one channel's provider adds to the shared listener.
 pub trait Provider: Send + Sync + 'static {
     /// The channel's name, as logs and messages show it.
@@ -43,7 +46,13 @@ pub async fn serve<P: Provider>(
     loop {
         let Ok(permit) = Arc::clone(&connections).acquire_owned().await else { return };
 
-        let Ok((mut stream, _)) = listener.accept().await else { continue };
+        let Ok((mut stream, _)) = listener.accept().await else {
+            // Accepting fails at once while the process is out of file descriptors, so a
+            // retry without a pause would spin until some are free.
+            tokio::time::sleep(ACCEPT_PAUSE).await;
+
+            continue;
+        };
 
         let (provider, inbox) = (Arc::clone(&provider), Arc::clone(&inbox));
 
