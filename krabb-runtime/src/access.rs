@@ -677,7 +677,12 @@ fn local(name: &str) -> bool {
     let file = [".deb", ".rpm", ".pkg.tar.zst", ".pkg.tar.xz", ".nupkg", ".msi", ".snap", ".apk"];
     let lower = name.to_ascii_lowercase();
 
-    name.contains('/') || file.iter().any(|suffix| lower.ends_with(suffix))
+    // dnf and zypper take a word with one of these schemes as a package file, slashes or not.
+    let fetched = ["http:", "https:", "ftp:", "file:", "dir:"];
+
+    name.contains('/')
+        || file.iter().any(|suffix| lower.ends_with(suffix))
+        || fetched.iter().any(|scheme| lower.starts_with(scheme))
 }
 
 /// The host-owned key that lets the tools plugin run a shell command that may gain admin

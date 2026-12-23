@@ -729,6 +729,8 @@ fn admin_commands_need_their_level_and_always_ask_within_it() {
         "sudo apt-get install $x",
         "sudo pacman -S ?r root tool",
         "sudo pacman -U tool",
+        "sudo dnf install https:tool",
+        "sudo dnf install FILE:tool",
         "sudo zypper --plus-repo repo install tool",
         "sudo apt install $(cat packages.txt)",
         "sudo systemctl restart nginx; cat ~/.config/krabb/credentials.key",
