@@ -232,9 +232,19 @@ async fn a_failed_command_answers_instead_of_stopping_the_channel() {
 
     fixture.conversation("telegram-7", 1);
 
-    // The names the archive could get are taken, so archiving fails.
-    for second in 0..60 {
-        fixture.conversation(&format!("telegram-7-{}", unix_seconds() + second), 0);
+    // Every name the archive could get is taken, so archiving fails. They are counted from one
+    // clock reading and not saved, because a slow disk would leave gaps between them.
+    {
+        let mut store = fixture.sessions.lock().unwrap();
+        let start = unix_seconds();
+
+        for second in 0..60 {
+            let mut taken = store.sessions["telegram-7"].clone();
+
+            taken.id = format!("telegram-7-{}", start + second);
+            taken.messages.clear();
+            store.sessions.insert(taken.id.clone(), taken);
+        }
     }
 
     let event = serde_json::json!({"id": 41, "chat": 7, "sender": 7, "private": true,
