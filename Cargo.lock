@@ -2560,6 +2560,7 @@ dependencies = [
  "toml_edit",
  "tracing",
  "tracing-subscriber",
+ "unicode-normalization",
  "unicode-width",
 ]
 

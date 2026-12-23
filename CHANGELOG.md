@@ -41,6 +41,10 @@ Semantic Versioning.
 - Uninstalling a scheduler ends its runs in flight, so their conversation can be deleted.
 - An update that runs out of disk space while migrating says to free some, after rolling back.
 - A release check whose result cannot be saved waits before the next one, instead of repeating every minute.
+- Krabb hears its name in a group in any script and case, not only in English.
+- Git shows file names in any language to the agent, instead of numeric codes.
+- A refused `sudo` password is recognized when the system is not in English.
+- The Windows service keeps its settings when Windows is not in English.
 - `krabb export --path krabb.toml` works with a bare file name, instead of failing and leaving a stray file behind.
 
 ## [0.1.4] - 2026-12-23

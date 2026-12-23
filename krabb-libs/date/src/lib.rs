@@ -427,8 +427,30 @@ mod tests {
     }
 
     #[test]
+    fn local_times_in_unusual_zones_name_the_same_instant_both_ways() {
+        // Quarter-hour offsets, a half-hour daylight saving shift, southern summer time, and both
+        // ends of the world's dates.
+        for (zone, local, offset, utc) in [
+            ("Asia/Kathmandu", "2030-01-15 09:00", "+05:45", "2030-01-15 03:15:00 UTC"),
+            ("America/St_Johns", "2030-01-15 09:00", "-03:30", "2030-01-15 12:30:00 UTC"),
+            ("Australia/Lord_Howe", "2030-01-15 09:00", "+11:00", "2030-01-14 22:00:00 UTC"),
+            ("Australia/Lord_Howe", "2030-07-15 09:00", "+10:30", "2030-07-14 22:30:00 UTC"),
+            ("Pacific/Kiritimati", "2030-01-15 09:00", "+14:00", "2030-01-14 19:00:00 UTC"),
+            ("Pacific/Pago_Pago", "2030-01-15 09:00", "-11:00", "2030-01-15 20:00:00 UTC"),
+        ] {
+            let timestamp = parse_datetime(local, Some(zone)).unwrap();
+
+            assert_eq!(
+                format_datetime_in_timezone(timestamp, zone),
+                format!("{local}:00 {offset} ({zone}; {utc})")
+            );
+        }
+    }
+
+    #[test]
     fn parses_compact_and_written_durations() {
         assert_eq!(parse_duration("5m").unwrap(), 300);
+
         assert_eq!(parse_duration("60s").unwrap(), 60);
         assert_eq!(parse_duration("1y").unwrap(), 31_536_000);
         assert_eq!(parse_duration("1m30s").unwrap(), 90);
