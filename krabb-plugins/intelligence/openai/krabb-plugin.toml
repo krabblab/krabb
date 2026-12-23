@@ -1,5 +1,5 @@
 id = "openai"
-version = "0.1.3"
+version = "0.1.4"
 capabilities = ["model", "vision", "context"]
 permissions = ["network"]
 secrets = ["KRABB_OPENAI_KEY"]

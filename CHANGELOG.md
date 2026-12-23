@@ -5,6 +5,8 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-23
+
 ### Changed
 
 - Approvals open with what Krabb is about to do, in your language, then show the exact action in a code block.
