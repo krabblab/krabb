@@ -93,7 +93,7 @@ pub(crate) async fn host_tool_with_registry(
     }
 
     let Some(name) = params["name"].as_str() else {
-        return Ok(Response::fail(id, -32602, "A tool name is required."));
+        return Ok(Response::fail(id, WRONG_ARGUMENTS, "A tool name is required."));
     };
 
     let args = params.get("args").cloned().unwrap_or(serde_json::Value::Null);
@@ -138,11 +138,15 @@ pub(crate) async fn host_tool_with_registry(
     }
 
     if let Err(message) = validate_tool_args(&args) {
-        return Ok(Response::fail(id, -32602, message));
+        return Ok(Response::fail(id, WRONG_ARGUMENTS, message));
     }
 
     if let Err(message) = validate_registered_args(&registry, name, &args) {
-        return Ok(Response::fail(id, -32602, format!("Tool arguments are invalid: {message}")));
+        return Ok(Response::fail(
+            id,
+            WRONG_ARGUMENTS,
+            format!("Tool arguments are invalid: {message}"),
+        ));
     }
 
     let mut failed_tool = None;
