@@ -685,6 +685,19 @@ impl Store {
         })
     }
 
+    /// Archives a copy of the conversation ID as ARCHIVE and empties the original, in one save.
+    pub(crate) fn restart_session(&mut self, id: &str, archive: &str) -> std::io::Result<()> {
+        self.atomic(|store| {
+            store.keep_references(id)?;
+            store.fork(id, archive)?;
+            store.archive_session(archive, true)?;
+            store.clear_history(id)?;
+
+            // A cancelled reply is over by now, and its status would drop the next message.
+            store.set_status(id, "idle")
+        })
+    }
+
     /// Moves the oldest uncertain deliveries to the dead letters, with stopped receipts, so
     /// NEEDED more fit in the outbox, and a channel that keeps failing cannot block every later
     /// reply. It moves none unless that frees enough room. An uncertain delivery only waits for a

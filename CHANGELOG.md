@@ -16,6 +16,7 @@ Semantic Versioning.
 ### Fixed
 
 - Uninstalling never deletes a folder whose path climbs out of the Krabb home with `..`.
+- `/session new` works in channels again, instead of silencing the whole channel, and a command that fails now says so.
 - Answer the first messages on a local model Krabb has not timed yet, instead of refusing them.
 - Show why a request stopped without an answer in `krabb tui --once`, and exit with a failure status.
 - A model that names a missing tool or sends wrong arguments hears what was wrong and can correct itself, instead of ending the reply.
