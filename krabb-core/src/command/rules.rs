@@ -229,6 +229,41 @@ fn program(segment: &Segment, head: &Word, found: &mut Findings) {
     }
 }
 
+/// Options of a service command that take no value, so the word after one is not theirs.
+const SERVICE_FLAGS: &[&str] = &[
+    "--no-pager",
+    "--user",
+    "--system",
+    "--full",
+    "-l",
+    "--all",
+    "-a",
+    "--failed",
+    "--no-legend",
+    "-q",
+    "--quiet",
+];
+
+/// Whether the action of a service command only looks things up. Only the action counts: a
+/// query word further on is a unit name, and `systemctl stop x status` stops `x`.
+fn service_query(name: &str, args: &[&str]) -> bool {
+    let leading = args.iter().take_while(|arg| arg.starts_with('-')).count();
+    let (options, operands) = args.split_at(leading);
+
+    // An option that may take the next word as its value hides which word is the action.
+    if options.iter().any(|option| !option.contains('=') && !SERVICE_FLAGS.contains(option)) {
+        return false;
+    }
+
+    // `service` takes the unit first and the action second.
+    let action = match name {
+        "service" => operands.get(1),
+        _ => operands.first(),
+    };
+
+    action.is_some_and(|action| SERVICE_QUERIES.contains(&action.to_ascii_lowercase().as_str()))
+}
+
 fn portable(name: &str, args: &[&str], found: &mut Findings) -> bool {
     if name == "git" {
         git::evaluate(args, found);
@@ -250,8 +285,7 @@ fn portable(name: &str, args: &[&str], found: &mut Findings) -> bool {
 
         found.acts(name, effect);
     } else if matches!(name, "systemctl" | "service" | "launchctl" | "sc") {
-        let query = args.is_empty() && name == "systemctl"
-            || args.iter().any(|arg| SERVICE_QUERIES.contains(&arg.to_ascii_lowercase().as_str()));
+        let query = args.is_empty() && name == "systemctl" || service_query(name, args);
 
         let effect = match query {
             true => Effect::QueriesServices,
@@ -283,6 +317,7 @@ fn portable(name: &str, args: &[&str], found: &mut Findings) -> bool {
 /// in a component that starts with a dot, which some shells match against `..`.
 fn reaching(text: &str) -> bool {
     let mut depth = 0;
+
     let mut outer = String::new();
     let mut groups = vec![String::new()];
 

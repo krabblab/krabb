@@ -39,6 +39,7 @@ Semantic Versioning.
 - Package commands with `apt`, `dnf`, `pacman`, or `zypper` stay at the `packages` admin level only with options known to be harmless, so one that loads configuration, hooks, or another root needs `full` however it is spelled.
 - An admin command that runs out of time is stopped and reported, instead of being left running when its limit and the host's ended together.
 - Commands on Windows no longer run the AutoRun commands of the registry first.
+- A service command counts as a lookup only when its action is one, so `systemctl stop x status` asks like any other stop.
 
 ## [0.1.3] - 2026-12-21
 
