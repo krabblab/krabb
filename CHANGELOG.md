@@ -34,6 +34,13 @@ Semantic Versioning.
 - Scheduled runs recall their conversation's memory and start their provider when needed.
 - Uninstalling a scheduler ends its runs in flight, so their conversation can be deleted.
 - An update that runs out of disk space while migrating says to free some, after rolling back.
+- Uninstalling never deletes a folder whose path climbs out of the Krabb home with `..`.
+- A file patch can no longer change files that the path check did not see, by hiding them behind a damaged hunk line.
+- A typed terminal command is refused when its sandbox cannot be built, instead of running without one.
+- Messages Krabb sends to Discord no longer ping `@everyone`, roles, or members.
+- File search passes over files and folders it may not open, instead of failing.
+- Deleting a conversation no longer makes everything else wait while Git removes its worktree.
+- A release check whose result cannot be saved waits before the next one, instead of repeating every minute.
 
 ## [0.1.3] - 2026-12-21
 

@@ -80,9 +80,10 @@ jobs:
     steps: &steps
       - name: Checkout
         if: inputs.local != 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
         with:
+          persist-credentials: false
           ref: ${{ inputs.ref || github.ref }}
 
       - name: Install Rust
@@ -227,7 +228,7 @@ jobs:
       - name: Restore Whisper
         if: ${{ !cancelled() && env.WHISPER == 'true' }}
         id: whisper
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
 
         with:
           path: ${{ runner.temp }}/whisper
@@ -259,7 +260,7 @@ jobs:
         if: >-
           env.WHISPER == 'true' && !cancelled() &&
           steps.whisper.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
 
         with:
           path: ${{ runner.temp }}/whisper
@@ -344,9 +345,10 @@ jobs:
     steps:
       - name: Checkout
         if: inputs.local != 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
         with:
+          persist-credentials: false
           ref: ${{ inputs.ref || github.ref }}
 
       - name: Install Rust
@@ -449,9 +451,10 @@ jobs:
     steps:
       - name: Checkout
         if: inputs.local != 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
         with:
+          persist-credentials: false
           ref: ${{ inputs.ref || github.ref }}
 
       - name: Install Rust Toolchain
