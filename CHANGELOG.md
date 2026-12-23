@@ -23,6 +23,7 @@ Semantic Versioning.
 - A task whose approval nobody answered in time waits for the decision, instead of getting stuck.
 - A scheduled run that worked no longer says "Scheduled task paused", and names its schedule.
 - A new chat no longer silences a channel for everybody once 100 conversations are kept; it waits, and known chats keep getting answers.
+- Replies left blocked, such as by a provider outage, no longer fill the task table and stop every chat from answering.
 - A service command counts as a lookup only when its action is one, so `systemctl stop x status` asks like any other stop.
 
 ## [0.1.3] - 2026-12-21
