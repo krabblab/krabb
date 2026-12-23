@@ -706,6 +706,8 @@ pub(crate) async fn answer_with_registry(
             .sum::<usize>()
             > 16 * 1024;
 
+    let mut mistakes = 0;
+
     for step in 0..=TOOL_STEPS {
         if progress::offered(&registry.route.pace.borrow(), *kind.borrow())
             && !specs.iter().any(|spec| spec.name == progress::NAME)
@@ -1341,19 +1343,48 @@ pub(crate) async fn answer_with_registry(
                 continue;
             };
 
-            if !specs.iter().any(|tool| tool.name == *name) {
-                return Err(failure::MissingTool(name.clone()).into());
-            }
-
-            if let Err(error) = validate_registered_args(&registry, name, args) {
-                return Err(format!("Tool arguments are invalid: {error}").into());
-            }
-
             let tool_call = calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
             if tool_call >= TOOL_CALLS {
                 return Err("The turn exceeded its tool-call limit.".into());
             }
+
+            // A wrong name or wrong arguments ran nothing, so the model hears what was wrong and
+            // may correct itself, unless it keeps making the same kind of mistake.
+            if let Some(error) = mistake(&registry, &specs, name, args) {
+                mistakes += 1;
+
+                if mistakes >= TOOL_MISTAKES {
+                    return Err(error);
+                }
+
+                let reason = sentence(error.to_string());
+
+                record_tool_failure(tool_failures.as_ref(), &reason);
+
+                *call += 1;
+
+                let message = Message {
+                    id: format!("tool-{call}"),
+                    session: session.into(),
+                    role: Role::Tool,
+                    sender: Some(name.clone()),
+                    content: vec![Content::Text { text: format!("The tool failed: {reason}") }],
+                };
+
+                messages.push(message.clone());
+
+                sessions.lock().map_err(|_| state::POISONED)?.push_turn(
+                    session,
+                    registry.run.as_ref(),
+                    message,
+                )?;
+
+                called = true;
+                continue;
+            }
+
+            mistakes = 0;
 
             if !(tools_enabled
                 || HOST_TOOLS.contains(&name.as_str())
@@ -1505,6 +1536,23 @@ pub(crate) async fn answer_with_registry(
     }
 
     Err("The turn exceeded the tool step limit.".into())
+}
+
+/// What is wrong with a tool call the model wrote, when it names no offered tool or its
+/// arguments do not fit the tool.
+fn mistake(
+    registry: &ToolRegistry,
+    specs: &[ToolSpec],
+    name: &str,
+    args: &Value,
+) -> Option<PluginError> {
+    if !specs.iter().any(|tool| tool.name == name) {
+        return Some(failure::MissingTool(name.into()).into());
+    }
+
+    validate_registered_args(registry, name, args)
+        .err()
+        .map(|error| format!("Tool arguments are invalid: {error}").into())
 }
 
 #[cfg(test)]

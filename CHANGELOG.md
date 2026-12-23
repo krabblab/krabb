@@ -21,6 +21,8 @@ Semantic Versioning.
 - Cancelling a conversation whose task waits for an approval works, and no longer keeps Krabb from starting.
 - A task whose approval nobody answered in time waits for the decision, instead of getting stuck.
 - A scheduled run that worked no longer says "Scheduled task paused", and names its schedule.
+- A model that names a missing tool or sends wrong arguments hears what was wrong and can correct itself, instead of ending the reply.
+- An error of Krabb's own no longer restarts the model provider, which cut off replies in other chats and clients.
 
 ## [0.1.3] - 2026-12-21
 

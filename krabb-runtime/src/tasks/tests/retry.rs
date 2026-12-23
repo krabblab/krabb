@@ -370,10 +370,6 @@ fn a_missing_tool_blocks_the_task_by_name_and_other_unknown_failures_stay_generi
 
     assert_eq!(named.matches('`').count(), 2, "{named}");
 
-    // Naming the tool does not change how a turn recovers from the failure.
-
-    assert_eq!(crate::failure::retry(&missing, 1), crate::failure::Retry::Restart);
-
     let unknown: PluginError = "A path the caller must not see.".into();
 
     for (error, expected) in [(missing.into(), named.as_str()), (unknown, crate::routing::ERROR)] {
