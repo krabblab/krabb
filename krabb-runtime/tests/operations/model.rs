@@ -31,12 +31,13 @@ pub async fn serve() -> krabb_core::Result<()> {
             writeln!(ledger, "{params}")?;
             ledger.sync_all()?;
             let count = fs::read_to_string(home.join("generations.jsonl"))?.lines().count();
-            let result = if count == 1 {
+            let mistaken = home.join("omit-card").exists();
+            let result = if count == 1 || mistaken {
                 let card = fs::read_to_string(home.join("backend.url"))?;
                 let mut arguments =
                     json!({"prompt":"Prepare the orchid dataset report.","card":card});
 
-                if home.join("omit-card").exists() {
+                if mistaken {
                     arguments.as_object_mut().unwrap().remove("card");
                 }
 
