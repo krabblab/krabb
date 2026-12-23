@@ -87,7 +87,9 @@ where
         );
 
         if let Some(events) = &engine_events {
-            let _ = events.send(EngineEvent::SystemNotice(message));
+            let provider = plugin.clone();
+
+            let _ = events.send(EngineEvent::ProviderMissing { provider, notice: message });
         } else {
             output.write_all(format!("{message}\n> ").as_bytes()).await?;
         }
@@ -312,6 +314,32 @@ where
                 continue;
             }
 
+            if line == "/setup" || line.starts_with("/setup ") {
+                let command = line.strip_prefix("/setup").unwrap_or_default().trim();
+                let missing = (!model_plugin_available).then_some(plugin.as_str());
+                let text = settings::setup_command(home.clone(), command, missing, host).await;
+
+                output.write_all(text.as_bytes()).await?;
+                output.flush().await?;
+                continue;
+            }
+
+            if line == "/settings" || line.starts_with("/settings ") {
+                let command = line.strip_prefix("/settings").unwrap_or_default().trim();
+
+                let (text, chosen) =
+                    settings::settings_command(home.clone(), &session, &plugin, command, host)
+                        .await;
+
+                if let Some(chosen) = chosen {
+                    model = chosen;
+                }
+
+                output.write_all(text.as_bytes()).await?;
+                output.flush().await?;
+                continue;
+            }
+
             if line == "/approval" {
                 let text = match host(home.clone(), "status".into(), serde_json::json!({})).await {
                     Ok(value) => format_approval(&value),
@@ -385,6 +413,21 @@ where
                 };
 
                 output.write_all(text.as_bytes()).await?;
+                output.flush().await?;
+                continue;
+            }
+
+            // The full terminal shows results in a menu, so this answers where there is none.
+            if line == "/search" || line.starts_with("/search ") {
+                let query = line.strip_prefix("/search").unwrap_or_default().trim();
+
+                let text = if query.is_empty() {
+                    "Usage: /search <words>.".into()
+                } else {
+                    found(&home, query, host).await
+                };
+
+                output.write_all(format!("{text}\n> ").as_bytes()).await?;
                 output.flush().await?;
                 continue;
             }

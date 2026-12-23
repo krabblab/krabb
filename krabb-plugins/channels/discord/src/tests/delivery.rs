@@ -327,6 +327,12 @@ async fn content_sends_split_long_text_skip_empty_text_and_render_tool_calls() {
         .map(|(_, body)| serde_json::from_str::<Value>(body).unwrap()["content"].clone())
         .collect::<Vec<_>>();
 
+    for (_, body) in &bodies {
+        let body = serde_json::from_str::<Value>(body).unwrap();
+
+        assert_eq!(body["allowed_mentions"], json!({"parse": []}), "{body}");
+    }
+
     assert_eq!(contents[0].as_str().unwrap().len(), 2_000);
     assert_eq!(contents[1].as_str().unwrap().len(), 500);
     assert_eq!(contents[2], "extra");

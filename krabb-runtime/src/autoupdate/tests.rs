@@ -26,6 +26,19 @@ fn failed_checks_back_off_up_to_a_day() {
 }
 
 #[test]
+fn a_check_that_cannot_be_saved_still_waits_before_the_next() {
+    let root = home("update-unsaved");
+    let now = 1_000_000;
+
+    record::change(&root, |record| record.next_check = now - 1).unwrap();
+
+    let record = unsaved(&root, now);
+
+    assert!(record.next_check >= now + BACKOFF);
+    assert_eq!(record::load(&root).next_check, now - 1);
+}
+
+#[test]
 fn an_outcome_is_recorded_once_per_version_and_holds_what_needs_a_person() {
     let root = home("update-outcomes");
 

@@ -39,6 +39,7 @@ export default defineConfig({
                 && !page.includes('/docs/edge/')
                 && !page.includes('/mascot/')
                 && !page.includes('/covers/')
+                && !page.endsWith('/cloud/')
                 && !/\/docs\/v\d/.test(page),
         }),
     ],

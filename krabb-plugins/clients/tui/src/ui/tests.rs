@@ -17,6 +17,7 @@ use super::*;
 mod commands;
 mod engine;
 mod input;
+mod menu;
 mod replies;
 mod sessions;
 mod transcript;
