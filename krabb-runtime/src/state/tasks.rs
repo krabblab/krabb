@@ -129,6 +129,19 @@ impl Task {
             || self.reporting()
     }
 
+    /// A reply that stopped for good and that nothing waits on, so only a person could resume it.
+    fn abandoned(&self) -> bool {
+        self.status == TaskStatus::Blocked
+            && self.foreground
+            && self.schedule.is_none()
+            && self.operation.is_none()
+            && self.approval.is_none()
+            && self.deferred.is_none()
+            && self.notice.is_none()
+            && !self.uncertain
+            && self.budget.as_ref().is_none_or(|budget| budget.pending.is_none())
+    }
+
     /// A scheduled run whose outcome the scheduler has not accepted yet.
     pub fn reporting(&self) -> bool {
         self.schedule.as_ref().is_some_and(|run| run.finish.is_none())
@@ -402,24 +415,43 @@ impl Store {
         self.insert_task(task, handoff)
     }
 
+    /// The task to retire before another one is saved, or none while there is room.
+    ///
+    /// Finished tasks go first. Without one, a provider outage could fill every place with
+    /// blocked replies and leave no conversation able to start another, so the oldest abandoned
+    /// reply goes, from the conversation that holds the most of them.
+    pub(crate) fn retiring(&self) -> std::io::Result<Option<String>> {
+        if self.tasks.len() < LIMIT {
+            return Ok(None);
+        }
+
+        let finished =
+            self.tasks.values().filter(|task| !task.protected()).min_by_key(|task| task.updated);
+
+        if let Some(task) = finished {
+            return Ok(Some(task.id.clone()));
+        }
+
+        let mut abandoned = BTreeMap::<&str, Vec<&Task>>::new();
+
+        for task in self.tasks.values().filter(|task| task.abandoned()) {
+            abandoned.entry(&task.origin.session).or_default().push(task);
+        }
+
+        abandoned
+            .into_values()
+            .max_by_key(Vec::len)
+            .and_then(|tasks| tasks.into_iter().min_by_key(|task| task.updated))
+            .map(|task| Some(task.id.clone()))
+            .ok_or_else(|| std::io::Error::other("Task capacity is full."))
+    }
+
     pub(super) fn insert_task(&mut self, task: Task, handoff: bool) -> std::io::Result<()> {
         if self.tasks.contains_key(&task.id) {
             return Err(std::io::Error::other("The background task already exists."));
         }
 
-        let retire = if self.tasks.len() >= LIMIT {
-            Some(
-                self.tasks
-                    .values()
-                    .filter(|task| !task.protected())
-                    .min_by_key(|task| task.updated)
-                    .ok_or_else(|| std::io::Error::other("Background task capacity is full."))?
-                    .id
-                    .clone(),
-            )
-        } else {
-            None
-        };
+        let retire = self.retiring()?;
 
         self.change(|store| {
             if let Some(id) = retire {
