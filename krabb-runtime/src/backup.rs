@@ -8,6 +8,7 @@
 
 mod catalog;
 mod seal;
+mod tokens;
 
 #[cfg(test)]
 mod tests;
@@ -37,13 +38,19 @@ const SECRETS: &str = "secrets.json";
 /// Where backups go by default, inside the data folder, which a backup never copies.
 pub(crate) const FOLDER: &str = "backups";
 
+/// Where a system service keeps Codex's sign-in, as readable files that Codex owns. Backups made up
+/// to 0.1.4 can hold it.
+const CODEX: &str = "codex";
+
 /// Files Krabb keeps in the config folder.
 const CONFIG: &[&str] = &["config.toml", "plugins.lock"];
 
 /// Top-level data entries a backup never copies: its own backups, files Krabb recreates, update
-/// staging, an interrupted migration, and credentials, which go only sealed into `secrets.json`.
+/// staging, an interrupted migration, Codex's sign-in, and credentials, which go only sealed into
+/// `secrets.json`.
 const SKIPPED: &[&str] = &[
     FOLDER,
+    CODEX,
     "run",
     "logs",
     "cache",
@@ -169,7 +176,7 @@ pub(crate) struct Manifest {
     /// Plugins whose state was copied while they ran, since they did not pause for it.
     #[serde(default)]
     pub live: Vec<String>,
-    /// Files whose names a backup cannot hold, such as a name that is not valid Unicode.
+    /// Files a backup cannot hold, such as one whose name is not valid Unicode.
     #[serde(default)]
     pub left_out: Vec<String>,
     pub plugins: Vec<Plugin>,
@@ -464,7 +471,7 @@ pub(crate) fn create(
     // A name restore would refuse is left out and named, so the rest still restores.
     let mut name = |relative: &Path| {
         let name = relative.to_str().map(|_| format!("data/{}", slash(relative)));
-        let name = name.filter(|name| allowed(name, args.offline, &args.exclude));
+        let name = name.filter(|name| !stays(name) && allowed(name, args.offline, &args.exclude));
 
         if name.is_none() {
             left_out.push(relative.to_string_lossy().into_owned());
@@ -489,9 +496,19 @@ pub(crate) fn create(
 
     let held = held.collect::<Vec<_>>();
 
+    let mut unread = Vec::new();
+
     for (relative, name) in free {
-        copy_file(&data.join(relative), destination, &name, &mut files)?;
+        let source = data.join(&relative);
+
+        if !tokens::holds(&relative) {
+            copy_file(&source, destination, &name, &mut files)?;
+        } else if !tokens::copy(&source, destination, &name, &mut files)? {
+            unread.push(relative.to_string_lossy().into_owned());
+        }
     }
+
+    left_out.extend(unread);
 
     let held_store = store.map(|store| store.lock()).transpose().map_err(|_| state::POISONED)?;
 
@@ -834,7 +851,7 @@ pub(crate) fn verify(path: &Path) -> Result<Manifest, Error> {
 
 /// Whether a backup may list PATH: only what `create` writes, so a crafted backup cannot plant
 /// a file outside the home, a credential, a daemon token, update staging, or a part it says it
-/// left out.
+/// left out. An older backup may list Codex's sign-in, which restore leaves in the backup.
 fn allowed(path: &str, offline: bool, excluded: &[String]) -> bool {
     if path == SECRETS {
         return true;
@@ -846,11 +863,22 @@ fn allowed(path: &str, offline: bool, excluded: &[String]) -> bool {
         Some(("data", relative)) if plain(relative) => {
             let args = CreateArgs { offline, exclude: excluded.to_vec(), ..CreateArgs::default() };
 
-            !skipped(&args).iter().any(|skip| under(Path::new(relative), skip))
+            holds_codex(path) || !skipped(&args).iter().any(|skip| under(Path::new(relative), skip))
         }
 
         _ => false,
     }
+}
+
+/// Whether PATH holds a sign-in or tokens that a new backup leaves out. An older backup can list it,
+/// and restore leaves it there, so nothing old replaces what this machine uses.
+fn stays(path: &str) -> bool {
+    holds_codex(path) || path.strip_prefix("data/").map(Path::new).is_some_and(tokens::copies)
+}
+
+/// Whether PATH in a backup belongs to Codex's folder.
+fn holds_codex(path: &str) -> bool {
+    path.strip_prefix("data/").is_some_and(|relative| under(Path::new(relative), Path::new(CODEX)))
 }
 
 /// Whether RELATIVE holds only plain names. Windows also reads `\\` and `:` as separators and
@@ -907,7 +935,7 @@ fn created(path: &Path, manifest: &Manifest) -> (String, Value) {
 
     if !manifest.left_out.is_empty() {
         lines.push(format!(
-            "Left out, since a backup cannot hold their names: {}.",
+            "Left out, since a backup cannot hold them: {}.",
             manifest.left_out.join(", ")
         ));
     }
@@ -1045,8 +1073,8 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
         None
     };
 
-    if let Err(error) = restore(layout, &args.path, &manifest, secrets) {
-        return Err(match &safety {
+    let aside = restore(layout, &args.path, &manifest, secrets).map_err(|error| -> Error {
+        match &safety {
             Some(safety) => format!(
                 "{error}\nThe home as it was is kept in {}; restore it with \
                  `krabb backup restore {}`.",
@@ -1056,17 +1084,24 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
             .into(),
 
             None => error,
-        });
-    }
+        }
+    })?;
 
     // A backup from an older Krabb opens once its home is brought up to this schema.
     crate::schema::migrate(layout.data()).map_err(|error| {
-        format!("The backup was restored, but its home could not be updated: {error}")
+        let kept = aside.as_deref().map(|aside| format!("\n{}", set_aside(aside)));
+
+        format!(
+            "The backup was restored, but its home could not be updated: {error}{}",
+            kept.unwrap_or_default()
+        )
     })?;
 
     let missing = reinstall_plugins(layout, &manifest).await;
 
-    report(json, &restored(&manifest, safety.as_deref(), &missing))
+    let tokens = tokens::missing(layout.data());
+
+    report(json, &restored(&manifest, safety.as_deref(), &missing, (&tokens, aside.as_deref())))
 }
 
 /// Whether DATA holds anything a backup would copy, which makes it a home in use.
@@ -1092,13 +1127,14 @@ fn holds_data(data: &Path) -> Result<bool, Error> {
 }
 
 /// Replaces LAYOUT's config and data with the verified backup at SOURCE, then adds SECRETS to
-/// this machine's credentials, keeping any others it already has.
+/// this machine's credentials, keeping any others it already has. Returns where MCP servers were set
+/// aside, when the backup could not bring all of what they hold.
 pub(crate) fn restore(
     layout: &Layout,
     source: &Path,
     manifest: &Manifest,
     secrets: Option<crate::credentials::Secrets>,
-) -> Result<(), Error> {
+) -> Result<Option<PathBuf>, Error> {
     let skipped = skipped(&CreateArgs { offline: manifest.offline, ..CreateArgs::default() });
     let data = layout.data();
     let (files, links) = walk(data)?;
@@ -1111,6 +1147,8 @@ pub(crate) fn restore(
             .is_none_or(|_| !allowed(&format!("data/{}", slash(relative)), true, &[]));
 
         let kept = unheld
+            || tokens::holds(relative)
+            || tokens::copies(relative)
             || skipped.iter().any(|skip| under(relative, skip))
             || manifest.excluded.iter().any(|part| {
                 OPTIONAL.iter().any(|(name, path)| name == part && under(relative, Path::new(path)))
@@ -1132,7 +1170,13 @@ pub(crate) fn restore(
         }
     }
 
-    for entry in manifest.files.iter().filter(|entry| entry.path != SECRETS) {
+    let restored = manifest.files.iter().filter(|entry| {
+        let servers = entry.path.strip_prefix("data/").map(Path::new).is_some_and(tokens::holds);
+
+        entry.path != SECRETS && !stays(&entry.path) && !servers
+    });
+
+    for entry in restored {
         let (root, relative) = match entry.path.split_once('/') {
             Some(("config", relative)) => (layout.config(), relative),
             Some(("data", relative)) => (data, relative),
@@ -1169,7 +1213,8 @@ pub(crate) fn restore(
         )?;
     }
 
-    Ok(())
+    // Last, so no later failure hides where servers were set aside.
+    tokens::restore(data, source, manifest)
 }
 
 /// Removes the file or link at PATH; Windows removes a link to a folder as a folder.
@@ -1275,9 +1320,21 @@ async fn reinstall_plugins(layout: &Layout, manifest: &Manifest) -> Vec<String> 
     missing
 }
 
-fn restored(manifest: &Manifest, safety: Option<&Path>, missing: &[String]) -> (String, Value) {
-    let mut lines =
-        vec![format!("Restored {} files from {}.", manifest.files.len(), manifest.created)];
+fn set_aside(servers: &Path) -> String {
+    format!(
+        "The backup lacks something of this home's MCP servers, so they are kept in {}.",
+        servers.display()
+    )
+}
+
+fn restored(
+    manifest: &Manifest,
+    safety: Option<&Path>,
+    missing: &[String],
+    (tokens, aside): (&[String], Option<&Path>),
+) -> (String, Value) {
+    let count = manifest.files.iter().filter(|entry| !stays(&entry.path)).count();
+    let mut lines = vec![format!("Restored {count} files from {}.", manifest.created)];
 
     if let Some(safety) = safety {
         lines.push(format!("The home as it was is kept in {}.", safety.display()));
@@ -1287,6 +1344,18 @@ fn restored(manifest: &Manifest, safety: Option<&Path>, missing: &[String]) -> (
         lines.push("The backup held no credentials, so the ones here stay.".into());
     }
 
+    if !tokens.is_empty() {
+        lines.push(format!(
+            "A backup never holds the tokens of MCP servers, so these need theirs again: {}.\n\
+             Remove each with `krabb mcp remove`, then add it with `krabb mcp add`.",
+            tokens.join(", ")
+        ));
+    }
+
+    if let Some(aside) = aside {
+        lines.push(set_aside(aside));
+    }
+
     // One next step: what still keeps the restored home from running, else starting it.
     lines.push(if missing.is_empty() {
         "Start Krabb with `krabb service start`.".into()
@@ -1294,8 +1363,8 @@ fn restored(manifest: &Manifest, safety: Option<&Path>, missing: &[String]) -> (
         format!("Install {} again with `krabb plugin install`.", missing.join(", "))
     });
 
-    let value = json!({"restored": manifest.files.len(), "safety": safety,
-        "sealed": manifest.sealed, "missing": missing});
+    let value = json!({"restored": count, "safety": safety,
+        "sealed": manifest.sealed, "missing": missing, "tokens": tokens, "servers": aside});
 
     (lines.join("\n"), value)
 }
