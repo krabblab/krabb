@@ -714,8 +714,9 @@ SHA-256. Logs, caches, update staging, and earlier backups are left out.
   another machine, sign in again with `krabb codex login` (`sudo krabb codex login` on Linux and
   macOS).
 - The tokens given with `krabb mcp add --token` always stay out, also with `--include-secrets`.
-  Restore puts back the ones this machine still has, and names the servers that need theirs
-  again. A secret in the address, or in the arguments of a `--command`, is copied like the rest
+  Restore keeps the ones this machine has for the same server and address, and names the servers
+  that need theirs again. When it would lose a token, it first moves the current servers to
+  `servers.json.before-restore-<time>` in their folder. A secret in the address, or in the arguments of a `--command`, is copied like the rest
   of a server.
 
 > [!WARNING]

@@ -471,8 +471,7 @@ pub(crate) fn create(
     // A name restore would refuse is left out and named, so the rest still restores.
     let mut name = |relative: &Path| {
         let name = relative.to_str().map(|_| format!("data/{}", slash(relative)));
-        let name =
-            name.filter(|name| !holds_codex(name) && allowed(name, args.offline, &args.exclude));
+        let name = name.filter(|name| !stays(name) && allowed(name, args.offline, &args.exclude));
 
         if name.is_none() {
             left_out.push(relative.to_string_lossy().into_owned());
@@ -497,7 +496,7 @@ pub(crate) fn create(
 
     let held = held.collect::<Vec<_>>();
 
-    let mut unread = None;
+    let mut unread = Vec::new();
 
     for (relative, name) in free {
         let source = data.join(&relative);
@@ -505,7 +504,7 @@ pub(crate) fn create(
         if !tokens::holds(&relative) {
             copy_file(&source, destination, &name, &mut files)?;
         } else if !tokens::copy(&source, destination, &name, &mut files)? {
-            unread = Some(relative.to_string_lossy().into_owned());
+            unread.push(relative.to_string_lossy().into_owned());
         }
     }
 
@@ -871,6 +870,12 @@ fn allowed(path: &str, offline: bool, excluded: &[String]) -> bool {
     }
 }
 
+/// Whether PATH holds a sign-in or tokens that a new backup leaves out. An older backup can list it,
+/// and restore leaves it there, so nothing old replaces what this machine uses.
+fn stays(path: &str) -> bool {
+    holds_codex(path) || path.strip_prefix("data/").map(Path::new).is_some_and(tokens::copies)
+}
+
 /// Whether PATH in a backup belongs to Codex's folder.
 fn holds_codex(path: &str) -> bool {
     path.strip_prefix("data/").is_some_and(|relative| under(Path::new(relative), Path::new(CODEX)))
@@ -1068,8 +1073,8 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
         None
     };
 
-    if let Err(error) = restore(layout, &args.path, &manifest, secrets) {
-        return Err(match &safety {
+    let aside = restore(layout, &args.path, &manifest, secrets).map_err(|error| -> Error {
+        match &safety {
             Some(safety) => format!(
                 "{error}\nThe home as it was is kept in {}; restore it with \
                  `krabb backup restore {}`.",
@@ -1079,8 +1084,8 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
             .into(),
 
             None => error,
-        });
-    }
+        }
+    })?;
 
     // A backup from an older Krabb opens once its home is brought up to this schema.
     crate::schema::migrate(layout.data()).map_err(|error| {
@@ -1091,7 +1096,7 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
 
     let tokens = tokens::missing(layout.data());
 
-    report(json, &restored(&manifest, safety.as_deref(), &missing, &tokens))
+    report(json, &restored(&manifest, safety.as_deref(), &missing, (&tokens, aside.as_deref())))
 }
 
 /// Whether DATA holds anything a backup would copy, which makes it a home in use.
@@ -1117,13 +1122,14 @@ fn holds_data(data: &Path) -> Result<bool, Error> {
 }
 
 /// Replaces LAYOUT's config and data with the verified backup at SOURCE, then adds SECRETS to
-/// this machine's credentials, keeping any others it already has.
+/// this machine's credentials, keeping any others it already has. Returns where MCP servers were set
+/// aside, when the backup could not bring all of what they hold.
 pub(crate) fn restore(
     layout: &Layout,
     source: &Path,
     manifest: &Manifest,
     secrets: Option<crate::credentials::Secrets>,
-) -> Result<(), Error> {
+) -> Result<Option<PathBuf>, Error> {
     let skipped = skipped(&CreateArgs { offline: manifest.offline, ..CreateArgs::default() });
     let data = layout.data();
     let (files, links) = walk(data)?;
@@ -1135,17 +1141,9 @@ pub(crate) fn restore(
             .to_str()
             .is_none_or(|_| !allowed(&format!("data/{}", slash(relative)), true, &[]));
 
-        // The servers a backup brings replace these ones later, once their tokens are carried over.
-        // Servers it had to leave out stay as they are.
-        let named = |path: &str| tokens::holds(Path::new(path));
-        let brought = manifest.files.iter().filter_map(|entry| entry.path.strip_prefix("data/"));
-
-        let replaced = tokens::holds(relative)
-            && (brought.clone().any(named)
-                || manifest.left_out.iter().map(String::as_str).any(named));
-
         let kept = unheld
-            || replaced
+            || tokens::holds(relative)
+            || tokens::copies(relative)
             || skipped.iter().any(|skip| under(relative, skip))
             || manifest.excluded.iter().any(|part| {
                 OPTIONAL.iter().any(|(name, path)| name == part && under(relative, Path::new(path)))
@@ -1167,9 +1165,11 @@ pub(crate) fn restore(
         }
     }
 
-    // An old sign-in from a backup must not replace the one this machine uses.
-    let restored =
-        manifest.files.iter().filter(|entry| entry.path != SECRETS && !holds_codex(&entry.path));
+    let restored = manifest.files.iter().filter(|entry| {
+        let servers = entry.path.strip_prefix("data/").map(Path::new).is_some_and(tokens::holds);
+
+        entry.path != SECRETS && !stays(&entry.path) && !servers
+    });
 
     for entry in restored {
         let (root, relative) = match entry.path.split_once('/') {
@@ -1179,11 +1179,6 @@ pub(crate) fn restore(
         };
 
         let target = unlinked(root, relative)?;
-
-        if root == data && tokens::holds(Path::new(relative)) {
-            tokens::restore(&source.join(&entry.path), &target, entry)?;
-            continue;
-        }
 
         // The backup could change while restore waited for its confirmation.
         match stream(&source.join(&entry.path), &target, Some(entry)) {
@@ -1201,6 +1196,8 @@ pub(crate) fn restore(
         }
     }
 
+    let aside = tokens::restore(data, source, manifest)?;
+
     // The key goes where this machine keeps it, as setup does, so `KRABB_KEYRING=0` keeps it
     // in a file even where a keyring exists but is locked.
     if let Some(values) = secrets {
@@ -1213,7 +1210,7 @@ pub(crate) fn restore(
         )?;
     }
 
-    Ok(())
+    Ok(aside)
 }
 
 /// Removes the file or link at PATH; Windows removes a link to a folder as a folder.
@@ -1323,9 +1320,9 @@ fn restored(
     manifest: &Manifest,
     safety: Option<&Path>,
     missing: &[String],
-    tokens: &[String],
+    (tokens, aside): (&[String], Option<&Path>),
 ) -> (String, Value) {
-    let count = manifest.files.iter().filter(|entry| !holds_codex(&entry.path)).count();
+    let count = manifest.files.iter().filter(|entry| !stays(&entry.path)).count();
     let mut lines = vec![format!("Restored {count} files from {}.", manifest.created)];
 
     if let Some(safety) = safety {
@@ -1344,6 +1341,13 @@ fn restored(
         ));
     }
 
+    if let Some(aside) = aside {
+        lines.push(format!(
+            "The MCP servers of this home held more than the backup, so they are kept in {}.",
+            aside.display()
+        ));
+    }
+
     // One next step: what still keeps the restored home from running, else starting it.
     lines.push(if missing.is_empty() {
         "Start Krabb with `krabb service start`.".into()
@@ -1352,7 +1356,7 @@ fn restored(
     });
 
     let value = json!({"restored": count, "safety": safety,
-        "sealed": manifest.sealed, "missing": missing, "tokens": tokens});
+        "sealed": manifest.sealed, "missing": missing, "tokens": tokens, "servers": aside});
 
     (lines.join("\n"), value)
 }
