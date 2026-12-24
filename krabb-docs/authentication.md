@@ -255,7 +255,7 @@ delegates authentication and token refresh to it.
 | Conversation | Default |
 | --- | --- |
 | Any, on a channel whose section does not say who may write, or is missing | Refused, until you [name its owner](configuration.md#who-can-talk). |
-| Direct messages | Accepted from the people the channel names, or from everybody when it has only `allow`. Tools still need a trusted policy and daemon approval. |
+| Direct messages | Accepted from the people the channel names, or from everybody when it names nobody and has `allow = []`. With listed groups and nobody named, ignored. Tools still need a trusted policy and daemon approval. |
 | Group chats | Must appear in the channel's `allow` list. |
 
 Optional owner, admin, member, topic, thread, and mention filters narrow the allowlist.

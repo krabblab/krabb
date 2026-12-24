@@ -33,7 +33,8 @@ Every turn runs with the role of the person who started it.
   [Who Can Talk](configuration.md#who-can-talk) explains.
 - A channel that names anyone admits only the people it names, so guests exist only where a
   channel has `allow` and names nobody. `krabb doctor` warns about such a channel.
-- Group chats are admitted only when their ID is in the channel's `allow` list.
+- Group chats are admitted only when their ID is in the channel's `allow` list. The list opens
+  no direct messages: with nobody named, only `allow = []` does, and then to everybody.
 - Scheduled tasks and background work keep the role of whoever created them, so a member
   cannot schedule work that later runs as the owner.
 
@@ -337,8 +338,9 @@ preset = "standard"
 allow = ["987654321098765432"]
 ```
 
-The channel names nobody, so everyone there is a guest and only chats, and `krabb doctor`
-says so. Naming an `admin` or `member` instead admits only the people named.
+The channel names nobody, so everyone there is a guest and only chats, direct messages are
+ignored, and `krabb doctor` says so. Naming an `admin` or `member` instead admits only the
+people named.
 
 ### A Dedicated Machine With A Superuser Guest
 

@@ -732,13 +732,16 @@ krabb config set channels.telegram.owner=<your ID>
 | Conversation | Policy |
 | --- | --- |
 | Any, on a channel without `owner`, `admin`, `member`, or `allow` | Refused. Krabb does not even ask the plugin for messages. |
-| Direct messages | Accepted from the people `owner`, `admin`, and `member` name, or from everybody when the section has only `allow`. Tool schemas are exposed only when the sender also satisfies the channel policy and the daemon approval mode. |
+| Direct messages | Accepted from the people `owner`, `admin`, and `member` name, from a chat `allow` lists, or from everybody when the section names nobody and has `allow = []`. Tool schemas are exposed only when the sender also satisfies the channel policy and the daemon approval mode. |
 | Group messages | Need an `allow` entry. |
 
 > [!WARNING]
-> `allow` lists group chats, not people. With `allow` but no owner, admin, or member,
-> everybody who finds the bot can write to it directly, even when the list is empty. That is
-> only for a public bot: `krabb config set 'channels.telegram.allow=[]'`.
+> `allow = []` without an owner, admin, or member opens direct messages to everybody who finds
+> the bot. That is only for a public bot: `krabb config set 'channels.telegram.allow=[]'`.
+
+`allow` lists group chats, not people. A channel that lists groups and names nobody answers in
+those groups and ignores direct messages, and Krabb says so until you name yourself. A bot that
+is public both in groups and in direct messages is therefore not possible.
 
 - `krabb doctor`, `krabb status`, and the daemon's log name each closed channel with the
   setting that opens it. So does `krabb config set` when it changes a closed channel.

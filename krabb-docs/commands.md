@@ -293,6 +293,7 @@ is the next action, and `--json` lists each plugin's `next`.
 | `failed to start` | The daemon is running but did not load the plugin, and the reason is shown. | `krabb plugin setup <id>` when a credential was rejected, otherwise `krabb service restart` |
 | `restart needed` | The daemon opened or closed the channel before its configuration changed. | `krabb service restart` |
 | `closed` | The daemon loaded the channel, but the configuration does not say who may write there, so it accepts no messages. | `krabb config set channels.<id>.owner=<your ID>`, then a restart |
+| `groups only` | The channel lists groups and names nobody, so it answers there and ignores direct messages. | `krabb config set channels.<id>.owner=<your ID>`, then a restart |
 | `ready` | The daemon loaded the plugin. Clients are ready once set up. | None |
 
 ### JSON Output
