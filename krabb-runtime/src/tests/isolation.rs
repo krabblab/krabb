@@ -18,6 +18,10 @@ for line in sys.stdin:
     if method == 'hello':
         result = {'protocol': {'major': 0, 'minor': 1}, 'id': name,
                   'version': '0.1.0', 'capabilities': [capability]}
+        if mode.startswith('search'):
+            result['capabilities'].append('context')
+    elif method == 'model.info':
+        result = {'window': {'tokens': 64000, 'output': 1000}, 'search': mode == 'search'}
     elif method == 'poll':
         time.sleep(0.02)
         events = []
@@ -193,6 +197,86 @@ async fn queued_messages_require_exact_channel_ownership() {
     assert!(!store.sessions.contains_key("telegram-8"));
 
     fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn a_turn_searches_only_when_the_model_and_the_access_both_offer_it() {
+    for (mode, allowed, searches, told) in [
+        ("search", true, true, "Web search: on."),
+        ("search", false, false, "krabb config set channels.telegram.search=true"),
+        ("searchless", true, false, "because the default model of alpha offers none"),
+    ] {
+        let root = test_root("provider-search");
+
+        fs::create_dir_all(&root).unwrap();
+
+        let mut plugins = registry([
+            plugin(&root, "telegram", "channel", "queue").await,
+            plugin(&root, "alpha", "model", mode).await,
+        ])
+        .await;
+
+        let channel = ChannelConfig {
+            owner: Some("8".into()),
+            search: (!allowed).then_some(false),
+            ..Default::default()
+        };
+
+        Arc::make_mut(&mut plugins.config).channels.insert("telegram".into(), channel.clone());
+
+        let mut store = state::Store::default();
+
+        store.create("telegram-7", "default").unwrap();
+        store.route("telegram-7", "telegram", "7", None, true).unwrap();
+
+        store
+            .queue(
+                "telegram-7",
+                Message {
+                    id: "question".into(),
+                    session: "telegram-7".into(),
+                    role: Role::User,
+                    sender: Some("8".into()),
+                    content: vec![Content::Text { text: "What is new today?".into() }],
+                },
+            )
+            .unwrap();
+
+        let mut context = context(&root, plugins.clone(), store);
+
+        context.policies.insert("telegram".into(), channel);
+
+        let stop = Arc::clone(&context.stop);
+        let worker = tokio::spawn(channels::run(context));
+
+        let outcome = tokio::time::timeout(
+            PATIENCE,
+            until(|| !requests(&root, "telegram", "send").is_empty()),
+        )
+        .await;
+
+        stop.signal();
+        tokio::time::timeout(PATIENCE, worker).await.unwrap().unwrap().unwrap();
+        stop_registry(&plugins).await;
+        outcome.unwrap();
+
+        let asked = requests(&root, "alpha", "generate").remove(0);
+
+        assert_eq!(asked["params"]["generation"]["search"], searches, "{mode} {allowed}");
+
+        let notes = asked["params"]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|message| message["content"][0]["text"].as_str())
+            .filter(|text| text.contains("Web search: "))
+            .collect::<Vec<_>>();
+
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains(told), "{}", notes[0]);
+
+        fs::remove_dir_all(root).unwrap();
+    }
 }
 
 #[tokio::test]

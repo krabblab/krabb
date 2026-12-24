@@ -1,6 +1,11 @@
 use super::*;
 use krabb_core::{context::State, types::Message};
 
+/// Said to the model itself, since the host cannot know that this request loses its search.
+const DROPPED: &str = "Web search is off for this request, whatever another note says: this Gemini \
+                       model cannot search while it has tools. When the request needs a search, \
+                       say so in one sentence, and that a Gemini 3 model can do both.";
+
 pub(super) fn configure(body: &mut Value, input: &ModelRequest) {
     if !input.generation.is_some_and(|value| value.search && !value.summary) {
         return;
@@ -10,6 +15,12 @@ pub(super) fn configure(body: &mut Value, input: &ModelRequest) {
 
     // Gemini 2.x cannot combine search with client functions in one request.
     if !combined && !input.tools.is_empty() {
+        if !body["systemInstruction"]["parts"].is_array() {
+            body["systemInstruction"] = json!({"parts": []});
+        }
+
+        body["systemInstruction"]["parts"].as_array_mut().unwrap().push(json!({"text": DROPPED}));
+
         return;
     }
 

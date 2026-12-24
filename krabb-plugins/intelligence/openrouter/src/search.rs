@@ -67,6 +67,10 @@ pub(super) async fn endpoints(
     Ok(native)
 }
 
+const DROPPED: &str = "Web search is off for this request, whatever another note says: no provider of \
+                       this model offers it right now. When the request needs a search, say so in \
+                       one sentence.";
+
 pub(super) async fn configure(
     client: &reqwest::Client,
     input: &ModelRequest,
@@ -82,7 +86,12 @@ pub(super) async fn configure(
 
     let native = endpoints(client, body["model"].as_str().unwrap_or_default(), key, base).await?;
 
+    // The model offered search when the host asked, and lost it since.
     if native.is_empty() {
+        if let Some(messages) = body["messages"].as_array_mut() {
+            messages.insert(0, json!({"role":"system", "content":DROPPED}));
+        }
+
         return Ok(());
     }
 

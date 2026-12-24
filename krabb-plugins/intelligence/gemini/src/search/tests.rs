@@ -164,8 +164,11 @@ fn unsupported_combinations_and_summaries_do_not_enable_search() {
 
     assert_eq!(body["tools"].as_array().unwrap().len(), 1);
     assert!(body["tools"][0].get("googleSearch").is_none());
+    assert_eq!(body["systemInstruction"], json!({"parts":[{"text":DROPPED}]}));
 
     request.tools.clear();
+
+    assert!(request_body(&request).unwrap().get("systemInstruction").is_none());
 
     assert_eq!(request_body(&request).unwrap()["tools"], json!([{"googleSearch":{}}]));
 

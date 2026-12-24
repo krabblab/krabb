@@ -80,6 +80,7 @@ async fn unavailable_native_search_is_not_emulated() {
         configure(&reqwest::Client::new(), &input, &mut body, "fixture", &base).await.unwrap();
 
         assert_eq!(body["tools"], json!([]));
+        assert_eq!(body["messages"][0], json!({"role":"system", "content":DROPPED}));
         assert!(body.get("provider").is_none());
         server.await.unwrap();
     }
