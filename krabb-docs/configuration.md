@@ -740,15 +740,19 @@ krabb config set channels.telegram.owner=<your ID>
 > the bot. That is only for a public bot: `krabb config set 'channels.telegram.allow=[]'`.
 
 `allow` lists group chats, not people. A channel that lists groups and names nobody answers in
-those groups and ignores direct messages, and Krabb says so until you name yourself. A bot that
+those groups and ignores direct messages, and Krabb says so until you name yourself. From then
+on it answers only people you name, so list the others from the groups as `member`. A bot that
 is public both in groups and in direct messages is therefore not possible.
 
 - `krabb doctor`, `krabb status`, and the daemon's log name each closed channel with the
   setting that opens it. So does `krabb config set` when it changes a closed channel.
-- A change applies when Krabb restarts. Until then `krabb status` and `krabb doctor` say
-  that a restart is needed.
-- After a scheduled update, its notice names the closed channels. Without `updates.notify` it
-  stays in the log.
+- A change of `owner`, `admin`, `member`, or `allow` applies when Krabb restarts. Until then
+  `krabb status` and `krabb doctor` say that a restart is needed, and people taken out can
+  still write.
+- An empty name, such as `owner = ""`, names nobody and closes a channel without another name.
+- `krabb update` and the notice of a scheduled update name the channels that are closed, answer
+  in groups only, or are open to everybody. Without `updates.notify` the notice stays in the
+  log.
 - A closed channel still delivers what Krabb sends there itself, such as a scheduled report.
 - The terminal, the CLI, and API clients are not channels. The first two are always yours, and
   an API client needs its token.
@@ -769,7 +773,7 @@ A message must satisfy every configured filter.
 | Discord | Turn on **Developer Mode** under **Settings**, **Advanced**, then right-click your name and choose **Copy User ID**. |
 | Slack | Open your profile, then **More**, then **Copy member ID**. It starts with `U` or `W`. |
 | WhatsApp | Your phone number with its country code, digits only, such as `15551234567`. |
-| Signal | Your own phone number with `+` and its country code, not the bot's. |
+| Signal | Your own phone number with `+` and its country code, not the bot's. If you hide your number from others, Signal gives Krabb your account's UUID instead: write to the bot once, stop Krabb, and run `signal-cli -a <bot number> listContacts`. It is the `ACI` beside your profile name. |
 | LINE | **Your user ID**, at the end of **Basic settings** in the LINE Developers Console. |
 
 ### Tools And Shell
