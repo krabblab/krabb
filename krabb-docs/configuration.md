@@ -714,10 +714,31 @@ ARM64 builds, direct messages, groups, and troubleshooting.
 
 ### Who Can Talk
 
+A channel that is installed but has no `[channels.<id>]` section is closed: it accepts no
+messages, and whoever writes there gets no answer. Name yourself its owner to open it, then
+restart Krabb:
+
+```sh
+krabb config set 'channels.telegram.owner="<your ID>"'
+```
+
+`krabb init channel` asks for your ID, and [Your Own ID](#your-own-id) says where to find it.
+
 | Conversation | Policy |
 | --- | --- |
-| Direct messages | Accepted by default. Tool schemas are exposed only when the sender also satisfies the channel policy and the daemon approval mode. |
+| Any, on a channel without a section | Refused. Krabb does not even ask the plugin for messages. |
+| Direct messages | Accepted from the people `owner`, `admin`, and `member` name, or from everybody when the section names nobody. Tool schemas are exposed only when the sender also satisfies the channel policy and the daemon approval mode. |
 | Group messages | Need an `allow` entry. |
+
+> [!WARNING]
+> A section that names nobody lets everybody who finds the bot write to it. That is only for
+> a public bot: `krabb config set 'channels.telegram.allow=[]'` adds such a section.
+
+- `krabb doctor`, `krabb status`, and the daemon's log name each closed channel with the
+  setting that opens it.
+- A closed channel still delivers what Krabb sends there itself, such as a scheduled report.
+- The terminal, the CLI, and API clients are not channels. The first two are always yours, and
+  an API client needs its token.
 
 | Filter | Matches |
 | --- | --- |
@@ -726,6 +747,17 @@ ARM64 builds, direct messages, groups, and troubleshooting.
 | `mention` | The configured marker in the message text. |
 
 A message must satisfy every configured filter.
+
+### Your Own ID
+
+| Channel | Where To Find It |
+| --- | --- |
+| Telegram | Your numeric user ID, which a bot such as `@userinfobot` tells you. |
+| Discord | Turn on **Developer Mode** under **Settings**, **Advanced**, then right-click your name and choose **Copy User ID**. |
+| Slack | Open your profile, then **More**, then **Copy member ID**. It starts with `U` or `W`. |
+| WhatsApp | Your phone number with its country code, digits only, such as `15551234567`. |
+| Signal | Your own phone number with `+` and its country code, not the bot's. |
+| LINE | **Your user ID**, at the end of **Basic settings** in the LINE Developers Console. |
 
 ### Tools And Shell
 

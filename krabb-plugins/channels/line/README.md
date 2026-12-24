@@ -12,12 +12,20 @@ curl -fsSL https://krabb.sh/install.sh | sh -s -- line
    and issue a long-lived channel access token under **Messaging API**. Copy the channel
    secret from **Basic settings**.
 3. Run `krabb line setup` and enter the values below.
-4. Give the listener a public HTTPS address, as [Webhooks](../../../krabb-docs/webhooks.md)
+4. Make yourself the owner with **Your user ID** from the end of **Basic settings**, and
+   restart Krabb. The webhook listens only once the configuration names the channel:
+
+   ```sh
+   krabb config set 'channels.line.owner="<your ID>"'
+   krabb service restart
+   ```
+
+5. Give the listener a public HTTPS address, as [Webhooks](../../../krabb-docs/webhooks.md)
    explains. Under **Messaging API**, set it as the webhook URL, turn on **Use webhook**,
    and press **Verify**.
-5. In the [LINE Official Account Manager](https://manager.line.biz/), turn off auto-reply
+6. In the [LINE Official Account Manager](https://manager.line.biz/), turn off auto-reply
    and greeting messages, so only Krabb answers.
-6. Add the account as a friend, send it a message, and check the reply.
+7. Add the account as a friend, send it a message, and check the reply.
 
 | Setup prompt | Value |
 | --- | --- |

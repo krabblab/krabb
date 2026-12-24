@@ -36,7 +36,8 @@ a question fails instead of waiting.
 ### Plugin Setup
 
 - A channel's owner comes from `KRABB_OWNER_<ID>`, such as `KRABB_OWNER_TELEGRAM`, through
-  `krabb --json config set channels.<id>.owner=…`.
+  `krabb --json config set channels.<id>.owner=…`. Without one the channel stays
+  [closed](../krabb-docs/configuration.md#who-can-talk) and answers nobody.
 - A plugin with secrets or settings runs `krabb --json <id> setup --from-env --no-activate`,
   which reads each one from the variable of the same name, such as `KRABB_TELEGRAM_TOKEN`.
 - When a connection check fails, the script warns and goes on.

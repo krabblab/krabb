@@ -34,6 +34,7 @@ Semantic Versioning.
 
 ### Security
 
+- A channel you installed but did not add to the configuration now accepts no messages, instead of direct messages from anybody. If yours stops answering after the update, add yourself with `krabb config set 'channels.telegram.owner="<your ID>"'` and restart Krabb. To keep it open to everybody, add `krabb config set 'channels.telegram.allow=[]'` instead. `krabb update` and `krabb doctor` name each closed channel, and `krabb init channel` asks for your ID.
 - Backups leave out the Codex sign-in of a Krabb installed as a system service, and the tokens of MCP servers. Keep backups made by 0.1.4 or earlier private, since they can hold both in readable form.
 
 ### Fixed

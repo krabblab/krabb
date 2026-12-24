@@ -9,7 +9,8 @@
 #   KRABB_PRESET                security preset to save, default `standard`
 #   KRABB_PROVIDER              intelligence plugin to install and select, such as `openai`
 #   KRABB_PLUGINS               space-separated plugins to install, such as `telegram tools`
-#   KRABB_OWNER_<CHANNEL>       sender ID that owns a channel, such as KRABB_OWNER_TELEGRAM
+#   KRABB_OWNER_<CHANNEL>       sender ID that owns a channel, such as KRABB_OWNER_TELEGRAM;
+#                               without it the channel stays closed and answers nobody
 #   KRABB_PROVISION_SERVICE=0   skip installing and starting the service
 # Each plugin's own variables, such as KRABB_TELEGRAM_TOKEN, are read by its setup. Needs curl
 # for the install and jq to read Krabb's JSON.

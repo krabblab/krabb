@@ -29,6 +29,8 @@ Every turn runs with the role of the person who started it.
 - `owner` is one sender ID. `admin` and `member` list sender IDs or platform role IDs, such
   as a Discord role's ID.
 - A sender takes the highest role that names them.
+- A channel without a section in `config.toml` accepts no messages at all, as
+  [Who Can Talk](configuration.md#who-can-talk) explains.
 - A channel that names anyone admits only the people it names, so guests exist only where a
   channel names nobody. `krabb doctor` warns about such a channel.
 - Group chats are admitted only when their ID is in the channel's `allow` list.

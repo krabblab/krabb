@@ -45,9 +45,13 @@ Use these checks to diagnose installation, channel, tool, and provider problems.
 
 Check:
 
-1. The channel token and the plugin's status.
-2. The configured `allow` list.
-3. For group messages: the chat ID, the mention filter, the topic or thread filter, and the
+1. `krabb doctor`. A channel that is installed but missing from the configuration is closed
+   and accepts no messages, and the check names the setting that opens it.
+2. The channel token and the plugin's status.
+3. That the channel's `owner` is your own ID, and not the bot's. See
+   [Your Own ID](configuration.md#your-own-id).
+4. The configured `allow` list.
+5. For group messages: the chat ID, the mention filter, the topic or thread filter, and the
    sender's role.
 
 > [!NOTE]

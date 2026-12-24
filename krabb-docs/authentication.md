@@ -254,7 +254,8 @@ delegates authentication and token refresh to it.
 
 | Conversation | Default |
 | --- | --- |
-| Direct messages | Accepted. Tools still need a trusted policy and daemon approval. |
+| Any, on a channel missing from the configuration | Refused, until you [name its owner](configuration.md#who-can-talk). |
+| Direct messages | Accepted from the people the channel names, or from everybody when it names nobody. Tools still need a trusted policy and daemon approval. |
 | Group chats | Must appear in the channel's `allow` list. |
 
 Optional owner, admin, member, topic, thread, and mention filters narrow the allowlist.
