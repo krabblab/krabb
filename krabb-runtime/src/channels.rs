@@ -119,7 +119,7 @@ pub(super) async fn run(context: Context) -> Result<(), Box<dyn std::error::Erro
                         warn!(
                             channel = %id,
                             setting = %admission::opening(&id),
-                            "Channel accepts no messages, since it is not in the configuration."
+                            "Channel accepts no messages, since the configuration does not say who may write."
                         );
                     }
 

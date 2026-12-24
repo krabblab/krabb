@@ -206,19 +206,30 @@ pub(super) async fn runtime(state: &State) -> crate::plugins::Runtime {
     let active = state.plugins.all().await.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
     let failures = state.plugins.failures.read().await.clone();
     let home = state.home.clone();
+    let policies = state.config.channels.clone();
 
     // Reading every manifest is file work, so it stays off the IPC thread.
-    let missing = tokio::task::spawn_blocking(move || {
-        crate::load_lock_at(&home)
-            .map(|lock| crate::requirement::missing(&home, &lock))
-            .unwrap_or_default()
+    let (missing, closed) = tokio::task::spawn_blocking(move || {
+        let lock = crate::load_lock_at(&home).ok()?;
+
+        // From the configuration this daemon started with, which is what it goes by.
+        let started = crate::Config { channels: policies, ..crate::Config::default() };
+
+        Some((crate::requirement::missing(&home, &lock), crate::admission::closed(&started, &lock)))
     })
     .await
-    .unwrap_or_default();
+    .ok()
+    .flatten()
+    .unzip();
+
+    let missing = missing.unwrap_or_default();
+
+    let closed = closed
+        .map(|closed| closed.into_iter().filter(|id| active.contains(id)).collect::<Vec<_>>());
 
     let build = Some(crate::version_label().to_owned());
 
-    crate::plugins::Runtime { active, failures, missing, build }
+    crate::plugins::Runtime { active, failures, missing, build, closed }
 }
 
 /// The installed plugins with their manifests and runtime states, as `krabb plugin list` shows.
@@ -257,7 +268,7 @@ pub(super) async fn active(request: &IpcRequest, state: &State) -> IpcResponse {
     IpcResponse::ok(
         request.id,
         json!({"items": runtime.active, "detached": detached, "failures": runtime.failures,
-            "missing": runtime.missing, "build": runtime.build}),
+            "missing": runtime.missing, "build": runtime.build, "closed": runtime.closed}),
     )
 }
 

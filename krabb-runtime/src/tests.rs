@@ -117,7 +117,9 @@ pub(super) fn test_root(label: &str) -> PathBuf {
 /// A configuration that names channel ID and nobody, so whoever writes there directly is heard.
 #[cfg(unix)]
 pub(super) fn configured(id: &str) -> BTreeMap<String, super::ChannelConfig> {
-    BTreeMap::from([(id.into(), super::ChannelConfig::default())])
+    let open = super::ChannelConfig { allow: Some(Vec::new()), ..Default::default() };
+
+    BTreeMap::from([(id.into(), open)])
 }
 
 fn approval_finished(sessions: &Arc<Mutex<super::state::Store>>) -> bool {

@@ -557,3 +557,23 @@ fn a_search_without_results_says_what_to_try() {
 
     assert!(shown.contains("No message matches absent."), "{shown}");
 }
+
+#[tokio::test]
+async fn the_menu_never_calls_a_channel_running_that_accepts_no_messages() {
+    for (closed, restart, expected) in [
+        (true, false, "telegram  closed"),
+        (false, true, "telegram  restart needed"),
+        (true, true, "telegram  restart needed"),
+    ] {
+        let mut app = opened().await;
+        let mut value = report();
+
+        value["channels"][0]["closed"] = closed.into();
+        value["channels"][0]["restart"] = restart.into();
+        reply(&mut app, Request::Settings, value);
+
+        let shown = screen(&mut app, 80, 24);
+
+        assert!(shown.contains(expected), "{expected}\n{shown}");
+    }
+}

@@ -206,13 +206,8 @@ async fn complete(
 
     report.closed = closed(home);
 
-    if !json && let Some(first) = report.closed.first() {
-        eprintln!(
-            "Channels that are not in the configuration accept no messages: {}.\nOpen one to \
-             yourself with `{}`, then restart Krabb.",
-            report.closed.join(", "),
-            admission::opening(first)
-        );
+    if !json && let Some(summary) = admission::summary(&report.closed) {
+        eprintln!("{summary}");
     }
 
     // Recovery reads the report as proof that activation finished, so it is written last and
@@ -247,7 +242,7 @@ pub(super) struct Report {
     /// Plugins whose new version failed, so their installed version stays.
     #[serde(default)]
     pub kept: Vec<Kept>,
-    /// Installed channels that accept no messages, since the configuration does not name them.
+    /// Installed channels that accept no messages, since the configuration names nobody there.
     #[serde(default)]
     pub closed: Vec<String>,
 }

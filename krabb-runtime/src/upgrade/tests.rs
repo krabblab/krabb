@@ -1959,15 +1959,21 @@ async fn an_update_names_the_channels_that_accept_no_messages() {
 
     let plugins = BTreeMap::from([
         ("discord".to_owned(), channel("0.1.0")),
+        ("signal".to_owned(), channel("0.1.0")),
+        ("slack".to_owned(), channel("0.1.0")),
         ("telegram".to_owned(), channel("0.1.0")),
     ]);
 
+    // Slack has a section that says nothing about who may write, and Signal is public on purpose.
+    let config = "[channels.discord]\nowner = \"42\"\n[channels.signal]\nallow = []\n\
+                  [channels.slack]\nprovider = \"openai\"\n";
+
     save_lock_at(&root, &Lock { plugins }).unwrap();
-    fs::write(root.join("config.toml"), "[channels.discord]\nowner = \"42\"\n").unwrap();
+    fs::write(root.join("config.toml"), config).unwrap();
 
     finish::run(&root, &dir, false, false).await.unwrap();
 
-    assert_eq!(finish::report(&dir).unwrap().closed, ["telegram"]);
+    assert_eq!(finish::report(&dir).unwrap().closed, ["slack", "telegram"]);
 
     let _ = fs::remove_dir_all(root);
 }

@@ -522,7 +522,7 @@ fn prepares_channel_replies() {
         false
     ));
 
-    policy.allow.push("7".into());
+    policy.allow = Some(vec!["7".into()]);
 
     assert!(super::super::tools_allowed(
         &policy,
@@ -568,7 +568,7 @@ fn prepares_channel_replies() {
 
     assert!(!super::super::allowed(
         &super::super::ChannelConfig {
-            allow: vec!["8".into()],
+            allow: Some(vec!["8".into()]),
             mention: None,
             ..Default::default()
         },
@@ -578,7 +578,7 @@ fn prepares_channel_replies() {
 
     assert!(!super::super::allowed(
         &super::super::ChannelConfig {
-            allow: Vec::new(),
+            allow: Some(Vec::new()),
             mention: Some("@krabb".into()),
             ..Default::default()
         },
@@ -651,7 +651,7 @@ fn prepares_channel_replies() {
 
     assert!(super::super::allowed(
         &super::super::ChannelConfig {
-            allow: vec!["7".into()],
+            allow: Some(vec!["7".into()]),
             mention: Some("@bot".into()),
             ..Default::default()
         },
@@ -669,7 +669,7 @@ fn prepares_channel_replies() {
 
     assert!(super::super::allowed(
         &super::super::ChannelConfig {
-            allow: vec!["7".into()],
+            allow: Some(vec!["7".into()]),
             owner: Some("owner".into()),
             topic: vec!["4".into()],
             thread: vec!["thread".into()],
@@ -681,7 +681,7 @@ fn prepares_channel_replies() {
 
     assert!(!super::super::allowed(
         &super::super::ChannelConfig {
-            allow: vec!["7".into()],
+            allow: Some(vec!["7".into()]),
             admin: vec!["admin".into()],
             ..Default::default()
         },

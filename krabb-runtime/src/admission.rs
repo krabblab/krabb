@@ -3,17 +3,22 @@
 use super::*;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
-/// The policy channel ID takes messages under, or none when the configuration has no section for
-/// it. Such a channel is closed: a plugin that is only installed must not open Krabb to whoever
-/// finds its bot.
+/// The policy channel ID takes messages under, or none when it is closed: the configuration has
+/// no section for it, or one that says nothing about who may write. A plugin that is only
+/// installed, or that only got a model, must not open Krabb to whoever finds its bot.
 pub(crate) fn policy<'a>(
     channels: &'a BTreeMap<String, ChannelConfig>,
     id: &str,
 ) -> Option<&'a ChannelConfig> {
-    channels.get(id)
+    channels.get(id).filter(|channel| {
+        channel.allow.is_some()
+            || channel.owner.is_some()
+            || !channel.admin.is_empty()
+            || !channel.member.is_empty()
+    })
 }
 
-/// The installed channels that are closed, since CONFIG has no section for them.
+/// The installed channels that are closed under CONFIG.
 pub(crate) fn closed(config: &Config, lock: &Lock) -> Vec<String> {
     lock.plugins
         .iter()
@@ -24,28 +29,60 @@ pub(crate) fn closed(config: &Config, lock: &Lock) -> Vec<String> {
         .collect()
 }
 
-/// The command that opens channel ID to its owner. The quotes keep an ID of digits as text.
+/// The installed channels that a running daemon treats otherwise than CONFIG says, because it
+/// read the configuration before the change. A daemon that does not tell has none.
+pub(crate) fn pending(config: &Config, lock: &Lock, runtime: &Runtime) -> Vec<String> {
+    let Some(shut) = &runtime.closed else {
+        return Vec::new();
+    };
+
+    let saved = closed(config, lock);
+
+    lock.plugins
+        .iter()
+        .filter(|(_, entry)| entry.capabilities.iter().any(|name| name == "channel"))
+        .map(|(id, _)| id)
+        .filter(|id| runtime.active.contains(id) && saved.contains(id) != shut.contains(id))
+        .cloned()
+        .collect()
+}
+
+/// The command that opens channel ID to its owner. It has no quotes, which shells treat
+/// differently.
 pub(crate) fn opening(id: &str) -> String {
-    format!("krabb config set 'channels.{id}.owner=\"<your ID>\"'")
+    format!("krabb config set channels.{id}.owner=<your ID>")
+}
+
+/// What an update says about the channels in CLOSED, or nothing when there are none.
+pub(crate) fn summary(closed: &[String]) -> Option<String> {
+    let first = closed.first()?;
+
+    Some(format!(
+        "Channels accept no messages until the configuration says who may write: {}.\nOpen one to \
+         yourself with `{}`, then restart Krabb.",
+        closed.join(", "),
+        opening(first)
+    ))
 }
 
 /// What to tell the owner about the closed channel ID, with the setting that opens it.
 pub(crate) fn notice(id: &str) -> String {
     format!(
-        "The {id} channel is closed, since the configuration does not name it.\nOpen it to \
-         yourself with `{}`, then restart Krabb.",
+        "The {id} channel is closed, since the configuration does not say who may write \
+         there.\nOpen it to yourself with `{}`, then restart Krabb.",
         opening(id)
     )
+}
+
+/// Whether POLICY lists the group CHAT.
+fn listed(policy: &ChannelConfig, chat: &str) -> bool {
+    policy.allow.iter().flatten().any(|value| value == chat)
 }
 
 pub(crate) fn allowed(policy: &ChannelConfig, event: &serde_json::Value, chat: &str) -> bool {
     let private = event["private"] == true;
 
-    if !private && policy.allow.is_empty() {
-        return false;
-    }
-
-    if !private && !policy.allow.is_empty() && !policy.allow.iter().any(|value| value == chat) {
+    if !private && !listed(policy, chat) {
         return false;
     }
 
@@ -92,9 +129,7 @@ pub(crate) fn schedule_allowed(
         return false;
     }
 
-    event["private"] != true
-        || policy.allow.iter().any(|value| value == chat)
-        || access::sender(policy, event).is_some()
+    event["private"] != true || listed(policy, chat) || access::sender(policy, event).is_some()
 }
 
 pub(crate) fn channel_shell_allowed(
@@ -220,9 +255,10 @@ mod tests {
 
         // The assignment is what a shell passes on from the printed command.
         let command = opening("telegram").replace("<your ID>", "42");
-        let assignment = command.split('\'').nth(1).unwrap();
+        let assignment = command.strip_prefix("krabb config set ").unwrap();
         let (key, value) = assignment.split_once('=').unwrap();
-        let config = save_setting(&root, key, setting_value(value).unwrap()).unwrap();
+        let config =
+            save_setting(&root, key, crate::config::typed_value(key, value).unwrap()).unwrap();
 
         assert_eq!(config.channels["telegram"].owner.as_deref(), Some("42"));
         assert!(closed(&config, &lock).is_empty());
@@ -237,5 +273,77 @@ mod tests {
         assert!(!allowed(policy(&config.channels, "telegram").unwrap(), &event, "7"));
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn only_who_may_write_opens_a_channel() {
+        let root = crate::tests::test_root("closed-section");
+
+        let set = async |assignment: &str| {
+            let set = ConfigSet { assignment: assignment.into(), force: false };
+
+            config_command(ConfigCommand::Set(set), &root, true).await.unwrap();
+            load_config_at(&root).unwrap()
+        };
+
+        init_at(&root).unwrap();
+
+        for assignment in [
+            "channels.telegram.provider=ollama",
+            "channels.telegram.worktree=true",
+            "channels.telegram.mention=@krabb",
+            "channels.telegram.member=[]",
+        ] {
+            let value = assignment.replace("=@krabb", "=\"@krabb\"");
+
+            assert!(policy(&set(&value).await.channels, "telegram").is_none(), "{assignment}");
+        }
+
+        // The section came from a home that said nothing, so a copy of it says nothing either.
+        let copy = toml::to_string(&load_config_at(&root).unwrap()).unwrap();
+        let copy: Config = toml::from_str(&copy).unwrap();
+
+        assert!(policy(&copy.channels, "telegram").is_none(), "an export keeps it closed");
+
+        for (id, assignment) in [
+            // Without the quotes a shell may drop, and IDs that TOML would not read as text.
+            ("telegram", "channels.telegram.owner=42"),
+            ("signal", "channels.signal.owner=+15551234567"),
+            ("line", "channels.line.member=[\"U7\"]"),
+            ("slack", "channels.slack.admin=[\"U7\"]"),
+            ("discord", "channels.discord.allow=[]"),
+        ] {
+            assert!(policy(&set(assignment).await.channels, id).is_some(), "{assignment}");
+        }
+
+        let config = load_config_at(&root).unwrap();
+
+        assert_eq!(config.channels["telegram"].owner.as_deref(), Some("42"));
+        assert_eq!(config.channels["signal"].owner.as_deref(), Some("+15551234567"));
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_channel_waits_for_a_restart_while_the_daemon_goes_by_another_configuration() {
+        let lock =
+            Lock { plugins: BTreeMap::from([("telegram".to_owned(), installed("channel"))]) };
+        let open: Config = toml::from_str("[channels.telegram]\nowner = \"42\"\n").unwrap();
+        let shut = Config::default();
+
+        let running = |closed: Option<Vec<String>>| Runtime {
+            active: vec!["telegram".into()],
+            closed,
+            ..Runtime::default()
+        };
+
+        let closed = running(Some(vec!["telegram".into()]));
+        let accepting = running(Some(Vec::new()));
+
+        assert_eq!(pending(&open, &lock, &closed), ["telegram"]);
+        assert_eq!(pending(&shut, &lock, &accepting), ["telegram"]);
+        assert!(pending(&open, &lock, &accepting).is_empty());
+        assert!(pending(&shut, &lock, &closed).is_empty());
+        assert!(pending(&shut, &lock, &running(None)).is_empty(), "an older daemon does not tell");
     }
 }

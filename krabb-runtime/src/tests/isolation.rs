@@ -143,11 +143,17 @@ async fn queued_messages_require_exact_channel_ownership() {
 
     let mut context = context(&root, plugins.clone(), store);
 
-    context.policies.insert("telegram".into(), ChannelConfig::default());
+    context
+        .policies
+        .insert("telegram".into(), ChannelConfig { allow: Some(Vec::new()), ..Default::default() });
 
     context.policies.insert(
         "telegram-alt".into(),
-        ChannelConfig { provider: Some("beta".into()), ..Default::default() },
+        ChannelConfig {
+            allow: Some(Vec::new()),
+            provider: Some("beta".into()),
+            ..Default::default()
+        },
     );
 
     let sessions = Arc::clone(&context.sessions);
@@ -303,6 +309,7 @@ async fn approved_channel_resumes_while_another_approval_is_pending() {
             (
                 channel.into(),
                 ChannelConfig {
+                    allow: Some(Vec::new()),
                     provider: Some(provider.into()),
                     tools: Some(true),
                     owner: Some("8".into()),

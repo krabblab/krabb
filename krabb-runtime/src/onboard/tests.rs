@@ -536,13 +536,38 @@ fn the_preset_step_saves_the_owners_default_or_the_flag_and_keeps_a_chosen_one()
 }
 
 #[test]
-fn an_owner_id_is_one_word_and_whatsapp_drops_the_plus() {
-    assert_eq!(sender("telegram", " 42 ").as_deref(), Some("42"));
-    assert_eq!(sender("signal", "+15551234567").as_deref(), Some("+15551234567"));
-    assert_eq!(sender("whatsapp", "+15551234567").as_deref(), Some("15551234567"));
+fn an_owner_id_has_the_form_its_platform_reports() {
+    for (channel, typed, id) in [
+        ("telegram", " 42 ", "42"),
+        ("discord", "80351110224678912", "80351110224678912"),
+        ("signal", "+15551234567", "+15551234567"),
+        ("signal", "a0b1c2d3-0000-4000-8000-000000000000", "a0b1c2d3-0000-4000-8000-000000000000"),
+        ("whatsapp", "+15551234567", "15551234567"),
+        ("slack", "U0123ABC", "U0123ABC"),
+        ("line", "U0123abc", "U0123abc"),
+        ("matrix", "@ada:example.org", "@ada:example.org"),
+    ] {
+        assert_eq!(sender(channel, typed).as_deref(), Some(id), "{channel}");
+    }
 
-    for typed in ["", "my name", "+"] {
-        assert_eq!(sender("whatsapp", typed), None, "{typed}");
+    for (channel, typed) in [
+        ("telegram", "@ada"),
+        ("telegram", "-10042"),
+        ("telegram", "\u{202a}42"),
+        ("discord", "ada"),
+        ("discord", "123456789012345678901"),
+        ("whatsapp", "+"),
+        ("whatsapp", "555 1234"),
+        ("signal", "15551234567"),
+        ("signal", "+"),
+        ("slack", "@ada"),
+        ("line", "@ada"),
+        ("matrix", "\u{202a}ada"),
+        ("matrix", "ada\u{200b}"),
+        ("matrix", "my name"),
+        ("matrix", ""),
+    ] {
+        assert_eq!(sender(channel, typed), None, "{channel} {typed:?}");
     }
 
     assert_eq!(sender("line", &"U".repeat(SENDER_LIMIT + 1)), None);

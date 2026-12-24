@@ -61,7 +61,7 @@ async fn runs_non_interactive_commands() {
 
     let root = test_root("doctor-command");
 
-    super::super::doctor_at(&root, false, false).unwrap();
+    super::super::doctor_at(&root, false, false, None).unwrap();
 }
 
 #[tokio::test]

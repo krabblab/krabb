@@ -176,6 +176,7 @@ fn status_places_each_plugin_on_its_path_with_a_next_action() {
         failure,
         missing,
         closed: false,
+        pending: false,
     };
 
     let failure = super::super::StartFailure::new("Gemini rejected the API key (401).");
@@ -209,6 +210,7 @@ fn status_places_each_plugin_on_its_path_with_a_next_action() {
         failure: None,
         missing: Some(help),
         closed: false,
+        pending: false,
     };
 
     assert_eq!(
@@ -224,7 +226,7 @@ fn status_places_each_plugin_on_its_path_with_a_next_action() {
     };
 
     let value = super::super::plugin_state("signal", &signal, false, &closed, true);
-    let setting = "krabb config set 'channels.signal.owner=\"<your ID>\"'";
+    let setting = "krabb config set channels.signal.owner=<your ID>";
 
     assert_eq!(value["state"], "closed");
     assert_eq!(value["next"], setting);
@@ -781,4 +783,47 @@ fn list_items_take_the_runtime_state_unless_the_binary_is_gone() {
     assert_eq!(gone["health"], "missing");
     assert!(gone.get("reason").is_none());
     assert_eq!(super::super::status::listed(item("stray"), &states, true)["health"], "installed");
+}
+
+#[test]
+fn status_names_a_closed_channel_and_one_that_waits_for_a_restart() {
+    let root = super::test_root("status-closed");
+
+    let entry: super::super::Entry = serde_json::from_value(serde_json::json!({
+        "source": "fixture", "revision": "", "hash": "", "version": "0.1.0",
+        "protocol": Protocol::CURRENT, "capabilities": ["channel"], "permissions": [],
+    }))
+    .unwrap();
+
+    super::super::init_at(&root).unwrap();
+
+    super::super::save_lock_at(
+        &root,
+        &super::super::Lock { plugins: BTreeMap::from([("telegram".into(), entry)]) },
+    )
+    .unwrap();
+
+    let state = |closed: Option<Vec<String>>| {
+        let runtime =
+            super::super::Runtime { active: vec!["telegram".into()], closed, ..Default::default() };
+
+        let value = super::super::status::status_with(&root, Some(runtime)).unwrap();
+
+        value["plugin_states"][0].clone()
+    };
+
+    let shut = || Some(vec!["telegram".to_owned()]);
+
+    assert_eq!(state(shut())["state"], "closed");
+    assert_eq!(state(shut())["next"], super::super::admission::opening("telegram"));
+    assert_eq!(state(None)["state"], "closed", "an older daemon does not tell");
+    assert_eq!(state(Some(Vec::new()))["state"], "restart needed", "it still accepts messages");
+
+    super::super::save_setting(&root, "channels.telegram.owner", "42".into()).unwrap();
+
+    assert_eq!(state(shut())["state"], "restart needed");
+    assert_eq!(state(shut())["next"], "krabb service restart");
+    assert_eq!(state(Some(Vec::new()))["state"], "ready");
+
+    let _ = std::fs::remove_dir_all(root);
 }

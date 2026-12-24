@@ -49,7 +49,7 @@ impl Fixture {
                 store.route(origin, id, "7", Some("4"), true).unwrap();
                 config.channels.insert(
                     id.clone(),
-                    ChannelConfig { allow: vec!["7".into()], ..ChannelConfig::default() },
+                    ChannelConfig { allow: Some(vec!["7".into()]), ..ChannelConfig::default() },
                 );
                 id.clone()
             }

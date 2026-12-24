@@ -314,12 +314,18 @@ fn states(
     let active = runtime.as_ref().map(|runtime| runtime.active.clone());
     let failures = runtime.as_ref().map(|runtime| runtime.failures.clone()).unwrap_or_default();
 
+    let config = load_config_at(root).ok();
+    let closed = config.as_ref().map(|config| admission::closed(config, lock)).unwrap_or_default();
+
+    let pending = config
+        .as_ref()
+        .zip(runtime.as_ref())
+        .map(|(config, runtime)| admission::pending(config, lock, runtime))
+        .unwrap_or_default();
+
     // A running daemon checks programs with the service's PATH, which may differ from this one.
     let missing =
         runtime.map_or_else(|| requirement::missing(root, lock), |runtime| runtime.missing);
-
-    let closed =
-        load_config_at(root).map(|config| admission::closed(&config, lock)).unwrap_or_default();
 
     lock.plugins
         .iter()
@@ -331,6 +337,7 @@ fn states(
                 failure: failures.get(id),
                 missing: missing.get(id).map(String::as_str),
                 closed: closed.contains(id),
+                pending: pending.contains(id),
             };
 
             plugin_state(id, entry, configured, &observed, service)
@@ -349,6 +356,8 @@ pub(crate) struct Observed<'a> {
     pub missing: Option<&'a str>,
     /// Whether this is a channel that accepts no messages, since it is not configured.
     pub closed: bool,
+    /// Whether the running daemon still opens or closes this channel as before a change.
+    pub pending: bool,
 }
 
 /// The command that sets up plugin ID; Codex has no settings to enter and signs in instead.
@@ -376,6 +385,8 @@ pub(crate) fn plugin_state(
     // for loaded ones; a missing program matters once the plugin is set up either way.
     let (state, next) = if let Some(help) = observed.missing.filter(|_| loaded || configured) {
         ("missing program", Some(help.to_owned()))
+    } else if loaded && observed.pending {
+        ("restart needed", Some("krabb service restart".to_owned()))
     } else if loaded && observed.closed {
         ("closed", Some(crate::admission::opening(id)))
     } else if loaded || (client && configured) {
@@ -683,6 +694,10 @@ pub(crate) fn next_action(value: &serde_json::Value) -> Option<String> {
 
         Some(match (plugin["state"].as_str(), next) {
             (Some("needs setup"), _) => format!("Set up {id} with `{next}`."),
+
+            (Some("restart needed"), _) => {
+                format!("Apply the changed settings of {id} with `{next}`.")
+            }
 
             (Some("closed"), _) => {
                 format!("Open {id} to yourself with `{next}`, then restart Krabb.")

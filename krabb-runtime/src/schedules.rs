@@ -74,9 +74,7 @@ pub fn policy(config: &Config, context: &Value, workspace: &Path) -> Result<(), 
             return Err("PAUSED: The schedule has no user endpoint.".into());
         };
 
-        let mut local = config
-            .channels
-            .get(id)
+        let mut local = crate::admission::policy(&config.channels, id)
             .cloned()
             .ok_or("PAUSED: The originating channel is no longer configured.")?;
         local.mention = None;
@@ -236,7 +234,7 @@ mod tests {
 
         assert!(policy(&config, &context, workspace).is_err());
         config.channels.get_mut("telegram").unwrap().worktree = false;
-        config.channels.get_mut("telegram").unwrap().allow.clear();
+        config.channels.get_mut("telegram").unwrap().allow = Some(Vec::new());
 
         assert!(policy(&config, &context, workspace).is_err());
         assert!(policy(&config, &context, Path::new("workspace/.krabb/worktrees/chat")).is_err());

@@ -116,10 +116,13 @@ async fn report(state: &State) -> Result<Value, PluginError> {
             "id": id,
             "running": loaded,
             "closed": crate::admission::policy(&config.channels, id).is_none(),
+            "restart": loaded
+                && crate::admission::policy(&config.channels, id).is_none()
+                    != crate::admission::policy(&state.config.channels, id).is_none(),
             "provider": crate::selection::current(&config, scope, (None, None)).0,
             "own_provider": policy.provider.is_some(),
             "owner": policy.owner,
-            "allow": policy.allow,
+            "allow": policy.allow.unwrap_or_default(),
             "model": policy.model,
             "secrets": secrets,
         }));
@@ -326,6 +329,10 @@ fn overview(value: &Value) -> String {
         lines.push(format!("Channel {}", word(&channel["id"])));
 
         lines.push(match (channel["running"] == true, channel["closed"] == true) {
+            _ if channel["restart"] == true => {
+                "State: changed, which applies after `krabb service restart`.".into()
+            }
+
             (_, true) => "State: closed, so it accepts no messages until it has an owner.".into(),
             (true, false) => "State: running.".into(),
             (false, false) => "State: not running.".into(),
@@ -548,10 +555,9 @@ fn channel(state: &State, id: &str, field: &str, value: &str) -> Result<Value, P
         );
     }
 
-    // Any other setting would put the channel in the configuration without saying who may write,
-    // which opens it to everybody.
+    // A group chat on a channel without an owner would open its direct messages to everybody.
     if installed
-        && matches!(field, "allow" | "remove" | "model")
+        && matches!(field, "allow" | "remove")
         && crate::admission::policy(&config.channels, id).is_none()
     {
         return Err(format!(
@@ -615,7 +621,7 @@ fn chats(
 ) -> Result<Value, PluginError> {
     identifier(chat, "chat")?;
 
-    let listed = policy.allow.iter().any(|known| known == chat);
+    let listed = policy.allow.iter().flatten().any(|known| known == chat);
 
     if add == listed {
         return saved(if add {
@@ -625,11 +631,11 @@ fn chats(
         });
     }
 
-    if add && policy.allow.len() >= CHATS {
+    if add && policy.allow.as_ref().is_some_and(|allow| allow.len() >= CHATS) {
         return Err(format!("A channel lists at most {CHATS} chats, so remove one first.").into());
     }
 
-    let mut allow = policy.allow.clone();
+    let mut allow = policy.allow.clone().unwrap_or_default();
 
     if add {
         allow.push(chat.to_owned());

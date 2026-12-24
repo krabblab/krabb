@@ -381,6 +381,7 @@ for line in sys.stdin:
             assert_eq!(loaded["loaded"], true);
             assert!(!active["items"].as_array().unwrap().contains(&json!("telegram")));
             assert!(active["items"].as_array().unwrap().contains(&json!("tools")));
+            assert_eq!(active["closed"], json!([]), "only loaded channels are named");
         }
 
         state.stop.signal();
@@ -435,6 +436,25 @@ async fn status_reports_all_live_channels_without_cli_credentials() {
     assert!(
         crate::status_text(&status, 3).contains("├─ Channels: configured (telegram, whatsapp)")
     );
+
+    let states = |status: &Value| {
+        let states = status["plugin_states"].as_array().unwrap();
+
+        ["telegram", "whatsapp"].map(|id| {
+            let state = states.iter().find(|state| state["id"] == id).unwrap();
+
+            state["state"].as_str().unwrap().to_owned()
+        })
+    };
+
+    assert_eq!(states(&status), ["closed", "closed"]);
+
+    // The daemon read its configuration before this, so only a restart opens the channel.
+    crate::save_setting(&state.home, "channels.telegram.owner", "42".into()).unwrap();
+
+    let status = crate::status_at(&state.home).await.unwrap();
+
+    assert_eq!(states(&status), ["restart needed", "closed"]);
 
     for (id, _) in state.plugins.all().await {
         state.plugins.remove(&id).await.unwrap().stop().await.unwrap();

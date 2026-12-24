@@ -63,6 +63,10 @@ plugin() {
         if jq -e '.check.status == "failed"' <<< "$report" > /dev/null; then
             printf '%s\n' "Warning: the $id connection check failed; check its variables." >&2
         fi
+
+        if jq -e '.opening != null' <<< "$report" > /dev/null; then
+            printf '%s\n' "Warning: the $id channel answers nobody; set $owner to your ID." >&2
+        fi
     fi
 }
 

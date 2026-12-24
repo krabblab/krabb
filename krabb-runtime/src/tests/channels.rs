@@ -906,6 +906,7 @@ async fn simultaneous_channels_route_providers_and_claim_deliveries_once() {
             (
                 channel.into(),
                 crate::ChannelConfig {
+                    allow: Some(Vec::new()),
                     provider: Some(provider.into()),
                     model: Some(format!("{provider}-model")),
                     ..Default::default()
@@ -1019,11 +1020,15 @@ async fn stalled_channel_and_missing_provider_do_not_block_other_channels_or_shu
     let stop = Arc::new(Stop::new());
 
     let policies = BTreeMap::from([
-        ("telegram".into(), crate::ChannelConfig::default()),
-        ("discord".into(), crate::ChannelConfig::default()),
+        ("telegram".into(), crate::ChannelConfig { allow: Some(Vec::new()), ..Default::default() }),
+        ("discord".into(), crate::ChannelConfig { allow: Some(Vec::new()), ..Default::default() }),
         (
             "whatsapp".into(),
-            crate::ChannelConfig { provider: Some("missing".into()), ..Default::default() },
+            crate::ChannelConfig {
+                allow: Some(Vec::new()),
+                provider: Some("missing".into()),
+                ..Default::default()
+            },
         ),
     ]);
 
@@ -1139,6 +1144,9 @@ async fn workspace_failure_worker() {
     if prepared {
         use clap::Parser;
 
+        crate::save_setting(&root, "channels.telegram.allow", toml_edit::Array::new().into())
+            .unwrap();
+
         let cli = crate::Cli::try_parse_from(["krabb", "worktree", "setup", "telegram", "--yes"])
             .unwrap();
 
@@ -1193,7 +1201,7 @@ async fn workspace_failure_worker() {
     let isolated = std::env::var("KRABB_TEST_ISOLATION").unwrap() == "1";
 
     let mut policy =
-        crate::ChannelConfig { allow: vec!["7".into(), "8".into()], ..Default::default() };
+        crate::ChannelConfig { allow: Some(vec!["7".into(), "8".into()]), ..Default::default() };
 
     if isolated {
         policy.worktree = true;

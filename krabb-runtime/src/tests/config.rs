@@ -254,7 +254,7 @@ fn config_deserializes_with_defaults() {
 
     assert_eq!(config.updates.plugins, "prompt");
     assert_eq!(config.approval, "prompt");
-    assert_eq!(config.channels["telegram"].allow, vec!["123"]);
+    assert_eq!(config.channels["telegram"].allow, Some(vec!["123".to_owned()]));
     assert!(config.channels["telegram"].tools.is_none());
     assert!(config.channels["telegram"].shell.is_none());
     assert!(!config.channels["telegram"].worktree);

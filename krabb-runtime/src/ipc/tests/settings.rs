@@ -257,7 +257,7 @@ async fn channels_change_their_owner_chats_and_model_and_keep_the_rest() {
     let telegram = &config.channels["telegram"];
 
     assert_eq!(telegram.owner.as_deref(), Some("42"));
-    assert_eq!(telegram.allow, ["-200"]);
+    assert_eq!(telegram.allow, Some(vec!["-200".to_owned()]));
     assert_eq!(telegram.mention.as_deref(), Some("@krabb"));
     assert_eq!(read(&state).await["restart"], true);
 
@@ -376,15 +376,20 @@ async fn a_closed_channel_names_its_owner_before_any_other_setting() {
     let value = read(&state).await;
 
     assert_eq!(value["channels"][0]["closed"], true);
+    assert_eq!(value["channels"][0]["restart"], false);
     assert!(value["text"].as_str().unwrap().contains("State: closed"), "{value}");
 
-    for (field, value) in [("model", "gpt-small"), ("allow", "-100"), ("remove", "-100")] {
+    for (field, value) in [("allow", "-100"), ("remove", "-100")] {
         let error = write(&state, change(field, value)).await.unwrap_err();
 
         assert!(error.contains("`/settings channel telegram owner <your ID>`"), "{error}");
     }
 
     assert_eq!(saved(&state), before, "no setting opens the channel by the way");
+
+    write(&state, change("model", "gpt-small")).await.unwrap();
+
+    assert_eq!(read(&state).await["channels"][0]["closed"], true, "a model opens nothing");
 
     write(&state, change("owner", "42")).await.unwrap();
     write(&state, change("allow", "-100")).await.unwrap();

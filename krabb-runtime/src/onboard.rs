@@ -120,8 +120,18 @@ const SENDERS: [(&str, &str); 6] = [
 /// Longest sender ID accepted, well above what any platform issues.
 const SENDER_LIMIT: usize = 256;
 
-/// Why a typed sender ID was refused.
-const SENDER: &str = "An ID is one word without spaces.";
+/// Why a typed sender ID on CHANNEL was refused.
+fn form(channel: &str) -> &'static str {
+    match channel {
+        "telegram" => "A Telegram ID is a number, such as 123456789, and not your @name.",
+        "discord" => "A Discord ID is a number of up to 20 digits, and not your name.",
+        "whatsapp" => "A WhatsApp ID is your phone number with its country code, digits only.",
+        "signal" => "A Signal ID is your phone number with + and its country code.",
+        "slack" => "A Slack member ID has only letters and digits, and is not your @name.",
+        "line" => "A LINE user ID has only letters and digits, and is not your name.",
+        _ => "An ID is one word of visible characters.",
+    }
+}
 
 const YES_SKIP: [&str; 2] = ["Yes", "Skip"];
 
@@ -1000,14 +1010,14 @@ impl Guide {
 
                 Ok(typed) => match sender(id, &typed) {
                     Some(owner) => break Some(owner),
-                    None => error = Some(SENDER),
+                    None => error = Some(form(id)),
                 },
 
                 Err(problem) if problem.to_string() == crate::setup::CANCELLED => {
                     return Ok(Flow::Stop);
                 }
 
-                Err(problem) if crate::setup::rejected(&problem) => error = Some(SENDER),
+                Err(problem) if crate::setup::rejected(&problem) => error = Some(form(id)),
                 Err(problem) => return Err(problem),
             }
         };
@@ -1526,8 +1536,8 @@ fn summary(provider: &str, model: &str) -> String {
     }
 }
 
-/// The sender ID a typed answer names on CHANNEL, or none when no platform issues one like it.
-/// WhatsApp names senders without the plus sign people write before a phone number.
+/// The sender ID a typed answer names on CHANNEL, or none when its plugin never reports one like
+/// it. WhatsApp names senders without the plus sign people write before a phone number.
 fn sender(channel: &str, typed: &str) -> Option<String> {
     let typed = typed.trim();
 
@@ -1536,10 +1546,33 @@ fn sender(channel: &str, typed: &str) -> Option<String> {
         _ => typed,
     };
 
-    let plain = |character: char| !character.is_whitespace() && !character.is_control();
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
 
-    (!typed.is_empty() && typed.len() <= SENDER_LIMIT && typed.chars().all(plain))
-        .then(|| typed.to_owned())
+    let fits = match channel {
+        "telegram" | "whatsapp" => digits(typed),
+        "discord" => digits(typed) && typed.len() <= 20,
+
+        // A sender who hides their number is named by their account's UUID instead.
+        "signal" => typed.strip_prefix('+').is_some_and(digits) || uuid(typed),
+
+        "slack" => typed.bytes().all(|byte| byte.is_ascii_alphanumeric()),
+
+        "line" => typed.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte)),
+
+        // Marks that only steer the direction or width of text are neither of these.
+        _ => typed
+            .chars()
+            .all(|character| character.is_ascii_graphic() || character.is_alphanumeric()),
+    };
+
+    (fits && !typed.is_empty() && typed.len() <= SENDER_LIMIT).then(|| typed.to_owned())
+}
+
+fn uuid(text: &str) -> bool {
+    let lengths = text.split('-').map(str::len);
+
+    lengths.eq([8, 4, 4, 4, 12])
+        && text.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
 }
 
 /// The model a typed answer names: KEEP for an empty answer, or a valid model name.
