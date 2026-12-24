@@ -345,6 +345,8 @@ fn report(home: &Path, config: &Config, sessions: &Mutex<state::Store>) {
         return;
     };
 
+    let outcome = with_closed(home, outcome);
+
     match outcome.kind {
         Kind::Updated | Kind::Available => info!(version = %outcome.version, "{}", outcome.text),
         _ => warn!(version = %outcome.version, "{}", outcome.text),
@@ -369,6 +371,30 @@ fn answers(home: &Path, sessions: &Mutex<state::Store>) {
     answer(home, sessions, &record::load(home).answers);
 }
 
+/// OUTCOME with the channels that are closed, answer in groups only, or are open to everybody,
+/// when it reports an installed release. The daemon that sends it adds them, not the update that saved it, because
+/// an update that started from a release before 0.2.0 cannot know about them.
+fn with_closed(home: &Path, mut outcome: Outcome) -> Outcome {
+    if outcome.kind != Kind::Updated {
+        return outcome;
+    }
+
+    let (Ok(config), Ok(lock)) = (crate::load_config_at(home), crate::load_lock_at(home)) else {
+        return outcome;
+    };
+
+    let closed = crate::admission::closed(&config, &lock);
+    let grouped = crate::admission::grouped(&config, &lock);
+
+    let open = crate::admission::open(&config, &lock);
+
+    if let Some(summary) = crate::admission::summary(&closed, &grouped, &open) {
+        outcome.text = format!("{}\n{summary}", outcome.text);
+    }
+
+    outcome
+}
+
 /// Tells each conversation how the update it asked for ended, then forgets the answer.
 fn answer(home: &Path, sessions: &Mutex<state::Store>, answers: &BTreeMap<String, Outcome>) {
     // Every pass comes here, and the record is rewritten only when there is news.
@@ -377,6 +403,8 @@ fn answer(home: &Path, sessions: &Mutex<state::Store>, answers: &BTreeMap<String
     }
 
     for (session, outcome) in answers {
+        let outcome = &with_closed(home, outcome.clone());
+
         match outcome.kind {
             Kind::Updated => info!(session, version = %outcome.version, "{}", outcome.text),
             _ => warn!(session, version = %outcome.version, "{}", outcome.text),

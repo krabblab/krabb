@@ -153,7 +153,7 @@ for line in sys.stdin:
             Arc::clone(&worker.sessions),
             Arc::clone(&worker.stop),
             Arc::clone(&worker.cancels),
-            BTreeMap::new(),
+            crate::tests::configured("telegram"),
             crate::ApprovalMode::Off,
             false,
             worker.home.clone(),

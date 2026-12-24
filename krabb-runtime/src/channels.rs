@@ -58,6 +58,7 @@ pub(super) async fn run(context: Context) -> Result<(), Box<dyn std::error::Erro
     let mut backoff = BTreeMap::<String, (u32, tokio::time::Instant)>::new();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
     let mut failure = None;
+    let mut announced = BTreeSet::<String>::new();
 
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
@@ -111,6 +112,26 @@ pub(super) async fn run(context: Context) -> Result<(), Box<dyn std::error::Erro
                 backoff.retain(|id, _| loaded.contains(id));
 
                 for id in loaded {
+                    // Workers restart after a failure, so the notice is kept here to come once.
+                    let policy = admission::policy(&context.policies, &id);
+
+                    if policy.is_some_and(admission::groups_only) && announced.insert(id.clone()) {
+                        warn!(
+                            channel = %id,
+                            setting = %admission::opening(&id),
+                            "Channel answers in its listed groups but no direct messages, since \
+                             the configuration names nobody."
+                        );
+                    }
+
+                    if policy.is_none() && announced.insert(id.clone()) {
+                        warn!(
+                            channel = %id,
+                            setting = %admission::opening(&id),
+                            "Channel accepts no messages, since the configuration does not say who may write."
+                        );
+                    }
+
                     let waiting = backoff
                         .get(&id)
                         .is_some_and(|(_, resume)| tokio::time::Instant::now() < *resume);

@@ -370,6 +370,7 @@ provider = "openrouter"
 model = "default"
 
 [channels.telegram]
+owner = "42"
 provider = "codex"
 
 [clients.tui]
@@ -551,7 +552,7 @@ All Krabb configuration variables use the `KRABB_` prefix.
 | `KRABB_HOME` | Krabb state, plugins, and the global agent workspace. |
 | `KRABB_ROOT` | Overrides the default `KRABB_HOME/workspace` tool root. File tools never read `KRABB_HOME` through it. |
 | `KRABB_CREDENTIALS` | The encrypted credential file. Default: `credentials.json` in Krabb's home. |
-| `KRABB_CHANNEL` | The default channel plugin ID for diagnostics. All loaded channels receive messages. |
+| `KRABB_CHANNEL` | The default channel plugin ID for diagnostics. It opens or closes no channel. |
 | `KRABB_MODEL_PLUGIN` | The default intelligence plugin ID. |
 | `KRABB_MODEL` | The default model identifier. |
 | `KRABB_MEMORY` | Overrides the optional memory plugin's JSON index path. Markdown records live in a sibling `records/` folder. |
@@ -660,7 +661,8 @@ constrain subprocesses, such as Git's `GIT_CONFIG_NOSYSTEM`, also keep their req
 
 ## Channel Policy
 
-Every loaded channel plugin receives messages concurrently.
+Every loaded channel plugin that is open receives messages concurrently. One
+that does not say who may write is [closed](#who-can-talk).
 
 - Installing and setting up WhatsApp keeps Telegram active.
 - `KRABB_CHANNEL` does not restrict the receive loops.
@@ -675,9 +677,11 @@ providers at the same time, configure each channel:
 
 ```toml
 [channels.telegram]
+owner = "42"
 provider = "codex"
 
 [channels.whatsapp]
+owner = "15551234567"
 provider = "openai"
 model = "default"
 ```
@@ -714,10 +718,44 @@ ARM64 builds, direct messages, groups, and troubleshooting.
 
 ### Who Can Talk
 
+A channel is closed until its `[channels.<id>]` section says who may write: it accepts no
+messages, and whoever writes there gets no answer. That holds without a section, and with one
+that only sets something else, such as `provider`. Name yourself the owner to open it, then
+restart Krabb:
+
+```sh
+krabb config set channels.telegram.owner=<your ID>
+```
+
+`krabb init channel` asks for your ID, and [Your Own ID](#your-own-id) says where to find it.
+
 | Conversation | Policy |
 | --- | --- |
-| Direct messages | Accepted by default. Tool schemas are exposed only when the sender also satisfies the channel policy and the daemon approval mode. |
+| Any, on a channel without `owner`, `admin`, `member`, or `allow` | Refused. Krabb does not even ask the plugin for messages. |
+| Direct messages | Accepted from the people `owner`, `admin`, and `member` name, from a chat `allow` lists, or from everybody when the section names nobody and has `allow = []`. Tool schemas are exposed only when the sender also satisfies the channel policy and the daemon approval mode. |
 | Group messages | Need an `allow` entry. |
+
+> [!WARNING]
+> `allow = []` without an owner, admin, or member opens direct messages to everybody who finds
+> the bot. That is only for a public bot: `krabb config set 'channels.telegram.allow=[]'`.
+
+`allow` lists group chats, not people. A channel that lists groups and names nobody answers in
+those groups and ignores direct messages, and Krabb says so until you name yourself. From then
+on it answers only people you name, so list the others from the groups as `member`. A bot that
+is public both in groups and in direct messages is therefore not possible.
+
+- `krabb doctor`, `krabb status`, and the daemon's log name each closed channel with the
+  setting that opens it. So does `krabb config set` when it changes a closed channel.
+- A change of `owner`, `admin`, `member`, or `allow` applies when Krabb restarts. Until then
+  `krabb status` and `krabb doctor` say that a restart is needed, and people taken out can
+  still write.
+- An empty name, such as `owner = ""`, names nobody and closes a channel without another name.
+- `krabb update` and the notice of a scheduled update name the channels that are closed, answer
+  in groups only, or are open to everybody. Without `updates.notify` the notice stays in the
+  log.
+- A closed channel still delivers what Krabb sends there itself, such as a scheduled report.
+- The terminal, the CLI, and API clients are not channels. The first two are always yours, and
+  an API client needs its token.
 
 | Filter | Matches |
 | --- | --- |
@@ -726,6 +764,17 @@ ARM64 builds, direct messages, groups, and troubleshooting.
 | `mention` | The configured marker in the message text. |
 
 A message must satisfy every configured filter.
+
+### Your Own ID
+
+| Channel | Where To Find It |
+| --- | --- |
+| Telegram | Your numeric user ID, which a bot such as `@userinfobot` tells you. |
+| Discord | Turn on **Developer Mode** under **Settings**, **Advanced**, then right-click your name and choose **Copy User ID**. |
+| Slack | Open your profile, then **More**, then **Copy member ID**. It starts with `U` or `W`. |
+| WhatsApp | Your phone number with its country code, digits only, such as `15551234567`. |
+| Signal | Your own phone number with `+` and its country code, not the bot's. If you hide your number from others, Signal gives Krabb your account's UUID instead: write to the bot once, stop Krabb, and run `signal-cli -a <bot number> listContacts`. It is the `ACI` beside your profile name. |
+| LINE | **Your user ID**, at the end of **Basic settings** in the LINE Developers Console. |
 
 ### Tools And Shell
 
@@ -764,6 +813,7 @@ the top-level one. Scheduled runs send no updates.
 progress = "quiet"
 
 [channels.telegram]
+owner = "42"
 progress = "frequent"
 
 [clients.tui]

@@ -21,6 +21,7 @@ fn root(name: &str) -> PathBuf {
 async fn guided_setup_confirms_initialization_and_preserves_files() {
     let home = root("worktree-setup");
     let workspace = krabb_file::directory(&home, Path::new("data/workspaces/repository")).unwrap();
+
     let config = fs::read(home.join("config.toml")).unwrap();
     let instructions = fs::read(home.join("data/system/KRAB.md")).unwrap();
 
@@ -41,7 +42,11 @@ async fn guided_setup_confirms_initialization_and_preserves_files() {
 
     assert_eq!(fs::read(home.join("data/system/KRAB.md")).unwrap(), instructions);
     assert_eq!(git(&workspace, &["ls-tree", "HEAD"]).unwrap(), "");
-    assert!(crate::load_config_at(&home).unwrap().channels["discord"].worktree);
+
+    let channels = crate::load_config_at(&home).unwrap().channels;
+
+    assert!(channels["discord"].worktree);
+    assert!(crate::admission::policy(&channels, "discord").is_none(), "it opens no channel");
 
     let checkout = crate::isolate_at("discord-123", &home).unwrap().unwrap();
 

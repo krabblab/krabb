@@ -50,9 +50,10 @@ pub(crate) fn offered(
     }
 
     match source {
-        sharing::Principal::Channel(id) => {
-            config.channels.get(id).is_some_and(|channel| channel.owner.is_some())
-        }
+        sharing::Principal::Channel(id) => config
+            .channels
+            .get(id)
+            .is_some_and(|channel| channel.owner.as_deref().is_some_and(crate::admission::given)),
 
         sharing::Principal::Client(_) => true,
         sharing::Principal::Agent(_) => false,

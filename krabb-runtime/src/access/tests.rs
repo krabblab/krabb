@@ -362,11 +362,19 @@ mod before {
     pub fn allowed(policy: &ChannelConfig, event: &serde_json::Value, chat: &str) -> bool {
         let private = event["private"] == true;
 
-        if !private && policy.allow.is_empty() {
+        if !private && policy.allow.iter().flatten().next().is_none() {
             return false;
         }
 
-        if !private && !policy.allow.iter().any(|value| value == chat) {
+        if !private && !policy.allow.iter().flatten().any(|value| value == chat) {
+            return false;
+        }
+
+        // Since 0.2.0 a list of groups no longer opens direct messages.
+        if private
+            && crate::admission::groups_only(policy)
+            && !policy.allow.iter().flatten().any(|value| value == chat)
+        {
             return false;
         }
 
@@ -406,7 +414,7 @@ mod before {
         }
 
         event["private"] != true
-            || policy.allow.iter().any(|value| value == chat)
+            || policy.allow.iter().flatten().any(|value| value == chat)
             || listed(policy, event)
     }
 
@@ -416,7 +424,7 @@ mod before {
         }
 
         event["private"] != true
-            || policy.allow.iter().any(|value| value == chat)
+            || policy.allow.iter().flatten().any(|value| value == chat)
             || listed(policy, event)
     }
 }

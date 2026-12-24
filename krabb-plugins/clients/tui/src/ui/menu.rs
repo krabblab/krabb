@@ -401,7 +401,17 @@ fn settings(value: &serde_json::Value) -> Menu {
     ];
 
     for channel in items(&value["channels"]) {
-        let state = if channel["running"] == true { "running" } else { "not running" };
+        let state = if channel["restart"] == true {
+            "restart needed"
+        } else if channel["closed"] == true {
+            "closed"
+        } else if channel["running"] == true && channel["groups_only"] == true {
+            "groups only"
+        } else if channel["running"] == true {
+            "running"
+        } else {
+            "not running"
+        };
 
         let id = word(&channel["id"]);
 

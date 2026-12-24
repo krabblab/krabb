@@ -229,7 +229,7 @@ async fn a_conversation_without_room_for_its_archive_keeps_its_history() {
 #[tokio::test]
 async fn a_failed_command_answers_instead_of_stopping_the_channel() {
     let fixture = Fixture::new("slash-failed");
-    let policy = ChannelConfig { allow: vec!["7".into()], ..Default::default() };
+    let policy = ChannelConfig { allow: Some(vec!["7".into()]), ..Default::default() };
 
     fixture.conversation("telegram-7", 1);
 
@@ -379,7 +379,7 @@ async fn read_only_commands_describe_this_conversation() {
 #[tokio::test]
 async fn channel_commands_reply_once_without_reaching_the_model() {
     let fixture = Fixture::new("slash-channel");
-    let policy = ChannelConfig { allow: vec!["7".into()], ..Default::default() };
+    let policy = ChannelConfig { allow: Some(vec!["7".into()]), ..Default::default() };
 
     let event = serde_json::json!({"id": 41, "chat": 7, "sender": 7, "private": true,
         "text": "/status"});
@@ -641,7 +641,7 @@ async fn compact_answers_failures_and_yields_to_shutdown() {
 async fn again_reasks_text_questions_once_and_never_repeats_tools() {
     let fixture = Fixture::new("slash-again");
     let session = "telegram-7";
-    let policy = ChannelConfig { allow: vec!["7".into()], ..Default::default() };
+    let policy = ChannelConfig { allow: Some(vec!["7".into()]), ..Default::default() };
 
     let event =
         |id: u64, text: &str| serde_json::json!({"id": id, "chat": 7, "sender": 7, "text": text});
@@ -746,7 +746,7 @@ async fn again_reasks_text_questions_once_and_never_repeats_tools() {
 async fn again_belongs_to_the_asker_and_keeps_its_refusals() {
     let fixture = Fixture::new("slash-again-owner");
     let session = "telegram-7";
-    let policy = ChannelConfig { allow: vec!["7".into(), "8".into()], ..Default::default() };
+    let policy = ChannelConfig { allow: Some(vec!["7".into(), "8".into()]), ..Default::default() };
 
     let event = |id: u64, sender: u64| {
         serde_json::json!({"id": id, "chat": 7, "sender": sender, "text": "/again",
@@ -891,7 +891,7 @@ fn again_needs_a_text_question_with_a_reply() {
 async fn again_during_another_chats_reply_queues_the_question() {
     let fixture = Fixture::new("slash-again-intake");
     let session = "telegram-7";
-    let policy = ChannelConfig { allow: vec!["7".into()], ..Default::default() };
+    let policy = ChannelConfig { allow: Some(vec!["7".into()]), ..Default::default() };
     let host = Host { answering: true, ..fixture.host() };
     let event = serde_json::json!({"id": 5, "chat": 7, "sender": 7, "text": "/again"});
 

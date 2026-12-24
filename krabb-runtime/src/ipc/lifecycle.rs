@@ -206,19 +206,34 @@ pub(super) async fn runtime(state: &State) -> crate::plugins::Runtime {
     let active = state.plugins.all().await.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
     let failures = state.plugins.failures.read().await.clone();
     let home = state.home.clone();
+    let started = state.config.channels.clone();
+    let loaded = active.clone();
 
     // Reading every manifest is file work, so it stays off the IPC thread.
-    let missing = tokio::task::spawn_blocking(move || {
-        crate::load_lock_at(&home)
-            .map(|lock| crate::requirement::missing(&home, &lock))
-            .unwrap_or_default()
+    let (missing, restart) = tokio::task::spawn_blocking(move || {
+        let lock = crate::load_lock_at(&home).ok()?;
+
+        // Compared here, since only this daemon knows whom it lets write.
+        let restart = crate::load_config_at(&home).ok().map(|saved| {
+            loaded
+                .into_iter()
+                .filter(|id| crate::admission::changed(&started, &saved.channels, id))
+                .collect::<Vec<_>>()
+        });
+
+        Some((crate::requirement::missing(&home, &lock), restart))
     })
     .await
-    .unwrap_or_default();
+    .ok()
+    .flatten()
+    .unzip();
+
+    let missing = missing.unwrap_or_default();
+    let restart = restart.flatten();
 
     let build = Some(crate::version_label().to_owned());
 
-    crate::plugins::Runtime { active, failures, missing, build }
+    crate::plugins::Runtime { active, failures, missing, build, restart }
 }
 
 /// The installed plugins with their manifests and runtime states, as `krabb plugin list` shows.
@@ -257,7 +272,7 @@ pub(super) async fn active(request: &IpcRequest, state: &State) -> IpcResponse {
     IpcResponse::ok(
         request.id,
         json!({"items": runtime.active, "detached": detached, "failures": runtime.failures,
-            "missing": runtime.missing, "build": runtime.build}),
+            "missing": runtime.missing, "build": runtime.build, "restart": runtime.restart}),
     )
 }
 

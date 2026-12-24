@@ -1123,6 +1123,15 @@ async fn values_from_the_environment_are_saved_and_never_reported() {
     let report = super::save(&options, &root, true, &fields, answers, false).await.unwrap();
     let saved = crate::credentials::read(&path(&root), &crate::credentials::key_path(&root));
 
+    assert_eq!(report["opening"], crate::admission::opening("telegram"), "it is closed");
+
+    fs::write(root.join("config.toml"), "[channels.telegram]\nowner = \"42\"\n").unwrap();
+
+    let answers = environment(&fields, |_| Ok(Some(secret.into()))).unwrap();
+    let opened = super::save(&options, &root, true, &fields, answers, false).await.unwrap();
+
+    assert_eq!(opened["opening"], serde_json::Value::Null);
+
     assert_eq!(saved.unwrap()["KRABB_SETUP_A"], secret);
     assert!(!report.to_string().contains(secret), "{report}");
     assert_eq!(report["changes"][0]["name"], "KRABB_SETUP_A");

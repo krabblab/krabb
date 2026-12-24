@@ -24,14 +24,17 @@ Every turn runs with the role of the person who started it.
 | `owner` | The local TUI and CLI, and the sender whose ID is a channel's `owner`. | `standard` |
 | `admin` | Senders listed in a channel's `admin`. | `standard` |
 | `member` | Senders listed in `member`, and ACP, AG-UI, and A2A callers. | `hardened` |
-| `guest` | Everyone in a channel that names no owner, admin, or member. | `restricted` |
+| `guest` | Everyone in a channel with `allow` but no owner, admin, or member. | `restricted` |
 
 - `owner` is one sender ID. `admin` and `member` list sender IDs or platform role IDs, such
   as a Discord role's ID.
 - A sender takes the highest role that names them.
+- A channel accepts no messages at all until its section says who may write, as
+  [Who Can Talk](configuration.md#who-can-talk) explains.
 - A channel that names anyone admits only the people it names, so guests exist only where a
-  channel names nobody. `krabb doctor` warns about such a channel.
-- Group chats are admitted only when their ID is in the channel's `allow` list.
+  channel has `allow` and names nobody. `krabb doctor` warns about such a channel.
+- Group chats are admitted only when their ID is in the channel's `allow` list. The list opens
+  no direct messages: with nobody named, only `allow = []` does, and then to everybody.
 - Scheduled tasks and background work keep the role of whoever created them, so a member
   cannot schedule work that later runs as the owner.
 
@@ -335,8 +338,9 @@ preset = "standard"
 allow = ["987654321098765432"]
 ```
 
-The channel names nobody, so everyone there is a guest and only chats, and `krabb doctor`
-says so. Naming an `admin` or `member` instead admits only the people named.
+The channel names nobody, so everyone there is a guest and only chats, direct messages are
+ignored, and `krabb doctor` says so. Naming an `admin` or `member` instead admits only the
+people named.
 
 ### A Dedicated Machine With A Superuser Guest
 

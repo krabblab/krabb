@@ -649,7 +649,7 @@ done
             Arc::clone(&sessions),
             Arc::clone(&stop),
             Arc::new(Mutex::new(BTreeMap::new())),
-            BTreeMap::new(),
+            crate::tests::configured("telegram"),
             super::super::ApprovalMode::Off,
             false,
             root.clone(),

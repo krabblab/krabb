@@ -749,11 +749,11 @@ fn doctor_fix_creates_only_missing_safe_state() {
     let root = test_root("doctor-fix");
     let _ = fs::remove_dir_all(&root);
 
-    super::super::doctor_at(&root, false, false).unwrap();
+    super::super::doctor_at(&root, false, false, None).unwrap();
 
     assert!(!root.exists());
 
-    super::super::doctor_at(&root, true, false).unwrap();
+    super::super::doctor_at(&root, true, false, None).unwrap();
 
     assert!(root.join("config.toml").is_file());
     assert!(root.join("plugins").is_dir());
@@ -762,7 +762,7 @@ fn doctor_fix_creates_only_missing_safe_state() {
 
     fs::write(root.join("data/system/KRAB.md"), "custom identity").unwrap();
     fs::write(root.join("config.toml"), "[updates]\nplugins = 'auto'\n").unwrap();
-    super::super::doctor_at(&root, true, false).unwrap();
+    super::super::doctor_at(&root, true, false, None).unwrap();
 
     assert_eq!(
         fs::read_to_string(root.join("config.toml")).unwrap(),

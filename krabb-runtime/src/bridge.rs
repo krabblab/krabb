@@ -68,6 +68,10 @@ pub(crate) async fn bridge_with_media(
     let mut offset = sessions.lock().map_err(|_| state::POISONED)?.offset(channel_id);
     sessions.lock().map_err(|_| state::POISONED)?.media_root = Some(media_root.clone());
     let mut channel_failures = 0_u32;
+
+    // Each is logged once, not for every message.
+    let mut refused = false;
+    let mut stranger = false;
     let mut provider_failures = 0_u32;
 
     // A worker that failed mid-turn left its sessions working, which would hold their queues.
@@ -186,6 +190,20 @@ pub(crate) async fn bridge_with_media(
 
             continue;
         }
+
+        // A closed channel still delivers above, but is never asked for messages, so nothing a
+        // stranger writes reaches the host, and no plugin can answer it by itself.
+        let Some(channel_policy) = admission::policy(&channels, channel_id) else {
+            drop(lifecycle);
+
+            tokio::select! {
+                biased;
+                _ = tokio::signal::ctrl_c() => return Ok(()),
+                _ = stop.notified() => return Ok(()),
+                _ = changes.changed() => continue,
+                _ = tokio::time::sleep(Duration::from_millis(250)) => continue,
+            }
+        };
 
         let queued = if provider_ready {
             let store = sessions.lock().map_err(|_| state::POISONED)?;
@@ -312,7 +330,6 @@ pub(crate) async fn bridge_with_media(
         channel_failures = 0;
 
         let events = value["events"].as_array().cloned().unwrap_or_default();
-        let channel_policy = channels.get(channel_id).cloned().unwrap_or_default();
 
         let mut busy = false;
 
@@ -332,7 +349,7 @@ pub(crate) async fn bridge_with_media(
                     &channel,
                     channel_id,
                     &event,
-                    &access::effective(&plugins.config, channel_id, &channel_policy, &event),
+                    &access::effective(&plugins.config, channel_id, channel_policy, &event),
                     approval_mode,
                     &approvals,
                     &sessions,
@@ -474,8 +491,40 @@ pub(crate) async fn bridge_with_media(
                 continue;
             }
 
-            // Queue entries already passed channel policy; preserve that decision across turns.
-            if !queued_event && !allowed(&channel_policy, &event, &chat) {
+            // A queued message passed the filters when it came in, but who may write can have
+            // changed since, such as with an update from before 0.2.0.
+            if let Some((message, ..)) = queued.as_ref().filter(|_| queued_event)
+                && !admission::admitted(channel_policy, &event, &chat)
+            {
+                sessions
+                    .lock()
+                    .map_err(|_| state::POISONED)?
+                    .refuse(&message.session, &message.id)?;
+
+                if !std::mem::replace(&mut refused, true) {
+                    warn!(
+                        channel = channel_id,
+                        "Dropped waiting messages from people who may no longer write."
+                    );
+                }
+
+                continue;
+            }
+
+            if !queued_event && !allowed(channel_policy, &event, &chat) {
+                // An owner who typed another form of their ID hears nothing back otherwise.
+                if channel_policy.owner.is_some()
+                    && event["private"] == true
+                    && !admission::admitted(channel_policy, &event, &chat)
+                    && !std::mem::replace(&mut stranger, true)
+                {
+                    warn!(
+                        channel = channel_id,
+                        "Ignored a direct message from somebody the configuration does not name. \
+                         If it was yours, compare your ID with the channel's owner."
+                    );
+                }
+
                 commit_event(
                     &channel,
                     &sessions,
@@ -567,7 +616,7 @@ pub(crate) async fn bridge_with_media(
             });
 
             let command =
-                slash::channel(&host, channel_id, &event, &channel_policy, approval_mode).await;
+                slash::channel(&host, channel_id, &event, channel_policy, approval_mode).await;
 
             // Lengthy commands always answer, and their event is already committed; the intake
             // finishes before any error propagates so it never outlives this loop.
@@ -627,7 +676,7 @@ pub(crate) async fn bridge_with_media(
                     channel_id,
                     &selected_model,
                     &event,
-                    &channel_policy,
+                    channel_policy,
                     &sessions,
                     &mut offset,
                     &mut call,
@@ -1067,7 +1116,7 @@ pub(crate) async fn bridge_with_media(
 
             let delivery_id = format!("{channel_id}-{event_id}");
             let effective_policy =
-                access::effective(&plugins.config, channel_id, &channel_policy, &event);
+                access::effective(&plugins.config, channel_id, channel_policy, &event);
 
             let turn_approval =
                 sharing::approval(&plugins.config, &sharing::principal(channel_id), approval_mode);

@@ -291,6 +291,9 @@ is the next action, and `--json` lists each plugin's `next`.
 | `configured` | Setup is complete, and the daemon is stopped. | `krabb service start`, or `krabb service install` |
 | `missing program` | A program the plugin runs, such as `signal-cli`, is not on the daemon's `PATH`. | The plugin's install help |
 | `failed to start` | The daemon is running but did not load the plugin, and the reason is shown. | `krabb plugin setup <id>` when a credential was rejected, otherwise `krabb service restart` |
+| `restart needed` | The daemon opened or closed the channel before its configuration changed. | `krabb service restart` |
+| `closed` | The daemon loaded the channel, but the configuration does not say who may write there, so it accepts no messages. | `krabb config set channels.<id>.owner=<your ID>`, then a restart |
+| `groups only` | The channel lists groups and names nobody, so it answers there and ignores direct messages. | `krabb config set channels.<id>.owner=<your ID>`, then a restart |
 | `ready` | The daemon loaded the plugin. Clients are ready once set up. | None |
 
 ### JSON Output
@@ -1245,6 +1248,10 @@ The step saves `preset` in `config.toml`:
 
 - The `hatch` step runs only when the provider can answer. Otherwise it names the fix and
   moves on.
+- For a chat channel, the `channel` step asks for your own ID there and saves it as the
+  channel's `owner`, so the bot answers only you. Without an ID, or without a terminal, the
+  channel stays [closed](configuration.md#who-can-talk), and the step names the setting that
+  opens it.
 - Choosing the terminal in the `channel` step also installs the `tools` plugin when it is
   missing, so your Krabb can read and save workspace files after you approve each change. If
   installing `tools` fails, such as offline, the guide notes `krabb plugin install tools` and

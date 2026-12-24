@@ -886,6 +886,9 @@ pub(crate) struct Runtime {
     pub missing: BTreeMap<String, String>,
     /// The daemon's version and commit, which a daemon from before rc.13 does not send.
     pub build: Option<String>,
+    /// The loaded channels whose configuration says otherwise who may write than when the daemon
+    /// started, or none from a daemon that does not tell.
+    pub restart: Option<Vec<String>>,
 }
 
 impl Runtime {
@@ -943,7 +946,15 @@ pub(crate) fn runtime(value: serde_json::Value) -> Result<Runtime, PluginError> 
         })
         .map(str::to_owned);
 
-    Ok(Runtime { active: active_ids(value)?, failures, missing, build })
+    let restart = value["restart"].as_array().map(|ids| {
+        ids.iter()
+            .filter_map(serde_json::Value::as_str)
+            .filter(|id| valid(id))
+            .map(str::to_owned)
+            .collect()
+    });
+
+    Ok(Runtime { active: active_ids(value)?, failures, missing, build, restart })
 }
 
 pub(crate) fn active_ids(value: serde_json::Value) -> Result<Vec<String>, PluginError> {
