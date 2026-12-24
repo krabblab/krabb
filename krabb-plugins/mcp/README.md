@@ -20,7 +20,8 @@ krabb service restart
   server and its tools in the plugin's private data folder. A name uses lowercase
   letters, digits, or hyphens. `--command` starts a local program with optional
   arguments, and `--url` reaches a Streamable HTTP server over HTTPS, or HTTP on
-  loopback, with an optional bearer `--token`, kept in that private folder. A token
+  loopback, with an optional bearer `--token`, kept in that private folder and
+  left out of backups. A token
   typed on the command line also stays in your shell history, so clear it there.
   Krabb runs `--command` with the daemon's `PATH`, so give an absolute path when that
   differs from your shell's.

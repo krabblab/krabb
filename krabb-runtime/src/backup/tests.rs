@@ -250,7 +250,7 @@ fn an_older_backup_with_a_codex_sign_in_restores_without_it() {
 
     restore(&layout, &destination, &verified, None).unwrap();
 
-    let (text, _) = restored(&verified, None, &[]);
+    let (text, _) = restored(&verified, None, &[], &[]);
     let count = verified.files.len() - 1;
 
     assert!(text.starts_with(&format!("Restored {count} files from ")), "{text}");
@@ -812,4 +812,140 @@ async fn restore_names_the_reason_the_home_could_not_be_locked() {
 
     let _ = fs::remove_dir_all(root);
     let _ = fs::remove_dir_all(backup);
+}
+
+const SERVERS: &str = "data/plugins/mcp/servers.json";
+
+fn servers(home: &Path) -> Value {
+    serde_json::from_slice(&fs::read(home.join(SERVERS)).unwrap()).unwrap()
+}
+
+/// Connects an MCP server with a token, one with none, and a local program.
+fn connect(home: &Path, token: &str) {
+    let servers = json!({"servers": [
+        {"name": "docs", "transport": "http", "url": "https://docs.test/mcp", "token": token,
+            "tools": []},
+        {"name": "open", "transport": "http", "url": "https://open.test/mcp", "tools": []},
+        {"name": "files", "transport": "stdio", "command": "files", "args": ["a"], "tools": []},
+    ]});
+
+    let path = home.join(SERVERS);
+
+    krabb_file::save(&path, serde_json::to_vec(&servers).unwrap()).unwrap();
+}
+
+#[test]
+fn mcp_tokens_stay_out_of_backups_and_come_back_only_where_they_still_are() {
+    let (root, layout) = populated("mcp");
+    let destination = root.join("backups/krabb-now");
+
+    connect(&root, "mcp-secret");
+
+    for offline in [false, true] {
+        let _ = fs::remove_dir_all(&destination);
+        let args = CreateArgs { offline, ..CreateArgs::default() };
+
+        create(&layout, &destination, &args, None).unwrap();
+
+        let copied = fs::read_to_string(destination.join("data").join(SERVERS)).unwrap();
+
+        assert!(!copied.contains("mcp-secret"), "{copied}");
+        assert!(copied.contains("https://docs.test/mcp") && copied.contains("files"), "{copied}");
+    }
+
+    let verified = verify(&destination).unwrap();
+
+    // The same machine has the token still, even a newer one.
+    connect(&root, "mcp-newer");
+    restore(&layout, &destination, &verified, None).unwrap();
+
+    assert_eq!(servers(&root)["servers"][0]["token"], "mcp-newer");
+    assert!(tokens::missing(&root).is_empty());
+
+    let (fresh, fresh_layout) = home("mcp-fresh");
+
+    restore(&fresh_layout, &destination, &verified, None).unwrap();
+
+    assert_eq!(servers(&fresh)["servers"][0].get("token"), None);
+    assert_eq!(tokens::missing(&fresh), ["docs"]);
+
+    let (text, value) = restored(&verified, None, &[], &tokens::missing(&fresh));
+
+    assert!(text.contains("so these need theirs again: docs.\nRemove each with"), "{text}");
+    assert_eq!(value["tokens"], json!(["docs"]));
+
+    let _ = fs::remove_dir_all(root);
+    let _ = fs::remove_dir_all(fresh);
+}
+
+#[test]
+fn a_token_never_moves_to_a_server_with_another_address() {
+    let (root, layout) = populated("mcp-address");
+    let destination = root.join("backups/krabb-now");
+
+    connect(&root, "mcp-secret");
+    create(&layout, &destination, &CreateArgs::default(), None).unwrap();
+
+    let moved = fs::read_to_string(root.join(SERVERS)).unwrap().replace("docs.test", "new.test");
+
+    krabb_file::save(root.join(SERVERS), moved).unwrap();
+    restore(&layout, &destination, &verify(&destination).unwrap(), None).unwrap();
+
+    assert_eq!(servers(&root)["servers"][0]["url"], "https://docs.test/mcp");
+    assert_eq!(tokens::missing(&root), ["docs"]);
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn an_older_backup_brings_the_mcp_tokens_it_holds() {
+    let (root, layout) = populated("mcp-older");
+    let destination = root.join("backups/krabb-now");
+
+    connect(&root, "mcp-secret");
+
+    let mut manifest = create(&layout, &destination, &CreateArgs::default(), None).unwrap();
+    let name = format!("data/{SERVERS}");
+
+    // Backups made up to 0.1.4 copied the file like any other.
+    manifest.files.retain(|entry| entry.path != name);
+    copy_file(&root.join(SERVERS), &destination, &name, &mut manifest.files).unwrap();
+    write_manifest(&destination, &manifest).unwrap();
+
+    fs::remove_file(root.join(SERVERS)).unwrap();
+    restore(&layout, &destination, &verify(&destination).unwrap(), None).unwrap();
+
+    assert_eq!(servers(&root)["servers"][0]["token"], "mcp-secret");
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn mcp_servers_that_cannot_be_read_stay_out_and_are_named() {
+    let (root, layout) = populated("mcp-broken");
+
+    for (index, broken) in [
+        r#"{"servers": [{"token": "mcp-secret""#,
+        r#"["mcp-secret"]"#,
+        r#"{"servers": ["mcp-secret"]}"#,
+    ]
+    .iter()
+    .enumerate()
+    {
+        let destination = root.join(format!("backups/krabb-{index}"));
+
+        krabb_file::save(root.join(SERVERS), broken).unwrap();
+
+        let manifest = create(&layout, &destination, &CreateArgs::default(), None).unwrap();
+
+        assert!(!destination.join("data").join(SERVERS).exists());
+        assert!(manifest.left_out.iter().any(|left| Path::new(left) == Path::new(SERVERS)));
+
+        // The restore has no copy to bring, so the file here stays.
+        restore(&layout, &destination, &verify(&destination).unwrap(), None).unwrap();
+
+        assert_eq!(fs::read_to_string(root.join(SERVERS)).unwrap(), *broken);
+    }
+
+    let _ = fs::remove_dir_all(root);
 }

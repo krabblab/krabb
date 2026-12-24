@@ -7,7 +7,7 @@ Semantic Versioning.
 
 ### Security
 
-- Backups leave out the Codex sign-in of a Krabb installed as a system service. Keep backups made by 0.1.4 or earlier private, since they can hold it in readable form.
+- Backups leave out the Codex sign-in of a Krabb installed as a system service, and the tokens of MCP servers. Keep backups made by 0.1.4 or earlier private, since they can hold both in readable form.
 
 ## [0.1.4] - 2026-12-23
 

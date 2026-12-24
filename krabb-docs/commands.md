@@ -713,11 +713,17 @@ SHA-256. Logs, caches, update staging, and earlier backups are left out.
 - The Codex folder of a system service, with its sign-in, always stays out. After a restore on
   another machine, sign in again with `krabb codex login` (`sudo krabb codex login` on Linux and
   macOS).
+- The tokens given with `krabb mcp add --token` always stay out, also with `--include-secrets`.
+  Restore puts back the ones this machine still has, and names the servers that need theirs
+  again. A secret in the address, or in the arguments of a `--command`, is copied like the rest
+  of a server.
 
 > [!WARNING]
-> Backups of a system service made by 0.1.4 or earlier can hold its Codex sign-in in readable
-> form, in `data/codex`. Keep them private, or delete them once you have a newer one. When
-> somebody else could read one, run `krabb codex logout` and sign in again.
+> Backups made by 0.1.4 or earlier can hold two kinds of secrets in readable form: the Codex
+> sign-in of a system service, in `data/codex`, and the tokens of MCP servers, in
+> `data/data/plugins/mcp/servers.json`. Keep them private, or delete them once you have a newer
+> one. When somebody else could read one, run `krabb codex logout` and sign in again, and replace
+> each token where you got it.
 
 #### While The Daemon Runs
 

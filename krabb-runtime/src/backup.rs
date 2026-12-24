@@ -8,6 +8,7 @@
 
 mod catalog;
 mod seal;
+mod tokens;
 
 #[cfg(test)]
 mod tests;
@@ -175,7 +176,7 @@ pub(crate) struct Manifest {
     /// Plugins whose state was copied while they ran, since they did not pause for it.
     #[serde(default)]
     pub live: Vec<String>,
-    /// Files whose names a backup cannot hold, such as a name that is not valid Unicode.
+    /// Files a backup cannot hold, such as one whose name is not valid Unicode.
     #[serde(default)]
     pub left_out: Vec<String>,
     pub plugins: Vec<Plugin>,
@@ -496,9 +497,19 @@ pub(crate) fn create(
 
     let held = held.collect::<Vec<_>>();
 
+    let mut unread = None;
+
     for (relative, name) in free {
-        copy_file(&data.join(relative), destination, &name, &mut files)?;
+        let source = data.join(&relative);
+
+        if !tokens::holds(&relative) {
+            copy_file(&source, destination, &name, &mut files)?;
+        } else if !tokens::copy(&source, destination, &name, &mut files)? {
+            unread = Some(relative.to_string_lossy().into_owned());
+        }
     }
+
+    left_out.extend(unread);
 
     let held_store = store.map(|store| store.lock()).transpose().map_err(|_| state::POISONED)?;
 
@@ -919,7 +930,7 @@ fn created(path: &Path, manifest: &Manifest) -> (String, Value) {
 
     if !manifest.left_out.is_empty() {
         lines.push(format!(
-            "Left out, since a backup cannot hold their names: {}.",
+            "Left out, since a backup cannot hold them: {}.",
             manifest.left_out.join(", ")
         ));
     }
@@ -1078,7 +1089,9 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
 
     let missing = reinstall_plugins(layout, &manifest).await;
 
-    report(json, &restored(&manifest, safety.as_deref(), &missing))
+    let tokens = tokens::missing(layout.data());
+
+    report(json, &restored(&manifest, safety.as_deref(), &missing, &tokens))
 }
 
 /// Whether DATA holds anything a backup would copy, which makes it a home in use.
@@ -1122,7 +1135,17 @@ pub(crate) fn restore(
             .to_str()
             .is_none_or(|_| !allowed(&format!("data/{}", slash(relative)), true, &[]));
 
+        // The servers a backup brings replace these ones later, once their tokens are carried over.
+        // Servers it had to leave out stay as they are.
+        let named = |path: &str| tokens::holds(Path::new(path));
+        let brought = manifest.files.iter().filter_map(|entry| entry.path.strip_prefix("data/"));
+
+        let replaced = tokens::holds(relative)
+            && (brought.clone().any(named)
+                || manifest.left_out.iter().map(String::as_str).any(named));
+
         let kept = unheld
+            || replaced
             || skipped.iter().any(|skip| under(relative, skip))
             || manifest.excluded.iter().any(|part| {
                 OPTIONAL.iter().any(|(name, path)| name == part && under(relative, Path::new(path)))
@@ -1156,6 +1179,11 @@ pub(crate) fn restore(
         };
 
         let target = unlinked(root, relative)?;
+
+        if root == data && tokens::holds(Path::new(relative)) {
+            tokens::restore(&source.join(&entry.path), &target, entry)?;
+            continue;
+        }
 
         // The backup could change while restore waited for its confirmation.
         match stream(&source.join(&entry.path), &target, Some(entry)) {
@@ -1291,7 +1319,12 @@ async fn reinstall_plugins(layout: &Layout, manifest: &Manifest) -> Vec<String> 
     missing
 }
 
-fn restored(manifest: &Manifest, safety: Option<&Path>, missing: &[String]) -> (String, Value) {
+fn restored(
+    manifest: &Manifest,
+    safety: Option<&Path>,
+    missing: &[String],
+    tokens: &[String],
+) -> (String, Value) {
     let count = manifest.files.iter().filter(|entry| !holds_codex(&entry.path)).count();
     let mut lines = vec![format!("Restored {count} files from {}.", manifest.created)];
 
@@ -1303,6 +1336,14 @@ fn restored(manifest: &Manifest, safety: Option<&Path>, missing: &[String]) -> (
         lines.push("The backup held no credentials, so the ones here stay.".into());
     }
 
+    if !tokens.is_empty() {
+        lines.push(format!(
+            "A backup never holds the tokens of MCP servers, so these need theirs again: {}.\n\
+             Remove each with `krabb mcp remove`, then add it with `krabb mcp add`.",
+            tokens.join(", ")
+        ));
+    }
+
     // One next step: what still keeps the restored home from running, else starting it.
     lines.push(if missing.is_empty() {
         "Start Krabb with `krabb service start`.".into()
@@ -1311,7 +1352,7 @@ fn restored(manifest: &Manifest, safety: Option<&Path>, missing: &[String]) -> (
     });
 
     let value = json!({"restored": count, "safety": safety,
-        "sealed": manifest.sealed, "missing": missing});
+        "sealed": manifest.sealed, "missing": missing, "tokens": tokens});
 
     (lines.join("\n"), value)
 }
