@@ -97,28 +97,26 @@ pub(super) fn restore(
         Err(_) => return Ok(None),
     };
 
-    let mut own = match load(&target) {
-        Current::Missing => Vec::new(),
-        Current::Servers(mut saved) => servers(&mut saved)
-            .filter(|server| token(server).is_some())
-            .map(|s| s.clone())
-            .collect(),
+    // What an interrupted save left would otherwise replace the restored servers later.
+    if !fs::symlink_metadata(&target).is_ok_and(|metadata| metadata.is_symlink()) {
+        krabb_file::recover(&target)?;
+    }
 
-        Current::Unreadable => {
-            let aside = set_aside(&target)?;
+    let (mut own, readable) = match load(&target) {
+        Current::Missing => (Vec::new(), true),
+        Current::Unreadable => (Vec::new(), false),
 
-            if let Some(bytes) = brought {
-                krabb_file::save(&target, bytes)?;
-            }
+        Current::Servers(mut saved) => {
+            let known = servers(&mut saved).filter(|server| token(server).is_some());
 
-            return Ok(Some(aside));
+            (known.map(|server| server.clone()).collect(), true)
         }
     };
 
     let carried = brought.map(|bytes| carry(bytes, &mut own)).transpose()?;
 
     // Only the servers that found no place in the restored ones are left here.
-    let aside = if own.is_empty() { None } else { Some(set_aside(&target)?) };
+    let aside = if readable && own.is_empty() { None } else { Some(set_aside(&target)?) };
 
     match carried {
         Some(bytes) => krabb_file::save(&target, bytes)?,
@@ -130,9 +128,10 @@ pub(super) fn restore(
     Ok(aside)
 }
 
-/// The verified bytes of ENTRY in the backup at SOURCE.
+/// The verified bytes of ENTRY in the backup at SOURCE. `krabb_file::load` would clean up beside the
+/// file, and so change the backup.
 fn read_entry(source: &Path, entry: &Entry) -> Result<Vec<u8>, Error> {
-    let bytes = krabb_file::load(source.join(&entry.path), LIMIT)?.unwrap_or_default();
+    let bytes = fs::read(source.join(&entry.path))?;
 
     let same = bytes.len() as u64 == entry.size
         && crate::digest::hex(&Sha256::digest(&bytes)) == entry.sha256;
@@ -167,12 +166,19 @@ fn carry(bytes: Vec<u8>, own: &mut Vec<Server>) -> Result<Vec<u8>, Error> {
     Ok(serde_json::to_vec_pretty(&saved)?)
 }
 
-/// Moves the servers at TARGET beside it, under a name no backup copies and no restore removes.
+/// Keeps the servers at TARGET beside it, under a name no backup copies and no restore removes. A file
+/// stays until its replacement is saved, and a link moves, since nothing is written through it.
 fn set_aside(target: &Path) -> Result<PathBuf, Error> {
     let stamp = jiff::Timestamp::now().as_millisecond();
     let aside = target.with_file_name(format!("servers.json.before-restore-{stamp}"));
 
-    fs::rename(target, &aside)?;
+    if fs::symlink_metadata(target)?.is_file() {
+        fs::copy(target, &aside)?;
+        krabb_file::private(&aside)?;
+    } else {
+        fs::rename(target, &aside)?;
+    }
+
     Ok(aside)
 }
 

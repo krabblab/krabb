@@ -1089,7 +1089,12 @@ async fn restore_here(layout: &Layout, args: &RestoreArgs, json: bool) -> Result
 
     // A backup from an older Krabb opens once its home is brought up to this schema.
     crate::schema::migrate(layout.data()).map_err(|error| {
-        format!("The backup was restored, but its home could not be updated: {error}")
+        let kept = aside.as_deref().map(|aside| format!("\n{}", set_aside(aside)));
+
+        format!(
+            "The backup was restored, but its home could not be updated: {error}{}",
+            kept.unwrap_or_default()
+        )
     })?;
 
     let missing = reinstall_plugins(layout, &manifest).await;
@@ -1196,8 +1201,6 @@ pub(crate) fn restore(
         }
     }
 
-    let aside = tokens::restore(data, source, manifest)?;
-
     // The key goes where this machine keeps it, as setup does, so `KRABB_KEYRING=0` keeps it
     // in a file even where a keyring exists but is locked.
     if let Some(values) = secrets {
@@ -1210,7 +1213,8 @@ pub(crate) fn restore(
         )?;
     }
 
-    Ok(aside)
+    // Last, so no later failure hides where servers were set aside.
+    tokens::restore(data, source, manifest)
 }
 
 /// Removes the file or link at PATH; Windows removes a link to a folder as a folder.
@@ -1316,6 +1320,13 @@ async fn reinstall_plugins(layout: &Layout, manifest: &Manifest) -> Vec<String> 
     missing
 }
 
+fn set_aside(servers: &Path) -> String {
+    format!(
+        "The backup lacks something of this home's MCP servers, so they are kept in {}.",
+        servers.display()
+    )
+}
+
 fn restored(
     manifest: &Manifest,
     safety: Option<&Path>,
@@ -1342,10 +1353,7 @@ fn restored(
     }
 
     if let Some(aside) = aside {
-        lines.push(format!(
-            "The MCP servers of this home held more than the backup, so they are kept in {}.",
-            aside.display()
-        ));
+        lines.push(set_aside(aside));
     }
 
     // One next step: what still keeps the restored home from running, else starting it.

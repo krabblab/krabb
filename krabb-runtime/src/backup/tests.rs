@@ -1031,3 +1031,53 @@ fn a_restore_sets_aside_mcp_servers_it_would_lose() {
 
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn a_restore_changes_nothing_in_an_older_backup() {
+    let (root, layout) = populated("mcp-journal");
+    let destination = root.join("backups/krabb-now");
+
+    connect(&root, "mcp-secret");
+
+    let mut manifest = create(&layout, &destination, &CreateArgs::default(), None).unwrap();
+
+    // Backups made up to 0.1.4 copied what an interrupted save left, too.
+    let leftover = root.join("data/plugins/mcp/.servers.json.tmp-1");
+    let name = "data/data/plugins/mcp/.servers.json.tmp-1";
+
+    write(&leftover, "{}");
+    copy_file(&leftover, &destination, name, &mut manifest.files).unwrap();
+    write_manifest(&destination, &manifest).unwrap();
+
+    for _ in 0..2 {
+        restore(&layout, &destination, &verify(&destination).unwrap(), None).unwrap();
+    }
+
+    verify(&destination).unwrap();
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_file_of_mcp_servers_is_set_aside_and_never_written_through() {
+    let (root, layout) = populated("mcp-link");
+    let destination = root.join("backups/krabb-now");
+    let elsewhere = root.with_extension("servers");
+
+    connect(&root, "mcp-secret");
+    create(&layout, &destination, &CreateArgs::default(), None).unwrap();
+
+    fs::rename(root.join(SERVERS), &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, root.join(SERVERS)).unwrap();
+
+    let before = fs::read_to_string(&elsewhere).unwrap();
+    let aside = restore(&layout, &destination, &verify(&destination).unwrap(), None).unwrap();
+
+    assert_eq!(fs::read_to_string(&elsewhere).unwrap(), before);
+    assert_eq!(fs::read_link(aside.unwrap()).unwrap(), elsewhere);
+    assert_eq!(tokens::missing(&root), ["docs"]);
+
+    let _ = fs::remove_file(elsewhere);
+    let _ = fs::remove_dir_all(root);
+}
