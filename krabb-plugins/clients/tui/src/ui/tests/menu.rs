@@ -564,12 +564,14 @@ async fn the_menu_never_calls_a_channel_running_that_accepts_no_messages() {
         (true, false, "telegram  closed"),
         (false, true, "telegram  restart needed"),
         (true, true, "telegram  restart needed"),
+        (false, false, "telegram  groups only"),
     ] {
         let mut app = opened().await;
         let mut value = report();
 
         value["channels"][0]["closed"] = closed.into();
         value["channels"][0]["restart"] = restart.into();
+        value["channels"][0]["groups_only"] = (expected == "telegram  groups only").into();
         reply(&mut app, Request::Settings, value);
 
         let shown = screen(&mut app, 80, 24);

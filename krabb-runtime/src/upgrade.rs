@@ -1076,6 +1076,7 @@ async fn install(
                 "unloaded": report.as_ref().map(|report| &report.unloaded),
                 "kept": report.as_ref().map(|report| &report.kept),
                 "closed": report.as_ref().map(|report| &report.closed),
+                "groups_only": report.as_ref().map(|report| &report.grouped),
                 "service_definition": report.as_ref().map(definition_outcome),
             }))?
         );

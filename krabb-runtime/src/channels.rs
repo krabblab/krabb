@@ -113,9 +113,18 @@ pub(super) async fn run(context: Context) -> Result<(), Box<dyn std::error::Erro
 
                 for id in loaded {
                     // Workers restart after a failure, so the notice is kept here to come once.
-                    if admission::policy(&context.policies, &id).is_none()
-                        && announced.insert(id.clone())
-                    {
+                    let policy = admission::policy(&context.policies, &id);
+
+                    if policy.is_some_and(admission::groups_only) && announced.insert(id.clone()) {
+                        warn!(
+                            channel = %id,
+                            setting = %admission::opening(&id),
+                            "Channel answers in its listed groups but no direct messages, since \
+                             the configuration names nobody."
+                        );
+                    }
+
+                    if policy.is_none() && announced.insert(id.clone()) {
                         warn!(
                             channel = %id,
                             setting = %admission::opening(&id),

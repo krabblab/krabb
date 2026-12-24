@@ -177,6 +177,7 @@ fn status_places_each_plugin_on_its_path_with_a_next_action() {
         missing,
         closed: false,
         pending: false,
+        grouped: false,
     };
 
     let failure = super::super::StartFailure::new("Gemini rejected the API key (401).");
@@ -211,6 +212,7 @@ fn status_places_each_plugin_on_its_path_with_a_next_action() {
         missing: Some(help),
         closed: false,
         pending: false,
+        grouped: false,
     };
 
     assert_eq!(
@@ -824,6 +826,17 @@ fn status_names_a_closed_channel_and_one_that_waits_for_a_restart() {
     assert_eq!(state(shut())["state"], "restart needed");
     assert_eq!(state(shut())["next"], "krabb service restart");
     assert_eq!(state(Some(Vec::new()))["state"], "ready");
+
+    std::fs::write(root.join("config.toml"), "[channels.telegram]\nallow = [\"-100\"]\n").unwrap();
+
+    let grouped = state(Some(Vec::new()));
+
+    assert_eq!(grouped["state"], "groups only");
+
+    assert_eq!(
+        super::super::status::next_action(&serde_json::json!({"plugin_states": [grouped]})),
+        Some(super::super::admission::groups_notice("telegram"))
+    );
 
     let _ = std::fs::remove_dir_all(root);
 }

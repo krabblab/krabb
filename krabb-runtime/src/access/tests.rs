@@ -370,6 +370,14 @@ mod before {
             return false;
         }
 
+        // Since 0.2.0 a list of groups no longer opens direct messages.
+        if private
+            && crate::admission::groups_only(policy)
+            && !policy.allow.iter().flatten().any(|value| value == chat)
+        {
+            return false;
+        }
+
         if let Some(marker) = policy.mention.as_deref()
             && event["addressed"] != true
             && !event["text"].as_str().is_some_and(|text| mentions(text, marker))

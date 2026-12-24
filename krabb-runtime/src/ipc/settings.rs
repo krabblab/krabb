@@ -112,13 +112,17 @@ async fn report(state: &State) -> Result<Value, PluginError> {
             running.push(id.clone());
         }
 
+        // None while the channel is closed, or else whether it answers in groups only.
+        let admits =
+            |channels| crate::admission::policy(channels, id).map(crate::admission::groups_only);
+
         channels.push(json!({
             "id": id,
             "running": loaded,
             "closed": crate::admission::policy(&config.channels, id).is_none(),
+            "groups_only": admits(&config.channels) == Some(true),
             "restart": loaded
-                && crate::admission::policy(&config.channels, id).is_none()
-                    != crate::admission::policy(&state.config.channels, id).is_none(),
+                && admits(&config.channels) != admits(&state.config.channels),
             "provider": crate::selection::current(&config, scope, (None, None)).0,
             "own_provider": policy.provider.is_some(),
             "owner": policy.owner,
@@ -334,6 +338,13 @@ fn overview(value: &Value) -> String {
             }
 
             (_, true) => "State: closed, so it accepts no messages until it has an owner.".into(),
+
+            (true, false) if channel["groups_only"] == true => {
+                "State: running in groups only, so it ignores direct messages until it has an \
+                 owner."
+                    .into()
+            }
+
             (true, false) => "State: running.".into(),
             (false, false) => "State: not running.".into(),
         });
@@ -555,18 +566,6 @@ fn channel(state: &State, id: &str, field: &str, value: &str) -> Result<Value, P
         );
     }
 
-    // A group chat on a channel without an owner would open its direct messages to everybody.
-    if installed
-        && matches!(field, "allow" | "remove")
-        && crate::admission::policy(&config.channels, id).is_none()
-    {
-        return Err(format!(
-            "{id} accepts no messages yet.\nName its owner first with `/settings channel {id} \
-             owner <your ID>`."
-        )
-        .into());
-    }
-
     let policy = config.channels.get(id).cloned().unwrap_or_default();
 
     match field {
@@ -611,6 +610,9 @@ fn channel(state: &State, id: &str, field: &str, value: &str) -> Result<Value, P
     }
 }
 
+/// How to open a channel that names nobody.
+const OWNER: &str = "until you name its owner with `/settings channel <id> owner <your ID>`";
+
 /// Lets Krabb answer in group chat CHAT of channel ID when ADD, and stops it otherwise.
 fn chats(
     state: &State,
@@ -643,13 +645,32 @@ fn chats(
         allow.retain(|known| known != chat);
     }
 
-    let list = allow.into_iter().collect::<toml_edit::Array>();
+    let key = format!("channels.{id}.allow");
 
-    crate::save_setting(&state.home, &format!("channels.{id}.allow"), list.into())?;
+    // An empty list opens direct messages to everybody, which taking the last chat away from a
+    // channel that names nobody must not do. Without the list the channel is closed.
+    let config = if allow.is_empty() && crate::admission::groups_only(policy) {
+        crate::clear_setting(&state.home, &key)?
+    } else {
+        let list = allow.into_iter().collect::<toml_edit::Array>();
+
+        crate::save_setting(&state.home, &key, list.into())?
+    };
 
     let text = if add { "Krabb may answer in" } else { "Krabb no longer answers in" };
 
-    saved(format!("{text} {chat} on {id}.\n{RESTART}"))
+    let direct = match crate::admission::policy(&config.channels, id) {
+        None => format!("\n{id} accepts no messages now, {OWNER}."),
+
+        Some(policy) if crate::admission::groups_only(policy) => {
+            format!("\nDirect messages on {id} are ignored, {OWNER}.")
+        }
+
+        Some(_) => String::new(),
+    }
+    .replace("<id>", id);
+
+    saved(format!("{text} {chat} on {id}.{direct}\n{RESTART}"))
 }
 
 /// Rejects a VALUE that no platform or provider issues as an ID, such as one with spaces.

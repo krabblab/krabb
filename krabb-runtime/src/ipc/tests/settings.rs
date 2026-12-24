@@ -367,10 +367,8 @@ async fn a_provider_change_resets_a_model_written_inline() {
 }
 
 #[tokio::test]
-async fn a_closed_channel_names_its_owner_before_any_other_setting() {
+async fn no_setting_but_the_owner_opens_direct_messages() {
     let state = home("settings-closed", "provider = \"openai\"\n");
-    let before = saved(&state);
-
     let change = |field: &str, value: &str| json!({"setting": "channel", "channel": "telegram", "field": field, "value": value});
 
     let value = read(&state).await;
@@ -379,13 +377,17 @@ async fn a_closed_channel_names_its_owner_before_any_other_setting() {
     assert_eq!(value["channels"][0]["restart"], false);
     assert!(value["text"].as_str().unwrap().contains("State: closed"), "{value}");
 
-    for (field, value) in [("allow", "-100"), ("remove", "-100")] {
-        let error = write(&state, change(field, value)).await.unwrap_err();
+    // Groups open no direct messages, and taking the last one away does not either.
+    let text = write(&state, change("allow", "-100")).await.unwrap().to_string();
 
-        assert!(error.contains("`/settings channel telegram owner <your ID>`"), "{error}");
-    }
+    assert!(text.contains("Direct messages on telegram are ignored"), "{text}");
+    assert_eq!(read(&state).await["channels"][0]["groups_only"], true);
 
-    assert_eq!(saved(&state), before, "no setting opens the channel by the way");
+    let text = write(&state, change("remove", "-100")).await.unwrap().to_string();
+
+    assert!(text.contains("/settings channel telegram owner <your ID>"), "{text}");
+    assert_eq!(read(&state).await["channels"][0]["closed"], true);
+    assert!(!saved(&state).contains("allow"), "an empty list would open it to everybody");
 
     write(&state, change("model", "gpt-small")).await.unwrap();
 

@@ -209,13 +209,16 @@ pub(super) async fn runtime(state: &State) -> crate::plugins::Runtime {
     let policies = state.config.channels.clone();
 
     // Reading every manifest is file work, so it stays off the IPC thread.
-    let (missing, closed) = tokio::task::spawn_blocking(move || {
+    let (missing, channels) = tokio::task::spawn_blocking(move || {
         let lock = crate::load_lock_at(&home).ok()?;
 
         // From the configuration this daemon started with, which is what it goes by.
         let started = crate::Config { channels: policies, ..crate::Config::default() };
 
-        Some((crate::requirement::missing(&home, &lock), crate::admission::closed(&started, &lock)))
+        let channels =
+            (crate::admission::closed(&started, &lock), crate::admission::grouped(&started, &lock));
+
+        Some((crate::requirement::missing(&home, &lock), channels))
     })
     .await
     .ok()
@@ -224,12 +227,15 @@ pub(super) async fn runtime(state: &State) -> crate::plugins::Runtime {
 
     let missing = missing.unwrap_or_default();
 
-    let closed = closed
-        .map(|closed| closed.into_iter().filter(|id| active.contains(id)).collect::<Vec<_>>());
+    let loaded =
+        |ids: Vec<String>| ids.into_iter().filter(|id| active.contains(id)).collect::<Vec<_>>();
+
+    let (closed, grouped) =
+        channels.map(|(closed, grouped)| (loaded(closed), loaded(grouped))).unzip();
 
     let build = Some(crate::version_label().to_owned());
 
-    crate::plugins::Runtime { active, failures, missing, build, closed }
+    crate::plugins::Runtime { active, failures, missing, build, closed, grouped }
 }
 
 /// The installed plugins with their manifests and runtime states, as `krabb plugin list` shows.
@@ -268,7 +274,8 @@ pub(super) async fn active(request: &IpcRequest, state: &State) -> IpcResponse {
     IpcResponse::ok(
         request.id,
         json!({"items": runtime.active, "detached": detached, "failures": runtime.failures,
-            "missing": runtime.missing, "build": runtime.build, "closed": runtime.closed}),
+            "missing": runtime.missing, "build": runtime.build, "closed": runtime.closed,
+            "groups_only": runtime.grouped}),
     )
 }
 

@@ -888,6 +888,8 @@ pub(crate) struct Runtime {
     pub build: Option<String>,
     /// The loaded channels that accept no messages, or none from a daemon that does not tell.
     pub closed: Option<Vec<String>>,
+    /// The loaded channels that answer in groups only, or none from a daemon that does not tell.
+    pub grouped: Option<Vec<String>>,
 }
 
 impl Runtime {
@@ -945,15 +947,19 @@ pub(crate) fn runtime(value: serde_json::Value) -> Result<Runtime, PluginError> 
         })
         .map(str::to_owned);
 
-    let closed = value["closed"].as_array().map(|ids| {
-        ids.iter()
-            .filter_map(serde_json::Value::as_str)
-            .filter(|id| valid(id))
-            .map(str::to_owned)
-            .collect()
-    });
+    let channels = |key: &str| {
+        value[key].as_array().map(|ids| {
+            ids.iter()
+                .filter_map(serde_json::Value::as_str)
+                .filter(|id| valid(id))
+                .map(str::to_owned)
+                .collect()
+        })
+    };
 
-    Ok(Runtime { active: active_ids(value)?, failures, missing, build, closed })
+    let (closed, grouped) = (channels("closed"), channels("groups_only"));
+
+    Ok(Runtime { active: active_ids(value)?, failures, missing, build, closed, grouped })
 }
 
 pub(crate) fn active_ids(value: serde_json::Value) -> Result<Vec<String>, PluginError> {

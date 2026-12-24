@@ -204,9 +204,14 @@ async fn complete(
         report.unloaded = missing;
     }
 
-    report.closed = closed(home);
+    // Before 0.2.0 both took direct messages from anybody, so whoever relied on that must hear it
+    // from the update.
+    if let (Ok(config), Ok(lock)) = (load_config_at(home), load_lock_at(home)) {
+        report.closed = admission::closed(&config, &lock);
+        report.grouped = admission::grouped(&config, &lock);
+    }
 
-    if !json && let Some(summary) = admission::summary(&report.closed) {
+    if !json && let Some(summary) = admission::summary(&report.closed, &report.grouped) {
         eprintln!("{summary}");
     }
 
@@ -215,15 +220,6 @@ async fn complete(
     krabb_file::save(dir.join(REPORT), serde_json::to_vec(&report)?)?;
 
     Ok(())
-}
-
-/// The installed channels that accept no messages. Before 0.2.0 they took direct messages from
-/// anybody, so whoever relied on that must hear it from the update.
-fn closed(home: &Path) -> Vec<String> {
-    match (load_config_at(home), load_lock_at(home)) {
-        (Ok(config), Ok(lock)) => admission::closed(&config, &lock),
-        _ => Vec::new(),
-    }
 }
 
 /// What activation noticed without failing, which the host that started the update reports.
@@ -245,6 +241,9 @@ pub(super) struct Report {
     /// Installed channels that accept no messages, since the configuration names nobody there.
     #[serde(default)]
     pub closed: Vec<String>,
+    /// Installed channels that answer in groups only, since the configuration names nobody there.
+    #[serde(default)]
+    pub grouped: Vec<String>,
 }
 
 /// A plugin that stayed at its installed version because its update failed.

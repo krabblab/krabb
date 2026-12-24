@@ -177,6 +177,7 @@ fn inspect(
     let mut sudo = None;
     let mut unranked = Vec::new();
     let mut closed = Vec::new();
+    let mut grouped = Vec::new();
     let mut pending = Vec::new();
     let lock = load_lock_at(root)?;
 
@@ -202,6 +203,7 @@ fn inspect(
         }
 
         closed = admission::closed(&config, &lock);
+        grouped = admission::grouped(&config, &lock);
 
         pending =
             runtime.map(|runtime| admission::pending(&config, &lock, runtime)).unwrap_or_default();
@@ -267,6 +269,7 @@ fn inspect(
                 .iter()
                 .map(|id| serde_json::json!({"id": id, "setting": admission::opening(id)}))
                 .collect::<Vec<_>>(),
+            "groups_only": grouped,
             "restart": pending,
         },
         "health": health,
@@ -305,6 +308,7 @@ fn inspect(
         sudo,
         unranked,
         closed,
+        grouped,
         pending,
         missing,
         held: crate::autoupdate::record::held(root),
@@ -333,6 +337,8 @@ struct Checks {
     unranked: Vec<String>,
     /// Installed channels that accept no messages, since the configuration names nobody there.
     closed: Vec<String>,
+    /// Installed channels that answer in the chats they list, and no direct messages.
+    grouped: Vec<String>,
     /// Channels the running daemon still opens or closes as before a change.
     pending: Vec<String>,
     /// The install help of a program each plugin needs that is not on this shell's PATH.
@@ -383,7 +389,8 @@ const ADMIN: &str = "admin task";
 #[cfg(windows)]
 const ADD: &str = "Add the admin task with `krabb init preset` in an administrator terminal.";
 
-/// Channels under a preset whose policy names nobody, so every sender gets the guest role.
+/// Channels under a preset whose policy names nobody, so every sender gets the guest role. Those
+/// that answer in groups only have a line of their own.
 fn unranked_channels(config: &Config) -> Vec<String> {
     config
         .channels
@@ -392,6 +399,7 @@ fn unranked_channels(config: &Config) -> Vec<String> {
         .filter(|(_, channel)| {
             channel.owner.is_none() && channel.admin.is_empty() && channel.member.is_empty()
         })
+        .filter(|(_, channel)| !admission::groups_only(channel))
         .map(|(id, _)| id.clone())
         .collect()
 }
@@ -467,6 +475,14 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
         ));
     }
 
+    for id in checks.grouped.iter().filter(|id| !checks.pending.contains(id)) {
+        parts.push(format!(
+            "Groups only: {id}, where everybody in a listed group may chat and direct messages are \
+             ignored until `{}`",
+            admission::opening(id)
+        ));
+    }
+
     // Each names its own setting here, since another problem may take the closing line.
     for id in checks.closed.iter().filter(|id| !checks.pending.contains(id)) {
         parts.push(format!(
@@ -502,16 +518,18 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
         parts.push(line.clone());
     }
 
-    let shut = checks.closed.iter().find(|id| !checks.pending.contains(id));
+    let settled = |ids: &[String]| ids.iter().find(|id| !checks.pending.contains(id)).cloned();
+    let shut = settled(&checks.closed);
+    let unnamed = checks.unranked.first().cloned().or_else(|| settled(&checks.grouped));
 
-    let owner = match (shut, checks.unranked.first()) {
+    let owner = match (shut, unnamed) {
         (Some(id), _) => Some(format!(
             "Open {id} to yourself with `{}`, then restart Krabb.",
-            admission::opening(id)
+            admission::opening(&id)
         )),
 
         (None, Some(id)) => {
-            Some(format!("Name yourself the owner with `{}`.", admission::opening(id)))
+            Some(format!("Name yourself the owner with `{}`.", admission::opening(&id)))
         }
 
         (None, None) if !checks.pending.is_empty() => {
@@ -556,6 +574,7 @@ mod tests {
             sudo: None,
             unranked: Vec::new(),
             closed: Vec::new(),
+            grouped: Vec::new(),
             pending: Vec::new(),
             missing: BTreeMap::new(),
             held: None,
@@ -654,6 +673,7 @@ mod tests {
             sudo: None,
             unranked: Vec::new(),
             closed: Vec::new(),
+            grouped: Vec::new(),
             pending: Vec::new(),
             missing: BTreeMap::new(),
             held: None,
@@ -750,6 +770,16 @@ mod tests {
         std::fs::write(&config, "[channels.telegram]\nallow = []\n").unwrap();
 
         assert_eq!(look(None).0["closed"], serde_json::json!([]), "this one is wanted");
+
+        std::fs::write(&config, "preset = \"standard\"\n[channels.telegram]\nallow = [\"-100\"]\n")
+            .unwrap();
+
+        let (value, text) = look(None);
+
+        assert_eq!(value["groups_only"], serde_json::json!(["telegram"]));
+        assert!(text.contains("Groups only: telegram, where everybody"), "{text}");
+        assert!(!text.contains("every sender there is a guest"), "one line is enough: {text}");
+        assert!(text.ends_with(&format!("Name yourself the owner with `{opening}`.")), "{text}");
 
         let (value, text) = look(Some(&shut));
 

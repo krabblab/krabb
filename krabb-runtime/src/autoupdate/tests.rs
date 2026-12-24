@@ -489,9 +489,11 @@ fn an_update_notice_names_the_channels_that_accept_no_messages() {
     }))
     .unwrap();
 
-    let plugins = ["discord", "telegram"].map(|id| (id.to_owned(), entry.clone()));
+    let plugins = ["discord", "line", "telegram"].map(|id| (id.to_owned(), entry.clone()));
 
-    std::fs::write(root.join("config.toml"), text).unwrap();
+    let saved = format!("{text}[channels.line]\nallow = [\"C1\"]\n");
+
+    std::fs::write(root.join("config.toml"), saved).unwrap();
     crate::save_lock_at(&root, &crate::Lock { plugins: plugins.into() }).unwrap();
 
     let sessions = Mutex::new(store);
@@ -513,6 +515,7 @@ fn an_update_notice_names_the_channels_that_accept_no_messages() {
     for text in &texts[..2] {
         assert!(text.contains("says who may write: discord."), "{text}");
         assert!(text.contains(&crate::admission::opening("discord")), "{text}");
+        assert!(text.contains(&crate::admission::groups_notice("line")), "{text}");
     }
 
     assert_eq!(texts[2], "The update failed.");

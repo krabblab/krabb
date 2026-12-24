@@ -405,6 +405,8 @@ fn settings(value: &serde_json::Value) -> Menu {
             "restart needed"
         } else if channel["closed"] == true {
             "closed"
+        } else if channel["running"] == true && channel["groups_only"] == true {
+            "groups only"
         } else if channel["running"] == true {
             "running"
         } else {

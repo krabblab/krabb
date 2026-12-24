@@ -213,11 +213,18 @@ pub(crate) async fn config_command(
                 "restart_required"
             };
 
-            // The setting is saved, but nobody can write there yet.
-            let closed = key
-                .strip_prefix("channels.")
-                .and_then(|rest| rest.split('.').next())
-                .filter(|id| admission::policy(&config.channels, id).is_none());
+            // The setting is saved, but nobody can write there yet, or only in groups.
+            let quiet = key.strip_prefix("channels.").and_then(|rest| {
+                let id = rest.split('.').next()?;
+
+                match admission::policy(&config.channels, id) {
+                    None => Some((id, admission::notice(id))),
+
+                    Some(policy) => {
+                        admission::groups_only(policy).then(|| (id, admission::groups_notice(id)))
+                    }
+                }
+            });
 
             debug!(key, effect, "Configuration activation status determined.");
 
@@ -231,7 +238,7 @@ pub(crate) async fn config_command(
                         "applied": applied,
                         "restarted": restarted,
                         "restart_required": !hot && !next_launch && !restarted,
-                        "opening": closed.map(admission::opening),
+                        "opening": quiet.as_ref().map(|(id, _)| admission::opening(id)),
                     }))?
                 );
             } else if applied {
@@ -247,8 +254,8 @@ pub(crate) async fn config_command(
                 println!("Restart the daemon to apply this setting.");
             }
 
-            if let Some(id) = closed.filter(|_| !json) {
-                println!("{}", admission::notice(id));
+            if let Some((_, notice)) = quiet.filter(|_| !json) {
+                println!("{notice}");
             }
         }
     }

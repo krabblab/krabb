@@ -1234,6 +1234,7 @@ fn activation_reports_reach_the_json_result() {
             reason: "Plugin memory did not advertise memory correctly.".into(),
         }],
         closed: vec!["telegram".into()],
+        grouped: Vec::new(),
     };
 
     krabb_file::save(root.join("finish.json"), serde_json::to_vec(&report).unwrap()).unwrap();
@@ -1959,13 +1960,16 @@ async fn an_update_names_the_channels_that_accept_no_messages() {
 
     let plugins = BTreeMap::from([
         ("discord".to_owned(), channel("0.1.0")),
+        ("line".to_owned(), channel("0.1.0")),
         ("signal".to_owned(), channel("0.1.0")),
         ("slack".to_owned(), channel("0.1.0")),
         ("telegram".to_owned(), channel("0.1.0")),
     ]);
 
-    // Slack has a section that says nothing about who may write, and Signal is public on purpose.
+    // Slack has a section that says nothing about who may write, Signal is public on purpose, and
+    // LINE lists a group.
     let config = "[channels.discord]\nowner = \"42\"\n[channels.signal]\nallow = []\n\
+                  [channels.line]\nallow = [\"C1\"]\n\
                   [channels.slack]\nprovider = \"openai\"\n";
 
     save_lock_at(&root, &Lock { plugins }).unwrap();
@@ -1973,7 +1977,10 @@ async fn an_update_names_the_channels_that_accept_no_messages() {
 
     finish::run(&root, &dir, false, false).await.unwrap();
 
-    assert_eq!(finish::report(&dir).unwrap().closed, ["slack", "telegram"]);
+    let report = finish::report(&dir).unwrap();
+
+    assert_eq!(report.closed, ["slack", "telegram"]);
+    assert_eq!(report.grouped, ["line"]);
 
     let _ = fs::remove_dir_all(root);
 }
