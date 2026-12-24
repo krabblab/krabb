@@ -250,6 +250,10 @@ fn an_older_backup_with_a_codex_sign_in_restores_without_it() {
 
     restore(&layout, &destination, &verified, None).unwrap();
 
+    let (text, _) = restored(&verified, None, &[]);
+    let count = verified.files.len() - 1;
+
+    assert!(text.starts_with(&format!("Restored {count} files from ")), "{text}");
     assert_eq!(fs::read_to_string(root.join("codex/auth.json")).unwrap(), "newer sign-in");
 
     let (fresh, fresh_layout) = home("codex-fresh");
@@ -270,6 +274,7 @@ fn a_backup_may_list_only_what_create_writes() {
         "config/plugins.lock",
         "data/data/sessions/index.json",
         "data/workspace/notes.md",
+        "data/codex/auth.json",
         SECRETS,
     ] {
         assert!(allowed(path, false, &[]), "{path}");
@@ -278,6 +283,7 @@ fn a_backup_may_list_only_what_create_writes() {
     for path in [
         "config/service.xml",
         "data/../outside",
+        "data/codex/../credentials.json",
         #[cfg(windows)]
         "data/..\\..\\outside",
         #[cfg(windows)]

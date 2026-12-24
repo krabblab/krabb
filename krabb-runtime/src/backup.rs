@@ -470,7 +470,8 @@ pub(crate) fn create(
     // A name restore would refuse is left out and named, so the rest still restores.
     let mut name = |relative: &Path| {
         let name = relative.to_str().map(|_| format!("data/{}", slash(relative)));
-        let name = name.filter(|name| allowed(name, args.offline, &args.exclude));
+        let name =
+            name.filter(|name| !holds_codex(name) && allowed(name, args.offline, &args.exclude));
 
         if name.is_none() {
             left_out.push(relative.to_string_lossy().into_owned());
@@ -1291,8 +1292,8 @@ async fn reinstall_plugins(layout: &Layout, manifest: &Manifest) -> Vec<String> 
 }
 
 fn restored(manifest: &Manifest, safety: Option<&Path>, missing: &[String]) -> (String, Value) {
-    let mut lines =
-        vec![format!("Restored {} files from {}.", manifest.files.len(), manifest.created)];
+    let count = manifest.files.iter().filter(|entry| !holds_codex(&entry.path)).count();
+    let mut lines = vec![format!("Restored {count} files from {}.", manifest.created)];
 
     if let Some(safety) = safety {
         lines.push(format!("The home as it was is kept in {}.", safety.display()));
@@ -1309,7 +1310,7 @@ fn restored(manifest: &Manifest, safety: Option<&Path>, missing: &[String]) -> (
         format!("Install {} again with `krabb plugin install`.", missing.join(", "))
     });
 
-    let value = json!({"restored": manifest.files.len(), "safety": safety,
+    let value = json!({"restored": count, "safety": safety,
         "sealed": manifest.sealed, "missing": missing});
 
     (lines.join("\n"), value)

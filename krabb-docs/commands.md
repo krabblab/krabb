@@ -710,12 +710,14 @@ SHA-256. Logs, caches, update staging, and earlier backups are left out.
 - Plugins are recorded by version, and restore installs them again from the plugin index.
   Linked and custom-source plugins can only come back with `--offline`.
 - Credentials stay out by default, since their key is kept in this machine's keyring.
-- The Codex sign-in of a system service always stays out. Sign in again with
-  `krabb codex login` after a restore on another machine.
+- The Codex folder of a system service, with its sign-in, always stays out. After a restore on
+  another machine, sign in again with `krabb codex login` (`sudo krabb codex login` on Linux and
+  macOS).
 
 > [!WARNING]
 > Backups of a system service made by 0.1.4 or earlier can hold its Codex sign-in in readable
-> form, in `data/codex`. Keep them private, or delete them once you have a newer one.
+> form, in `data/codex`. Keep them private, or delete them once you have a newer one. When
+> somebody else could read one, run `krabb codex logout` and sign in again.
 
 #### While The Daemon Runs
 
