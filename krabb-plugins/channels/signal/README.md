@@ -116,11 +116,11 @@ See [shared setup](../../../krabb-docs/authentication.md#plugin-setup) and
 
 ### Test A Direct Message
 
-Krabb answers nobody on Signal until the configuration names the channel. Make yourself its
+Krabb answers nobody on Signal until the configuration says who may write. Make yourself its
 owner with your personal number, including `+` and the country code:
 
 ```sh
-krabb config set 'channels.signal.owner="<your number>"'
+krabb config set channels.signal.owner=<your number>
 krabb service restart
 ```
 

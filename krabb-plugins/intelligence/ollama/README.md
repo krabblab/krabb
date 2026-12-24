@@ -49,7 +49,8 @@ credits for the selected model; a public catalog listing does not prove account
 entitlement. Check [Ollama pricing](https://ollama.com/pricing) and your account's
 usage before testing.
 
-For example, select DeepSeek for Telegram:
+For example, select DeepSeek for Telegram, once the configuration names
+[its owner](../../../krabb-docs/configuration.md#who-can-talk):
 
 ```sh
 krabb config set 'channels.telegram.provider="ollama"'
@@ -88,7 +89,8 @@ reachable base URL. Remote requests carrying a key require HTTPS.
 Accept `false` for thinking and `auto` for context length, or use the controls
 described below.
 
-Select the installed model for Telegram:
+Select the installed model for Telegram, once the configuration names
+[its owner](../../../krabb-docs/configuration.md#who-can-talk):
 
 ```sh
 krabb config set 'channels.telegram.provider="ollama"'

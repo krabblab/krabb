@@ -13,10 +13,10 @@ curl -fsSL https://krabb.sh/install.sh | sh -s -- line
    secret from **Basic settings**.
 3. Run `krabb line setup` and enter the values below.
 4. Make yourself the owner with **Your user ID** from the end of **Basic settings**, and
-   restart Krabb. The webhook listens only once the configuration names the channel:
+   restart Krabb. The webhook listens only once the channel has an owner:
 
    ```sh
-   krabb config set 'channels.line.owner="<your ID>"'
+   krabb config set channels.line.owner=<your ID>
    krabb service restart
    ```
 

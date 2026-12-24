@@ -17,12 +17,12 @@ krabb discord setup
 ```
 
 Enter the bot token at `KRABB_DISCORD_TOKEN`. The bot stays offline and answers nobody until
-the configuration names the channel. Make yourself its owner with
+the configuration says who may write. Make yourself its owner with
 [your own ID](../../../krabb-docs/configuration.md#your-own-id), restart Krabb, then send the
 bot a direct message to test the reply:
 
 ```sh
-krabb config set 'channels.discord.owner="<your ID>"'
+krabb config set channels.discord.owner=<your ID>
 krabb service restart
 ```
 

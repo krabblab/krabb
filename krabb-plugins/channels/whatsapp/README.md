@@ -10,10 +10,10 @@ curl -fsSL https://krabb.sh/install.sh | sh -s -- whatsapp
    to create the app and test number, obtain credentials, and verify your test recipient.
 2. Run `krabb whatsapp setup` and enter the values below.
 3. Make yourself the owner with your phone number, digits only with the country code, and
-   restart Krabb. The webhook listens only once the configuration names the channel:
+   restart Krabb. The webhook listens only once the channel has an owner:
 
    ```sh
-   krabb config set 'channels.whatsapp.owner="<your number>"'
+   krabb config set channels.whatsapp.owner=<your number>
    krabb service restart
    ```
 

@@ -81,11 +81,11 @@ Enter the three prompted values:
 Setup saves all three values in encrypted storage and asks the running daemon to
 load or reload the Slack plugin. Saving these values needs no service-file editing.
 
-Krabb answers nobody on Slack until the configuration names the channel. Make yourself its
+Krabb answers nobody on Slack until the configuration says who may write. Make yourself its
 owner with your member ID, which you copy from your profile under **More**:
 
 ```sh
-krabb config set 'channels.slack.owner="<your ID>"'
+krabb config set channels.slack.owner=<your ID>
 krabb service restart
 ```
 

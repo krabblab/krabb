@@ -25,12 +25,12 @@ no public webhook is needed. During an active response, the runtime requests
 one-second server polls so progress and control receipts can share the
 connection.
 
-The bot answers nobody until the configuration names the channel. Make yourself its owner
+The bot answers nobody until the configuration says who may write. Make yourself its owner
 with your numeric user ID, restart Krabb, then send the bot a direct message to test the
 reply:
 
 ```sh
-krabb config set 'channels.telegram.owner="<your ID>"'
+krabb config set channels.telegram.owner=<your ID>
 krabb service restart
 ```
 
