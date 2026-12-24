@@ -5,6 +5,10 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- `krabb export --path krabb.toml` works with a bare file name, instead of failing and leaving a stray file behind.
+
 ## [0.1.4] - 2026-12-23
 
 ### Changed

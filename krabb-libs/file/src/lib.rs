@@ -196,8 +196,8 @@ pub fn save(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> io::Result<()>
         fs::remove_file(&journal)?;
 
         #[cfg(unix)]
-        if let Some(parent) = path.parent() {
-            File::open(parent)?.sync_all()?;
+        if let Some(folder) = folder(path) {
+            File::open(folder)?.sync_all()?;
         }
 
         Ok::<(), io::Error>(())
@@ -212,6 +212,13 @@ pub fn save(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> io::Result<()>
     drop(owner);
 
     result
+}
+
+/// The folder that holds PATH. A bare file name has an empty parent, which cannot be opened.
+fn folder(path: &Path) -> Option<&Path> {
+    let parent = path.parent()?;
+
+    Some(if parent.as_os_str().is_empty() { Path::new(".") } else { parent })
 }
 
 /// Copies FROM into a new private BACKUP. Unlike `fs::copy`, it never writes through a file or
@@ -386,7 +393,7 @@ pub fn append_jsonl(path: impl AsRef<Path>, record: impl AsRef<[u8]>) -> io::Res
 pub fn recover(path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();
 
-    let Some(parent) = path.parent() else {
+    let Some(parent) = folder(path) else {
         return Ok(());
     };
 
@@ -780,8 +787,8 @@ fn write_journal(path: &Path, transaction: &Transaction) -> io::Result<()> {
         fs::rename(&temporary, path)?;
 
         #[cfg(unix)]
-        if let Some(parent) = path.parent() {
-            File::open(parent)?.sync_all()?;
+        if let Some(folder) = folder(path) {
+            File::open(folder)?.sync_all()?;
         }
 
         Ok(())
