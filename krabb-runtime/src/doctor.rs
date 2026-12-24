@@ -169,6 +169,8 @@ fn inspect(root: &Path) -> Result<Inspection, Box<dyn std::error::Error + Send +
     let mut preset = None;
     let mut sudo = None;
     let mut unranked = Vec::new();
+    let mut closed = Vec::new();
+    let lock = load_lock_at(root)?;
 
     if config_present {
         let config: Config = load_config_at(root)?;
@@ -191,6 +193,8 @@ fn inspect(root: &Path) -> Result<Inspection, Box<dyn std::error::Error + Send +
             unranked = unranked_channels(&config);
         }
 
+        closed = admission::closed(&config, &lock);
+
         if crate::access::command::elevates(&config) {
             #[cfg(windows)]
             {
@@ -203,8 +207,6 @@ fn inspect(root: &Path) -> Result<Inspection, Box<dyn std::error::Error + Send +
             }
         }
     }
-
-    let lock = load_lock_at(root)?;
 
     for (id, entry) in &lock.plugins {
         let binary =
@@ -249,6 +251,12 @@ fn inspect(root: &Path) -> Result<Inspection, Box<dyn std::error::Error + Send +
             "preset": preset.clone().flatten(),
             "sudo": sudo.map(crate::access::sudo::Status::name),
         },
+        "channels": {
+            "closed": closed
+                .iter()
+                .map(|id| serde_json::json!({"id": id, "setting": admission::opening(id)}))
+                .collect::<Vec<_>>(),
+        },
         "health": health,
         "home": root,
         "mode": if krabb_file::system() { "system" } else { "user" },
@@ -284,6 +292,7 @@ fn inspect(root: &Path) -> Result<Inspection, Box<dyn std::error::Error + Send +
         preset,
         sudo,
         unranked,
+        closed,
         missing,
         held: crate::autoupdate::record::held(root),
         backup,
@@ -309,6 +318,8 @@ struct Checks {
     sudo: Option<crate::access::sudo::Status>,
     /// Channels that name no owner, admin, or member, where every sender is a guest.
     unranked: Vec<String>,
+    /// Installed channels the configuration does not name, which accept no messages.
+    closed: Vec<String>,
     /// The install help of a program each plugin needs that is not on this shell's PATH.
     missing: BTreeMap<String, String>,
     /// Why scheduled updates wait for a person, after a failed update or for new access.
@@ -433,6 +444,14 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
         ));
     }
 
+    // Each names its own setting here, since another problem may take the closing line.
+    for id in &checks.closed {
+        parts.push(format!(
+            "Closed channel: {id}, which accepts no messages until `{}`",
+            admission::opening(id)
+        ));
+    }
+
     if let Some(reason) = &checks.held {
         parts.push(format!("Scheduled updates: {reason}"));
     }
@@ -460,9 +479,18 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
         parts.push(line.clone());
     }
 
-    let owner = checks.unranked.first().map(|id| {
-        format!("Name yourself the owner with `krabb config set channels.{id}.owner <your ID>`.")
-    });
+    let owner = match (checks.closed.first(), checks.unranked.first()) {
+        (Some(id), _) => Some(format!(
+            "Open {id} to yourself with `{}`, then restart Krabb.",
+            admission::opening(id)
+        )),
+
+        (None, Some(id)) => {
+            Some(format!("Name yourself the owner with `{}`.", admission::opening(id)))
+        }
+
+        (None, None) => None,
+    };
 
     let next = match checks.missing.values().next() {
         _ if !healthy => "Restore the missing local state with `krabb doctor --fix`.",
@@ -498,6 +526,7 @@ mod tests {
             preset: Some(Some("standard".into())),
             sudo: None,
             unranked: Vec::new(),
+            closed: Vec::new(),
             missing: BTreeMap::new(),
             held: None,
             backup: None,
@@ -548,7 +577,23 @@ mod tests {
             text.contains("Channel roles: none set for telegram, so every sender there is a guest")
         );
 
-        assert!(text.ends_with("`krabb config set channels.telegram.owner <your ID>`."), "{text}");
+        let setting = "`krabb config set 'channels.telegram.owner=\"<your ID>\"'`";
+
+        assert!(text.ends_with(&format!("Name yourself the owner with {setting}.")), "{text}");
+
+        let closed = Checks { closed: vec!["telegram".into()], ..all.clone() };
+        let text = doctor_text(Path::new("/home/owner/.krabb"), &closed, 2, true);
+
+        assert!(text.contains(&format!(
+            "Closed channel: telegram, which accepts no messages until {setting}\n"
+        )));
+
+        assert!(
+            text.ends_with(&format!(
+                "Open telegram to yourself with {setting}, then restart Krabb."
+            )),
+            "{text}"
+        );
 
         let ruleless = Checks { sudo: Some(Status::Missing), ..all };
         let text = doctor_text(Path::new("/home/owner/.krabb"), &ruleless, 2, true);
@@ -578,6 +623,7 @@ mod tests {
             preset: Some(Some("standard".into())),
             sudo: None,
             unranked: Vec::new(),
+            closed: Vec::new(),
             missing: BTreeMap::new(),
             held: None,
             backup: Some(Backup::None),

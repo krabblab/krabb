@@ -484,7 +484,7 @@ async fn retries_failed_channel_delivery_and_resets_status() {
             Arc::clone(&sessions),
             Arc::clone(&stop),
             Arc::new(Mutex::new(BTreeMap::new())),
-            BTreeMap::new(),
+            crate::tests::configured("telegram"),
             super::super::ApprovalMode::Off,
         ),
     )
@@ -630,7 +630,7 @@ async fn interrupts_working_sessions_on_shutdown() {
         Arc::clone(&sessions),
         Arc::clone(&stop),
         Arc::new(Mutex::new(BTreeMap::new())),
-        BTreeMap::new(),
+        crate::tests::configured("telegram"),
         super::super::ApprovalMode::Off,
     )
     .await

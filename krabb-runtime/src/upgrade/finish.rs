@@ -204,11 +204,31 @@ async fn complete(
         report.unloaded = missing;
     }
 
+    report.closed = closed(home);
+
+    if !json && let Some(first) = report.closed.first() {
+        eprintln!(
+            "Channels that are not in the configuration accept no messages: {}.\nOpen one to \
+             yourself with `{}`, then restart Krabb.",
+            report.closed.join(", "),
+            admission::opening(first)
+        );
+    }
+
     // Recovery reads the report as proof that activation finished, so it is written last and
     // failing to save it fails activation. Later releases must keep both rules.
     krabb_file::save(dir.join(REPORT), serde_json::to_vec(&report)?)?;
 
     Ok(())
+}
+
+/// The installed channels that accept no messages. Before 0.2.0 they took direct messages from
+/// anybody, so whoever relied on that must hear it from the update.
+fn closed(home: &Path) -> Vec<String> {
+    match (load_config_at(home), load_lock_at(home)) {
+        (Ok(config), Ok(lock)) => admission::closed(&config, &lock),
+        _ => Vec::new(),
+    }
 }
 
 /// What activation noticed without failing, which the host that started the update reports.
@@ -227,6 +247,9 @@ pub(super) struct Report {
     /// Plugins whose new version failed, so their installed version stays.
     #[serde(default)]
     pub kept: Vec<Kept>,
+    /// Installed channels that accept no messages, since the configuration does not name them.
+    #[serde(default)]
+    pub closed: Vec<String>,
 }
 
 /// A plugin that stayed at its installed version because its update failed.

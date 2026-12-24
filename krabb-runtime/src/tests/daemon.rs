@@ -491,7 +491,7 @@ for line in sys.stdin:
         Arc::clone(&sessions),
         Arc::clone(&stop),
         cancels,
-        BTreeMap::new(),
+        crate::tests::configured("telegram"),
         super::super::ApprovalMode::Off,
     );
 
@@ -643,7 +643,7 @@ done
             active_sessions,
             active_stop,
             Arc::new(Mutex::new(BTreeMap::new())),
-            BTreeMap::new(),
+            crate::tests::configured("telegram"),
             super::super::ApprovalMode::Off,
         )
         .await

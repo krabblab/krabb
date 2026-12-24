@@ -114,6 +114,12 @@ pub(super) fn test_root(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!("krabb-{label}-{}-{nonce}-{sequence}", std::process::id()))
 }
 
+/// A configuration that names channel ID and nobody, so whoever writes there directly is heard.
+#[cfg(unix)]
+pub(super) fn configured(id: &str) -> BTreeMap<String, super::ChannelConfig> {
+    BTreeMap::from([(id.into(), super::ChannelConfig::default())])
+}
+
 fn approval_finished(sessions: &Arc<Mutex<super::state::Store>>) -> bool {
     let Ok(store) = sessions.lock() else {
         return false;

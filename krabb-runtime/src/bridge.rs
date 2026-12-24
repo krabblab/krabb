@@ -187,6 +187,20 @@ pub(crate) async fn bridge_with_media(
             continue;
         }
 
+        // A closed channel still delivers above, but is never asked for messages, so nothing a
+        // stranger writes reaches the host, and no plugin can answer it by itself.
+        let Some(channel_policy) = admission::policy(&channels, channel_id) else {
+            drop(lifecycle);
+
+            tokio::select! {
+                biased;
+                _ = tokio::signal::ctrl_c() => return Ok(()),
+                _ = stop.notified() => return Ok(()),
+                _ = changes.changed() => continue,
+                _ = tokio::time::sleep(Duration::from_millis(250)) => continue,
+            }
+        };
+
         let queued = if provider_ready {
             let store = sessions.lock().map_err(|_| state::POISONED)?;
             store
@@ -312,7 +326,6 @@ pub(crate) async fn bridge_with_media(
         channel_failures = 0;
 
         let events = value["events"].as_array().cloned().unwrap_or_default();
-        let channel_policy = channels.get(channel_id).cloned().unwrap_or_default();
 
         let mut busy = false;
 
@@ -332,7 +345,7 @@ pub(crate) async fn bridge_with_media(
                     &channel,
                     channel_id,
                     &event,
-                    &access::effective(&plugins.config, channel_id, &channel_policy, &event),
+                    &access::effective(&plugins.config, channel_id, channel_policy, &event),
                     approval_mode,
                     &approvals,
                     &sessions,
@@ -475,7 +488,7 @@ pub(crate) async fn bridge_with_media(
             }
 
             // Queue entries already passed channel policy; preserve that decision across turns.
-            if !queued_event && !allowed(&channel_policy, &event, &chat) {
+            if !queued_event && !allowed(channel_policy, &event, &chat) {
                 commit_event(
                     &channel,
                     &sessions,
@@ -567,7 +580,7 @@ pub(crate) async fn bridge_with_media(
             });
 
             let command =
-                slash::channel(&host, channel_id, &event, &channel_policy, approval_mode).await;
+                slash::channel(&host, channel_id, &event, channel_policy, approval_mode).await;
 
             // Lengthy commands always answer, and their event is already committed; the intake
             // finishes before any error propagates so it never outlives this loop.
@@ -627,7 +640,7 @@ pub(crate) async fn bridge_with_media(
                     channel_id,
                     &selected_model,
                     &event,
-                    &channel_policy,
+                    channel_policy,
                     &sessions,
                     &mut offset,
                     &mut call,
@@ -1067,7 +1080,7 @@ pub(crate) async fn bridge_with_media(
 
             let delivery_id = format!("{channel_id}-{event_id}");
             let effective_policy =
-                access::effective(&plugins.config, channel_id, &channel_policy, &event);
+                access::effective(&plugins.config, channel_id, channel_policy, &event);
 
             let turn_approval =
                 sharing::approval(&plugins.config, &sharing::principal(channel_id), approval_mode);

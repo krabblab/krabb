@@ -534,3 +534,20 @@ fn the_preset_step_saves_the_owners_default_or_the_flag_and_keeps_a_chosen_one()
 
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn an_owner_id_is_one_word_and_whatsapp_drops_the_plus() {
+    assert_eq!(sender("telegram", " 42 ").as_deref(), Some("42"));
+    assert_eq!(sender("signal", "+15551234567").as_deref(), Some("+15551234567"));
+    assert_eq!(sender("whatsapp", "+15551234567").as_deref(), Some("15551234567"));
+
+    for typed in ["", "my name", "+"] {
+        assert_eq!(sender("whatsapp", typed), None, "{typed}");
+    }
+
+    assert_eq!(sender("line", &"U".repeat(SENDER_LIMIT + 1)), None);
+
+    for place in PLACES.iter().filter(|place| place.id != crate::client::TUI) {
+        assert!(SENDERS.iter().any(|(id, _)| *id == place.id), "{} has no help", place.id);
+    }
+}

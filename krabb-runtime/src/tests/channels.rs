@@ -178,7 +178,7 @@ async fn busy_channel_intake_delivers_status_and_preserves_new_questions() {
             Arc::clone(&sessions),
             Arc::clone(&stop),
             Arc::new(Mutex::new(BTreeMap::new())),
-            BTreeMap::new(),
+            crate::tests::configured("telegram"),
             crate::ApprovalMode::Off,
         ),
     )
@@ -306,7 +306,7 @@ async fn a_busy_channel_pauses_the_report_and_answers_the_next_question_once() {
             Arc::clone(&sessions),
             Arc::clone(&stop),
             Arc::new(Mutex::new(BTreeMap::new())),
-            BTreeMap::new(),
+            crate::tests::configured("telegram"),
             crate::ApprovalMode::Off,
         ),
     )
@@ -423,7 +423,7 @@ async fn a_failed_poll_during_a_turn_does_not_stop_channel_intake() {
             Arc::clone(&sessions),
             Arc::clone(&stop),
             Arc::new(Mutex::new(BTreeMap::new())),
-            BTreeMap::new(),
+            crate::tests::configured("telegram"),
             crate::ApprovalMode::Off,
         ),
     )
@@ -483,7 +483,7 @@ async fn controls_and_delivery_remain_available_when_the_intelligence_provider_i
             Arc::clone(&sessions),
             Arc::clone(&stop),
             Arc::new(Mutex::new(BTreeMap::new())),
-            BTreeMap::new(),
+            crate::tests::configured("telegram"),
             crate::ApprovalMode::Off,
         ),
     )
@@ -613,7 +613,7 @@ async fn channel_turns_type_and_do_not_replay_model_rejections() {
             Arc::clone(&sessions),
             Arc::clone(&stop),
             Arc::new(Mutex::new(BTreeMap::new())),
-            BTreeMap::new(),
+            crate::tests::configured("telegram"),
             crate::ApprovalMode::Off,
         ),
     )
@@ -704,7 +704,7 @@ async fn local_context_rejection_sends_once_per_message_without_restarting_or_re
         Arc::clone(&sessions),
         Arc::clone(&stop),
         Arc::new(Mutex::new(BTreeMap::new())),
-        BTreeMap::new(),
+        crate::tests::configured("telegram"),
         crate::ApprovalMode::Off,
     )
     .await
@@ -1018,10 +1018,14 @@ async fn stalled_channel_and_missing_provider_do_not_block_other_channels_or_shu
 
     let stop = Arc::new(Stop::new());
 
-    let policies = BTreeMap::from([(
-        "whatsapp".into(),
-        crate::ChannelConfig { provider: Some("missing".into()), ..Default::default() },
-    )]);
+    let policies = BTreeMap::from([
+        ("telegram".into(), crate::ChannelConfig::default()),
+        ("discord".into(), crate::ChannelConfig::default()),
+        (
+            "whatsapp".into(),
+            crate::ChannelConfig { provider: Some("missing".into()), ..Default::default() },
+        ),
+    ]);
 
     let worker = tokio::spawn(crate::channels::run(crate::channels::Context {
         plugins: plugins.clone(),
@@ -1364,4 +1368,136 @@ for line in sys.stdin:
 
         channel.stop().await.unwrap();
     }
+}
+
+/// The warnings logged, each with its fields in one line.
+#[derive(Clone, Default)]
+struct Warnings(Arc<Mutex<Vec<String>>>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Warnings {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        struct Line(String);
+
+        impl tracing::field::Visit for Line {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                self.0.push_str(&format!("{}={value:?} ", field.name()));
+            }
+        }
+
+        if *event.metadata().level() != tracing::Level::WARN {
+            return;
+        }
+
+        let mut line = Line(String::new());
+
+        event.record(&mut line);
+        self.0.lock().unwrap().push(line.0);
+    }
+}
+
+#[tokio::test]
+async fn a_channel_outside_the_configuration_hears_nobody_and_still_delivers() {
+    use tracing_subscriber::layer::SubscriberExt;
+
+    let warnings = Warnings::default();
+    let subscriber = tracing_subscriber::registry().with(warnings.clone());
+    let _default = tracing::subscriber::set_default(subscriber);
+
+    let root = test_root("closed-channel");
+
+    fs::create_dir_all(&root).unwrap();
+
+    let plugins = registry([
+        concurrent_plugin(&root, "telegram", "channel", "").await,
+        concurrent_plugin(&root, "discord", "channel", "").await,
+        concurrent_plugin(&root, "alpha", "model", "alpha").await,
+    ])
+    .await;
+
+    let mut store = crate::state::Store::default();
+
+    store.queue_delivery("report", "telegram", "7", true, None, "report").unwrap();
+
+    // Both were admitted before the channel closed.
+    store
+        .defer_event(
+            "telegram",
+            json!({"id": 5, "chat": 7, "private": true, "sender": 8, "text": "deferred secret"}),
+        )
+        .unwrap();
+
+    store.create("telegram-9", "default").unwrap();
+    store.route("telegram-9", "telegram", "9", None, true).unwrap();
+
+    store
+        .queue(
+            "telegram-9",
+            Message {
+                id: "waiting".into(),
+                session: "telegram-9".into(),
+                role: Role::User,
+                sender: Some("9".into()),
+                content: vec![Content::Text { text: "queued secret".into() }],
+            },
+        )
+        .unwrap();
+
+    let sessions = Arc::new(Mutex::new(store));
+    let stop = Arc::new(Stop::new());
+
+    let worker = tokio::spawn(crate::channels::run(crate::channels::Context {
+        plugins: plugins.clone(),
+        sessions: Arc::clone(&sessions),
+        stop: Arc::clone(&stop),
+        cancels: Arc::new(Mutex::new(BTreeMap::new())),
+        policies: configured("discord"),
+        provider: "alpha".into(),
+        model: "test".into(),
+        approval_mode: crate::ApprovalMode::Off,
+        home: root.clone(),
+        media: root.join("media"),
+        approvals: Arc::new(crate::AsyncMutex::new(crate::approval::Gate::new().unwrap())),
+    }));
+
+    let completed = tokio::time::timeout(PATIENCE, async {
+        while concurrent_requests(&root, "telegram", "send").is_empty()
+            || concurrent_requests(&root, "discord", "send").is_empty()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+
+    // Reloading the plugin starts a new worker, which must not repeat the notice.
+    let removed = plugins.remove("telegram").await.unwrap();
+
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    removed.stop().await.unwrap();
+    plugins.insert(Live::new(concurrent_plugin(&root, "telegram", "channel", "").await)).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+
+    stop.signal();
+
+    tokio::time::timeout(PATIENCE, worker).await.unwrap().unwrap().unwrap();
+    stop_registry(&plugins).await;
+    completed.unwrap();
+
+    assert!(concurrent_requests(&root, "telegram", "poll").is_empty());
+    assert!(concurrent_requests(&root, "telegram", "typing").is_empty());
+
+    let sent = concurrent_requests(&root, "telegram", "send");
+
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["params"]["text"], "report");
+    assert_eq!(concurrent_requests(&root, "alpha", "generate").len(), 1, "discord still answers");
+    assert_eq!(sessions.lock().unwrap().sessions["telegram-9"].queued.len(), 1);
+
+    let notices = warnings.0.lock().unwrap().clone();
+    let notices = notices.iter().filter(|line| line.contains("telegram")).collect::<Vec<_>>();
+
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].contains("channels.telegram.owner"), "{notices:?}");
+    assert!(!notices[0].contains("secret"), "{notices:?}");
+
+    fs::remove_dir_all(root).unwrap();
 }

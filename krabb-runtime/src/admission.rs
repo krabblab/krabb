@@ -3,6 +3,41 @@
 use super::*;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
+/// The policy channel ID takes messages under, or none when the configuration has no section for
+/// it. Such a channel is closed: a plugin that is only installed must not open Krabb to whoever
+/// finds its bot.
+pub(crate) fn policy<'a>(
+    channels: &'a BTreeMap<String, ChannelConfig>,
+    id: &str,
+) -> Option<&'a ChannelConfig> {
+    channels.get(id)
+}
+
+/// The installed channels that are closed, since CONFIG has no section for them.
+pub(crate) fn closed(config: &Config, lock: &Lock) -> Vec<String> {
+    lock.plugins
+        .iter()
+        .filter(|(_, entry)| entry.capabilities.iter().any(|name| name == "channel"))
+        .map(|(id, _)| id)
+        .filter(|id| !client::known(id) && policy(&config.channels, id).is_none())
+        .cloned()
+        .collect()
+}
+
+/// The command that opens channel ID to its owner. The quotes keep an ID of digits as text.
+pub(crate) fn opening(id: &str) -> String {
+    format!("krabb config set 'channels.{id}.owner=\"<your ID>\"'")
+}
+
+/// What to tell the owner about the closed channel ID, with the setting that opens it.
+pub(crate) fn notice(id: &str) -> String {
+    format!(
+        "The {id} channel is closed, since the configuration does not name it.\nOpen it to \
+         yourself with `{}`, then restart Krabb.",
+        opening(id)
+    )
+}
+
 pub(crate) fn allowed(policy: &ChannelConfig, event: &serde_json::Value, chat: &str) -> bool {
     let private = event["private"] == true;
 
@@ -153,4 +188,54 @@ fn unspaced(value: char) -> bool {
 
 pub(crate) fn same_id(value: &serde_json::Value, expected: &str) -> bool {
     event_id(value).is_some_and(|value| value == expected)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn installed(capability: &str) -> Entry {
+        serde_json::from_value(serde_json::json!({
+            "source": "fixture", "revision": "", "hash": "", "version": "0.1.0",
+            "protocol": Protocol::CURRENT, "capabilities": [capability], "permissions": [],
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn installed_channels_are_closed_until_the_named_setting_opens_them() {
+        let root = crate::tests::test_root("closed-setting");
+
+        init_at(&root).unwrap();
+
+        let lock = Lock {
+            plugins: BTreeMap::from([
+                ("telegram".to_owned(), installed("channel")),
+                ("openai".to_owned(), installed("model")),
+                (client::TUI.to_owned(), installed("client")),
+            ]),
+        };
+
+        assert_eq!(closed(&load_config_at(&root).unwrap(), &lock), ["telegram"]);
+
+        // The assignment is what a shell passes on from the printed command.
+        let command = opening("telegram").replace("<your ID>", "42");
+        let assignment = command.split('\'').nth(1).unwrap();
+        let (key, value) = assignment.split_once('=').unwrap();
+        let config = save_setting(&root, key, setting_value(value).unwrap()).unwrap();
+
+        assert_eq!(config.channels["telegram"].owner.as_deref(), Some("42"));
+        assert!(closed(&config, &lock).is_empty());
+
+        // What the changelog gives whoever wants the open channel back.
+        let config =
+            save_setting(&root, "channels.discord.allow", setting_value("[]").unwrap()).unwrap();
+
+        let event = serde_json::json!({"private": true, "sender": "8", "text": "hello"});
+
+        assert!(allowed(policy(&config.channels, "discord").unwrap(), &event, "7"));
+        assert!(!allowed(policy(&config.channels, "telegram").unwrap(), &event, "7"));
+
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

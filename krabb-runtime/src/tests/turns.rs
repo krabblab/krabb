@@ -58,7 +58,7 @@ async fn loads_channel_and_model_during_bridge() {
             active_sessions,
             active_stop,
             Arc::new(Mutex::new(BTreeMap::new())),
-            BTreeMap::new(),
+            crate::tests::configured("telegram"),
             super::super::ApprovalMode::Off,
         )
         .await

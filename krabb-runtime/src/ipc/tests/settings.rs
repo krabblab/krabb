@@ -173,7 +173,11 @@ async fn a_new_model_is_checked_saved_and_used_without_a_restart() {
 
 #[tokio::test]
 async fn a_new_provider_must_be_installed_and_never_keeps_the_old_model() {
-    let state = home("settings-provider", "provider = \"openai\"\nmodel = \"gpt-next\"\n");
+    let state = home(
+        "settings-provider",
+        "provider = \"openai\"\nmodel = \"gpt-next\"\n\n[channels.telegram]\nowner = \"42\"\n",
+    );
+
     let error = write(&state, json!({"setting": "provider", "value": "gemini"})).await.unwrap_err();
 
     assert!(error.contains("Ready providers: codex, openai"), "{error}");
@@ -358,6 +362,34 @@ async fn a_provider_change_resets_a_model_written_inline() {
 
     assert_eq!(config.provider.as_deref(), Some("codex"));
     assert_eq!(config.clients["tui"].model, None);
+
+    let _ = std::fs::remove_dir_all(&state.home);
+}
+
+#[tokio::test]
+async fn a_closed_channel_names_its_owner_before_any_other_setting() {
+    let state = home("settings-closed", "provider = \"openai\"\n");
+    let before = saved(&state);
+
+    let change = |field: &str, value: &str| json!({"setting": "channel", "channel": "telegram", "field": field, "value": value});
+
+    let value = read(&state).await;
+
+    assert_eq!(value["channels"][0]["closed"], true);
+    assert!(value["text"].as_str().unwrap().contains("State: closed"), "{value}");
+
+    for (field, value) in [("model", "gpt-small"), ("allow", "-100"), ("remove", "-100")] {
+        let error = write(&state, change(field, value)).await.unwrap_err();
+
+        assert!(error.contains("`/settings channel telegram owner <your ID>`"), "{error}");
+    }
+
+    assert_eq!(saved(&state), before, "no setting opens the channel by the way");
+
+    write(&state, change("owner", "42")).await.unwrap();
+    write(&state, change("allow", "-100")).await.unwrap();
+
+    assert_eq!(read(&state).await["channels"][0]["closed"], false);
 
     let _ = std::fs::remove_dir_all(&state.home);
 }

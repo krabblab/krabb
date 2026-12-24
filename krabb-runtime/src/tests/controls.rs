@@ -342,7 +342,7 @@ for line in sys.stdin:
                 Arc::clone(&bridge_state.sessions),
                 Arc::clone(&bridge_state.stop),
                 Arc::clone(&bridge_state.cancels),
-                BTreeMap::new(),
+                crate::tests::configured("telegram"),
                 crate::ApprovalMode::Off,
             )
             .await

@@ -74,6 +74,7 @@ async fn report(state: &State) -> Result<Value, PluginError> {
 
     let mut channels = Vec::new();
     let mut running = Vec::new();
+    let mut closed = Vec::new();
     let installed = with("channel");
 
     // An unreadable credentials file says so in setup and doctor; here it only means unknown.
@@ -105,13 +106,16 @@ async fn report(state: &State) -> Result<Value, PluginError> {
             })
             .collect::<Vec<_>>();
 
-        if loaded {
+        if loaded && crate::admission::policy(&config.channels, id).is_none() {
+            closed.push(id.clone());
+        } else if loaded {
             running.push(id.clone());
         }
 
         channels.push(json!({
             "id": id,
             "running": loaded,
+            "closed": crate::admission::policy(&config.channels, id).is_none(),
             "provider": crate::selection::current(&config, scope, (None, None)).0,
             "own_provider": policy.provider.is_some(),
             "owner": policy.owner,
@@ -153,7 +157,7 @@ async fn report(state: &State) -> Result<Value, PluginError> {
         "restart": pending(&state.config, &config),
         "steps": [
             provider_step(&provider, ready),
-            channel_step(&installed, &running),
+            channel_step(&installed, &running, &closed),
             chat_step(chatted),
         ],
     });
@@ -234,11 +238,20 @@ fn provider_step(id: &str, ready: bool) -> Value {
     })
 }
 
-fn channel_step(installed: &[String], running: &[String]) -> Value {
+fn channel_step(installed: &[String], running: &[String], closed: &[String]) -> Value {
     if !running.is_empty() {
         let text = format!("Channel: {}.", running.join(", "));
 
         return json!({"name": "channel", "done": true, "text": text});
+    }
+
+    if let Some(id) = closed.first() {
+        return json!({
+            "name": "channel",
+            "done": false,
+            "text": format!("Channel: {id} accepts no messages until it has an owner."),
+            "next": "krabb init channel",
+        });
     }
 
     // An installed channel that does not run usually lacks its credentials.
@@ -312,10 +325,11 @@ fn overview(value: &Value) -> String {
         lines.push(String::new());
         lines.push(format!("Channel {}", word(&channel["id"])));
 
-        lines.push(
-            if channel["running"] == true { "State: running." } else { "State: not running." }
-                .into(),
-        );
+        lines.push(match (channel["running"] == true, channel["closed"] == true) {
+            (_, true) => "State: closed, so it accepts no messages until it has an owner.".into(),
+            (true, false) => "State: running.".into(),
+            (false, false) => "State: not running.".into(),
+        });
 
         lines.push(match channel["owner"].as_str() {
             Some(owner) => format!("Owner: {owner}."),
@@ -532,6 +546,19 @@ fn channel(state: &State, id: &str, field: &str, value: &str) -> Result<Value, P
         return Err(
             format!("No channel is named {id}.\nAdd a channel with `krabb init channel`.").into()
         );
+    }
+
+    // Any other setting would put the channel in the configuration without saying who may write,
+    // which opens it to everybody.
+    if installed
+        && matches!(field, "allow" | "remove" | "model")
+        && crate::admission::policy(&config.channels, id).is_none()
+    {
+        return Err(format!(
+            "{id} accepts no messages yet.\nName its owner first with `/settings channel {id} \
+             owner <your ID>`."
+        )
+        .into());
     }
 
     let policy = config.channels.get(id).cloned().unwrap_or_default();

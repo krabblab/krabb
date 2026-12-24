@@ -1075,6 +1075,7 @@ async fn install(
                 "refresh": refresh,
                 "unloaded": report.as_ref().map(|report| &report.unloaded),
                 "kept": report.as_ref().map(|report| &report.kept),
+                "closed": report.as_ref().map(|report| &report.closed),
                 "service_definition": report.as_ref().map(definition_outcome),
             }))?
         );

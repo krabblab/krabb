@@ -175,6 +175,7 @@ fn status_places_each_plugin_on_its_path_with_a_next_action() {
         active: Some(active.as_slice()),
         failure,
         missing,
+        closed: false,
     };
 
     let failure = super::super::StartFailure::new("Gemini rejected the API key (401).");
@@ -207,12 +208,30 @@ fn status_places_each_plugin_on_its_path_with_a_next_action() {
         active: Some(loaded.as_slice()),
         failure: None,
         missing: Some(help),
+        closed: false,
     };
 
     assert_eq!(
         super::super::plugin_state("signal", &signal, false, &missing, true)["next"],
         help,
         "a loaded plugin that cannot find its program is not ready"
+    );
+
+    let closed = super::super::status::Observed {
+        active: Some(loaded.as_slice()),
+        closed: true,
+        ..super::super::status::Observed::default()
+    };
+
+    let value = super::super::plugin_state("signal", &signal, false, &closed, true);
+    let setting = "krabb config set 'channels.signal.owner=\"<your ID>\"'";
+
+    assert_eq!(value["state"], "closed");
+    assert_eq!(value["next"], setting);
+
+    assert_eq!(
+        super::super::status::next_action(&serde_json::json!({"plugin_states": [value]})).unwrap(),
+        format!("Open signal to yourself with `{setting}`, then restart Krabb.")
     );
 
     let next = |state: &str, next: &str| {

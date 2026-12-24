@@ -143,6 +143,8 @@ async fn queued_messages_require_exact_channel_ownership() {
 
     let mut context = context(&root, plugins.clone(), store);
 
+    context.policies.insert("telegram".into(), ChannelConfig::default());
+
     context.policies.insert(
         "telegram-alt".into(),
         ChannelConfig { provider: Some("beta".into()), ..Default::default() },

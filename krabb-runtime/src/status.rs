@@ -318,6 +318,9 @@ fn states(
     let missing =
         runtime.map_or_else(|| requirement::missing(root, lock), |runtime| runtime.missing);
 
+    let closed =
+        load_config_at(root).map(|config| admission::closed(&config, lock)).unwrap_or_default();
+
     lock.plugins
         .iter()
         .map(|(id, entry)| {
@@ -327,6 +330,7 @@ fn states(
                 active: active.as_deref(),
                 failure: failures.get(id),
                 missing: missing.get(id).map(String::as_str),
+                closed: closed.contains(id),
             };
 
             plugin_state(id, entry, configured, &observed, service)
@@ -343,6 +347,8 @@ pub(crate) struct Observed<'a> {
     pub failure: Option<&'a StartFailure>,
     /// How to install a program the plugin needs and cannot find.
     pub missing: Option<&'a str>,
+    /// Whether this is a channel that accepts no messages, since it is not configured.
+    pub closed: bool,
 }
 
 /// The command that sets up plugin ID; Codex has no settings to enter and signs in instead.
@@ -370,6 +376,8 @@ pub(crate) fn plugin_state(
     // for loaded ones; a missing program matters once the plugin is set up either way.
     let (state, next) = if let Some(help) = observed.missing.filter(|_| loaded || configured) {
         ("missing program", Some(help.to_owned()))
+    } else if loaded && observed.closed {
+        ("closed", Some(crate::admission::opening(id)))
     } else if loaded || (client && configured) {
         ("ready", None)
     } else if !configured {
@@ -675,6 +683,10 @@ pub(crate) fn next_action(value: &serde_json::Value) -> Option<String> {
 
         Some(match (plugin["state"].as_str(), next) {
             (Some("needs setup"), _) => format!("Set up {id} with `{next}`."),
+
+            (Some("closed"), _) => {
+                format!("Open {id} to yourself with `{next}`, then restart Krabb.")
+            }
 
             (Some("configured"), "krabb service install") => {
                 "Install the service with `krabb service install`.".into()
