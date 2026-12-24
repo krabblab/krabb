@@ -36,6 +36,7 @@ fn populated(name: &str) -> (PathBuf, Layout) {
     write(&root.join("plugins/echo/bin/krabb-plugin-echo"), "program");
     write(&root.join("backups/krabb-old/manifest.json"), "{}");
     write(&root.join("logs/krabb.log"), "log");
+    write(&root.join("codex/auth.json"), "sign-in");
 
     crate::credentials::save(
         &crate::credentials::path(&root),
@@ -63,7 +64,7 @@ fn a_backup_with_sealed_credentials_restores_a_fresh_home() {
     assert!(paths.contains(&"config/config.toml") && paths.contains(&"data/workspace/notes.md"));
     assert!(paths.contains(&"data/plugins/echo/bin/krabb-plugin-echo"));
     assert!(paths.iter().all(|path| !path.contains("credentials") && !path.contains("backups")));
-    assert!(paths.iter().all(|path| !path.contains("logs")));
+    assert!(paths.iter().all(|path| !path.contains("logs") && !path.contains("codex")));
 
     let verified = verify(&destination).unwrap();
 
@@ -225,6 +226,41 @@ fn a_backup_never_overwrites_or_lands_loose_in_the_data_folder() {
     assert!(error.to_string().ends_with("is not empty, so the backup did not start."));
 
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn an_older_backup_with_a_codex_sign_in_restores_without_it() {
+    let (root, layout) = populated("codex");
+    let destination = root.join("backups/krabb-now");
+    let mut manifest = create(&layout, &destination, &CreateArgs::default(), None).unwrap();
+
+    // Backups made up to 0.1.4 copied the folder like any other.
+    copy_file(
+        &root.join("codex/auth.json"),
+        &destination,
+        "data/codex/auth.json",
+        &mut manifest.files,
+    )
+    .unwrap();
+
+    write_manifest(&destination, &manifest).unwrap();
+    write(&root.join("codex/auth.json"), "newer sign-in");
+
+    let verified = verify(&destination).unwrap();
+
+    restore(&layout, &destination, &verified, None).unwrap();
+
+    assert_eq!(fs::read_to_string(root.join("codex/auth.json")).unwrap(), "newer sign-in");
+
+    let (fresh, fresh_layout) = home("codex-fresh");
+
+    restore(&fresh_layout, &destination, &verified, None).unwrap();
+
+    assert_eq!(fs::read_to_string(fresh.join("workspace/notes.md")).unwrap(), "notes");
+    assert!(!fresh.join("codex").exists());
+
+    let _ = fs::remove_dir_all(root);
+    let _ = fs::remove_dir_all(fresh);
 }
 
 #[test]

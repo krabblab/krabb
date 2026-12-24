@@ -37,13 +37,19 @@ const SECRETS: &str = "secrets.json";
 /// Where backups go by default, inside the data folder, which a backup never copies.
 pub(crate) const FOLDER: &str = "backups";
 
+/// Where a system service keeps Codex's sign-in, as readable files that Codex owns. Backups made up
+/// to 0.1.4 can hold it.
+const CODEX: &str = "codex";
+
 /// Files Krabb keeps in the config folder.
 const CONFIG: &[&str] = &["config.toml", "plugins.lock"];
 
 /// Top-level data entries a backup never copies: its own backups, files Krabb recreates, update
-/// staging, an interrupted migration, and credentials, which go only sealed into `secrets.json`.
+/// staging, an interrupted migration, Codex's sign-in, and credentials, which go only sealed into
+/// `secrets.json`.
 const SKIPPED: &[&str] = &[
     FOLDER,
+    CODEX,
     "run",
     "logs",
     "cache",
@@ -834,7 +840,7 @@ pub(crate) fn verify(path: &Path) -> Result<Manifest, Error> {
 
 /// Whether a backup may list PATH: only what `create` writes, so a crafted backup cannot plant
 /// a file outside the home, a credential, a daemon token, update staging, or a part it says it
-/// left out.
+/// left out. An older backup may list Codex's sign-in, which restore leaves in the backup.
 fn allowed(path: &str, offline: bool, excluded: &[String]) -> bool {
     if path == SECRETS {
         return true;
@@ -846,11 +852,16 @@ fn allowed(path: &str, offline: bool, excluded: &[String]) -> bool {
         Some(("data", relative)) if plain(relative) => {
             let args = CreateArgs { offline, exclude: excluded.to_vec(), ..CreateArgs::default() };
 
-            !skipped(&args).iter().any(|skip| under(Path::new(relative), skip))
+            holds_codex(path) || !skipped(&args).iter().any(|skip| under(Path::new(relative), skip))
         }
 
         _ => false,
     }
+}
+
+/// Whether PATH in a backup belongs to Codex's folder.
+fn holds_codex(path: &str) -> bool {
+    path.strip_prefix("data/").is_some_and(|relative| under(Path::new(relative), Path::new(CODEX)))
 }
 
 /// Whether RELATIVE holds only plain names. Windows also reads `\\` and `:` as separators and
@@ -1132,7 +1143,11 @@ pub(crate) fn restore(
         }
     }
 
-    for entry in manifest.files.iter().filter(|entry| entry.path != SECRETS) {
+    // An old sign-in from a backup must not replace the one this machine uses.
+    let restored =
+        manifest.files.iter().filter(|entry| entry.path != SECRETS && !holds_codex(&entry.path));
+
+    for entry in restored {
         let (root, relative) = match entry.path.split_once('/') {
             Some(("config", relative)) => (layout.config(), relative),
             Some(("data", relative)) => (data, relative),
