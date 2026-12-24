@@ -1235,6 +1235,7 @@ fn activation_reports_reach_the_json_result() {
         }],
         closed: vec!["telegram".into()],
         grouped: Vec::new(),
+        open: Vec::new(),
     };
 
     krabb_file::save(root.join("finish.json"), serde_json::to_vec(&report).unwrap()).unwrap();
@@ -1981,6 +1982,7 @@ async fn an_update_names_the_channels_that_accept_no_messages() {
 
     assert_eq!(report.closed, ["slack", "telegram"]);
     assert_eq!(report.grouped, ["line"]);
+    assert_eq!(report.open, ["signal"]);
 
     let _ = fs::remove_dir_all(root);
 }

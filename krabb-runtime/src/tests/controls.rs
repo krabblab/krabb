@@ -381,7 +381,7 @@ for line in sys.stdin:
             assert_eq!(loaded["loaded"], true);
             assert!(!active["items"].as_array().unwrap().contains(&json!("telegram")));
             assert!(active["items"].as_array().unwrap().contains(&json!("tools")));
-            assert_eq!(active["closed"], json!([]), "only loaded channels are named");
+            assert_eq!(active["restart"], json!([]), "nobody changed who may write");
         }
 
         state.stop.signal();
@@ -404,7 +404,14 @@ for line in sys.stdin:
 
 #[tokio::test]
 async fn status_reports_all_live_channels_without_cli_credentials() {
-    let state = Arc::new(super::tests::state_at("status-channels"));
+    let mut state = super::tests::state_at("status-channels");
+
+    // The daemon starts with an owner on WhatsApp and with nobody on Telegram.
+    let owner = "[channels.whatsapp]\nowner = '42'\n";
+
+    state.config.channels = toml::from_str::<crate::Config>(owner).unwrap().channels;
+
+    let state = Arc::new(state);
 
     for (id, capability) in [("ollama", "model"), ("telegram", "channel"), ("whatsapp", "channel")]
     {
@@ -416,7 +423,8 @@ async fn status_reports_all_live_channels_without_cli_credentials() {
         state.plugins.insert(crate::Live::new(process)).await;
     }
 
-    std::fs::write(state.home.join("config.toml"), "provider = 'ollama'\n").unwrap();
+    std::fs::write(state.home.join("config.toml"), format!("provider = 'ollama'\n\n{owner}"))
+        .unwrap();
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 
@@ -447,14 +455,21 @@ async fn status_reports_all_live_channels_without_cli_credentials() {
         })
     };
 
-    assert_eq!(states(&status), ["closed", "closed"]);
+    assert_eq!(states(&status), ["closed", "ready"]);
 
     // The daemon read its configuration before this, so only a restart opens the channel.
     crate::save_setting(&state.home, "channels.telegram.owner", "42".into()).unwrap();
 
     let status = crate::status_at(&state.home).await.unwrap();
 
-    assert_eq!(states(&status), ["restart needed", "closed"]);
+    assert_eq!(states(&status), ["restart needed", "ready"]);
+
+    // Another owner waits too: the daemon still lets the former one write.
+    crate::save_setting(&state.home, "channels.whatsapp.owner", "43".into()).unwrap();
+
+    let status = crate::status_at(&state.home).await.unwrap();
+
+    assert_eq!(states(&status), ["restart needed", "restart needed"]);
 
     for (id, _) in state.plugins.all().await {
         state.plugins.remove(&id).await.unwrap().stop().await.unwrap();

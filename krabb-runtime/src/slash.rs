@@ -127,7 +127,7 @@ impl Intake {
 
         Ok(Self {
             session: session_id(integration, &chat, thread.as_deref()),
-            owner: sender.is_some() && policy.owner == sender,
+            owner: sender.as_deref().is_some_and(crate::admission::given) && policy.owner == sender,
             private: event["private"] == true,
             sender,
             tools: tools_allowed(policy, event, &chat, approval.enabled()),

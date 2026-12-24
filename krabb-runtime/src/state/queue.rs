@@ -15,6 +15,17 @@ impl Store {
         })
     }
 
+    /// Removes the queued message REQUEST of session ID, whose sender may no longer write there.
+    pub fn refuse(&mut self, id: &str, request: &str) -> std::io::Result<()> {
+        self.change(|store| {
+            if let Some(session) = store.sessions.get_mut(id) {
+                session.queued.retain(|message| message.id != request);
+                session.queue_roles.remove(request);
+                session.updated = now();
+            }
+        })
+    }
+
     /// Removes SENDER's queued message before its turn starts, and returns whether it was waiting.
     pub fn unqueue(&mut self, id: &str, request: &str, sender: &str) -> std::io::Result<bool> {
         let Some(session) = self.sessions.get(id) else {

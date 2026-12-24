@@ -122,7 +122,7 @@ async fn report(state: &State) -> Result<Value, PluginError> {
             "closed": crate::admission::policy(&config.channels, id).is_none(),
             "groups_only": admits(&config.channels) == Some(true),
             "restart": loaded
-                && admits(&config.channels) != admits(&state.config.channels),
+                && crate::admission::changed(&state.config.channels, &config.channels, id),
             "provider": crate::selection::current(&config, scope, (None, None)).0,
             "own_provider": policy.provider.is_some(),
             "owner": policy.owner,
@@ -647,9 +647,9 @@ fn chats(
 
     let key = format!("channels.{id}.allow");
 
-    // An empty list opens direct messages to everybody, which taking the last chat away from a
-    // channel that names nobody must not do. Without the list the channel is closed.
-    let config = if allow.is_empty() && crate::admission::groups_only(policy) {
+    // An empty list opens direct messages to everybody, now or once the owner's name is taken out,
+    // and nobody asks for that by taking the last chat away. Without the list it stays shut.
+    let config = if allow.is_empty() {
         crate::clear_setting(&state.home, &key)?
     } else {
         let list = allow.into_iter().collect::<toml_edit::Array>();
@@ -663,7 +663,10 @@ fn chats(
         None => format!("\n{id} accepts no messages now, {OWNER}."),
 
         Some(policy) if crate::admission::groups_only(policy) => {
-            format!("\nDirect messages on {id} are ignored, {OWNER}.")
+            format!(
+                "\nDirect messages on {id} are ignored, {OWNER}.\nThen it answers only people you \
+                 name, so list the others in `channels.{id}.member`."
+            )
         }
 
         Some(_) => String::new(),

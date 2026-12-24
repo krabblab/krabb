@@ -478,7 +478,7 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
     for id in checks.grouped.iter().filter(|id| !checks.pending.contains(id)) {
         parts.push(format!(
             "Groups only: {id}, where everybody in a listed group may chat and direct messages are \
-             ignored until `{}`",
+             ignored until `{}`, which then shuts out everybody not listed as `member`",
             admission::opening(id)
         ));
     }
@@ -712,7 +712,8 @@ mod tests {
 
         let shut = Runtime {
             active: vec!["telegram".into()],
-            closed: Some(vec!["telegram".into()]),
+            build: Some(crate::version_label().into()),
+            restart: Some(Vec::new()),
             ..Runtime::default()
         };
 
@@ -781,7 +782,8 @@ mod tests {
         assert!(!text.contains("every sender there is a guest"), "one line is enough: {text}");
         assert!(text.ends_with(&format!("Name yourself the owner with `{opening}`.")), "{text}");
 
-        let (value, text) = look(Some(&shut));
+        let waiting = Runtime { restart: Some(vec!["telegram".into()]), ..shut };
+        let (value, text) = look(Some(&waiting));
 
         assert_eq!(value["restart"], serde_json::json!(["telegram"]));
         assert!(text.contains("Restart needed: telegram"), "{text}");
@@ -789,8 +791,7 @@ mod tests {
         // The other way around: the section is gone, and the daemon still accepts messages.
         std::fs::write(&config, "").unwrap();
 
-        let accepting = Runtime { closed: Some(Vec::new()), ..shut };
-        let (_, text) = look(Some(&accepting));
+        let (_, text) = look(Some(&waiting));
 
         assert!(text.contains("Restart needed: telegram"), "{text}");
         assert!(!text.contains("accepts no messages"), "{text}");

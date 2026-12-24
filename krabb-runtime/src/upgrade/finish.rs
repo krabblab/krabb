@@ -209,9 +209,12 @@ async fn complete(
     if let (Ok(config), Ok(lock)) = (load_config_at(home), load_lock_at(home)) {
         report.closed = admission::closed(&config, &lock);
         report.grouped = admission::grouped(&config, &lock);
+        report.open = admission::open(&config, &lock);
     }
 
-    if !json && let Some(summary) = admission::summary(&report.closed, &report.grouped) {
+    if !json
+        && let Some(summary) = admission::summary(&report.closed, &report.grouped, &report.open)
+    {
         eprintln!("{summary}");
     }
 
@@ -244,6 +247,9 @@ pub(super) struct Report {
     /// Installed channels that answer in groups only, since the configuration names nobody there.
     #[serde(default)]
     pub grouped: Vec<String>,
+    /// Installed channels that take direct messages from everybody.
+    #[serde(default)]
+    pub open: Vec<String>,
 }
 
 /// A plugin that stayed at its installed version because its update failed.

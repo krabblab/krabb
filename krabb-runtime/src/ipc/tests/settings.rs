@@ -398,5 +398,10 @@ async fn no_setting_but_the_owner_opens_direct_messages() {
 
     assert_eq!(read(&state).await["channels"][0]["closed"], false);
 
+    // Once the owner is taken out again, an empty list would open direct messages to everybody.
+    write(&state, change("remove", "-100")).await.unwrap();
+
+    assert!(saved(&state).contains("owner") && !saved(&state).contains("allow"));
+
     let _ = std::fs::remove_dir_all(&state.home);
 }

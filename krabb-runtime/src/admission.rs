@@ -10,12 +10,23 @@ pub(crate) fn policy<'a>(
     channels: &'a BTreeMap<String, ChannelConfig>,
     id: &str,
 ) -> Option<&'a ChannelConfig> {
-    channels.get(id).filter(|channel| {
-        channel.allow.is_some()
-            || channel.owner.is_some()
-            || !channel.admin.is_empty()
-            || !channel.member.is_empty()
-    })
+    channels.get(id).filter(|channel| named(channel) || nobody(channel) && channel.allow.is_some())
+}
+
+/// Whether NAME says anything. An empty one names nobody, so it neither lets anybody in nor
+/// stands for the choice to name nobody.
+pub(crate) fn given(name: &str) -> bool {
+    !name.trim().is_empty()
+}
+
+/// Whether POLICY names at least one person or role.
+fn named(policy: &ChannelConfig) -> bool {
+    policy.owner.iter().chain(&policy.admin).chain(&policy.member).any(|name| given(name))
+}
+
+/// Whether POLICY leaves out who may write. One with only empty names tried to say it.
+fn nobody(policy: &ChannelConfig) -> bool {
+    policy.owner.is_none() && policy.admin.is_empty() && policy.member.is_empty()
 }
 
 /// The installed channels that are closed under CONFIG.
@@ -31,42 +42,68 @@ pub(crate) fn closed(config: &Config, lock: &Lock) -> Vec<String> {
 
 /// The installed channels that answer only in the chats CONFIG lists.
 pub(crate) fn grouped(config: &Config, lock: &Lock) -> Vec<String> {
+    matching(config, lock, groups_only)
+}
+
+/// The installed channels that take direct messages from everybody under CONFIG.
+pub(crate) fn open(config: &Config, lock: &Lock) -> Vec<String> {
+    matching(config, lock, public)
+}
+
+fn matching(config: &Config, lock: &Lock, fits: fn(&ChannelConfig) -> bool) -> Vec<String> {
     lock.plugins
         .iter()
         .filter(|(_, entry)| entry.capabilities.iter().any(|name| name == "channel"))
         .map(|(id, _)| id)
-        .filter(|id| config.channels.get(*id).is_some_and(groups_only))
+        .filter(|id| config.channels.get(*id).is_some_and(fits))
         .cloned()
         .collect()
 }
 
-/// What to tell the owner about channel ID, which answers only in the chats it lists.
+/// What to tell the owner about channel ID, which answers only in the chats it lists. Naming an
+/// owner shuts out everybody else there, which nobody would expect.
 pub(crate) fn groups_notice(id: &str) -> String {
     format!(
         "The {id} channel answers in its listed groups but no direct messages, until you name \
-         yourself with `{}` and restart Krabb.",
+         yourself with `{}` and restart Krabb.\nThen it answers only people you name, so list \
+         the others in `channels.{id}.member`.",
         opening(id)
     )
 }
 
-/// The installed channels that a running daemon treats otherwise than CONFIG says, because it
-/// read the configuration before the change. A daemon that does not tell has none.
-pub(crate) fn pending(config: &Config, lock: &Lock, runtime: &Runtime) -> Vec<String> {
-    let shut = closed(config, lock);
-    let groups = grouped(config, lock);
+/// Whether who may write on channel ID differs between BEFORE and AFTER.
+pub(crate) fn changed(
+    before: &BTreeMap<String, ChannelConfig>,
+    after: &BTreeMap<String, ChannelConfig>,
+    id: &str,
+) -> bool {
+    let people = |channels: &BTreeMap<String, ChannelConfig>| {
+        let set = |list: &[String]| list.iter().cloned().collect::<BTreeSet<_>>();
 
-    let differs = |saved: &[String], running: &Option<Vec<String>>, id: &String| {
-        running.as_ref().is_some_and(|running| saved.contains(id) != running.contains(id))
+        policy(channels, id).map(|policy| {
+            let allow = policy.allow.as_deref().map(set);
+
+            (policy.owner.clone(), set(&policy.admin), set(&policy.member), allow)
+        })
     };
 
-    lock.plugins
-        .iter()
-        .filter(|(_, entry)| entry.capabilities.iter().any(|name| name == "channel"))
-        .map(|(id, _)| id)
-        .filter(|id| runtime.active.contains(id))
-        .filter(|id| differs(&shut, &runtime.closed, id) || differs(&groups, &runtime.grouped, id))
-        .cloned()
-        .collect()
+    people(before) != people(after)
+}
+
+/// The loaded channels where a running daemon still goes by who could write before CONFIG
+/// changed. A daemon from before 0.2.0 does not tell, and takes direct messages on the ones that
+/// are closed or answer in groups only now.
+pub(crate) fn pending(config: &Config, lock: &Lock, runtime: &Runtime) -> Vec<String> {
+    let mut waiting = match &runtime.restart {
+        Some(channels) => channels.clone(),
+        None if runtime.stale() => [closed(config, lock), grouped(config, lock)].concat(),
+        None => Vec::new(),
+    };
+
+    waiting.retain(|id| runtime.active.contains(id));
+    waiting.sort();
+
+    waiting
 }
 
 /// The command that opens channel ID to its owner. It has no quotes, which shells treat
@@ -75,9 +112,9 @@ pub(crate) fn opening(id: &str) -> String {
     format!("krabb config set channels.{id}.owner=<your ID>")
 }
 
-/// What an update says about the CLOSED channels and those that answer only in groups, GROUPED,
-/// or nothing when there are none.
-pub(crate) fn summary(closed: &[String], grouped: &[String]) -> Option<String> {
+/// What an update says about the CLOSED channels, those that answer only in groups, GROUPED, and
+/// those that take direct messages from everybody, OPEN, or nothing when there are none.
+pub(crate) fn summary(closed: &[String], grouped: &[String], open: &[String]) -> Option<String> {
     let closed = closed.first().map(|first| {
         format!(
             "Channels accept no messages until the configuration says who may write: {}.\nOpen \
@@ -87,8 +124,14 @@ pub(crate) fn summary(closed: &[String], grouped: &[String]) -> Option<String> {
         )
     });
 
-    let lines =
-        closed.into_iter().chain(grouped.iter().map(|id| groups_notice(id))).collect::<Vec<_>>();
+    let open = (!open.is_empty())
+        .then(|| format!("Channels take direct messages from everybody: {}.", open.join(", ")));
+
+    let lines = closed
+        .into_iter()
+        .chain(grouped.iter().map(|id| groups_notice(id)))
+        .chain(open)
+        .collect::<Vec<_>>();
 
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
@@ -105,10 +148,12 @@ pub(crate) fn notice(id: &str) -> String {
 /// Whether POLICY lists chats and names nobody, so direct messages are nobody's. An empty list
 /// is the one way to say that everybody may write directly.
 pub(crate) fn groups_only(policy: &ChannelConfig) -> bool {
-    policy.owner.is_none()
-        && policy.admin.is_empty()
-        && policy.member.is_empty()
-        && policy.allow.as_ref().is_some_and(|allow| !allow.is_empty())
+    nobody(policy) && policy.allow.as_ref().is_some_and(|allow| !allow.is_empty())
+}
+
+/// Whether POLICY takes direct messages from everybody.
+pub(crate) fn public(policy: &ChannelConfig) -> bool {
+    nobody(policy) && policy.allow.as_ref().is_some_and(Vec::is_empty)
 }
 
 /// Whether POLICY lists the group CHAT.
@@ -116,7 +161,8 @@ fn listed(policy: &ChannelConfig, chat: &str) -> bool {
     policy.allow.iter().flatten().any(|value| value == chat)
 }
 
-pub(crate) fn allowed(policy: &ChannelConfig, event: &serde_json::Value, chat: &str) -> bool {
+/// Whether POLICY lets the sender of EVENT write in CHAT, whatever the message says.
+pub(crate) fn admitted(policy: &ChannelConfig, event: &serde_json::Value, chat: &str) -> bool {
     let private = event["private"] == true;
 
     // Group chats are listed, and people are named. A list of groups says nothing about who may
@@ -125,6 +171,10 @@ pub(crate) fn allowed(policy: &ChannelConfig, event: &serde_json::Value, chat: &
         return false;
     }
 
+    nobody(policy) || access::sender(policy, event).is_some()
+}
+
+pub(crate) fn allowed(policy: &ChannelConfig, event: &serde_json::Value, chat: &str) -> bool {
     // Native commands and bot-addressed commands are addressed as explicitly as a mention.
     if let Some(marker) = policy.mention.as_deref()
         && event["addressed"] != true
@@ -144,10 +194,7 @@ pub(crate) fn allowed(policy: &ChannelConfig, event: &serde_json::Value, chat: &
         return false;
     }
 
-    let restricted =
-        policy.owner.is_some() || !policy.admin.is_empty() || !policy.member.is_empty();
-
-    !restricted || access::sender(policy, event).is_some()
+    admitted(policy, event, chat)
 }
 
 pub(crate) fn tools_allowed(
@@ -391,32 +438,96 @@ mod tests {
     fn a_channel_waits_for_a_restart_while_the_daemon_goes_by_another_configuration() {
         let lock =
             Lock { plugins: BTreeMap::from([("telegram".to_owned(), installed("channel"))]) };
-        let open: Config = toml::from_str("[channels.telegram]\nowner = \"42\"\n").unwrap();
-        let shut = Config::default();
 
-        let running = |closed: Option<Vec<String>>| Runtime {
+        let config = |text: &str| {
+            toml::from_str::<Config>(&format!("[channels.telegram]\n{text}\n")).unwrap()
+        };
+
+        let running = |restart: Option<Vec<String>>, build: &str| Runtime {
             active: vec!["telegram".into()],
-            closed,
+            build: Some(build.into()),
+            restart,
             ..Runtime::default()
         };
 
-        let closed = running(Some(vec!["telegram".into()]));
-        let accepting = running(Some(Vec::new()));
+        let current = crate::version_label();
+        let open = config("owner = \"42\"");
 
-        assert_eq!(pending(&open, &lock, &closed), ["telegram"]);
-        assert_eq!(pending(&shut, &lock, &accepting), ["telegram"]);
-        assert!(pending(&open, &lock, &accepting).is_empty());
-        assert!(pending(&shut, &lock, &closed).is_empty());
-        assert!(pending(&shut, &lock, &running(None)).is_empty(), "an older daemon does not tell");
+        assert_eq!(
+            pending(&open, &lock, &running(Some(vec!["telegram".into()]), current)),
+            ["telegram"]
+        );
 
-        // The daemon still ignores direct messages until it reads who the owner is.
-        let grouped =
-            Runtime { grouped: Some(vec!["telegram".into()]), ..running(Some(Vec::new())) };
+        assert!(pending(&open, &lock, &running(Some(Vec::new()), current)).is_empty());
 
-        assert_eq!(pending(&open, &lock, &grouped), ["telegram"]);
+        // One from before 0.2.0 takes messages from anybody, whatever this program would do.
+        for text in ["", "allow = [\"-100\"]"] {
+            assert_eq!(
+                pending(&config(text), &lock, &running(None, "an earlier build")),
+                ["telegram"]
+            );
 
-        let groups = toml::from_str("[channels.telegram]\nallow = [\"-100\"]\n").unwrap();
+            assert!(pending(&config(text), &lock, &running(None, current)).is_empty());
+        }
 
-        assert!(pending(&groups, &lock, &grouped).is_empty());
+        assert!(pending(&open, &lock, &running(None, "an earlier build")).is_empty());
+    }
+
+    #[test]
+    fn every_change_of_who_may_write_counts_as_one() {
+        let channels = |text: &str| {
+            toml::from_str::<Config>(&format!("[channels.telegram]\n{text}\n")).unwrap().channels
+        };
+
+        let before = channels("owner = \"42\"\nallow = [\"-1\", \"-2\"]");
+
+        for after in [
+            "",
+            "owner = \"43\"\nallow = [\"-1\", \"-2\"]",
+            "owner = \"42\"\nallow = [\"-1\"]",
+            "owner = \"42\"\nallow = [\"-1\", \"-2\"]\nadmin = [\"7\"]",
+            "owner = \"42\"\nallow = [\"-1\", \"-2\"]\nmember = [\"7\"]",
+        ] {
+            assert!(changed(&before, &channels(after), "telegram"), "{after}");
+        }
+
+        let same = "owner = \"42\"\nallow = [\"-2\", \"-1\"]\nmodel = \"gpt-next\"";
+
+        assert!(!changed(&before, &channels(same), "telegram"));
+        assert!(!changed(&BTreeMap::new(), &channels("model = \"gpt-next\""), "telegram"));
+    }
+
+    #[test]
+    fn an_empty_name_closes_a_channel_and_lets_nobody_in() {
+        let config = |text: &str| {
+            toml::from_str::<Config>(&format!("[channels.telegram]\n{text}\n")).unwrap()
+        };
+
+        for text in [
+            "owner = \"\"",
+            "owner = \" \"\nallow = []",
+            "owner = \"\"\nallow = [\"-100\"]",
+            "admin = [\"\"]\nallow = []",
+            "member = [\"\"]\nallow = [\"-100\"]",
+        ] {
+            let config = config(text);
+            let channel = &config.channels["telegram"];
+
+            assert!(policy(&config.channels, "telegram").is_none(), "{text}");
+            assert!(!groups_only(channel) && !public(channel), "{text}");
+        }
+
+        // Beside a real name it is not there, also for a sender the platform does not name.
+        let config = config("owner = \"\"\nmember = [\"7\", \"\"]\nallow = [\"-100\"]");
+        let policy = policy(&config.channels, "telegram").unwrap();
+
+        for (sender, may) in [(serde_json::json!("7"), true), (serde_json::json!(null), false)] {
+            for private in [true, false] {
+                let event =
+                    serde_json::json!({"private": private, "sender": sender, "roles": [""]});
+
+                assert_eq!(allowed(policy, &event, "-100"), may, "{event}");
+            }
+        }
     }
 }

@@ -113,7 +113,12 @@ const SENDERS: [(&str, &str); 6] = [
     ),
     ("slack", "Open your profile, then More, then Copy member ID. It starts with U or W."),
     ("whatsapp", "Your phone number with its country code, digits only, such as 15551234567."),
-    ("signal", "Your own phone number with + and its country code, not the bot's."),
+    (
+        "signal",
+        "Your own phone number with + and its country code, not the bot's. If you hide your \
+         number, it is your account's UUID: the ACI that `signal-cli -a <bot number> \
+         listContacts` shows.",
+    ),
     ("line", "Your user ID, at the end of Basic settings in the LINE Developers Console."),
 ];
 
@@ -126,9 +131,16 @@ fn form(channel: &str) -> &'static str {
         "telegram" => "A Telegram ID is a number, such as 123456789, and not your @name.",
         "discord" => "A Discord ID is a number of up to 20 digits, and not your name.",
         "whatsapp" => "A WhatsApp ID is your phone number with its country code, digits only.",
-        "signal" => "A Signal ID is your phone number with + and its country code.",
-        "slack" => "A Slack member ID has only letters and digits, and is not your @name.",
-        "line" => "A LINE user ID has only letters and digits, and is not your name.",
+
+        "signal" => {
+            "A Signal ID is your phone number with + and its country code, or your account's UUID."
+        }
+
+        "slack" => {
+            "A Slack member ID starts with U or W, such as U012AB3CD, and is not your @name."
+        }
+
+        "line" => "A LINE user ID is U and 32 digits or letters from a to f, and is not your name.",
         _ => "An ID is one word of visible characters.",
     }
 }
@@ -1555,9 +1567,15 @@ fn sender(channel: &str, typed: &str) -> Option<String> {
         // A sender who hides their number is named by their account's UUID instead.
         "signal" => typed.strip_prefix('+').is_some_and(digits) || uuid(typed),
 
-        "slack" => typed.bytes().all(|byte| byte.is_ascii_alphanumeric()),
+        // Slack documents the first letter and shows only capitals, but fixes no length.
+        "slack" => typed.strip_prefix(['U', 'W']).is_some_and(|rest| {
+            !rest.is_empty()
+                && rest.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+        }),
 
-        "line" => typed.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte)),
+        "line" => typed.strip_prefix('U').is_some_and(|rest| {
+            rest.len() == 32 && rest.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        }),
 
         // Marks that only steer the direction or width of text are neither of these.
         _ => typed

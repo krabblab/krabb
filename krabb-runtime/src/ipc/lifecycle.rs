@@ -206,19 +206,22 @@ pub(super) async fn runtime(state: &State) -> crate::plugins::Runtime {
     let active = state.plugins.all().await.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
     let failures = state.plugins.failures.read().await.clone();
     let home = state.home.clone();
-    let policies = state.config.channels.clone();
+    let started = state.config.channels.clone();
+    let loaded = active.clone();
 
     // Reading every manifest is file work, so it stays off the IPC thread.
-    let (missing, channels) = tokio::task::spawn_blocking(move || {
+    let (missing, restart) = tokio::task::spawn_blocking(move || {
         let lock = crate::load_lock_at(&home).ok()?;
 
-        // From the configuration this daemon started with, which is what it goes by.
-        let started = crate::Config { channels: policies, ..crate::Config::default() };
+        // Compared here, since only this daemon knows whom it lets write.
+        let restart = crate::load_config_at(&home).ok().map(|saved| {
+            loaded
+                .into_iter()
+                .filter(|id| crate::admission::changed(&started, &saved.channels, id))
+                .collect::<Vec<_>>()
+        });
 
-        let channels =
-            (crate::admission::closed(&started, &lock), crate::admission::grouped(&started, &lock));
-
-        Some((crate::requirement::missing(&home, &lock), channels))
+        Some((crate::requirement::missing(&home, &lock), restart))
     })
     .await
     .ok()
@@ -226,16 +229,11 @@ pub(super) async fn runtime(state: &State) -> crate::plugins::Runtime {
     .unzip();
 
     let missing = missing.unwrap_or_default();
-
-    let loaded =
-        |ids: Vec<String>| ids.into_iter().filter(|id| active.contains(id)).collect::<Vec<_>>();
-
-    let (closed, grouped) =
-        channels.map(|(closed, grouped)| (loaded(closed), loaded(grouped))).unzip();
+    let restart = restart.flatten();
 
     let build = Some(crate::version_label().to_owned());
 
-    crate::plugins::Runtime { active, failures, missing, build, closed, grouped }
+    crate::plugins::Runtime { active, failures, missing, build, restart }
 }
 
 /// The installed plugins with their manifests and runtime states, as `krabb plugin list` shows.
@@ -274,8 +272,7 @@ pub(super) async fn active(request: &IpcRequest, state: &State) -> IpcResponse {
     IpcResponse::ok(
         request.id,
         json!({"items": runtime.active, "detached": detached, "failures": runtime.failures,
-            "missing": runtime.missing, "build": runtime.build, "closed": runtime.closed,
-            "groups_only": runtime.grouped}),
+            "missing": runtime.missing, "build": runtime.build, "restart": runtime.restart}),
     )
 }
 

@@ -805,31 +805,43 @@ fn status_names_a_closed_channel_and_one_that_waits_for_a_restart() {
     )
     .unwrap();
 
-    let state = |closed: Option<Vec<String>>| {
-        let runtime =
-            super::super::Runtime { active: vec!["telegram".into()], closed, ..Default::default() };
+    let current = super::super::version_label();
+
+    let state = |restart: Option<Vec<String>>, build: &str| {
+        let runtime = super::super::Runtime {
+            active: vec!["telegram".into()],
+            build: Some(build.into()),
+            restart,
+            ..Default::default()
+        };
 
         let value = super::super::status::status_with(&root, Some(runtime)).unwrap();
 
         value["plugin_states"][0].clone()
     };
 
-    let shut = || Some(vec!["telegram".to_owned()]);
+    let waiting = || Some(vec!["telegram".to_owned()]);
+    let settled = || Some(Vec::new());
 
-    assert_eq!(state(shut())["state"], "closed");
-    assert_eq!(state(shut())["next"], super::super::admission::opening("telegram"));
-    assert_eq!(state(None)["state"], "closed", "an older daemon does not tell");
-    assert_eq!(state(Some(Vec::new()))["state"], "restart needed", "it still accepts messages");
+    assert_eq!(state(settled(), current)["state"], "closed");
+    assert_eq!(state(settled(), current)["next"], super::super::admission::opening("telegram"));
+    assert_eq!(state(waiting(), current)["state"], "restart needed", "it still accepts messages");
+
+    assert_eq!(
+        state(None, "an earlier build")["state"],
+        "restart needed",
+        "it takes them from anybody"
+    );
 
     super::super::save_setting(&root, "channels.telegram.owner", "42".into()).unwrap();
 
-    assert_eq!(state(shut())["state"], "restart needed");
-    assert_eq!(state(shut())["next"], "krabb service restart");
-    assert_eq!(state(Some(Vec::new()))["state"], "ready");
+    assert_eq!(state(waiting(), current)["state"], "restart needed");
+    assert_eq!(state(waiting(), current)["next"], "krabb service restart");
+    assert_eq!(state(settled(), current)["state"], "ready");
 
     std::fs::write(root.join("config.toml"), "[channels.telegram]\nallow = [\"-100\"]\n").unwrap();
 
-    let grouped = state(Some(Vec::new()));
+    let grouped = state(settled(), current);
 
     assert_eq!(grouped["state"], "groups only");
 

@@ -371,8 +371,8 @@ fn answers(home: &Path, sessions: &Mutex<state::Store>) {
     answer(home, sessions, &record::load(home).answers);
 }
 
-/// OUTCOME with the channels that accept fewer messages than before 0.2.0, when it reports an
-/// installed release. The daemon that sends it adds them, not the update that saved it, because
+/// OUTCOME with the channels that are closed, answer in groups only, or are open to everybody,
+/// when it reports an installed release. The daemon that sends it adds them, not the update that saved it, because
 /// an update that started from a release before 0.2.0 cannot know about them.
 fn with_closed(home: &Path, mut outcome: Outcome) -> Outcome {
     if outcome.kind != Kind::Updated {
@@ -386,7 +386,9 @@ fn with_closed(home: &Path, mut outcome: Outcome) -> Outcome {
     let closed = crate::admission::closed(&config, &lock);
     let grouped = crate::admission::grouped(&config, &lock);
 
-    if let Some(summary) = crate::admission::summary(&closed, &grouped) {
+    let open = crate::admission::open(&config, &lock);
+
+    if let Some(summary) = crate::admission::summary(&closed, &grouped, &open) {
         outcome.text = format!("{}\n{summary}", outcome.text);
     }
 

@@ -143,9 +143,14 @@ pub(crate) fn searches(
 
 /// The highest list that names the sender, directly or through one of its platform roles.
 pub(crate) fn listed(policy: &ChannelConfig, sender: &str, roles: &[String]) -> Option<Role> {
-    let named = |list: &[String]| list.iter().any(|value| value == sender || roles.contains(value));
+    // A sender the platform does not name comes as an empty one, which must match nobody.
+    let named = |list: &[String]| {
+        list.iter()
+            .filter(|value| crate::admission::given(value))
+            .any(|value| value == sender || roles.contains(value))
+    };
 
-    if policy.owner.as_deref() == Some(sender) {
+    if policy.owner.as_deref() == Some(sender) && crate::admission::given(sender) {
         Some(Role::Owner)
     } else if named(&policy.admin) {
         Some(Role::Admin)

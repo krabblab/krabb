@@ -489,9 +489,10 @@ fn an_update_notice_names_the_channels_that_accept_no_messages() {
     }))
     .unwrap();
 
-    let plugins = ["discord", "line", "telegram"].map(|id| (id.to_owned(), entry.clone()));
+    let plugins =
+        ["discord", "line", "signal", "telegram"].map(|id| (id.to_owned(), entry.clone()));
 
-    let saved = format!("{text}[channels.line]\nallow = [\"C1\"]\n");
+    let saved = format!("{text}[channels.line]\nallow = [\"C1\"]\n[channels.signal]\nallow = []\n");
 
     std::fs::write(root.join("config.toml"), saved).unwrap();
     crate::save_lock_at(&root, &crate::Lock { plugins: plugins.into() }).unwrap();
@@ -516,6 +517,7 @@ fn an_update_notice_names_the_channels_that_accept_no_messages() {
         assert!(text.contains("says who may write: discord."), "{text}");
         assert!(text.contains(&crate::admission::opening("discord")), "{text}");
         assert!(text.contains(&crate::admission::groups_notice("line")), "{text}");
+        assert!(text.contains("take direct messages from everybody: signal."), "{text}");
     }
 
     assert_eq!(texts[2], "The update failed.");

@@ -544,7 +544,8 @@ fn an_owner_id_has_the_form_its_platform_reports() {
         ("signal", "a0b1c2d3-0000-4000-8000-000000000000", "a0b1c2d3-0000-4000-8000-000000000000"),
         ("whatsapp", "+15551234567", "15551234567"),
         ("slack", "U0123ABC", "U0123ABC"),
-        ("line", "U0123abc", "U0123abc"),
+        ("slack", "W012AB3CD", "W012AB3CD"),
+        ("line", "U0123456789abcdef0123456789abcdef", "U0123456789abcdef0123456789abcdef"),
         ("matrix", "@ada:example.org", "@ada:example.org"),
     ] {
         assert_eq!(sender(channel, typed).as_deref(), Some(id), "{channel}");
@@ -561,7 +562,11 @@ fn an_owner_id_has_the_form_its_platform_reports() {
         ("signal", "15551234567"),
         ("signal", "+"),
         ("slack", "@ada"),
+        ("slack", "ada"),
+        ("slack", "U"),
         ("line", "@ada"),
+        ("line", "ada"),
+        ("line", "U0123abc"),
         ("matrix", "\u{202a}ada"),
         ("matrix", "ada\u{200b}"),
         ("matrix", "my name"),

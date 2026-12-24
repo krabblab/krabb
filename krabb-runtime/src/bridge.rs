@@ -68,6 +68,10 @@ pub(crate) async fn bridge_with_media(
     let mut offset = sessions.lock().map_err(|_| state::POISONED)?.offset(channel_id);
     sessions.lock().map_err(|_| state::POISONED)?.media_root = Some(media_root.clone());
     let mut channel_failures = 0_u32;
+
+    // Each is logged once, not for every message.
+    let mut refused = false;
+    let mut stranger = false;
     let mut provider_failures = 0_u32;
 
     // A worker that failed mid-turn left its sessions working, which would hold their queues.
@@ -487,8 +491,40 @@ pub(crate) async fn bridge_with_media(
                 continue;
             }
 
-            // Queue entries already passed channel policy; preserve that decision across turns.
+            // A queued message passed the filters when it came in, but who may write can have
+            // changed since, such as with an update from before 0.2.0.
+            if let Some((message, ..)) = queued.as_ref().filter(|_| queued_event)
+                && !admission::admitted(channel_policy, &event, &chat)
+            {
+                sessions
+                    .lock()
+                    .map_err(|_| state::POISONED)?
+                    .refuse(&message.session, &message.id)?;
+
+                if !std::mem::replace(&mut refused, true) {
+                    warn!(
+                        channel = channel_id,
+                        "Dropped waiting messages from people who may no longer write."
+                    );
+                }
+
+                continue;
+            }
+
             if !queued_event && !allowed(channel_policy, &event, &chat) {
+                // An owner who typed another form of their ID hears nothing back otherwise.
+                if channel_policy.owner.is_some()
+                    && event["private"] == true
+                    && !admission::admitted(channel_policy, &event, &chat)
+                    && !std::mem::replace(&mut stranger, true)
+                {
+                    warn!(
+                        channel = channel_id,
+                        "Ignored a direct message from somebody the configuration does not name. \
+                         If it was yours, compare your ID with the channel's owner."
+                    );
+                }
+
                 commit_event(
                     &channel,
                     &sessions,
