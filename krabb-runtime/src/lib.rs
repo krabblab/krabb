@@ -1550,7 +1550,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Command::Service { command } => service(command, json)?,
         Command::Export(args) => export_krabbfile(args, json)?,
         Command::Validate(args) => validate_krabbfile(args, json)?,
-        Command::Import(args) => import_krabbfile(args, json)?,
+        Command::Import(args) => Box::pin(import_krabbfile(args, json)).await?,
 
         Command::Update(options) => {
             let updated = upgrade::run(options, &home(), json).await;

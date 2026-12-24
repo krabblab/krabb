@@ -12,7 +12,7 @@ use crate::{Entry, Manifest, PluginError};
 const ORIGINS: usize = 64;
 
 /// Schemas of uninstalled plugins whose saved data stays in the home, so a reinstall is checked.
-const KEPT: &str = "data/plugin-states.json";
+pub(crate) const KEPT: &str = "data/plugin-states.json";
 
 const KEPT_LIMIT: u64 = 256 * 1024;
 

@@ -177,7 +177,7 @@ pub(crate) struct KrabbfileImport {
     pub(crate) path: Option<PathBuf>,
     #[arg(short, long, help = "Skip the confirmation prompt.")]
     pub(crate) yes: bool,
-    #[arg(long, help = "Replace existing local state.")]
+    #[arg(long, help = "Allow changing an existing configuration and replacing plugins.")]
     pub(crate) force: bool,
 }
 

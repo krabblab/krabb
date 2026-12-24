@@ -641,6 +641,7 @@ async fn covers_offline_delivery_and_krabbfile_commands() {
         &root,
         true,
     )
+    .await
     .unwrap_err()
     .to_string();
 
@@ -652,6 +653,7 @@ async fn covers_offline_delivery_and_krabbfile_commands() {
         KrabbfileImport { path: Some(missing.clone()), yes: true, force: false },
         &root,
     )
+    .await
     .unwrap_err()
     .to_string();
 
@@ -666,6 +668,7 @@ async fn covers_offline_delivery_and_krabbfile_commands() {
         KrabbfileImport { path: Some(invalid.clone()), yes: true, force: false },
         &root,
     )
+    .await
     .unwrap_err()
     .to_string();
 
@@ -676,6 +679,7 @@ async fn covers_offline_delivery_and_krabbfile_commands() {
         KrabbfileImport { path: Some(root.join("Krabbfile")), yes: true, force: true },
         &root,
     )
+    .await
     .unwrap();
 
     let _ = fs::remove_dir_all(root);
