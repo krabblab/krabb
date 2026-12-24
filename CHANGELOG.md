@@ -45,6 +45,7 @@ Semantic Versioning.
 - A release check whose result cannot be saved waits before the next one, instead of repeating every minute.
 - Krabb hears its name in a group in any script and case, not only in English.
 - Git shows file names in any language to the agent, instead of numeric codes.
+- Ask for a web search that cannot run, and Krabb says why and how to turn it on, instead of answering without a word about it.
 - A refused `sudo` password is recognized when the system is not in English.
 - The Windows service keeps its settings when Windows is not in English.
 - `krabb export --path krabb.toml` works with a bare file name, instead of failing and leaving a stray file behind.
