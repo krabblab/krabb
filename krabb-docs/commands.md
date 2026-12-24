@@ -174,6 +174,18 @@ Destructive or duplicate-prone commands ask first in an interactive terminal.
 - It validates TOML before changing local state, and a malformed Krabbfile reports the line
   and column of the parse error.
 - `--path <PATH>` imports a different file.
+- It lists what it would change before it asks, and `--force` allows changing an existing
+  configuration.
+- The Krabbfile replaces the settings: what it leaves out is removed. Client tokens and saved
+  approvals stay while what they were given for does, as
+  [What Stays](krabbfile.md#what-stays) explains.
+- A running Krabb restarts to use the new configuration. If anything fails, everything goes
+  back to how it was.
+- With `--json`, `changes` holds each setting's `key`, its `change` (`added`, `changed`, or
+  `removed`), and its values `before` and `after` when it changed. `approvals`
+  holds the IDs `kept` and `forgotten`, `clients` whose token was `kept` or `removed` and whose
+  access `changed`, `unnamed_plugins` what stays installed, `channels` which are closed, answer in
+  groups only, or are open to anybody, and `restarted` whether Krabb restarted.
 
 ### Export
 

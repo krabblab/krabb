@@ -30,6 +30,7 @@ Semantic Versioning.
 - Settings are grouped by topic, and updating moves yours to their new names for you.
 - The mainline channel is now called main, and installations on it move over by themselves.
 - Release archives are named after what they install, such as `krabb-v0.2.0-<target>`.
+- `krabb import` keeps client tokens and saved approvals, shows what it would add, change, and remove before it asks, and restarts a running Krabb. A channel, client, or role the Krabbfile no longer names goes together with its approvals and token, and so does an approval whose access or tools change, so Krabb asks again. A failed import, a failed restart included, puts everything back.
 - Krabb runs on older Linux releases, back to glibc 2.28, such as Debian 10 and RHEL 8.
 
 ### Security
