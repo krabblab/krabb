@@ -1,12 +1,15 @@
-"""Plugin publication pushes new versions and rebuilds the index from the registry alone."""
+"""Plugin publication pushes new versions, and the index comes from the registry alone."""
 
 import importlib.util
 import hashlib
+import io
 import json
 from pathlib import Path
+import tarfile
 import tempfile
 import unittest
 from unittest import mock
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,8 +33,8 @@ minor = 1
 '''
 
 
-def layer(name, digest='a' * 64, size=10):
-    return {'digest': f'sha256:{digest}', 'size': size,
+def layer(name, digest='a' * 64, size=10, media='application/gzip'):
+    return {'digest': f'sha256:{digest}', 'size': size, 'mediaType': media,
             'annotations': {plugins.TITLE: name}}
 
 
@@ -54,6 +57,27 @@ def version_manifest(plugin, version, withdrawn=None, protocol='0.1'):
     return {'annotations': annotations, 'layers': layers}
 
 
+def packed(name, plugin, version):
+    """A plugin archive with nothing but its manifest."""
+
+    text = (f'id = "{plugin}"\nversion = "{version}"\npermissions = ["network"]\n'
+            f'# {name}\n[protocol]\nmajor = 0\nminor = 1\n').encode()
+
+    output = io.BytesIO()
+
+    if name.endswith('.zip'):
+        with zipfile.ZipFile(output, 'w') as archive:
+            archive.writestr('package/krabb-plugin.toml', text)
+    else:
+        with tarfile.open(fileobj=output, mode='w:gz') as archive:
+            entry = tarfile.TarInfo('package/krabb-plugin.toml')
+            entry.size = len(text)
+
+            archive.addfile(entry, io.BytesIO(text))
+
+    return output.getvalue()
+
+
 class Fake(plugins.Registry):
     """An in-memory registry that records what `oras` pushes to it."""
 
@@ -62,6 +86,8 @@ class Fake(plugins.Registry):
 
         self.manifests = dict(manifests or {})
         self.blobs = {}
+        # Who signed which name with which content, as GitHub knows it.
+        self.signed = set()
 
     def tags(self):
         return list(self.manifests)
@@ -71,6 +97,35 @@ class Fake(plugins.Registry):
 
     def blob(self, digest):
         return self.blobs.get(digest)
+
+    def archive(self, digest, size, path):
+        path.write_bytes(self.blobs[digest])
+
+    def attested(self, _, path, workflow, bundle=None):
+        sha256 = plugins.digest(path)
+
+        return [name for signer, name, content in self.signed
+                if (signer, content) == (workflow, sha256)]
+
+    def add(self, plugin, version, signer=plugins.PUBLISH_WORKFLOW, **options):
+        """Publishes a version with archives of its own, which SIGNER signed."""
+
+        manifest = version_manifest(plugin, version, **options)
+
+        for item in manifest['layers']:
+            name = item['annotations'][plugins.TITLE].replace('krabb-', 'krabb-plugin-', 1)
+            content = packed(name, plugin, version)
+            sha256 = hashlib.sha256(content).hexdigest()
+
+            item.update(digest=f'sha256:{sha256}', size=len(content))
+
+            item['annotations'][plugins.TITLE] = name
+            self.blobs[sha256] = content
+
+            if signer:
+                self.signed.add((signer, name, sha256))
+
+        self.manifests[f'{plugin}-{version}'] = manifest
 
     def oras(self, command, cwd, failure):
         if command[0] == 'manifest':
@@ -89,10 +144,14 @@ class Fake(plugins.Registry):
                 key, value = next(rest).split('=', 1)
                 annotations[key] = value
             else:
-                name = item.split(':')[0]
+                name, media = item.split(':')
                 content = Path(cwd, name).read_bytes()
 
-                layers.append(layer(name, hashlib.sha256(content).hexdigest(), len(content)))
+                sha256 = hashlib.sha256(content).hexdigest()
+
+                self.blobs[sha256] = content
+
+                layers.append(layer(name, sha256, len(content), media))
 
         self.manifests[tag] = {'annotations': annotations, 'layers': layers}
 
@@ -153,15 +212,10 @@ class Publication(unittest.TestCase):
         self.assertIn(f'{plugins.CREATED}=2026-11-21T09:30:00Z', command)
         self.assertEqual(pushed.call_args_list[0].args[1], self.dist)
         self.assertEqual(len([item for item in command if item.startswith('krabb-plugin-echo')]), 6)
-        self.assertEqual(pushed.call_args_list[1].args[0][1], f'{REGISTRY}:index')
-        self.assertEqual(len(checked.call_args.args[1]), 7)
+        self.assertEqual(pushed.call_count, 1, 'the Index workflow publishes the index')
+        self.assertEqual(len(checked.call_args.args[1]), 6)
 
         entries = {}
-
-        with mock.patch('builtins.print'):
-            digest = plugins.index(registry)
-
-        self.assertEqual(registry.manifests['index']['layers'][0]['digest'], f'sha256:{digest}')
 
         for tag in ['echo-0.1.0', 'echo-0.2.0', 'tools-0.1.0']:
             plugin, entry = plugins.release(tag, registry.manifests[tag])
@@ -223,20 +277,64 @@ class Publication(unittest.TestCase):
         with self.assertRaisesRegex(plugins.Failure, 'invalid Krabb version: soon'):
             plugins.manifests(self.root)
 
-    def test_the_index_is_rebuilt_from_tags_and_skips_foreign_ones(self):
+    def stale(self, registry):
+        with mock.patch.object(plugins, 'attested', registry.attested):
+            return plugins.stale(registry)
+
+    def seal(self, registry, oras=None, before=None, unlisted=(), now=None):
+        """Writes, signs, and pushes the index, as the Index workflow does. Without UNLISTED, as
+        long after the versions from before there were proofs."""
+
+        path, proof = self.root / 'index.json', self.root / 'proof.json'
+
+        proof.write_text('{"proof": true}')
+
+        # Most tests are about something else than the versions from before there were proofs.
+        listed = {tag: plugins.summary(entry[1]) for tag, manifest in registry.manifests.items()
+                  if tag not in (unlisted or ()) and (entry := plugins.release(tag, manifest))}
+
+        (self.root / 'unsigned.json').write_text(json.dumps(listed))
+
+        if unlisted is None:
+            (self.root / 'unsigned.json').unlink()
+
+        with mock.patch.object(plugins, 'oras', oras or registry.oras), \
+                mock.patch.object(plugins, 'UNSIGNED', self.root / 'unsigned.json'), \
+                mock.patch.object(plugins, 'attested', registry.attested), \
+                mock.patch('builtins.print') as output:
+            plugins.index(registry, path, now)
+
+            registry.signed.add((plugins.INDEX_WORKFLOW, 'index.json', plugins.digest(path)))
+
+            if before:
+                before()
+
+            plugins.seal(registry, path, proof)
+
+        return output
+
+    def test_the_index_comes_from_the_tags_and_skips_foreign_ones(self):
         registry = Fake({'tools-0.1.0': version_manifest('tools', '0.1.0'),
                          'a2a-0.1.0': {'annotations': {plugins.TITLE: 'a2a'}, 'layers': []},
                          'echo-9.9.9': version_manifest('echo', '0.1.0')})
 
-        self.assertTrue(plugins.stale(registry))
+        self.assertTrue(self.stale(registry))
 
-        with mock.patch.object(plugins, 'oras', registry.oras), \
-                mock.patch('builtins.print') as output:
-            digest = plugins.index(registry)
+        output = self.seal(registry)
 
-        self.assertFalse(plugins.stale(registry))
+        self.assertFalse(self.stale(registry))
+
+        layers = registry.manifests['index']['layers']
+
+        # Krabb 0.1 takes the first layer as the index.
+        self.assertEqual([item['mediaType'] for item in layers],
+                         [plugins.INDEX_MEDIA, plugins.PROOF_MEDIA])
+
+        self.assertEqual(layers[0]['digest'],
+                         f"sha256:{plugins.digest(self.root / 'index.json')}")
 
         with mock.patch.object(plugins, 'Registry', return_value=registry), \
+                mock.patch.object(plugins, 'attested', registry.attested), \
                 mock.patch('builtins.print') as stale:
             self.assertEqual(plugins.main(['stale', REGISTRY]), 0)
 
@@ -247,46 +345,253 @@ class Publication(unittest.TestCase):
 
         self.assertEqual(len(warnings), 2)
         self.assertIn('Tag a2a-0.1.0 has no Krabb plugin metadata', warnings[0])
+        output.assert_any_call('[INFO] Wrote the plugin index with 1 plugin version.')
 
-        with mock.patch.object(plugins, 'oras', side_effect=AssertionError), \
-                mock.patch('builtins.print') as output:
-            self.assertEqual(plugins.index(registry), digest)
+        # An index from before it was signed is signed by the next run.
+        layers.pop()
 
-        output.assert_any_call('[INFO] The plugin index is current with 1 plugin version.')
+        self.assertTrue(self.stale(registry))
 
-    def test_the_index_is_rebuilt_until_it_matches_concurrent_changes(self):
+        # Something else beside the index is no proof.
+        layers.append(layer('notes', media='text/plain'))
+
+        self.assertTrue(self.stale(registry))
+
+    def test_everybody_has_to_reach_the_index_and_its_proof(self):
         registry = Fake({'tools-0.1.0': version_manifest('tools', '0.1.0')})
-        pushes = []
 
-        def oras(command, cwd, failure):
-            registry.oras(command, cwd, failure)
-            pushes.append(command[1])
+        with self.assertRaisesRegex(plugins.Failure, 'has no plugin index'):
+            plugins.reachable(registry)
 
-            if len(pushes) == 1:
-                registry.manifests['echo-0.1.0'] = version_manifest('echo', '0.1.0')
+        self.seal(registry)
 
-        with mock.patch.object(plugins, 'oras', oras), mock.patch('builtins.print'):
-            digest = plugins.index(registry)
+        with mock.patch.object(plugins, 'pullable', return_value=True) as checked:
+            plugins.reachable(registry)
 
-        self.assertEqual(len(pushes), 2)
-        self.assertEqual(plugins.document(registry)[1], digest)
+        self.assertEqual(checked.call_args.args[1], [
+            plugins.digest(self.root / 'index.json'), plugins.digest(self.root / 'proof.json')])
 
-        changes = []
+        with mock.patch.object(plugins, 'pullable', return_value=False), \
+                self.assertRaisesRegex(plugins.Failure, 'Make the package public'):
+            plugins.reachable(registry)
 
-        def unstable(command, cwd, failure):
-            registry.oras(command, cwd, failure)
-            changes.append(command[1])
+    def test_a_withdrawal_arrives_although_something_changes_while_it_is_signed(self):
+        registry = Fake({'tools-0.1.0': version_manifest('tools', '0.1.0', 'Broken.')})
 
-            registry.manifests[f'echo-1.{len(changes)}.0'] = version_manifest(
-                'echo', f'1.{len(changes)}.0')
+        def published():
+            registry.manifests['echo-0.1.0'] = version_manifest('echo', '0.1.0')
 
-        registry.manifests['echo-0.9.0'] = version_manifest('echo', '0.9.0')
+        self.seal(registry, before=published)
 
-        with mock.patch.object(plugins, 'oras', unstable), mock.patch('builtins.print'), \
-                self.assertRaisesRegex(plugins.Failure, 'kept changing'):
-            plugins.index(registry)
+        self.assertIn(b'Broken.', (self.root / 'index.json').read_bytes())
+        self.assertIn('index', registry.manifests)
+        self.assertTrue(self.stale(registry))
 
-        self.assertEqual(len(changes), 5)
+    def test_a_new_version_needs_a_proof_of_its_own(self):
+        registry = Fake()
+
+        registry.add('tools', '0.1.0', signer=None)
+        self.seal(registry)
+
+        # From now on, the signed index vouches for it, and nobody has to.
+        registry.add('echo', '0.1.0')
+        self.seal(registry, unlisted=['tools-0.1.0', 'echo-0.1.0'])
+
+        index = json.loads((self.root / 'index.json').read_text())
+
+        self.assertEqual(sorted(index['plugins']), ['echo', 'tools'])
+
+        # Neither the proof of another workflow counts, nor none at all.
+        for signer in [None, plugins.INDEX_WORKFLOW, 'package.yml']:
+            registry.add('evil', '0.1.0', signer=signer)
+
+            with self.subTest(signer=signer), \
+                    self.assertRaisesRegex(plugins.Failure, 'who built krabb-plugin-evil-v0.1.0-'):
+                self.seal(registry, unlisted=['evil-0.1.0'])
+
+        # Neither does the proof of another plugin, or of an older version.
+        evil = registry.manifests.pop('evil-0.1.0')
+        own = registry.manifests['echo-0.1.0']['layers']
+
+        for item, other in zip(evil['layers'], own):
+            item.update(digest=other['digest'], size=other['size'])
+
+        registry.manifests['evil-0.1.0'] = evil
+
+        with self.assertRaisesRegex(plugins.Failure, 'who built krabb-plugin-evil-v0.1.0-'):
+            self.seal(registry, unlisted=['evil-0.1.0'])
+
+    def test_a_signed_version_only_gets_withdrawn_or_a_newer_protocol(self):
+        registry = Fake()
+
+        registry.add('echo', '0.1.0')
+        self.seal(registry)
+
+        annotations = registry.manifests['echo-0.1.0']['annotations']
+        before = dict(annotations)
+
+        for key, value, name in [(plugins.PERMISSIONS, '[]', 'permissions'),
+                                 (plugins.KRABB, '9.0.0', 'krabb'),
+                                 (plugins.PROTOCOL, '0.0', 'protocol'),
+                                 (plugins.CREATED, '2020-01-01T00:00:00Z', 'released')]:
+            annotations[key] = value
+
+            with self.subTest(name=name), \
+                    self.assertRaisesRegex(plugins.Failure, f'has another `{name}`'):
+                self.seal(registry)
+
+            annotations.clear()
+            annotations.update(before)
+
+        annotations.update({plugins.PROTOCOL: '0.2', plugins.WITHDRAWN: 'Broken.'})
+        self.seal(registry)
+
+        # What is withdrawn does not come back.
+        del annotations[plugins.WITHDRAWN]
+
+        with self.assertRaisesRegex(plugins.Failure, 'has another `yanked`'):
+            self.seal(registry)
+
+        annotations[plugins.WITHDRAWN] = 'Broken.'
+        layers = registry.manifests['echo-0.1.0']['layers']
+
+        layers[0]['digest'] = layers[1]['digest']
+
+        with self.assertRaisesRegex(plugins.Failure, 'has another `artifacts`'):
+            self.seal(registry)
+
+    def test_an_index_that_we_did_not_sign_vouches_for_nothing(self):
+        registry = Fake()
+
+        registry.add('echo', '0.1.0', signer=None)
+        self.seal(registry)
+
+        self.assertFalse(self.stale(registry))
+
+        # Somebody writes an index of their own with a proof beside it, or GitHub is down.
+        registry.signed.clear()
+
+        with self.assertRaisesRegex(plugins.Failure, 'proof of the plugin index .* does not hold'):
+            self.stale(registry)
+
+        with self.assertRaisesRegex(plugins.Failure, 'proof of the plugin index .* does not hold'):
+            self.seal(registry)
+
+        # Without any, only the list from before there were proofs is left, and later nothing.
+        del registry.manifests['index']
+
+        with self.assertRaisesRegex(plugins.Failure, 'Nobody can say who built'):
+            self.seal(registry, unlisted=['echo-0.1.0'])
+
+        with self.assertRaisesRegex(plugins.Failure, 'no signed index before this one'):
+            self.seal(registry, unlisted=None)
+
+    def test_a_signed_version_cannot_go_and_come_back(self):
+        registry = Fake()
+
+        registry.add('echo', '0.1.0')
+        registry.add('tools', '0.1.0', withdrawn='Broken.')
+        self.seal(registry)
+        self.seal(registry, unlisted=None)
+
+        tools = registry.manifests.pop('tools-0.1.0')
+
+        with self.assertRaisesRegex(plugins.Failure, 'no longer has 1 .* such as tools 0.1.0'):
+            self.seal(registry, unlisted=None)
+
+        # Broken words make it somebody else's tag, which is the same.
+        tools['annotations'][plugins.PROTOCOL] = 'one'
+        registry.manifests['tools-0.1.0'] = tools
+
+        with self.assertRaisesRegex(plugins.Failure, 'no longer has 1 .* such as tools 0.1.0'):
+            self.seal(registry, unlisted=None)
+
+    def test_a_new_version_is_described_by_its_own_manifest(self):
+        for key, value in [(plugins.PERMISSIONS, '[]'), (plugins.SECRETS, '["KEY"]'),
+                           (plugins.PROTOCOL, '0.0'), (plugins.KRABB, '9.0.0')]:
+            registry = Fake()
+
+            registry.add('echo', '0.1.0')
+
+            registry.manifests['echo-0.1.0']['annotations'][key] = value
+
+            with self.subTest(key=key), \
+                    self.assertRaisesRegex(plugins.Failure, 'another .* than its manifest'):
+                self.seal(registry, unlisted=['echo-0.1.0'])
+
+        # Protocol can have corrected it before the index had it.
+        registry = Fake()
+
+        registry.add('echo', '0.1.0', protocol='0.2')
+        self.seal(registry, unlisted=['echo-0.1.0'])
+
+        path = self.root / 'broken.tar.gz'
+        whole = packed(path.name, 'echo', '0.1.0')
+
+        for content in [b'no archive', whole[:40], whole.replace(whole[20:30], b'x' * 10)]:
+            path.write_bytes(content)
+
+            with self.assertRaisesRegex(plugins.Failure, 'broken.tar.gz has no readable manifest'):
+                plugins.declared(path)
+
+    def test_each_index_is_newer_than_the_one_before(self):
+        registry = Fake({'tools-0.1.0': version_manifest('tools', '0.1.0')})
+        signed = []
+
+        for day in [1, 2]:
+            now = plugins.datetime.datetime(2027, 1, day, tzinfo=plugins.datetime.timezone.utc)
+
+            self.seal(registry, now=now)
+            signed.append(json.loads((self.root / 'index.json').read_text())['signed'])
+
+        self.assertEqual(signed[1] - signed[0], 24 * 60 * 60)
+
+    def test_only_the_name_that_was_signed_counts(self):
+        path = self.root / 'archive.tar.gz'
+        registry = Fake()
+
+        path.write_bytes(b'content')
+
+        def answer(subjects, status=0):
+            found = [{'verificationResult': {'statement': {'subject': subjects}}}]
+
+            return mock.Mock(returncode=status, stdout=json.dumps(found), stderr='no')
+
+        ours = {'name': 'ours.tar.gz', 'digest': {'sha256': plugins.digest(path)}}
+        other = {'name': 'other.tar.gz', 'digest': {'sha256': '0' * 64}}
+
+        with mock.patch.object(plugins.subprocess, 'run', return_value=answer([other, ours])) \
+                as run:
+            names = plugins.attested(registry, path, plugins.PUBLISH_WORKFLOW)
+
+        self.assertEqual(names, ['ours.tar.gz'])
+
+        command = run.call_args.args[0]
+
+        self.assertIn('--deny-self-hosted-runners', command)
+        self.assertEqual(command[command.index('--source-ref') + 1], 'refs/heads/main')
+        self.assertEqual(command[command.index('--repo') + 1], 'krabblab/krabb')
+
+        self.assertEqual(
+            command[command.index('--cert-identity') + 1],
+            'https://github.com/krabblab/krabb/.github/workflows/publish.yml@refs/heads/main')
+
+        with mock.patch.object(plugins.subprocess, 'run', return_value=answer([ours], 1)), \
+                mock.patch('builtins.print'):
+            self.assertEqual(plugins.attested(registry, path, plugins.PUBLISH_WORKFLOW), [])
+
+        with mock.patch.object(plugins.subprocess, 'run', return_value=answer([{}])), \
+                self.assertRaisesRegex(plugins.Failure, 'gh answered something else'):
+            plugins.attested(registry, path, plugins.PUBLISH_WORKFLOW)
+
+    def test_the_versions_from_before_proofs_are_listed(self):
+        listed = json.loads(plugins.UNSIGNED.read_text())
+
+        self.assertTrue(listed)
+
+        for tag, checksum in listed.items():
+            self.assertRegex(tag, r'^[a-z0-9-]+-0\.[0-9]+\.[0-9]+')
+            self.assertRegex(checksum, r'^[0-9a-f]{64}$')
 
     def test_publication_stops_on_unusable_versions(self):
         registry = Fake()
@@ -306,8 +611,6 @@ class Publication(unittest.TestCase):
 
         with self.assertRaisesRegex(plugins.Failure, 'Make the package public'):
             self.publish(registry, pullable=False)
-
-        self.assertIn('index', registry.manifests)
 
         failed = mock.Mock(return_value=mock.Mock(returncode=1, stderr='denied'))
 
@@ -377,7 +680,6 @@ class Publication(unittest.TestCase):
 
         # A newer protocol is never lowered.
         self.assertEqual(registry.manifests['echo-0.4.0']['annotations'][plugins.PROTOCOL], '0.4')
-        self.assertIn('index', registry.manifests)
 
         with self.assertRaisesRegex(plugins.Failure, 'Give a full 40-character commit'):
             plugins.protocol(REGISTRY, 'a' * 12, '0.3')
@@ -391,7 +693,7 @@ class Publication(unittest.TestCase):
         with self.assertRaisesRegex(plugins.Failure, 'Cannot read Protocol::CURRENT'):
             plugins.manifests(self.root)
 
-    def test_withdrawal_annotates_the_version_and_rebuilds_the_index(self):
+    def test_withdrawal_annotates_the_version(self):
         registry = Fake({'echo-0.1.0': version_manifest('echo', '0.1.0')})
 
         def withdraw(*arguments):
@@ -405,7 +707,7 @@ class Publication(unittest.TestCase):
         annotations = registry.manifests['echo-0.1.0']['annotations']
 
         self.assertEqual(annotations[plugins.WITHDRAWN], 'Crashes on start.')
-        self.assertIn('index', registry.manifests)
+        self.assertTrue(self.stale(registry))
 
         with self.assertRaisesRegex(plugins.Failure, 'echo 0.2.0 is not published'):
             withdraw('echo', '0.2.0', 'Broken.')

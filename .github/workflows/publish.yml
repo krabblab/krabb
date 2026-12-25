@@ -46,10 +46,9 @@ permissions:
 
 jobs:
 
-  # The index is rebuilt after each publication, and on its own when Plan found it stale.
   plugins:
     name: Plugins
-    if: inputs.plugins != '' || inputs.index
+    if: inputs.plugins != ''
     runs-on: ubuntu-latest
 
     permissions:
@@ -59,14 +58,21 @@ jobs:
       packages: write
 
     steps:
+      # Any branch, and any other repository, can call this file at main. The proof would still
+      # name main, so nothing is signed for a run that did not start there.
+      - name: Require Main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Only a run from main may sign, not one from ${GITHUB_REF_NAME}."
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
         with:
           persist-credentials: false
 
-      - if: inputs.plugins != ''
-        name: Download Archives
+      - name: Download Archives
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
 
         with:
@@ -76,9 +82,8 @@ jobs:
 
       # GitHub signs which workflow and commit built each archive, without a key to keep. It runs
       # first, so no plugin is published without its provenance.
-      - if: inputs.plugins != ''
-        name: Attest The Plugins
-        uses: actions/attest@v4
+      - name: Attest The Plugins
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
 
         with:
           subject-path: dist/krabb-plugin-*
@@ -92,21 +97,37 @@ jobs:
 
         run: printf '%s' "$GITHUB_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
-      - name: Publish Plugins And The Index
+      - name: Publish The Plugins
         env:
           KRABB_REGISTRY_TOKEN: ${{ github.token }}
           KRABB_REGISTRY_USER: ${{ github.actor }}
 
         run: |
           set -euo pipefail
-          mkdir -p dist
           python3 krabb-scripts/plugins.py publish dist \
             "ghcr.io/${GITHUB_REPOSITORY,,}/plugins" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
 
+  # The index is rebuilt and signed after each publication, and on its own when Plan found it
+  # stale.
+  index:
+    name: Index
+    needs: plugins
+    if: >-
+      ${{ !cancelled() && needs.plugins.result != 'failure' &&
+          (inputs.plugins != '' || inputs.index) }}
+
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+      packages: write
+
+    uses: ./.github/workflows/index.yml
+
   krabb:
     name: Krabb
-    needs: plugins
-    if: ${{ !cancelled() && inputs.release && needs.plugins.result != 'failure' }}
+    needs: [plugins, index]
+    if: ${{ !cancelled() && inputs.release && !contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-latest
 
     permissions:
@@ -115,6 +136,14 @@ jobs:
       id-token: write
 
     steps:
+      # Any branch, and any other repository, can call this file at main. The proof would still
+      # name main, so nothing is signed for a run that did not start there.
+      - name: Require Main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Only a run from main may sign, not one from ${GITHUB_REF_NAME}."
+          exit 1
+
       - name: Download Release Notes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
 
@@ -184,15 +213,29 @@ jobs:
           mv packages/* release/
           (cd release && sha256sum --check --strict SHA256SUMS)
 
-      - name: Attest The Release
-        uses: actions/attest@v4
+      # The path of this file and the branch it runs from stand in the proof, and every Krabb
+      # out there accepts only these. See Provenance in krabb-handbook/release.md before moving it.
+      - id: proof
+        name: Attest The Release
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
 
         with:
           subject-path: release/*
 
+      # Beside the files, so checking one needs no account, no other server, and no limit.
+      - name: Attach The Proof
+        env:
+          KRABB_PROOF: ${{ steps.proof.outputs.bundle-path }}
+          KRABB_VERSION: ${{ inputs.version }}
+
+        run: |
+          set -euo pipefail
+          test -s "$KRABB_PROOF"
+          cp "$KRABB_PROOF" "release/krabb-v$KRABB_VERSION.sigstore.json"
+
       # Ties the inventory to the archives it describes.
       - name: Attest The Dependency Inventory
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
 
         with:
           subject-path: |

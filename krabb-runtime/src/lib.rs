@@ -114,6 +114,7 @@ mod personality;
 mod plugins;
 mod process;
 mod progress;
+mod provenance;
 mod purge;
 mod recovery;
 #[cfg(test)]
