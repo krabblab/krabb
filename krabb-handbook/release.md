@@ -352,8 +352,8 @@ Set `KRABB_RELEASE_BASE` to a `file://` folder holding the archives and `SHA256S
 installers reject other release-base schemes.
 
 `krabb update` also wants the proof of origin in that folder, `krabb-vX.Y.Z.sigstore.json`, and an
-installer the release on its list. Set `KRABB_UNVERIFIED=1` for archives that nobody signed. It counts for `file://` folders only, and
-Krabb logs that it checked nothing.
+installer wants the release on its list. Set `KRABB_UNVERIFIED=1` for archives that nobody signed.
+It counts for `file://` folders only, and Krabb logs that it checked nothing.
 
 ## Packaging
 
