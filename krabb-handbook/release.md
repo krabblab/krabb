@@ -215,9 +215,20 @@ The address alone proves nothing. Any branch, and any repository, can call a wor
 that did not start on `main`, and whoever checks a proof also compares the numbers of the
 repository and its owner, and the branch the run started from.
 
-A signed index only says what the registry had, and whoever can write packages can add a tag
-there. Before Krabb relies on the index, that workflow has to take only archives with a proof of
-their own.
+### What Goes Into The Index
+
+Whoever can write packages can add a tag to the registry, so a tag alone is not enough. The Index
+workflow takes a version only when one of these holds, and otherwise fails and names it:
+
+- The last index that the workflow signed has it. Then only its withdrawal and a newer protocol
+  may differ, and a withdrawn version stays withdrawn.
+- Publish signed each of its archives, under the name of that plugin, version, and target.
+- `krabb-scripts/unsigned.json` lists the checksum of its archives. These are the versions from
+  before there were proofs. Never add one: from the first signed index on, that index vouches for
+  them, and the file can go.
+
+A failure means that somebody pushed a version we did not build, or changed one. Find out who
+before deleting its tag, since the registry keeps no other trace.
 
 > [!WARNING]
 > Krabb is to accept only files signed under these addresses. After that, renaming one of the
@@ -235,7 +246,7 @@ Plugins have no tags or GitHub Releases. The Release workflow:
    Publication refuses a plugin whose manifest and `Cargo.toml` versions differ.
 3. Confirms that anonymous clients can download them.
 4. Rebuilds the [plugin index](plugins.md#official-plugin-index) from the registry's version
-   tags, signs it, and pushes it with its proof as the `index` tag when it changed.
+   tags, checks [where each came from](#what-goes-into-the-index), signs it, and pushes it with its proof as the `index` tag when it changed.
 
 A failed run leaves nothing half recorded: the next run publishes what is missing and
 rebuilds and signs the index again.

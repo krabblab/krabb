@@ -991,6 +991,7 @@ host.
 {
   "schema": 1,
   "registry": "ghcr.io/krabblab/krabb/plugins",
+  "signed": 1798182000,
   "plugins": {
     "telegram": [
       {
@@ -1008,6 +1009,17 @@ host.
   }
 }
 ```
+
+#### Proof Of Origin
+
+- The official index counts only with the proof beside it that Krabb's Index workflow made it on
+  `main`. That workflow signs no archive that Publish did not sign, so the digests in the index
+  stand for our own builds.
+- `signed` is the time it was made. Krabb uses no index older than its last one, since an old one
+  could hide a withdrawal. A new installation has no last one to compare with.
+- When an index does not count, Krabb says why and uses the last one that did.
+- An index from `KRABB_PLUGIN_INDEX` and plugins from elsewhere have no such proof. Krabb logs
+  when it uses another index, and whoever sets it answers for it.
 
 #### Downloads
 

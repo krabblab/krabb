@@ -2,11 +2,7 @@ use std::{fs, path::PathBuf};
 
 use super::*;
 
-/// The made-up Sigstore of the library that checks.
-#[path = "../../../../krabb-libs/proof/tests/authority/mod.rs"]
-mod authority;
-
-use authority::{Authority, Run, hex, sha256};
+use crate::provenance::authority::{Authority, Run, hex, sha256};
 use time::{Duration, OffsetDateTime};
 
 const NAME: &str = "krabb-v0.2.0-aarch64-apple-darwin.tar.gz";

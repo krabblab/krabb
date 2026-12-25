@@ -94,6 +94,7 @@ class Fake(plugins.Registry):
             sha256 = hashlib.sha256(content).hexdigest()
 
             item.update(digest=f'sha256:{sha256}', size=len(content))
+
             item['annotations'][plugins.TITLE] = name
             self.blobs[sha256] = content
 
@@ -125,6 +126,7 @@ class Fake(plugins.Registry):
                 sha256 = hashlib.sha256(content).hexdigest()
 
                 self.blobs[sha256] = content
+
                 layers.append(layer(name, sha256, len(content), media))
 
         self.manifests[tag] = {'annotations': annotations, 'layers': layers}

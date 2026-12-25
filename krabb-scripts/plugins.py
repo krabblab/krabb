@@ -837,6 +837,7 @@ def index(registry, out, now=None):
     out.write_text(json.dumps(value, indent=2) + '\n')
 
     count = sum(len(entries) for entries in value['plugins'].values())
+
     print(f'[INFO] Wrote the plugin index with {versions(count)}.')
 
 

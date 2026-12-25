@@ -5,6 +5,8 @@
 //! archive, and CI rebuilds it from that repository's version tags after each publication.
 //! Archives are blobs addressed by their digest, so each download is verified by
 //! construction and published versions are immutable.
+//!
+//! The official index has a proof of origin beside it, and counts only with that.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
@@ -18,6 +20,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 const INDEX: &str = "ghcr.io/krabblab/krabb/plugins:index";
 const INDEX_MEDIA: &str = "application/vnd.krabb.plugin-index.v1+json";
+const PROOF_MEDIA: &str = "application/vnd.dev.sigstore.bundle.v0.3+json";
 const OCI_MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 const INDEX_LIMIT: u64 = 4 * 1024 * 1024;
 const MANIFEST_LIMIT: u64 = 64 * 1024;
@@ -25,6 +28,8 @@ const TOKEN_LIMIT: u64 = 64 * 1024;
 const SCHEMA: u32 = 1;
 const SCHEME: &str = "index:";
 const CACHE: &str = "cache/plugin-index";
+/// The official index has another name than in 0.1, whose copy nobody has checked.
+const SIGNED_CACHE: &str = "cache/plugin-index-signed.json";
 const FRESH: Duration = Duration::from_secs(60);
 
 /// The last outcome per process, so commands touching many plugins load the index once.
@@ -225,10 +230,13 @@ pub(crate) fn load_from(home: &Path, location: &str) -> Result<Arc<Index>, Error
 
 fn refresh(home: &Path, location: &str) -> Result<Arc<Index>, Error> {
     let cache = cache(home, location);
+    let last = krabb_file::load(&cache, INDEX_LIMIT).ok().flatten();
 
     let error: Error = match fetch(location) {
-        Ok(bytes) => match parse_index(&bytes, false) {
+        Ok(found) => match counted(location, &found, last.as_deref()) {
             Ok(index) => {
+                let Found { index: bytes, .. } = found;
+
                 if let Err(error) = krabb_file::save(&cache, &bytes) {
                     debug!(error = %error, "The plugin index could not be cached.");
                 }
@@ -247,16 +255,33 @@ fn refresh(home: &Path, location: &str) -> Result<Arc<Index>, Error> {
         .into(),
     };
 
-    match krabb_file::load(&cache, INDEX_LIMIT).ok().flatten() {
+    match last {
         Some(bytes) => stale(&bytes, error),
         None => Err(error),
     }
 }
 
+/// The index in FOUND, when it may decide what runs here.
+fn counted(location: &str, found: &Found, last: Option<&[u8]>) -> Result<Index, Error> {
+    if location == INDEX {
+        seal::check(&found.index, found.proof.as_deref(), last)?;
+    } else {
+        warn!(location, "Used a plugin index of its own, so Krabb did not check who made it.");
+    }
+
+    parse_index(&found.index, false)
+}
+
+/// An index document, and the proof of who made it when the registry has one.
+struct Found {
+    index: Vec<u8>,
+    proof: Option<Vec<u8>>,
+}
+
 /// Downloads the index document from an OCI reference or an https:// URL.
-fn fetch(location: &str) -> Result<Vec<u8>, Error> {
+fn fetch(location: &str) -> Result<Found, Error> {
     let Some((host, repository, tag)) = reference(location) else {
-        return download_bounded(location, INDEX_LIMIT);
+        return Ok(Found { index: download_bounded(location, INDEX_LIMIT)?, proof: None });
     };
 
     let session = temp("krabb-registry")?;
@@ -276,22 +301,29 @@ fn fetch(location: &str) -> Result<Vec<u8>, Error> {
             MANIFEST_LIMIT,
         )?;
 
-        let digest = layer(&read_bounded(&manifest, MANIFEST_LIMIT)?)?;
+        let blob = |digest: &str, limit: u64| {
+            download_with(
+                &format!("https://{host}/v2/{repository}/blobs/sha256:{digest}"),
+                &document,
+                Some(&headers),
+                limit,
+            )?;
 
-        download_with(
-            &format!("https://{host}/v2/{repository}/blobs/sha256:{digest}"),
-            &document,
-            Some(&headers),
-            INDEX_LIMIT,
-        )?;
+            let bytes = read_bounded(&document, limit)?;
 
-        let bytes = read_bounded(&document, INDEX_LIMIT)?;
+            if crate::digest::sha256(&bytes) != digest {
+                return Err(Error::from("The plugin index does not match its registry digest."));
+            }
 
-        if crate::digest::sha256(&bytes) != digest {
-            return Err("The plugin index does not match its registry digest.".into());
-        }
+            Ok(bytes)
+        };
 
-        Ok(bytes)
+        let (index, proof) = layers(&read_bounded(&manifest, MANIFEST_LIMIT)?)?;
+
+        Ok(Found {
+            index: blob(&index, INDEX_LIMIT)?,
+            proof: proof.map(|digest| blob(&digest, krabb_proof::MAX_BYTES as u64)).transpose()?,
+        })
     });
 
     let _ = std::fs::remove_dir_all(&session);
@@ -299,19 +331,24 @@ fn fetch(location: &str) -> Result<Vec<u8>, Error> {
     result
 }
 
-/// The digest of the index document an index manifest points to.
-fn layer(manifest: &[u8]) -> Result<String, Error> {
+/// The digests of the index document that an index manifest points to, and of its proof if any.
+fn layers(manifest: &[u8]) -> Result<(String, Option<String>), Error> {
     let value: Value = serde_json::from_slice(manifest)
         .map_err(|_| "The plugin registry returned an invalid index manifest.")?;
 
-    let layer = &value["layers"][0];
+    let digest = |at: usize, media: &str| {
+        let layer = &value["layers"][at];
 
-    layer["digest"]
-        .as_str()
-        .and_then(|digest| digest.strip_prefix("sha256:"))
-        .filter(|digest| hex_digest(digest) && layer["mediaType"] == INDEX_MEDIA)
-        .map(str::to_owned)
-        .ok_or_else(|| "The plugin registry has no index document.".into())
+        layer["digest"]
+            .as_str()
+            .and_then(|digest| digest.strip_prefix("sha256:"))
+            .filter(|digest| hex_digest(digest) && layer["mediaType"] == media)
+            .map(str::to_owned)
+    };
+
+    let index = digest(0, INDEX_MEDIA).ok_or("The plugin registry has no index document.")?;
+
+    Ok((index, digest(1, PROOF_MEDIA)))
 }
 
 /// Splits `host/repository:tag` into its parts when each part is valid.
@@ -343,7 +380,7 @@ fn stale(bytes: &[u8], error: Error) -> Result<Arc<Index>, Error> {
 /// The offline copy of one index location, so another index is never used in its place.
 fn cache(home: &Path, location: &str) -> PathBuf {
     if location == INDEX {
-        return crate::home::at(home, &format!("{CACHE}.json"));
+        return crate::home::at(home, SIGNED_CACHE);
     }
 
     crate::home::at(home, &format!("{CACHE}-{}.json", &crate::digest::sha256(location)[..16]))
@@ -875,6 +912,8 @@ fn history<'a>(
         })
         .collect())
 }
+
+mod seal;
 
 #[cfg(test)]
 mod tests;
