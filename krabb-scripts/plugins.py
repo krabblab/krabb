@@ -25,8 +25,8 @@ local DIST TARGET OUT REGISTRY
 
 index REGISTRY OUT
     Write the index the tags in REGISTRY make to OUT, for the Index workflow to sign. Fails when
-    a version has archives that the last signed index does not have and that Publish did not sign,
-    or when a signed version changed. Needs `gh`, signed in.
+    a version is neither in the last signed index nor signed by Publish, or when a signed version
+    changed or is gone. Needs `gh`, signed in.
 
 seal REGISTRY INDEX PROOF
     Push the signed INDEX with its PROOF.
@@ -60,11 +60,13 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -80,9 +82,9 @@ PUBLISH_WORKFLOW = 'publish.yml'
 INDEX_WORKFLOW = 'index.yml'
 BRANCH = 'refs/heads/main'
 
-# The versions from before there were proofs, each with one checksum of all its archives. Once
-# Publish signs, a new entry would be a way around the proofs. The first signed index has them all,
-# so the file can go after that.
+# The versions from before there were proofs, each with one checksum of its entry. Once Publish
+# signs, a new one would be a way around the proofs. The first signed index has them all, so the
+# file goes after that, and from then on every index needs the one before.
 UNSIGNED = ROOT / 'krabb-scripts/unsigned.json'
 OCI_MANIFEST = 'application/vnd.oci.image.manifest.v1+json'
 ARCHIVE_LIMIT = 64 * 1024 * 1024
@@ -540,7 +542,8 @@ def attested(registry, path, workflow, bundle=None):
 
 
 def last(registry):
-    """The published index when the Index workflow signed it, else None."""
+    """The published index, or None when there is none with a proof. Fails when the proof is not
+    from the Index workflow, or when nobody can tell."""
 
     layers = (registry.manifest(INDEX_TAG) or {}).get('layers') or []
 
@@ -552,23 +555,60 @@ def last(registry):
 
         for item, file in zip(layers, [path, proof]):
             if item['size'] > DOCUMENT_LIMIT:
-                return None
+                raise Failure(f'The plugin index of {registry.reference} is too large.')
 
             registry.archive(item['digest'].removeprefix('sha256:'), item['size'], file)
 
         if path.name not in attested(registry, path, INDEX_WORKFLOW, proof):
-            return None
+            raise Failure(
+                f'The proof of the plugin index of {registry.reference} does not hold. When '
+                'GitHub works, somebody else pushed that index, so find out who, and push the '
+                'last good one again.'
+            )
 
         return json.loads(path.read_bytes())
 
 
 def summary(entry):
-    """One checksum of all archives of a version."""
+    """One checksum of all that an entry says, except whether it is withdrawn."""
 
-    lines = [f"{target} {artifact['sha256']}\n"
-             for target, artifact in sorted(entry['artifacts'].items())]
+    lasting = {key: value for key, value in entry.items() if key != 'yanked'}
 
-    return hashlib.sha256(''.join(lines).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(lasting, sort_keys=True).encode()).hexdigest()
+
+
+def declared(path):
+    """What the manifest inside the plugin archive at PATH says for the index."""
+
+    name = 'krabb-plugin.toml'
+
+    try:
+        if path.suffix == '.zip':
+            with zipfile.ZipFile(path) as archive:
+                found = [item for item in archive.infolist() if Path(item.filename).name == name]
+                text = archive.open(found[0]).read(DOCUMENT_LIMIT)
+        else:
+            with tarfile.open(path) as archive:
+                found = [item for item in archive if item.isfile() and Path(item.name).name == name]
+                text = archive.extractfile(found[0]).read(DOCUMENT_LIMIT)
+
+        manifest = tomllib.loads(text.decode())
+        protocol = manifest['protocol']
+
+        entry = {
+            'version': manifest['version'],
+            'protocol': {'major': int(protocol['major']), 'minor': int(protocol['minor'])},
+            'permissions': list(manifest.get('permissions', [])),
+            'secrets': list(manifest.get('secrets', [])),
+        }
+    except (IndexError, KeyError, OSError, ValueError, tarfile.TarError,
+            zipfile.BadZipFile) as error:
+        raise Failure(f'{path.name} has no readable manifest: {error!r}.') from error
+
+    if 'krabb' in manifest:
+        entry['krabb'] = str(manifest['krabb'])
+
+    return entry
 
 
 def changed(before, after):
@@ -616,14 +656,33 @@ def prove(registry, plugin, entry):
                     'new index. Look at who pushed it, and delete its version when it is not ours.'
                 )
 
+            # Whoever can write to the registry can change what it says beside the archive.
+            said = declared(path)
+
+            if said != {key: entry[key] for key in sorted(said.keys() | {'krabb'}) if key in entry}:
+                raise Failure(
+                    f'The registry describes {name} differently than its manifest, so there is no '
+                    'new index.'
+                )
+
 
 def check(registry, value, signed, unsigned):
     """Fails unless each version in the index VALUE is one that SIGNED, the last index, has, one
     of UNSIGNED, or one that Publish signed."""
 
-    known = {(plugin, entry['version']): entry
-             for plugin, entries in ((signed or {}).get('plugins') or {}).items()
-             for entry in entries}
+    if signed is None and unsigned is None:
+        raise Failure('There is no signed index before this one, so push the last one again.')
+
+    known, found = [{(plugin, entry['version']): entry
+                     for plugin, entries in index['plugins'].items() for entry in entries}
+                    for index in [signed or {'plugins': {}}, value]]
+
+    # It could come back later as a new one, and no longer withdrawn.
+    if gone := sorted(known.keys() - found.keys()):
+        raise Failure(
+            f'The registry no longer has {len(gone)} signed version(s), such as '
+            f'{" ".join(gone[0])}, so there is no new index. Published versions never go away.'
+        )
 
     for plugin, entries in value['plugins'].items():
         for entry in entries:
@@ -635,7 +694,7 @@ def check(registry, value, signed, unsigned):
                         f'Plugin {plugin} {version} has another `{key}` than the signed index '
                         'says, so there is no new index. Published versions never change.'
                     )
-            elif summary(entry) != unsigned.get(f'{plugin}-{version}'):
+            elif summary(entry) != (unsigned or {}).get(f'{plugin}-{version}'):
                 prove(registry, plugin, entry)
 
 
@@ -828,7 +887,9 @@ def index(registry, out, now=None):
     value, foreign = collected(registry)
 
     leftover(foreign)
-    check(registry, value, last(registry), json.loads(UNSIGNED.read_text()))
+
+    check(registry, value, last(registry),
+          json.loads(UNSIGNED.read_text()) if UNSIGNED.is_file() else None)
 
     # Krabb goes only forward by it, so nobody can offer an old index as the newest one. A time
     # rises by itself, whatever somebody left in the registry.

@@ -222,13 +222,21 @@ workflow takes a version only when one of these holds, and otherwise fails and n
 
 - The last index that the workflow signed has it. Then only its withdrawal and a newer protocol
   may differ, and a withdrawn version stays withdrawn.
-- Publish signed each of its archives, under the name of that plugin, version, and target.
-- `krabb-scripts/unsigned.json` lists the checksum of its archives. These are the versions from
-  before there were proofs. Never add one: from the first signed index on, that index vouches for
-  them, and the file can go.
+- Publish signed each of its archives, under the name of that plugin, version, and target, and the
+  manifest inside says the same as the registry.
+- `krabb-scripts/unsigned.json` lists the checksum of its entry. These are the versions from
+  before there were proofs, and the first signed index vouches for them from then on. Delete the
+  file after it, and never add a version before that.
 
-A failure means that somebody pushed a version we did not build, or changed one. Find out who
-before deleting its tag, since the registry keeps no other trace.
+It also fails when a version from the last index is gone, or when the proof of that index does not
+hold. Without `unsigned.json` it always needs an index before the new one, so a fork that starts
+its own needs the file with `{}`.
+
+A failure means that GitHub was down, or that somebody pushed or changed what we did not build. Find
+out who before deleting a tag, since the registry keeps no other trace.
+
+Whoever can write packages can still withdraw a version of ours, and undo that with an older index
+of ours. They cannot get anything to people that we did not build.
 
 > [!WARNING]
 > Krabb is to accept only files signed under these addresses. After that, renaming one of the
