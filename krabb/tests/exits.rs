@@ -118,3 +118,64 @@ fn doctor_names_what_is_wrong_with_a_client_that_lacks_a_token() {
 
     let _ = std::fs::remove_dir_all(home);
 }
+
+/// Unit tests make releases that nobody signed, so only this one sees that `krabb update` asks.
+#[test]
+fn an_update_without_a_proof_of_origin_changes_nothing() {
+    let home = std::env::temp_dir().join(format!("krabb-origin-{}", std::process::id()));
+    let release = home.join("release");
+
+    std::fs::create_dir_all(&release).unwrap();
+
+    let mut sums = String::new();
+
+    for (system, extension) in
+        [("unknown-linux-gnu", "tar.gz"), ("apple-darwin", "tar.gz"), ("pc-windows-msvc", "zip")]
+    {
+        for processor in ["x86_64", "aarch64"] {
+            let name = format!("krabb-v0.9.0-{processor}-{system}.{extension}");
+
+            sums.push_str(&format!("{}  {name}\n", "0".repeat(64)));
+            std::fs::write(release.join(name), "not from us").unwrap();
+        }
+    }
+
+    std::fs::write(release.join("SHA256SUMS"), sums).unwrap();
+
+    let update = |unverified: &str| {
+        let path = release.display().to_string().replace('\\', "/");
+
+        let output = Command::new(env!("CARGO_BIN_EXE_krabb"))
+            .args(["update", "0.9.0", "--yes"])
+            .env("KRABB_HOME", &home)
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join("xdg"))
+            .env("KRABB_RELEASE_BASE", format!("file:///{}", path.trim_start_matches('/')))
+            .env("KRABB_UNVERIFIED", unverified)
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+
+        assert_eq!(output.status.code(), Some(1));
+
+        String::from_utf8(output.stderr).unwrap()
+    };
+
+    let missing = update("");
+
+    assert!(missing.contains("Krabb 0.9.0 has no proof of origin"), "{missing}");
+
+    std::fs::write(release.join("krabb-v0.9.0.sigstore.json"), "{}").unwrap();
+
+    let broken = update("0");
+
+    assert!(broken.contains("was not built by Krabb's release workflow"), "{broken}");
+
+    // What our own release tests use goes on, and stops at the made-up archive.
+    let unverified = update("1");
+
+    assert!(!unverified.contains("proof") && !unverified.contains("workflow"), "{unverified}");
+
+    let _ = std::fs::remove_dir_all(home);
+}
