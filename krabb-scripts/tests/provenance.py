@@ -81,6 +81,20 @@ class Provenance(unittest.TestCase):
             self.assertIn('exit 1', first)
             self.assertIn(f'needs: {name}\n', jobs(f'{name}.yml')['index'])
 
+    def test_the_index_is_signed_by_one_run_at_a_time_and_checked_each_time(self):
+        text = workflow(INDEX)
+
+        self.assertIn('concurrency:\n  group: sign-index\n  cancel-in-progress: false\n', text)
+
+        # The callers hold a group with another name, or each would wait for itself.
+        for name in ['release.yml', 'withdraw.yml', 'protocol.yml']:
+            self.assertNotIn('sign-index', workflow(name))
+
+        check = text.split('- name: Check That Everybody Can Download It')[1].split('- name:')[0]
+
+        self.assertIn('plugins.py reachable', check)
+        self.assertNotIn('if:', check)
+
     def test_nothing_is_released_after_plugins_or_the_index_failed(self):
         index, release = jobs(RELEASE)['index'], jobs(RELEASE)['krabb']
 

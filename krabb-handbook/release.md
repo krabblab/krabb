@@ -215,6 +215,10 @@ The address alone proves nothing. Any branch, and any repository, can call a wor
 that did not start on `main`, and whoever checks a proof also compares the numbers of the
 repository and its owner, and the branch the run started from.
 
+A signed index only says what the registry had, and whoever can write packages can add a tag
+there. Before Krabb relies on the index, that workflow has to take only archives with a proof of
+their own.
+
 > [!WARNING]
 > Krabb is to accept only files signed under these addresses. After that, renaming one of the
 > workflows, releasing from another branch, or moving the repository locks every older Krabb out
@@ -231,8 +235,7 @@ Plugins have no tags or GitHub Releases. The Release workflow:
    Publication refuses a plugin whose manifest and `Cargo.toml` versions differ.
 3. Confirms that anonymous clients can download them.
 4. Rebuilds the [plugin index](plugins.md#official-plugin-index) from the registry's version
-   tags, signs it, and pushes it with its proof as the `index` tag when it changed. An index
-   that no longer fits the tags once it is signed is left to the run that changed them.
+   tags, signs it, and pushes it with its proof as the `index` tag when it changed.
 
 A failed run leaves nothing half recorded: the next run publishes what is missing and
 rebuilds and signs the index again.

@@ -297,21 +297,17 @@ class Publication(unittest.TestCase):
                 self.assertRaisesRegex(plugins.Failure, 'Make the package public'):
             plugins.reachable(registry)
 
-    def test_an_index_that_changed_while_it_was_signed_is_left_to_the_next_run(self):
-        registry = Fake({'tools-0.1.0': version_manifest('tools', '0.1.0')})
+    def test_a_withdrawal_arrives_although_something_changes_while_it_is_signed(self):
+        registry = Fake({'tools-0.1.0': version_manifest('tools', '0.1.0', 'Broken.')})
 
-        def withdrawn():
-            registry.manifests['tools-0.1.0'] = version_manifest('tools', '0.1.0', 'Broken.')
+        def published():
+            registry.manifests['echo-0.1.0'] = version_manifest('echo', '0.1.0')
 
-        output = self.seal(registry, oras=mock.Mock(side_effect=AssertionError),
-                           before=withdrawn)
+        self.seal(registry, before=published)
 
-        self.assertIn('changed while the index was signed', output.call_args.args[0])
-        self.assertNotIn('index', registry.manifests)
-
-        self.seal(registry)
-
-        self.assertFalse(plugins.stale(registry))
+        self.assertIn(b'Broken.', (self.root / 'index.json').read_bytes())
+        self.assertIn('index', registry.manifests)
+        self.assertTrue(plugins.stale(registry))
 
     def test_publication_stops_on_unusable_versions(self):
         registry = Fake()

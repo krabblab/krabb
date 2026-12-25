@@ -27,8 +27,7 @@ index REGISTRY OUT
     Write the index the tags in REGISTRY make to OUT, for the Index workflow to sign.
 
 seal REGISTRY INDEX PROOF
-    Push the signed INDEX with its PROOF, unless the published versions changed since INDEX was
-    written. Whatever changed them runs the Index workflow afterwards.
+    Push the signed INDEX with its PROOF.
 
 reachable REGISTRY
     Confirm that anonymous clients can pull the index of REGISTRY and its proof.
@@ -244,7 +243,7 @@ class Registry:
                 hashlib.sha256(content).hexdigest() != digest:
             raise Failure(f'The registry {self.reference} served a damaged blob {digest}.')
 
-        path.write_bytes(content)
+        path.write_bytes(path.read_bytes())
 
 
 def body(response, limit):
@@ -689,7 +688,7 @@ def index(registry, out):
     content, _, count, foreign = document(registry)
 
     leftover(foreign)
-    out.write_bytes(content)
+    out.write_bytes(path.read_bytes())
     print(f'[INFO] Wrote the plugin index with {versions(count)}.')
 
 
@@ -697,19 +696,11 @@ def seal(registry, path, proof):
     """Pushes the signed index at PATH together with its PROOF, as one tag, so neither is ever
     there without the other.
 
-    The proof covers one exact document. When a withdrawal changed the registry since it was
-    written, that index is left alone, and the run that withdrew signs the new one next."""
-
-    content = path.read_bytes()
-
-    if document(registry)[0] != content:
-        print('::warning title=Plugin index not pushed::The published versions changed while '
-              'the index was signed. The run that changed them publishes the new one.')
-
-        return
+    The versions can have changed since it was written, but only one Index run goes at a time, so
+    it is never older than the index that it replaces."""
 
     with tempfile.TemporaryDirectory(prefix='krabb-index-') as directory:
-        Path(directory, 'index.json').write_bytes(content)
+        Path(directory, 'index.json').write_bytes(path.read_bytes())
         Path(directory, 'index.sigstore.json').write_bytes(proof.read_bytes())
 
         # Krabb 0.1 reads the first layer and ignores the rest.
