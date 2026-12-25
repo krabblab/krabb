@@ -24,7 +24,9 @@ local DIST TARGET OUT REGISTRY
     the KRABB_PLUGIN_INDEX location.
 
 index REGISTRY OUT
-    Write the index the tags in REGISTRY make to OUT, for the Index workflow to sign.
+    Write the index the tags in REGISTRY make to OUT, for the Index workflow to sign. Fails when
+    a version has archives that the last signed index does not have and that Publish did not sign,
+    or when a signed version changed. Needs `gh`, signed in.
 
 seal REGISTRY INDEX PROOF
     Push the signed INDEX with its PROOF.
@@ -33,8 +35,8 @@ reachable REGISTRY
     Confirm that anonymous clients can pull the index of REGISTRY and its proof.
 
 stale REGISTRY
-    Print true when the index of REGISTRY differs from the one its tags make or has no proof,
-    else false.
+    Print true when the index of REGISTRY differs from the one its tags make or has no valid
+    proof, else false. Needs `gh`, signed in.
 
 withdraw REGISTRY ID VERSION REASON
     Mark a published version as withdrawn. The Index workflow then publishes that.
@@ -72,6 +74,16 @@ INDEX_TYPE = 'application/vnd.krabb.plugin-index.v1'
 INDEX_MEDIA = 'application/vnd.krabb.plugin-index.v1+json'
 PROOF_MEDIA = 'application/vnd.dev.sigstore.bundle.v0.3+json'
 INDEX_TAG = 'index'
+
+# The workflows whose signature counts, from this branch. Krabb itself accepts the same.
+PUBLISH_WORKFLOW = 'publish.yml'
+INDEX_WORKFLOW = 'index.yml'
+BRANCH = 'refs/heads/main'
+
+# The versions from before there were proofs, each with one checksum of all its archives. Once
+# Publish signs, a new entry would be a way around the proofs. The first signed index has them all,
+# so the file can go after that.
+UNSIGNED = ROOT / 'krabb-scripts/unsigned.json'
 OCI_MANIFEST = 'application/vnd.oci.image.manifest.v1+json'
 ARCHIVE_LIMIT = 64 * 1024 * 1024
 DOCUMENT_LIMIT = 4 * 1024 * 1024
@@ -471,9 +483,8 @@ def release(tag, manifest):
     return plugin, entry
 
 
-def document(registry):
-    """The index built from every version tag, with its digest, version count, and the tags
-    it leaves out."""
+def collected(registry):
+    """The index that every version tag makes, and the tags it leaves out."""
 
     tags = sorted(tag for tag in registry.tags() if tag != INDEX_TAG)
 
@@ -492,11 +503,140 @@ def document(registry):
 
         plugins.setdefault(entry[0], []).append(entry[1])
 
-    value = {'schema': SCHEMA, 'registry': registry.reference, 'plugins': plugins}
-    content = (json.dumps(value, indent=2) + '\n').encode()
-    count = sum(len(entries) for entries in plugins.values())
+    return {'schema': SCHEMA, 'registry': registry.reference, 'plugins': plugins}, foreign
 
-    return content, hashlib.sha256(content).hexdigest(), count, foreign
+
+def attested(registry, path, workflow, bundle=None):
+    """The names under which WORKFLOW signed the file at PATH, empty when it did not.
+
+    `gh` looks for the checksum alone, so whoever asks has to look at the names, too."""
+
+    repository = registry.repository.removesuffix('/plugins')
+    signer = f'https://github.com/{repository}/.github/workflows/{workflow}@{BRANCH}'
+
+    command = ['gh', 'attestation', 'verify', str(path), '--repo', repository,
+               '--cert-identity', signer, '--source-ref', BRANCH, '--deny-self-hosted-runners',
+               '--format', 'json']
+
+    if bundle:
+        command += ['--bundle', str(bundle)]
+
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+
+    if result.returncode != 0:
+        print(f'[WARN] {path.name}: {result.stderr.strip()}', file=sys.stderr)
+
+        return []
+
+    sha256 = digest(path)
+
+    try:
+        return [subject['name']
+                for found in json.loads(result.stdout)
+                for subject in found['verificationResult']['statement']['subject']
+                if subject['digest']['sha256'] == sha256]
+    except (KeyError, TypeError, ValueError) as error:
+        raise Failure(f'gh answered something else about {path.name}: {error!r}.') from error
+
+
+def last(registry):
+    """The published index when the Index workflow signed it, else None."""
+
+    layers = (registry.manifest(INDEX_TAG) or {}).get('layers') or []
+
+    if len(layers) < 2 or layers[1].get('mediaType') != PROOF_MEDIA:
+        return None
+
+    with tempfile.TemporaryDirectory(prefix='krabb-index-') as directory:
+        path, proof = Path(directory, 'index.json'), Path(directory, 'index.sigstore.json')
+
+        for item, file in zip(layers, [path, proof]):
+            if item['size'] > DOCUMENT_LIMIT:
+                return None
+
+            registry.archive(item['digest'].removeprefix('sha256:'), item['size'], file)
+
+        if path.name not in attested(registry, path, INDEX_WORKFLOW, proof):
+            return None
+
+        return json.loads(path.read_bytes())
+
+
+def summary(entry):
+    """One checksum of all archives of a version."""
+
+    lines = [f"{target} {artifact['sha256']}\n"
+             for target, artifact in sorted(entry['artifacts'].items())]
+
+    return hashlib.sha256(''.join(lines).encode()).hexdigest()
+
+
+def changed(before, after):
+    """What is different about a signed version that has to stay as it was, or None.
+
+    Withdrawing a version and correcting its protocol upwards is all that happens to one."""
+
+    for key in sorted(before.keys() | after.keys()):
+        if before.get(key) == after.get(key) or (key == 'yanked' and key in after):
+            continue
+
+        if key == 'protocol':
+            pairs = [(entry[key]['major'], entry[key]['minor']) for entry in [before, after]]
+
+            if pairs[1] > pairs[0]:
+                continue
+
+        return key
+
+    return None
+
+
+def prove(registry, plugin, entry):
+    """Fails unless Publish signed every archive of a new version, under its own name."""
+
+    version = entry['version']
+
+    if not entry['artifacts']:
+        raise Failure(f'Plugin {plugin} {version} has no archives.')
+
+    for target, artifact in sorted(entry['artifacts'].items()):
+        name = archive_name(plugin, version, target, TARGETS[target])
+
+        if artifact['size'] > ARCHIVE_LIMIT:
+            raise Failure(f'Plugin {plugin} {version} has a {target} archive over 64 MiB.')
+
+        with tempfile.TemporaryDirectory(prefix='krabb-archive-') as directory:
+            path = Path(directory, name)
+
+            registry.archive(artifact['sha256'], artifact['size'], path)
+
+            if name not in attested(registry, path, PUBLISH_WORKFLOW):
+                raise Failure(
+                    f'Nobody can say who built {name} in {registry.reference}, so there is no '
+                    'new index. Look at who pushed it, and delete its version when it is not ours.'
+                )
+
+
+def check(registry, value, signed, unsigned):
+    """Fails unless each version in the index VALUE is one that SIGNED, the last index, has, one
+    of UNSIGNED, or one that Publish signed."""
+
+    known = {(plugin, entry['version']): entry
+             for plugin, entries in ((signed or {}).get('plugins') or {}).items()
+             for entry in entries}
+
+    for plugin, entries in value['plugins'].items():
+        for entry in entries:
+            version = entry['version']
+
+            if before := known.get((plugin, version)):
+                if key := changed(before, entry):
+                    raise Failure(
+                        f'Plugin {plugin} {version} has another `{key}` than the signed index '
+                        'says, so there is no new index. Published versions never change.'
+                    )
+            elif summary(entry) != unsigned.get(f'{plugin}-{version}'):
+                prove(registry, plugin, entry)
 
 
 def published(registry):
@@ -673,22 +813,30 @@ def leftover(tags):
 
 
 def stale(registry):
-    """Whether the pushed index differs from the one the version tags make, or has no proof."""
+    """Whether the pushed index differs from the one the version tags make, or has no valid
+    proof."""
 
-    digest = document(registry)[1]
-    layers = (registry.manifest(INDEX_TAG) or {}).get('layers') or [{}]
+    signed = last(registry) or {}
 
-    return layers[0].get('digest') != f'sha256:{digest}' or \
-        len(layers) < 2 or layers[1].get('mediaType') != PROOF_MEDIA
+    return {key: signed.get(key) for key in ['schema', 'registry', 'plugins']} != \
+        collected(registry)[0]
 
 
-def index(registry, out):
+def index(registry, out, now=None):
     """Writes the index built from every version tag to OUT, for the workflow to sign."""
 
-    content, _, count, foreign = document(registry)
+    value, foreign = collected(registry)
 
     leftover(foreign)
-    out.write_bytes(content)
+    check(registry, value, last(registry), json.loads(UNSIGNED.read_text()))
+
+    # Krabb goes only forward by it, so nobody can offer an old index as the newest one. A time
+    # rises by itself, whatever somebody left in the registry.
+    value['signed'] = int((now or datetime.datetime.now(datetime.timezone.utc)).timestamp())
+
+    out.write_text(json.dumps(value, indent=2) + '\n')
+
+    count = sum(len(entries) for entries in value['plugins'].values())
     print(f'[INFO] Wrote the plugin index with {versions(count)}.')
 
 
