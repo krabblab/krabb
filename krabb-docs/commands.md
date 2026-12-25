@@ -181,11 +181,18 @@ Destructive or duplicate-prone commands ask first in an interactive terminal.
   [What Stays](krabbfile.md#what-stays) explains.
 - A running Krabb restarts to use the new configuration. If anything fails, everything goes
   back to how it was.
-- With `--json`, `changes` holds each setting's `key`, its `change` (`added`, `changed`, or
-  `removed`), and its values `before` and `after` when it changed. `approvals`
-  holds the IDs `kept` and `forgotten`, `clients` whose token was `kept` or `removed` and whose
-  access `changed`, `unnamed_plugins` what stays installed, `channels` which are closed, answer in
-  groups only, or are open to anybody, and `restarted` whether Krabb restarted.
+- Importing what is already there changes nothing, so it needs neither `--force` nor an answer.
+- With `--json`, `status` is `imported`, or `unchanged` when there was nothing to do, and:
+
+| Field | Holds |
+| --- | --- |
+| `changes` | Each setting's `key`, its `change` (`added`, `changed`, or `removed`), and its values `before` and `after` when it changed. |
+| `plugin_changes` | The plugins `added` and `replaced`, with what each one `was`, and the `unnamed` ones that stay. Sources come without user, password, and query. |
+| `approvals` | Each approval `added`, `forgotten`, or `kept`, with its conversation and what it allows. |
+| `clients` | The clients whose token was `kept` or `removed`, and whose access `changed`. |
+| `channels` | The channels that are `closed`, answer in groups only, or are `open` to anybody. |
+| `missing_plugins` | Each `capability` whose chosen `plugin` is not installed. |
+| `restarted` | Whether Krabb restarted. |
 
 ### Export
 

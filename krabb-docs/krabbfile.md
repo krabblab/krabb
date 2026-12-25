@@ -101,12 +101,24 @@ a line and column when the parser provides one.
 2. Shows every setting, plugin, and approval it would change, with the value before and after.
 3. Asks before changing anything. Pass `--yes` to skip the question. A home that already has a
    configuration also needs `--force`, and without it the import stops after the list.
-4. Writes the configuration, then resolves each plugin source and verifies its metadata.
+4. Writes the configuration, then installs each plugin that is missing or differs, and verifies
+   its metadata.
 5. Restarts a running Krabb, so it uses the new configuration, and waits until it answers.
 
 > [!NOTE]
 > A failed import, one after which Krabb does not start included, puts back the previous
-> configuration, plugin lock, and installed plugins.
+> configuration, plugin lock, and installed plugins. What somebody else changed in the meantime
+> stays, such as an approval saved while plugins were installed.
+
+When the import itself is cut off, such as by a closed terminal or a power loss, the next
+`krabb` command or start of Krabb undoes it, or keeps it when only the restart was missing, and
+says so. While that is not possible, `krabb status` and `krabb doctor` name the unfinished
+import, and `krabb doctor --fix` tries again. No update runs during an import.
+
+Importing a file that describes this Krabb as it is, such as its own fresh export, changes
+nothing, needs neither `--force` nor an answer, and does not restart Krabb. A plugin counts as
+the same when its source, version, and revision are. To install a new build of the same version
+from a folder, use `krabb plugin update`.
 
 ### What Stays
 
@@ -120,7 +132,7 @@ away. `krabb import` lists everything by name before it asks, and `--json` repor
 | Plugins | The ones in the Krabbfile are installed. Any other stays installed and is named, since uninstalling also deletes its credentials. A channel plugin without its section is [closed](configuration.md#who-can-talk). |
 | Credentials | Stay. A Krabbfile never holds them. |
 | Client tokens | Stay while the Krabbfile names the client, even when it holds another token for it. A token whose client gets other access is named. A client that is gone loses its token. |
-| Saved approvals | Stay, and the ones in the Krabbfile are added, as long as they still fit. |
+| Saved approvals | Stay as long as they still fit. The ones the Krabbfile adds are named with what they allow. |
 
 An approval is forgotten, and named, when what it was given for changes or goes:
 
@@ -129,10 +141,21 @@ An approval is forgotten, and named, when what it was given for changes or goes:
   are different afterwards.
 - A plugin that provides tools comes from another source. A new version from the same source
   keeps the approvals.
+- A new plugin provides tools while the `tools` plugin is not installed.
+
+An approval covers one exact shell command, or writing one file or folder, in one conversation. It
+never covers another tool. Those two tools belong to the `tools` plugin, and no other plugin can
+take their names while it is installed. That is why a new plugin beside it keeps the approvals:
+Krabb asks for each of the new tools as before.
 
 An approval or token that is gone does not come back when a later import uses the name again.
-An approval in the Krabbfile follows the same rule: it applies only where the access here ends
-up the same as in the Krabbfile. Krabb asks again for each forgotten one.
+An approval in the Krabbfile follows the same rule. For a conversation this home already has,
+what changes here decides, so the copy in an export never brings a forgotten approval back. For a
+new one, the access has to end up the same as in the Krabbfile. Krabb asks again for each
+forgotten one.
+
+A capability whose chosen plugin is neither installed nor in the Krabbfile is named too, since
+nothing provides it until you install that plugin.
 
 Before it asks, the import also names each channel that accepts no messages afterwards, each one
 that answers in groups only, and each one it opens to everybody. A Krabbfile exported before
