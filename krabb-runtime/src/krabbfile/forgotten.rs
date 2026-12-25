@@ -85,6 +85,11 @@ pub(crate) fn allowed_again(root: &Path, rule: &Rule) -> Result<(), Error> {
     change(root, |known| known.retain(|gone| !same(&gone.rule, rule)))
 }
 
+/// Drops the RULES in force, which somebody may have written into the settings again.
+pub(super) fn in_force(root: &Path, rules: &[Rule]) -> Result<(), Error> {
+    change(root, |known| known.retain(|gone| !holds(rules, &gone.rule)))
+}
+
 fn same(one: &Rule, other: &Rule) -> bool {
     holds(std::slice::from_ref(one), other)
 }

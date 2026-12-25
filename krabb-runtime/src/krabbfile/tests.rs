@@ -1237,6 +1237,45 @@ async fn a_forgotten_approval_stays_so_after_a_cut_and_comes_back_with_an_undo()
     assert_eq!(recover(&cut.root, false).unwrap(), Some(UNDONE));
     assert!(load_config_at(&cut.root).unwrap().rules.is_empty());
     assert_eq!(forgotten::load(&cut.root).unwrap(), rules);
+
+    // One that somebody wrote into the settings after removing it does.
+    let path = cut.root.join("config.toml");
+
+    let mut text =
+        std::fs::read_to_string(&path).unwrap().parse::<toml_edit::DocumentMut>().unwrap();
+
+    plan::set_rules(&mut text, &rules).unwrap();
+    std::fs::write(&path, text.to_string()).unwrap();
+    cut.cut();
+
+    assert_eq!(recover(&cut.root, false).unwrap(), Some(UNDONE));
+    assert_eq!(load_config_at(&cut.root).unwrap().rules, rules);
+}
+
+#[tokio::test]
+async fn an_approval_that_only_the_import_dropped_comes_back_when_it_fails() {
+    let cut = Cut::empty("krabbfile-meanwhile");
+    let rules = [rule("tui", "cargo fmt")];
+    let config = "version = \"0.1\"\nplugins = []\n\n[config]\npreset = \"hardened\"\n";
+
+    init_at(&cut.root).unwrap();
+    crate::access::rules::save(&cut.root, &rules[0]).unwrap();
+    std::fs::write(&cut.path, config).unwrap();
+
+    let (mut undo, file, mut plan) = cut.begin();
+
+    apply(&cut.root, &file, &plan, true, &mut undo).unwrap();
+
+    // Allowed again while plugins install, which does not fit the new access either.
+    crate::access::rules::save(&cut.root, &rules[0]).unwrap();
+    settle(&cut.root, &mut plan, &mut undo).unwrap();
+
+    assert!(load_config_at(&cut.root).unwrap().rules.is_empty());
+
+    undo.restore("made up").unwrap();
+
+    assert_eq!(load_config_at(&cut.root).unwrap().rules, rules);
+    assert!(forgotten::load(&cut.root).unwrap().is_empty());
 }
 
 #[tokio::test]

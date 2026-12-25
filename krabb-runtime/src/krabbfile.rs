@@ -464,7 +464,7 @@ fn settle(
     undo.forget(&came)?;
 
     for rule in &came {
-        crate::access::rules::forget(root, &rule.id)?;
+        crate::access::rules::remove(root, &rule.id)?;
     }
 
     Ok(())

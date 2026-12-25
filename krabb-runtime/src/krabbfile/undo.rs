@@ -268,6 +268,10 @@ impl Undo {
             self.record.plugins.keys().map(|id| format!("plugins/{id}")).collect::<Vec<_>>();
 
         self.record.saved = recovery::save(&self.root, &folder(&self.root).join("home"), &paths)?;
+
+        // Only what somebody removes from now on stays away after an undo.
+        forgotten::in_force(&self.root, &load_config_at(&self.root)?.rules)?;
+
         self.record.forgot = forgotten::unknown(&self.root, &plan.forgotten)?;
         self.write()
     }
