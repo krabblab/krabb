@@ -918,6 +918,7 @@ async fn an_import_that_was_cut_off_is_undone_or_kept_whole() {
 
     apply(&root, &file, &plan, true).unwrap();
     std::fs::create_dir_all(root.join("plugins/.memory.stage-1")).unwrap();
+    std::fs::create_dir_all(root.join("plugins/.memory.check-1")).unwrap();
 
     assert_ne!(unlocked(files(&root)), unlocked(before.clone()));
     assert!(recover(&root).unwrap().is_none() && !pending(&root), "the import still runs");
@@ -956,6 +957,7 @@ async fn an_import_that_was_cut_off_is_undone_or_kept_whole() {
 
     assert_eq!(without(files(&root)), without(before));
 
+    assert!(!root.join("plugins/.memory.check-1").exists());
     assert!(
         !root.join("plugins/.memory.stage-1").exists() && !root.join("updates/import").exists()
     );
