@@ -71,7 +71,10 @@ class Installers(unittest.TestCase):
         suffix = 'zip' if WINDOWS else 'tar.gz'
         archive = self.release / f'krabb-{plugin}-v1.2.3-{arch}-{target}.{suffix}'
 
-        payload = {name + self.extension: ('replacement ' + name).encode()
+        # The shell installer starts what it downloaded, so there it has to be a program.
+        start = '' if WINDOWS else '#!/bin/sh\n# '
+
+        payload = {name + self.extension: (start + 'replacement ' + name).encode()
                    for name in self.programs}
 
         if krabb is not None:
@@ -153,6 +156,27 @@ class Installers(unittest.TestCase):
             self.assertEqual((self.bin / name).read_bytes(), content)
 
         self.assertFalse(self.calls.exists())
+
+    @unittest.skipIf(WINDOWS, 'the PowerShell installer does not start what it downloaded')
+    def test_a_program_that_does_not_start_is_not_installed(self):
+        loader = "libc.so.6: version `GLIBC_2.39' not found (required by krabb)"
+
+        cases = {loader: 'needs a newer glibc than this system has',
+                 'Exec format error': 'does not start here: Exec format error'}
+
+        for said, message in cases.items():
+            with self.subTest(said=said):
+                program = f'#!/bin/sh\ncat >&2 <<"END"\n{said}\nEND\nexit 1\n'
+
+                self.artifact('core', 'valid', krabb=program.encode())
+
+                result = self.run_installer('core')
+
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertIn(said, result.stderr)
+                self.assertNotIn('Installed', result.stdout)
+                self.assertEqual(list(self.bin.iterdir()), [])
 
     def test_an_existing_installation_is_refused_with_the_update_command(self):
         self.install_previous()

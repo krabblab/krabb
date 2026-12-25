@@ -19,6 +19,8 @@ You need:
 - Linux, macOS, or Windows, on x86_64 or ARM64. A Raspberry Pi works too, as
   [Single-Board Computers](single-board-computers.md) shows. A platform is experimental
   until its row in [Compatibility](../COMPATIBILITY.md) is complete.
+- On Linux, glibc 2.39 or newer, which `ldd --version` shows. Ubuntu 24.04, Debian 13, and the
+  Raspberry Pi OS based on Debian 13 have it, and releases before them do not.
 - A model for Krabb to think with. Pick one now:
 
 | You Have | Choose In Setup | Setup Asks For |
