@@ -1,4 +1,5 @@
 # Patched releases of packages that tools here pull in at vulnerable versions.
 overrides:
     css-what: ^8.1.0
+    domutils: ^4.1.0
     'rimraf@3>glob': ^14.0.6
