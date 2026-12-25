@@ -52,6 +52,30 @@ struct Record {
     fresh_config: bool,
     /// Whether Krabb already had to restart for an earlier import that was cut off.
     owed: bool,
+    /// What an undo that failed halfway already dropped, and where it is.
+    dropped: Vec<String>,
+    kept: Option<PathBuf>,
+}
+
+impl Record {
+    /// Keeps CURRENT, the settings of ROOT, before DROPPED goes from them. It is noted first, so
+    /// the next try still names it when this one fails.
+    fn part_with(&mut self, root: &Path, current: &str, dropped: Vec<String>) -> Result<(), Error> {
+        if dropped.is_empty() {
+            return Ok(());
+        }
+
+        self.kept = Some(keep(root, current)?);
+        self.dropped.extend(dropped);
+
+        self.write(root)
+    }
+
+    fn write(&self, root: &Path) -> Result<(), Error> {
+        krabb_file::save(folder(root).join(RECORD), serde_json::to_vec(self)?)?;
+
+        Ok(())
+    }
 }
 
 /// A plugin the import installs, and what was there before.
@@ -205,6 +229,8 @@ impl Undo {
                 fresh,
                 fresh_config,
                 owed,
+                dropped: Vec::new(),
+                kept: None,
             },
         };
 
@@ -261,9 +287,7 @@ impl Undo {
     /// Records how far the import is. It comes last when an import begins, so a record always
     /// has its copies.
     fn write(&self) -> Result<(), Error> {
-        krabb_file::save(folder(&self.root).join(RECORD), serde_json::to_vec(&self.record)?)?;
-
-        Ok(())
+        self.record.write(&self.root)
     }
 
     /// Notes that everything is in place, so an import that is cut off from here on stays.
@@ -295,25 +319,20 @@ impl Undo {
     /// Puts everything back, and names what it left alone because it changed since. ALL leaves
     /// nothing alone, since an import that fails knows that the changes are its own.
     fn put_back(self, all: bool) -> Result<Settled, Error> {
-        let Self { root, record, lock } = self;
+        let Self { root, mut record, lock } = self;
 
         let destination = crate::home::at(&root, "config.toml");
         let current = load_config_text(&root)?;
+        let removed = forgotten::by_people(&root)?;
         let mut left = Vec::new();
-        let mut dropped = Vec::new();
-        let mut saved = None;
 
         // Before the plugins, so one that cannot be put back never leaves imported settings on.
         match (&record.text, current) {
             (Some(text), current) => {
                 let current = current.unwrap_or_else(|| record.written.clone());
-                let carried = carried(text, &record.written, &current);
+                let carried = carried(text, &record.written, &current, &removed);
 
-                if !carried.dropped.is_empty() {
-                    saved = Some(keep(&root, &current)?);
-                    dropped = carried.dropped;
-                }
-
+                record.part_with(&root, &current, carried.dropped)?;
                 secure(&destination, carried.text)?;
             }
 
@@ -323,8 +342,7 @@ impl Undo {
 
             (None, current) => {
                 if let Some(current) = current.filter(|current| *current != record.written) {
-                    saved = Some(keep(&root, &current)?);
-                    dropped.push("config.toml".to_owned());
+                    record.part_with(&root, &current, vec!["config.toml".to_owned()])?;
                 }
 
                 recovery::remove(&destination)?;
@@ -371,7 +389,7 @@ impl Undo {
             clear(&root, record.fresh, record.fresh_config)?;
         }
 
-        Ok(Settled::Undone { left, dropped, saved })
+        Ok(Settled::Undone { left, dropped: record.dropped, saved: record.kept })
     }
 
     /// Ends the way back once the import is complete and Krabb uses it.
@@ -445,9 +463,11 @@ fn abandon(root: &Path, owed: bool) -> Result<(), Error> {
         fresh: false,
         fresh_config: false,
         owed,
+        dropped: Vec::new(),
+        kept: None,
     };
 
-    krabb_file::save(folder(root).join(RECORD), serde_json::to_vec(&record)?)?;
+    record.write(root)?;
     recovery::remove(&folder(root).join("home"))?;
 
     Ok(())
@@ -683,13 +703,14 @@ struct Carried {
 }
 
 /// BEFORE with what somebody changed since the import wrote WRITTEN, as CURRENT holds it. When
-/// the two do not fit together, the import's own way back wins.
-fn carried(before: &str, written: &str, current: &str) -> Carried {
-    if written == current {
+/// the two do not fit together, the import's own way back wins. The approvals in REMOVED stay away,
+/// even when somebody allowed one again before removing it.
+fn carried(before: &str, written: &str, current: &str, removed: &[Rule]) -> Carried {
+    if written == current && removed.is_empty() {
         return Carried { text: before.to_owned(), dropped: Vec::new() };
     }
 
-    combine(before, written, current).unwrap_or_else(|error| {
+    combine(before, written, current, removed).unwrap_or_else(|error| {
         warn!(%error, "Settings changed during the import were not kept.");
 
         // Nobody can tell which approvals somebody removed since, and Krabb asks for one again.
@@ -705,7 +726,12 @@ fn carried(before: &str, written: &str, current: &str) -> Carried {
     })
 }
 
-fn combine(before: &str, written: &str, current: &str) -> Result<Carried, PluginError> {
+fn combine(
+    before: &str,
+    written: &str,
+    current: &str,
+    removed: &[Rule],
+) -> Result<Carried, PluginError> {
     let mut document = before.parse::<DocumentMut>()?;
 
     crate::config::moves::normalize(document.as_table_mut());
@@ -720,7 +746,11 @@ fn combine(before: &str, written: &str, current: &str) -> Result<Carried, Plugin
     let base: Config = toml::from_str(&document.to_string())?;
     let mut rules = base.rules.clone();
 
-    rules.retain(|rule| !plan::holds(&old.rules, rule) || plan::holds(&new.rules, rule));
+    rules.retain(|rule| {
+        let stays = !plan::holds(&old.rules, rule) || plan::holds(&new.rules, rule);
+
+        stays && !plan::holds(removed, rule)
+    });
 
     for rule in new.rules.iter().filter(|rule| !plan::holds(&old.rules, rule)) {
         // One saved for a place only the import made has nowhere to apply.
@@ -766,14 +796,21 @@ fn carry(
             continue;
         }
 
-        if let (Some(old), Some(new)) =
-            (old.and_then(Item::as_table_like), new.and_then(Item::as_table_like))
-        {
-            let path = format!("{path}{key}.");
+        let nothing = toml_edit::Table::new();
+        let path = format!("{path}{key}.");
+        let before = base.get_mut(&key).and_then(Item::as_table_like_mut);
 
-            match base.get_mut(&key).and_then(Item::as_table_like_mut) {
-                Some(base) => carry(base, old, new, &path, dropped),
-                None => dropped.extend(changed(old, new, &path)),
+        let from: Option<&dyn TableLike> = match old {
+            Some(old) => old.as_table_like(),
+            // Adding to a section that the import took away keeps the rest of it, such as what
+            // limits a channel.
+            None => before.is_some().then_some(&nothing as &dyn TableLike),
+        };
+
+        if let (Some(from), Some(to)) = (from, new.and_then(Item::as_table_like)) {
+            match before {
+                Some(before) => carry(before, from, to, &path, dropped),
+                None => dropped.extend(changed(from, to, &path)),
             }
 
             continue;

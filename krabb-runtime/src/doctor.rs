@@ -53,10 +53,17 @@ pub(crate) fn doctor_at(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     schema::check(root)?;
 
-    let (repairs, settled) =
-        if fix { repair(root, runtime.is_some())? } else { (Vec::new(), None) };
+    let settled = if fix { krabbfile::recover(root, runtime.is_some())? } else { None };
 
-    let Inspection { value, checks, healthy, installed } = inspect(root, runtime)?;
+    let repaired = if fix { repair(root, settled.as_ref()) } else { Ok(Vec::new()) };
+
+    let (repairs, Inspection { value, checks, healthy, installed }) = repaired
+        .and_then(|repairs| Ok((repairs, inspect(root, runtime)?)))
+        .map_err(|error| match &settled {
+            // Nothing else tells it any more.
+            Some(settled) => format!("{}\n{error}", settled.notice()).into(),
+            None => error,
+        })?;
 
     if fix {
         if repairs.is_empty() {
@@ -135,21 +142,17 @@ struct Inspection {
     installed: usize,
 }
 
-/// What `krabb doctor --fix` repaired, and what became of an import that was cut off.
-type Repaired = (Vec<&'static str>, Option<krabbfile::Settled>);
-
-/// Settles an import that was cut off and creates the safe local state that is missing. RUNNING
-/// tells whether a Krabb may have to restart afterwards.
+/// Creates the safe local state that is missing, and names it after what became of an import that
+/// was cut off, which is SETTLED.
 fn repair(
     root: &Path,
-    running: bool,
-) -> Result<Repaired, Box<dyn std::error::Error + Send + Sync>> {
+    settled: Option<&krabbfile::Settled>,
+) -> Result<Vec<&'static str>, Box<dyn std::error::Error + Send + Sync>> {
     let config_path = crate::home::at(root, "config.toml");
     let plugins_path = root.join("plugins");
     let workspace_path = root.join("workspace");
     let krab_path = root.join("data/system/KRAB.md");
     let klaw_path = root.join("data/system/KLAW.md");
-    let settled = krabbfile::recover(root, running)?;
     let config_was_present = load_config_text(root)?.is_some();
     let plugins_directory_was_present = directory_present(&plugins_path);
     let workspace_directory_was_present = directory_present(&workspace_path);
@@ -186,7 +189,7 @@ fn repair(
         repairs.push("created_klaw_instructions");
     }
 
-    Ok((repairs, settled))
+    Ok(repairs)
 }
 
 /// Checks the local installation without changing it. RUNTIME is what a running daemon reports.

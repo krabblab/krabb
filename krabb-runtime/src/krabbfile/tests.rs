@@ -1228,6 +1228,15 @@ async fn a_forgotten_approval_stays_so_after_a_cut_and_comes_back_with_an_undo()
     assert_eq!(recover(&cut.root, false).unwrap(), Some(UNDONE));
     assert_eq!(load_config_at(&cut.root).unwrap().rules, rules);
     assert!(forgotten::load(&cut.root).unwrap().is_empty());
+
+    // One that somebody allows again and then removes does not come back with an undo.
+    cut.cut();
+    crate::access::rules::save(&cut.root, &rules[0]).unwrap();
+    crate::access::rules::forget(&cut.root, &rules[0].id).unwrap();
+
+    assert_eq!(recover(&cut.root, false).unwrap(), Some(UNDONE));
+    assert!(load_config_at(&cut.root).unwrap().rules.is_empty());
+    assert_eq!(forgotten::load(&cut.root).unwrap(), rules);
 }
 
 #[tokio::test]
@@ -1287,6 +1296,71 @@ async fn an_undo_names_and_keeps_what_only_fits_the_import() {
     assert!(settled.notice().contains(&saved.display().to_string()));
     assert!(!load_config_at(&cut.root).unwrap().channels.contains_key("telegram"));
     assert_eq!(load_config_at(&cut.root).unwrap().rules.len(), 1);
+}
+
+#[tokio::test]
+async fn an_undo_keeps_what_limits_a_channel_that_somebody_set_up_again() {
+    let cut = Cut::empty("krabbfile-limits");
+    let path = cut.root.join("config.toml");
+    let limited = "[channels.telegram]\nowner = \"1\"\nshell = false\ntools = false\n";
+
+    init_at(&cut.root).unwrap();
+    std::fs::write(&path, limited).unwrap();
+    std::fs::write(&cut.path, "version = \"0.1\"\nplugins = []\n\n[config]\n").unwrap();
+    cut.cut();
+
+    let since = std::fs::read_to_string(&path).unwrap() + "\n[channels.telegram]\nowner = \"42\"\n";
+
+    std::fs::write(&path, since).unwrap();
+
+    assert_eq!(recover(&cut.root, false).unwrap(), Some(UNDONE));
+
+    let text = std::fs::read_to_string(&path).unwrap();
+
+    assert!(text.contains("owner = \"42\"") && text.contains("shell = false"), "{text}");
+    assert!(text.contains("tools = false"), "{text}");
+}
+
+#[tokio::test]
+async fn an_undo_that_is_tried_again_still_names_what_it_dropped() {
+    let cut = Cut::new("krabbfile-again").await;
+    let path = cut.root.join("config.toml");
+
+    cut.cut();
+    std::fs::write(&path, "timezone = \"Europe/Rome\nname = ").unwrap();
+
+    // Another program changes the plugins for longer than the undo waits.
+    let busy = lock_at(&cut.root, ".plugins.lock").unwrap();
+
+    assert!(recover(&cut.root, false).is_err());
+    assert_eq!(cut.name(), "Krabb");
+
+    drop(busy);
+
+    let settled = recover(&cut.root, false).unwrap().unwrap();
+
+    let Settled::Undone { dropped, saved: Some(saved), .. } = settled else {
+        panic!("{settled:?}");
+    };
+
+    assert_eq!(dropped, ["config.toml"]);
+    assert!(std::fs::read_to_string(saved).unwrap().contains("Europe/Rome"));
+    assert!(!cut.root.join("updates/import-settings-2.toml").exists());
+}
+
+#[tokio::test]
+async fn doctor_says_what_it_undid_even_when_it_fails() {
+    let cut = Cut::empty("krabbfile-doctor");
+    let source = plugin_source(&cut.folder, "memory", "0.1.0");
+
+    cut.describe("[config]\nname = \"Krabb\"", &source, "0.1.0");
+    cut.cut();
+    std::fs::write(cut.root.join("config.toml"), "name = ").unwrap();
+
+    let failed = crate::doctor::doctor_at(&cut.root, true, true, None).unwrap_err().to_string();
+
+    assert!(failed.starts_with("The last import was cut off"), "{failed}");
+    assert!(failed.lines().count() > 1, "{failed}");
 }
 
 #[tokio::test]

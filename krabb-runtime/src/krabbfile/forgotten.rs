@@ -13,7 +13,26 @@ const BYTES: usize = 1024 * 1024;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
+/// An approval that is gone, and whether somebody removed it, which no undo takes back.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Gone {
+    rule: Rule,
+    removed: bool,
+}
+
 pub(super) fn load(root: &Path) -> Result<Vec<Rule>, Error> {
+    Ok(entries(root)?.into_iter().map(|gone| gone.rule).collect())
+}
+
+/// The approvals that somebody removed.
+pub(super) fn by_people(root: &Path) -> Result<Vec<Rule>, Error> {
+    let removed = entries(root)?.into_iter().filter(|gone| gone.removed);
+
+    Ok(removed.map(|gone| gone.rule).collect())
+}
+
+fn entries(root: &Path) -> Result<Vec<Gone>, Error> {
     let path = root.join(FILE);
 
     let Some(bytes) = krabb_file::load(&path, LOCK_LIMIT)? else {
@@ -41,8 +60,8 @@ pub(super) fn unknown(root: &Path, rules: &[Rule]) -> Result<Vec<String>, Error>
 pub(super) fn remember(root: &Path, rules: &[Rule]) -> Result<(), Error> {
     change(root, |known| {
         for rule in rules {
-            if !holds(known, rule) {
-                known.push(rule.clone());
+            if !known.iter().any(|gone| same(&gone.rule, rule)) {
+                known.push(Gone { rule: rule.clone(), removed: false });
             }
         }
     })
@@ -50,23 +69,30 @@ pub(super) fn remember(root: &Path, rules: &[Rule]) -> Result<(), Error> {
 
 /// Remembers that somebody removed RULE.
 pub(crate) fn removed(root: &Path, rule: Rule) -> Result<(), Error> {
-    remember(root, &[rule])
+    change(root, |known| {
+        known.retain(|gone| !same(&gone.rule, &rule));
+        known.push(Gone { rule, removed: true });
+    })
 }
 
 /// Forgets again what an import that is undone had remembered.
 pub(super) fn take_back(root: &Path, ids: &[String]) -> Result<(), Error> {
-    change(root, |known| known.retain(|rule| !ids.contains(&rule.id)))
+    change(root, |known| known.retain(|gone| gone.removed || !ids.contains(&gone.rule.id)))
 }
 
 /// Notes that somebody allowed RULE again, so a Krabbfile may bring it from now on.
 pub(crate) fn allowed_again(root: &Path, rule: &Rule) -> Result<(), Error> {
-    change(root, |known| known.retain(|known| !holds(std::slice::from_ref(known), rule)))
+    change(root, |known| known.retain(|gone| !same(&gone.rule, rule)))
 }
 
-fn change(root: &Path, change: impl FnOnce(&mut Vec<Rule>)) -> Result<(), Error> {
+fn same(one: &Rule, other: &Rule) -> bool {
+    holds(std::slice::from_ref(one), other)
+}
+
+fn change(root: &Path, change: impl FnOnce(&mut Vec<Gone>)) -> Result<(), Error> {
     // The daemon and an import may change the list at the same time.
     let _lock = metadata_lock(root)?;
-    let before = load(root)?;
+    let before = entries(root)?;
     let mut rules = before.clone();
 
     change(&mut rules);
@@ -87,7 +113,7 @@ fn change(root: &Path, change: impl FnOnce(&mut Vec<Rule>)) -> Result<(), Error>
     Ok(())
 }
 
-fn bound(rules: &mut Vec<Rule>) -> Result<(), Error> {
+fn bound(rules: &mut Vec<Gone>) -> Result<(), Error> {
     let mut bytes = 0;
     let mut kept = 0;
 
@@ -159,10 +185,14 @@ mod tests {
 
         assert!(!root.join(FILE).exists());
 
-        // Removing one is the newest word again.
+        // Removing one is the newest word again, and no undo takes it back.
 
         assert!(crate::access::rules::forget(&root, &rules[1].id).unwrap());
+
+        take_back(&root, &[rules[1].id.clone()]).unwrap();
+
         assert_eq!(load(&root).unwrap(), rules[1..]);
+        assert_eq!(by_people(&root).unwrap(), rules[1..]);
 
         let _ = std::fs::remove_dir_all(root);
     }
