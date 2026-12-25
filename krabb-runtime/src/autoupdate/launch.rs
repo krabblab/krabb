@@ -74,6 +74,7 @@ const CARRIED: &[&str] = &[
     "SSL_CERT_DIR",
     "KRABB_RELEASE_BASE",
     "KRABB_RELEASE_LIST",
+    "KRABB_UNVERIFIED",
 ];
 
 /// systemd-run, when systemd runs this daemon as the account's service, by its usual paths

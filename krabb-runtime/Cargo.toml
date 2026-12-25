@@ -24,6 +24,7 @@ krabb-bridge.workspace = true
 krabb-date.workspace = true
 krabb-file.workspace = true
 krabb-migrations.workspace = true
+krabb-proof.workspace = true
 getrandom.workspace = true
 jiff.workspace = true
 keyring.workspace = true
@@ -46,9 +47,13 @@ unicode-width.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
+base64.workspace = true
 krabb-plugin-a2a = { path = "../krabb-plugins/a2a" }
 krabb-plugin-runner = { path = "../krabb-plugins/runner" }
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 reqwest = { workspace = true }
+ring.workspace = true
+time = "0.3"
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true }
 

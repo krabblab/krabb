@@ -422,6 +422,18 @@ pub(crate) fn download_bounded(
     result
 }
 
+/// Downloads a document like [`download_bounded`], or says that the server has none.
+pub(crate) fn download_optional(
+    url: &str,
+    limit: u64,
+) -> Result<Option<Vec<u8>>, Box<dyn std::error::Error + Send + Sync>> {
+    match download_bounded(url, limit) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.to_string().contains("returned error: 404") => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Downloads at most `limit` bytes from `url`, sending the request headers stored in
 /// `headers` to its origin only.
 pub(crate) fn download_with(
