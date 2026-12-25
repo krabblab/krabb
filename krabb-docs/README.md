@@ -38,6 +38,7 @@ the install command, every `krabb init` step, and the checks. When something fai
 | [Tools](tools.md) | See every tool the model can call, grouped by source. |
 | [Krabbfile](krabbfile.md) | Export and import a Krabb with the portable format. |
 | [Media](media.md) | Check what each channel and client can send and receive. |
+| [OpenClaw](openclaw.md) | Run Krabb beside OpenClaw and connect the two. |
 
 ## Security
 
