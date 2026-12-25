@@ -116,10 +116,19 @@ fn a_restored_home_has_its_folders_also_when_they_were_empty() {
 
     restore(&fresh_layout, &destination, &verified, None).unwrap();
 
-    assert!(fresh.join("workspace").is_dir());
-    assert!(fresh.join("plugins").is_dir());
+    for folder in ["workspace", "plugins"].map(|name| fresh.join(name)) {
+        assert!(folder.is_dir());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            assert_eq!(fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+    }
 
     let _ = fs::remove_dir_all(source);
+
     let _ = fs::remove_dir_all(fresh);
 }
 

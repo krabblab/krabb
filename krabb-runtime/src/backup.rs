@@ -1236,8 +1236,12 @@ pub(crate) fn restore(
 
     // A backup holds files, not folders, so these come back empty only from here, and doctor
     // counts a home without them as broken.
-    for folder in ["workspace", "plugins"] {
-        fs::create_dir_all(data.join(folder))?;
+    for folder in ["workspace", "plugins"].map(|name| data.join(name)) {
+        // A link stays as it is, also one that leads nowhere right now.
+        if folder.symlink_metadata().is_err() {
+            fs::create_dir_all(&folder)?;
+            krabb_file::private_folder(&folder)?;
+        }
     }
 
     // Last, so no later failure hides where servers were set aside.
