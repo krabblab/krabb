@@ -73,7 +73,7 @@ fn plan(text: &str, home: Option<&str>, lock: &Lock) -> Result<Plan, PluginError
     let (file, held) = load_krabbfile(&path)?;
     let _ = std::fs::remove_dir_all(folder);
 
-    Plan::new(&file, &held, home, lock, &BTreeSet::new())
+    Plan::new(&file, &held, home, lock, &BTreeSet::new(), &[])
 }
 
 /// What the plan says about each plugin it installs.
@@ -908,7 +908,7 @@ async fn an_import_that_was_cut_off_is_undone_or_kept_whole() {
         let (file, held) = load_krabbfile(&path).unwrap();
         let text = load_config_text(&root).unwrap();
         let lock = load_lock_at(&root).unwrap();
-        let plan = Plan::new(&file, &held, text.as_deref(), &lock, &BTreeSet::new()).unwrap();
+        let plan = Plan::new(&file, &held, text.as_deref(), &lock, &BTreeSet::new(), &[]).unwrap();
 
         (Undo::begin(&root, text, &plan).unwrap(), file, plan)
     };
@@ -958,6 +958,7 @@ async fn an_import_that_was_cut_off_is_undone_or_kept_whole() {
     assert_eq!(without(files(&root)), without(before));
 
     assert!(!root.join("plugins/.memory.check-1").exists());
+
     assert!(
         !root.join("plugins/.memory.stage-1").exists() && !root.join("updates/import").exists()
     );
@@ -980,6 +981,35 @@ async fn an_import_that_was_cut_off_is_undone_or_kept_whole() {
     std::fs::create_dir_all(root.join("updates/import/home")).unwrap();
 
     assert!(recover(&root).unwrap().is_none() && !root.join("updates/import").exists());
+
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[tokio::test]
+async fn the_same_krabbfile_changes_nothing_the_second_time() {
+    let folder = crate::tests::test_root("krabbfile-twice");
+    let root = folder.join("home");
+    let path = folder.join("Krabbfile");
+    let rules = [rule("tui", "cargo fmt"), rule("gone", "cargo test")];
+    let config = "version = \"0.1\"\nplugins = []\n\n[config]\npreset = \"loose\"\n";
+
+    init_at(&root).unwrap();
+    std::fs::write(&path, held_rules(config.into(), &rules)).unwrap();
+    import_krabbfile_at(args(&path, true), &root).await.unwrap();
+
+    assert!(load_config_at(&root).unwrap().rules.is_empty(), "the access changed");
+
+    let before = files(&root);
+
+    import_krabbfile_at(args(&path, false), &root).await.unwrap();
+
+    assert_eq!(unlocked(files(&root)), unlocked(before));
+
+    // Only somebody who allows it again brings it back.
+    crate::access::rules::save(&root, &rules[0]).unwrap();
+    import_krabbfile_at(args(&path, false), &root).await.unwrap();
+
+    assert_eq!(load_config_at(&root).unwrap().rules, rules[..1]);
 
     let _ = std::fs::remove_dir_all(folder);
 }

@@ -136,7 +136,7 @@ impl Undo {
         let paths = plugins
             .iter()
             .map(|plugin| format!("plugins/{}", plugin.id))
-            .chain([updates::state::KEPT.to_owned()])
+            .chain([updates::state::KEPT, FORGOTTEN].map(str::to_owned))
             .collect::<Vec<_>>();
 
         self.record.saved = recovery::save(&self.root, &folder(&self.root).join("home"), &paths)?;

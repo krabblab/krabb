@@ -8,6 +8,7 @@ mod plan;
 mod tests;
 mod undo;
 
+use crate::access::rules::Rule;
 use plan::Plan;
 use undo::Undo;
 
@@ -210,7 +211,10 @@ pub(crate) async fn import_krabbfile_at_mode(
 
     let previous = load_config_text(root)?;
     let lock = load_lock_at(root)?;
-    let mut plan = Plan::new(&file, &held, previous.as_deref(), &lock, &broken(root, &lock))?;
+    let gone = forgotten(root)?;
+
+    let mut plan =
+        Plan::new(&file, &held, previous.as_deref(), &lock, &broken(root, &lock), &gone)?;
 
     if plan.unchanged() {
         if json {
@@ -220,6 +224,10 @@ pub(crate) async fn import_krabbfile_at_mode(
 
             for absent in &plan.absent {
                 println!("{}.", absent.line());
+            }
+
+            if let Some(ignored) = plan.ignored() {
+                println!("{ignored}");
             }
         }
 
@@ -345,6 +353,7 @@ fn report(
         "approvals": {
             "added": plan.added,
             "forgotten": plan.forgotten,
+            "ignored": plan.ignored,
             "kept": plan.kept,
         },
         "clients": {
@@ -393,11 +402,40 @@ fn unmoved(
         .into())
 }
 
-/// Forgets the approvals somebody saved while plugins were installed that do not fit PLAN.
+/// The approvals that imports forgot in this home.
+const FORGOTTEN: &str = "data/forgotten-approvals.json";
+
+fn forgotten(root: &Path) -> Result<Vec<Rule>, Box<dyn std::error::Error + Send + Sync>> {
+    let Some(bytes) = krabb_file::load(root.join(FORGOTTEN), LOCK_LIMIT)? else {
+        return Ok(Vec::new());
+    };
+
+    serde_json::from_slice(&bytes).map_err(|_| {
+        format!("The list of forgotten approvals is unreadable: {}", root.join(FORGOTTEN).display())
+            .into()
+    })
+}
+
+/// Forgets the approvals somebody saved while plugins were installed that do not fit PLAN, and
+/// remembers every forgotten one, so importing the same Krabbfile again does not bring it back.
 fn settle(root: &Path, plan: &mut Plan) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     for rule in plan.came_in(&load_config_at(root)?.rules) {
         crate::access::rules::forget(root, &rule.id)?;
     }
+
+    if plan.forgotten.is_empty() {
+        return Ok(());
+    }
+
+    let mut gone = forgotten(root)?;
+
+    for rule in &plan.forgotten {
+        if !plan::holds(&gone, rule) {
+            gone.push(rule.clone());
+        }
+    }
+
+    krabb_file::save(root.join(FORGOTTEN), serde_json::to_vec_pretty(&gone)?)?;
 
     Ok(())
 }
@@ -441,6 +479,7 @@ fn apply(
         )?;
 
         let lock = load_lock_at(root)?;
+
         let entry = lock
             .plugins
             .get(&plugin.id)

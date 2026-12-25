@@ -96,6 +96,8 @@ pub(super) struct Plan {
     pub added: Vec<Rule>,
     /// Approvals of this home or the Krabbfile that no longer fit, so none of them applies.
     pub forgotten: Vec<Rule>,
+    /// Approvals of the Krabbfile that an earlier import forgot. They stay that way.
+    pub ignored: Vec<Rule>,
     /// Clients of this home that keep their token.
     pub clients: Vec<String>,
     /// Those of them whose access the import changes.
@@ -121,13 +123,15 @@ pub(super) struct Absent {
 
 impl Plan {
     /// Replaces the home's configuration TEXT with HELD, the one in FILE. LOCK is what is
-    /// installed, except for the plugins in BROKEN, whose files are not what it says.
+    /// installed, except for the plugins in BROKEN, whose files are not what it says. GONE are
+    /// the approvals earlier imports forgot.
     pub(super) fn new(
         file: &Krabbfile,
         held: &dyn TableLike,
         text: Option<&str>,
         lock: &Lock,
         broken: &BTreeSet<String>,
+        gone: &[Rule],
     ) -> Result<Self, PluginError> {
         let mut document = text.unwrap_or_default().parse::<DocumentMut>()?;
 
@@ -143,8 +147,8 @@ impl Plan {
 
         let configured = text.is_some();
         let home = configured.then_some(&before);
-        let Approvals { kept, added, forgotten } =
-            approvals(home, &file.config, &merged, same_tools);
+        let Approvals { kept, added, forgotten, ignored } =
+            approvals(home, &file.config, &merged, same_tools, gone);
 
         let rules = kept.iter().chain(&added).cloned().collect::<Vec<_>>();
 
@@ -185,6 +189,7 @@ impl Plan {
             kept,
             added,
             forgotten,
+            ignored,
             clients,
             reaching,
             revoked,
@@ -230,11 +235,11 @@ impl Plan {
         lines.extend(self.plugins.iter().map(|plugin| plugin.line.clone()));
 
         for (rules, what) in [(&self.added, "added"), (&self.forgotten, "forgotten")] {
-            lines.extend(rules.iter().map(|rule| {
-                let allowed = rule.command.as_deref().or(rule.path.as_deref()).unwrap_or_default();
-
-                format!("Approval {} {what}: {} of {allowed:?}", rule.scope, rule.tool)
-            }));
+            lines.extend(
+                rules
+                    .iter()
+                    .map(|rule| format!("Approval {} {what}: {}", rule.scope, allowed(rule))),
+            );
         }
 
         lines.extend(self.reaching.iter().map(|id| {
@@ -274,7 +279,29 @@ impl Plan {
             ));
         }
 
+        if let Some(ignored) = self.ignored() {
+            text.push('\n');
+            text.push_str(&ignored);
+        }
+
         text
+    }
+
+    /// Names the approvals of the Krabbfile that stay forgotten, if any.
+    pub(super) fn ignored(&self) -> Option<String> {
+        let ignored = self
+            .ignored
+            .iter()
+            .map(|rule| format!("{} {}", rule.scope, allowed(rule)))
+            .collect::<Vec<_>>();
+
+        (!ignored.is_empty()).then(|| {
+            format!(
+                "Approvals an earlier import forgot stay that way: {}.\nAllow one again with \
+                 `krabb approval allow`.",
+                ignored.join(", ")
+            )
+        })
     }
 
     /// The plugins to install that are new here, or that replace one.
@@ -417,28 +444,51 @@ pub(super) fn plain(item: &Item) -> Option<toml::Table> {
     toml::from_str(&document.to_string()).ok()
 }
 
-/// The approvals this home keeps, those the Krabbfile brings, and those that no longer fit.
+/// What RULE allows.
+fn allowed(rule: &Rule) -> String {
+    let what = rule.command.as_deref().or(rule.path.as_deref()).unwrap_or_default();
+
+    format!("{} of {what:?}", rule.tool)
+}
+
+/// The approvals this home keeps, those the Krabbfile brings, those that no longer fit, and those
+/// that already did not.
 struct Approvals {
     kept: Vec<Rule>,
     added: Vec<Rule>,
     forgotten: Vec<Rule>,
+    ignored: Vec<Rule>,
 }
 
 /// Settles every approval of the home, none when there is no configuration yet, and of FILE under
 /// the configuration MERGED. One stays only while the access it was given under is the same.
 ///
 /// For what this home already has, an approval or the place it applies in, the home alone decides:
-/// the file's copy was given under the file's access, so it would always seem to fit.
-fn approvals(home: Option<&Config>, file: &Config, merged: &Config, same_tools: bool) -> Approvals {
+/// the file's copy was given under the file's access, so it would always seem to fit. What an
+/// earlier import forgot is in GONE, or the same file would bring it back the next time.
+fn approvals(
+    home: Option<&Config>,
+    file: &Config,
+    merged: &Config,
+    same_tools: bool,
+    gone: &[Rule],
+) -> Approvals {
     let own = home.map(|home| home.rules.as_slice()).unwrap_or_default();
 
     let (kept, mut forgotten) = own.iter().cloned().partition::<Vec<_>, _>(|rule| {
         same_tools && home.is_some_and(|home| fits(home, merged, rule))
     });
 
+    let (ignored, brought) = file
+        .rules
+        .iter()
+        .filter(|rule| !holds(own, rule))
+        .cloned()
+        .partition::<Vec<_>, _>(|rule| holds(gone, rule));
+
     let mut added = Vec::<Rule>::new();
 
-    for rule in file.rules.iter().filter(|rule| !holds(own, rule)) {
+    for rule in &brought {
         let known = home.filter(|home| present(home, &rule.scope));
 
         let stays = fits(file, merged, rule)
@@ -451,7 +501,7 @@ fn approvals(home: Option<&Config>, file: &Config, merged: &Config, same_tools: 
         }
     }
 
-    Approvals { kept, added, forgotten }
+    Approvals { kept, added, forgotten, ignored }
 }
 
 /// Whether RULE, given under the access of BEFORE, may still apply under AFTER.
