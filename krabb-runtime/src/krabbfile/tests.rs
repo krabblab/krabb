@@ -892,99 +892,356 @@ async fn importing_the_own_export_changes_no_file_and_needs_no_force() {
     let _ = std::fs::remove_dir_all(folder);
 }
 
+/// A home with one import done, and a Krabbfile that changes its name and its plugin.
+struct Cut {
+    folder: PathBuf,
+    root: PathBuf,
+    path: PathBuf,
+}
+
+impl Cut {
+    async fn new(name: &str) -> Self {
+        let cut = Self::empty(name);
+        let old = plugin_source(&cut.folder, "memory", "0.1.0");
+        let new = plugin_source(&cut.folder, "memory", "0.2.0");
+
+        cut.describe("[config]\nname = \"Krabb\"", &old, "0.1.0");
+        import_krabbfile_at(args(&cut.path, false), &cut.root).await.unwrap();
+        cut.describe("[config]\nname = \"Pinchy\"", &new, "0.2.0");
+
+        cut
+    }
+
+    /// No home yet.
+    fn empty(name: &str) -> Self {
+        let folder = crate::tests::test_root(name);
+
+        Self { root: folder.join("home"), path: folder.join("Krabbfile"), folder }
+    }
+
+    fn describe(&self, config: &str, source: &Path, version: &str) {
+        std::fs::write(&self.path, with_plugin(config, source, version)).unwrap();
+    }
+
+    fn begin(&self) -> (Undo, Krabbfile, Plan) {
+        let (file, held) = load_krabbfile(&self.path).unwrap();
+        let text = load_config_text(&self.root).unwrap();
+        let lock = load_lock_at(&self.root).unwrap();
+        let gone = forgotten::load(&self.root).unwrap();
+
+        let plan =
+            Plan::new(&file, &held, text.as_deref(), &lock, &BTreeSet::new(), &gone).unwrap();
+
+        (Undo::begin(&self.root, text, &file, &plan).unwrap(), file, plan)
+    }
+
+    /// Imports, and stops where a kill would, right before the import notes that it is done.
+    fn cut(&self) {
+        let (mut undo, file, plan) = self.begin();
+
+        apply(&self.root, &file, &plan, true, &mut undo).unwrap();
+    }
+
+    /// Imports, and stops while Krabb restarts, with everything in place.
+    fn cut_at_restart(&self) {
+        let (mut undo, file, plan) = self.begin();
+
+        apply(&self.root, &file, &plan, true, &mut undo).unwrap();
+        undo.placed().unwrap();
+    }
+
+    fn files(&self) -> BTreeMap<PathBuf, Vec<u8>> {
+        unlocked(files(&self.root))
+    }
+
+    fn without_config(&self) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut files = self.files();
+
+        files.remove(&self.root.join("config.toml"));
+        files
+    }
+
+    fn version(&self) -> String {
+        load_lock_at(&self.root).unwrap().plugins["memory"].version.clone()
+    }
+
+    fn name(&self) -> String {
+        load_config_at(&self.root).unwrap().name
+    }
+
+    fn record(&self) -> PathBuf {
+        self.root.join("updates/import/record.json")
+    }
+}
+
+impl Drop for Cut {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+const UNDONE: Settled = Settled::Undone { left: Vec::new() };
+
 #[tokio::test]
-async fn an_import_that_was_cut_off_is_undone_or_kept_whole() {
-    let folder = crate::tests::test_root("krabbfile-cut");
-    let root = folder.join("home");
-    let path = folder.join("Krabbfile");
-    let old = plugin_source(&folder, "memory", "0.1.0");
-    let new = plugin_source(&folder, "memory", "0.2.0");
+async fn an_import_that_was_cut_off_is_undone_with_what_somebody_changed_since() {
+    let cut = Cut::new("krabbfile-cut").await;
+    let root = &cut.root;
+    let before = cut.without_config();
+    let (mut undo, file, plan) = cut.begin();
 
-    std::fs::write(&path, with_plugin("[config]\nname = \"Krabb\"", &old, "0.1.0")).unwrap();
-    import_krabbfile_at(args(&path, false), &root).await.unwrap();
-    std::fs::write(&path, with_plugin("[config]\nname = \"Pinchy\"", &new, "0.2.0")).unwrap();
-
-    let before = files(&root);
-
-    let begin = || {
-        let (file, held) = load_krabbfile(&path).unwrap();
-        let text = load_config_text(&root).unwrap();
-        let lock = load_lock_at(&root).unwrap();
-        let plan = Plan::new(&file, &held, text.as_deref(), &lock, &BTreeSet::new(), &[]).unwrap();
-
-        (Undo::begin(&root, text, &plan).unwrap(), file, plan)
-    };
-
-    // Cut off with everything changed but nothing noted yet, and with a stage folder left.
-    let (undo, file, plan) = begin();
-
-    apply(&root, &file, &plan, true).unwrap();
+    apply(root, &file, &plan, true, &mut undo).unwrap();
     std::fs::create_dir_all(root.join("plugins/.memory.stage-1")).unwrap();
     std::fs::create_dir_all(root.join("plugins/.memory.check-1")).unwrap();
 
-    assert_ne!(unlocked(files(&root)), unlocked(before.clone()));
-    assert!(recover(&root).unwrap().is_none() && !pending(&root), "the import still runs");
+    assert_ne!(cut.without_config(), before);
+    assert_eq!(recover(root, false).unwrap(), None, "the import still runs");
+    assert_eq!(pending(root), None);
 
     // Another update or import has to wait.
-    let text = load_config_text(&root).unwrap();
+    let text = load_config_text(root).unwrap();
+    let busy = Undo::begin(root, text, &file, &plan).err().unwrap();
 
-    assert!(Undo::begin(&root, text, &plan).err().unwrap().to_string().contains("is running"));
+    assert!(busy.to_string().contains("is running"));
 
     drop(undo);
 
-    assert!(pending(&root));
+    assert_eq!(pending(root), Some(Pending::Settling));
 
-    let status = crate::status::status_with(&root, None).unwrap();
+    let status = crate::status::status_with(root, None).unwrap();
 
     assert_eq!(status["import"], "unfinished");
     assert!(crate::status::next_action(&status).unwrap().contains("krabb doctor --fix"));
 
-    // Somebody saved an approval and changed a setting before the cut.
-    crate::access::rules::save(&root, &rule("tui", "cargo fmt")).unwrap();
-    save_setting(&root, "timezone", "Europe/Rome".into()).unwrap();
+    // The daemon starts with it, and only names it.
+    restarted(root).unwrap();
 
-    assert_eq!(recover(&root).unwrap(), Some(Settled::Undone));
+    assert_eq!(pending(root), Some(Pending::Settling));
 
-    let config = load_config_at(&root).unwrap();
+    crate::access::rules::save(root, &rule("tui", "cargo fmt")).unwrap();
+    save_setting(root, "timezone", "Europe/Rome".into()).unwrap();
+
+    assert_eq!(recover(root, false).unwrap(), Some(UNDONE));
+
+    let config = load_config_at(root).unwrap();
 
     assert_eq!((config.name.as_str(), config.rules.len()), ("Krabb", 1));
     assert_eq!(config.timezone.as_deref(), Some("Europe/Rome"));
-
-    let without = |files: BTreeMap<PathBuf, Vec<u8>>| {
-        let mut files = unlocked(files);
-
-        files.remove(&root.join("config.toml"));
-        files
-    };
-
-    assert_eq!(without(files(&root)), without(before));
-
+    assert_eq!(cut.without_config(), before);
     assert!(!root.join("plugins/.memory.check-1").exists());
-
-    assert!(
-        !root.join("plugins/.memory.stage-1").exists() && !root.join("updates/import").exists()
-    );
-
-    assert!(recover(&root).unwrap().is_none() && !pending(&root));
-
-    // Cut off while Krabb restarts, with everything in place.
-    let (mut undo, file, plan) = begin();
-
-    apply(&root, &file, &plan, true).unwrap();
-    undo.placed().unwrap();
-    drop(undo);
-
-    assert_eq!(recover(&root).unwrap(), Some(Settled::Kept));
-    assert_eq!(load_config_at(&root).unwrap().name, "Pinchy");
-    assert_eq!(load_lock_at(&root).unwrap().plugins["memory"].version, "0.2.0");
+    assert!(!root.join("plugins/.memory.stage-1").exists());
     assert!(!root.join("updates/import").exists());
+    assert_eq!((recover(root, false).unwrap(), pending(root)), (None, None));
 
     // Copies without a record are from before the first change.
     std::fs::create_dir_all(root.join("updates/import/home")).unwrap();
 
-    assert!(recover(&root).unwrap().is_none() && !root.join("updates/import").exists());
+    assert_eq!(recover(root, false).unwrap(), None);
+    assert!(!root.join("updates/import").exists());
+}
 
-    let _ = std::fs::remove_dir_all(folder);
+#[tokio::test]
+async fn a_restart_that_a_cut_off_import_needs_is_never_forgotten() {
+    let cut = Cut::new("krabbfile-owed").await;
+    let root = &cut.root;
+
+    cut.cut_at_restart();
+
+    assert_eq!(pending(root), Some(Pending::Restart));
+    assert_eq!(crate::status::status_with(root, None).unwrap()["import"], "restart");
+
+    // A running Krabb goes by earlier settings until it restarts, however often somebody asks.
+    for _ in 0..2 {
+        assert_eq!(recover(root, true).unwrap(), Some(Settled::Kept));
+        assert_eq!(pending(root), Some(Pending::Restart));
+    }
+
+    // Neither does an import that ends before its first change lose it, nor one that is undone.
+    cut.begin().0.abandon().unwrap();
+
+    assert_eq!(pending(root), Some(Pending::Restart));
+
+    let (mut undo, file, plan) = cut.begin();
+
+    apply(root, &file, &plan, true, &mut undo).unwrap();
+    undo.restore("made up").unwrap();
+
+    assert_eq!(pending(root), Some(Pending::Restart));
+
+    restarted(root).unwrap();
+
+    assert_eq!(pending(root), None);
+    assert_eq!((cut.name(), cut.version()), ("Pinchy".into(), "0.2.0".into()));
+
+    // Undoing under a running Krabb needs a restart as well, and without one nothing does.
+    let old = cut.folder.join("source-0.1.0");
+
+    cut.describe("[config]\nname = \"Krabb\"", &old, "0.1.0");
+    cut.cut();
+
+    assert_eq!(recover(root, true).unwrap(), Some(UNDONE));
+    assert_eq!(pending(root), Some(Pending::Restart));
+    assert_eq!(recover(root, false).unwrap(), Some(Settled::Kept));
+    assert_eq!(pending(root), None);
+    assert_eq!((cut.name(), cut.version()), ("Pinchy".into(), "0.2.0".into()));
+}
+
+#[tokio::test]
+async fn undoing_puts_nothing_over_a_plugin_that_changed_since() {
+    let cut = Cut::new("krabbfile-newer").await;
+    let newer = plugin_source(&cut.folder, "memory", "0.3.0");
+
+    cut.cut();
+
+    link_at(
+        Source {
+            id: "memory".into(),
+            source: Some(newer.display().to_string()),
+            revision: None,
+            version: None,
+            yes: true,
+        },
+        true,
+        &cut.root,
+    )
+    .unwrap();
+
+    let settled = recover(&cut.root, false).unwrap().unwrap();
+
+    assert_eq!(settled, Settled::Undone { left: vec!["plugin memory".into()] });
+    assert!(settled.notice().ends_with("changed since: plugin memory."));
+    assert_eq!((cut.name(), cut.version()), ("Krabb".into(), "0.3.0".into()));
+    assert!(binary_at("memory", &cut.root).is_some_and(|binary| binary.is_file()));
+
+    // One that somebody uninstalled since does not come back either.
+    cut.cut();
+    crate::remove_at(PluginRemove { id: "memory".into(), yes: true }, &cut.root).unwrap();
+
+    assert!(
+        matches!(recover(&cut.root, false).unwrap(), Some(Settled::Undone { left }) if left.len() == 1)
+    );
+
+    assert!(load_lock_at(&cut.root).unwrap().plugins.is_empty());
+}
+
+#[tokio::test]
+async fn undoing_the_first_import_keeps_what_was_added_since() {
+    let cut = Cut::empty("krabbfile-first");
+    let source = plugin_source(&cut.folder, "memory", "0.1.0");
+
+    cut.describe("[config]\nname = \"Krabb\"", &source, "0.1.0");
+    cut.cut();
+
+    assert_eq!(recover(&cut.root, false).unwrap(), Some(UNDONE));
+    assert!(!cut.root.exists(), "nothing else was there");
+
+    cut.cut();
+    std::fs::write(cut.root.join("workspace/notes.md"), "mine").unwrap();
+
+    assert_eq!(recover(&cut.root, false).unwrap(), Some(UNDONE));
+    assert_eq!(std::fs::read_to_string(cut.root.join("workspace/notes.md")).unwrap(), "mine");
+    assert!(!cut.root.join("config.toml").exists() && !cut.root.join("plugins/memory").exists());
+
+    // Settings that somebody changed since are theirs.
+    cut.cut();
+    save_setting(&cut.root, "timezone", "Europe/Rome".into()).unwrap();
+
+    let settled = recover(&cut.root, false).unwrap();
+
+    assert_eq!(settled, Some(Settled::Undone { left: vec!["config.toml".into()] }));
+    assert_eq!(load_config_at(&cut.root).unwrap().timezone.as_deref(), Some("Europe/Rome"));
+}
+
+#[tokio::test]
+async fn an_unreadable_record_never_stands_in_the_way() {
+    let cut = Cut::new("krabbfile-damaged").await;
+
+    for (number, damaged) in ["{", "{\"phase\": \"of a newer Krabb\"}"].iter().enumerate() {
+        cut.cut();
+        std::fs::write(cut.record(), damaged).unwrap();
+
+        assert_eq!(pending(&cut.root), Some(Pending::Settling));
+
+        let saved = cut.root.join(format!("updates/import-unreadable-{}", number + 1));
+        let settled = recover(&cut.root, false).unwrap().unwrap();
+
+        assert_eq!(settled, Settled::SetAside { saved: saved.clone() });
+        assert!(settled.notice().contains(&saved.display().to_string()));
+        assert!(saved.join("record.json").is_file() && saved.join("home").is_dir());
+        assert_eq!(pending(&cut.root), None);
+
+        import_krabbfile_at(args(&cut.path, true), &cut.root).await.unwrap();
+
+        assert_eq!((cut.name(), cut.version()), ("Pinchy".into(), "0.2.0".into()));
+
+        std::fs::write(
+            &cut.path,
+            std::fs::read_to_string(&cut.path).unwrap().replace("Pinchy", "Crab"),
+        )
+        .unwrap();
+
+        cut.cut();
+
+        assert_eq!(recover(&cut.root, false).unwrap(), Some(UNDONE));
+
+        std::fs::write(
+            &cut.path,
+            std::fs::read_to_string(&cut.path).unwrap().replace("Crab", "Pinchy"),
+        )
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_forgotten_approval_stays_so_after_a_cut_and_comes_back_with_an_undo() {
+    let cut = Cut::empty("krabbfile-cut-forgotten");
+    let rules = [rule("tui", "cargo fmt")];
+    let config = "version = \"0.1\"\nplugins = []\n\n[config]\npreset = \"loose\"\n";
+
+    init_at(&cut.root).unwrap();
+    crate::access::rules::save(&cut.root, &rules[0]).unwrap();
+    std::fs::write(&cut.path, held_rules(config.into(), &rules)).unwrap();
+
+    cut.cut_at_restart();
+
+    assert_eq!(forgotten::load(&cut.root).unwrap(), rules);
+    assert_eq!(recover(&cut.root, false).unwrap(), Some(Settled::Kept));
+
+    import_krabbfile_at(args(&cut.path, true), &cut.root).await.unwrap();
+
+    assert!(load_config_at(&cut.root).unwrap().rules.is_empty());
+
+    crate::access::rules::save(&cut.root, &rules[0]).unwrap();
+
+    std::fs::write(
+        &cut.path,
+        std::fs::read_to_string(&cut.path).unwrap().replace("loose", "hardened"),
+    )
+    .unwrap();
+
+    cut.cut();
+
+    assert_eq!(forgotten::load(&cut.root).unwrap(), rules);
+    assert_eq!(recover(&cut.root, false).unwrap(), Some(UNDONE));
+    assert_eq!(load_config_at(&cut.root).unwrap().rules, rules);
+    assert!(forgotten::load(&cut.root).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_approval_for_a_channel_that_is_not_there_yet_comes_in_with_it() {
+    let cut = Cut::empty("krabbfile-unplaced");
+    let rules = [rule("telegram", "cargo fmt")];
+    let without = "version = \"0.1\"\nplugins = []\n\n[config]\n";
+    let with = format!("{without}\n[config.channels.telegram]\nowner = \"1\"\n");
+
+    init_at(&cut.root).unwrap();
+
+    for (config, expected) in [(without.to_owned(), &rules[..0]), (with, &rules[..])] {
+        std::fs::write(&cut.path, held_rules(config, &rules)).unwrap();
+        import_krabbfile_at(args(&cut.path, true), &cut.root).await.unwrap();
+
+        assert_eq!(load_config_at(&cut.root).unwrap().rules, expected);
+        assert!(forgotten::load(&cut.root).unwrap().is_empty());
+    }
 }
 
 #[tokio::test]

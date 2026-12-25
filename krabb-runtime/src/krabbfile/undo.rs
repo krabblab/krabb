@@ -1,11 +1,13 @@
-//! Undoes an import that failed or was cut off by a closed terminal, a crash, or power loss.
+//! Undoes an import that failed, and settles one that was cut off by a closed terminal, a crash, or
+//! power loss.
 //!
-//! An import saves what it is about to change, then a record of it, before the first change. The
-//! next command or daemon start that finds the record, while no import holds the lock, puts the
-//! home back as it was, or keeps the import when everything was already in place. The lock is the
-//! one updates hold, so neither starts while the other works.
+//! An import saves what it is about to change, then a record of it, before the first change. An
+//! import that was cut off leaves the record. Other commands only name it, since undoing hours
+//! later could put something older over what somebody did since. The next import and `krabb doctor
+//! --fix` settle it, and both leave alone what changed since. The lock is the one updates hold, so
+//! neither starts while the other works.
 
-use super::plan::{self, PluginChange};
+use super::plan;
 use super::*;
 
 use krabb_migrations::recovery;
@@ -25,7 +27,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 enum Phase {
     /// The home may be a mix of before and after, so it goes back.
     Changing,
-    /// Settings and plugins are all in place, and only a restart may be missing.
+    /// Settings and plugins fit together, but a running Krabb may still go by earlier ones.
     Placed,
 }
 
@@ -38,12 +40,44 @@ struct Record {
     text: Option<String>,
     /// The one the import wrote, which tells its own changes from those somebody made meanwhile.
     written: String,
-    /// The plugins it installs, with their entry in the lock before.
-    plugins: BTreeMap<String, Option<Entry>>,
+    /// The plugins it installs.
+    plugins: BTreeMap<String, Replaced>,
     saved: Vec<recovery::Entry>,
+    /// The approvals it made the home forget, which it did not remember before.
+    forgot: Vec<String>,
     /// Whether the home itself, or the folder of its settings, did not exist.
     fresh: bool,
     fresh_config: bool,
+    /// Whether Krabb already had to restart for an earlier import that was cut off.
+    owed: bool,
+}
+
+/// A plugin the import installs, and what was there before.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Replaced {
+    entry: Option<Entry>,
+    /// The schema of the data that an uninstalled plugin left here.
+    state: Option<updates::state::State>,
+    target: KrabbPlugin,
+}
+
+impl Replaced {
+    /// Whether the plugin is still as the import found or left it, by its entry NOW in the lock.
+    fn untouched(&self, now: Option<&Entry>) -> bool {
+        let Some(now) = now else {
+            return self.entry.is_none();
+        };
+
+        let imported = now.version == self.target.version
+            && plan::same_source(now, &self.target)
+            && plan::same_revision(now, &self.target);
+
+        imported
+            || self.entry.as_ref().is_some_and(|entry| {
+                serde_json::to_value(entry).ok() == serde_json::to_value(now).ok()
+            })
+    }
 }
 
 /// The way back from one import, which holds off updates and other imports.
@@ -54,33 +88,72 @@ pub(super) struct Undo {
 }
 
 /// What became of an import that was cut off.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "outcome")]
 pub(crate) enum Settled {
-    Undone,
+    /// Everything is as before it, except for LEFT, which changed since.
+    Undone { left: Vec<String> },
+    /// Everything was in place already.
     Kept,
+    /// Its record was unreadable, so nothing was undone, and its copies are now in SAVED.
+    SetAside { saved: PathBuf },
 }
 
 impl Settled {
-    pub(crate) fn notice(self) -> &'static str {
+    pub(crate) fn notice(&self) -> String {
         match self {
-            Self::Undone => {
-                "The last import was cut off, so its changes were undone.\nRestart Krabb when it \
-                 runs, and import the Krabbfile again."
+            Self::Undone { left } if left.is_empty() => {
+                "The last import was cut off, so its changes were undone.".into()
             }
 
+            Self::Undone { left } => format!(
+                "The last import was cut off, so its changes were undone, except for what changed \
+                 since: {}.",
+                left.join(", ")
+            ),
+
             Self::Kept => {
-                "The last import was cut off once everything was in place, so it was kept.\n\
-                 Restart Krabb when it runs, so it uses the imported settings."
+                "The last import was cut off once everything was in place, so it was kept.".into()
             }
+
+            Self::SetAside { saved } => format!(
+                "The last import was cut off, and its record is unreadable, so nothing was \
+                 undone.\nWhat it had saved is in {}.\nImport the Krabbfile again, or check the \
+                 settings and plugins yourself.",
+                saved.display()
+            ),
+        }
+    }
+}
+
+/// What an import that was cut off still needs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Pending {
+    Settling,
+    Restart,
+}
+
+impl Pending {
+    /// How `--json` names it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Settling => "unfinished",
+            Self::Restart => "restart",
         }
     }
 }
 
 impl Undo {
-    /// Saves what PLAN is about to change in ROOT, whose configuration is TEXT.
-    pub(super) fn begin(root: &Path, text: Option<String>, plan: &Plan) -> Result<Self, Error> {
+    /// Saves what importing FILE by PLAN is about to change in ROOT, whose configuration is TEXT.
+    pub(super) fn begin(
+        root: &Path,
+        text: Option<String>,
+        file: &Krabbfile,
+        plan: &Plan,
+    ) -> Result<Self, Error> {
         // Config may sit apart from the plugins, which are in data.
         let config = krabb_file::Layout::of(root).config().to_path_buf();
+
         let missing = |folder: &Path| std::fs::symlink_metadata(folder).is_err();
         let (fresh, fresh_config) = (missing(root), missing(&config));
 
@@ -96,6 +169,9 @@ impl Undo {
             }
         })?;
 
+        // Its record stays until the new one replaces it, so a restart it needs is never lost.
+        let owed = folder(root).join(RECORD).is_file();
+
         let mut undo = Self {
             root: root.to_path_buf(),
             lock,
@@ -105,19 +181,21 @@ impl Undo {
                 written: plan.text.clone(),
                 plugins: BTreeMap::new(),
                 saved: Vec::new(),
+                forgot: Vec::new(),
                 fresh,
                 fresh_config,
+                owed,
             },
         };
 
-        match undo.save(&plan.plugins) {
+        match undo.save(file, plan) {
             Ok(()) => Ok(undo),
 
             Err(error) => {
                 if fresh {
                     let _ = recovery::remove(root);
                 } else {
-                    let _ = undo.discard();
+                    let _ = undo.abandon();
                 }
 
                 Err(error)
@@ -125,22 +203,40 @@ impl Undo {
         }
     }
 
-    fn save(&mut self, plugins: &[PluginChange]) -> Result<(), Error> {
+    fn save(&mut self, file: &Krabbfile, plan: &Plan) -> Result<(), Error> {
         let lock = load_lock_at(&self.root)?;
+        let changes = |plugin: &&KrabbPlugin| plan.plugins.iter().any(|item| item.id == plugin.id);
 
-        self.record.plugins = plugins
-            .iter()
-            .map(|plugin| (plugin.id.clone(), lock.plugins.get(&plugin.id).cloned()))
-            .collect();
+        for target in file.plugins.iter().filter(changes) {
+            let id = target.id.clone();
 
-        let paths = plugins
-            .iter()
-            .map(|plugin| format!("plugins/{}", plugin.id))
-            .chain([updates::state::KEPT, FORGOTTEN].map(str::to_owned))
-            .collect::<Vec<_>>();
+            let replaced = Replaced {
+                entry: lock.plugins.get(&id).cloned(),
+                state: updates::state::kept_for(&self.root, &id)?,
+                target: target.clone(),
+            };
+
+            self.record.plugins.insert(id, replaced);
+        }
+
+        let paths =
+            self.record.plugins.keys().map(|id| format!("plugins/{id}")).collect::<Vec<_>>();
 
         self.record.saved = recovery::save(&self.root, &folder(&self.root).join("home"), &paths)?;
+        self.record.forgot = forgotten::unknown(&self.root, &plan.forgotten)?;
         self.write()
+    }
+
+    /// Remembers RULES as forgotten, noted first so undoing the import takes that back.
+    pub(super) fn forget(&mut self, rules: &[Rule]) -> Result<(), Error> {
+        let new = forgotten::unknown(&self.root, rules)?;
+
+        if !new.is_empty() {
+            self.record.forgot.extend(new);
+            self.write()?;
+        }
+
+        forgotten::remember(&self.root, rules)
     }
 
     /// Records how far the import is. It comes last when an import begins, so a record always
@@ -166,7 +262,7 @@ impl Undo {
             self.write()?;
         }
 
-        self.put_back().map_err(|error| {
+        self.put_back(true).map(drop).map_err(|error| {
             format!(
                 "{}\nWhat the import changed before the failure could not be undone: {}\nTry it \
                  again with `krabb doctor --fix`.",
@@ -177,48 +273,54 @@ impl Undo {
         })
     }
 
-    fn put_back(self) -> Result<(), Error> {
+    /// Puts everything back, and names what it left alone because it changed since. ALL leaves
+    /// nothing alone, since an import that fails knows that the changes are its own.
+    fn put_back(self, all: bool) -> Result<Vec<String>, Error> {
         let Self { root, record, lock } = self;
 
-        let config = krabb_file::Layout::of(&root).config().to_path_buf();
         let destination = crate::home::at(&root, "config.toml");
-
-        // Without its configuration a home counts as never set up, so that file goes first.
-        if record.text.is_none() {
-            recovery::remove(&destination)?;
-        }
-
-        if record.fresh {
-            // Windows removes no folder that holds an open file.
-            drop(lock);
-
-            if record.fresh_config {
-                recovery::remove(&config)?;
-            }
-
-            recovery::remove(&root)?;
-
-            return Ok(());
-        }
+        let current = load_config_text(&root)?;
+        let mut left = Vec::new();
 
         // Before the plugins, so one that cannot be put back never leaves imported settings on.
-        if let Some(text) = &record.text {
-            let current = load_config_text(&root)?.unwrap_or_else(|| record.written.clone());
+        match (&record.text, current) {
+            (Some(text), current) => {
+                let current = current.unwrap_or_else(|| record.written.clone());
 
-            secure(&destination, carried(text, &record.written, &current))?;
+                secure(&destination, carried(text, &record.written, &current))?;
+            }
+
+            (None, Some(current)) if !all && current != record.written => {
+                left.push("config.toml".to_owned());
+            }
+
+            (None, _) => recovery::remove(&destination)?,
         }
 
         {
             let _plugins = locks::lock_at_timeout(&root, ".plugins.lock", Duration::from_secs(5))?;
-
-            recovery::restore(&root, &folder(&root).join("home"), &record.saved)?;
-
             let mut lock = load_lock_at(&root)?;
 
-            for (id, entry) in &record.plugins {
-                sweep(&root, id)?;
+            for (id, replaced) in &record.plugins {
+                if !all && !replaced.untouched(lock.plugins.get(id)) {
+                    left.push(format!("plugin {id}"));
 
-                match entry {
+                    continue;
+                }
+
+                let path = format!("plugins/{id}");
+                let saved = record
+                    .saved
+                    .iter()
+                    .filter(|saved| saved.path == path)
+                    .cloned()
+                    .collect::<Vec<_>>();
+
+                recovery::restore(&root, &folder(&root).join("home"), &saved)?;
+                sweep(&root, id)?;
+                updates::state::keep(&root, id, replaced.state.as_ref())?;
+
+                match &replaced.entry {
                     Some(entry) => lock.plugins.insert(id.clone(), entry.clone()),
                     None => lock.plugins.remove(id),
                 };
@@ -227,15 +329,25 @@ impl Undo {
             save_lock_at(&root, &lock)?;
         }
 
-        discard(&root)?;
+        forgotten::take_back(&root, &record.forgot)?;
+        abandon(&root, record.owed)?;
         drop(lock);
 
-        Ok(())
+        if record.text.is_none() && left.is_empty() {
+            clear(&root, record.fresh, record.fresh_config)?;
+        }
+
+        Ok(left)
     }
 
-    /// Ends the way back once the import is complete.
+    /// Ends the way back once the import is complete and Krabb uses it.
     pub(super) fn discard(self) -> Result<(), Error> {
         discard(&self.root)
+    }
+
+    /// Ends the way back before the first change.
+    pub(super) fn abandon(self) -> Result<(), Error> {
+        abandon(&self.root, self.record.owed)
     }
 }
 
@@ -251,6 +363,85 @@ fn discard(root: &Path) -> Result<(), Error> {
     recovery::remove(&folder)?;
 
     Ok(())
+}
+
+/// Ends a way back, and notes when Krabb still has to restart, which is OWED.
+fn abandon(root: &Path, owed: bool) -> Result<(), Error> {
+    if !owed {
+        return discard(root);
+    }
+
+    let record = Record {
+        phase: Phase::Placed,
+        text: None,
+        written: String::new(),
+        plugins: BTreeMap::new(),
+        saved: Vec::new(),
+        forgot: Vec::new(),
+        fresh: false,
+        fresh_config: false,
+        owed,
+    };
+
+    krabb_file::save(folder(root).join(RECORD), serde_json::to_vec(&record)?)?;
+    recovery::remove(&folder(root).join("home"))?;
+
+    Ok(())
+}
+
+/// Removes the home an import created, HOME, and the folder of its settings, CONFIG, unless they
+/// hold anything besides what setting up a home leaves there.
+fn clear(root: &Path, home: bool, config: bool) -> Result<(), Error> {
+    let settings = krabb_file::Layout::of(root).config().to_path_buf();
+
+    if config && settings != root && only_scaffold(root, &settings)? {
+        recovery::remove(&settings)?;
+    }
+
+    if home && only_scaffold(root, root)? {
+        recovery::remove(root)?;
+    }
+
+    Ok(())
+}
+
+/// Whether FOLDER, in the home ROOT, holds only locks, logs, an empty list of plugins, and
+/// instructions nobody edited.
+fn only_scaffold(root: &Path, folder: &Path) -> Result<bool, Error> {
+    let logs = crate::home::at(root, "logs");
+    let system = root.join("data/system");
+    let mut folders = vec![folder.to_path_buf()];
+
+    while let Some(folder) = folders.pop() {
+        for item in std::fs::read_dir(&folder)? {
+            let item = item?;
+            let (path, name) = (item.path(), item.file_name());
+            let name = name.to_string_lossy();
+
+            if item.file_type()?.is_dir() {
+                if path != logs {
+                    folders.push(path);
+                }
+
+                continue;
+            }
+
+            let holds =
+                |text: &str| std::fs::read(&path).is_ok_and(|bytes| bytes == text.as_bytes());
+
+            let scaffold = name.starts_with('.') && name.ends_with(".lock")
+                || path == crate::home::at(root, "plugins.lock")
+                    && load_lock_at(root)?.plugins.is_empty()
+                || path == system.join("KRAB.md") && holds(templates::KRAB)
+                || path == system.join("KLAW.md") && holds(templates::KLAW);
+
+            if !scaffold {
+                return Ok(false);
+            }
+        }
+    }
+
+    Ok(true)
 }
 
 /// Removes what an installation of plugin ID that was cut off left beside it.
@@ -269,13 +460,33 @@ fn sweep(root: &Path, id: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Whether an import was cut off here and still waits to be settled. One that runs is not.
-pub(crate) fn pending(root: &Path) -> bool {
-    folder(root).join(RECORD).is_file() && !locks::held(root, LOCK).unwrap_or(true)
+fn read(bytes: &[u8]) -> Option<Record> {
+    serde_json::from_slice::<Record>(bytes)
+        .ok()
+        .filter(|record| record.plugins.keys().all(|id| valid(id)))
 }
 
-/// Settles an import that was cut off, unless one is running.
-pub(crate) fn recover(root: &Path) -> Result<Option<Settled>, Error> {
+/// What an import that was cut off here still needs. One that runs needs nothing.
+pub(crate) fn pending(root: &Path) -> Option<Pending> {
+    let bytes = match krabb_file::load(folder(root).join(RECORD), LIMIT) {
+        Ok(None) => return None,
+        Ok(Some(bytes)) => bytes,
+        Err(_) => Vec::new(),
+    };
+
+    if locks::held(root, LOCK).unwrap_or(true) {
+        return None;
+    }
+
+    match read(&bytes) {
+        Some(record) if record.phase == Phase::Placed => Some(Pending::Restart),
+        _ => Some(Pending::Settling),
+    }
+}
+
+/// Settles an import that was cut off, unless one is running. When Krabb is RUNNING, a note stays
+/// that it has to restart, which `restarted` removes.
+pub(crate) fn recover(root: &Path, running: bool) -> Result<Option<Settled>, Error> {
     let folder = folder(root);
 
     if std::fs::symlink_metadata(&folder).is_err() {
@@ -293,59 +504,101 @@ pub(crate) fn recover(root: &Path) -> Result<Option<Settled>, Error> {
         ensure_real_directory(&path)?;
     }
 
-    // Without a record the import was cut off before its first change.
-    let Some(bytes) = krabb_file::load(folder.join(RECORD), LIMIT)? else {
-        discard(root)?;
+    let bytes = match krabb_file::load(folder.join(RECORD), LIMIT) {
+        // Without a record the import was cut off before its first change.
+        Ok(None) => {
+            discard(root)?;
 
-        return Ok(None);
+            return Ok(None);
+        }
+
+        Ok(Some(bytes)) => bytes,
+
+        // One that is too large or no file is as unreadable as a damaged one.
+        Err(_) => Vec::new(),
     };
 
-    let record = serde_json::from_slice::<Record>(&bytes)
-        .ok()
-        .filter(|record| record.plugins.keys().all(|id| valid(id)))
-        .ok_or("The record of an import that was cut off is unreadable.")?;
+    let Some(mut record) = read(&bytes) else {
+        let saved = aside(root, &folder)?;
+
+        abandon(root, running)?;
+
+        return Ok(Some(Settled::SetAside { saved }));
+    };
 
     if record.phase == Phase::Placed {
-        discard(root)?;
+        if !running {
+            discard(root)?;
+        }
 
         return Ok(Some(Settled::Kept));
     }
 
-    Undo { root: root.to_path_buf(), record, lock }.put_back()?;
+    record.owed = running;
 
-    Ok(Some(Settled::Undone))
+    let left = Undo { root: root.to_path_buf(), record, lock }.put_back(false)?;
+
+    Ok(Some(Settled::Undone { left }))
 }
 
-/// Settles an import that was cut off before a command runs, so no command works on a mix.
+/// Moves FOLDER beside itself, under the first name that is free.
+fn aside(root: &Path, folder: &Path) -> Result<PathBuf, Error> {
+    let free = (1..1000)
+        .map(|number| root.join(format!("{FOLDER}-unreadable-{number}")))
+        .find(|path| std::fs::symlink_metadata(path).is_err())
+        .ok_or("Too many unreadable imports lie in the updates folder.")?;
+
+    std::fs::rename(folder, &free)?;
+
+    Ok(free)
+}
+
+/// Notes that Krabb now uses the settings and plugins of ROOT, unless an import is running or
+/// still has to be settled.
+pub(crate) fn restarted(root: &Path) -> Result<(), Error> {
+    if pending(root) != Some(Pending::Restart) {
+        return Ok(());
+    }
+
+    let _lock = lock_at(root, LOCK)?;
+
+    // Another import may have begun in between.
+    if krabb_file::load(folder(root).join(RECORD), LIMIT)?
+        .and_then(|bytes| read(&bytes))
+        .is_some_and(|record| record.phase == Phase::Placed)
+    {
+        discard(root)?;
+    }
+
+    Ok(())
+}
+
+/// Names an import that was cut off before a command runs, which changes nothing.
 pub(crate) fn before_command(root: &Path, json: bool) {
-    if !upgrade::settles_updates() {
+    let Some(pending) = pending(root) else {
+        return;
+    };
+
+    warn!(pending = pending.name(), "An import was cut off.");
+
+    if json {
         return;
     }
 
-    let message = match recover(root) {
-        Ok(None) => return,
+    eprintln!(
+        "{}",
+        match pending {
+            Pending::Settling => {
+                "An import was cut off, so settings and plugins may not fit together.\nImport the \
+                 Krabbfile again, or undo it with `krabb doctor --fix`."
+            }
 
-        Ok(Some(settled)) => {
-            info!(?settled, "Settled an import that was cut off.");
-
-            settled.notice().to_owned()
+            Pending::Restart => {
+                "An import was cut off before Krabb restarted.\nRestart Krabb if it runs, such as \
+                 with `krabb service restart`."
+            }
         }
-
-        Err(error) => {
-            let error = sentence(error.to_string());
-
-            warn!(error = %diagnostic(&error), "An import that was cut off is not settled.");
-
-            format!(
-                "An import was cut off, and its changes could not be undone yet: {error}\nTry it \
-                 again with `krabb doctor --fix`."
-            )
-        }
-    };
-
-    if !json {
-        eprintln!("{message}");
-    }
+    );
 }
 
 /// BEFORE with what somebody changed since the import wrote WRITTEN, as CURRENT holds it. When

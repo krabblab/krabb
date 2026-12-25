@@ -188,11 +188,12 @@ Destructive or duplicate-prone commands ask first in an interactive terminal.
 | --- | --- |
 | `changes` | Each setting's `key`, its `change` (`added`, `changed`, or `removed`), and its values `before` and `after` when it changed. |
 | `plugin_changes` | The plugins `added` and `replaced`, with what each one `was`, and the `unnamed` ones that stay. Sources come without user, password, and query. |
-| `approvals` | Each approval `added`, `forgotten`, or `kept`, with its conversation and what it allows, and the `ignored` ones of the Krabbfile that an earlier import forgot. |
+| `approvals` | Each approval `added`, `forgotten`, or `kept`, with its conversation and what it allows, the `ignored` ones of the Krabbfile that an earlier import forgot, and the `unplaced` ones for a conversation that is not set up here as in the file. |
 | `clients` | The clients whose token was `kept` or `removed`, and whose access `changed`. |
 | `channels` | The channels that are `closed`, answer in groups only, or are `open` to anybody. |
 | `missing_plugins` | Each `capability` whose chosen `plugin` is not installed. |
-| `restarted` | Whether Krabb restarted. |
+| `recovered` | What became of an earlier import that was [cut off](krabbfile.md#validation-and-import): `undone` with what was `left` as it is, `kept`, or `set_aside` with where it was `saved`. None is `null`. |
+| `restarted` | Whether Krabb restarted, which it also does with `unchanged` after an import that was cut off. |
 
 ### Export
 
@@ -1305,7 +1306,7 @@ The guide ends with the one next action.
 | Command | Effect |
 | --- | --- |
 | `krabb doctor` | Read-only checks. |
-| `krabb doctor --fix` | Creates missing safe defaults. |
+| `krabb doctor --fix` | Creates missing safe defaults, and undoes an import that was cut off. |
 | `krabb init --force` | Erases all data under `KRABB_HOME`, after confirmation. |
 
 ### Hatching

@@ -98,6 +98,9 @@ pub(super) struct Plan {
     pub forgotten: Vec<Rule>,
     /// Approvals of the Krabbfile that an earlier import forgot. They stay that way.
     pub ignored: Vec<Rule>,
+    /// Approvals of the Krabbfile for a place that is not there afterwards, or under another
+    /// access than its own. They are only left out, so they come in once the place is there.
+    pub unplaced: Vec<Rule>,
     /// Clients of this home that keep their token.
     pub clients: Vec<String>,
     /// Those of them whose access the import changes.
@@ -147,7 +150,7 @@ impl Plan {
 
         let configured = text.is_some();
         let home = configured.then_some(&before);
-        let Approvals { kept, added, forgotten, ignored } =
+        let Approvals { kept, added, forgotten, ignored, unplaced } =
             approvals(home, &file.config, &merged, same_tools, gone);
 
         let rules = kept.iter().chain(&added).cloned().collect::<Vec<_>>();
@@ -190,6 +193,7 @@ impl Plan {
             added,
             forgotten,
             ignored,
+            unplaced,
             clients,
             reaching,
             revoked,
@@ -279,29 +283,42 @@ impl Plan {
             ));
         }
 
-        if let Some(ignored) = self.ignored() {
+        for line in self.left_out() {
             text.push('\n');
-            text.push_str(&ignored);
+            text.push_str(&line);
         }
 
         text
     }
 
-    /// Names the approvals of the Krabbfile that stay forgotten, if any.
-    pub(super) fn ignored(&self) -> Option<String> {
-        let ignored = self
-            .ignored
-            .iter()
-            .map(|rule| format!("{} {}", rule.scope, allowed(rule)))
-            .collect::<Vec<_>>();
+    /// Names the approvals of the Krabbfile that do not come in, and why.
+    pub(super) fn left_out(&self) -> Vec<String> {
+        let named = |rules: &[Rule]| {
+            rules
+                .iter()
+                .map(|rule| format!("{} {}", rule.scope, allowed(rule)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
 
-        (!ignored.is_empty()).then(|| {
-            format!(
+        let mut lines = Vec::new();
+
+        if !self.ignored.is_empty() {
+            lines.push(format!(
                 "Approvals an earlier import forgot stay that way: {}.\nAllow one again with \
                  `krabb approval allow`.",
-                ignored.join(", ")
-            )
-        })
+                named(&self.ignored)
+            ));
+        }
+
+        if !self.unplaced.is_empty() {
+            lines.push(format!(
+                "Approvals for a place that is not set up as in the file are left out: {}.",
+                named(&self.unplaced)
+            ));
+        }
+
+        lines
     }
 
     /// The plugins to install that are new here, or that replace one.
@@ -451,13 +468,14 @@ fn allowed(rule: &Rule) -> String {
     format!("{} of {what:?}", rule.tool)
 }
 
-/// The approvals this home keeps, those the Krabbfile brings, those that no longer fit, and those
-/// that already did not.
+/// The approvals this home keeps, those the Krabbfile brings, those a change here ends, those that
+/// already were ended, and those that have no place here.
 struct Approvals {
     kept: Vec<Rule>,
     added: Vec<Rule>,
     forgotten: Vec<Rule>,
     ignored: Vec<Rule>,
+    unplaced: Vec<Rule>,
 }
 
 /// Settles every approval of the home, none when there is no configuration yet, and of FILE under
@@ -465,7 +483,8 @@ struct Approvals {
 ///
 /// For what this home already has, an approval or the place it applies in, the home alone decides:
 /// the file's copy was given under the file's access, so it would always seem to fit. What an
-/// earlier import forgot is in GONE, or the same file would bring it back the next time.
+/// earlier import forgot is in GONE, or the same file would bring it back the next time. One for a
+/// place that is not here was never given up, so it stays free to come in later.
 fn approvals(
     home: Option<&Config>,
     file: &Config,
@@ -486,22 +505,24 @@ fn approvals(
         .cloned()
         .partition::<Vec<_>, _>(|rule| holds(gone, rule));
 
-    let mut added = Vec::<Rule>::new();
+    let (mut added, mut unplaced) = (Vec::<Rule>::new(), Vec::new());
 
     for rule in &brought {
         let known = home.filter(|home| present(home, &rule.scope));
+        let ends = known.is_some_and(|home| !same_tools || !fits(home, merged, rule));
 
-        let stays = fits(file, merged, rule)
-            && known.is_none_or(|home| same_tools && fits(home, merged, rule));
-
-        let list = if stays { &mut added } else { &mut forgotten };
+        let list = match fits(file, merged, rule) {
+            _ if ends => &mut forgotten,
+            true => &mut added,
+            false => &mut unplaced,
+        };
 
         if !holds(list, rule) {
             list.push(rule.clone());
         }
     }
 
-    Approvals { kept, added, forgotten, ignored }
+    Approvals { kept, added, forgotten, ignored, unplaced }
 }
 
 /// Whether RULE, given under the access of BEFORE, may still apply under AFTER.
@@ -636,13 +657,13 @@ fn newly(before: &Config, after: &Config, fits: fn(&ChannelConfig) -> bool) -> V
     after.channels.keys().filter(|id| is(after, id) && !is(before, id)).cloned().collect()
 }
 
-fn same_source(entry: &Entry, plugin: &KrabbPlugin) -> bool {
+pub(super) fn same_source(entry: &Entry, plugin: &KrabbPlugin) -> bool {
     entry.source == plugin.source || entry.source == canonical_source(&plugin.source)
 }
 
 /// Whether ENTRY is at the revision PLUGIN asks for. An official version is always the same, and
 /// a file that names no revision takes the one that is there.
-fn same_revision(entry: &Entry, plugin: &KrabbPlugin) -> bool {
+pub(super) fn same_revision(entry: &Entry, plugin: &KrabbPlugin) -> bool {
     matches!(plugin.revision.as_str(), "" | "local")
         || index::parse(&plugin.source).is_some()
         || entry.revision == plugin.revision

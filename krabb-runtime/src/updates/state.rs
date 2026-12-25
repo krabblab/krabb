@@ -104,6 +104,11 @@ pub(crate) fn release(root: &Path, id: &str) -> Result<(), PluginError> {
     save(root, &states)
 }
 
+/// The kept schema of plugin ID, if it is uninstalled and had one.
+pub(crate) fn kept_for(root: &Path, id: &str) -> Result<Option<State>, PluginError> {
+    Ok(kept(root)?.remove(id))
+}
+
 /// The kept schemas; a record that cannot be read refuses instead of forgetting them.
 fn kept(root: &Path) -> Result<BTreeMap<String, State>, PluginError> {
     let unreadable = || -> PluginError {

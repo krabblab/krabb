@@ -48,6 +48,20 @@ pub(super) fn recovers(command: &Command) -> bool {
     ) && !trial(command)
 }
 
+/// Whether COMMAND goes on without a word about an import that was cut off: some settle or name it
+/// themselves, and the others print only what a program reads.
+pub(super) fn settles_imports(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Import(_)
+            | Command::Doctor(_)
+            | Command::Status(_)
+            | Command::Version(_)
+            | Command::Completion { .. }
+            | Command::Migrate(_)
+    ) || trial(command)
+}
+
 /// Whether COMMAND is the start check an update runs as the service account in the middle of
 /// its activation, which must find the home exactly as that activation left it.
 pub(super) fn trial(command: &Command) -> bool {

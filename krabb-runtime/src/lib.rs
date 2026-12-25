@@ -1481,7 +1481,10 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let root = home();
 
         upgrade::before_command(&root, &home_service(&root), json).await?;
-        krabbfile::before_command(&root, json);
+    }
+
+    if !settles_imports(&cli.command) && !cfg!(test) {
+        krabbfile::before_command(&home(), json);
     }
 
     if moves(&cli.command) && !cfg!(test) {

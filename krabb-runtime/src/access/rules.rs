@@ -170,6 +170,17 @@ fn elevation(config: &Config, scope: &str, role: Role) -> Elevation {
 
 /// Appends RULE to `config.toml` in ROOT, keeping one copy of an identical rule.
 pub(crate) fn save(root: &Path, rule: &Rule) -> Result<(), PluginError> {
+    append(root, rule)?;
+
+    // The approval is saved, so a list that cannot be read is for the next import to name.
+    if let Err(error) = crate::krabbfile::allowed_again(root, rule) {
+        tracing::warn!(%error, "A forgotten approval that was given again is still remembered.");
+    }
+
+    Ok(())
+}
+
+fn append(root: &Path, rule: &Rule) -> Result<(), PluginError> {
     edit(root, |rules| {
         if rules.iter().any(|table| table.get("id").and_then(|id| id.as_str()) == Some(&rule.id)) {
             return Ok(false);

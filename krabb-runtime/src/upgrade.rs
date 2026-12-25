@@ -268,7 +268,7 @@ async fn apply(options: Options, root: &Path, json: bool) -> Result<(), PluginEr
 
     let _lock = lock_at(root, ".update.lock").map_err(|error| -> PluginError {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
-            "Another Krabb update is running.".into()
+            "An update or an import is running.".into()
         } else {
             error.into()
         }
@@ -453,7 +453,7 @@ pub(super) fn recovery(root: &Path) -> Option<serde_json::Value> {
 fn idle(root: &Path) -> Result<(), PluginError> {
     let _update = lock_at(root, ".update.lock").map_err(|error| -> PluginError {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
-            "Another Krabb update is running.".into()
+            "An update or an import is running.".into()
         } else {
             error.into()
         }

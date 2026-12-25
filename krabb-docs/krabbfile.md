@@ -110,10 +110,19 @@ a line and column when the parser provides one.
 > configuration, plugin lock, and installed plugins. What somebody else changed in the meantime
 > stays, such as an approval saved while plugins were installed.
 
-When the import itself is cut off, such as by a closed terminal or a power loss, the next
-`krabb` command or start of Krabb undoes it, or keeps it when only the restart was missing, and
-says so. While that is not possible, `krabb status` and `krabb doctor` name the unfinished
-import, and `krabb doctor --fix` tries again. No update runs during an import.
+When the import itself is cut off, such as by a closed terminal or a power loss, `krabb status`,
+`krabb doctor`, and every other command name it, and none of them changes anything. You choose:
+
+- **Import the Krabbfile again.** Krabb first undoes the import that was cut off, or keeps it when
+  only the restart was missing, and then imports as usual. It restarts Krabb even when nothing is
+  left to change, since a running Krabb may still go by the earlier settings.
+- **`krabb doctor --fix`** puts back what was there before the import. Restart Krabb afterwards.
+
+Both leave alone and name what changed since the cut: settings, approvals, and a plugin that was
+installed, updated, or uninstalled. When the record of the import cannot be read, nothing is
+undone. What it had saved is then moved to `updates/import-unreadable-1` in the home, so it is not
+in the way, and you can delete it once you have checked your settings and plugins. No update runs
+during an import.
 
 Importing a file that describes this Krabb as it is, such as its own fresh export, changes
 nothing, needs neither `--force` nor an answer, and does not restart Krabb. A plugin counts as
@@ -151,9 +160,10 @@ Krabb asks for each of the new tools as before.
 An approval or token that is gone does not come back when a later import uses the name again.
 An approval in the Krabbfile follows the same rule. For a conversation this home already has,
 what changes here decides, so the copy in an export never brings a forgotten approval back. For a
-new one, the access has to end up the same as in the Krabbfile. Krabb asks again for each
-forgotten one, and remembers it, so importing the same file again does not bring it back. Allow it
-again when Krabb asks, or with `krabb approval allow`.
+new one, the access has to end up the same as in the Krabbfile. Until then it is left out and
+named, and a later import can bring it. Krabb asks again for each forgotten one, and remembers the
+latest 500, so importing the same file again does not bring it back. Allow it again when Krabb
+asks, or with `krabb approval allow`.
 
 A capability whose chosen plugin is neither installed nor in the Krabbfile is named too, since
 nothing provides it until you install that plugin.

@@ -53,7 +53,8 @@ pub(crate) fn doctor_at(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     schema::check(root)?;
 
-    let repairs = if fix { repair(root)? } else { Vec::new() };
+    let (repairs, settled) =
+        if fix { repair(root, runtime.is_some())? } else { (Vec::new(), None) };
 
     let Inspection { value, checks, healthy, installed } = inspect(root, runtime)?;
 
@@ -71,11 +72,25 @@ pub(crate) fn doctor_at(
 
     if json {
         if fix {
-            println!("{}", serde_json::to_string_pretty(&serde_json::json!({"repairs": repairs}))?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "import": settled,
+                    "repairs": repairs,
+                }))?
+            );
         } else {
             println!("{}", serde_json::to_string_pretty(&value)?);
         }
     } else if fix {
+        if let Some(settled) = &settled {
+            println!("{}", settled.notice());
+
+            if runtime.is_some() {
+                println!("Restart Krabb to use it, such as with `krabb service restart`.");
+            }
+        }
+
         if repairs.is_empty() {
             println!("No repairs were needed.\nCheck the runtime and plugins with `krabb status`.");
         } else {
@@ -83,7 +98,7 @@ pub(crate) fn doctor_at(
                 .iter()
                 .map(|repair| match *repair {
                     "undid_import" => "undid an import that was cut off",
-                    "kept_import" => "kept an import that was cut off once it was in place",
+                    "set_import_aside" => "set the unreadable record of an import aside",
                     "created_config" => "default configuration",
                     "created_plugins_directory" => "plugins directory",
                     "created_workspace_directory" => "workspace directory",
@@ -120,14 +135,21 @@ struct Inspection {
     installed: usize,
 }
 
-/// Creates the safe local state that is missing, and returns what it created.
-fn repair(root: &Path) -> Result<Vec<&'static str>, Box<dyn std::error::Error + Send + Sync>> {
+/// What `krabb doctor --fix` repaired, and what became of an import that was cut off.
+type Repaired = (Vec<&'static str>, Option<krabbfile::Settled>);
+
+/// Settles an import that was cut off and creates the safe local state that is missing. RUNNING
+/// tells whether a Krabb may have to restart afterwards.
+fn repair(
+    root: &Path,
+    running: bool,
+) -> Result<Repaired, Box<dyn std::error::Error + Send + Sync>> {
     let config_path = crate::home::at(root, "config.toml");
     let plugins_path = root.join("plugins");
     let workspace_path = root.join("workspace");
     let krab_path = root.join("data/system/KRAB.md");
     let klaw_path = root.join("data/system/KLAW.md");
-    let settled = krabbfile::recover(root)?;
+    let settled = krabbfile::recover(root, running)?;
     let config_was_present = load_config_text(root)?.is_some();
     let plugins_directory_was_present = directory_present(&plugins_path);
     let workspace_directory_was_present = directory_present(&workspace_path);
@@ -136,10 +158,10 @@ fn repair(root: &Path) -> Result<Vec<&'static str>, Box<dyn std::error::Error + 
     let mut repairs = Vec::new();
 
     match settled {
-        Some(krabbfile::Settled::Undone) => repairs.push("undid_import"),
-        Some(krabbfile::Settled::Kept) => repairs.push("kept_import"),
+        Some(krabbfile::Settled::Undone { .. }) => repairs.push("undid_import"),
+        Some(krabbfile::Settled::SetAside { .. }) => repairs.push("set_import_aside"),
 
-        None => {}
+        Some(krabbfile::Settled::Kept) | None => {}
     }
 
     init_at(root)?;
@@ -164,7 +186,7 @@ fn repair(root: &Path) -> Result<Vec<&'static str>, Box<dyn std::error::Error + 
         repairs.push("created_klaw_instructions");
     }
 
-    Ok(repairs)
+    Ok((repairs, settled))
 }
 
 /// Checks the local installation without changing it. RUNTIME is what a running daemon reports.
@@ -197,6 +219,7 @@ fn inspect(
         // On its own line, since a line with a colon that mentions a token is redacted as a whole.
         config.validate().map_err(|error| format!("Config is invalid.\n{error}"))?;
         config_valid = Some(true);
+
         preset = Some(match (config.preset, crate::access::legacy(&config)) {
             // The most open preset is named with its reach, so a check never reads as routine.
             (Some(crate::access::Preset::Unrestricted), _) => {
@@ -301,7 +324,7 @@ fn inspect(
         },
 
         "backups": backups,
-        "import": krabbfile::pending(root).then_some("unfinished"),
+        "import": krabbfile::pending(root).map(krabbfile::Pending::name),
 
         "protocol": {
             "major": Protocol::CURRENT.major,
@@ -360,7 +383,7 @@ struct Checks {
     /// What is wrong with the home's backups, when anything is.
     backup: Option<Backup>,
     /// Whether an import was cut off and still waits to be undone.
-    unfinished: bool,
+    unfinished: Option<krabbfile::Pending>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -444,11 +467,16 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
         ),
     ]);
 
-    if checks.unfinished {
-        parts.push(
-            "Import: cut off and not undone yet, so settings and plugins may not fit together"
-                .into(),
-        );
+    match checks.unfinished {
+        Some(krabbfile::Pending::Settling) => parts.push(
+            "Import: cut off and not undone, so settings and plugins may not fit together".into(),
+        ),
+
+        Some(krabbfile::Pending::Restart) => {
+            parts.push("Import: cut off before Krabb restarted to use it".into());
+        }
+
+        None => {}
     }
 
     let programs = if checks.missing.is_empty() {
@@ -561,7 +589,14 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
     };
 
     let next = match checks.missing.values().next() {
-        _ if checks.unfinished => "Undo the unfinished import with `krabb doctor --fix`.",
+        _ if checks.unfinished == Some(krabbfile::Pending::Settling) => {
+            "Import the Krabbfile again, or undo it with `krabb doctor --fix`."
+        }
+
+        _ if checks.unfinished == Some(krabbfile::Pending::Restart) => {
+            "Restart Krabb if it runs, such as with `krabb service restart`."
+        }
+
         _ if !healthy => "Restore the missing local state with `krabb doctor --fix`.",
         Some(help) => help.as_str(),
         None if checks.preset == Some(None) => "Choose a security preset with `krabb init preset`.",
@@ -601,7 +636,7 @@ mod tests {
             missing: BTreeMap::new(),
             held: None,
             backup: None,
-            unfinished: false,
+            unfinished: None,
         };
 
         let protocol = format!("{}.{}", Protocol::CURRENT.major, Protocol::CURRENT.minor);
@@ -701,7 +736,7 @@ mod tests {
             missing: BTreeMap::new(),
             held: None,
             backup: Some(Backup::None),
-            unfinished: false,
+            unfinished: None,
         };
 
         let none = doctor_text(Path::new("/home/owner/.krabb"), &base, 0, true);

@@ -84,16 +84,14 @@ pub(crate) async fn serve_controlled(
         }
     }
 
-    // Also before the configuration, and never while the import that restarted this daemon runs.
-    match krabbfile::recover(root) {
-        Ok(Some(settled)) => info!(?settled, "Settled an import that was cut off."),
+    // Before the configuration is read, so what the note asks for is what happens now.
+    if let Err(error) = krabbfile::restarted(root) {
+        error!(error = %diagnostic(sentence(error.to_string())), "An import's note stays.");
+    }
 
-        Ok(None) => {}
-
-        Err(error) => {
-            error!(error = %diagnostic(sentence(error.to_string())), "An import that was cut off \
-                is not settled.");
-        }
+    // Serving is better than not, and the settings an import wrote are the ones somebody chose.
+    if krabbfile::pending(root).is_some() {
+        warn!("An import was cut off, so settings and plugins may not fit together.");
     }
 
     let channel_id = std::env::var("KRABB_CHANNEL").unwrap_or_else(|_| "telegram".into());

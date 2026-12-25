@@ -2,6 +2,7 @@
 
 use crate::*;
 
+mod forgotten;
 mod legacy;
 mod plan;
 #[cfg(test)]
@@ -12,7 +13,8 @@ use crate::access::rules::Rule;
 use plan::Plan;
 use undo::Undo;
 
-pub(crate) use undo::{Settled, before_command, pending, recover};
+pub(crate) use forgotten::allowed_again;
+pub(crate) use undo::{Pending, Settled, before_command, pending, recover, restarted};
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -22,7 +24,7 @@ pub(crate) struct Krabbfile {
     pub(crate) plugins: Vec<KrabbPlugin>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct KrabbPlugin {
     pub(crate) id: String,
@@ -206,19 +208,33 @@ pub(crate) async fn import_krabbfile_at_mode(
 
     validate_krabbfile_spec(&file, &path)?;
 
-    // Another command may have been cut off since this one started.
-    recover(root)?;
+    let running = control_at("status", serde_json::json!({}), root).await?.is_some();
+    let settled = recover(root, running)?;
+
+    if let Some(settled) = &settled
+        && !json
+    {
+        println!("{}", settled.notice());
+    }
 
     let previous = load_config_text(root)?;
     let lock = load_lock_at(root)?;
-    let gone = forgotten(root)?;
+    let gone = forgotten::load(root)?;
 
     let mut plan =
         Plan::new(&file, &held, previous.as_deref(), &lock, &broken(root, &lock), &gone)?;
 
     if plan.unchanged() {
+        // A Krabb that runs since before the cut still goes by what was there then.
+        let restarting = running && settled.is_some();
+
+        if restarting {
+            restart(root).await?;
+            restarted(root)?;
+        }
+
         if json {
-            println!("{}", report(&path, &file, &plan, "unchanged", false));
+            println!("{}", report(&path, &file, &plan, &settled, "unchanged", restarting));
         } else {
             println!("Krabb already is as {} describes, so nothing changed.", path.display());
 
@@ -226,8 +242,12 @@ pub(crate) async fn import_krabbfile_at_mode(
                 println!("{}.", absent.line());
             }
 
-            if let Some(ignored) = plan.ignored() {
-                println!("{ignored}");
+            for line in plan.left_out() {
+                println!("{line}");
+            }
+
+            if restarting {
+                println!("Restarted Krabb, so it uses all of it.");
             }
         }
 
@@ -242,8 +262,6 @@ pub(crate) async fn import_krabbfile_at_mode(
         .into());
     }
 
-    let running = control_at("status", serde_json::json!({}), root).await?.is_some();
-
     if !json {
         println!("{}", plan.listing());
 
@@ -257,7 +275,7 @@ pub(crate) async fn import_krabbfile_at_mode(
         return Ok(());
     }
 
-    let mut undo = Undo::begin(root, previous.clone(), &plan)?;
+    let mut undo = Undo::begin(root, previous.clone(), &file, &plan)?;
 
     let spinner = if !json && !plan.plugins.is_empty() {
         terminal::Spinner::start("Importing configuration and plugins...")
@@ -267,12 +285,12 @@ pub(crate) async fn import_krabbfile_at_mode(
 
     // The question can stay open for long, and a chat may have saved an approval meanwhile.
     let imported = match unmoved(root, previous.as_deref(), &lock) {
-        Ok(()) => apply(root, &file, &plan, args.force)
-            .and_then(|()| settle(root, &mut plan))
+        Ok(()) => apply(root, &file, &plan, args.force, &mut undo)
+            .and_then(|()| settle(root, &mut plan, &mut undo))
             .and_then(|()| undo.placed()),
 
         Err(error) => {
-            undo.discard()?;
+            undo.abandon()?;
             return Err(error);
         }
     };
@@ -298,6 +316,8 @@ pub(crate) async fn import_krabbfile_at_mode(
                     sentence(failure.to_string())
                 )
             })?;
+
+            restarted(root)?;
         }
 
         return Err(format!(
@@ -310,7 +330,7 @@ pub(crate) async fn import_krabbfile_at_mode(
     undo.discard()?;
 
     if json {
-        println!("{}", report(&path, &file, &plan, "imported", running));
+        println!("{}", report(&path, &file, &plan, &settled, "imported", running));
     } else {
         let count = file.plugins.len();
         let noun = if count == 1 { "plugin" } else { "plugins" };
@@ -336,6 +356,7 @@ fn report(
     path: &Path,
     file: &Krabbfile,
     plan: &Plan,
+    settled: &Option<Settled>,
     status: &str,
     restarted: bool,
 ) -> serde_json::Value {
@@ -355,6 +376,7 @@ fn report(
             "forgotten": plan.forgotten,
             "ignored": plan.ignored,
             "kept": plan.kept,
+            "unplaced": plan.unplaced,
         },
         "clients": {
             "kept": plan.clients,
@@ -367,6 +389,7 @@ fn report(
             "open": plan.open,
         },
         "missing_plugins": plan.absent,
+        "recovered": settled,
         "restarted": restarted,
     })
 }
@@ -402,40 +425,23 @@ fn unmoved(
         .into())
 }
 
-/// The approvals that imports forgot in this home.
-const FORGOTTEN: &str = "data/forgotten-approvals.json";
+/// Forgets the approvals somebody saved while plugins were installed that do not fit PLAN.
+fn settle(
+    root: &Path,
+    plan: &mut Plan,
+    undo: &mut Undo,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let came = plan.came_in(&load_config_at(root)?.rules);
 
-fn forgotten(root: &Path) -> Result<Vec<Rule>, Box<dyn std::error::Error + Send + Sync>> {
-    let Some(bytes) = krabb_file::load(root.join(FORGOTTEN), LOCK_LIMIT)? else {
-        return Ok(Vec::new());
-    };
-
-    serde_json::from_slice(&bytes).map_err(|_| {
-        format!("The list of forgotten approvals is unreadable: {}", root.join(FORGOTTEN).display())
-            .into()
-    })
-}
-
-/// Forgets the approvals somebody saved while plugins were installed that do not fit PLAN, and
-/// remembers every forgotten one, so importing the same Krabbfile again does not bring it back.
-fn settle(root: &Path, plan: &mut Plan) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    for rule in plan.came_in(&load_config_at(root)?.rules) {
-        crate::access::rules::forget(root, &rule.id)?;
-    }
-
-    if plan.forgotten.is_empty() {
+    if came.is_empty() {
         return Ok(());
     }
 
-    let mut gone = forgotten(root)?;
+    undo.forget(&came)?;
 
-    for rule in &plan.forgotten {
-        if !plan::holds(&gone, rule) {
-            gone.push(rule.clone());
-        }
+    for rule in &came {
+        crate::access::rules::forget(root, &rule.id)?;
     }
-
-    krabb_file::save(root.join(FORGOTTEN), serde_json::to_vec_pretty(&gone)?)?;
 
     Ok(())
 }
@@ -447,8 +453,13 @@ fn apply(
     file: &Krabbfile,
     plan: &Plan,
     force: bool,
+    undo: &mut Undo,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     init_at(root)?;
+
+    // Before the settings, since after a cut the next import finds only what is left in them.
+    undo.forget(&plan.forgotten)?;
+
     secure(crate::home::at(root, "config.toml"), plan.text.as_bytes())?;
 
     let changes = |plugin: &&KrabbPlugin| plan.plugins.iter().any(|item| item.id == plugin.id);
