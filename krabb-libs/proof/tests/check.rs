@@ -13,6 +13,16 @@ const CONTENT: &[u8] = b"a new Krabb";
 /// The proof that GitHub made for its own command line tool, version 2.108.0.
 const REAL: &str = include_str!("../../../krabb-fuzz/seeds/proof/real");
 
+const CLI: Signer = Signer {
+    workflow: "https://github.com/cli/cli/.github/workflows/deployment.yml@refs/heads/trunk",
+    started_from: "refs/heads/trunk",
+    repository: "212613049",
+    owner: "59704711",
+};
+
+const CLI_NAME: &str = "gh_2.108.0_linux_arm64.tar.gz";
+const CLI_SUM: &str = "46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02";
+
 fn check(keys: &Keys, proof: &Value) -> Result<(), Refusal> {
     let proof = Proof::read(proof.to_string().as_bytes())?;
 
@@ -30,34 +40,22 @@ fn signed(change: impl FnOnce(&mut Run)) -> Result<(), Refusal> {
 
 #[test]
 fn a_real_proof_holds_with_the_keys_in_krabb() {
-    const ADDRESS: &str =
-        "https://github.com/cli/cli/.github/workflows/deployment.yml@refs/heads/trunk";
-
-    const CLI: Signer = Signer {
-        workflow: ADDRESS,
-        started_from: "refs/heads/trunk",
-        repository: "212613049",
-        owner: "59704711",
-    };
-
-    let name = "gh_2.108.0_linux_arm64.tar.gz";
-    let sum = "46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02";
-    let sum = digest(sum).unwrap();
+    let sum = digest(CLI_SUM).unwrap();
     let proof = Proof::read(REAL.as_bytes()).unwrap();
     let keys = Keys::embedded().unwrap();
 
-    assert_eq!(keys.check(&proof, &CLI, name, sum), Ok(()));
+    assert_eq!(keys.check(&proof, &CLI, CLI_NAME, sum), Ok(()));
 
-    assert_eq!(keys.check(&proof, &CLI, name, sha256(b"changed")), Err(Refusal::OtherFile));
+    assert_eq!(keys.check(&proof, &CLI, CLI_NAME, sha256(b"changed")), Err(Refusal::OtherFile));
 
-    let foreign = keys.check(&proof, &Signer::RELEASE, name, sum).unwrap_err();
+    let foreign = keys.check(&proof, &Signer::RELEASE, CLI_NAME, sum).unwrap_err();
 
     assert_eq!(
         foreign,
         Refusal::Foreign {
             what: "workflow",
             wanted: Signer::RELEASE.workflow.into(),
-            found: Some(ADDRESS.into()),
+            found: Some(CLI.workflow.into()),
         }
     );
 }
@@ -141,7 +139,7 @@ fn a_clock_that_is_behind_is_named() {
 fn a_signature_from_after_the_certificate_does_not_count() {
     let late = |run: &mut Run| run.certified = run.signed - Duration::minutes(30);
 
-    assert!(matches!(signed(late), Err(Refusal::Broken(_) | Refusal::UnknownKey(_))));
+    assert!(matches!(signed(late), Err(Refusal::Broken(_))));
 }
 
 #[test]
@@ -166,9 +164,9 @@ fn keys_that_krabb_does_not_know_are_told_apart() {
     }
 }
 
-/// Everything in a proof is signed or compared, so no change to it goes unnoticed.
+/// In a log with a single entry, everything in a proof is signed or compared.
 #[test]
-fn every_change_to_a_proof_is_noticed() {
+fn every_change_to_a_small_proof_is_noticed() {
     let authority = Authority::new();
     let keys = Keys::read(&authority.keys()).unwrap();
     let proof = authority.sign(&Run::of(NAME, CONTENT));
@@ -179,18 +177,107 @@ fn every_change_to_a_proof_is_noticed() {
     assert!(texts.len() > 12, "{texts:?}");
 
     for path in texts {
-        let mut changed = proof.clone();
-        let place = changed.pointer_mut(&path).unwrap();
-        let text = place.as_str().unwrap();
-
         // In the middle, where base64 has no spare bits.
-        let middle = text.len() / 2;
-        let other = if text.as_bytes()[middle] == b'1' { "2" } else { "1" };
+        let middle = proof.pointer(&path).unwrap().as_str().unwrap().len() / 2;
 
-        *place = json!(format!("{}{other}{}", &text[..middle], &text[middle + 1..]));
-
-        assert!(check(&keys, &changed).is_err(), "{path}");
+        assert!(check(&keys, &changed(&proof, &path, middle)).is_err(), "{path}");
     }
+}
+
+/// PROOF with one letter changed, at AT in the text at PATH.
+fn changed(proof: &Value, path: &str, at: usize) -> Value {
+    let mut proof = proof.clone();
+    let place = proof.pointer_mut(path).unwrap();
+    let text = place.as_str().unwrap();
+    let other = if text.as_bytes()[at] == b'1' { "2" } else { "1" };
+
+    *place = json!(format!("{}{other}{}", &text[..at], &text[at + 1..]));
+
+    proof
+}
+
+/// A real proof says a few things twice, such as the size of the log. A change there can go
+/// unnoticed, but never one to what it says about the files, or to who says it.
+#[test]
+fn no_change_to_a_real_proof_changes_what_it_says() {
+    let keys = Keys::embedded().unwrap();
+    let real: Value = serde_json::from_str(REAL).unwrap();
+    let mut texts = Vec::new();
+    let mut accepted = 0;
+
+    collect(&real, String::new(), &mut texts);
+
+    for path in texts {
+        let text = real.pointer(&path).unwrap().as_str().unwrap();
+
+        // Sixty places in each text, since every check of a signature takes its time.
+        for at in
+            (0..text.len()).step_by(text.len() / 60 + 1).filter(|at| text.is_char_boundary(*at))
+        {
+            if !text.is_char_boundary(at + 1) {
+                continue;
+            }
+
+            let changed = changed(&real, &path, at);
+            let Ok(proof) = Proof::read(changed.to_string().as_bytes()) else { continue };
+
+            if keys.check(&proof, &CLI, CLI_NAME, digest(CLI_SUM).unwrap()).is_ok() {
+                let certificate = "/verificationMaterial/certificate";
+
+                assert_eq!(changed["dsseEnvelope"], real["dsseEnvelope"], "{path}");
+                assert_eq!(changed.pointer(certificate), real.pointer(certificate), "{path}");
+
+                accepted += 1;
+            }
+        }
+    }
+
+    println!("{accepted} harmless changes");
+}
+
+/// Sigstore adds keys while old versions of Krabb are still around.
+#[test]
+fn a_key_of_a_new_kind_does_not_spoil_the_others() {
+    let authority = Authority::new();
+    let proof = authority.sign(&Run::of(NAME, CONTENT));
+    let keys: Value = serde_json::from_str(&authority.keys()).unwrap();
+
+    // The key of a curve that nothing here knows.
+    let strange = "MFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEeb5mfvncu6xVoGKVzocLBwKb/NstzijZWfKBWxb4F5hIOtp3JqPEZV2k+/wOEQio/Re0SKaFVBmcR9CP+xDUuA==";
+
+    for part in ["tlogs", "ctlogs"] {
+        for (place, value) in [("rawBytes", strange), ("keyDetails", "OF_THE_FUTURE")] {
+            let mut keys = keys.clone();
+            let mut newer = keys[part][0].clone();
+
+            newer["logId"]["keyId"] = json!("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+            newer["publicKey"]["rawBytes"] = json!(strange);
+            newer["publicKey"][place] = json!(value);
+            newer["hashAlgorithm"] = json!("SHA9");
+
+            keys[part].as_array_mut().unwrap().insert(0, newer);
+
+            assert_eq!(check(&Keys::read(&keys.to_string()).unwrap(), &proof), Ok(()), "{part}");
+        }
+
+        // One kind of key alone proves too little.
+        let mut keys = keys.clone();
+
+        keys[part] = json!([]);
+
+        assert!(Keys::read(&keys.to_string()).is_err(), "{part}");
+    }
+}
+
+#[test]
+fn a_message_never_writes_to_the_terminal_what_a_proof_says() {
+    let mut strange: Value = serde_json::from_str(REAL).unwrap();
+
+    strange["mediaType"] = json!(format!("\u{1b}]0;owned\u{7}\u{202e}{}", "x".repeat(10_000)));
+
+    let why = Proof::read(strange.to_string().as_bytes()).unwrap_err().to_string();
+
+    assert!(why.len() < 300 && !why.contains(['\u{1b}', '\u{7}', '\u{202e}']), "{why:?}");
 }
 
 fn collect(value: &Value, path: String, texts: &mut Vec<String>) {
@@ -257,7 +344,7 @@ fn what_is_no_proof_is_refused_before_anything_is_checked() {
     assert_eq!(digest("12"), None);
 }
 
-/// What fuzzing starts from, with everything that it once found.
+/// What fuzzing starts from, with everything that it once found, is never from Krabb.
 #[test]
 fn no_seed_of_the_fuzzer_gets_through() {
     let keys = Keys::embedded().unwrap();
