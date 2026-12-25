@@ -277,40 +277,6 @@ valid_version() {
 }
 
 
-# Stable releases are what releases/latest serves; before the first one, name the newest
-# pre-release so the user can pin it.
-prerelease() {
-    list=$(curl --fail --silent --location --max-time 30 \
-        "${KRABB_RELEASE_LIST:-https://api.github.com/repos/krabblab/krabb/releases?per_page=1}") ||
-        return 0
-
-    # A stable newest release means the download failed for another reason.
-    printf '%s\n' "$list" | grep -q '"prerelease": *true' || return 0
-
-    newest=$(printf '%s\n' "$list" |
-        sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -n 1)
-
-    # The tag goes into a command the user copies, so it must be a plain version.
-    printf '%s\n' "$newest" | awk '$0 ~ /^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$/ { ok = 1 }
-        END { exit !ok }' || return 0
-
-    # The variable must reach sh, not curl, so it goes after the pipe or is exported first.
-    die "No stable Krabb release is published yet.
-The newest release candidate is $newest; follow release candidates with this command:
-  curl -fsSL $script | KRABB_CHANNEL=unstable sh
-KRABB_CHANNEL goes after the pipe so sh receives it, or export it first."
-}
-
-# The newest release of any kind, which the unstable channel follows.
-newest() {
-    list=$(curl --fail --silent --location --max-time 30 \
-        "${KRABB_RELEASE_LIST:-https://api.github.com/repos/krabblab/krabb/releases?per_page=1}") ||
-        die 'Cannot reach the Krabb release list; check the connection or set KRABB_VERSION.'
-
-    printf '%s\n' "$list" |
-        sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -n 1
-}
-
 target="$target_arch-$target_os"
 name=krabb
 releases=https://github.com/krabblab/krabb/releases
@@ -318,12 +284,23 @@ script=https://krabb.sh/install.sh
 
 # A copy attached to a release names that release here, so it installs the release it came from.
 stamp=''
+
+# The releases that krabb.sh checked for the signed proof that our release workflow built them, the
+# newest first, each with the checksum of its SHA256SUMS. The site fills this in when it is built.
+checked=''
+
+# The newest checked release that the channel follows.
+newest() {
+    printf '%s\n' "$checked" | awk -v channel="$channel" '
+        NF == 2 && (channel == "unstable" || $1 !~ /-/) { print $1; exit }'
+}
+
 requested=${KRABB_VERSION:-$stamp}
 
-if [ -z "$requested" ] && [ "$channel" = unstable ] &&
-    { [ -z "${KRABB_RELEASE_BASE:-}" ] || [ -n "${KRABB_RELEASE_LIST:-}" ]; }; then
+if [ -z "$requested" ] && [ -z "${KRABB_RELEASE_BASE:-}" ]; then
     requested=$(newest)
-    [ -n "$requested" ] || die 'The Krabb release list names no release.'
+    [ -n "$requested" ] || die "This copy of the installer knows no checked $channel release.
+Get the one from krabb.sh with \`curl -fsSL $script | sh\`."
 fi
 
 if [ -n "$stamp" ] && [ -n "${KRABB_VERSION:-}" ] && [ "${KRABB_VERSION#v}" != "$stamp" ]; then
@@ -337,8 +314,7 @@ if [ -n "$requested" ]; then
     missing="Cannot reach Krabb $version; check the version and the connection."
 else
     version=''
-    base=${KRABB_RELEASE_BASE:-"$releases/latest/download"}
-    missing='Cannot reach the latest Krabb release; check the connection or set KRABB_VERSION.'
+    base=$KRABB_RELEASE_BASE
 fi
 [ -z "${KRABB_RELEASE_BASE:-}" ] || missing="Cannot download SHA256SUMS from $base."
 base=${base%/}
@@ -350,11 +326,7 @@ tmp=$(mktemp -d)
 
 curl --fail --silent --show-error --location --retry 3 \
     --connect-timeout 10 --max-time 120 \
-    "$base/SHA256SUMS" -o "$tmp/SHA256SUMS" || {
-    [ -n "$version" ] || { [ -n "${KRABB_RELEASE_BASE:-}" ] && [ -z "${KRABB_RELEASE_LIST:-}" ]; } ||
-        prerelease
-    die "$missing"
-}
+    "$base/SHA256SUMS" -o "$tmp/SHA256SUMS" || die "$missing"
 
 if [ -z "$version" ]; then
     suffix="-$target.$archive_format"
@@ -372,8 +344,39 @@ if [ -z "$version" ]; then
     version=${version%"$suffix"}
     [ -n "$version" ] || die "The latest Krabb release has no build for $target."
     valid_version "$version"
-    [ -n "${KRABB_RELEASE_BASE:-}" ] || base="$releases/download/v$version"
 fi
+
+sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{ print $1 }'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | awk '{ print $1 }'
+    else
+        die 'The sha256sum or shasum command is required.'
+    fi
+}
+
+# A file and its checksum from the same place say nothing about who built it, so the list has to
+# know the release. A copy attached to a release is one of its files, and only installs that one.
+known() {
+    [ "$version" != "$stamp" ] || return 0
+
+    # For our own tests, and never for a download.
+    case "$base" in
+        file://*) [ "${KRABB_UNVERIFIED:-}" != 1 ] || return 0 ;;
+    esac
+
+    wanted=$(printf '%s\n' "$checked" | awk -v version="$version" '$1 == version { print $2; exit }')
+
+    [ -n "$wanted" ] || die "Krabb $version is not among the releases this installer has checked.
+If it just came out, try again in an hour with \`curl -fsSL $script | KRABB_VERSION=$version sh\`."
+
+    sums=$(sha256 "$tmp/SHA256SUMS") || exit 2
+    [ "$sums" = "$wanted" ] || die "Krabb $version at $base is not the one that was checked.
+Do not use its files, and report it at https://github.com/krabblab/krabb/issues."
+}
+
+known
 
 # Releases before 0.2 publish Krabb's archive only under its old name.
 archive_name="krabb-v$version-$target.$archive_format"
@@ -389,13 +392,7 @@ expected=$(awk -v archive="$archive_name" '$2 == archive || $2 == "*" archive { 
     "$tmp/SHA256SUMS")
 [ -n "$expected" ] || die "Checksum is missing for '$archive_name'."
 
-if command -v sha256sum >/dev/null 2>&1; then
-    actual=$(sha256sum "$tmp/$archive_name" | awk '{ print $1 }')
-elif command -v shasum >/dev/null 2>&1; then
-    actual=$(shasum -a 256 "$tmp/$archive_name" | awk '{ print $1 }')
-else
-    die 'The sha256sum or shasum command is required.'
-fi
+actual=$(sha256 "$tmp/$archive_name") || exit 2
 [ "$actual" = "$expected" ] || die "Checksum verification failed for '$archive_name'."
 
 tar -xzf "$tmp/$archive_name" -C "$tmp"
