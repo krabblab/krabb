@@ -67,6 +67,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -601,8 +602,8 @@ def declared(path):
             'permissions': list(manifest.get('permissions', [])),
             'secrets': list(manifest.get('secrets', [])),
         }
-    except (IndexError, KeyError, OSError, ValueError, tarfile.TarError,
-            zipfile.BadZipFile) as error:
+    except (EOFError, IndexError, KeyError, OSError, TypeError, ValueError, tarfile.TarError,
+            zipfile.BadZipFile, zlib.error) as error:
         raise Failure(f'{path.name} has no readable manifest: {error!r}.') from error
 
     if 'krabb' in manifest:
@@ -658,11 +659,12 @@ def prove(registry, plugin, entry):
 
             # Whoever can write to the registry can change what it says beside the archive.
             said = declared(path)
+            listed = {key: entry[key] for key in [*said, 'krabb'] if key in entry}
 
-            if said != {key: entry[key] for key in sorted(said.keys() | {'krabb'}) if key in entry}:
+            if key := changed(said, listed):
                 raise Failure(
-                    f'The registry describes {name} differently than its manifest, so there is no '
-                    'new index.'
+                    f'The registry has another `{key}` for {name} than its manifest, so there is '
+                    'no new index.'
                 )
 
 

@@ -508,7 +508,7 @@ class Publication(unittest.TestCase):
 
     def test_a_new_version_is_described_by_its_own_manifest(self):
         for key, value in [(plugins.PERMISSIONS, '[]'), (plugins.SECRETS, '["KEY"]'),
-                           (plugins.PROTOCOL, '99.0'), (plugins.KRABB, '9.0.0')]:
+                           (plugins.PROTOCOL, '0.0'), (plugins.KRABB, '9.0.0')]:
             registry = Fake()
 
             registry.add('echo', '0.1.0')
@@ -516,15 +516,23 @@ class Publication(unittest.TestCase):
             registry.manifests['echo-0.1.0']['annotations'][key] = value
 
             with self.subTest(key=key), \
-                    self.assertRaisesRegex(plugins.Failure, 'differently than its manifest'):
+                    self.assertRaisesRegex(plugins.Failure, 'another .* than its manifest'):
                 self.seal(registry, unlisted=['echo-0.1.0'])
 
+        # Protocol can have corrected it before the index had it.
+        registry = Fake()
+
+        registry.add('echo', '0.1.0', protocol='0.2')
+        self.seal(registry, unlisted=['echo-0.1.0'])
+
         path = self.root / 'broken.tar.gz'
+        whole = packed(path.name, 'echo', '0.1.0')
 
-        path.write_bytes(b'no archive')
+        for content in [b'no archive', whole[:40], whole.replace(whole[20:30], b'x' * 10)]:
+            path.write_bytes(content)
 
-        with self.assertRaisesRegex(plugins.Failure, 'broken.tar.gz has no readable manifest'):
-            plugins.declared(path)
+            with self.assertRaisesRegex(plugins.Failure, 'broken.tar.gz has no readable manifest'):
+                plugins.declared(path)
 
     def test_each_index_is_newer_than_the_one_before(self):
         registry = Fake({'tools-0.1.0': version_manifest('tools', '0.1.0')})
