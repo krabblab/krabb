@@ -458,7 +458,7 @@ pub(crate) async fn answer_with_registry(
     let mut search = provider_search::Search {
         provider: &provider.hello.id,
         model,
-        offered: false,
+        offered: None,
         denied: provider_search::denied(
             &plugins.config,
             registry.source.as_ref(),
@@ -790,7 +790,7 @@ pub(crate) async fn answer_with_registry(
         }
 
         // Only the admitted model tells whether it can search, so the request waits for it.
-        search.offered = profile.search;
+        search.offered = provider.supports(Capability::Context).then_some(profile.search);
         search.tell(&mut messages, session);
 
         let mut request = if provider.supports(Capability::Context) {

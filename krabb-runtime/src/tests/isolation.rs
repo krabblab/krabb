@@ -213,6 +213,7 @@ async fn a_turn_searches_only_when_the_model_and_the_access_both_offer_it() {
         ("search", true, true, "Web search: on."),
         ("search", false, false, "krabb config set channels.telegram.search=true"),
         ("searchless", true, false, "because the default model of alpha offers none"),
+        ("silent", true, false, "alpha does not tell Krabb"),
     ] {
         let root = test_root("provider-search");
 
@@ -270,11 +271,21 @@ async fn a_turn_searches_only_when_the_model_and_the_access_both_offer_it() {
 
         let asked = requests(&root, "alpha", "generate").remove(0);
 
-        assert_eq!(asked["params"]["generation"]["search"], searches, "{mode} {allowed}");
+        let search = asked["params"]["generation"]["search"].as_bool().unwrap_or_default();
 
-        let notes = asked["params"]["messages"]
-            .as_array()
-            .unwrap()
+        assert_eq!(search, searches, "{mode} {allowed}");
+
+        let messages = asked["params"]["messages"].as_array().unwrap();
+
+        // What is the same for everybody leads, so a provider can take it from its cache.
+        let ids = messages.iter().filter_map(|message| message["id"].as_str());
+        let ids = ids.collect::<Vec<_>>();
+        let place = |id: &str| ids.iter().position(|known| *known == id).unwrap();
+
+        assert_eq!(ids[..2], ["krabb-task", "krabb-communication"]);
+        assert_eq!(place("krabb-web-search"), place("krabb-context-permissions") + 1, "{ids:?}");
+
+        let notes = messages
             .iter()
             .filter_map(|message| message["content"][0]["text"].as_str())
             .filter(|text| text.contains("Web search: "))

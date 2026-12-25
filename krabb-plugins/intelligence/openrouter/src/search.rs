@@ -67,9 +67,7 @@ pub(super) async fn endpoints(
     Ok(native)
 }
 
-const DROPPED: &str = "Web search is off for this request, whatever another note says: no provider of \
-                       this model offers it right now. When the request needs a search, say so in \
-                       one sentence.";
+const DROPPED: &str = "no provider of this model offers it right now.";
 
 pub(super) async fn configure(
     client: &reqwest::Client,
@@ -88,9 +86,10 @@ pub(super) async fn configure(
 
     // The model offered search when the host asked, and lost it since.
     if native.is_empty() {
-        if let Some(messages) = body["messages"].as_array_mut() {
-            messages.insert(0, json!({"role":"system", "content":DROPPED}));
-        }
+        let mut input = input.clone();
+
+        krabb_core::context::drop_search(&mut input.messages, DROPPED);
+        body["messages"] = messages(&input)?.into();
 
         return Ok(());
     }

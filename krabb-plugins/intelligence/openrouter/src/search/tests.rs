@@ -75,12 +75,30 @@ async fn unavailable_native_search_is_not_emulated() {
         (404, "{}".into()),
     ] {
         let (base, server) = krabb_test::http::responses(vec![response]).await;
-        let input = input();
+        let mut input = input();
+
+        // The host's note says on, and must not reach the model beside the one that says off.
+        let note = krabb_core::types::Message {
+            id: krabb_core::context::SEARCH_NOTE.into(),
+            session: "fixture".into(),
+            role: Role::System,
+            sender: None,
+            content: vec![Content::Text { text: "Web search: on.".into() }],
+        };
+
+        input.messages.insert(0, note);
+
         let mut body = request_body(&input, false).unwrap();
+
         configure(&reqwest::Client::new(), &input, &mut body, "fixture", &base).await.unwrap();
 
         assert_eq!(body["tools"], json!([]));
-        assert_eq!(body["messages"][0], json!({"role":"system", "content":DROPPED}));
+
+        let notes = body["messages"].to_string();
+
+        assert!(!notes.contains("Web search: on"), "{notes}");
+        assert!(notes.contains(&format!("Web search: off, because {DROPPED}")), "{notes}");
+        assert!(notes.contains("Do not use another search service in its place"), "{notes}");
         assert!(body.get("provider").is_none());
         server.await.unwrap();
     }
