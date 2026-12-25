@@ -326,6 +326,7 @@ jobs:
 
     # The deployment status on each commit needs write; everything else stays read-only.
     permissions:
+      actions: read
       contents: read
       deployments: write
 
@@ -342,7 +343,32 @@ jobs:
         working-directory: .
 
     steps:
+      # A slow build that began before a release would take its installers back.
+      - name: Look For A Newer Build
+        id: newer
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+        run: |
+          set -euo pipefail
+
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/site.yml/runs?per_page=100" \
+            --jq ".workflow_runs[] | select(.run_number > $GITHUB_RUN_NUMBER and
+              .event != \"pull_request\") | .id")
+
+          for run in $runs; do
+            deployed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" \
+              --jq '.jobs[] | select(.name == "Deploy" and .conclusion == "success") | .id')
+
+            if [ -n "$deployed" ]; then
+              echo "::notice::A newer build of the site is out already, so this one stays back."
+              echo "found=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+
       - name: Download Site
+        if: steps.newer.outputs.found != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
 
         with:
@@ -351,6 +377,7 @@ jobs:
 
       # Every deploy is production: pull requests get no preview.
       - name: Publish To Cloudflare Pages
+        if: steps.newer.outputs.found != 'true'
         uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4
 
         with:

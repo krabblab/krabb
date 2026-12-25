@@ -304,7 +304,8 @@ Get the one from krabb.sh with \`curl -fsSL $script | sh\`."
 fi
 
 if [ -n "$stamp" ] && [ -n "${KRABB_VERSION:-}" ] && [ "${KRABB_VERSION#v}" != "$stamp" ]; then
-    info "KRABB_VERSION=$KRABB_VERSION overrides this installer's release $stamp."
+    die "This installer came with Krabb $stamp and installs no other version.
+Get ${KRABB_VERSION#v} with \`curl -fsSL $script | KRABB_VERSION=${KRABB_VERSION#v} sh\`."
 fi
 
 if [ -n "$requested" ]; then

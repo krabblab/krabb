@@ -342,6 +342,20 @@ $arch = Get-Architecture
 
 Test-SmartAppControl
 
+# What a branch builds is no release, so none of what follows is about it.
+if ($branch) {
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+
+    try {
+        Install-FromSource $tmp
+    } finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -Recurse -Force $tmp }
+    }
+
+    return
+}
+
 $pattern = '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'
 $releases = "https://github.com/krabblab/krabb/releases"
 $script = "https://krabb.sh/install.ps1"
@@ -376,7 +390,10 @@ if (-not $requested -and -not $env:KRABB_RELEASE_BASE) {
 }
 
 if ($stamp -and $env:KRABB_VERSION -and ($env:KRABB_VERSION -replace '^v', '') -ne $stamp) {
-    Write-Install "KRABB_VERSION=$env:KRABB_VERSION overrides this installer's release $stamp."
+    $other = $env:KRABB_VERSION -replace '^v', ''
+
+    Stop-Install ("This installer came with Krabb $stamp and installs no other version.`n" +
+        "Get $other with ``$env:KRABB_VERSION='$other'; irm $script | iex``.")
 }
 
 if ($requested) {
@@ -408,11 +425,6 @@ $name = "krabb"
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
-    if ($branch) {
-        Install-FromSource $tmp
-        return
-    }
-
     $checksumsPath = Join-Path $tmp "SHA256SUMS"
     try { Get-Release "$base/SHA256SUMS" $checksumsPath } catch {
         Stop-Install $missing

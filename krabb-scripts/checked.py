@@ -83,7 +83,8 @@ def checksum(version):
             names = plugins.attested(REPOSITORY, sums, plugins.PUBLISH_WORKFLOW,
                                      Path(directory, proof))
 
-            is_ours = SUMS in names
+            # The proof does not say the version, but the names of the files in the list do.
+            is_ours = SUMS in names and f'  krabb-v{version}-' in sums.read_text()
 
     if not is_ours:
         raise Failure(

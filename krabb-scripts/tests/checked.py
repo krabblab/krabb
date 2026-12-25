@@ -16,8 +16,10 @@ SPEC.loader.exec_module(checked)
 
 
 class Checked(unittest.TestCase):
-    def run_with(self, tags, names=('SHA256SUMS',)):
-        """Prints the list for releases with TAGS, whose proofs name NAMES."""
+    def run_with(self, tags, names=('SHA256SUMS',), built=None):
+        """Prints the list for releases with TAGS, whose proofs name NAMES.
+
+        Their files are those of the version BUILT, or else their own."""
 
         asked = []
 
@@ -28,7 +30,9 @@ class Checked(unittest.TestCase):
             folder = Path(arguments[arguments.index('--dir') + 1])
 
             asked.append(arguments)
-            (folder / 'SHA256SUMS').write_text(f'{arguments[0]}\n')
+
+            (folder / 'SHA256SUMS').write_text(
+                f'{"0" * 64}  krabb-{built or arguments[0]}-x86_64-unknown-linux-gnu.tar.gz\n')
 
             return ''
 
@@ -65,6 +69,12 @@ class Checked(unittest.TestCase):
 
             self.assertEqual(code, 1)
             self.assertIn('Krabb 0.2.0 was not built by our release workflow', text)
+
+        # Somebody gave the files and the proof of an older release to a new version.
+        code, text, *_ = self.run_with(['v0.9.0'], built='v0.2.0')
+
+        self.assertEqual(code, 1)
+        self.assertIn('Krabb 0.9.0 was not built', text)
 
         # An early one is known by its checksum, which this one does not have.
         code, text, *_ = self.run_with(['v0.1.4'])

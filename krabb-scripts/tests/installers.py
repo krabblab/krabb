@@ -217,7 +217,6 @@ class Installers(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(f'Downloading {archive.name}.', result.stdout)
-        self.assertNotIn('overrides', result.stdout)
 
         for name, content in payload.items():
             self.assertEqual((self.bin / name).read_bytes(), content)
@@ -225,16 +224,17 @@ class Installers(unittest.TestCase):
         result = self.run_installer('core', script=copies / INSTALLER.name, KRABB_VERSION='v1.2.3')
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn('overrides', result.stdout)
 
         result = self.run_installer('core', script=copies / INSTALLER.name, KRABB_VERSION='9.9.9')
 
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 
-        self.assertIn("[INFO] KRABB_VERSION=9.9.9 overrides this installer's release 1.2.3.",
-                      result.stdout)
+        self.assertIn('This installer came with Krabb 1.2.3 and installs no other version.',
+                      result.stderr)
 
-        self.assertIn(f'Downloading {newer}.', result.stdout)
+        self.assertIn('9.9.9', result.stderr)
+        self.assertIn('krabb.sh/install.', result.stderr)
+        self.assertNotIn('Downloading', result.stdout)
 
     def test_release_copies_are_covered_by_their_checksums(self):
         copies = self.root / 'attached'
@@ -328,6 +328,9 @@ class Installers(unittest.TestCase):
             ({'KRABB_CHANNEL': 'edge'}, 'The edge channel is now main and next'),
             ({'KRABB_CHANNEL': 'main', 'KRABB_VERSION': '', 'KRABB_REF': 'main'},
              "'main' is not a commit"),
+            # The copy in the repository knows no release, and a branch needs none.
+            ({'KRABB_CHANNEL': 'main', 'KRABB_VERSION': '', 'KRABB_REF': 'main',
+              'KRABB_RELEASE_BASE': ''}, "'main' is not a commit"),
             ({'KRABB_REPOSITORY': 'https://example.com/fork'}, 'set KRABB_CHANNEL to one of'),
             ({'KRABB_CHANNEL': 'next', 'KRABB_VERSION': '', 'KRABB_REPOSITORY': '-u'},
              "KRABB_REPOSITORY '-u' is not a repository address"),

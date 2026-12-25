@@ -207,7 +207,7 @@ release. This section covers what it does, and the other ways to install.
 
 | Variable | Effect |
 | --- | --- |
-| `KRABB_VERSION` | Pin another release, with or without the leading `v`. |
+| `KRABB_VERSION` | Pin another release, with or without the leading `v`. Only for the installer at krabb.sh. |
 | `KRABB_PREFIX` | Choose another install location. |
 
 > [!IMPORTANT]
@@ -253,7 +253,7 @@ commit it was built from, such as `krabb 0.1.0-rc.9 (1a2b3c4) on unstable`.
   too.
 - `krabb update --unstable` and `krabb update --stable` switch between the two published
   channels. The switch holds at once, and Krabb moves when that channel has something newer.
-- A pinned release candidate, such as `KRABB_VERSION=0.1.0-rc.9`, installs on unstable.
+- A pinned release candidate, such as `KRABB_VERSION=0.2.0-rc.1`, installs on unstable.
 - To run an older version, uninstall Krabb, which keeps your home, and install that version
   with `KRABB_VERSION`.
 
