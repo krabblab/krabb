@@ -243,7 +243,7 @@ class Registry:
                 hashlib.sha256(content).hexdigest() != digest:
             raise Failure(f'The registry {self.reference} served a damaged blob {digest}.')
 
-        path.write_bytes(path.read_bytes())
+        path.write_bytes(content)
 
 
 def body(response, limit):
@@ -688,7 +688,7 @@ def index(registry, out):
     content, _, count, foreign = document(registry)
 
     leftover(foreign)
-    out.write_bytes(path.read_bytes())
+    out.write_bytes(content)
     print(f'[INFO] Wrote the plugin index with {versions(count)}.')
 
 
