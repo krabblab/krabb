@@ -70,3 +70,15 @@ jobs:
           set -euo pipefail
           python3 krabb-scripts/plugins.py protocol "ghcr.io/${GITHUB_REPOSITORY,,}/plugins" \
             "$KRABB_COMMIT" "$KRABB_PROTOCOL"
+
+  index:
+    name: Index
+    needs: protocol
+
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+      packages: write
+
+    uses: ./.github/workflows/index.yml
