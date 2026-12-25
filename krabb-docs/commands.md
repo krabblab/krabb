@@ -188,7 +188,7 @@ Destructive or duplicate-prone commands ask first in an interactive terminal.
 | --- | --- |
 | `changes` | Each setting's `key`, its `change` (`added`, `changed`, or `removed`), and its values `before` and `after` when it changed. |
 | `plugin_changes` | The plugins `added` and `replaced`, with what each one `was`, and the `unnamed` ones that stay. Sources come without user, password, and query. |
-| `approvals` | Each approval `added`, `forgotten`, or `kept`, with its conversation and what it allows. |
+| `approvals` | Each approval `added`, `forgotten`, or `kept`, with its conversation and what it allows, and the `ignored` ones of the Krabbfile that an earlier import forgot. |
 | `clients` | The clients whose token was `kept` or `removed`, and whose access `changed`. |
 | `channels` | The channels that are `closed`, answer in groups only, or are `open` to anybody. |
 | `missing_plugins` | Each `capability` whose chosen `plugin` is not installed. |

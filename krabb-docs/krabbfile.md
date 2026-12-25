@@ -152,7 +152,8 @@ An approval or token that is gone does not come back when a later import uses th
 An approval in the Krabbfile follows the same rule. For a conversation this home already has,
 what changes here decides, so the copy in an export never brings a forgotten approval back. For a
 new one, the access has to end up the same as in the Krabbfile. Krabb asks again for each
-forgotten one.
+forgotten one, and remembers it, so importing the same file again does not bring it back. Allow it
+again when Krabb asks, or with `krabb approval allow`.
 
 A capability whose chosen plugin is neither installed nor in the Krabbfile is named too, since
 nothing provides it until you install that plugin.
