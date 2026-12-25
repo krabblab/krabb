@@ -21,8 +21,11 @@ use sigstore_verify::{
 
 pub use newer::Source;
 
-/// A proof of a whole release has about 15 KB.
-pub const MAX_BYTES: usize = 1024 * 1024;
+/// A proof of a whole release has about 15 KB. Reading one can take a hundred times its size.
+pub const MAX_BYTES: usize = 256 * 1024;
+
+/// How much of a text from a proof gets into a message.
+const MAX_SHOWN: usize = 200;
 
 /// Whoever vouches for the runs of GitHub Actions.
 const ISSUER: &str = "https://token.actions.githubusercontent.com";
@@ -77,11 +80,12 @@ pub enum Refusal {
     Unreadable(String),
     /// The clock of this computer is before the time of the proof.
     Clock { signed: Timestamp, now: Timestamp },
-    /// No key that is known here made it. A newer list of keys can know it.
+    /// No key that is known here made it. A newer list of keys can know it. Somebody who changes a
+    /// proof can cause this, too, so with the newest list it is no better than a broken one.
     UnknownKey(String),
-    /// It is genuine, and from somebody else.
+    /// It names somebody else. Whether that is true was not looked at any more.
     Foreign { what: &'static str, wanted: String, found: Option<String> },
-    /// It is genuine, and not about this file.
+    /// It is not about this file.
     OtherFile,
     /// Somebody changed it.
     Broken(String),
@@ -126,7 +130,7 @@ impl Proof {
     ///
     /// Fails when it is no Sigstore bundle with a build statement, or too large.
     pub fn read(bytes: &[u8]) -> Result<Self, Refusal> {
-        let unreadable = |why: &dyn fmt::Display| Refusal::Unreadable(why.to_string());
+        let unreadable = |why: &dyn fmt::Display| Refusal::Unreadable(shown(&why.to_string()));
 
         if bytes.len() > MAX_BYTES {
             return Err(unreadable(&"it is too large"));
@@ -189,18 +193,39 @@ impl Keys {
 
     /// Reads a list of keys. Whoever calls this has to know that it is from Sigstore.
     ///
+    /// A key of a kind that is newer than this Krabb is left out, because the others still count.
+    ///
     /// # Errors
     ///
-    /// Fails when it is no such list.
+    /// Fails when it is no such list, or when a kind of key is missing.
     pub fn read(json: &str) -> Result<Self, Refusal> {
         provider::install();
 
-        let root = TrustedRoot::from_json(json)
-            .map_err(|error| Refusal::Unreadable(format!("the list of keys is wrong: {error}")))?;
+        let wrong = |why: &dyn fmt::Display| {
+            Refusal::Unreadable(shown(&format!("the list of keys is wrong: {why}")))
+        };
 
-        Verifier::new(&root)
-            .map(Self)
-            .map_err(|error| Refusal::Unreadable(format!("the list of keys is wrong: {error}")))
+        let mut list: serde_json::Value =
+            serde_json::from_str(json).map_err(|error| wrong(&error))?;
+
+        for part in ["tlogs", "ctlogs", "certificateAuthorities", "timestampAuthorities"] {
+            let is_needed = part != "timestampAuthorities";
+
+            let keys = list.get_mut(part).and_then(serde_json::Value::as_array_mut);
+
+            let count = keys.map_or(0, |keys| {
+                keys.retain(|key| is_known(part, key));
+                keys.len()
+            });
+
+            if is_needed && count == 0 {
+                return Err(wrong(&format!("it has no {part} that Krabb knows")));
+            }
+        }
+
+        let root = TrustedRoot::from_json(&list.to_string()).map_err(|error| wrong(&error))?;
+
+        Verifier::new(&root).map(Self).map_err(|error| wrong(&error))
     }
 
     /// Checks that a signer built the file with this name and content.
@@ -264,8 +289,42 @@ pub fn digest(hex: &str) -> Option<[u8; 32]> {
     Sha256Hash::from_hex(hex).ok().map(|hash| *hash.as_bytes())
 }
 
+/// Whether the library can use a key of this part of a list. It refuses a whole list for one that
+/// it does not know.
+fn is_known(part: &str, key: &serde_json::Value) -> bool {
+    let mut alone = serde_json::json!({
+        "mediaType": "application/vnd.dev.sigstore.trustedroot+json;version=0.1",
+    });
+
+    alone[part] = serde_json::json!([key]);
+
+    TrustedRoot::from_json(&alone.to_string()).is_ok_and(|root| Verifier::new(&root).is_ok())
+}
+
+/// A text that somebody else wrote, as a terminal can show it.
+fn shown(text: &str) -> String {
+    let is_hidden = |letter: char| {
+        letter.is_control()
+            || matches!(letter, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+    };
+
+    let mut letters = text.chars();
+
+    let mut shown: String = letters
+        .by_ref()
+        .take(MAX_SHOWN)
+        .map(|letter| if is_hidden(letter) { '?' } else { letter })
+        .collect();
+
+    if letters.next().is_some() {
+        shown.push_str("...");
+    }
+
+    shown
+}
+
 fn foreign(what: &'static str, wanted: &str, found: Option<String>) -> Refusal {
-    Refusal::Foreign { what, wanted: wanted.to_owned(), found }
+    Refusal::Foreign { what, wanted: wanted.to_owned(), found: found.as_deref().map(shown) }
 }
 
 fn refusal(cause: Cause) -> Refusal {
@@ -296,9 +355,8 @@ fn refusal(cause: Cause) -> Refusal {
         | Cause::TransparencyLog(
             TransparencyLogError::UnknownLog { .. } | TransparencyLogError::LogKeyNotValidAt { .. },
         )
-        | Cause::Timestamp(_)
-        | Cause::InvalidTrustRoot(_) => Refusal::UnknownKey(cause.to_string()),
+        | Cause::InvalidTrustRoot(_) => Refusal::UnknownKey(shown(&cause.to_string())),
 
-        _ => Refusal::Broken(cause.to_string()),
+        _ => Refusal::Broken(shown(&cause.to_string())),
     }
 }

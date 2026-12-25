@@ -13,7 +13,11 @@ A file is accepted only when all of this holds:
 - The statement names exactly this file, with exactly this checksum.
 
 `Refusal` tells apart what a person can act on: a clock that is behind, a key that is newer than
-this Krabb, a genuine proof from somebody else or of another file, and one that was changed.
+this Krabb, a proof from somebody else or of another file, and one that was changed. Somebody who
+changes a proof can choose between the last ones, so none of them makes a file safer than another.
+
+A key in the list whose kind this Krabb does not know is left out. Otherwise the first new kind
+would lock every older Krabb out of its updates.
 
 The checks of the certificate, the signature, and the logs are those of the `sigstore-verify`
 crate, whose exact version is fixed. Read what changed in it before an update.

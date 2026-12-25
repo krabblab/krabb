@@ -16,6 +16,7 @@ cargo-fuzz = true
 krabb-runtime = { path = "../krabb-runtime", package = "krabb-runtime-zmmzf54v" }
 krabb-proof = { path = "../krabb-libs/proof", package = "krabb-libs-proof-zmmzf54v" }
 libfuzzer-sys = "0.4"
+serde_json = "1"
 
 [profile.release]
 debug = 1
