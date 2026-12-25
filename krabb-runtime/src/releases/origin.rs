@@ -141,12 +141,13 @@ fn verify(
     })
 }
 
-/// The installer checks no proof yet, so sending people there would help whoever forged this one.
+/// The installer at krabb.sh installs only releases whose proof was checked before, so whoever forged
+/// this one gains nothing by sending people there.
 fn too_old(version: &str, why: &str) -> Error {
     format!(
-        "This Krabb cannot check the proof of origin of Krabb {version}: {}\nDo not use its files \
-         before {PAGE} says how to get there from an older Krabb.",
-        crate::sentence(why.to_owned())
+        "This Krabb cannot check the proof of origin of Krabb {version}: {}\n{}",
+        crate::sentence(why.to_owned()),
+        crate::channel::reinstall(&[("KRABB_VERSION", version)])
     )
     .into()
 }

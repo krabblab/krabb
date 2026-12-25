@@ -169,13 +169,18 @@ its files or move its tag, so a mistake needs a new version.
 ### Installers
 
 - Releases contain no plugins, and Krabb does not publish crates.
-- An installer attached to a release installs that release. The one on `main` installs the
-  newest stable release. `KRABB_VERSION` names another for either.
+- An installer attached to a release installs that release and no other.
+- The ones at krabb.sh carry a list of the releases whose [proof](#provenance) the site checked when
+  it was built, and install the newest stable one, or the one `KRABB_VERSION` names. The copies on
+  `main` have an empty list and install nothing published.
+- `krabb-scripts/checked.py` makes that list. It fails, and the site with it, when a release has no
+  valid proof. Release builds the site again after it publishes, so a new version can be
+  installed some minutes later, and until then the installers offer the one before.
 - Installers verify checksums before activation.
-- A release's installer is frozen with it, so fix installer bugs on `main`, which every
-  documented command uses and which installs any release.
-- Since 0.1.0, the README installs with the installers on `main` and no version, so it always
-  gets the newest stable release with every installer fix.
+- A release's installer is frozen with it, so fix installer bugs on `main`, from where krabb.sh
+  serves the ones that every documented command uses.
+- Since 0.1.0, the README installs from krabb.sh and names no version, so it always gets the
+  newest stable release with every installer fix.
 - When the README names a version, as it did for release candidates, `make bump` keeps it on
   the bumped version, whether it sets `KRABB_VERSION` or fetches
   `releases/download/vX.Y.Z/install.sh`.
@@ -346,8 +351,8 @@ Set `KRABB_RELEASE_BASE` to a `file://` folder holding the archives and `SHA256S
 `file:///tmp/krabb-release`. The default stays the versioned HTTPS release folder, and
 installers reject other release-base schemes.
 
-`krabb update` also wants the proof of origin in that folder, `krabb-vX.Y.Z.sigstore.json`. Set
-`KRABB_UNVERIFIED=1` for archives that nobody signed. It counts for `file://` folders only, and
+`krabb update` also wants the proof of origin in that folder, `krabb-vX.Y.Z.sigstore.json`, and an
+installer the release on its list. Set `KRABB_UNVERIFIED=1` for archives that nobody signed. It counts for `file://` folders only, and
 Krabb logs that it checked nothing.
 
 ## Packaging

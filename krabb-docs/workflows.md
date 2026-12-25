@@ -218,17 +218,14 @@ Platforms without a complete row in [Compatibility](../COMPATIBILITY.md) are exp
 
 ### Pinned Installs
 
-To pin exactly what you install, as in CI, scripts, or a fleet of machines, use the
-installer attached to that release instead of the one at krabb.sh, with your release in place
-of `v0.1.0`. It installs that release without `KRABB_VERSION`, and the release's `SHA256SUMS`
-covers it.
+To pin what you install, as in CI, scripts, or a fleet of machines, name the release:
 
 ```sh
-curl -fsSL https://github.com/krabblab/krabb/releases/download/v0.1.0/install.sh | sh
+curl -fsSL https://krabb.sh/install.sh | KRABB_VERSION=0.1.4 sh
 ```
 
 ```powershell
-irm https://github.com/krabblab/krabb/releases/download/v0.1.0/install.ps1 | iex
+$env:KRABB_VERSION = '0.1.4'; irm https://krabb.sh/install.ps1 | iex
 ```
 
 > [!NOTE]
@@ -236,8 +233,9 @@ irm https://github.com/krabblab/krabb/releases/download/v0.1.0/install.ps1 | iex
 > which keeps your home.
 
 > [!TIP]
-> Otherwise, prefer the krabb.sh installer: it carries every installer fix and installs any
-> release, while a release's own copy keeps the installer that release shipped with.
+> Each release also has a copy of its installer, which installs that release only. Prefer the one at
+> krabb.sh: it carries every fix, and it refuses a release that our release workflow did not build. A
+> copy from the same place as its files cannot tell.
 
 ### Release Channels
 
@@ -385,7 +383,8 @@ works the same way afterwards.
 A checksum shows that a file arrived whole. Provenance shows that Krabb's own release workflow
 built it, and from which commit. Releases after 0.1 carry it for every file, signed by GitHub.
 
-From 0.2 on, `krabb update` checks this by itself, and installs nothing else. It needs no account.
+The installers at krabb.sh install only releases for which our site has checked this. From 0.2 on,
+`krabb update` checks it by itself, and installs nothing else. Neither needs an account.
 When it refuses a release, it says why: there is no proof, the proof is wrong, or your clock is
 behind.
 

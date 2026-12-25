@@ -562,7 +562,7 @@ class Publication(unittest.TestCase):
 
         with mock.patch.object(plugins.subprocess, 'run', return_value=answer([other, ours])) \
                 as run:
-            names = plugins.attested(registry, path, plugins.PUBLISH_WORKFLOW)
+            names = plugins.attested('krabblab/krabb', path, plugins.PUBLISH_WORKFLOW)
 
         self.assertEqual(names, ['ours.tar.gz'])
 
@@ -578,11 +578,11 @@ class Publication(unittest.TestCase):
 
         with mock.patch.object(plugins.subprocess, 'run', return_value=answer([ours], 1)), \
                 mock.patch('builtins.print'):
-            self.assertEqual(plugins.attested(registry, path, plugins.PUBLISH_WORKFLOW), [])
+            self.assertEqual(plugins.attested('krabblab/krabb', path, plugins.PUBLISH_WORKFLOW), [])
 
         with mock.patch.object(plugins.subprocess, 'run', return_value=answer([{}])), \
                 self.assertRaisesRegex(plugins.Failure, 'gh answered something else'):
-            plugins.attested(registry, path, plugins.PUBLISH_WORKFLOW)
+            plugins.attested('krabblab/krabb', path, plugins.PUBLISH_WORKFLOW)
 
     def test_the_versions_from_before_proofs_are_listed(self):
         listed = json.loads(plugins.UNSIGNED.read_text())

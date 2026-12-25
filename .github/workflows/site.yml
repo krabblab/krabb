@@ -22,6 +22,8 @@ on:
       - 'install.ps1'
       - 'uninstall.sh'
       - 'uninstall.ps1'
+      - 'krabb-scripts/checked.py'
+      - 'krabb-scripts/plugins.py'
       - '.github/workflows/site.yml'
   pull_request:
     paths: *site
@@ -136,6 +138,16 @@ jobs:
 
       - name: Check Types
         run: pnpm check
+
+      # The installers at krabb.sh install only these releases. It fails when one has no valid proof.
+      - name: Check The Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+        run: |
+          mkdir -p .cache
+          python3 ../krabb-scripts/checked.py > .cache/checked
+          cat .cache/checked
 
       # The token lifts the API rate limit for the header's star count.
       - name: Build
