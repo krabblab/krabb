@@ -16,6 +16,10 @@ A file is accepted only when all of this holds:
 this Krabb, a proof from somebody else or of another file, and one that was changed. Somebody who
 changes a proof can choose between the last ones, so none of them makes a file safer than another.
 
+`Keys::newest` fetches the newest list through a `Source`, so the caller decides how files are
+downloaded. It begins at `keys/root.json`, the root of Sigstore in this build, and follows it to
+the current one. Put a newer root there now and then: an old one still works, with more steps.
+
 A key in the list whose kind this Krabb does not know is left out. Otherwise the first new kind
 would lock every older Krabb out of its updates.
 

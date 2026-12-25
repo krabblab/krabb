@@ -142,11 +142,11 @@ fn an_update_without_a_proof_of_origin_changes_nothing() {
 
     std::fs::write(release.join("SHA256SUMS"), sums).unwrap();
 
-    let update = |unverified: &str| {
+    let run = |arguments: &[&str], unverified: &str| {
         let path = release.display().to_string().replace('\\', "/");
 
         let output = Command::new(env!("CARGO_BIN_EXE_krabb"))
-            .args(["update", "0.9.0", "--yes"])
+            .args(arguments)
             .env("KRABB_HOME", &home)
             .env("HOME", &home)
             .env("XDG_CONFIG_HOME", home.join("xdg"))
@@ -162,6 +162,7 @@ fn an_update_without_a_proof_of_origin_changes_nothing() {
         String::from_utf8(output.stderr).unwrap()
     };
 
+    let update = |unverified: &str| run(&["update", "0.9.0", "--yes"], unverified);
     let missing = update("");
 
     assert!(missing.contains("Krabb 0.9.0 has no proof of origin"), "{missing}");
@@ -170,12 +171,25 @@ fn an_update_without_a_proof_of_origin_changes_nothing() {
 
     let broken = update("0");
 
-    assert!(broken.contains("was not built by Krabb's release workflow"), "{broken}");
+    assert!(broken.contains("This Krabb cannot check the proof of origin"), "{broken}");
 
     // What our own release tests use goes on, and stops at the made-up archive.
     let unverified = update("1");
 
+    assert!(unverified.contains("verification"), "{unverified}");
     assert!(!unverified.contains("proof") && !unverified.contains("workflow"), "{unverified}");
+
+    // A lockfile names the checksums of a release, so it asks for the proof, too.
+    let sums = std::fs::read_to_string(release.join("SHA256SUMS")).unwrap();
+    let current = env!("CARGO_PKG_VERSION");
+
+    std::fs::write(release.join("SHA256SUMS"), sums.replace("0.9.0", current)).unwrap();
+
+    let lockfile = home.join("krabb.lock").display().to_string();
+    let locked = run(&["update", "--write-lockfile", &lockfile], "");
+
+    assert!(locked.contains("proof of origin") || locked.contains("release workflow"), "{locked}");
+    assert!(!std::path::Path::new(&lockfile).exists());
 
     let _ = std::fs::remove_dir_all(home);
 }

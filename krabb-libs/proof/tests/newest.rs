@@ -181,3 +181,41 @@ fn a_list_that_is_old_or_changed_does_not_count() {
 
     assert!(check(&authority, &old, &root).unwrap_err().contains("expired"));
 }
+
+#[test]
+fn a_server_cannot_send_without_end() {
+    /// Asks for less than the server has, which then sends all of it anyway.
+    struct Endless(std::sync::Arc<std::sync::atomic::AtomicUsize>, Vec<u8>);
+
+    impl Source for Endless {
+        fn get(&self, path: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+            let version = path.strip_suffix(".root.json").map(|version| version.parse::<u64>());
+
+            match version {
+                Some(Ok(version)) if self.1.is_empty() => Ok(Some(chain(version))),
+                _ => Ok(Some(self.1.repeat(limit as usize + 1))),
+            }
+        }
+    }
+
+    /// Every root says the same, so each one follows the one before.
+    fn chain(version: u64) -> Vec<u8> {
+        static KEY: std::sync::OnceLock<Publisher> = std::sync::OnceLock::new();
+
+        let publisher = KEY.get_or_init(Publisher::new);
+
+        publisher.sign(&publisher.root(version, LATER))
+    }
+
+    for sent in [Vec::new(), b" ".to_vec()] {
+        let asked = std::sync::Arc::default();
+        let server = Endless(std::sync::Arc::clone(&asked), sent.clone());
+        let error = Keys::newest_from(server, &chain(1), Timestamp::now()).unwrap_err();
+        let asked = asked.load(std::sync::atomic::Ordering::Relaxed);
+
+        assert!(asked < 100, "{asked}");
+        assert!(sent.is_empty() || error.contains("too large"), "{error}");
+    }
+}
