@@ -84,7 +84,12 @@ fn a_release_without_a_proof_is_not_installed() {
 
     fs::write(&proof, "{}").unwrap();
 
-    assert!(release.check_known(CONTENT).unwrap_err().contains("The proof cannot be read"));
+    let unreadable = release.check_known(CONTENT).unwrap_err();
+
+    assert!(unreadable.starts_with("This Krabb cannot check the proof"), "{unreadable}");
+    assert!(unreadable.contains("The proof cannot be read"), "{unreadable}");
+    assert!(unreadable.contains("\nReinstall Krabb, which keeps your home"), "{unreadable}");
+    assert!(unreadable.contains("0.2.0"), "{unreadable}");
 
     fs::remove_file(proof).unwrap();
 
@@ -115,8 +120,8 @@ fn newer_keys_are_only_fetched_for_a_key_that_is_not_known() {
 
     let offline = release.check(CONTENT, old(), || Err("no network".into())).unwrap_err();
 
-    assert!(offline.contains("needs newer keys than this Krabb has"), "{offline}");
-    assert!(offline.contains("No network."), "{offline}");
+    assert!(offline.contains("It needs newer keys, and they are unavailable: no network."));
+    assert!(offline.contains("\nReinstall Krabb"), "{offline}");
 
     // Once with the newest is enough: then it is nobody's.
     let stranger = release.check(CONTENT, old(), || Ok(old())).unwrap_err();

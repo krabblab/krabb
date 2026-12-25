@@ -60,8 +60,8 @@ fn check_with(
 
     let proof = fetch(version, base)?.ok_or_else(|| {
         format!(
-            "Krabb {version} has no proof of origin, so it was not installed.\nSee which \
-             releases there are at {PAGE}, and report it at {ISSUES}."
+            "Krabb {version} has no proof of origin.\nSee which releases there are at {PAGE}, and \
+             report it at {ISSUES}."
         )
     })?;
 
@@ -89,13 +89,12 @@ fn fetch(version: &str, base: &str) -> Result<Option<Vec<u8>>, Error> {
             crate::read_bounded(&path, limit).map(Some).map_err(Error::from)
         }
 
-        None => crate::archive::download_optional(&format!("{base}/{name}"), limit),
+        None => crate::archive::download_optional(&format!("{base}/{name}"), limit, &[404]),
     };
 
     found.map_err(|error| {
         format!(
-            "The proof of origin of Krabb {version} is unavailable: {}\nNothing was installed. \
-             Try again later.",
+            "The proof of origin of Krabb {version} is unavailable: {}",
             crate::sentence(error.to_string())
         )
         .into()
@@ -128,12 +127,7 @@ fn verify(
 
         Ok((proof, Err(Refusal::UnknownKey(_)))) => {
             let keys = newest().map_err(|error| {
-                format!(
-                    "The proof of origin of Krabb {version} needs newer keys than this Krabb \
-                     has, and they are unavailable: {}\nNothing was installed. Try again later, \
-                     or use the installer from https://krabb.sh.",
-                    crate::sentence(error)
-                )
+                too_old(version, &format!("it needs newer keys, and they are unavailable: {error}"))
             })?;
 
             match all(&proof, &keys) {
@@ -147,21 +141,36 @@ fn verify(
 
     Err(match refusal {
         Refusal::Clock { signed, now } => format!(
-            "The clock of this computer says {}, but Krabb {version} was signed on {}, so it was \
-             not installed.\nSet the clock, then try again.",
+            "The clock of this computer says {}, but Krabb {version} was signed on {}.\nSet the \
+             clock, then try again.",
             now.strftime("%Y-%m-%d %H:%M UTC"),
             signed.strftime("%Y-%m-%d %H:%M UTC"),
         )
         .into(),
 
+        // Sigstore and GitHub change how they sign over the years, which is nobody's attack. A forged
+        // proof can look like this, too, and gets no further.
+        other @ (Refusal::Unreadable(_) | Refusal::UnknownKey(_)) => {
+            too_old(version, &other.to_string())
+        }
+
         other => foreign(version, &other.to_string()),
     })
 }
 
+fn too_old(version: &str, why: &str) -> Error {
+    format!(
+        "This Krabb cannot check the proof of origin of Krabb {version}: {}\n{}",
+        crate::sentence(why.to_owned()),
+        crate::channel::reinstall(&[("KRABB_VERSION", version)])
+    )
+    .into()
+}
+
 fn foreign(version: &str, why: &str) -> Error {
     format!(
-        "Krabb {version} was not built by Krabb's release workflow, so it was not installed: \
-         {}\nDo not use its files, and report it at {ISSUES}.",
+        "Krabb {version} was not built by Krabb's release workflow: {}\nDo not use its files, and \
+         report it at {ISSUES}.",
         crate::sentence(why.to_owned())
     )
     .into()
@@ -172,7 +181,9 @@ struct Sigstore;
 
 impl Source for Sigstore {
     fn get(&self, path: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
-        crate::archive::download_optional(&format!("{KEYS}/{path}"), limit)
+        // A storage server can answer 403 for a file that is not there, and the end of the lists is
+        // such a file. Whoever forges one of these answers only gains keys that are still in force.
+        crate::archive::download_optional(&format!("{KEYS}/{path}"), limit, &[403, 404])
             .map_err(|error| error.to_string())
     }
 }
