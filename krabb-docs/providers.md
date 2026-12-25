@@ -260,7 +260,9 @@ it.
   a search ran.
 - Krabb keeps source links in replies and tells the model whether search is on. When it is off,
   the model knows why, and your Krabb says so with the fix: another model with `/model`, or the
-  setting that forbids it.
+  narrowest setting that allows it and whom else that opens search to.
+- A provider plugin that does not describe its models leaves Krabb unable to tell. Krabb then
+  says only that, not that search is missing.
 
 > [!NOTE]
 > Krabb never installs or substitutes a separate search service when native search is
