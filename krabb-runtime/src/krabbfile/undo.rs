@@ -255,7 +255,7 @@ fn discard(root: &Path) -> Result<(), Error> {
 
 /// Removes what an installation of plugin ID that was cut off left beside it.
 fn sweep(root: &Path, id: &str) -> Result<(), Error> {
-    let names = [format!(".{id}.stage-"), format!(".{id}.backup-")];
+    let names = ["stage", "check", "backup"].map(|kind| format!(".{id}.{kind}-"));
 
     for item in std::fs::read_dir(root.join("plugins"))? {
         let item = item?;
