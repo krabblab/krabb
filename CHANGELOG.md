@@ -49,6 +49,7 @@ Semantic Versioning.
 - A refused `sudo` password is recognized when the system is not in English.
 - The Windows service keeps its settings when Windows is not in English.
 - `krabb export --path krabb.toml` works with a bare file name, instead of failing and leaving a stray file behind.
+- A home restored without any plugins passes `krabb doctor`, instead of missing a folder.
 
 ## [0.1.4] - 2026-12-23
 
