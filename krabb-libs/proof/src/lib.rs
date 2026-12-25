@@ -14,8 +14,8 @@ use sigstore_types::bundle::MediaType;
 use sigstore_types::{ArtifactDigest, Bundle, Sha256Hash, SignatureContent, Statement};
 
 use sigstore_verify::{
-    CertificateError, Error as Cause, IdentityMatcher, TransparencyLogError, VerificationPolicy,
-    Verifier,
+    CertificateError, Error as Cause, IdentityMatcher, TimestampError, TransparencyLogError,
+    VerificationPolicy, Verifier,
 };
 
 /// A proof of a whole release has about 15 KB. Reading one can take a hundred times its size.
@@ -75,7 +75,8 @@ impl Signer {
 pub enum Refusal {
     /// This is no proof that Krabb can read.
     Unreadable(String),
-    /// The clock of this computer is before the time of the proof.
+    /// The clock of this computer is before the time in the log of signatures. A proof that only has
+    /// the time of a timestamp authority cannot tell this apart, and does not reach here.
     Clock { signed: Timestamp, now: Timestamp },
     /// No key that is known here made it. A newer list of keys can know it. Somebody who changes a
     /// proof can cause this, too, so with the newest list it is no better than a broken one.
@@ -302,7 +303,7 @@ fn is_known(part: &str, key: &serde_json::Value) -> bool {
 fn shown(text: &str) -> String {
     let is_hidden = |letter: char| {
         letter.is_control()
-            || matches!(letter, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+            || matches!(letter, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
     };
 
     let mut letters = text.chars();
@@ -348,6 +349,9 @@ fn refusal(cause: Cause) -> Refusal {
             CertificateError::ChainInvalid(_)
             | CertificateError::NoValidAuthority { .. }
             | CertificateError::Sct(_),
+        )
+        | Cause::Timestamp(
+            TimestampError::Invalid(_) | TimestampError::OutsideAuthorityValidity { .. },
         )
         | Cause::TransparencyLog(
             TransparencyLogError::UnknownLog { .. } | TransparencyLogError::LogKeyNotValidAt { .. },
