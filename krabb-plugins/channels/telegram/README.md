@@ -23,7 +23,16 @@ krabb telegram setup
 Enter the bot token at `KRABB_TELEGRAM_TOKEN`. Telegram uses long polling, so
 no public webhook is needed. During an active response, the runtime requests
 one-second server polls so progress and control receipts can share the
-connection. Send the bot a direct message to test the reply.
+connection.
+
+The bot answers nobody until the configuration says who may write. Make yourself its owner
+with your numeric user ID, restart Krabb, then send the bot a direct message to test the
+reply:
+
+```sh
+krabb config set channels.telegram.owner=<your ID>
+krabb service restart
+```
 
 See [shared setup](../../../krabb-docs/authentication.md#plugin-setup) for encrypted
 storage, daemon activation, environment overrides, and service configuration;

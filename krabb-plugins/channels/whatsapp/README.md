@@ -9,7 +9,15 @@ curl -fsSL https://krabb.sh/install.sh | sh -s -- whatsapp
 1. Follow [Meta's Cloud API setup guide](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started)
    to create the app and test number, obtain credentials, and verify your test recipient.
 2. Run `krabb whatsapp setup` and enter the values below.
-3. Complete Meta's webhook setup: forward a public HTTPS callback to Krabb's
+3. Make yourself the owner with your phone number, digits only with the country code, and
+   restart Krabb. The webhook listens only once the channel has an owner:
+
+   ```sh
+   krabb config set channels.whatsapp.owner=<your number>
+   krabb service restart
+   ```
+
+4. Complete Meta's webhook setup: forward a public HTTPS callback to Krabb's
    listener, use the same verification token, and subscribe to `messages`.
    Also [subscribe your app to the WhatsApp Business Account (WABA)](https://www.postman.com/meta/whatsapp-business-platform/request/ju40fld/subscribe-app-to-waba-s-webhooks),
    including when using a test number. Verify the subscription with

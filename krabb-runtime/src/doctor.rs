@@ -19,11 +19,14 @@ pub(crate) fn installed_at(root: &Path) -> Vec<String> {
     ids
 }
 
-pub(crate) fn doctor(
+pub(crate) async fn doctor(
     fix: bool,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    doctor_at(&home(), fix, json)
+    // The checks are local, so a daemon that is stopped or does not answer changes nothing.
+    let runtime = runtime_at(&home()).await.ok().flatten();
+
+    doctor_at(&home(), fix, json, runtime.as_ref())
 }
 
 pub(crate) fn doctor_healthy(
@@ -46,12 +49,13 @@ pub(crate) fn doctor_at(
     root: &Path,
     fix: bool,
     json: bool,
+    runtime: Option<&Runtime>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     schema::check(root)?;
 
     let repairs = if fix { repair(root)? } else { Vec::new() };
 
-    let Inspection { value, checks, healthy, installed } = inspect(root)?;
+    let Inspection { value, checks, healthy, installed } = inspect(root, runtime)?;
 
     if fix {
         if repairs.is_empty() {
@@ -103,7 +107,7 @@ pub(crate) fn report(
 ) -> Result<serde_json::Value, Box<dyn std::error::Error + Send + Sync>> {
     schema::check(root)?;
 
-    Ok(inspect(root)?.value)
+    Ok(inspect(root, None)?.value)
 }
 
 /// What the local checks found.
@@ -153,8 +157,11 @@ fn repair(root: &Path) -> Result<Vec<&'static str>, Box<dyn std::error::Error + 
     Ok(repairs)
 }
 
-/// Checks the local installation without changing it.
-fn inspect(root: &Path) -> Result<Inspection, Box<dyn std::error::Error + Send + Sync>> {
+/// Checks the local installation without changing it. RUNTIME is what a running daemon reports.
+fn inspect(
+    root: &Path,
+    runtime: Option<&Runtime>,
+) -> Result<Inspection, Box<dyn std::error::Error + Send + Sync>> {
     let config_path = crate::home::at(root, "config.toml");
     let plugins_path = root.join("plugins");
     let workspace_path = root.join("workspace");
@@ -169,6 +176,10 @@ fn inspect(root: &Path) -> Result<Inspection, Box<dyn std::error::Error + Send +
     let mut preset = None;
     let mut sudo = None;
     let mut unranked = Vec::new();
+    let mut closed = Vec::new();
+    let mut grouped = Vec::new();
+    let mut pending = Vec::new();
+    let lock = load_lock_at(root)?;
 
     if config_present {
         let config: Config = load_config_at(root)?;
@@ -191,6 +202,12 @@ fn inspect(root: &Path) -> Result<Inspection, Box<dyn std::error::Error + Send +
             unranked = unranked_channels(&config);
         }
 
+        closed = admission::closed(&config, &lock);
+        grouped = admission::grouped(&config, &lock);
+
+        pending =
+            runtime.map(|runtime| admission::pending(&config, &lock, runtime)).unwrap_or_default();
+
         if crate::access::command::elevates(&config) {
             #[cfg(windows)]
             {
@@ -203,8 +220,6 @@ fn inspect(root: &Path) -> Result<Inspection, Box<dyn std::error::Error + Send +
             }
         }
     }
-
-    let lock = load_lock_at(root)?;
 
     for (id, entry) in &lock.plugins {
         let binary =
@@ -249,6 +264,14 @@ fn inspect(root: &Path) -> Result<Inspection, Box<dyn std::error::Error + Send +
             "preset": preset.clone().flatten(),
             "sudo": sudo.map(crate::access::sudo::Status::name),
         },
+        "channels": {
+            "closed": closed
+                .iter()
+                .map(|id| serde_json::json!({"id": id, "setting": admission::opening(id)}))
+                .collect::<Vec<_>>(),
+            "groups_only": grouped,
+            "restart": pending,
+        },
         "health": health,
         "home": root,
         "mode": if krabb_file::system() { "system" } else { "user" },
@@ -284,6 +307,9 @@ fn inspect(root: &Path) -> Result<Inspection, Box<dyn std::error::Error + Send +
         preset,
         sudo,
         unranked,
+        closed,
+        grouped,
+        pending,
         missing,
         held: crate::autoupdate::record::held(root),
         backup,
@@ -309,6 +335,12 @@ struct Checks {
     sudo: Option<crate::access::sudo::Status>,
     /// Channels that name no owner, admin, or member, where every sender is a guest.
     unranked: Vec<String>,
+    /// Installed channels that accept no messages, since the configuration names nobody there.
+    closed: Vec<String>,
+    /// Installed channels that answer in the chats they list, and no direct messages.
+    grouped: Vec<String>,
+    /// Channels the running daemon still opens or closes as before a change.
+    pending: Vec<String>,
     /// The install help of a program each plugin needs that is not on this shell's PATH.
     missing: BTreeMap<String, String>,
     /// Why scheduled updates wait for a person, after a failed update or for new access.
@@ -357,14 +389,17 @@ const ADMIN: &str = "admin task";
 #[cfg(windows)]
 const ADD: &str = "Add the admin task with `krabb init preset` in an administrator terminal.";
 
-/// Channels under a preset whose policy names nobody, so every sender gets the guest role.
+/// Channels under a preset whose policy names nobody, so every sender gets the guest role. Those
+/// that answer in groups only have a line of their own.
 fn unranked_channels(config: &Config) -> Vec<String> {
     config
         .channels
         .iter()
+        .filter(|(id, _)| admission::policy(&config.channels, id).is_some())
         .filter(|(_, channel)| {
             channel.owner.is_none() && channel.admin.is_empty() && channel.member.is_empty()
         })
+        .filter(|(_, channel)| !admission::groups_only(channel))
         .map(|(id, _)| id.clone())
         .collect()
 }
@@ -433,6 +468,29 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
         ));
     }
 
+    if !checks.pending.is_empty() {
+        parts.push(format!(
+            "Restart needed: {}, which the running Krabb still treats as before",
+            checks.pending.join(", ")
+        ));
+    }
+
+    for id in checks.grouped.iter().filter(|id| !checks.pending.contains(id)) {
+        parts.push(format!(
+            "Groups only: {id}, where everybody in a listed group may chat and direct messages are \
+             ignored until `{}`, which then shuts out everybody not listed as `member`",
+            admission::opening(id)
+        ));
+    }
+
+    // Each names its own setting here, since another problem may take the closing line.
+    for id in checks.closed.iter().filter(|id| !checks.pending.contains(id)) {
+        parts.push(format!(
+            "Closed channel: {id}, which accepts no messages until `{}`",
+            admission::opening(id)
+        ));
+    }
+
     if let Some(reason) = &checks.held {
         parts.push(format!("Scheduled updates: {reason}"));
     }
@@ -460,9 +518,26 @@ fn doctor_text(root: &Path, checks: &Checks, installed: usize, healthy: bool) ->
         parts.push(line.clone());
     }
 
-    let owner = checks.unranked.first().map(|id| {
-        format!("Name yourself the owner with `krabb config set channels.{id}.owner <your ID>`.")
-    });
+    let settled = |ids: &[String]| ids.iter().find(|id| !checks.pending.contains(id)).cloned();
+    let shut = settled(&checks.closed);
+    let unnamed = checks.unranked.first().cloned().or_else(|| settled(&checks.grouped));
+
+    let owner = match (shut, unnamed) {
+        (Some(id), _) => Some(format!(
+            "Open {id} to yourself with `{}`, then restart Krabb.",
+            admission::opening(&id)
+        )),
+
+        (None, Some(id)) => {
+            Some(format!("Name yourself the owner with `{}`.", admission::opening(&id)))
+        }
+
+        (None, None) if !checks.pending.is_empty() => {
+            Some("Apply the changed settings with `krabb service restart`.".to_owned())
+        }
+
+        (None, None) => None,
+    };
 
     let next = match checks.missing.values().next() {
         _ if !healthy => "Restore the missing local state with `krabb doctor --fix`.",
@@ -498,6 +573,9 @@ mod tests {
             preset: Some(Some("standard".into())),
             sudo: None,
             unranked: Vec::new(),
+            closed: Vec::new(),
+            grouped: Vec::new(),
+            pending: Vec::new(),
             missing: BTreeMap::new(),
             held: None,
             backup: None,
@@ -548,7 +626,23 @@ mod tests {
             text.contains("Channel roles: none set for telegram, so every sender there is a guest")
         );
 
-        assert!(text.ends_with("`krabb config set channels.telegram.owner <your ID>`."), "{text}");
+        let setting = "`krabb config set channels.telegram.owner=<your ID>`";
+
+        assert!(text.ends_with(&format!("Name yourself the owner with {setting}.")), "{text}");
+
+        let closed = Checks { closed: vec!["telegram".into()], ..all.clone() };
+        let text = doctor_text(Path::new("/home/owner/.krabb"), &closed, 2, true);
+
+        assert!(text.contains(&format!(
+            "Closed channel: telegram, which accepts no messages until {setting}\n"
+        )));
+
+        assert!(
+            text.ends_with(&format!(
+                "Open telegram to yourself with {setting}, then restart Krabb."
+            )),
+            "{text}"
+        );
 
         let ruleless = Checks { sudo: Some(Status::Missing), ..all };
         let text = doctor_text(Path::new("/home/owner/.krabb"), &ruleless, 2, true);
@@ -578,6 +672,9 @@ mod tests {
             preset: Some(Some("standard".into())),
             sudo: None,
             unranked: Vec::new(),
+            closed: Vec::new(),
+            grouped: Vec::new(),
+            pending: Vec::new(),
             missing: BTreeMap::new(),
             held: None,
             backup: Some(Backup::None),
@@ -600,5 +697,105 @@ mod tests {
         let root = crate::tests::test_root("doctor-backups");
 
         assert_eq!(backup_check(&root), Some(Backup::None));
+    }
+
+    #[test]
+    fn the_checks_tell_closed_and_waiting_channels_apart() {
+        let root = crate::tests::test_root("doctor-channels");
+        let config = crate::home::at(&root, "config.toml");
+
+        let mut entry: Entry = serde_json::from_value(serde_json::json!({
+            "source": "fixture", "revision": "", "hash": "", "version": "0.1.0",
+            "protocol": Protocol::CURRENT, "capabilities": ["channel"], "permissions": [],
+        }))
+        .unwrap();
+
+        let shut = Runtime {
+            active: vec!["telegram".into()],
+            build: Some(crate::version_label().into()),
+            restart: Some(Vec::new()),
+            ..Runtime::default()
+        };
+
+        init_at(&root).unwrap();
+
+        let binary = root.join("plugins/telegram/bin").join(plugin_name("telegram"));
+        let manifest = root.join("plugins/telegram/krabb-plugin.toml");
+
+        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        std::fs::write(&binary, "must never be executed").unwrap();
+
+        std::fs::write(
+            &manifest,
+            "id = 'telegram'\nversion = '0.1.0'\nprotocol = { major = 0, minor = 1 }\n\
+             capabilities = ['channel']\n",
+        )
+        .unwrap();
+
+        entry.hash = digest(&manifest, &binary).unwrap();
+
+        save_lock_at(&root, &Lock { plugins: BTreeMap::from([("telegram".into(), entry)]) })
+            .unwrap();
+
+        let look = |runtime: Option<&Runtime>| {
+            let found = inspect(&root, runtime).unwrap();
+
+            let text = doctor_text(&root, &found.checks, found.installed, true);
+
+            (found.value["channels"].clone(), text)
+        };
+
+        let opening = admission::opening("telegram");
+
+        for runtime in [None, Some(&shut)] {
+            let (value, text) = look(runtime);
+
+            assert_eq!(value["closed"][0]["setting"], opening);
+            assert_eq!(value["restart"], serde_json::json!([]));
+            assert!(text.contains(&format!("until `{opening}`")), "{text}");
+        }
+
+        // A section that only selects a provider says no more about who may write than none.
+        std::fs::write(
+            &config,
+            "preset = \"standard\"\n[channels.telegram]\nprovider = \"openai\"\n",
+        )
+        .unwrap();
+
+        let (value, text) = look(Some(&shut));
+
+        assert_eq!(value["closed"][0]["id"], "telegram");
+        assert!(text.contains(&format!("until `{opening}`")), "{text}");
+        assert!(!text.contains("every sender there is a guest"), "nobody gets in: {text}");
+
+        std::fs::write(&config, "[channels.telegram]\nallow = []\n").unwrap();
+
+        assert_eq!(look(None).0["closed"], serde_json::json!([]), "this one is wanted");
+
+        std::fs::write(&config, "preset = \"standard\"\n[channels.telegram]\nallow = [\"-100\"]\n")
+            .unwrap();
+
+        let (value, text) = look(None);
+
+        assert_eq!(value["groups_only"], serde_json::json!(["telegram"]));
+        assert!(text.contains("Groups only: telegram, where everybody"), "{text}");
+        assert!(!text.contains("every sender there is a guest"), "one line is enough: {text}");
+        assert!(text.ends_with(&format!("Name yourself the owner with `{opening}`.")), "{text}");
+
+        let waiting = Runtime { restart: Some(vec!["telegram".into()]), ..shut };
+        let (value, text) = look(Some(&waiting));
+
+        assert_eq!(value["restart"], serde_json::json!(["telegram"]));
+        assert!(text.contains("Restart needed: telegram"), "{text}");
+
+        // The other way around: the section is gone, and the daemon still accepts messages.
+        std::fs::write(&config, "").unwrap();
+
+        let (_, text) = look(Some(&waiting));
+
+        assert!(text.contains("Restart needed: telegram"), "{text}");
+        assert!(!text.contains("accepts no messages"), "{text}");
+
+        let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -173,7 +173,11 @@ async fn a_new_model_is_checked_saved_and_used_without_a_restart() {
 
 #[tokio::test]
 async fn a_new_provider_must_be_installed_and_never_keeps_the_old_model() {
-    let state = home("settings-provider", "provider = \"openai\"\nmodel = \"gpt-next\"\n");
+    let state = home(
+        "settings-provider",
+        "provider = \"openai\"\nmodel = \"gpt-next\"\n\n[channels.telegram]\nowner = \"42\"\n",
+    );
+
     let error = write(&state, json!({"setting": "provider", "value": "gemini"})).await.unwrap_err();
 
     assert!(error.contains("Ready providers: codex, openai"), "{error}");
@@ -253,7 +257,7 @@ async fn channels_change_their_owner_chats_and_model_and_keep_the_rest() {
     let telegram = &config.channels["telegram"];
 
     assert_eq!(telegram.owner.as_deref(), Some("42"));
-    assert_eq!(telegram.allow, ["-200"]);
+    assert_eq!(telegram.allow, Some(vec!["-200".to_owned()]));
     assert_eq!(telegram.mention.as_deref(), Some("@krabb"));
     assert_eq!(read(&state).await["restart"], true);
 
@@ -358,6 +362,46 @@ async fn a_provider_change_resets_a_model_written_inline() {
 
     assert_eq!(config.provider.as_deref(), Some("codex"));
     assert_eq!(config.clients["tui"].model, None);
+
+    let _ = std::fs::remove_dir_all(&state.home);
+}
+
+#[tokio::test]
+async fn no_setting_but_the_owner_opens_direct_messages() {
+    let state = home("settings-closed", "provider = \"openai\"\n");
+    let change = |field: &str, value: &str| json!({"setting": "channel", "channel": "telegram", "field": field, "value": value});
+
+    let value = read(&state).await;
+
+    assert_eq!(value["channels"][0]["closed"], true);
+    assert_eq!(value["channels"][0]["restart"], false);
+    assert!(value["text"].as_str().unwrap().contains("State: closed"), "{value}");
+
+    // Groups open no direct messages, and taking the last one away does not either.
+    let text = write(&state, change("allow", "-100")).await.unwrap().to_string();
+
+    assert!(text.contains("Direct messages on telegram are ignored"), "{text}");
+    assert_eq!(read(&state).await["channels"][0]["groups_only"], true);
+
+    let text = write(&state, change("remove", "-100")).await.unwrap().to_string();
+
+    assert!(text.contains("/settings channel telegram owner <your ID>"), "{text}");
+    assert_eq!(read(&state).await["channels"][0]["closed"], true);
+    assert!(!saved(&state).contains("allow"), "an empty list would open it to everybody");
+
+    write(&state, change("model", "gpt-small")).await.unwrap();
+
+    assert_eq!(read(&state).await["channels"][0]["closed"], true, "a model opens nothing");
+
+    write(&state, change("owner", "42")).await.unwrap();
+    write(&state, change("allow", "-100")).await.unwrap();
+
+    assert_eq!(read(&state).await["channels"][0]["closed"], false);
+
+    // Once the owner is taken out again, an empty list would open direct messages to everybody.
+    write(&state, change("remove", "-100")).await.unwrap();
+
+    assert!(saved(&state).contains("owner") && !saved(&state).contains("allow"));
 
     let _ = std::fs::remove_dir_all(&state.home);
 }

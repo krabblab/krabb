@@ -45,9 +45,10 @@ pub(super) fn validate(
         }
 
         sharing::Principal::Channel(id) => {
-            let mut policy = config.channels.get(id).cloned().ok_or_else(|| {
-                crate::failure::blocked("The originating channel is no longer configured.")
-            })?;
+            let mut policy =
+                crate::admission::policy(&config.channels, id).cloned().ok_or_else(|| {
+                    crate::failure::blocked("The originating channel is no longer configured.")
+                })?;
             policy.mention = None;
             policy.topic.clear();
             let event = serde_json::json!({

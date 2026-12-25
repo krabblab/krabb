@@ -195,8 +195,9 @@ screen:
 krabb tui --once "Hello"
 ```
 
-With a chat channel, send your bot a direct message. Groups first need an `allow` entry in
-the [channel policy](configuration.md#who-can-talk).
+With a chat channel, send your bot a direct message. It answers only the owner you named
+during setup. If you skipped that question, the channel stays closed until you
+[name its owner](configuration.md#who-can-talk). Groups also need an `allow` entry.
 
 ## Check Everything
 

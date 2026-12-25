@@ -58,7 +58,7 @@ async fn loads_channel_and_model_during_bridge() {
             active_sessions,
             active_stop,
             Arc::new(Mutex::new(BTreeMap::new())),
-            BTreeMap::new(),
+            crate::tests::configured("telegram"),
             super::super::ApprovalMode::Off,
         )
         .await
@@ -138,7 +138,7 @@ async fn drains_queued_channel_events() {
         BTreeMap::from([(
             "telegram".into(),
             super::super::ChannelConfig {
-                allow: Vec::new(),
+                allow: Some(Vec::new()),
                 mention: Some("@bot".into()),
                 ..Default::default()
             },
@@ -221,7 +221,7 @@ async fn runs_a_tool_turn_before_replying() {
         BTreeMap::from([(
             "telegram".into(),
             super::super::ChannelConfig {
-                allow: vec!["7".into()],
+                allow: Some(vec!["7".into()]),
                 tools: Some(true),
                 ..Default::default()
             },
@@ -305,7 +305,7 @@ async fn corrects(label: &str, call: &str, reason: &str, answer: &str) {
         BTreeMap::from([(
             "telegram".into(),
             super::super::ChannelConfig {
-                allow: vec!["7".into()],
+                allow: Some(vec!["7".into()]),
                 tools: Some(true),
                 ..Default::default()
             },
@@ -714,7 +714,7 @@ async fn prompts_for_signed_approval_before_mutating_tools() {
             BTreeMap::from([(
                 "telegram".into(),
                 super::super::ChannelConfig {
-                    allow: vec!["7".into()],
+                    allow: Some(vec!["7".into()]),
                     owner: Some("8".into()),
                     tools: Some(true),
                     ..Default::default()
@@ -1058,7 +1058,7 @@ done
         Arc::new(super::super::AsyncMutex::new(super::super::approval::Gate::new().unwrap()));
 
     let policy = super::super::ChannelConfig {
-        allow: vec!["7".into()],
+        allow: Some(vec!["7".into()]),
         tools: Some(true),
         ..Default::default()
     };
@@ -1298,7 +1298,10 @@ done
     }
 
     let sessions = Arc::new(Mutex::new(store));
-    let policy = super::super::ChannelConfig { allow: vec!["7".into()], ..Default::default() };
+
+    let policy =
+        super::super::ChannelConfig { allow: Some(vec!["7".into()]), ..Default::default() };
+
     let mut offset = 0;
     let mut call = 10;
 
@@ -1399,7 +1402,8 @@ done
         }
     }
 
-    let stranger = super::super::ChannelConfig { allow: vec!["8".into()], ..Default::default() };
+    let stranger =
+        super::super::ChannelConfig { allow: Some(vec!["8".into()]), ..Default::default() };
 
     let processed = super::super::queue_during_turn(
         &channel,
@@ -1481,7 +1485,7 @@ async fn crowded(label: &str, deferred: usize) -> usize {
         BTreeMap::from([(
             "telegram".into(),
             super::super::ChannelConfig {
-                allow: vec!["7".into(), "8".into(), "9".into()],
+                allow: Some(vec!["7".into(), "8".into(), "9".into()]),
                 ..Default::default()
             },
         )]),
@@ -1588,7 +1592,7 @@ async fn a_model_that_keeps_naming_a_missing_tool_stops_with_its_name() {
         BTreeMap::from([(
             "telegram".into(),
             super::super::ChannelConfig {
-                allow: vec!["7".into()],
+                allow: Some(vec!["7".into()]),
                 tools: Some(true),
                 ..Default::default()
             },

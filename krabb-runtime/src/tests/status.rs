@@ -175,6 +175,9 @@ fn status_places_each_plugin_on_its_path_with_a_next_action() {
         active: Some(active.as_slice()),
         failure,
         missing,
+        closed: false,
+        pending: false,
+        grouped: false,
     };
 
     let failure = super::super::StartFailure::new("Gemini rejected the API key (401).");
@@ -207,12 +210,32 @@ fn status_places_each_plugin_on_its_path_with_a_next_action() {
         active: Some(loaded.as_slice()),
         failure: None,
         missing: Some(help),
+        closed: false,
+        pending: false,
+        grouped: false,
     };
 
     assert_eq!(
         super::super::plugin_state("signal", &signal, false, &missing, true)["next"],
         help,
         "a loaded plugin that cannot find its program is not ready"
+    );
+
+    let closed = super::super::status::Observed {
+        active: Some(loaded.as_slice()),
+        closed: true,
+        ..super::super::status::Observed::default()
+    };
+
+    let value = super::super::plugin_state("signal", &signal, false, &closed, true);
+    let setting = "krabb config set channels.signal.owner=<your ID>";
+
+    assert_eq!(value["state"], "closed");
+    assert_eq!(value["next"], setting);
+
+    assert_eq!(
+        super::super::status::next_action(&serde_json::json!({"plugin_states": [value]})).unwrap(),
+        format!("Open signal to yourself with `{setting}`, then restart Krabb.")
     );
 
     let next = |state: &str, next: &str| {
@@ -762,4 +785,70 @@ fn list_items_take_the_runtime_state_unless_the_binary_is_gone() {
     assert_eq!(gone["health"], "missing");
     assert!(gone.get("reason").is_none());
     assert_eq!(super::super::status::listed(item("stray"), &states, true)["health"], "installed");
+}
+
+#[test]
+fn status_names_a_closed_channel_and_one_that_waits_for_a_restart() {
+    let root = super::test_root("status-closed");
+
+    let entry: super::super::Entry = serde_json::from_value(serde_json::json!({
+        "source": "fixture", "revision": "", "hash": "", "version": "0.1.0",
+        "protocol": Protocol::CURRENT, "capabilities": ["channel"], "permissions": [],
+    }))
+    .unwrap();
+
+    super::super::init_at(&root).unwrap();
+
+    super::super::save_lock_at(
+        &root,
+        &super::super::Lock { plugins: BTreeMap::from([("telegram".into(), entry)]) },
+    )
+    .unwrap();
+
+    let current = super::super::version_label();
+
+    let state = |restart: Option<Vec<String>>, build: &str| {
+        let runtime = super::super::Runtime {
+            active: vec!["telegram".into()],
+            build: Some(build.into()),
+            restart,
+            ..Default::default()
+        };
+
+        let value = super::super::status::status_with(&root, Some(runtime)).unwrap();
+
+        value["plugin_states"][0].clone()
+    };
+
+    let waiting = || Some(vec!["telegram".to_owned()]);
+    let settled = || Some(Vec::new());
+
+    assert_eq!(state(settled(), current)["state"], "closed");
+    assert_eq!(state(settled(), current)["next"], super::super::admission::opening("telegram"));
+    assert_eq!(state(waiting(), current)["state"], "restart needed", "it still accepts messages");
+
+    assert_eq!(
+        state(None, "an earlier build")["state"],
+        "restart needed",
+        "it takes them from anybody"
+    );
+
+    super::super::save_setting(&root, "channels.telegram.owner", "42".into()).unwrap();
+
+    assert_eq!(state(waiting(), current)["state"], "restart needed");
+    assert_eq!(state(waiting(), current)["next"], "krabb service restart");
+    assert_eq!(state(settled(), current)["state"], "ready");
+
+    std::fs::write(root.join("config.toml"), "[channels.telegram]\nallow = [\"-100\"]\n").unwrap();
+
+    let grouped = state(settled(), current);
+
+    assert_eq!(grouped["state"], "groups only");
+
+    assert_eq!(
+        super::super::status::next_action(&serde_json::json!({"plugin_states": [grouped]})),
+        Some(super::super::admission::groups_notice("telegram"))
+    );
+
+    let _ = std::fs::remove_dir_all(root);
 }

@@ -314,6 +314,18 @@ fn states(
     let active = runtime.as_ref().map(|runtime| runtime.active.clone());
     let failures = runtime.as_ref().map(|runtime| runtime.failures.clone()).unwrap_or_default();
 
+    let config = load_config_at(root).ok();
+    let closed = config.as_ref().map(|config| admission::closed(config, lock)).unwrap_or_default();
+
+    let grouped =
+        config.as_ref().map(|config| admission::grouped(config, lock)).unwrap_or_default();
+
+    let pending = config
+        .as_ref()
+        .zip(runtime.as_ref())
+        .map(|(config, runtime)| admission::pending(config, lock, runtime))
+        .unwrap_or_default();
+
     // A running daemon checks programs with the service's PATH, which may differ from this one.
     let missing =
         runtime.map_or_else(|| requirement::missing(root, lock), |runtime| runtime.missing);
@@ -327,6 +339,9 @@ fn states(
                 active: active.as_deref(),
                 failure: failures.get(id),
                 missing: missing.get(id).map(String::as_str),
+                closed: closed.contains(id),
+                pending: pending.contains(id),
+                grouped: grouped.contains(id),
             };
 
             plugin_state(id, entry, configured, &observed, service)
@@ -343,6 +358,12 @@ pub(crate) struct Observed<'a> {
     pub failure: Option<&'a StartFailure>,
     /// How to install a program the plugin needs and cannot find.
     pub missing: Option<&'a str>,
+    /// Whether this is a channel that accepts no messages, since it is not configured.
+    pub closed: bool,
+    /// Whether the running daemon still opens or closes this channel as before a change.
+    pub pending: bool,
+    /// Whether this channel answers only in the chats it lists.
+    pub grouped: bool,
 }
 
 /// The command that sets up plugin ID; Codex has no settings to enter and signs in instead.
@@ -370,6 +391,12 @@ pub(crate) fn plugin_state(
     // for loaded ones; a missing program matters once the plugin is set up either way.
     let (state, next) = if let Some(help) = observed.missing.filter(|_| loaded || configured) {
         ("missing program", Some(help.to_owned()))
+    } else if loaded && observed.pending {
+        ("restart needed", Some("krabb service restart".to_owned()))
+    } else if loaded && observed.closed {
+        ("closed", Some(crate::admission::opening(id)))
+    } else if loaded && observed.grouped {
+        ("groups only", Some(crate::admission::opening(id)))
     } else if loaded || (client && configured) {
         ("ready", None)
     } else if !configured {
@@ -669,12 +696,24 @@ pub(crate) fn next_action(value: &serde_json::Value) -> Option<String> {
         return Some(next.into());
     }
 
+    // Answering only in groups may be wanted, so it never hides something that needs a step.
+    let (grouped, plugins) =
+        plugins.partition::<Vec<_>, _>(|plugin| plugin["state"] == "groups only");
+
     let plugin = plugins.into_iter().find_map(|plugin| {
         let id = plugin["id"].as_str().unwrap_or_default();
         let next = plugin["next"].as_str()?;
 
         Some(match (plugin["state"].as_str(), next) {
             (Some("needs setup"), _) => format!("Set up {id} with `{next}`."),
+
+            (Some("restart needed"), _) => {
+                format!("Apply the changed settings of {id} with `{next}`.")
+            }
+
+            (Some("closed"), _) => {
+                format!("Open {id} to yourself with `{next}`, then restart Krabb.")
+            }
 
             (Some("configured"), "krabb service install") => {
                 "Install the service with `krabb service install`.".into()
@@ -686,11 +725,17 @@ pub(crate) fn next_action(value: &serde_json::Value) -> Option<String> {
     });
 
     // An undone update is the last thing to do, once everything else works.
-    plugin.or_else(|| {
-        recovered(value)
-            .filter(|recovered| !recovered.finished())
-            .map(|_| "Try the update again with `krabb update`.".to_owned())
-    })
+    plugin
+        .or_else(|| {
+            recovered(value)
+                .filter(|recovered| !recovered.finished())
+                .map(|_| "Try the update again with `krabb update`.".to_owned())
+        })
+        .or_else(|| {
+            let id = grouped.first()?["id"].as_str()?;
+
+            Some(admission::groups_notice(id))
+        })
 }
 
 fn recovered(value: &serde_json::Value) -> Option<upgrade::Outcome> {

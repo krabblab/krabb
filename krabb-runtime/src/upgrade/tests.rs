@@ -1233,6 +1233,9 @@ fn activation_reports_reach_the_json_result() {
             version: "0.1.0".into(),
             reason: "Plugin memory did not advertise memory correctly.".into(),
         }],
+        closed: vec!["telegram".into()],
+        grouped: Vec::new(),
+        open: Vec::new(),
     };
 
     krabb_file::save(root.join("finish.json"), serde_json::to_vec(&report).unwrap()).unwrap();
@@ -1934,6 +1937,52 @@ fn invalid_lockfiles_name_their_problem() {
 
         assert!(error.contains(expected), "{expected}: {error}");
     }
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn an_update_names_the_channels_that_accept_no_messages() {
+    let root = temp_root("finish-closed");
+    let dir = root.join("stage");
+
+    fs::create_dir_all(&dir).unwrap();
+
+    krabb_file::save(
+        dir.join(stage::PLAN),
+        serde_json::to_vec(&serde_json::json!({"version": VERSION, "plugins": []})).unwrap(),
+    )
+    .unwrap();
+
+    let channel = |version: &str| Entry {
+        capabilities: vec!["channel".into()],
+        ..entry(version, "fixture", false)
+    };
+
+    let plugins = BTreeMap::from([
+        ("discord".to_owned(), channel("0.1.0")),
+        ("line".to_owned(), channel("0.1.0")),
+        ("signal".to_owned(), channel("0.1.0")),
+        ("slack".to_owned(), channel("0.1.0")),
+        ("telegram".to_owned(), channel("0.1.0")),
+    ]);
+
+    // Slack has a section that says nothing about who may write, Signal is public on purpose, and
+    // LINE lists a group.
+    let config = "[channels.discord]\nowner = \"42\"\n[channels.signal]\nallow = []\n\
+                  [channels.line]\nallow = [\"C1\"]\n\
+                  [channels.slack]\nprovider = \"openai\"\n";
+
+    save_lock_at(&root, &Lock { plugins }).unwrap();
+    fs::write(root.join("config.toml"), config).unwrap();
+
+    finish::run(&root, &dir, false, false).await.unwrap();
+
+    let report = finish::report(&dir).unwrap();
+
+    assert_eq!(report.closed, ["slack", "telegram"]);
+    assert_eq!(report.grouped, ["line"]);
+    assert_eq!(report.open, ["signal"]);
 
     let _ = fs::remove_dir_all(root);
 }

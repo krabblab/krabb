@@ -534,3 +534,50 @@ fn the_preset_step_saves_the_owners_default_or_the_flag_and_keeps_a_chosen_one()
 
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn an_owner_id_has_the_form_its_platform_reports() {
+    for (channel, typed, id) in [
+        ("telegram", " 42 ", "42"),
+        ("discord", "80351110224678912", "80351110224678912"),
+        ("signal", "+15551234567", "+15551234567"),
+        ("signal", "a0b1c2d3-0000-4000-8000-000000000000", "a0b1c2d3-0000-4000-8000-000000000000"),
+        ("whatsapp", "+15551234567", "15551234567"),
+        ("slack", "U0123ABC", "U0123ABC"),
+        ("slack", "W012AB3CD", "W012AB3CD"),
+        ("line", "U0123456789abcdef0123456789abcdef", "U0123456789abcdef0123456789abcdef"),
+        ("matrix", "@ada:example.org", "@ada:example.org"),
+    ] {
+        assert_eq!(sender(channel, typed).as_deref(), Some(id), "{channel}");
+    }
+
+    for (channel, typed) in [
+        ("telegram", "@ada"),
+        ("telegram", "-10042"),
+        ("telegram", "\u{202a}42"),
+        ("discord", "ada"),
+        ("discord", "123456789012345678901"),
+        ("whatsapp", "+"),
+        ("whatsapp", "555 1234"),
+        ("signal", "15551234567"),
+        ("signal", "+"),
+        ("slack", "@ada"),
+        ("slack", "ada"),
+        ("slack", "U"),
+        ("line", "@ada"),
+        ("line", "ada"),
+        ("line", "U0123abc"),
+        ("matrix", "\u{202a}ada"),
+        ("matrix", "ada\u{200b}"),
+        ("matrix", "my name"),
+        ("matrix", ""),
+    ] {
+        assert_eq!(sender(channel, typed), None, "{channel} {typed:?}");
+    }
+
+    assert_eq!(sender("line", &"U".repeat(SENDER_LIMIT + 1)), None);
+
+    for place in PLACES.iter().filter(|place| place.id != crate::client::TUI) {
+        assert!(SENDERS.iter().any(|(id, _)| *id == place.id), "{} has no help", place.id);
+    }
+}

@@ -299,6 +299,15 @@ async fn save(
         result["key_path"] = key.canonicalize()?.display().to_string().into();
     }
 
+    // The settings are saved by now, so a file that cannot be read only leaves the hint out.
+    let closed = crate::load_config_at(root)
+        .and_then(|config| Ok(crate::admission::closed(&config, &crate::load_lock_at(root)?)))
+        .is_ok_and(|closed| closed.contains(&options.id));
+
+    if closed {
+        result["opening"] = crate::admission::opening(&options.id).into();
+    }
+
     if json {
         println!("{}", serde_json::to_string(&result)?);
     } else {
@@ -325,6 +334,11 @@ async fn save(
             "Krabb keeps these settings encrypted in {}, with the key in {key}.",
             destination.display()
         );
+
+        // The guide asks for the owner itself, right after this.
+        if closed && !options.guided {
+            println!("{}", crate::admission::notice(&options.id));
+        }
     }
 
     Ok(result)

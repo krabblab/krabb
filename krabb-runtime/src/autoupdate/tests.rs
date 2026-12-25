@@ -466,3 +466,59 @@ async fn a_stopped_daemon_starts_no_pass() {
 
     assert_eq!(passes.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
+
+#[test]
+fn an_update_notice_names_the_channels_that_accept_no_messages() {
+    let root = home("update-closed");
+    let mut store = state::Store::load(root.join("data/sessions/index.json")).unwrap();
+
+    store.ensure("telegram-7", "model").unwrap();
+
+    let session = store.sessions.get_mut("telegram-7").unwrap();
+
+    session.channel = Some("telegram".into());
+    session.chat = Some("7".into());
+    session.private = true;
+
+    let text = "[channels.telegram]\nowner = \"7\"\n[updates]\nnotify = \"telegram\"\n";
+    let config: Config = toml::from_str(text).unwrap();
+
+    let entry: crate::Entry = serde_json::from_value(serde_json::json!({
+        "source": "fixture", "revision": "", "hash": "", "version": "0.1.0",
+        "protocol": crate::Protocol::CURRENT, "capabilities": ["channel"], "permissions": [],
+    }))
+    .unwrap();
+
+    let plugins =
+        ["discord", "line", "signal", "telegram"].map(|id| (id.to_owned(), entry.clone()));
+
+    let saved = format!("{text}[channels.line]\nallow = [\"C1\"]\n[channels.signal]\nallow = []\n");
+
+    std::fs::write(root.join("config.toml"), saved).unwrap();
+    crate::save_lock_at(&root, &crate::Lock { plugins: plugins.into() }).unwrap();
+
+    let sessions = Mutex::new(store);
+
+    // The text is what an update that started from an earlier release saves.
+    record::report(&root, Kind::Updated, "9.0.0", "Krabb updated itself.").unwrap();
+    record::answer(&root, "telegram-7", Kind::Updated, "9.0.0", "Krabb is updated.").unwrap();
+    report(&root, &config, &sessions);
+
+    record::report(&root, Kind::Failed, "9.1.0", "The update failed.").unwrap();
+    report(&root, &config, &sessions);
+
+    let store = sessions.into_inner().unwrap();
+    let texts = store.outbox.iter().map(|delivery| delivery.text.as_str()).collect::<Vec<_>>();
+    let _ = std::fs::remove_dir_all(&root);
+
+    assert_eq!(texts.len(), 3);
+
+    for text in &texts[..2] {
+        assert!(text.contains("says who may write: discord."), "{text}");
+        assert!(text.contains(&crate::admission::opening("discord")), "{text}");
+        assert!(text.contains(&crate::admission::groups_notice("line")), "{text}");
+        assert!(text.contains("take direct messages from everybody: signal."), "{text}");
+    }
+
+    assert_eq!(texts[2], "The update failed.");
+}

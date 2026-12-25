@@ -204,6 +204,20 @@ async fn complete(
         report.unloaded = missing;
     }
 
+    // Before 0.2.0 both took direct messages from anybody, so whoever relied on that must hear it
+    // from the update.
+    if let (Ok(config), Ok(lock)) = (load_config_at(home), load_lock_at(home)) {
+        report.closed = admission::closed(&config, &lock);
+        report.grouped = admission::grouped(&config, &lock);
+        report.open = admission::open(&config, &lock);
+    }
+
+    if !json
+        && let Some(summary) = admission::summary(&report.closed, &report.grouped, &report.open)
+    {
+        eprintln!("{summary}");
+    }
+
     // Recovery reads the report as proof that activation finished, so it is written last and
     // failing to save it fails activation. Later releases must keep both rules.
     krabb_file::save(dir.join(REPORT), serde_json::to_vec(&report)?)?;
@@ -227,6 +241,15 @@ pub(super) struct Report {
     /// Plugins whose new version failed, so their installed version stays.
     #[serde(default)]
     pub kept: Vec<Kept>,
+    /// Installed channels that accept no messages, since the configuration names nobody there.
+    #[serde(default)]
+    pub closed: Vec<String>,
+    /// Installed channels that answer in groups only, since the configuration names nobody there.
+    #[serde(default)]
+    pub grouped: Vec<String>,
+    /// Installed channels that take direct messages from everybody.
+    #[serde(default)]
+    pub open: Vec<String>,
 }
 
 /// A plugin that stayed at its installed version because its update failed.

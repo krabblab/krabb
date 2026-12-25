@@ -62,6 +62,11 @@ function Install-Plugin([string] $Id) {
             $warning = "Warning: the $Id connection check failed; check its variables."
             [Console]::Error.WriteLine($warning)
         }
+
+        if ($report.opening) {
+            $warning = "Warning: the $Id channel answers nobody; set $name to your ID."
+            [Console]::Error.WriteLine($warning)
+        }
     }
 }
 

@@ -103,6 +103,48 @@ const OTHER_HOME_SERVICE: &str = "The background service runs another Krabb home
 
 const TERMINAL: [Offer; 1] = [offer("Tools", "tools")];
 
+/// Where a person finds the sender ID each channel knows them by.
+const SENDERS: [(&str, &str); 6] = [
+    ("telegram", "Your numeric user ID, which a bot such as @userinfobot tells you."),
+    (
+        "discord",
+        "Turn on Developer Mode under Settings, Advanced, then right-click your name and choose \
+         Copy User ID.",
+    ),
+    ("slack", "Open your profile, then More, then Copy member ID. It starts with U or W."),
+    ("whatsapp", "Your phone number with its country code, digits only, such as 15551234567."),
+    (
+        "signal",
+        "Your own phone number with + and its country code, not the bot's. If you hide your \
+         number, it is your account's UUID: the ACI that `signal-cli -a <bot number> \
+         listContacts` shows.",
+    ),
+    ("line", "Your user ID, at the end of Basic settings in the LINE Developers Console."),
+];
+
+/// Longest sender ID accepted, well above what any platform issues.
+const SENDER_LIMIT: usize = 256;
+
+/// Why a typed sender ID on CHANNEL was refused.
+fn form(channel: &str) -> &'static str {
+    match channel {
+        "telegram" => "A Telegram ID is a number, such as 123456789, and not your @name.",
+        "discord" => "A Discord ID is a number of up to 20 digits, and not your name.",
+        "whatsapp" => "A WhatsApp ID is your phone number with its country code, digits only.",
+
+        "signal" => {
+            "A Signal ID is your phone number with + and its country code, or your account's UUID."
+        }
+
+        "slack" => {
+            "A Slack member ID starts with U or W, such as U012AB3CD, and is not your @name."
+        }
+
+        "line" => "A LINE user ID is U and 32 digits or letters from a to f, and is not your name.",
+        _ => "An ID is one word of visible characters.",
+    }
+}
+
 const YES_SKIP: [&str; 2] = ["Yes", "Skip"];
 
 /// How many listed models a choice shows, so a long catalog stays readable.
@@ -861,6 +903,20 @@ impl Guide {
                 self.add_companions(place).await?;
             }
 
+            let closed = self.closed()?;
+
+            for place in &closed {
+                if let Flow::Stop = self.owner(place)? {
+                    return Ok(Flow::Stop);
+                }
+            }
+
+            if self.closed()? != closed
+                && let Flow::Stop = self.reload().await?
+            {
+                return Ok(Flow::Stop);
+            }
+
             if places.iter().any(|place| place == crate::client::TUI) {
                 return self.tui_approval();
             }
@@ -900,9 +956,121 @@ impl Guide {
             return self.tui_approval();
         }
 
-        match self.interactive && kind == "channel" {
-            true => self.group_roles(offer.id),
-            false => Ok(Flow::Next),
+        let before = crate::load_config_text(&self.root)?;
+
+        if self.closed()?.iter().any(|id| id == offer.id) {
+            let flow = self.owner(offer.id)?;
+
+            // Without an owner the channel stays closed, so its roles have nobody to apply to.
+            if !matches!(flow, Flow::Next) || self.closed()?.iter().any(|id| id == offer.id) {
+                return Ok(flow);
+            }
+        }
+
+        if !self.interactive || kind != "channel" {
+            return Ok(Flow::Next);
+        }
+
+        let flow = self.group_roles(offer.id)?;
+
+        if self.changed(&before)? && !matches!(self.reload().await?, Flow::Next) {
+            return Ok(Flow::Stop);
+        }
+
+        Ok(flow)
+    }
+
+    /// Whether the configuration differs from BEFORE, as read earlier in this step.
+    fn changed(&self, before: &Option<String>) -> Result<bool, Error> {
+        Ok(crate::load_config_text(&self.root)? != *before)
+    }
+
+    /// The installed channels that accept no messages yet.
+    fn closed(&self) -> Result<Vec<String>, Error> {
+        let config = crate::load_config_at(&self.root)?;
+
+        Ok(crate::admission::closed(&config, &crate::load_lock_at(&self.root)?))
+    }
+
+    /// Asks who owns the closed channel ID, which opens it to them alone. Without an answer it
+    /// stays closed, and a note names the setting that opens it.
+    fn owner(&mut self, id: &str) -> Result<Flow, Error> {
+        if !self.interactive {
+            self.note(&crate::admission::notice(id));
+            return Ok(Flow::Next);
+        }
+
+        let help = SENDERS.iter().find(|(channel, _)| *channel == id).map_or("", |(_, help)| *help);
+
+        let heading = self.question(&format!("What is your own ID on {id}?"));
+
+        let hint = format!(
+            "Your Krabb answers only its owner there until you allow others.\n{help}\nPress Enter \
+             to leave the channel closed."
+        );
+
+        let mut error = None;
+
+        let owner = loop {
+            let prompt = match error {
+                Some(error) => format!("{error}\nTry again, or press Esc to stop.\n"),
+                None => format!("{heading}{}\n", dim(&hint, self.color)),
+            };
+
+            match crate::setup::line(&prompt) {
+                Ok(typed) if typed.trim().is_empty() => break None,
+
+                Ok(typed) => match sender(id, &typed) {
+                    Some(owner) => break Some(owner),
+                    None => error = Some(form(id)),
+                },
+
+                Err(problem) if problem.to_string() == crate::setup::CANCELLED => {
+                    return Ok(Flow::Stop);
+                }
+
+                Err(problem) if crate::setup::rejected(&problem) => error = Some(form(id)),
+                Err(problem) => return Err(problem),
+            }
+        };
+
+        eprintln!();
+        self.spaced = true;
+
+        let Some(owner) = owner else {
+            self.note(&crate::admission::notice(id));
+            return Ok(Flow::Next);
+        };
+
+        crate::save_setting(&self.root, &format!("channels.{id}.owner"), owner.into())?;
+        self.done(&format!("Your Krabb answers you on {id}."));
+
+        Ok(Flow::Next)
+    }
+
+    /// Offers to restart a running daemon, which reads who may write only when it starts.
+    async fn reload(&mut self) -> Result<Flow, Error> {
+        let running = crate::control_at("status", serde_json::json!({}), &self.root)
+            .await
+            .is_ok_and(|answer| answer.is_some());
+
+        if !running {
+            return Ok(Flow::Next);
+        }
+
+        match self.ask("Restart your Krabb now so this applies?", &["Restart now", "Later"])? {
+            None => Ok(Flow::Stop),
+
+            Some(0) => {
+                crate::restart::restart_daemon(&self.root).await?;
+                self.done("Restarted your Krabb.");
+                Ok(Flow::Next)
+            }
+
+            Some(_) => {
+                self.note("Restart it later, such as with `krabb service restart`.");
+                Ok(Flow::Next)
+            }
         }
     }
 
@@ -1378,6 +1546,51 @@ fn summary(provider: &str, model: &str) -> String {
     } else {
         format!("Your Krabb thinks with the {provider} provider and the {model} model.")
     }
+}
+
+/// The sender ID a typed answer names on CHANNEL, or none when its plugin never reports one like
+/// it. WhatsApp names senders without the plus sign people write before a phone number.
+fn sender(channel: &str, typed: &str) -> Option<String> {
+    let typed = typed.trim();
+
+    let typed = match channel {
+        "whatsapp" => typed.trim_start_matches('+'),
+        _ => typed,
+    };
+
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+
+    let fits = match channel {
+        "telegram" | "whatsapp" => digits(typed),
+        "discord" => digits(typed) && typed.len() <= 20,
+
+        // A sender who hides their number is named by their account's UUID instead.
+        "signal" => typed.strip_prefix('+').is_some_and(digits) || uuid(typed),
+
+        // Slack documents the first letter and shows only capitals, but fixes no length.
+        "slack" => typed.strip_prefix(['U', 'W']).is_some_and(|rest| {
+            !rest.is_empty()
+                && rest.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+        }),
+
+        "line" => typed.strip_prefix('U').is_some_and(|rest| {
+            rest.len() == 32 && rest.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        }),
+
+        // Marks that only steer the direction or width of text are neither of these.
+        _ => typed
+            .chars()
+            .all(|character| character.is_ascii_graphic() || character.is_alphanumeric()),
+    };
+
+    (fits && !typed.is_empty() && typed.len() <= SENDER_LIMIT).then(|| typed.to_owned())
+}
+
+fn uuid(text: &str) -> bool {
+    let lengths = text.split('-').map(str::len);
+
+    lengths.eq([8, 4, 4, 4, 12])
+        && text.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
 }
 
 /// The model a typed answer names: KEEP for an empty answer, or a valid model name.

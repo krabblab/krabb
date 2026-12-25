@@ -116,6 +116,14 @@ See [shared setup](../../../krabb-docs/authentication.md#plugin-setup) and
 
 ### Test A Direct Message
 
+Krabb answers nobody on Signal until the configuration says who may write. Make yourself its
+owner with your personal number, including `+` and the country code:
+
+```sh
+krabb config set channels.signal.owner=<your number>
+krabb service restart
+```
+
 With the daemon running, send the bot account a message from your personal Signal
 account, for example, “Reply with pong.” A reply confirms the account, executable,
 plugin, and intelligence provider work together. The separate-account flow has
@@ -124,7 +132,7 @@ been exercised on Linux ARM64 using a native build of signal-cli v0.14.9.
 Krabb manages receiving and sending itself. Do not run another `signal-cli receive`,
 `daemon`, or JSON-RPC receiver against the same linked-device data alongside Krabb.
 No incoming webhook URL or public listening port is required for this integration.
-Direct messages are accepted by default, subject to any configured sender or
+Direct messages are accepted once the channel is configured, subject to its sender and
 message filters. Tools remain subject to the host's permissions and approval mode.
 
 ### Group Messages

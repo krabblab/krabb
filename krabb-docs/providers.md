@@ -355,7 +355,8 @@ documentation for accounts, apps, permissions, and tokens.
 1. Run `krabb <id> setup` as the same OS user as the daemon. It saves the declared secrets
    and settings in encrypted storage, and asks for activation.
 2. Follow the channel guide for any external prerequisites.
-3. Send a direct message and check the reply.
+3. Name yourself the channel's [owner](configuration.md#who-can-talk), send a direct message,
+   and check the reply.
 4. For group conversations, configure [channel policy](configuration.md#channel-policy).
 
 Existing channels run alongside new ones.

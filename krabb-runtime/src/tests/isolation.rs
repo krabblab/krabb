@@ -147,9 +147,17 @@ async fn queued_messages_require_exact_channel_ownership() {
 
     let mut context = context(&root, plugins.clone(), store);
 
+    context
+        .policies
+        .insert("telegram".into(), ChannelConfig { allow: Some(Vec::new()), ..Default::default() });
+
     context.policies.insert(
         "telegram-alt".into(),
-        ChannelConfig { provider: Some("beta".into()), ..Default::default() },
+        ChannelConfig {
+            allow: Some(Vec::new()),
+            provider: Some("beta".into()),
+            ..Default::default()
+        },
     );
 
     let sessions = Arc::clone(&context.sessions);
@@ -280,6 +288,84 @@ async fn a_turn_searches_only_when_the_model_and_the_access_both_offer_it() {
 }
 
 #[tokio::test]
+async fn a_queued_message_is_dropped_once_its_sender_may_no_longer_write() {
+    let root = test_root("queue-refused");
+
+    fs::create_dir_all(&root).unwrap();
+
+    let plugins = registry([
+        plugin(&root, "telegram", "channel", "queue").await,
+        plugin(&root, "alpha", "model", "queue").await,
+    ])
+    .await;
+
+    let mut store = state::Store::default();
+
+    // Both came in before the update, when a list of groups also opened direct messages.
+    for (id, chat, private) in [("telegram-7", "7", true), ("telegram-100", "-100", false)] {
+        store.create(id, "default").unwrap();
+        store.route(id, "telegram", chat, None, private).unwrap();
+
+        store
+            .queue(
+                id,
+                Message {
+                    id: format!("queued-{id}"),
+                    session: id.into(),
+                    role: Role::User,
+                    sender: Some("8".into()),
+                    content: vec![Content::Text { text: format!("from {chat}") }],
+                },
+            )
+            .unwrap();
+    }
+
+    let mut context = context(&root, plugins.clone(), store);
+
+    // The group's message has no mention, which was checked when it came in.
+    context.policies.insert(
+        "telegram".into(),
+        ChannelConfig {
+            allow: Some(vec!["-100".into()]),
+            mention: Some("@krabb".into()),
+            ..Default::default()
+        },
+    );
+
+    let sessions = Arc::clone(&context.sessions);
+    let stop = Arc::clone(&context.stop);
+    let worker = tokio::spawn(channels::run(context));
+
+    let outcome = tokio::time::timeout(PATIENCE, async {
+        until(|| {
+            let store = sessions.lock().unwrap();
+
+            store.sessions.values().all(|session| session.queued.is_empty())
+                && store.outbox.is_empty()
+                && !requests(&root, "telegram", "send").is_empty()
+        })
+        .await;
+
+        until(|| requests(&root, "telegram", "poll").len() >= 2).await;
+    })
+    .await;
+
+    stop.signal();
+    tokio::time::timeout(PATIENCE, worker).await.unwrap().unwrap().unwrap();
+    stop_registry(&plugins).await;
+    outcome.unwrap();
+
+    let sent = requests(&root, "telegram", "send");
+
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["params"]["text"], "from -100");
+    assert_eq!(requests(&root, "alpha", "generate").len(), 1);
+    assert!(sessions.lock().unwrap().sessions["telegram-7"].messages.is_empty());
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
 async fn local_resolution_wakes_a_pending_approval() {
     let root = test_root("local-approval-wakeup");
 
@@ -385,6 +471,7 @@ async fn approved_channel_resumes_while_another_approval_is_pending() {
             (
                 channel.into(),
                 ChannelConfig {
+                    allow: Some(Vec::new()),
                     provider: Some(provider.into()),
                     tools: Some(true),
                     owner: Some("8".into()),

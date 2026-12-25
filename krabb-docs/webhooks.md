@@ -7,6 +7,8 @@ Their plugins listen on a local address and need a public HTTPS address that for
 
 Every webhook channel uses the same listener:
 
+- It listens once the configuration says who may write, such as its `owner`. Until then
+  the channel is [closed](configuration.md#who-can-talk).
 - It listens on a local address: `127.0.0.1:8787` for WhatsApp and `127.0.0.1:8791` for
   LINE by default.
 - It reads at most 16 KiB of headers and a bounded body, and gives each request 10 seconds.

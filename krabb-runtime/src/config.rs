@@ -119,6 +119,21 @@ fn change_setting(
     Ok(config)
 }
 
+/// Reads the value of KEY in `config set`. A sender ID is always text, so its owner may be typed
+/// without the quotes TOML needs around a number, which shells treat differently.
+pub(crate) fn typed_value(key: &str, raw: &str) -> Result<toml_edit::Value, toml_edit::TomlError> {
+    let raw = raw.trim();
+    let parts = key.split('.').collect::<Vec<_>>();
+    let bare = !raw.is_empty()
+        && !raw.starts_with(['"', '\'', '[', '{'])
+        && !raw.chars().any(|character| character.is_whitespace() || character.is_control());
+
+    match parts.as_slice() {
+        ["channels", _, "owner"] if bare => Ok(raw.into()),
+        _ => setting_value(raw),
+    }
+}
+
 pub(crate) async fn config_command(
     command: ConfigCommand,
     root: &Path,
@@ -157,7 +172,7 @@ pub(crate) async fn config_command(
                 key => key,
             };
 
-            let value = setting_value(raw_value)?;
+            let value = typed_value(key, raw_value)?;
             let config = save_setting(root, key, value)?;
 
             let selection = selection::reloadable(key);
@@ -198,6 +213,19 @@ pub(crate) async fn config_command(
                 "restart_required"
             };
 
+            // The setting is saved, but nobody can write there yet, or only in groups.
+            let quiet = key.strip_prefix("channels.").and_then(|rest| {
+                let id = rest.split('.').next()?;
+
+                match admission::policy(&config.channels, id) {
+                    None => Some((id, admission::notice(id))),
+
+                    Some(policy) => {
+                        admission::groups_only(policy).then(|| (id, admission::groups_notice(id)))
+                    }
+                }
+            });
+
             debug!(key, effect, "Configuration activation status determined.");
 
             if json {
@@ -210,6 +238,7 @@ pub(crate) async fn config_command(
                         "applied": applied,
                         "restarted": restarted,
                         "restart_required": !hot && !next_launch && !restarted,
+                        "opening": quiet.as_ref().map(|(id, _)| admission::opening(id)),
                     }))?
                 );
             } else if applied {
@@ -223,6 +252,10 @@ pub(crate) async fn config_command(
             } else {
                 println!("Updated {key}.");
                 println!("Restart the daemon to apply this setting.");
+            }
+
+            if let Some((_, notice)) = quiet.filter(|_| !json) {
+                println!("{notice}");
             }
         }
     }

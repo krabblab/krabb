@@ -935,8 +935,10 @@ impl ApprovalMode {
 struct ChannelConfig {
     provider: Option<String>,
     model: Option<String>,
-    #[serde(default)]
-    allow: Vec<String>,
+    /// The group chats Krabb answers in. An empty list differs from none: it opens the channel's
+    /// direct messages to everybody when no person is named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    allow: Option<Vec<String>>,
     mention: Option<String>,
     owner: Option<String>,
     #[serde(default)]
@@ -1509,7 +1511,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
         }
 
-        Command::Doctor(args) => doctor(args.fix, json)?,
+        Command::Doctor(args) => doctor(args.fix, json).await?,
         Command::Config(args) => config_command(args.command, &home(), json).await?,
         Command::Access { command } => access::command::run(command, &home(), json)?,
         Command::Approval { command } => access::rules::run(command, &home(), json).await?,

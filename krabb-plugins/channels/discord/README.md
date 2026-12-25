@@ -16,8 +16,17 @@ for text conversations, then run:
 krabb discord setup
 ```
 
-Enter the bot token at `KRABB_DISCORD_TOKEN`. Send the bot a direct message to
-test the reply. Guild channels and threads also need Krabb's
+Enter the bot token at `KRABB_DISCORD_TOKEN`. The bot stays offline and answers nobody until
+the configuration says who may write. Make yourself its owner with
+[your own ID](../../../krabb-docs/configuration.md#your-own-id), restart Krabb, then send the
+bot a direct message to test the reply:
+
+```sh
+krabb config set channels.discord.owner=<your ID>
+krabb service restart
+```
+
+Guild channels and threads also need Krabb's
 [channel allowlist](../../../krabb-docs/configuration.md#channel-policy).
 
 See [shared setup](../../../krabb-docs/authentication.md#plugin-setup) for encrypted
@@ -62,8 +71,8 @@ expires files after 24 hours and evicts oldest files before storage to keep the
 cache within 64 MiB and 256 files. Cleanup failures reject storage; the protected
 session image directory is preserved. The plugin
 supports attachment uploads, but the current daemon sends generated replies as
-text. Direct messages work by default; guild channels and threads require the
-configured channel allowlist.
+text. Direct messages work once the channel is configured; guild channels and threads also
+require the channel allowlist.
 A missing heartbeat acknowledgement closes the Gateway connection so the next
 poll reconnects. A nonresumable session rejection clears the old session before
 identifying again. Gateway connection establishment has a ten-second deadline.

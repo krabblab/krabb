@@ -104,7 +104,7 @@ fn assert_rollback_and_retry(existing: bool, failure: Failure) {
 
         assert_eq!(restored.approval_mode(), ApprovalMode::Prompt);
         assert!(!restored.tui_shell());
-        assert_eq!(restored.channels["telegram"].allow, ["original-chat"]);
+        assert_eq!(restored.channels["telegram"].allow, Some(vec!["original-chat".to_owned()]));
     } else {
         assert_eq!(fs::symlink_metadata(&destination).unwrap_err().kind(), ErrorKind::NotFound);
     }
@@ -132,7 +132,7 @@ fn assert_rollback_and_retry(existing: bool, failure: Failure) {
 
     assert_eq!(applied.approval_mode(), ApprovalMode::Auto);
     assert!(applied.tui_shell());
-    assert_eq!(applied.channels["telegram"].allow, ["imported-chat"]);
+    assert_eq!(applied.channels["telegram"].allow, Some(vec!["imported-chat".to_owned()]));
 
     let lock = load_lock_at(&root).unwrap();
 

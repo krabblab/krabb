@@ -400,7 +400,7 @@ done
             id: "telegram".into(),
             model: "test".into(),
             policy: ChannelConfig {
-                allow: vec!["7".into()],
+                allow: Some(vec!["7".into()]),
                 tools: Some(true),
                 ..Default::default()
             },
@@ -466,7 +466,7 @@ done
             channel: Arc::clone(&channel),
             id: "telegram".into(),
             model: "test".into(),
-            policy: ChannelConfig { allow: vec!["7".into()], ..Default::default() },
+            policy: ChannelConfig { allow: Some(vec!["7".into()]), ..Default::default() },
             mode: ApprovalMode::Prompt,
             sessions: Arc::clone(&sessions),
             approvals: Arc::new(AsyncMutex::new(approval::Gate::new().unwrap())),
@@ -529,7 +529,7 @@ done
             channel: Arc::clone(&channel),
             id: "telegram".into(),
             model: "test".into(),
-            policy: ChannelConfig { allow: vec!["7".into()], ..Default::default() },
+            policy: ChannelConfig { allow: Some(vec!["7".into()]), ..Default::default() },
             mode: ApprovalMode::Prompt,
             sessions: Arc::clone(&sessions),
             approvals: Arc::new(AsyncMutex::new(approval::Gate::new().unwrap())),
