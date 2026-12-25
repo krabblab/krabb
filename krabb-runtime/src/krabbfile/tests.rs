@@ -1,3 +1,4 @@
+use super::undo::{Undo, recover};
 use super::*;
 use crate::access::Role;
 use crate::access::rules::Rule;
@@ -72,7 +73,12 @@ fn plan(text: &str, home: Option<&str>, lock: &Lock) -> Result<Plan, PluginError
     let (file, held) = load_krabbfile(&path)?;
     let _ = std::fs::remove_dir_all(folder);
 
-    Plan::new(&file, &held, home, lock)
+    Plan::new(&file, &held, home, lock, &BTreeSet::new())
+}
+
+/// What the plan says about each plugin it installs.
+fn lines(plan: &Plan) -> Vec<&str> {
+    plan.plugins.iter().map(|plugin| plugin.line.as_str()).collect()
 }
 
 /// HOME with RULES saved in it.
@@ -277,7 +283,7 @@ fn an_approval_goes_when_its_tools_come_from_another_source() {
     let update = plan(&held("0.2.0", "official"), Some(&home), &locked("official")).unwrap();
 
     assert_eq!((update.kept.len(), update.forgotten.len()), (1, 0), "an update keeps approvals");
-    assert_eq!(update.plugins, ["Plugin tools: 0.2.0, was 0.1.0"]);
+    assert_eq!(lines(&update), ["Plugin tools: 0.2.0, was 0.1.0"]);
 
     let other = plan(&held("0.1.0", "https://example.com/x"), Some(&home), &locked("official"));
     let other = other.unwrap();
@@ -285,7 +291,7 @@ fn an_approval_goes_when_its_tools_come_from_another_source() {
     assert_eq!(other.forgotten, rules);
 
     assert_eq!(
-        other.plugins,
+        lines(&other),
         ["Plugin tools: 0.1.0 from https://example.com/x, was from official"]
     );
 }
@@ -307,6 +313,11 @@ fn an_approval_in_the_krabbfile_applies_only_under_its_own_access() {
 
     assert_eq!(after.rules, std::slice::from_ref(&brought));
     assert!(same.kept.is_empty(), "it is new here");
+    assert_eq!(same.added, std::slice::from_ref(&brought));
+
+    let line = "Approval telegram:42 added: shell_run of \"make deploy\"";
+
+    assert!(same.listing().contains(line), "{}", same.listing());
 
     // The Krabbfile holds the approval of a chat that nobody may write in.
     let nobody = plan(&held("provider = \"openai\""), home.as_deref(), &Lock::default()).unwrap();
@@ -477,6 +488,496 @@ async fn an_import_that_fails_or_lacks_force_leaves_every_file_as_it_was() {
     import_krabbfile_at(args(&path, false), &fresh).await.unwrap_err();
 
     assert!(!fresh.exists());
+
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+/// HELD with RULES in it, as an export of a home with them has.
+fn held_rules(held: String, rules: &[Rule]) -> String {
+    let listed = toml::to_string(&BTreeMap::from([("rules", rules)])).unwrap();
+
+    format!("{held}\n{}", listed.replace("[[rules]]", "[[config.rules]]"))
+}
+
+#[test]
+fn the_copy_of_an_approval_in_the_own_export_never_brings_it_back() {
+    let rules = [rule("telegram:42", "cargo test"), rule("tui", "cargo fmt")];
+    let home = with_rules(home_text(&token()), &rules);
+    let copies = |rules: &[Rule], from, to| held_rules(held_text(from, to), rules);
+
+    for (from, to) in [
+        ("owner = \"42\"", "owner = \"42\"\nmember = [\"7\"]"),
+        ("owner = \"42\"", "owner = \"42\"\nroles = { owner = \"loose\" }"),
+    ] {
+        let plan = plan(&copies(&rules, from, to), Some(&home), &locked("official")).unwrap();
+        let after: Config = toml::from_str(&plan.text).unwrap();
+
+        assert_eq!(after.rules, rules[1..], "{to}");
+        assert_eq!(plan.forgotten, rules[..1], "{to}");
+        assert!(plan.added.is_empty() && plan.listing().contains("telegram:42 forgotten"), "{to}");
+    }
+
+    // Another ID does not make it another approval.
+    let mut renamed = rules.clone();
+
+    renamed[0].id = "another".into();
+
+    let wider = ("owner = \"42\"", "owner = \"42\"\nmember = [\"7\"]");
+    let renamed = plan(&copies(&renamed, wider.0, wider.1), Some(&home), &locked("official"));
+
+    assert_eq!(renamed.unwrap().forgotten, rules[..1]);
+
+    // One this home never had, in a chat it has, follows the change of this home too.
+    let foreign = [rule("telegram:42", "make deploy")];
+    let foreign_plan = plan(&copies(&foreign, wider.0, wider.1), Some(&home), &locked("official"));
+
+    assert!(foreign_plan.unwrap().forgotten.contains(&foreign[0]));
+
+    // The tools behind both changed.
+    let other = held_rules(
+        format!(
+            "{}\n[[plugins]]\nid = \"tools\"\nsource = \"https://example.com/x\"\n\
+             revision = \"\"\nversion = \"0.1.0\"\ncapabilities = [\"tool\"]\n",
+            held_text("keep = 3", "keep = 3")
+        ),
+        &rules,
+    );
+
+    let other = plan(&other, Some(&home), &locked("official")).unwrap();
+
+    assert_eq!(other.forgotten, rules);
+    assert!(!other.text.contains("rules"), "{}", other.text);
+}
+
+#[test]
+fn a_new_plugin_with_tools_ends_approvals_only_when_it_could_answer_to_them() {
+    let rules = [rule("tui", "cargo fmt")];
+    let home = with_rules(home_text(&token()), &rules);
+
+    let held = format!(
+        "{}\n[[plugins]]\nid = \"runner\"\nsource = \"https://example.com/x\"\nrevision = \"\"\n\
+         version = \"0.1.0\"\ncapabilities = [\"tool\"]\n",
+        held_text("keep = 3", "keep = 3")
+    );
+
+    let owned = plan(&held, Some(&home), &locked("official")).unwrap();
+
+    assert_eq!(owned.kept, rules, "the installed tools plugin owns both names");
+
+    let free = plan(&held, Some(&home), &Lock::default()).unwrap();
+
+    assert_eq!(free.forgotten, rules);
+}
+
+#[test]
+fn an_approval_saved_during_the_import_follows_the_same_rule() {
+    let home = home_text(&token());
+    let held = held_text("owner = \"42\"", "owner = \"42\"\nmember = [\"7\"]");
+    let mut changed = plan(&held, Some(&home), &locked("official")).unwrap();
+    let came = [rule("telegram:42", "cargo test"), rule("tui", "cargo fmt")];
+
+    assert_eq!(changed.came_in(&came), came[..1]);
+    assert_eq!((&changed.forgotten[..], &changed.kept[..]), (&came[..1], &came[1..]));
+}
+
+#[test]
+fn a_plugin_that_is_here_as_described_is_not_installed_again() {
+    let held = |revision: &str, version: &str| {
+        format!(
+            "[config]\n[[plugins]]\nid = \"tools\"\nsource = \"https://example.com/x\"\n\
+             revision = \"{revision}\"\nversion = \"{version}\"\ncapabilities = [\"tool\"]\n"
+        )
+    };
+
+    let mut lock = locked("https://example.com/x");
+
+    lock.plugins.get_mut("tools").unwrap().revision = "abc".into();
+
+    let plan = |text: String| plan(&text, Some("name = \"Krabb\"\n"), &lock).unwrap();
+
+    assert!(plan(held("abc", "0.1.0")).unchanged());
+    assert!(plan(held("", "0.1.0")).unchanged(), "it asks for no revision");
+    assert_eq!(lines(&plan(held("def", "0.1.0"))), ["Plugin tools: 0.1.0 at def, was at abc"]);
+
+    let update = plan(held("abc", "0.2.0"));
+
+    assert_eq!((update.installs(true).len(), update.installs(false).len()), (0, 1));
+    assert!(!update.unchanged());
+}
+
+#[test]
+fn the_address_of_a_plugin_shows_nothing_secret() {
+    for (source, shown) in [
+        (
+            "https://example.com/x.tar.gz?token=hidden#sha256=ab",
+            "https://example.com/x.tar.gz?[redacted]#sha256=ab",
+        ),
+        ("https://me:hidden@example.com/x", "https://[redacted]@example.com/x"),
+        ("index:telegram", "index:telegram"),
+        ("/home/me/x", "/home/me/x"),
+    ] {
+        assert_eq!(super::plan::public_source(source), shown);
+    }
+
+    let held = "[config]\n[[plugins]]\nid = \"tools\"\n\
+                source = \"https://example.com/new?token=hidden\"\nrevision = \"\"\n\
+                version = \"0.1.0\"\ncapabilities = [\"tool\"]\n";
+
+    let plan = plan(held, None, &locked("https://example.com/old?token=hidden")).unwrap();
+    let shown = plan.listing() + &json!(plan.plugins).to_string();
+
+    assert!(shown.contains("example.com/old") && !shown.contains("hidden"), "{shown}");
+}
+
+#[test]
+fn a_chosen_plugin_that_will_not_be_there_is_named() {
+    let held = "plugins = []\n[config.plugins.memory]\nprimary = \"zep\"\n";
+    let plan = plan(held, None, &Lock::default()).unwrap();
+
+    assert!(plan.listing().contains("No plugin provides memory until `krabb plugin install zep`"));
+}
+
+#[test]
+fn a_newer_format_is_named_before_its_keys() {
+    let text = "version = \"0.9\"\nfuture = true\nplugins = []\n[config]\n";
+    let error = parse_krabbfile(text.into(), Path::new("Krabbfile")).unwrap_err().to_string();
+
+    assert!(error.contains("unsupported version 0.9 (expected 0.1)"), "{error}");
+}
+
+/// The keys T reads, from the message that refuses any other.
+fn keys<T: serde::de::DeserializeOwned>() -> BTreeSet<String> {
+    let error = toml::from_str::<T>("not_a_key = 1\n").err().unwrap().to_string();
+    let listed = error.split("expected one of").nth(1).unwrap();
+
+    listed.split('`').skip(1).step_by(2).map(str::to_owned).collect()
+}
+
+/// Every setting either ends the approvals of the place it is for, or does not. A new one has to
+/// be sorted here before this test passes.
+#[test]
+fn every_setting_either_ends_approvals_or_does_not() {
+    const ROLES: &str = "{ owner = \"loose\" }";
+
+    // A setting, another value for it, and whether approvals end.
+    let config = [
+        ("agents", "{ travel = { provider = \"gemini\" } }", true),
+        ("approval", "\"auto\"", true),
+        ("backups", "{ keep = 9 }", false),
+        ("channels", "{ telegram = { owner = \"9\" } }", true),
+        ("clients", "{ partner = { search = false } }", true),
+        ("concurrency", "{ workers = 2 }", false),
+        ("inference", "{ }", false),
+        ("model", "\"other\"", false),
+        ("name", "\"Pinchy\"", false),
+        ("operations", "{ }", false),
+        ("personality", "{ role = \"admin\" }", false),
+        ("plugins", "{ memory = { primary = \"zep\" } }", false),
+        ("preset", "\"loose\"", true),
+        ("progress", "\"off\"", false),
+        ("provider", "\"gemini\"", false),
+        ("roles", ROLES, true),
+        ("rules", "[]", false),
+        ("schedules", "{ missed = \"coalesce\" }", false),
+        ("secrets", "{ shared = [\"*\"] }", false),
+        ("shell", "true", true),
+        ("timezone", "\"Europe/Rome\"", false),
+        ("tools", "true", false),
+        ("updates", "{ plugins = \"off\" }", false),
+        ("visibility", "[]", false),
+    ];
+
+    let channel = [
+        ("admin", "[\"7\"]", true),
+        ("allow", "[\"-200\"]", true),
+        ("approval", "\"auto\"", true),
+        ("member", "[\"7\"]", true),
+        ("mention", "\"@me\"", false),
+        ("model", "\"other\"", false),
+        ("owner", "\"9\"", true),
+        ("preset", "\"loose\"", true),
+        ("progress", "\"off\"", false),
+        ("provider", "\"gemini\"", false),
+        ("roles", ROLES, true),
+        ("search", "false", false),
+        ("shell", "true", true),
+        ("thread", "[\"7\"]", false),
+        ("tools", "true", true),
+        ("topic", "[\"7\"]", false),
+        ("visibility", "[]", false),
+        ("worktree", "true", true),
+    ];
+
+    let client = [
+        ("agents", "[]", true),
+        ("approval", "\"auto\"", true),
+        ("conversations", "3", false),
+        ("grants", "[]", true),
+        ("model", "\"other\"", false),
+        ("overflow", "\"refuse\"", false),
+        ("preset", "\"loose\"", true),
+        ("progress", "\"off\"", false),
+        ("provider", "\"gemini\"", false),
+        ("roles", ROLES, true),
+        ("search", "false", true),
+        ("shell", "true", true),
+        ("theme", "false", false),
+        ("token", "\"0000000000000000000000000000000000000000000000000000000000000000\"", false),
+        ("tools", "true", true),
+        ("visibility", "[]", true),
+        ("worktree", "true", true),
+    ];
+
+    let role = [
+        ("elevation", "\"full\"", true),
+        ("files", "\"system\"", true),
+        ("preset", "\"loose\"", true),
+        ("search", "false", true),
+        ("visibility", "\"chat\"", true),
+    ];
+
+    let sorted = |listed: &[(&str, &str, bool)]| {
+        listed.iter().map(|(key, ..)| (*key).to_owned()).collect::<BTreeSet<_>>()
+    };
+
+    assert_eq!(sorted(&config), keys::<Config>());
+    assert_eq!(sorted(&channel), keys::<ChannelConfig>());
+    assert_eq!(sorted(&client), keys::<ClientConfig>());
+
+    // A role is read by hand, so its value tells its settings.
+    let full: toml::Table = toml::from_str(
+        "preset = \"loose\"\nvisibility = \"chat\"\nfiles = \"system\"\nelevation = \"full\"\n\
+         search = true\n",
+    )
+    .unwrap();
+
+    let setting: crate::access::RoleSetting = full.clone().try_into().unwrap();
+
+    let crate::access::RoleSetting { preset, visibility, files, elevation, search } = setting;
+
+    assert!(preset.is_some() && visibility.is_some() && files.is_some());
+    assert!(elevation.is_some() && search.is_some());
+    assert_eq!(sorted(&role), full.keys().cloned().collect());
+
+    let places: [(&[&str], &[(&str, &str, bool)]); 4] = [
+        (&[], &config),
+        (&["channels", "telegram"], &channel),
+        (&["clients", "partner"], &client),
+        (&["roles", "owner"], &role),
+    ];
+
+    // Some settings count only without a preset, and some only below one.
+    let homes = [home_text(&token()), home_text(&token()).replace("preset = \"standard\"\n", "")];
+
+    for (path, listed) in places {
+        for (key, value, counts) in listed {
+            let changed = homes.iter().any(|home| {
+                let mut table: toml::Table = toml::from_str(home).unwrap();
+                let before: Config = table.clone().try_into().unwrap();
+                let value: toml::Table = toml::from_str(&format!("value = {value}")).unwrap();
+                let mut place = &mut table;
+
+                for part in path {
+                    place = place
+                        .entry(*part)
+                        .or_insert_with(|| toml::Table::new().into())
+                        .as_table_mut()
+                        .unwrap();
+                }
+
+                place.insert((*key).into(), value["value"].clone());
+
+                let after: Config = table.try_into().unwrap();
+
+                ["telegram:-100", "tui", "partner", "agent:travel"].iter().any(|scope| {
+                    super::plan::access(&before, scope) != super::plan::access(&after, scope)
+                })
+            });
+
+            assert_eq!(changed, *counts, "{}.{key}", path.join("."));
+        }
+    }
+}
+
+/// A folder with a plugin's source, which reports NAME and VERSION.
+fn plugin_source(folder: &Path, name: &str, version: &str) -> PathBuf {
+    let source = folder.join(format!("source-{version}"));
+
+    std::fs::create_dir_all(source.join("bin")).unwrap();
+
+    std::fs::write(
+        source.join("krabb-plugin.toml"),
+        format!(
+            "id = '{name}'\nversion = '{version}'\nprotocol = {{ major = 0, minor = 1 }}\n\
+             capabilities = ['memory']\n"
+        ),
+    )
+    .unwrap();
+
+    let binary = source.join("bin").join(plugin_name(name));
+
+    crate::tests::write_test_plugin(&binary, name, "memory", version);
+
+    source
+}
+
+/// A Krabbfile with CONFIG and the memory plugin of SOURCE at VERSION.
+fn with_plugin(config: &str, source: &Path, version: &str) -> String {
+    format!(
+        "version = \"0.1\"\n\n{config}\n[[plugins]]\nid = \"memory\"\nsource = '{}'\n\
+         revision = \"local\"\nversion = \"{version}\"\ncapabilities = [\"memory\"]\n",
+        source.display()
+    )
+}
+
+/// FILES without locks, which stay behind.
+fn unlocked(mut files: BTreeMap<PathBuf, Vec<u8>>) -> BTreeMap<PathBuf, Vec<u8>> {
+    files.retain(|path, _| {
+        let name = path.file_name().unwrap().to_string_lossy();
+
+        !(name.starts_with('.') && name.ends_with(".lock"))
+    });
+
+    files
+}
+
+#[tokio::test]
+async fn importing_the_own_export_changes_no_file_and_needs_no_force() {
+    let folder = crate::tests::test_root("krabbfile-own");
+    let root = folder.join("home");
+    let path = folder.join("Krabbfile");
+    let source = plugin_source(&folder, "memory", "0.1.0");
+
+    init_at(&root).unwrap();
+
+    std::fs::write(
+        root.join("config.toml"),
+        with_rules(home_text(&token()), &[rule("tui", "cargo fmt")]),
+    )
+    .unwrap();
+
+    link_at(
+        Source {
+            id: "memory".into(),
+            source: Some(source.display().to_string()),
+            revision: None,
+            version: None,
+            yes: true,
+        },
+        false,
+        &root,
+    )
+    .unwrap();
+
+    export_krabbfile_at(
+        KrabbfileExport { destination: Some(path.clone()), path: None, force: true },
+        &root,
+    )
+    .unwrap();
+
+    let before = files(&root);
+
+    import_krabbfile_at(args(&path, false), &root).await.unwrap();
+
+    assert_eq!(unlocked(files(&root)), unlocked(before));
+
+    // A plugin whose file is gone is not as described.
+    std::fs::remove_file(binary_at("memory", &root).unwrap()).unwrap();
+    import_krabbfile_at(args(&path, true), &root).await.unwrap();
+
+    assert!(binary_at("memory", &root).is_some_and(|binary| binary.is_file()));
+
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[tokio::test]
+async fn an_import_that_was_cut_off_is_undone_or_kept_whole() {
+    let folder = crate::tests::test_root("krabbfile-cut");
+    let root = folder.join("home");
+    let path = folder.join("Krabbfile");
+    let old = plugin_source(&folder, "memory", "0.1.0");
+    let new = plugin_source(&folder, "memory", "0.2.0");
+
+    std::fs::write(&path, with_plugin("[config]\nname = \"Krabb\"", &old, "0.1.0")).unwrap();
+    import_krabbfile_at(args(&path, false), &root).await.unwrap();
+    std::fs::write(&path, with_plugin("[config]\nname = \"Pinchy\"", &new, "0.2.0")).unwrap();
+
+    let before = files(&root);
+
+    let begin = || {
+        let (file, held) = load_krabbfile(&path).unwrap();
+        let text = load_config_text(&root).unwrap();
+        let lock = load_lock_at(&root).unwrap();
+        let plan = Plan::new(&file, &held, text.as_deref(), &lock, &BTreeSet::new()).unwrap();
+
+        (Undo::begin(&root, text, &plan).unwrap(), file, plan)
+    };
+
+    // Cut off with everything changed but nothing noted yet, and with a stage folder left.
+    let (undo, file, plan) = begin();
+
+    apply(&root, &file, &plan, true).unwrap();
+    std::fs::create_dir_all(root.join("plugins/.memory.stage-1")).unwrap();
+
+    assert_ne!(unlocked(files(&root)), unlocked(before.clone()));
+    assert!(recover(&root).unwrap().is_none() && !pending(&root), "the import still runs");
+
+    // Another update or import has to wait.
+    let text = load_config_text(&root).unwrap();
+
+    assert!(Undo::begin(&root, text, &plan).err().unwrap().to_string().contains("is running"));
+
+    drop(undo);
+
+    assert!(pending(&root));
+
+    let status = crate::status::status_with(&root, None).unwrap();
+
+    assert_eq!(status["import"], "unfinished");
+    assert!(crate::status::next_action(&status).unwrap().contains("krabb doctor --fix"));
+
+    // Somebody saved an approval and changed a setting before the cut.
+    crate::access::rules::save(&root, &rule("tui", "cargo fmt")).unwrap();
+    save_setting(&root, "timezone", "Europe/Rome".into()).unwrap();
+
+    assert_eq!(recover(&root).unwrap(), Some(Settled::Undone));
+
+    let config = load_config_at(&root).unwrap();
+
+    assert_eq!((config.name.as_str(), config.rules.len()), ("Krabb", 1));
+    assert_eq!(config.timezone.as_deref(), Some("Europe/Rome"));
+
+    let without = |files: BTreeMap<PathBuf, Vec<u8>>| {
+        let mut files = unlocked(files);
+
+        files.remove(&root.join("config.toml"));
+        files
+    };
+
+    assert_eq!(without(files(&root)), without(before));
+
+    assert!(
+        !root.join("plugins/.memory.stage-1").exists() && !root.join("updates/import").exists()
+    );
+
+    assert!(recover(&root).unwrap().is_none() && !pending(&root));
+
+    // Cut off while Krabb restarts, with everything in place.
+    let (mut undo, file, plan) = begin();
+
+    apply(&root, &file, &plan, true).unwrap();
+    undo.placed().unwrap();
+    drop(undo);
+
+    assert_eq!(recover(&root).unwrap(), Some(Settled::Kept));
+    assert_eq!(load_config_at(&root).unwrap().name, "Pinchy");
+    assert_eq!(load_lock_at(&root).unwrap().plugins["memory"].version, "0.2.0");
+    assert!(!root.join("updates/import").exists());
+
+    // Copies without a record are from before the first change.
+    std::fs::create_dir_all(root.join("updates/import/home")).unwrap();
+
+    assert!(recover(&root).unwrap().is_none() && !root.join("updates/import").exists());
 
     let _ = std::fs::remove_dir_all(folder);
 }

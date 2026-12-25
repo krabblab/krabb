@@ -59,17 +59,41 @@ impl Change {
     }
 }
 
+/// A plugin the import installs. Its sources are shown without what may be secret in them.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(super) struct PluginChange {
+    pub id: String,
+    pub version: String,
+    pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub was: Option<Installed>,
+    #[serde(skip)]
+    pub line: String,
+}
+
+/// The plugin an import replaces.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(super) struct Installed {
+    pub version: String,
+    pub source: String,
+}
+
 /// What one import does, worked out before it changes anything.
 pub(super) struct Plan {
+    before: Option<Config>,
+    after: Config,
+    same_tools: bool,
     /// The whole `config.toml` the import writes.
     pub text: String,
     pub changes: Vec<Change>,
-    /// Plugins whose version or source changes, one line each.
-    pub plugins: Vec<String>,
+    /// The plugins it installs. Those that are here as the Krabbfile describes them stay.
+    pub plugins: Vec<PluginChange>,
     /// Installed plugins the Krabbfile does not name, which stay installed.
     pub unnamed: Vec<String>,
     /// This home's saved approvals that stay.
     pub kept: Vec<Rule>,
+    /// Approvals the Krabbfile brings.
+    pub added: Vec<Rule>,
     /// Approvals of this home or the Krabbfile that no longer fit, so none of them applies.
     pub forgotten: Vec<Rule>,
     /// Clients of this home that keep their token.
@@ -84,16 +108,26 @@ pub(super) struct Plan {
     pub open: Vec<String>,
     /// Channels that ignore direct messages from now on, since they only list groups.
     pub grouped: Vec<String>,
+    /// Capabilities whose chosen plugin is neither installed nor in the Krabbfile.
+    pub absent: Vec<Absent>,
+}
+
+/// A plugin the imported settings choose for CAPABILITY that will not be there.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(super) struct Absent {
+    pub capability: String,
+    pub plugin: String,
 }
 
 impl Plan {
     /// Replaces the home's configuration TEXT with HELD, the one in FILE. LOCK is what is
-    /// installed.
+    /// installed, except for the plugins in BROKEN, whose files are not what it says.
     pub(super) fn new(
         file: &Krabbfile,
         held: &dyn TableLike,
         text: Option<&str>,
         lock: &Lock,
+        broken: &BTreeSet<String>,
     ) -> Result<Self, PluginError> {
         let mut document = text.unwrap_or_default().parse::<DocumentMut>()?;
 
@@ -107,12 +141,16 @@ impl Plan {
         let merged: Config = toml::from_str(&document.to_string())?;
         let same_tools = tools_stay(lock, &file.plugins);
 
-        let (kept, forgotten) = approvals(&before, &file.config, &merged, same_tools);
-        let own = before.rules.iter().filter(|rule| kept.contains(rule)).cloned().collect();
+        let configured = text.is_some();
+        let home = configured.then_some(&before);
+        let Approvals { kept, added, forgotten } =
+            approvals(home, &file.config, &merged, same_tools);
+
+        let rules = kept.iter().chain(&added).cloned().collect::<Vec<_>>();
 
         // Rewritten only when it differs, so a list a person arranged keeps its layout.
-        if kept != before.rules {
-            set_rules(&mut document, &kept)?;
+        if rules != before.rules {
+            set_rules(&mut document, &rules)?;
         }
 
         let text = document.to_string();
@@ -142,9 +180,10 @@ impl Plan {
         Ok(Self {
             text,
             changes: changes(&before, &after)?,
-            plugins: replaced(lock, &file.plugins),
+            plugins: installs(lock, &file.plugins, broken),
             unnamed,
-            kept: own,
+            kept,
+            added,
             forgotten,
             clients,
             reaching,
@@ -152,20 +191,51 @@ impl Plan {
             closed: closed(&after, lock, &file.plugins),
             open: opened(&before, &after),
             grouped: grouped(&before, &after),
+            absent: absent(&after, lock, &file.plugins),
+            before: configured.then_some(before),
+            after,
+            same_tools,
         })
+    }
+
+    /// Whether the home already is what the Krabbfile describes.
+    pub(super) fn unchanged(&self) -> bool {
+        self.before.is_some()
+            && self.changes.is_empty()
+            && self.plugins.is_empty()
+            && self.added.is_empty()
+            && self.forgotten.is_empty()
+    }
+
+    /// The approvals of NOW that somebody saved while the import ran and that do not fit it.
+    /// They follow the rule of all others, and those that fit count as kept.
+    pub(super) fn came_in(&mut self, now: &[Rule]) -> Vec<Rule> {
+        let Some(before) = &self.before else { return Vec::new() };
+
+        let new = now.iter().filter(|rule| !holds(&self.after.rules, rule)).cloned();
+
+        let (stay, go) =
+            new.partition::<Vec<_>, _>(|rule| self.same_tools && fits(before, &self.after, rule));
+
+        self.kept.extend(stay);
+        self.forgotten.extend(go.iter().cloned());
+
+        go
     }
 
     /// Everything the import changes, as the tree shown before it is confirmed.
     pub(super) fn listing(&self) -> String {
         let mut lines = self.changes.iter().map(Change::line).collect::<Vec<_>>();
 
-        lines.extend(self.plugins.iter().cloned());
+        lines.extend(self.plugins.iter().map(|plugin| plugin.line.clone()));
 
-        lines.extend(self.forgotten.iter().map(|rule| {
-            let what = rule.command.as_deref().or(rule.path.as_deref()).unwrap_or_default();
+        for (rules, what) in [(&self.added, "added"), (&self.forgotten, "forgotten")] {
+            lines.extend(rules.iter().map(|rule| {
+                let allowed = rule.command.as_deref().or(rule.path.as_deref()).unwrap_or_default();
 
-            format!("Approval {} forgotten: {} of {what:?}", rule.scope, rule.tool)
-        }));
+                format!("Approval {} {what}: {} of {allowed:?}", rule.scope, rule.tool)
+            }));
+        }
 
         lines.extend(self.reaching.iter().map(|id| {
             format!("Client {id} keeps its token, which now gives the access imported here")
@@ -188,6 +258,8 @@ impl Plan {
             )
         }));
 
+        lines.extend(self.absent.iter().map(Absent::line));
+
         let mut text = if lines.is_empty() {
             "This import changes no setting.".to_owned()
         } else {
@@ -203,6 +275,11 @@ impl Plan {
         }
 
         text
+    }
+
+    /// The plugins to install that are new here, or that replace one.
+    pub(super) fn installs(&self, new: bool) -> Vec<&PluginChange> {
+        self.plugins.iter().filter(|plugin| plugin.was.is_none() == new).collect()
     }
 
     /// What stayed, for the closing message.
@@ -241,6 +318,15 @@ impl Plan {
         }
 
         text
+    }
+}
+
+impl Absent {
+    pub(super) fn line(&self) -> String {
+        format!(
+            "No plugin provides {} until `krabb plugin install {}`, since the settings choose it",
+            self.capability, self.plugin
+        )
     }
 }
 
@@ -307,7 +393,7 @@ fn merge(base: &mut dyn TableLike, held: &dyn TableLike, path: &mut Vec<String>)
 }
 
 /// Sets KEY of BASE to ITEM and keeps the comments the owner wrote above and beside it.
-fn replace(base: &mut dyn TableLike, key: &str, mut item: Item) {
+pub(super) fn replace(base: &mut dyn TableLike, key: &str, mut item: Item) {
     let above = base.key(key).map(|key| key.leaf_decor().clone());
 
     if let (Some(value), Some(current)) =
@@ -324,47 +410,66 @@ fn replace(base: &mut dyn TableLike, key: &str, mut item: Item) {
 }
 
 /// ITEM's value without its layout, so two spellings of one value compare equal.
-fn plain(item: &Item) -> Option<toml::Table> {
+pub(super) fn plain(item: &Item) -> Option<toml::Table> {
     let mut document = DocumentMut::new();
 
     document.insert("value", item.clone());
     toml::from_str(&document.to_string()).ok()
 }
 
-/// The approvals that apply after the import, and those left out. One stays only while the access
-/// it was given under is the same in MERGED as in the configuration it comes from, and while the
-/// place it was given in is still there.
-fn approvals(
-    before: &Config,
-    file: &Config,
-    merged: &Config,
-    same_tools: bool,
-) -> (Vec<Rule>, Vec<Rule>) {
-    let fits = |from: &Config, rule: &Rule| {
-        present(merged, &rule.scope) && access(from, &rule.scope) == access(merged, &rule.scope)
-    };
+/// The approvals this home keeps, those the Krabbfile brings, and those that no longer fit.
+struct Approvals {
+    kept: Vec<Rule>,
+    added: Vec<Rule>,
+    forgotten: Vec<Rule>,
+}
 
-    let mut kept = Vec::<Rule>::new();
-    let mut forgotten = Vec::<Rule>::new();
+/// Settles every approval of the home, none when there is no configuration yet, and of FILE under
+/// the configuration MERGED. One stays only while the access it was given under is the same.
+///
+/// For what this home already has, an approval or the place it applies in, the home alone decides:
+/// the file's copy was given under the file's access, so it would always seem to fit.
+fn approvals(home: Option<&Config>, file: &Config, merged: &Config, same_tools: bool) -> Approvals {
+    let own = home.map(|home| home.rules.as_slice()).unwrap_or_default();
 
-    let own = before.rules.iter().map(|rule| (rule, same_tools && fits(before, rule)));
-    let brought = file.rules.iter().map(|rule| (rule, fits(file, rule)));
+    let (kept, mut forgotten) = own.iter().cloned().partition::<Vec<_>, _>(|rule| {
+        same_tools && home.is_some_and(|home| fits(home, merged, rule))
+    });
 
-    for (rule, stays) in own.chain(brought) {
-        let list = if stays { &mut kept } else { &mut forgotten };
+    let mut added = Vec::<Rule>::new();
 
-        if !list.iter().any(|known| known.id == rule.id) {
+    for rule in file.rules.iter().filter(|rule| !holds(own, rule)) {
+        let known = home.filter(|home| present(home, &rule.scope));
+
+        let stays = fits(file, merged, rule)
+            && known.is_none_or(|home| same_tools && fits(home, merged, rule));
+
+        let list = if stays { &mut added } else { &mut forgotten };
+
+        if !holds(list, rule) {
             list.push(rule.clone());
         }
     }
 
-    forgotten.retain(|rule| !kept.iter().any(|known| known.id == rule.id));
+    Approvals { kept, added, forgotten }
+}
 
-    (kept, forgotten)
+/// Whether RULE, given under the access of BEFORE, may still apply under AFTER.
+fn fits(before: &Config, after: &Config, rule: &Rule) -> bool {
+    present(after, &rule.scope) && access(before, &rule.scope) == access(after, &rule.scope)
+}
+
+/// Whether RULES hold one that allows the same as RULE, or that has its ID.
+pub(super) fn holds(rules: &[Rule], rule: &Rule) -> bool {
+    let what = |rule: &Rule| {
+        (rule.scope.clone(), rule.tool.clone(), rule.command.clone(), rule.path.clone())
+    };
+
+    rules.iter().any(|known| known.id == rule.id || what(known) == what(rule))
 }
 
 /// Whether the channel, client, or agent SCOPE names can still talk to Krabb.
-fn present(config: &Config, scope: &str) -> bool {
+pub(super) fn present(config: &Config, scope: &str) -> bool {
     match scope.split_once(':').unwrap_or((scope, "")) {
         ("agent", id) => config.agents.contains_key(id),
 
@@ -377,7 +482,7 @@ fn present(config: &Config, scope: &str) -> bool {
 }
 
 /// Who may act in the conversation SCOPE names, such as `telegram:42`, and with which rights.
-fn access(config: &Config, scope: &str) -> Value {
+pub(super) fn access(config: &Config, scope: &str) -> Value {
     let (place, id) = scope.split_once(':').map_or((scope, None), |(place, id)| (place, Some(id)));
 
     let grants = crate::access::command::here(config, place)
@@ -431,14 +536,20 @@ fn reach(config: &Config, id: &str) -> Value {
     json!([client, config.client_tools(id), config.client_shell(id)])
 }
 
-/// Whether every installed plugin with tools still comes from the same source, so an approved
-/// tool stays the one that was approved.
+/// Whether an approved call still runs the tool that was approved. Approvals cover only
+/// `shell_run` and `file_write`, and the plugin named here owns those names before any other. So a
+/// new plugin with tools changes nothing while that one is installed, and could take the names
+/// when it is not.
 fn tools_stay(lock: &Lock, plugins: &[KrabbPlugin]) -> bool {
-    plugins.iter().all(|plugin| {
-        lock.plugins.get(&plugin.id).is_none_or(|entry| {
-            !entry.capabilities.iter().any(|capability| capability == "tool")
-                || same_source(entry, plugin)
-        })
+    let provides = |names: &[String]| names.iter().any(|name| name == "tool");
+
+    plugins.iter().all(|plugin| match lock.plugins.get(&plugin.id) {
+        Some(entry) => {
+            same_source(entry, plugin)
+                || !(provides(&entry.capabilities) || provides(&plugin.capabilities))
+        }
+
+        None => !provides(&plugin.capabilities) || lock.plugins.contains_key("tools"),
     })
 }
 
@@ -479,27 +590,112 @@ fn same_source(entry: &Entry, plugin: &KrabbPlugin) -> bool {
     entry.source == plugin.source || entry.source == canonical_source(&plugin.source)
 }
 
-/// The installed plugins whose version or source the import changes, and the ones it adds.
-fn replaced(lock: &Lock, plugins: &[KrabbPlugin]) -> Vec<String> {
+/// Whether ENTRY is at the revision PLUGIN asks for. An official version is always the same, and
+/// a file that names no revision takes the one that is there.
+fn same_revision(entry: &Entry, plugin: &KrabbPlugin) -> bool {
+    matches!(plugin.revision.as_str(), "" | "local")
+        || index::parse(&plugin.source).is_some()
+        || entry.revision == plugin.revision
+}
+
+/// The plugins the import installs: new ones, those that change, and those in BROKEN.
+fn installs(lock: &Lock, plugins: &[KrabbPlugin], broken: &BTreeSet<String>) -> Vec<PluginChange> {
+    let short = |revision: &str| revision.chars().take(12).collect::<String>();
+
     plugins
         .iter()
         .filter_map(|plugin| {
-            let KrabbPlugin { id, version, source, .. } = plugin;
+            let KrabbPlugin { id, version, .. } = plugin;
+            let source = public_source(&plugin.source);
+            let entry = lock.plugins.get(id);
 
-            match lock.plugins.get(id) {
-                None => Some(format!("Plugin {id}: {version} added")),
+            let line = match entry {
+                None => format!("Plugin {id}: {version} added"),
 
                 Some(entry) if !same_source(entry, plugin) => {
-                    Some(format!("Plugin {id}: {version} from {source}, was from {}", entry.source))
+                    let before = public_source(&entry.source);
+
+                    // A new password or token in an address changes it without showing.
+                    match before == source {
+                        true => format!("Plugin {id}: {version} from {source}, with new access"),
+                        false => format!("Plugin {id}: {version} from {source}, was from {before}"),
+                    }
                 }
 
                 Some(entry) if entry.version != *version => {
-                    Some(format!("Plugin {id}: {version}, was {}", entry.version))
+                    format!("Plugin {id}: {version}, was {}", entry.version)
                 }
 
-                Some(_) => None,
-            }
+                Some(entry) if !same_revision(entry, plugin) => format!(
+                    "Plugin {id}: {version} at {}, was at {}",
+                    short(&plugin.revision),
+                    short(&entry.revision)
+                ),
+
+                Some(entry) if broken.contains(id) || entry.capabilities != plugin.capabilities => {
+                    format!("Plugin {id}: {version} installed again")
+                }
+
+                Some(_) => return None,
+            };
+
+            Some(PluginChange {
+                id: id.clone(),
+                version: version.clone(),
+                source,
+                was: entry.map(|entry| Installed {
+                    version: entry.version.clone(),
+                    source: public_source(&entry.source),
+                }),
+                line,
+            })
         })
+        .collect()
+}
+
+/// SOURCE without the user, password, and query of its address, any of which may be a secret.
+pub(super) fn public_source(source: &str) -> String {
+    let Some((scheme, rest)) = source.split_once("://") else { return source.to_owned() };
+
+    let (rest, fragment) = match rest.split_once('#') {
+        Some((rest, fragment)) => (rest, format!("#{fragment}")),
+        None => (rest, String::new()),
+    };
+
+    let (address, query) = match rest.split_once('?') {
+        Some((address, _)) => (address, "?[redacted]"),
+        None => (rest, ""),
+    };
+
+    let (host, path) = address.find('/').map_or((address, ""), |start| address.split_at(start));
+
+    let host = match host.rsplit_once('@') {
+        Some((_, host)) => format!("[redacted]@{host}"),
+        None => host.to_owned(),
+    };
+
+    format!("{scheme}://{host}{path}{query}{fragment}")
+}
+
+/// The plugins AFTER chooses for a capability that no plugin of LOCK or PLUGINS provides.
+fn absent(after: &Config, lock: &Lock, plugins: &[KrabbPlugin]) -> Vec<Absent> {
+    let provides = |id: &str, capability: &str| {
+        let brought = plugins.iter().find(|plugin| plugin.id == id);
+
+        brought
+            .map(|plugin| &plugin.capabilities)
+            .or_else(|| lock.plugins.get(id).map(|entry| &entry.capabilities))
+            .is_some_and(|names| names.iter().any(|name| name == capability))
+    };
+
+    after
+        .plugins
+        .iter()
+        .flat_map(|(capability, choice)| {
+            choice.primary.iter().chain(&choice.also).map(move |id| (capability, id))
+        })
+        .filter(|(capability, id)| !provides(id, capability))
+        .map(|(capability, id)| Absent { capability: capability.clone(), plugin: id.clone() })
         .collect()
 }
 
@@ -564,7 +760,7 @@ fn shown(value: &toml::Value) -> String {
     if text.is_empty() { "empty".into() } else { text }
 }
 
-fn set_rules(document: &mut DocumentMut, rules: &[Rule]) -> Result<(), PluginError> {
+pub(super) fn set_rules(document: &mut DocumentMut, rules: &[Rule]) -> Result<(), PluginError> {
     document.remove("rules");
 
     if rules.is_empty() {

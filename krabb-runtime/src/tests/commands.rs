@@ -636,8 +636,13 @@ async fn covers_offline_delivery_and_krabbfile_commands() {
 
     assert!(export_dir.join("Krabbfile").is_file());
 
+    // The own export has nothing to ask about.
+    let other = root.join("other-krabbfile");
+
+    fs::write(&other, "version = \"0.1\"\nplugins = []\n\n[config]\nname = \"Other\"\n").unwrap();
+
     let error = super::super::import_krabbfile_at_mode(
-        KrabbfileImport { path: Some(krabbfile.clone()), yes: false, force: true },
+        KrabbfileImport { path: Some(other), yes: false, force: true },
         &root,
         true,
     )

@@ -60,7 +60,6 @@ const GRACE: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Whether another process holds the lock NAME, without taking it over or writing to it, so two
 /// commands that ask at once do not see each other as its holder.
-#[cfg(any(target_os = "windows", test))]
 pub(crate) fn held(root: &Path, name: &str) -> std::io::Result<bool> {
     let file = match std::fs::OpenOptions::new().read(true).write(true).open(root.join(name)) {
         Ok(file) => file,

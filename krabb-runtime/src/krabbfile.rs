@@ -6,8 +6,12 @@ mod legacy;
 mod plan;
 #[cfg(test)]
 mod tests;
+mod undo;
 
 use plan::Plan;
+use undo::Undo;
+
+pub(crate) use undo::{Settled, before_command, pending, recover};
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -29,12 +33,7 @@ pub(crate) struct KrabbPlugin {
 
 impl Krabbfile {
     pub(crate) fn validate(&self) -> Result<(), String> {
-        if self.version != KRABBFILE_VERSION {
-            return Err(format!(
-                "unsupported version {} (expected {})",
-                self.version, KRABBFILE_VERSION
-            ));
-        }
+        supported(&self.version)?;
 
         self.config.validate().map_err(|error| format!("configuration: {error}"))?;
 
@@ -63,6 +62,14 @@ impl Krabbfile {
 }
 
 pub(crate) const KRABBFILE_VERSION: &str = "0.1";
+
+fn supported(version: &str) -> Result<(), String> {
+    if version == KRABBFILE_VERSION {
+        return Ok(());
+    }
+
+    Err(format!("unsupported version {version} (expected {KRABBFILE_VERSION})"))
+}
 
 pub(crate) fn export_krabbfile(
     args: KrabbfileExport,
@@ -198,8 +205,26 @@ pub(crate) async fn import_krabbfile_at_mode(
 
     validate_krabbfile_spec(&file, &path)?;
 
+    // Another command may have been cut off since this one started.
+    recover(root)?;
+
     let previous = load_config_text(root)?;
-    let plan = Plan::new(&file, &held, previous.as_deref(), &load_lock_at(root)?)?;
+    let lock = load_lock_at(root)?;
+    let mut plan = Plan::new(&file, &held, previous.as_deref(), &lock, &broken(root, &lock))?;
+
+    if plan.unchanged() {
+        if json {
+            println!("{}", report(&path, &file, &plan, "unchanged", false));
+        } else {
+            println!("Krabb already is as {} describes, so nothing changed.", path.display());
+
+            for absent in &plan.absent {
+                println!("{}.", absent.line());
+            }
+        }
+
+        return Ok(());
+    }
 
     if previous.is_some() && !args.force {
         return Err(format!(
@@ -224,22 +249,25 @@ pub(crate) async fn import_krabbfile_at_mode(
         return Ok(());
     }
 
-    // The question can stay open for long, and a chat may have saved an approval meanwhile.
-    if load_config_text(root)? != previous {
-        return Err("The configuration changed meanwhile, so nothing was imported.\nRun the \
-                    import again."
-            .into());
-    }
+    let mut undo = Undo::begin(root, previous.clone(), &plan)?;
 
-    let undo = Undo::save(root, previous)?;
-
-    let spinner = if !json && !file.plugins.is_empty() {
+    let spinner = if !json && !plan.plugins.is_empty() {
         terminal::Spinner::start("Importing configuration and plugins...")
     } else {
         None
     };
 
-    let imported = apply(root, &file, &plan, args.force);
+    // The question can stay open for long, and a chat may have saved an approval meanwhile.
+    let imported = match unmoved(root, previous.as_deref(), &lock) {
+        Ok(()) => apply(root, &file, &plan, args.force)
+            .and_then(|()| settle(root, &mut plan))
+            .and_then(|()| undo.placed()),
+
+        Err(error) => {
+            undo.discard()?;
+            return Err(error);
+        }
+    };
 
     drop(spinner);
 
@@ -251,7 +279,7 @@ pub(crate) async fn import_krabbfile_at_mode(
     };
 
     if let Err(error) = outcome {
-        undo.restore(root, &error.to_string())?;
+        undo.restore(&error.to_string())?;
 
         // A daemon that was never stopped still runs with the configuration that is back.
         if restarting {
@@ -271,35 +299,10 @@ pub(crate) async fn import_krabbfile_at_mode(
         .into());
     }
 
-    undo.discard();
+    undo.discard()?;
 
     if json {
-        println!(
-            "{}",
-            serde_json::json!({
-                "action": "import",
-                "path": path,
-                "plugins": file.plugins.len(),
-                "status": "imported",
-                "changes": plan.changes,
-                "approvals": {
-                    "kept": plan.kept.iter().map(|rule| &rule.id).collect::<Vec<_>>(),
-                    "forgotten": plan.forgotten.iter().map(|rule| &rule.id).collect::<Vec<_>>(),
-                },
-                "clients": {
-                    "kept": plan.clients,
-                    "changed": plan.reaching,
-                    "removed": plan.revoked,
-                },
-                "unnamed_plugins": plan.unnamed,
-                "channels": {
-                    "closed": plan.closed,
-                    "groups_only": plan.grouped,
-                    "open": plan.open,
-                },
-                "restarted": running,
-            })
-        );
+        println!("{}", report(&path, &file, &plan, "imported", running));
     } else {
         let count = file.plugins.len();
         let noun = if count == 1 { "plugin" } else { "plugins" };
@@ -320,8 +323,87 @@ pub(crate) async fn import_krabbfile_at_mode(
     Ok(())
 }
 
-/// Writes PLAN's configuration, then installs each plugin of FILE. The configuration goes first
-/// because it decides what a plugin may use when it starts for its check.
+/// What an import did, or that there was nothing to do, for `--json`.
+fn report(
+    path: &Path,
+    file: &Krabbfile,
+    plan: &Plan,
+    status: &str,
+    restarted: bool,
+) -> serde_json::Value {
+    serde_json::json!({
+        "action": "import",
+        "path": path,
+        "plugins": file.plugins.len(),
+        "status": status,
+        "changes": plan.changes,
+        "plugin_changes": {
+            "added": plan.installs(true),
+            "replaced": plan.installs(false),
+            "unnamed": plan.unnamed,
+        },
+        "approvals": {
+            "added": plan.added,
+            "forgotten": plan.forgotten,
+            "kept": plan.kept,
+        },
+        "clients": {
+            "kept": plan.clients,
+            "changed": plan.reaching,
+            "removed": plan.revoked,
+        },
+        "channels": {
+            "closed": plan.closed,
+            "groups_only": plan.grouped,
+            "open": plan.open,
+        },
+        "missing_plugins": plan.absent,
+        "restarted": restarted,
+    })
+}
+
+/// The installed plugins of ROOT whose files are missing or not those LOCK recorded.
+fn broken(root: &Path, lock: &Lock) -> BTreeSet<String> {
+    let intact = |id: &str, entry: &Entry| {
+        let manifest = root.join("plugins").join(id).join("krabb-plugin.toml");
+
+        binary_at(id, root)
+            .is_some_and(|binary| verify_plugin_binary(id, entry, &manifest, &binary).is_ok())
+    };
+
+    lock.plugins.iter().filter(|(id, entry)| !intact(id, entry)).map(|(id, _)| id.clone()).collect()
+}
+
+/// Refuses when the settings or plugins of ROOT are no longer TEXT and LOCK, which the import
+/// was worked out and confirmed for.
+fn unmoved(
+    root: &Path,
+    text: Option<&str>,
+    lock: &Lock,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let plugins = |lock: &Lock| serde_json::to_value(lock);
+
+    if load_config_text(root)?.as_deref() == text
+        && plugins(&load_lock_at(root)?)? == plugins(lock)?
+    {
+        return Ok(());
+    }
+
+    Err("The configuration changed meanwhile, so nothing was imported.\nRun the import again."
+        .into())
+}
+
+/// Forgets the approvals somebody saved while plugins were installed that do not fit PLAN.
+fn settle(root: &Path, plan: &mut Plan) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    for rule in plan.came_in(&load_config_at(root)?.rules) {
+        crate::access::rules::forget(root, &rule.id)?;
+    }
+
+    Ok(())
+}
+
+/// Writes PLAN's configuration, then installs each plugin of FILE that is not there yet. The
+/// configuration goes first because it decides what a plugin may use when it starts for its check.
 fn apply(
     root: &Path,
     file: &Krabbfile,
@@ -331,7 +413,9 @@ fn apply(
     init_at(root)?;
     secure(crate::home::at(root, "config.toml"), plan.text.as_bytes())?;
 
-    for plugin in &file.plugins {
+    let changes = |plugin: &&KrabbPlugin| plan.plugins.iter().any(|item| item.id == plugin.id);
+
+    for plugin in file.plugins.iter().filter(changes) {
         let official = index::parse(&plugin.source);
 
         let revision =
@@ -384,107 +468,6 @@ async fn revive(root: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sy
     require_tui_daemon(root, true, DAEMON_STARTUP_CHECKS).await
 }
 
-/// What an import can change, as it was before, so a failed one leaves nothing behind.
-struct Undo {
-    store: PathBuf,
-    config: PathBuf,
-    text: Option<String>,
-    home: Vec<krabb_migrations::recovery::Entry>,
-    lock: Vec<krabb_migrations::recovery::Entry>,
-    /// The folders that did not exist, so the import made them.
-    made: Vec<PathBuf>,
-}
-
-impl Undo {
-    /// Copies the plugins and their records of ROOT, whose configuration is TEXT.
-    fn save(
-        root: &Path,
-        text: Option<String>,
-    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        // The lock sits with config, which may be apart from the plugins in data.
-        let config = krabb_file::Layout::of(root).config().to_path_buf();
-        let store = super::temp("krabb-import")?;
-
-        let made = [root.to_path_buf(), config.clone()]
-            .into_iter()
-            .filter(|folder| std::fs::symlink_metadata(folder).is_err())
-            .collect();
-
-        let paths = ["plugins".to_owned(), updates::state::KEPT.to_owned()];
-
-        let saved =
-            krabb_migrations::recovery::save(root, &store.join("home"), &paths).and_then(|home| {
-                let lock = ["plugins.lock".to_owned()];
-
-                Ok((home, krabb_migrations::recovery::save(&config, &store.join("config"), &lock)?))
-            });
-
-        match saved {
-            Ok((home, lock)) => Ok(Self { store, config, text, home, lock, made }),
-
-            Err(error) => {
-                let _ = krabb_migrations::recovery::remove(&store);
-
-                Err(error.into())
-            }
-        }
-    }
-
-    /// Puts everything back after FAILURE, which the error names when that fails too.
-    fn restore(
-        self,
-        root: &Path,
-        failure: &str,
-    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let restored = self.put_back(root);
-
-        self.discard();
-
-        restored.map_err(|error| {
-            format!(
-                "{}\nWhat the import changed before the failure could not be undone: {}\nRemove \
-                 the plugins it installed with `krabb plugin uninstall <id>`.",
-                sentence(failure.to_owned()),
-                sentence(error.to_string())
-            )
-            .into()
-        })
-    }
-
-    fn put_back(&self, root: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let destination = crate::home::at(root, "config.toml");
-
-        if self.made.iter().any(|folder| folder == root) {
-            for folder in &self.made {
-                krabb_migrations::recovery::remove(folder)?;
-            }
-
-            return Ok(());
-        }
-
-        // First, so a plugin that cannot be put back never leaves the imported settings on.
-        // Saving takes the metadata lock itself, so it comes before the lock below.
-        if let Some(text) = &self.text {
-            secure(&destination, text.as_bytes())?;
-        }
-
-        let _lock = metadata_lock(root)?;
-
-        if self.text.is_none() && destination.exists() {
-            std::fs::remove_file(&destination)?;
-        }
-
-        krabb_migrations::recovery::restore(root, &self.store.join("home"), &self.home)?;
-        krabb_migrations::recovery::restore(&self.config, &self.store.join("config"), &self.lock)?;
-
-        Ok(())
-    }
-
-    fn discard(self) {
-        let _ = krabb_migrations::recovery::remove(&self.store);
-    }
-}
-
 pub(crate) fn read_krabbfile(
     path: &Path,
 ) -> Result<Krabbfile, Box<dyn std::error::Error + Send + Sync>> {
@@ -527,6 +510,14 @@ pub(crate) fn parse_krabbfile(
 ) -> Result<Krabbfile, Box<dyn std::error::Error + Send + Sync>> {
     // A Krabbfile exported before a key moved still applies, as the home it came from would.
     let source = normalized(source);
+
+    // Before the keys, since a newer format has some that mean nothing here.
+    if let Ok(table) = toml::from_str::<toml::Table>(&source)
+        && let Some(version) = table.get("version").and_then(toml::Value::as_str)
+    {
+        supported(version)
+            .map_err(|error| format!("Krabbfile at {} is invalid: {error}.", path.display()))?;
+    }
 
     toml::from_str(&source).map_err(|error: toml::de::Error| {
         let location = error.span().map(|span| toml_position(&source, span.start));

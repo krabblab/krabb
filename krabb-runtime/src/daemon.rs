@@ -84,6 +84,18 @@ pub(crate) async fn serve_controlled(
         }
     }
 
+    // Also before the configuration, and never while the import that restarted this daemon runs.
+    match krabbfile::recover(root) {
+        Ok(Some(settled)) => info!(?settled, "Settled an import that was cut off."),
+
+        Ok(None) => {}
+
+        Err(error) => {
+            error!(error = %diagnostic(sentence(error.to_string())), "An import that was cut off \
+                is not settled.");
+        }
+    }
+
     let channel_id = std::env::var("KRABB_CHANNEL").unwrap_or_else(|_| "telegram".into());
 
     let config = load_config_at(root)?;
