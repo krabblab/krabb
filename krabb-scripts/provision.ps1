@@ -84,8 +84,7 @@ if ($env:KRABB_PROVISION_INSTALL -ne "0") {
     if (Test-Path -LiteralPath (Join-Path $bin "krabb.exe") -PathType Leaf) {
         Write-Output "Krabb is already installed in $bin; update it with ``krabb update``."
     } else {
-        $installer = "https://github.com/krabblab/krabb/releases/latest/download/install.ps1"
-        Invoke-RestMethod $installer | Invoke-Expression
+        Invoke-RestMethod https://krabb.sh/install.ps1 | Invoke-Expression
     }
 
     # The installer adds its folder to the PATH of new terminals, so this one adds it itself.

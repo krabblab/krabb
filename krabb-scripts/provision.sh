@@ -79,7 +79,7 @@ if [ "${KRABB_PROVISION_INSTALL:-1}" != 0 ]; then
     if [ -e "$bin/krabb" ]; then
         printf '%s\n' "Krabb is already installed in $bin; update it with \`krabb update\`."
     else
-        curl -fsSL https://github.com/krabblab/krabb/releases/latest/download/install.sh | sh
+        curl -fsSL https://krabb.sh/install.sh | sh
     fi
 
     # The installer only suggests adding its folder to PATH, so this shell adds it itself.

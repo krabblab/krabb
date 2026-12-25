@@ -342,6 +342,20 @@ $arch = Get-Architecture
 
 Test-SmartAppControl
 
+# What a branch builds is no release, so none of what follows is about it.
+if ($branch) {
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+
+    try {
+        Install-FromSource $tmp
+    } finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -Recurse -Force $tmp }
+    }
+
+    return
+}
+
 $pattern = '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'
 $releases = "https://github.com/krabblab/krabb/releases"
 $script = "https://krabb.sh/install.ps1"
@@ -350,31 +364,36 @@ $invalid = "is not valid. Use a version such as 0.1.0 or 0.1.0-rc.1."
 
 # A copy attached to a release names that release here, so it installs the release it came from.
 $stamp = ""
+
+# The releases that krabb.sh checked for the signed proof that our release workflow built them, the
+# newest first, each with the checksum of its SHA256SUMS. The site fills this in when it is built.
+$checked = ""
+$releasesChecked = [ordered]@{}
+
+foreach ($line in $checked -split "`n") {
+    $words = @($line.Trim() -split " ")
+    if ($words.Count -eq 2) { $releasesChecked[$words[0]] = $words[1] }
+}
+
 $requested = if ($env:KRABB_VERSION) { $env:KRABB_VERSION } else { $stamp }
 
-# The unstable channel follows the newest release of any kind, which releases/latest skips.
-if (-not $requested -and $channel -eq "unstable" -and
-    (-not $env:KRABB_RELEASE_BASE -or $env:KRABB_RELEASE_LIST)) {
-    $list = if ($env:KRABB_RELEASE_LIST) { $env:KRABB_RELEASE_LIST } else {
-        "https://api.github.com/repos/krabblab/krabb/releases?per_page=1"
-    }
+# The newest checked release that the channel follows.
+if (-not $requested -and -not $env:KRABB_RELEASE_BASE) {
+    $requested = $releasesChecked.Keys |
+        Where-Object { $channel -eq "unstable" -or -not $_.Contains("-") } |
+        Select-Object -First 1
 
-    try {
-        $newest = if ($list.StartsWith("file://")) {
-            Get-Content -Raw ([Uri]$list).LocalPath | ConvertFrom-Json
-        } else {
-            Invoke-RestMethod -UseBasicParsing -TimeoutSec 30 $list
-        }
-    } catch {
-        Stop-Install "Cannot reach the Krabb release list; check the connection or set KRABB_VERSION."
+    if (-not $requested) {
+        Stop-Install ("This copy of the installer knows no checked $channel release.`n" +
+            "Get the one from krabb.sh with ``irm $script | iex``.")
     }
-
-    $requested = "$(@($newest)[0].tag_name)"
-    if (-not $requested) { Stop-Install "The Krabb release list names no release." }
 }
 
 if ($stamp -and $env:KRABB_VERSION -and ($env:KRABB_VERSION -replace '^v', '') -ne $stamp) {
-    Write-Install "KRABB_VERSION=$env:KRABB_VERSION overrides this installer's release $stamp."
+    $other = $env:KRABB_VERSION -replace '^v', ''
+
+    Stop-Install ("This installer came with Krabb $stamp and installs no other version.`n" +
+        "Get $other with ``$env:KRABB_VERSION='$other'; irm $script | iex``.")
 }
 
 if ($requested) {
@@ -384,8 +403,6 @@ if ($requested) {
     $missing = "Cannot reach Krabb $version; check the version and the connection."
 } else {
     $version = $null
-    $base = "$releases/latest/download"
-    $missing = "Cannot reach the latest Krabb release; check the connection or set KRABB_VERSION."
 }
 if ($env:KRABB_RELEASE_BASE) {
     $base = $env:KRABB_RELEASE_BASE
@@ -404,44 +421,12 @@ function Get-Release([string]$Uri, [string]$Path) {
     }
 }
 
-# Stable releases are what releases/latest serves; before the first one, name the newest
-# pre-release so the user can pin it.
-function Stop-Prerelease([string]$Directory) {
-    $list = if ($env:KRABB_RELEASE_LIST) { $env:KRABB_RELEASE_LIST } else {
-        "https://api.github.com/repos/krabblab/krabb/releases?per_page=1"
-    }
-
-    $path = Join-Path $Directory "releases.json"
-    try { Get-Release $list $path } catch { return }
-    try { $release = @(Get-Content -Raw $path | ConvertFrom-Json)[0] } catch { return }
-
-    # A stable newest release means the download failed for another reason.
-    if ($release.prerelease -ne $true) { return }
-
-    # The tag goes into a command the user copies, so it must be a plain version.
-    $newest = "$($release.tag_name)" -replace '^v', ''
-    if ($newest -notmatch $pattern) { return }
-
-    Stop-Install ("No stable Krabb release is published yet.`n" +
-        "The newest release candidate is $newest; follow release candidates with this command:`n" +
-        "  `$env:KRABB_CHANNEL = 'unstable'; irm $script | iex`n" +
-        "Set KRABB_CHANNEL first in the same window so the installer receives it.")
-}
-
 $name = "krabb"
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
-    if ($branch) {
-        Install-FromSource $tmp
-        return
-    }
-
     $checksumsPath = Join-Path $tmp "SHA256SUMS"
     try { Get-Release "$base/SHA256SUMS" $checksumsPath } catch {
-        if (-not $version -and (-not $env:KRABB_RELEASE_BASE -or $env:KRABB_RELEASE_LIST)) {
-            Stop-Prerelease $tmp
-        }
         Stop-Install $missing
     }
     $checksums = @{}
@@ -463,7 +448,28 @@ try {
         if (-not $latest) { Stop-Install "The latest Krabb release has no build for $target." }
         $version = $latest -replace '^krabb-(core-)?v', '' -replace "$([regex]::Escape($suffix))$", ''
         if ($version -notmatch $pattern) { Stop-Install "Version '$version' $invalid" }
-        if (-not $env:KRABB_RELEASE_BASE) { $base = "$releases/download/v$version" }
+    }
+
+    # A file and its checksum from the same place say nothing about who built it, so the list has to
+    # know the release. A copy attached to a release is one of its files, and only installs that one.
+    # KRABB_UNVERIFIED is for our own tests, and never for a download.
+    $isTest = $base.StartsWith("file://") -and $env:KRABB_UNVERIFIED -eq "1"
+
+    if ($version -ne $stamp -and -not $isTest) {
+        $wanted = $releasesChecked[$version]
+
+        if (-not $wanted) {
+            Stop-Install ("Krabb $version is not among the releases this installer has checked.`n" +
+                "If it just came out, try again in an hour with " +
+                "```$env:KRABB_VERSION='$version'; irm $script | iex``.")
+        }
+
+        $sums = (Get-FileHash $checksumsPath -Algorithm SHA256).Hash.ToLowerInvariant()
+
+        if ($sums -ne $wanted) {
+            Stop-Install ("Krabb $version at $base is not the one that was checked.`n" +
+                "Do not use its files, and report it at https://github.com/krabblab/krabb/issues.")
+        }
     }
 
     # Releases before 0.2 publish Krabb's archive only under its old name.
