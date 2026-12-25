@@ -21,8 +21,18 @@ def workflow(name):
 
 
 def callers(name):
+    """The workflows that use the workflow NAME, in whatever way they write it."""
+
     return {path.name for path in WORKFLOWS.glob('*.yml')
-            if f'uses: ./.github/workflows/{name}' in path.read_text()}
+            if re.search(rf'uses:.*/{re.escape(name)}\b', path.read_text())}
+
+
+def jobs(name):
+    """The text of each job of the workflow NAME."""
+
+    parts = re.split(r'^  (\w+):$', workflow(name).split('\njobs:\n')[1], flags=re.MULTILINE)
+
+    return dict(zip(parts[1::2], parts[2::2]))
 
 
 class Provenance(unittest.TestCase):
@@ -38,6 +48,22 @@ class Provenance(unittest.TestCase):
 
             self.assertEqual(re.findall(r'^  (\w+):', triggers, re.MULTILINE), ['workflow_call'])
 
+    def test_a_job_that_signs_first_refuses_every_other_branch(self):
+        signing = [(name, job, text) for name in [RELEASE, INDEX]
+                   for job, text in jobs(name).items() if 'id-token: write' in text
+                   and 'steps:' in text]
+
+        self.assertEqual([job for _, job, _ in signing], ['plugins', 'krabb', 'index'])
+
+        for name, job, text in signing:
+            with self.subTest(workflow=name, job=job):
+                first = text.split('    steps:\n')[1].split('\n\n')[0]
+
+                self.assertIn('- name: Require Main', first)
+                self.assertIn(f"if: github.ref != 'refs/heads/{BRANCH}'", first)
+                self.assertTrue(first.endswith('exit 1'))
+                self.assertNotIn('continue-on-error', text)
+
     def test_both_are_reached_from_main_only(self):
         self.assertEqual(callers(RELEASE), {'release.yml'})
         self.assertEqual(callers(INDEX), {RELEASE, 'withdraw.yml', 'protocol.yml'})
@@ -46,10 +72,22 @@ class Provenance(unittest.TestCase):
 
         self.assertIn(f'"$KRABB_REF" != refs/heads/{BRANCH} ]]', plan)
         self.assertIn(f'commits/{BRANCH}"', plan)
-        self.assertIn("needs.plan.outputs.publish == 'true'", workflow('release.yml'))
+        self.assertIn("needs.plan.outputs.publish == 'true'", jobs('release.yml')['publish'])
 
-        for name in ['withdraw.yml', 'protocol.yml']:
-            self.assertIn(f"if: github.ref != 'refs/heads/{BRANCH}'", workflow(name))
+        for name in ['withdraw', 'protocol']:
+            first = jobs(f'{name}.yml')[name].split('    steps:\n')[1].split('      - ')[1]
+
+            self.assertIn(f"if: github.ref != 'refs/heads/{BRANCH}'", first)
+            self.assertIn('exit 1', first)
+            self.assertIn(f'needs: {name}\n', jobs(f'{name}.yml')['index'])
+
+    def test_nothing_is_released_after_plugins_or_the_index_failed(self):
+        index, release = jobs(RELEASE)['index'], jobs(RELEASE)['krabb']
+
+        self.assertIn('needs: plugins\n', index)
+        self.assertIn("needs.plugins.result != 'failure'", index)
+        self.assertIn('needs: [plugins, index]\n', release)
+        self.assertIn("!contains(needs.*.result, 'failure')", release)
 
     def test_the_proof_is_signed_before_and_published_with_the_files(self):
         release = workflow(RELEASE)

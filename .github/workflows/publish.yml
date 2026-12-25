@@ -58,6 +58,14 @@ jobs:
       packages: write
 
     steps:
+      # Any branch, and any other repository, can call this file at main. The proof would still
+      # name main, so nothing is signed for a run that did not start there.
+      - name: Require Main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Only a run from main may sign, not one from ${GITHUB_REF_NAME}."
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -128,6 +136,14 @@ jobs:
       id-token: write
 
     steps:
+      # Any branch, and any other repository, can call this file at main. The proof would still
+      # name main, so nothing is signed for a run that did not start there.
+      - name: Require Main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Only a run from main may sign, not one from ${GITHUB_REF_NAME}."
+          exit 1
+
       - name: Download Release Notes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
 

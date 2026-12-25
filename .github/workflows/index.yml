@@ -11,6 +11,12 @@ on:
 permissions:
   contents: read
 
+# One at a time, whoever calls it, so no run pushes over the index of a later one. A waiting run
+# that a newer one replaces loses nothing, since each reads all published versions.
+concurrency:
+  group: sign-index
+  cancel-in-progress: false
+
 jobs:
   index:
     name: Index
@@ -27,6 +33,14 @@ jobs:
       KRABB_REGISTRY_USER: ${{ github.actor }}
 
     steps:
+      # Any branch, and any other repository, can call this file at main. The proof would still
+      # name main, so nothing is signed for a run that did not start there.
+      - name: Require Main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Only a run from main may sign, not one from ${GITHUB_REF_NAME}."
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -69,3 +83,10 @@ jobs:
           KRABB_REGISTRY: ${{ steps.index.outputs.registry }}
 
         run: python3 krabb-scripts/plugins.py seal "$KRABB_REGISTRY" index.json "$KRABB_PROOF"
+
+      # Also when nothing was pushed, or running a failed workflow again would hide the failure.
+      - name: Check That Everybody Can Download It
+        env:
+          KRABB_REGISTRY: ${{ steps.index.outputs.registry }}
+
+        run: python3 krabb-scripts/plugins.py reachable "$KRABB_REGISTRY"

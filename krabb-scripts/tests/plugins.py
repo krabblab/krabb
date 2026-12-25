@@ -219,7 +219,7 @@ class Publication(unittest.TestCase):
         with self.assertRaisesRegex(plugins.Failure, 'invalid Krabb version: soon'):
             plugins.manifests(self.root)
 
-    def seal(self, registry, oras=None, pullable=True, before=None):
+    def seal(self, registry, oras=None, before=None):
         """Writes, signs, and pushes the index, as the Index workflow does."""
 
         path, proof = self.root / 'index.json', self.root / 'proof.json'
@@ -227,7 +227,6 @@ class Publication(unittest.TestCase):
         proof.write_text('{"proof": true}')
 
         with mock.patch.object(plugins, 'oras', oras or registry.oras), \
-                mock.patch.object(plugins, 'pullable', return_value=pullable) as checked, \
                 mock.patch('builtins.print') as output:
             plugins.index(registry, path)
 
@@ -235,8 +234,6 @@ class Publication(unittest.TestCase):
                 before()
 
             plugins.seal(registry, path, proof)
-
-        self.assertEqual(checked.call_args.args[1], [plugins.digest(path), plugins.digest(proof)])
 
         return output
 
@@ -277,29 +274,44 @@ class Publication(unittest.TestCase):
 
         self.assertTrue(plugins.stale(registry))
 
-        with self.assertRaisesRegex(plugins.Failure, 'Make the package public'):
-            self.seal(registry, pullable=False)
+        # Something else beside the index is no proof.
+        layers.append(layer('notes', media='text/plain'))
 
-    def test_an_index_that_changed_while_it_was_signed_is_refused(self):
+        self.assertTrue(plugins.stale(registry))
+
+    def test_everybody_has_to_reach_the_index_and_its_proof(self):
+        registry = Fake({'tools-0.1.0': version_manifest('tools', '0.1.0')})
+
+        with self.assertRaisesRegex(plugins.Failure, 'has no plugin index'):
+            plugins.reachable(registry)
+
+        self.seal(registry)
+
+        with mock.patch.object(plugins, 'pullable', return_value=True) as checked:
+            plugins.reachable(registry)
+
+        self.assertEqual(checked.call_args.args[1], [
+            plugins.digest(self.root / 'index.json'), plugins.digest(self.root / 'proof.json')])
+
+        with mock.patch.object(plugins, 'pullable', return_value=False), \
+                self.assertRaisesRegex(plugins.Failure, 'Make the package public'):
+            plugins.reachable(registry)
+
+    def test_an_index_that_changed_while_it_was_signed_is_left_to_the_next_run(self):
         registry = Fake({'tools-0.1.0': version_manifest('tools', '0.1.0')})
 
         def withdrawn():
             registry.manifests['tools-0.1.0'] = version_manifest('tools', '0.1.0', 'Broken.')
 
-        with self.assertRaisesRegex(plugins.Failure, 'changed while the index was signed'):
-            self.seal(registry, oras=mock.Mock(side_effect=AssertionError), before=withdrawn)
+        output = self.seal(registry, oras=mock.Mock(side_effect=AssertionError),
+                           before=withdrawn)
 
+        self.assertIn('changed while the index was signed', output.call_args.args[0])
         self.assertNotIn('index', registry.manifests)
 
-        def oras(command, cwd, failure):
-            registry.oras(command, cwd, failure)
+        self.seal(registry)
 
-            registry.manifests['echo-0.1.0'] = version_manifest('echo', '0.1.0')
-
-        with self.assertRaisesRegex(plugins.Failure, 'changed while the index was signed'):
-            self.seal(registry, oras=oras)
-
-        self.assertTrue(plugins.stale(registry), 'the next run signs the new one')
+        self.assertFalse(plugins.stale(registry))
 
     def test_publication_stops_on_unusable_versions(self):
         registry = Fake()

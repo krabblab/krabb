@@ -27,7 +27,11 @@ index REGISTRY OUT
     Write the index the tags in REGISTRY make to OUT, for the Index workflow to sign.
 
 seal REGISTRY INDEX PROOF
-    Push the signed INDEX with its PROOF, and confirm that anonymous clients can pull both.
+    Push the signed INDEX with its PROOF, unless the published versions changed since INDEX was
+    written. Whatever changed them runs the Index workflow afterwards.
+
+reachable REGISTRY
+    Confirm that anonymous clients can pull the index of REGISTRY and its proof.
 
 stale REGISTRY
     Print true when the index of REGISTRY differs from the one its tags make or has no proof,
@@ -693,16 +697,16 @@ def seal(registry, path, proof):
     """Pushes the signed index at PATH together with its PROOF, as one tag, so neither is ever
     there without the other.
 
-    A withdrawal may change the registry between writing and pushing. The proof covers one
-    exact document, so such an index is refused instead of pushed or left in place."""
-
-    changed = Failure('The published versions changed while the index was signed; run the '
-                      'workflow again.')
+    The proof covers one exact document. When a withdrawal changed the registry since it was
+    written, that index is left alone, and the run that withdrew signs the new one next."""
 
     content = path.read_bytes()
 
     if document(registry)[0] != content:
-        raise changed
+        print('::warning title=Plugin index not pushed::The published versions changed while '
+              'the index was signed. The run that changed them publishes the new one.')
+
+        return
 
     with tempfile.TemporaryDirectory(prefix='krabb-index-') as directory:
         Path(directory, 'index.json').write_bytes(content)
@@ -713,11 +717,18 @@ def seal(registry, path, proof):
               f'index.json:{INDEX_MEDIA}', f'index.sigstore.json:{PROOF_MEDIA}'], directory,
              'Pushing the plugin index failed')
 
-    if stale(registry):
-        raise changed
-
-    public(registry.reference, [digest(path), digest(proof)])
     print('[INFO] Published the signed plugin index.')
+
+
+def reachable(registry):
+    """Refuses when anonymous clients cannot download the index and its proof."""
+
+    layers = (registry.manifest(INDEX_TAG) or {}).get('layers') or []
+
+    if not layers:
+        raise Failure(f'{registry.reference} has no plugin index.')
+
+    public(registry.reference, [layer['digest'].removeprefix('sha256:') for layer in layers])
 
 
 def public(reference, digests):
@@ -906,6 +917,8 @@ def main(arguments):
                 index(Registry(registry), Path(out))
             case ['seal', registry, path, proof]:
                 seal(Registry(registry), Path(path), Path(proof))
+            case ['reachable', registry]:
+                reachable(Registry(registry))
             case ['stale', registry]:
                 print(str(stale(Registry(registry))).lower())
             case ['withdraw', registry, plugin, version, reason]:

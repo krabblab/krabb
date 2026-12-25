@@ -195,7 +195,7 @@ its files or move its tag, so a mistake needs a new version.
   mirror that copies a release copies it too. It is not in `SHA256SUMS`, since it covers that
   file.
 - The Index workflow signs every plugin index, and pushes it together with its proof under one
-  tag. Publish, Withdraw, and Protocol all end there.
+  tag. Publish, Withdraw, and Protocol all end there, one run at a time.
 - [Check Where A File Came From](../krabb-docs/workflows.md#check-where-a-file-came-from) has
   the command people use.
 - [Reproducible Builds](reproducible-builds.md) is the plan for checking a release without
@@ -209,6 +209,11 @@ A proof names the workflow file that signed and the branch it ran from:
 | --- | --- |
 | Releases and plugin archives | `https://github.com/krabblab/krabb/.github/workflows/publish.yml@refs/heads/main` |
 | The plugin index | `https://github.com/krabblab/krabb/.github/workflows/index.yml@refs/heads/main` |
+
+The address alone proves nothing. Any branch, and any repository, can call a workflow of ours at
+`main`, and the proof then names `main` all the same. So each job that signs first refuses a run
+that did not start on `main`, and whoever checks a proof also compares the numbers of the
+repository and its owner, and the branch the run started from.
 
 > [!WARNING]
 > Krabb is to accept only files signed under these addresses. After that, renaming one of the
@@ -227,7 +232,7 @@ Plugins have no tags or GitHub Releases. The Release workflow:
 3. Confirms that anonymous clients can download them.
 4. Rebuilds the [plugin index](plugins.md#official-plugin-index) from the registry's version
    tags, signs it, and pushes it with its proof as the `index` tag when it changed. An index
-   that no longer fits the tags once it is signed is not pushed.
+   that no longer fits the tags once it is signed is left to the run that changed them.
 
 A failed run leaves nothing half recorded: the next run publishes what is missing and
 rebuilds and signs the index again.
