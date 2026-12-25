@@ -653,13 +653,15 @@ fn keys<T: serde::de::DeserializeOwned>() -> BTreeSet<String> {
     listed.split('`').skip(1).step_by(2).map(str::to_owned).collect()
 }
 
+/// A setting, another value for it, and whether approvals end with that.
+type Sorted = (&'static str, &'static str, bool);
+
 /// Every setting either ends the approvals of the place it is for, or does not. A new one has to
 /// be sorted here before this test passes.
 #[test]
 fn every_setting_either_ends_approvals_or_does_not() {
     const ROLES: &str = "{ owner = \"loose\" }";
 
-    // A setting, another value for it, and whether approvals end.
     let config = [
         ("agents", "{ travel = { provider = \"gemini\" } }", true),
         ("approval", "\"auto\"", true),
@@ -736,7 +738,7 @@ fn every_setting_either_ends_approvals_or_does_not() {
         ("visibility", "\"chat\"", true),
     ];
 
-    let sorted = |listed: &[(&str, &str, bool)]| {
+    let sorted = |listed: &[Sorted]| {
         listed.iter().map(|(key, ..)| (*key).to_owned()).collect::<BTreeSet<_>>()
     };
 
@@ -759,7 +761,7 @@ fn every_setting_either_ends_approvals_or_does_not() {
     assert!(elevation.is_some() && search.is_some());
     assert_eq!(sorted(&role), full.keys().cloned().collect());
 
-    let places: [(&[&str], &[(&str, &str, bool)]); 4] = [
+    let places: [(&[&str], &[Sorted]); 4] = [
         (&[], &config),
         (&["channels", "telegram"], &channel),
         (&["clients", "partner"], &client),
