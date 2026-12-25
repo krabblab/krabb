@@ -127,7 +127,11 @@ fn verify(
 
         Ok((proof, Err(Refusal::UnknownKey(_)))) => {
             let keys = newest().map_err(|error| {
-                too_old(version, &format!("it needs newer keys, and they are unavailable: {error}"))
+                format!(
+                    "The proof of origin of Krabb {version} needs newer keys, and they are \
+                     unavailable: {}",
+                    crate::sentence(error)
+                )
             })?;
 
             match all(&proof, &keys) {
@@ -158,11 +162,12 @@ fn verify(
     })
 }
 
+/// The installer checks no proof yet, so sending people there would help whoever forged this one.
 fn too_old(version: &str, why: &str) -> Error {
     format!(
-        "This Krabb cannot check the proof of origin of Krabb {version}: {}\n{}",
-        crate::sentence(why.to_owned()),
-        crate::channel::reinstall(&[("KRABB_VERSION", version)])
+        "This Krabb cannot check the proof of origin of Krabb {version}: {}\nDo not use its files \
+         before {PAGE} says how to get there from an older Krabb.",
+        crate::sentence(why.to_owned())
     )
     .into()
 }
