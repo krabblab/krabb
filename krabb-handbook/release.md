@@ -85,7 +85,7 @@ Plan ── Package ─┬─ Install ─┬─ Publish (Plugins, then Krabb)
 | Plan | Confirms that the run covers the head of `main` and that CI passed for it, writes the release notes, and decides what to build. |
 | Package | Packages Krabb and the plugins to release, one job per target, and writes that target's `SHA256SUMS` line. |
 | Install, Update | Run the drills in `krabb-scripts/drills` on exactly these archives. |
-| Publish | Runs only when both drills passed. Its Plugins job pushes the new plugin versions and rebuilds the index, then its Krabb job publishes the Krabb GitHub Release. |
+| Publish | Runs only when both drills passed. Its Plugins job pushes the new plugin versions, the Index workflow rebuilds and signs the index, and then its Krabb job publishes the Krabb GitHub Release. |
 
 ### Plan
 
@@ -93,8 +93,8 @@ Plan ── Package ─┬─ Install ─┬─ Publish (Plugins, then Krabb)
   version is unpublished.
 - When neither is new, the run ends here with a notice.
 - When only plugins are new, Krabb is built for the drills but not published.
-- Plan also finds an index that misses published versions after a failed run, and Publish
-  then rebuilds it without building anything.
+- Plan also finds an index that misses published versions or its proof after a failed run, and
+  Publish then rebuilds and signs it without building anything.
 
 ### Package
 
@@ -152,8 +152,12 @@ When the workspace version has no published GitHub Release, the Release workflow
    x86_64 and ARM64.
 2. Attaches the installers and uninstallers it drilled.
 3. Attaches the dependency inventory, and emits `SHA256SUMS` for all of them.
-4. Attests every file, as [Provenance](#provenance) describes.
+4. Attests every file, as [Provenance](#provenance) describes, and attaches the proof as
+   `krabb-vX.Y.Z.sigstore.json`.
 5. Publishes the release as `vX.Y.Z`. It stays a draft until every file is attached.
+
+Releases are immutable, a setting of the repository. Once one is published, nobody can replace
+its files or move its tag, so a mistake needs a new version.
 
 ### Release Notes
 
@@ -187,10 +191,39 @@ When the workspace version has no published GitHub Release, the Release workflow
   it, so every dry run tests it. Dry runs attest nothing.
 - The inventory counts features as the whole workspace turns them on, since one build can hold
   Krabb and plugins. It may name a crate too many, and never misses one.
+- The proof stands beside the files, so checking one needs no account and no other server, and a
+  mirror that copies a release copies it too. It is not in `SHA256SUMS`, since it covers that
+  file.
+- The Index workflow signs every plugin index, and pushes it together with its proof under one
+  tag. Publish, Withdraw, and Protocol all end there, one run at a time.
 - [Check Where A File Came From](../krabb-docs/workflows.md#check-where-a-file-came-from) has
   the command people use.
 - [Reproducible Builds](reproducible-builds.md) is the plan for checking a release without
   trusting GitHub.
+
+### What A Proof Names
+
+A proof names the workflow file that signed and the branch it ran from:
+
+| Signs | Address |
+| --- | --- |
+| Releases and plugin archives | `https://github.com/krabblab/krabb/.github/workflows/publish.yml@refs/heads/main` |
+| The plugin index | `https://github.com/krabblab/krabb/.github/workflows/index.yml@refs/heads/main` |
+
+The address alone proves nothing. Any branch, and any repository, can call a workflow of ours at
+`main`, and the proof then names `main` all the same. So each job that signs first refuses a run
+that did not start on `main`, and whoever checks a proof also compares the numbers of the
+repository and its owner, and the branch the run started from.
+
+A signed index only says what the registry had, and whoever can write packages can add a tag
+there. Before Krabb relies on the index, that workflow has to take only archives with a proof of
+their own.
+
+> [!WARNING]
+> Krabb is to accept only files signed under these addresses. After that, renaming one of the
+> workflows, releasing from another branch, or moving the repository locks every older Krabb out
+> of its updates. `krabb-scripts/tests/provenance.py` fails on such a change. Release a Krabb
+> that accepts both addresses first, and change them only once old versions no longer matter.
 
 ## Plugin Releases
 
@@ -200,12 +233,12 @@ Plugins have no tags or GitHub Releases. The Release workflow:
    `ghcr.io/<owner>/<repo>/plugins` yet, for the six targets.
 2. Pushes each version as the tag `<id>-<version>`, with its declarations as annotations.
    Publication refuses a plugin whose manifest and `Cargo.toml` versions differ.
-3. Rebuilds the [plugin index](plugins.md#official-plugin-index) from the registry's version
-   tags, and pushes it as the `index` tag when it changed.
-4. Confirms that anonymous clients can download it.
+3. Confirms that anonymous clients can download them.
+4. Rebuilds the [plugin index](plugins.md#official-plugin-index) from the registry's version
+   tags, signs it, and pushes it with its proof as the `index` tag when it changed.
 
 A failed run leaves nothing half recorded: the next run publishes what is missing and
-rebuilds the index again.
+rebuilds and signs the index again.
 
 ### Manual Runs
 
