@@ -84,7 +84,10 @@ def checksum(version):
                                      Path(directory, proof))
 
             # The proof does not say the version, but the names of the files in the list do.
-            is_ours = SUMS in names and f'  krabb-v{version}-' in sums.read_text()
+            text = sums.read_text()
+            is_its_own = any(f'  krabb-v{version}-{target}.' in text for target in plugins.TARGETS)
+
+            is_ours = SUMS in names and is_its_own
 
     if not is_ours:
         raise Failure(

@@ -71,10 +71,11 @@ class Checked(unittest.TestCase):
             self.assertIn('Krabb 0.2.0 was not built by our release workflow', text)
 
         # Somebody gave the files and the proof of an older release to a new version.
-        code, text, *_ = self.run_with(['v0.9.0'], built='v0.2.0')
+        for built in ['v0.2.0', 'v0.9.0-rc.1']:
+            code, text, *_ = self.run_with(['v0.9.0'], built=built)
 
-        self.assertEqual(code, 1)
-        self.assertIn('Krabb 0.9.0 was not built', text)
+            self.assertEqual(code, 1)
+            self.assertIn('Krabb 0.9.0 was not built', text)
 
         # An early one is known by its checksum, which this one does not have.
         code, text, *_ = self.run_with(['v0.1.4'])
