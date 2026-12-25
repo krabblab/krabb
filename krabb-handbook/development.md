@@ -48,6 +48,7 @@ workflow runs each target for ten minutes, and pull requests only replay the sav
 | `settings` | A `config.toml` is refused with a reason, or reads the same once it is saved. |
 | `krabbfile` | A Krabbfile is refused with a reason, or reads again once it is saved. |
 | `migration` | A damaged home is migrated once, or refused with its `config.toml` unchanged or put back. |
+| `proof` | A proof of origin that somebody made up or changed is refused, never accepted. |
 
 To fuzz one target, install cargo-fuzz and name the target and the seconds:
 

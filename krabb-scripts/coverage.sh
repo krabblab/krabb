@@ -15,6 +15,7 @@ packages=(
     krabb-libs-file-zmmzf54v
     krabb-libs-migrations-zmmzf54v
     krabb-libs-process-zmmzf54v
+    krabb-libs-proof-zmmzf54v
     krabb-runtime-zmmzf54v
     krabb-plugin-anthropic
     krabb-plugin-acp

@@ -29,7 +29,7 @@ jobs:
       fail-fast: false
 
       matrix:
-        target: [frames, settings, krabbfile, migration]
+        target: [frames, settings, krabbfile, migration, proof]
 
     steps:
       - name: Checkout
