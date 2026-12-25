@@ -246,18 +246,25 @@ fn a_key_of_a_new_kind_does_not_spoil_the_others() {
     let strange = "MFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEeb5mfvncu6xVoGKVzocLBwKb/NstzijZWfKBWxb4F5hIOtp3JqPEZV2k+/wOEQio/Re0SKaFVBmcR9CP+xDUuA==";
 
     for part in ["tlogs", "ctlogs"] {
-        for (place, value) in [("rawBytes", strange), ("keyDetails", "OF_THE_FUTURE")] {
+        // One at a time, because one of them would hide the others.
+        for (place, value) in [
+            ("/publicKey/rawBytes", strange),
+            ("/publicKey/keyDetails", "OF_THE_FUTURE"),
+            ("/hashAlgorithm", "SHA9"),
+        ] {
             let mut keys = keys.clone();
             let mut newer = keys[part][0].clone();
 
             newer["logId"]["keyId"] = json!("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
-            newer["publicKey"]["rawBytes"] = json!(strange);
-            newer["publicKey"][place] = json!(value);
-            newer["hashAlgorithm"] = json!("SHA9");
+            *newer.pointer_mut(place).unwrap() = json!(value);
 
             keys[part].as_array_mut().unwrap().insert(0, newer);
 
-            assert_eq!(check(&Keys::read(&keys.to_string()).unwrap(), &proof), Ok(()), "{part}");
+            assert_eq!(
+                check(&Keys::read(&keys.to_string()).unwrap(), &proof),
+                Ok(()),
+                "{part}{place}"
+            );
         }
 
         // One kind of key alone proves too little.
@@ -329,6 +336,21 @@ fn nothing_that_proves_the_time_can_be_left_out() {
     two["verificationMaterial"]["tlogEntries"].as_array_mut().unwrap().push(promised);
 
     assert!(matches!(check(&keys, &two), Err(Refusal::Broken(_))));
+}
+
+/// Sigstore also changes the keys of whoever says the time, and older Krabbs have to notice.
+#[test]
+fn a_time_from_somebody_unknown_is_a_reason_for_newer_keys() {
+    let authority = Authority::new();
+    let keys = Keys::read(&authority.keys()).unwrap();
+    let mut proof = authority.sign(&Run::of(NAME, CONTENT));
+
+    proof["verificationMaterial"]["timestampVerificationData"] =
+        json!({"rfc3161Timestamps": [{"signedTimestamp": "MAMCAQA="}]});
+
+    let refused = check(&keys, &proof);
+
+    assert!(matches!(refused, Err(Refusal::UnknownKey(_))), "{refused:?}");
 }
 
 #[test]
