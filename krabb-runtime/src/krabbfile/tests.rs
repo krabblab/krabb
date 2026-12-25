@@ -980,7 +980,11 @@ impl Drop for Cut {
     }
 }
 
-const UNDONE: Settled = Settled::Undone { left: Vec::new() };
+const UNDONE: Settled = Settled::Undone { left: Vec::new(), dropped: Vec::new(), saved: None };
+
+fn left(name: &str) -> Settled {
+    Settled::Undone { left: vec![name.into()], dropped: Vec::new(), saved: None }
+}
 
 #[tokio::test]
 async fn an_import_that_was_cut_off_is_undone_with_what_somebody_changed_since() {
@@ -1107,7 +1111,7 @@ async fn undoing_puts_nothing_over_a_plugin_that_changed_since() {
 
     let settled = recover(&cut.root, false).unwrap().unwrap();
 
-    assert_eq!(settled, Settled::Undone { left: vec!["plugin memory".into()] });
+    assert_eq!(settled, left("plugin memory"));
     assert!(settled.notice().ends_with("changed since: plugin memory."));
     assert_eq!((cut.name(), cut.version()), ("Krabb".into(), "0.3.0".into()));
     assert!(binary_at("memory", &cut.root).is_some_and(|binary| binary.is_file()));
@@ -1117,7 +1121,7 @@ async fn undoing_puts_nothing_over_a_plugin_that_changed_since() {
     crate::remove_at(PluginRemove { id: "memory".into(), yes: true }, &cut.root).unwrap();
 
     assert!(
-        matches!(recover(&cut.root, false).unwrap(), Some(Settled::Undone { left }) if left.len() == 1)
+        matches!(recover(&cut.root, false).unwrap(), Some(Settled::Undone { left, .. }) if left.len() == 1)
     );
 
     assert!(load_lock_at(&cut.root).unwrap().plugins.is_empty());
@@ -1147,7 +1151,7 @@ async fn undoing_the_first_import_keeps_what_was_added_since() {
 
     let settled = recover(&cut.root, false).unwrap();
 
-    assert_eq!(settled, Some(Settled::Undone { left: vec!["config.toml".into()] }));
+    assert_eq!(settled, Some(left("config.toml")));
     assert_eq!(load_config_at(&cut.root).unwrap().timezone.as_deref(), Some("Europe/Rome"));
 }
 
@@ -1224,6 +1228,154 @@ async fn a_forgotten_approval_stays_so_after_a_cut_and_comes_back_with_an_undo()
     assert_eq!(recover(&cut.root, false).unwrap(), Some(UNDONE));
     assert_eq!(load_config_at(&cut.root).unwrap().rules, rules);
     assert!(forgotten::load(&cut.root).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_second_import_never_replaces_the_way_back_of_a_cut_off_one() {
+    let cut = Cut::new("krabbfile-second").await;
+    let (file, held) = load_krabbfile(&cut.path).unwrap();
+    let text = load_config_text(&cut.root).unwrap();
+    let lock = load_lock_at(&cut.root).unwrap();
+
+    let plan = Plan::new(&file, &held, text.as_deref(), &lock, &BTreeSet::new(), &[]).unwrap();
+
+    // Another one is killed while this one still waits for its answer.
+    cut.cut();
+
+    let record = std::fs::read(cut.record()).unwrap();
+    let refused = Undo::begin(&cut.root, text, &file, &plan).err().unwrap();
+
+    assert!(refused.to_string().contains("Run this one again"), "{refused}");
+    assert_eq!(std::fs::read(cut.record()).unwrap(), record);
+    assert_eq!(recover(&cut.root, false).unwrap(), Some(UNDONE));
+    assert_eq!((cut.name(), cut.version()), ("Krabb".into(), "0.1.0".into()));
+}
+
+#[tokio::test]
+async fn an_undo_names_and_keeps_what_only_fits_the_import() {
+    let cut = Cut::empty("krabbfile-dropped");
+
+    init_at(&cut.root).unwrap();
+    crate::access::rules::save(&cut.root, &rule("tui", "cargo fmt")).unwrap();
+
+    let config = "version = \"0.1\"\nplugins = []\n\n[config]\n\n[config.channels.telegram]\n";
+
+    std::fs::write(&cut.path, held_rules(config.into(), &[rule("tui", "cargo fmt")])).unwrap();
+    cut.cut();
+
+    let path = cut.root.join("config.toml");
+    let written = std::fs::read_to_string(&path).unwrap();
+
+    let since = written.replace("[channels.telegram]", "[channels.telegram]\nowner = \"42\"");
+
+    assert_ne!(since, written);
+
+    std::fs::write(&path, &since).unwrap();
+    crate::access::rules::save(&cut.root, &rule("telegram:42", "cargo doc")).unwrap();
+
+    let since = std::fs::read_to_string(&path).unwrap();
+    let settled = recover(&cut.root, false).unwrap().unwrap();
+
+    let Settled::Undone { left, dropped, saved: Some(saved) } = &settled else {
+        panic!("{settled:?}");
+    };
+
+    assert!(left.is_empty());
+    assert!(dropped.contains(&"channels.telegram.owner".to_owned()), "{dropped:?}");
+    assert!(dropped.iter().any(|one| one.contains("telegram:42") && one.contains("cargo doc")));
+    assert_eq!(std::fs::read_to_string(saved).unwrap(), since);
+    assert!(settled.notice().contains(&saved.display().to_string()));
+    assert!(!load_config_at(&cut.root).unwrap().channels.contains_key("telegram"));
+    assert_eq!(load_config_at(&cut.root).unwrap().rules.len(), 1);
+}
+
+#[tokio::test]
+async fn an_undo_brings_no_approval_back_that_it_cannot_tell_about() {
+    let cut = Cut::new("krabbfile-unparsable").await;
+
+    crate::access::rules::save(&cut.root, &rule("tui", "cargo fmt")).unwrap();
+    cut.cut();
+
+    let path = cut.root.join("config.toml");
+
+    std::fs::write(&path, "timezone = \"Europe/Rome\nname = ").unwrap();
+
+    let settled = recover(&cut.root, false).unwrap().unwrap();
+
+    let Settled::Undone { dropped, saved: Some(saved), .. } = settled else {
+        panic!("{settled:?}");
+    };
+
+    assert_eq!(dropped, ["config.toml"]);
+    assert!(std::fs::read_to_string(saved).unwrap().contains("Europe/Rome"));
+    assert_eq!(cut.name(), "Krabb");
+    assert!(load_config_at(&cut.root).unwrap().rules.is_empty());
+}
+
+#[tokio::test]
+async fn a_first_import_that_was_cut_off_before_any_plugin_is_undone() {
+    let cut = Cut::empty("krabbfile-early");
+    let source = plugin_source(&cut.folder, "memory", "0.1.0");
+
+    cut.describe("[config]\nname = \"Krabb\"", &source, "0.1.0");
+    drop(cut.begin());
+
+    assert!(!cut.root.join("plugins").exists());
+    assert_eq!(recover(&cut.root, false).unwrap(), Some(UNDONE));
+    assert!(!cut.root.exists());
+}
+
+#[tokio::test]
+async fn an_import_that_stops_still_says_what_it_undid() {
+    let cut = Cut::new("krabbfile-refused").await;
+
+    cut.cut();
+
+    let refused = import_krabbfile_at_mode(args(&cut.path, false), &cut.root, true).await;
+    let refused = refused.unwrap_err().to_string();
+
+    assert!(refused.contains("use --force"), "{refused}");
+    assert!(refused.starts_with("The last import was cut off"), "{refused}");
+}
+
+#[tokio::test]
+async fn a_daemon_that_cannot_start_leaves_the_restart_owed() {
+    let cut = Cut::new("krabbfile-two-daemons").await;
+
+    cut.cut_at_restart();
+
+    let running = daemon_lock(&cut.root).unwrap();
+
+    assert!(crate::locks::daemon_runs(&cut.root));
+
+    let stop = std::sync::Arc::new(crate::Stop::new());
+
+    assert!(crate::daemon::serve_controlled(&cut.root, stop, || Ok(())).await.is_err());
+    assert_eq!(pending(&cut.root), Some(Pending::Restart));
+
+    drop(running);
+
+    assert!(!crate::locks::daemon_runs(&cut.root));
+}
+
+#[tokio::test]
+async fn an_approval_that_somebody_removed_stays_removed() {
+    let cut = Cut::empty("krabbfile-removed");
+    let rules = [rule("tui", "cargo fmt")];
+    let config = "version = \"0.1\"\nplugins = []\n\n[config]\nname = \"Pinchy\"\n";
+
+    init_at(&cut.root).unwrap();
+    crate::access::rules::save(&cut.root, &rules[0]).unwrap();
+    crate::access::rules::forget(&cut.root, &rules[0].id).unwrap();
+    std::fs::write(&cut.path, held_rules(config.into(), &rules)).unwrap();
+    import_krabbfile_at(args(&cut.path, true), &cut.root).await.unwrap();
+
+    assert!(load_config_at(&cut.root).unwrap().rules.is_empty());
+
+    crate::access::rules::save(&cut.root, &rules[0]).unwrap();
+    import_krabbfile_at(args(&cut.path, true), &cut.root).await.unwrap();
+
+    assert_eq!(load_config_at(&cut.root).unwrap().rules, rules);
 }
 
 #[tokio::test]

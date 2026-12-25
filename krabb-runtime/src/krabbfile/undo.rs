@@ -18,6 +18,8 @@ const FOLDER: &str = "updates/import";
 const RECORD: &str = "record.json";
 const LOCK: &str = ".update.lock";
 const LIMIT: u64 = 8 * 1024 * 1024;
+/// Where settings are kept that somebody changed since, when undoing an import cannot keep them.
+const SETTINGS: &str = "updates/import-settings";
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -91,8 +93,9 @@ pub(super) struct Undo {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", tag = "outcome")]
 pub(crate) enum Settled {
-    /// Everything is as before it, except for LEFT, which changed since.
-    Undone { left: Vec<String> },
+    /// Everything is as before it, except for LEFT, which changed since. What was DROPPED changed
+    /// since as well, but goes with what the import had made, and is still in the file SAVED.
+    Undone { left: Vec<String>, dropped: Vec<String>, saved: Option<PathBuf> },
     /// Everything was in place already.
     Kept,
     /// Its record was unreadable, so nothing was undone, and its copies are now in SAVED.
@@ -100,17 +103,34 @@ pub(crate) enum Settled {
 }
 
 impl Settled {
+    /// What somebody changed since and is gone now, as more lines of a message, or nothing.
+    pub(super) fn lost(&self) -> String {
+        match self {
+            Self::Undone { dropped, saved: Some(saved), .. } => format!(
+                "\nThese changed since, and only fit the import: {}.\nThe settings with them are \
+                 in {}.",
+                dropped.join(", "),
+                saved.display()
+            ),
+
+            _ => String::new(),
+        }
+    }
+
     pub(crate) fn notice(&self) -> String {
         match self {
-            Self::Undone { left } if left.is_empty() => {
-                "The last import was cut off, so its changes were undone.".into()
-            }
+            Self::Undone { left, .. } => {
+                let except = if left.is_empty() {
+                    String::new()
+                } else {
+                    format!(", except for what changed since: {}", left.join(", "))
+                };
 
-            Self::Undone { left } => format!(
-                "The last import was cut off, so its changes were undone, except for what changed \
-                 since: {}.",
-                left.join(", ")
-            ),
+                format!(
+                    "The last import was cut off, so its changes were undone{except}.{}",
+                    self.lost()
+                )
+            }
 
             Self::Kept => {
                 "The last import was cut off once everything was in place, so it was kept.".into()
@@ -170,7 +190,7 @@ impl Undo {
         })?;
 
         // Its record stays until the new one replaces it, so a restart it needs is never lost.
-        let owed = folder(root).join(RECORD).is_file();
+        let owed = owed(root)?;
 
         let mut undo = Self {
             root: root.to_path_buf(),
@@ -192,11 +212,10 @@ impl Undo {
             Ok(()) => Ok(undo),
 
             Err(error) => {
-                if fresh {
-                    let _ = recovery::remove(root);
-                } else {
-                    let _ = undo.abandon();
-                }
+                let _ = undo.abandon();
+
+                // Somebody else may have set it up since this looked.
+                let _ = clear(root, fresh, fresh_config);
 
                 Err(error)
             }
@@ -254,15 +273,15 @@ impl Undo {
     }
 
     /// Puts everything back after FAILURE, which the error names when that fails too. The record
-    /// then stays, and the next command tries again.
-    pub(super) fn restore(mut self, failure: &str) -> Result<(), Error> {
+    /// then stays for `krabb doctor --fix`.
+    pub(super) fn restore(mut self, failure: &str) -> Result<Settled, Error> {
         // Noted first, or a cut here would leave a half undone import that counts as complete.
         if self.record.phase != Phase::Changing {
             self.record.phase = Phase::Changing;
             self.write()?;
         }
 
-        self.put_back(true).map(drop).map_err(|error| {
+        self.put_back(true).map_err(|error| {
             format!(
                 "{}\nWhat the import changed before the failure could not be undone: {}\nTry it \
                  again with `krabb doctor --fix`.",
@@ -275,26 +294,41 @@ impl Undo {
 
     /// Puts everything back, and names what it left alone because it changed since. ALL leaves
     /// nothing alone, since an import that fails knows that the changes are its own.
-    fn put_back(self, all: bool) -> Result<Vec<String>, Error> {
+    fn put_back(self, all: bool) -> Result<Settled, Error> {
         let Self { root, record, lock } = self;
 
         let destination = crate::home::at(&root, "config.toml");
         let current = load_config_text(&root)?;
         let mut left = Vec::new();
+        let mut dropped = Vec::new();
+        let mut saved = None;
 
         // Before the plugins, so one that cannot be put back never leaves imported settings on.
         match (&record.text, current) {
             (Some(text), current) => {
                 let current = current.unwrap_or_else(|| record.written.clone());
+                let carried = carried(text, &record.written, &current);
 
-                secure(&destination, carried(text, &record.written, &current))?;
+                if !carried.dropped.is_empty() {
+                    saved = Some(keep(&root, &current)?);
+                    dropped = carried.dropped;
+                }
+
+                secure(&destination, carried.text)?;
             }
 
             (None, Some(current)) if !all && current != record.written => {
                 left.push("config.toml".to_owned());
             }
 
-            (None, _) => recovery::remove(&destination)?,
+            (None, current) => {
+                if let Some(current) = current.filter(|current| *current != record.written) {
+                    saved = Some(keep(&root, &current)?);
+                    dropped.push("config.toml".to_owned());
+                }
+
+                recovery::remove(&destination)?;
+            }
         }
 
         {
@@ -337,7 +371,7 @@ impl Undo {
             clear(&root, record.fresh, record.fresh_config)?;
         }
 
-        Ok(left)
+        Ok(Settled::Undone { left, dropped, saved })
     }
 
     /// Ends the way back once the import is complete and Krabb uses it.
@@ -353,6 +387,36 @@ impl Undo {
 
 fn folder(root: &Path) -> PathBuf {
     root.join(FOLDER)
+}
+
+/// Whether Krabb still has to restart for an import that was cut off.
+///
+/// # Errors
+///
+/// Fails when one still has to be settled, since its record is the only way back from it.
+fn owed(root: &Path) -> Result<bool, Error> {
+    let bytes = match krabb_file::load(folder(root).join(RECORD), LIMIT) {
+        Ok(None) => return Ok(false),
+        Ok(Some(bytes)) => bytes,
+        Err(_) => Vec::new(),
+    };
+
+    if read(&bytes).is_some_and(|record| record.phase == Phase::Placed) {
+        return Ok(true);
+    }
+
+    Err("Another import was cut off meanwhile, so nothing was imported.\nRun this one again, \
+         which first settles the other."
+        .into())
+}
+
+/// Keeps TEXT, the settings of ROOT, beside the record, under the first name that is free.
+fn keep(root: &Path, text: &str) -> Result<PathBuf, Error> {
+    let path = free(root, SETTINGS, ".toml")?;
+
+    secure(&path, text)?;
+
+    Ok(path)
 }
 
 /// Removes the record before the copies it needs, so it never promises what is gone.
@@ -448,7 +512,14 @@ fn only_scaffold(root: &Path, folder: &Path) -> Result<bool, Error> {
 fn sweep(root: &Path, id: &str) -> Result<(), Error> {
     let names = ["stage", "check", "backup"].map(|kind| format!(".{id}.{kind}-"));
 
-    for item in std::fs::read_dir(root.join("plugins"))? {
+    let items = match std::fs::read_dir(root.join("plugins")) {
+        Ok(items) => items,
+        // The import was cut off before it installed anything.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+
+    for item in items {
         let item = item?;
         let name = item.file_name();
 
@@ -536,21 +607,24 @@ pub(crate) fn recover(root: &Path, running: bool) -> Result<Option<Settled>, Err
 
     record.owed = running;
 
-    let left = Undo { root: root.to_path_buf(), record, lock }.put_back(false)?;
-
-    Ok(Some(Settled::Undone { left }))
+    Undo { root: root.to_path_buf(), record, lock }.put_back(false).map(Some)
 }
 
 /// Moves FOLDER beside itself, under the first name that is free.
 fn aside(root: &Path, folder: &Path) -> Result<PathBuf, Error> {
-    let free = (1..1000)
-        .map(|number| root.join(format!("{FOLDER}-unreadable-{number}")))
-        .find(|path| std::fs::symlink_metadata(path).is_err())
-        .ok_or("Too many unreadable imports lie in the updates folder.")?;
+    let free = free(root, &format!("{FOLDER}-unreadable"), "")?;
 
     std::fs::rename(folder, &free)?;
 
     Ok(free)
+}
+
+/// The first path below ROOT that is free, from START, a number, and END.
+fn free(root: &Path, start: &str, end: &str) -> Result<PathBuf, Error> {
+    (1..1000)
+        .map(|number| root.join(format!("{start}-{number}{end}")))
+        .find(|path| std::fs::symlink_metadata(path).is_err())
+        .ok_or_else(|| "Too many files of earlier imports lie in the updates folder.".into())
 }
 
 /// Notes that Krabb now uses the settings and plugins of ROOT, unless an import is running or
@@ -601,21 +675,37 @@ pub(crate) fn before_command(root: &Path, json: bool) {
     );
 }
 
+/// Settings from before an import, with what somebody changed since.
+struct Carried {
+    text: String,
+    /// What they could not take along.
+    dropped: Vec<String>,
+}
+
 /// BEFORE with what somebody changed since the import wrote WRITTEN, as CURRENT holds it. When
 /// the two do not fit together, the import's own way back wins.
-fn carried(before: &str, written: &str, current: &str) -> String {
+fn carried(before: &str, written: &str, current: &str) -> Carried {
     if written == current {
-        return before.to_owned();
+        return Carried { text: before.to_owned(), dropped: Vec::new() };
     }
 
     combine(before, written, current).unwrap_or_else(|error| {
         warn!(%error, "Settings changed during the import were not kept.");
 
-        before.to_owned()
+        // Nobody can tell which approvals somebody removed since, and Krabb asks for one again.
+        let text = before.parse::<DocumentMut>().map_or_else(
+            |_| before.to_owned(),
+            |mut document| {
+                document.remove("rules");
+                document.to_string()
+            },
+        );
+
+        Carried { text, dropped: vec!["config.toml".to_owned()] }
     })
 }
 
-fn combine(before: &str, written: &str, current: &str) -> Result<String, PluginError> {
+fn combine(before: &str, written: &str, current: &str) -> Result<Carried, PluginError> {
     let mut document = before.parse::<DocumentMut>()?;
 
     crate::config::moves::normalize(document.as_table_mut());
@@ -623,21 +713,20 @@ fn combine(before: &str, written: &str, current: &str) -> Result<String, PluginE
     let (from, to) = (written.parse::<DocumentMut>()?, current.parse::<DocumentMut>()?);
     let (old, new): (Config, Config) = (toml::from_str(written)?, toml::from_str(current)?);
 
-    carry(document.as_table_mut(), from.as_table(), to.as_table());
+    let mut dropped = Vec::new();
+
+    carry(document.as_table_mut(), from.as_table(), to.as_table(), "", &mut dropped);
 
     let base: Config = toml::from_str(&document.to_string())?;
     let mut rules = base.rules.clone();
 
-    // One saved for a place only the import made has nowhere to apply.
-    let came = new
-        .rules
-        .iter()
-        .filter(|rule| !plan::holds(&old.rules, rule) && plan::present(&base, &rule.scope));
-
     rules.retain(|rule| !plan::holds(&old.rules, rule) || plan::holds(&new.rules, rule));
 
-    for rule in came {
-        if !plan::holds(&rules, rule) {
+    for rule in new.rules.iter().filter(|rule| !plan::holds(&old.rules, rule)) {
+        // One saved for a place only the import made has nowhere to apply.
+        if !plan::present(&base, &rule.scope) {
+            dropped.push(format!("the approval {} {}", rule.scope, plan::allowed(rule)));
+        } else if !plan::holds(&rules, rule) {
             rules.push(rule.clone());
         }
     }
@@ -651,11 +740,18 @@ fn combine(before: &str, written: &str, current: &str) -> Result<String, PluginE
 
     config.validate()?;
 
-    Ok(text)
+    Ok(Carried { text, dropped })
 }
 
-/// Makes the changes between FROM and TO in BASE, approvals aside.
-fn carry(base: &mut dyn TableLike, from: &dyn TableLike, to: &dyn TableLike) {
+/// Makes the changes between FROM and TO in BASE, approvals aside. They are at PATH in the
+/// settings, and those inside a section that only the import made are added to DROPPED.
+fn carry(
+    base: &mut dyn TableLike,
+    from: &dyn TableLike,
+    to: &dyn TableLike,
+    path: &str,
+    dropped: &mut Vec<String>,
+) {
     let keys = from
         .iter()
         .chain(to.iter())
@@ -673,9 +769,11 @@ fn carry(base: &mut dyn TableLike, from: &dyn TableLike, to: &dyn TableLike) {
         if let (Some(old), Some(new)) =
             (old.and_then(Item::as_table_like), new.and_then(Item::as_table_like))
         {
-            // A change inside a section the import made goes with it.
-            if let Some(base) = base.get_mut(&key).and_then(Item::as_table_like_mut) {
-                carry(base, old, new);
+            let path = format!("{path}{key}.");
+
+            match base.get_mut(&key).and_then(Item::as_table_like_mut) {
+                Some(base) => carry(base, old, new, &path, dropped),
+                None => dropped.extend(changed(old, new, &path)),
             }
 
             continue;
@@ -689,4 +787,14 @@ fn carry(base: &mut dyn TableLike, from: &dyn TableLike, to: &dyn TableLike) {
             }
         }
     }
+}
+
+/// The settings that differ between OLD and NEW, which are at PATH.
+fn changed(old: &dyn TableLike, new: &dyn TableLike, path: &str) -> Vec<String> {
+    let keys = old.iter().chain(new.iter()).map(|(key, _)| key).collect::<BTreeSet<_>>();
+
+    keys.into_iter()
+        .filter(|key| old.get(key).map(plan::plain) != new.get(key).map(plan::plain))
+        .map(|key| format!("{path}{key}"))
+        .collect()
 }

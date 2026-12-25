@@ -305,7 +305,7 @@ impl Plan {
 
         if !self.ignored.is_empty() {
             lines.push(format!(
-                "Approvals an earlier import forgot stay that way: {}.\nAllow one again with \
+                "Approvals that were forgotten here stay that way: {}.\nAllow one again with \
                  `krabb approval allow`.",
                 named(&self.ignored)
             ));
@@ -462,7 +462,7 @@ pub(super) fn plain(item: &Item) -> Option<toml::Table> {
 }
 
 /// What RULE allows.
-fn allowed(rule: &Rule) -> String {
+pub(super) fn allowed(rule: &Rule) -> String {
     let what = rule.command.as_deref().or(rule.path.as_deref()).unwrap_or_default();
 
     format!("{} of {what:?}", rule.tool)

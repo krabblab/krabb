@@ -27,6 +27,13 @@ pub(crate) fn daemon_lock(root: &Path) -> std::io::Result<DaemonLock> {
     Ok(lock)
 }
 
+/// Whether a daemon runs ROOT. One that cannot be told counts as running.
+pub(crate) fn daemon_runs(root: &Path) -> bool {
+    let run = crate::home::at(root, "run");
+
+    [root, &run].into_iter().any(|folder| held(folder, "daemon.lock").unwrap_or(true))
+}
+
 pub(crate) fn offline_lock(root: &Path) -> std::io::Result<DaemonLock> {
     daemon_lock(root).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {

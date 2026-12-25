@@ -200,9 +200,18 @@ fn append(root: &Path, rule: &Rule) -> Result<(), PluginError> {
     })
 }
 
-/// Removes the rule with ID from `config.toml` in ROOT, and says whether one was there.
+/// Removes the rule with ID from `config.toml` in ROOT, and says whether one was there. No
+/// Krabbfile brings it back until somebody allows it again.
 pub(crate) fn forget(root: &Path, id: &str) -> Result<bool, PluginError> {
+    let rules = crate::load_config_at(root)?.rules;
     let mut found = false;
+
+    // First, since a removed approval that comes back is worse than one that is remembered twice.
+    if let Some(rule) = rules.into_iter().find(|rule| rule.id == id)
+        && let Err(error) = crate::krabbfile::removed(root, rule)
+    {
+        tracing::warn!(%error, "A Krabbfile can bring a removed approval back.");
+    }
 
     edit(root, |rules| {
         let before = rules.len();

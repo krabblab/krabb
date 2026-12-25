@@ -84,8 +84,11 @@ pub(crate) async fn serve_controlled(
         }
     }
 
-    // Before the configuration is read, so what the note asks for is what happens now.
-    if let Err(error) = krabbfile::restarted(root) {
+    // Before the configuration is read, so what the note asks for is what happens now. Not beside
+    // another daemon, which still goes by what it read, while this one ends at its lock.
+    if !locks::daemon_runs(root)
+        && let Err(error) = krabbfile::restarted(root)
+    {
         error!(error = %diagnostic(sentence(error.to_string())), "An import's note stays.");
     }
 

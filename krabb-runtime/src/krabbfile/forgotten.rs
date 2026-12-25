@@ -1,4 +1,5 @@
-//! Remembers the approvals that imports forgot, so the same Krabbfile never brings them back.
+//! Remembers the approvals that imports forgot or somebody removed, so no Krabbfile brings them
+//! back.
 
 use super::plan::holds;
 use super::*;
@@ -45,6 +46,11 @@ pub(super) fn remember(root: &Path, rules: &[Rule]) -> Result<(), Error> {
             }
         }
     })
+}
+
+/// Remembers that somebody removed RULE.
+pub(crate) fn removed(root: &Path, rule: Rule) -> Result<(), Error> {
+    remember(root, &[rule])
 }
 
 /// Forgets again what an import that is undone had remembered.
@@ -152,6 +158,11 @@ mod tests {
         crate::access::rules::save(&root, &rules[1]).unwrap();
 
         assert!(!root.join(FILE).exists());
+
+        // Removing one is the newest word again.
+
+        assert!(crate::access::rules::forget(&root, &rules[1].id).unwrap());
+        assert_eq!(load(&root).unwrap(), rules[1..]);
 
         let _ = std::fs::remove_dir_all(root);
     }

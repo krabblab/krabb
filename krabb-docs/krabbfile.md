@@ -119,7 +119,10 @@ When the import itself is cut off, such as by a closed terminal or a power loss,
 - **`krabb doctor --fix`** puts back what was there before the import. Restart Krabb afterwards.
 
 Both leave alone and name what changed since the cut: settings, approvals, and a plugin that was
-installed, updated, or uninstalled. When the record of the import cannot be read, nothing is
+installed, updated, or uninstalled. A setting that only fits what the import made, such as the
+`owner` of a channel it added, cannot stay. Krabb names it, and keeps the settings with it in
+`updates/import-settings-1.toml` in the home. When `config.toml` can no longer be read, all of it
+goes there, and Krabb asks again for each approval. When the record of the import cannot be read, nothing is
 undone. What it had saved is then moved to `updates/import-unreadable-1` in the home, so it is not
 in the way, and you can delete it once you have checked your settings and plugins. No update runs
 during an import.
@@ -162,7 +165,8 @@ An approval in the Krabbfile follows the same rule. For a conversation this home
 what changes here decides, so the copy in an export never brings a forgotten approval back. For a
 new one, the access has to end up the same as in the Krabbfile. Until then it is left out and
 named, and a later import can bring it. Krabb asks again for each forgotten one, and remembers the
-latest 500, so importing the same file again does not bring it back. Allow it again when Krabb
+latest 500, so importing the same file again does not bring it back. The same goes for an approval
+that you remove yourself. Allow it again when Krabb
 asks, or with `krabb approval allow`.
 
 A capability whose chosen plugin is neither installed nor in the Krabbfile is named too, since

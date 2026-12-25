@@ -13,7 +13,7 @@ use crate::access::rules::Rule;
 use plan::Plan;
 use undo::Undo;
 
-pub(crate) use forgotten::allowed_again;
+pub(crate) use forgotten::{allowed_again, removed};
 pub(crate) use undo::{Pending, Settled, before_command, pending, recover, restarted};
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -217,12 +217,35 @@ pub(crate) async fn import_krabbfile_at_mode(
         println!("{}", settled.notice());
     }
 
+    let imported =
+        import_settled(&path, &file, &held, args.yes, args.force, root, json, running, &settled);
+
+    // Everybody else has read it above.
+    imported.await.map_err(|error| match &settled {
+        Some(settled) if json => format!("{}\n{error}", settled.notice()).into(),
+        _ => error,
+    })
+}
+
+/// Imports FILE from PATH, with HELD as its settings are written, once an earlier import that was
+/// cut off is SETTLED.
+#[allow(clippy::too_many_arguments)]
+async fn import_settled(
+    path: &Path,
+    file: &Krabbfile,
+    held: &toml_edit::Table,
+    yes: bool,
+    force: bool,
+    root: &Path,
+    json: bool,
+    running: bool,
+    settled: &Option<Settled>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let previous = load_config_text(root)?;
     let lock = load_lock_at(root)?;
     let gone = forgotten::load(root)?;
 
-    let mut plan =
-        Plan::new(&file, &held, previous.as_deref(), &lock, &broken(root, &lock), &gone)?;
+    let mut plan = Plan::new(file, held, previous.as_deref(), &lock, &broken(root, &lock), &gone)?;
 
     if plan.unchanged() {
         // A Krabb that runs since before the cut still goes by what was there then.
@@ -234,7 +257,7 @@ pub(crate) async fn import_krabbfile_at_mode(
         }
 
         if json {
-            println!("{}", report(&path, &file, &plan, &settled, "unchanged", restarting));
+            println!("{}", report(path, file, &plan, settled, "unchanged", restarting));
         } else {
             println!("Krabb already is as {} describes, so nothing changed.", path.display());
 
@@ -254,7 +277,7 @@ pub(crate) async fn import_krabbfile_at_mode(
         return Ok(());
     }
 
-    if previous.is_some() && !args.force {
+    if previous.is_some() && !force {
         return Err(format!(
             "Configuration already exists, so use --force to import into it.\n{}",
             plan.listing()
@@ -270,12 +293,12 @@ pub(crate) async fn import_krabbfile_at_mode(
         }
     }
 
-    if !confirm_action(args.yes, json, &format!("Import configuration from {}?", path.display()))? {
+    if !confirm_action(yes, json, &format!("Import configuration from {}?", path.display()))? {
         print_cancelled("Import", json);
         return Ok(());
     }
 
-    let mut undo = Undo::begin(root, previous.clone(), &file, &plan)?;
+    let mut undo = Undo::begin(root, previous.clone(), file, &plan)?;
 
     let spinner = if !json && !plan.plugins.is_empty() {
         terminal::Spinner::start("Importing configuration and plugins...")
@@ -285,7 +308,7 @@ pub(crate) async fn import_krabbfile_at_mode(
 
     // The question can stay open for long, and a chat may have saved an approval meanwhile.
     let imported = match unmoved(root, previous.as_deref(), &lock) {
-        Ok(()) => apply(root, &file, &plan, args.force, &mut undo)
+        Ok(()) => apply(root, file, &plan, force, &mut undo)
             .and_then(|()| settle(root, &mut plan, &mut undo))
             .and_then(|()| undo.placed()),
 
@@ -305,7 +328,7 @@ pub(crate) async fn import_krabbfile_at_mode(
     };
 
     if let Err(error) = outcome {
-        undo.restore(&error.to_string())?;
+        let undone = undo.restore(&error.to_string())?;
 
         // A daemon that was never stopped still runs with the configuration that is back.
         if restarting {
@@ -321,8 +344,9 @@ pub(crate) async fn import_krabbfile_at_mode(
         }
 
         return Err(format!(
-            "{}\nThe import was undone, and everything is as before.",
-            sentence(error.to_string())
+            "{}\nThe import was undone, and everything is as before.{}",
+            sentence(error.to_string()),
+            undone.lost()
         )
         .into());
     }
@@ -330,7 +354,7 @@ pub(crate) async fn import_krabbfile_at_mode(
     undo.discard()?;
 
     if json {
-        println!("{}", report(&path, &file, &plan, &settled, "imported", running));
+        println!("{}", report(path, file, &plan, settled, "imported", running));
     } else {
         let count = file.plugins.len();
         let noun = if count == 1 { "plugin" } else { "plugins" };
