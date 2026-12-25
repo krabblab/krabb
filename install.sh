@@ -119,10 +119,28 @@ case "$os" in
     *) die 'Use install.ps1 on Windows.' ;;
 esac
 
+# Stops unless the program at STAGED runs here. It is tried beside its final place, since a
+# temporary folder may not allow programs.
+starts() {
+    ! said=$("$1" --version 2>&1) || return 0
+
+    rm -f "$1"
+
+    case "$said" in
+        *GLIBC_*)
+            die 'Krabb was not installed, because it needs a newer glibc than this system has.' \
+                'Use a newer release of your Linux distribution, such as Ubuntu 24.04, Debian 13,' \
+                "or the Raspberry Pi OS based on it. The system said: $said"
+            ;;
+        *) die "Krabb was not installed, because it does not start here: $said" ;;
+    esac
+}
+
 # Puts the krabb and krabb-daemon binaries at BINARY and DAEMON into place.
 place() {
     mkdir -p "$prefix/bin"
     install -m 0755 "$binary" "$prefix/bin/.krabb.tmp.$$"
+    starts "$prefix/bin/.krabb.tmp.$$"
     mv -f "$prefix/bin/.krabb.tmp.$$" "$prefix/bin/krabb"
     install -m 0755 "$daemon" "$prefix/bin/.krabb-daemon.tmp.$$"
     mv -f "$prefix/bin/.krabb-daemon.tmp.$$" "$prefix/bin/krabb-daemon"

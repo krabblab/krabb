@@ -12,6 +12,7 @@ Semantic Versioning.
 ### Fixed
 
 - `krabb export --path krabb.toml` works with a bare file name, instead of failing and leaving a stray file behind.
+- The installer stops and says why when Krabb cannot start on a system, such as one with an older glibc, instead of reporting it as installed.
 
 ## [0.1.4] - 2026-12-23
 
