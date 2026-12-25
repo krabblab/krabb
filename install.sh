@@ -122,15 +122,13 @@ esac
 # Stops unless the program at STAGED runs here. It is tried beside its final place, since a
 # temporary folder may not allow programs.
 starts() {
-    ! said=$("$1" --version 2>&1) || return 0
-
-    rm -f "$1"
+    # Its input would be the rest of this script, when that comes through a pipe.
+    ! said=$("$1" --version 2>&1 < /dev/null) || return 0
 
     case "$said" in
         *GLIBC_*)
             die 'Krabb was not installed, because it needs a newer glibc than this system has.' \
-                'Use a newer release of your Linux distribution, such as Ubuntu 24.04, Debian 13,' \
-                "or the Raspberry Pi OS based on it. The system said: $said"
+                "Use a newer release of your Linux distribution. The system said: $said"
             ;;
         *) die "Krabb was not installed, because it does not start here: $said" ;;
     esac
@@ -175,6 +173,7 @@ finish() {
 
 tmp=''
 cleanup() {
+    rm -f "$prefix/bin/.krabb.tmp.$$" "$prefix/bin/.krabb-daemon.tmp.$$"
     [ -z "$tmp" ] || rm -rf "$tmp"
 }
 trap cleanup EXIT
