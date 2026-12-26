@@ -21,6 +21,7 @@ thiserror.workspace = true
 # Mostly the work of one author, so each update is read before it gets in.
 sigstore-crypto = { version = "=0.18.0", default-features = false }
 sigstore-trust-root = { version = "=0.18.0", default-features = false }
+sigstore-tuf = { version = "=0.18.0", default-features = false }
 sigstore-types = "=0.18.0"
 sigstore-verify = { version = "=0.18.0", default-features = false }
 

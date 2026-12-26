@@ -326,6 +326,10 @@ Set `KRABB_RELEASE_BASE` to a `file://` folder holding the archives and `SHA256S
 `file:///tmp/krabb-release`. The default stays the versioned HTTPS release folder, and
 installers reject other release-base schemes.
 
+`krabb update` also wants the proof of origin in that folder, `krabb-vX.Y.Z.sigstore.json`. Set
+`KRABB_UNVERIFIED=1` for archives that nobody signed. It counts for `file://` folders only, and
+Krabb logs that it checked nothing.
+
 ## Packaging
 
 ### The Package Workflow

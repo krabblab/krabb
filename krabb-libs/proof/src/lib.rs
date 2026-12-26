@@ -4,6 +4,7 @@
 //! certificate that lives for minutes, and a public log says when it was used. Everything here
 //! works offline. Whoever calls this downloads the proof, and new keys when these are too old.
 
+mod newer;
 mod provider;
 
 use std::fmt;
@@ -17,6 +18,8 @@ use sigstore_verify::{
     CertificateError, Error as Cause, IdentityMatcher, TimestampError, TransparencyLogError,
     VerificationPolicy, Verifier,
 };
+
+pub use newer::Source;
 
 /// A proof of a whole release has about 15 KB. Reading one can take a hundred times its size.
 pub const MAX_BYTES: usize = 256 * 1024;
