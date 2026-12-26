@@ -355,6 +355,9 @@ Model plugins may advertise the additive `context` capability, and implement:
   only supply limits and integrations.
 - `ModelRequest.generation` carries `output`, `summary`, and `search`. Summary requests must
   turn off tools and search.
+- A system message with the ID `krabb-web-search` tells the model whether search is on. A provider
+  that finds out only while it builds a request that search cannot run replaces it, as
+  `krabb_core::context::drop_search` does.
 - An advertised capability with invalid metadata fails closed.
 - Legacy plugins without `context` keep their existing request path, and get no automatic
   budgeting.

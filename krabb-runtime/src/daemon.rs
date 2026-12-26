@@ -84,6 +84,19 @@ pub(crate) async fn serve_controlled(
         }
     }
 
+    // Before the configuration is read, so what the note asks for is what happens now. Not beside
+    // another daemon, which still goes by what it read, while this one ends at its lock.
+    if !locks::daemon_runs(root)
+        && let Err(error) = krabbfile::restarted(root)
+    {
+        error!(error = %diagnostic(sentence(error.to_string())), "An import's note stays.");
+    }
+
+    // Serving is better than not, and the settings an import wrote are the ones somebody chose.
+    if krabbfile::pending(root).is_some() {
+        warn!("An import was cut off, so settings and plugins may not fit together.");
+    }
+
     let channel_id = std::env::var("KRABB_CHANNEL").unwrap_or_else(|_| "telegram".into());
 
     let config = load_config_at(root)?;

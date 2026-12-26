@@ -1106,14 +1106,13 @@ done
             .generate(
                 id,
                 ModelRequest {
-                    generation: (index == models.len() - 1).then_some(
-                        krabb_core::context::Generation {
-                            limits: None,
-                            output: 512,
-                            summary: true,
-                            search: true,
-                        },
-                    ),
+                    // Without bounds nobody said that a search is allowed.
+                    generation: (index > 0).then_some(krabb_core::context::Generation {
+                        limits: None,
+                        output: 512,
+                        summary: index == models.len() - 1,
+                        search: true,
+                    }),
                     model: (*model).into(),
                     workspace: Some(root.display().to_string()),
                     messages: vec![Message {
@@ -1180,7 +1179,7 @@ done
 
         assert_eq!(
             thread["params"]["config"]["web_search"],
-            if summary { "disabled" } else { "live" }
+            if summary || index == 0 { "disabled" } else { "live" }
         );
 
         assert_eq!(

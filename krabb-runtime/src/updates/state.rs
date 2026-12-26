@@ -12,7 +12,7 @@ use crate::{Entry, Manifest, PluginError};
 const ORIGINS: usize = 64;
 
 /// Schemas of uninstalled plugins whose saved data stays in the home, so a reinstall is checked.
-const KEPT: &str = "data/plugin-states.json";
+pub(crate) const KEPT: &str = "data/plugin-states.json";
 
 const KEPT_LIMIT: u64 = 256 * 1024;
 
@@ -102,6 +102,11 @@ pub(crate) fn release(root: &Path, id: &str) -> Result<(), PluginError> {
     }
 
     save(root, &states)
+}
+
+/// The kept schema of plugin ID, if it is uninstalled and had one.
+pub(crate) fn kept_for(root: &Path, id: &str) -> Result<Option<State>, PluginError> {
+    Ok(kept(root)?.remove(id))
 }
 
 /// The kept schemas; a record that cannot be read refuses instead of forgetting them.

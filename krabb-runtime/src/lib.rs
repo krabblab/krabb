@@ -114,6 +114,7 @@ mod personality;
 mod plugins;
 mod process;
 mod progress;
+mod provider_search;
 mod purge;
 mod recovery;
 #[cfg(test)]
@@ -1483,6 +1484,10 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         upgrade::before_command(&root, &home_service(&root), json).await?;
     }
 
+    if !settles_imports(&cli.command) && !cfg!(test) {
+        krabbfile::before_command(&home(), json);
+    }
+
     if moves(&cli.command) && !cfg!(test) {
         migrate::automatic(json)?;
     }
@@ -1550,7 +1555,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Command::Service { command } => service(command, json)?,
         Command::Export(args) => export_krabbfile(args, json)?,
         Command::Validate(args) => validate_krabbfile(args, json)?,
-        Command::Import(args) => import_krabbfile(args, json)?,
+        Command::Import(args) => Box::pin(import_krabbfile(args, json)).await?,
 
         Command::Update(options) => {
             let updated = upgrade::run(options, &home(), json).await;

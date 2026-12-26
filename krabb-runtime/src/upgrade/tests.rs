@@ -1762,12 +1762,12 @@ async fn a_conversations_update_that_cannot_begin_still_answers_it() {
     let requested = ["krabb", "update", "9.0.0", "--yes", "--requested=telegram-7", "--accept=x"];
     let error = run(parse(&requested), &home, true).await.unwrap_err();
 
-    assert_eq!(error.to_string(), "Another Krabb update is running.");
+    assert_eq!(error.to_string(), "An update or an import is running.");
 
     let outcome = record::load(&home).answers.remove("telegram-7").unwrap();
 
     assert_eq!(outcome.kind, Kind::Failed);
-    assert_eq!(outcome.text, "Krabb could not update: Another Krabb update is running.");
+    assert_eq!(outcome.text, "Krabb could not update: An update or an import is running.");
 
     let odd = ["krabb", "update", "9.0.0", "--yes", "--requested=$HOME", "--accept=x"];
 

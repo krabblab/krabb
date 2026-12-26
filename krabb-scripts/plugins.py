@@ -10,8 +10,8 @@ plan REGISTRY
     Print the IDs of plugins whose manifest version has no tag in REGISTRY yet.
 
 publish DIST REGISTRY SOURCE
-    Push each of those versions from DIST, rebuild the index, and confirm that anonymous
-    clients can pull it. Published versions are never changed.
+    Push each of those versions from DIST, and confirm that anonymous clients can pull them.
+    Published versions are never changed.
 
 ids REGISTRY|file://INDEX
     Print the IDs of the plugins in the published index of REGISTRY, or in a local index
@@ -23,18 +23,25 @@ local DIST TARGET OUT REGISTRY
     KRABB_PLUGIN_INDEX can install this build's plugins before they are published. Prints
     the KRABB_PLUGIN_INDEX location.
 
-index REGISTRY
-    Rebuild the index from the tags in REGISTRY, and push it when it changed.
+index REGISTRY OUT
+    Write the index the tags in REGISTRY make to OUT, for the Index workflow to sign.
+
+seal REGISTRY INDEX PROOF
+    Push the signed INDEX with its PROOF.
+
+reachable REGISTRY
+    Confirm that anonymous clients can pull the index of REGISTRY and its proof.
 
 stale REGISTRY
-    Print true when the index of REGISTRY differs from the one its tags make, else false.
+    Print true when the index of REGISTRY differs from the one its tags make or has no proof,
+    else false.
 
 withdraw REGISTRY ID VERSION REASON
-    Mark a published version as withdrawn, then rebuild the index.
+    Mark a published version as withdrawn. The Index workflow then publishes that.
 
 protocol REGISTRY COMMIT MAJOR.MINOR
     Record MAJOR.MINOR as the protocol of every published version built from COMMIT or a
-    commit after it, then rebuild the index. Run it from a checkout that has COMMIT.
+    commit after it. Run it from a checkout that has COMMIT.
 
 KRABB_REGISTRY_USER and KRABB_REGISTRY_TOKEN authenticate registry reads; pushes use the
 credentials from `oras login`.
@@ -63,6 +70,7 @@ SCHEMA = 1
 ARTIFACT_TYPE = 'application/vnd.krabb.plugin.v1'
 INDEX_TYPE = 'application/vnd.krabb.plugin-index.v1'
 INDEX_MEDIA = 'application/vnd.krabb.plugin-index.v1+json'
+PROOF_MEDIA = 'application/vnd.dev.sigstore.bundle.v0.3+json'
 INDEX_TAG = 'index'
 OCI_MANIFEST = 'application/vnd.oci.image.manifest.v1+json'
 ARCHIVE_LIMIT = 64 * 1024 * 1024
@@ -665,48 +673,63 @@ def leftover(tags):
 
 
 def stale(registry):
-    """Whether the pushed index differs from the one the version tags make."""
+    """Whether the pushed index differs from the one the version tags make, or has no proof."""
 
     digest = document(registry)[1]
     layers = (registry.manifest(INDEX_TAG) or {}).get('layers') or [{}]
 
-    return layers[0].get('digest') != f'sha256:{digest}'
+    return layers[0].get('digest') != f'sha256:{digest}' or \
+        len(layers) < 2 or layers[1].get('mediaType') != PROOF_MEDIA
 
 
-def index(registry, attempts=5):
-    """Rebuilds the index from every version tag and pushes it when it changed.
+def index(registry, out):
+    """Writes the index built from every version tag to OUT, for the workflow to sign."""
 
-    A withdrawal may change the registry meanwhile, so after each push the index is rebuilt
-    again until it matches what the registry holds. Returns the digest of the index
-    document."""
+    content, _, count, foreign = document(registry)
 
-    for attempt in range(attempts + 1):
-        content, digest, count, foreign = document(registry)
-        current = registry.manifest(INDEX_TAG)
-        layers = (current or {}).get('layers') or [{}]
+    leftover(foreign)
+    out.write_bytes(content)
+    print(f'[INFO] Wrote the plugin index with {versions(count)}.')
 
-        if layers[0].get('digest') == f'sha256:{digest}':
-            leftover(foreign)
 
-            if attempt:
-                print(f'[INFO] Published the plugin index with {versions(count)}.')
-            else:
-                print(f'[INFO] The plugin index is current with {versions(count)}.')
+def seal(registry, path, proof):
+    """Pushes the signed index at PATH together with its PROOF, as one tag, so neither is ever
+    there without the other.
 
-            return digest
+    The versions can have changed since it was written, but only one Index run goes at a time, so
+    it is never older than the index that it replaces."""
 
-        if attempt == attempts:
-            leftover(foreign)
-            break
+    with tempfile.TemporaryDirectory(prefix='krabb-index-') as directory:
+        Path(directory, 'index.json').write_bytes(path.read_bytes())
+        Path(directory, 'index.sigstore.json').write_bytes(proof.read_bytes())
 
-        with tempfile.TemporaryDirectory(prefix='krabb-index-') as directory:
-            Path(directory, 'index.json').write_bytes(content)
+        # Krabb 0.1 reads the first layer and ignores the rest.
+        oras(['push', f'{registry.reference}:{INDEX_TAG}', '--artifact-type', INDEX_TYPE,
+              f'index.json:{INDEX_MEDIA}', f'index.sigstore.json:{PROOF_MEDIA}'], directory,
+             'Pushing the plugin index failed')
 
-            oras(['push', f'{registry.reference}:{INDEX_TAG}', '--artifact-type', INDEX_TYPE,
-                  f'index.json:{INDEX_MEDIA}'], directory, 'Pushing the plugin index failed')
+    print('[INFO] Published the signed plugin index.')
 
-    raise Failure('The plugin index kept changing while it was rebuilt; run the workflow '
-                  'again.')
+
+def reachable(registry):
+    """Refuses when anonymous clients cannot download the index and its proof."""
+
+    layers = (registry.manifest(INDEX_TAG) or {}).get('layers') or []
+
+    if not layers:
+        raise Failure(f'{registry.reference} has no plugin index.')
+
+    public(registry.reference, [layer['digest'].removeprefix('sha256:') for layer in layers])
+
+
+def public(reference, digests):
+    """Refuses when anonymous clients cannot download every one of DIGESTS."""
+
+    if not pullable(reference, digests):
+        raise Failure(
+            f'Anonymous clients cannot pull from {reference}. Make the package public in its '
+            'GitHub settings, then run the Release workflow again.'
+        )
 
 
 def publish(dist, reference, source, root=ROOT, now=None):
@@ -723,13 +746,7 @@ def publish(dist, reference, source, root=ROOT, now=None):
         digests.extend(digest(path) for path in files.values())
         print(f"[INFO] Published {plugin} {manifest['version']}.")
 
-    digests.append(index(registry))
-
-    if not pullable(reference, digests):
-        raise Failure(
-            f'Anonymous clients cannot pull from {reference}. Make the package public in its '
-            'GitHub settings, then run the Release workflow again.'
-        )
+    public(reference, digests)
 
 
 def withdraw(reference, plugin, version, reason):
@@ -755,7 +772,6 @@ def withdraw(reference, plugin, version, reason):
               'manifest.json'], directory, f'Withdrawing {plugin} {version} failed')
 
     print(f'[INFO] Withdrew {plugin} {version}.')
-    index(registry)
 
 
 def known(commit, root=ROOT):
@@ -833,7 +849,6 @@ def protocol(reference, ancestor, value, root=ROOT):
                   'manifest.json'], directory, f'Correcting {tag} failed')
 
     print(f'[INFO] Recorded protocol {value} for {len(pending)} version(s).')
-    index(registry)
 
     return [tag for tag, _ in pending]
 
@@ -889,8 +904,12 @@ def main(arguments):
                 print(json.dumps(ids(Registry(registry)), separators=(',', ':')))
             case ['local', dist, target, out, registry]:
                 print(local(Path(dist), target, Path(out), Registry(registry)))
-            case ['index', registry]:
-                index(Registry(registry))
+            case ['index', registry, out]:
+                index(Registry(registry), Path(out))
+            case ['seal', registry, path, proof]:
+                seal(Registry(registry), Path(path), Path(proof))
+            case ['reachable', registry]:
+                reachable(Registry(registry))
             case ['stale', registry]:
                 print(str(stale(Registry(registry))).lower())
             case ['withdraw', registry, plugin, version, reason]:

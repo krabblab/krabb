@@ -161,3 +161,23 @@ fn opaque_continuations_are_bounded_hidden_and_counted_in_context() {
         assert!(!invalid.valid());
     }
 }
+
+#[test]
+fn a_provider_that_loses_search_leaves_one_note_about_it() {
+    let mut messages = vec![
+        message(Role::System, "constant"),
+        message(Role::System, SEARCH_NOTE),
+        message(Role::User, "news?"),
+    ];
+
+    drop_search(&mut messages, "it cannot.");
+
+    assert_eq!(messages.len(), 3);
+    assert!(messages[1].content[0].render().starts_with("Web search: off, because it cannot."));
+
+    // An older host sends no note.
+    messages.remove(1);
+    drop_search(&mut messages, "it cannot.");
+
+    assert_eq!((messages.len(), messages[1].id.as_str()), (3, SEARCH_NOTE));
+}

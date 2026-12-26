@@ -27,6 +27,13 @@ pub(crate) fn daemon_lock(root: &Path) -> std::io::Result<DaemonLock> {
     Ok(lock)
 }
 
+/// Whether a daemon runs ROOT. One that cannot be told counts as running.
+pub(crate) fn daemon_runs(root: &Path) -> bool {
+    let run = crate::home::at(root, "run");
+
+    [root, &run].into_iter().any(|folder| held(folder, "daemon.lock").unwrap_or(true))
+}
+
 pub(crate) fn offline_lock(root: &Path) -> std::io::Result<DaemonLock> {
     daemon_lock(root).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
@@ -60,7 +67,6 @@ const GRACE: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Whether another process holds the lock NAME, without taking it over or writing to it, so two
 /// commands that ask at once do not see each other as its holder.
-#[cfg(any(target_os = "windows", test))]
 pub(crate) fn held(root: &Path, name: &str) -> std::io::Result<bool> {
     let file = match std::fs::OpenOptions::new().read(true).write(true).open(root.join(name)) {
         Ok(file) => file,

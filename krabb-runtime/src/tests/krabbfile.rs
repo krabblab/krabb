@@ -31,7 +31,7 @@ enum Failure {
     Capabilities,
 }
 
-fn assert_rollback_and_retry(existing: bool, failure: Failure) {
+async fn assert_rollback_and_retry(existing: bool, failure: Failure) {
     let fixture = Fixture(tests::test_root("krabbfile-rollback"));
     let root = fixture.0.join("home");
     let destination = root.join("config.toml");
@@ -83,16 +83,22 @@ fn assert_rollback_and_retry(existing: bool, failure: Failure) {
         )
     };
 
-    let error = import().unwrap_err().to_string();
+    let error = import().await.unwrap_err().to_string();
 
     match failure {
         Failure::MissingBinary => assert_eq!(
             error,
-            format!("Binary {} was not found, so build the plugin first.", plugin_name("memory"))
+            format!(
+                "Binary {} was not found, so build the plugin first.\nThe import was undone, and everything is as before.",
+                plugin_name("memory")
+            )
         ),
 
         Failure::Version | Failure::Capabilities => {
-            assert_eq!(error, "Plugin memory metadata did not match the Krabbfile.");
+            assert_eq!(
+                error,
+                "Plugin memory metadata did not match the Krabbfile.\nThe import was undone, and everything is as before."
+            );
         }
     }
 
@@ -126,7 +132,7 @@ fn assert_rollback_and_retry(existing: bool, failure: Failure) {
         }
     }
 
-    import().unwrap();
+    import().await.unwrap();
 
     let applied = load_config_at(&root).unwrap();
 
@@ -141,27 +147,27 @@ fn assert_rollback_and_retry(existing: bool, failure: Failure) {
     assert!(root.join("plugins/memory/bin").join(plugin_name("memory")).is_file());
 }
 
-#[test]
-fn installation_failure_restores_existing_configuration_and_allows_retry() {
-    assert_rollback_and_retry(true, Failure::MissingBinary);
+#[tokio::test]
+async fn installation_failure_restores_existing_configuration_and_allows_retry() {
+    assert_rollback_and_retry(true, Failure::MissingBinary).await;
 }
 
-#[test]
-fn installation_failure_removes_new_configuration_and_allows_retry() {
-    assert_rollback_and_retry(false, Failure::MissingBinary);
+#[tokio::test]
+async fn installation_failure_removes_new_configuration_and_allows_retry() {
+    assert_rollback_and_retry(false, Failure::MissingBinary).await;
 }
 
-#[test]
-fn metadata_mismatch_restores_existing_configuration_and_allows_retry() {
+#[tokio::test]
+async fn metadata_mismatch_restores_existing_configuration_and_allows_retry() {
     for failure in [Failure::Version, Failure::Capabilities] {
-        assert_rollback_and_retry(true, failure);
+        assert_rollback_and_retry(true, failure).await;
     }
 }
 
-#[test]
-fn metadata_mismatch_removes_new_configuration_and_allows_retry() {
+#[tokio::test]
+async fn metadata_mismatch_removes_new_configuration_and_allows_retry() {
     for failure in [Failure::Version, Failure::Capabilities] {
-        assert_rollback_and_retry(false, failure);
+        assert_rollback_and_retry(false, failure).await;
     }
 }
 
