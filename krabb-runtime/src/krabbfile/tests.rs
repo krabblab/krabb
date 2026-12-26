@@ -400,7 +400,11 @@ fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
             if path.is_dir() {
                 folders.push(path);
             } else {
-                let content = std::fs::read(&path).unwrap();
+                let name = item.file_name().into_string().unwrap();
+                let is_lock = name.starts_with('.') && name.ends_with(".lock");
+
+                // Windows lets nobody read a file that something holds locked, and a lock says nothing.
+                let content = if is_lock { Vec::new() } else { std::fs::read(&path).unwrap() };
 
                 found.insert(path, content);
             }
