@@ -258,11 +258,16 @@ it.
 - A role's own setting decides before its section's.
 - The model decides whether a request needs search. A link in an answer alone does not prove
   a search ran.
-- Krabb keeps source links in replies and tells the model whether search is allowed.
+- Krabb keeps source links in replies and tells the model whether search is on. When it is off,
+  the model knows why, and your Krabb says so with the fix: another model with `/model`, or the
+  narrowest setting that allows it and whom else that opens search to.
+- A provider plugin that does not describe its models leaves Krabb unable to tell. Krabb then
+  says only that, not that search is missing.
 
 > [!NOTE]
 > Krabb never installs or substitutes a separate search service when native search is
-> unavailable or not allowed.
+> unavailable or not allowed, and tells the model not to look for another one by itself. A search
+> tool you install, such as an MCP server, still works.
 
 | Provider | Native Search |
 | --- | --- |
@@ -274,7 +279,8 @@ it.
 | Ollama | No native chat search, and no fallback service. |
 | Local server | No native chat search, and no fallback service. |
 
-- Gemini 2 supports grounding only when no function tools are supplied.
+- Gemini 2 supports grounding only when no function tools are supplied, which is rare in a
+  conversation. Krabb then says that search is off. Choose Gemini 3 to have both.
 - OpenRouter's default web plugin is off, to prevent its third-party search fallback.
 - A compatible OpenAI API endpoint must implement Responses and native search for a model
   advertised as supporting them.

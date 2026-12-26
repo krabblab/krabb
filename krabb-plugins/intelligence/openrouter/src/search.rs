@@ -67,6 +67,8 @@ pub(super) async fn endpoints(
     Ok(native)
 }
 
+const DROPPED: &str = "no provider of this model offers it right now.";
+
 pub(super) async fn configure(
     client: &reqwest::Client,
     input: &ModelRequest,
@@ -82,7 +84,13 @@ pub(super) async fn configure(
 
     let native = endpoints(client, body["model"].as_str().unwrap_or_default(), key, base).await?;
 
+    // The model offered search when the host asked, and lost it since.
     if native.is_empty() {
+        let mut input = input.clone();
+
+        krabb_core::context::drop_search(&mut input.messages, DROPPED);
+        body["messages"] = messages(&input)?.into();
+
         return Ok(());
     }
 

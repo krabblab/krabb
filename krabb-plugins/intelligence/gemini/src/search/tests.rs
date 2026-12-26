@@ -160,12 +160,31 @@ fn unsupported_combinations_and_summaries_do_not_enable_search() {
 
     request.model = "gemini-2.5-flash".into();
 
-    let body = request_body(&request).unwrap();
+    // The host's note says on, and must not reach the model beside the one that says off.
+    let note = krabb_core::types::Message {
+        id: krabb_core::context::SEARCH_NOTE.into(),
+        session: "fixture".into(),
+        role: Role::System,
+        sender: None,
+        content: vec![Content::Text { text: "Web search: on.".into() }],
+    };
 
+    request.messages.insert(0, note);
+
+    let body = request_body(&request).unwrap();
+    let off = krabb_core::context::search_off(DROPPED);
+
+    assert!(off.contains("Do not use another search service in its place"));
     assert_eq!(body["tools"].as_array().unwrap().len(), 1);
     assert!(body["tools"][0].get("googleSearch").is_none());
+    assert_eq!(body["systemInstruction"], json!({"parts":[{"text":off}]}));
 
     request.tools.clear();
+
+    assert_eq!(
+        request_body(&request).unwrap()["systemInstruction"],
+        json!({"parts":[{"text":"Web search: on."}]})
+    );
 
     assert_eq!(request_body(&request).unwrap()["tools"], json!([{"googleSearch":{}}]));
 

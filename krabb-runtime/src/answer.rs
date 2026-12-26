@@ -454,8 +454,17 @@ pub(crate) async fn answer_with_registry(
 
     let mut fix = None;
     let mut section = None;
-    let searches =
-        access::searches(&plugins.config, registry.source.as_ref(), registry.grant.as_ref());
+
+    let mut search = provider_search::Search {
+        provider: &provider.hello.id,
+        model,
+        offered: None,
+        denied: provider_search::denied(
+            &plugins.config,
+            registry.source.as_ref(),
+            registry.grant.as_ref(),
+        ),
+    };
 
     if let Some(source) = &registry.source {
         let installed = installed_plugins(plugins).await;
@@ -470,7 +479,6 @@ pub(crate) async fn answer_with_registry(
             scheduler,
             memory: memory_plugin.is_some() && tools_enabled,
             grants: grants(&plugins.config, source, tools_enabled, schedule_enabled),
-            search: searches,
             background: !registry.execution.interactive(),
             isolated,
             adjustable,
@@ -716,12 +724,6 @@ pub(crate) async fn answer_with_registry(
             specs.push(progress::tool());
         }
 
-        let mut request = if provider.supports(Capability::Context) {
-            context_request(*call, model, &messages, &specs, workspace)?
-        } else {
-            model_request(*call, model, &messages, &specs, workspace, provider.hello.protocol)?
-        };
-
         let queued = deadline.min(
             tokio::time::Instant::now()
                 + Duration::from_secs(plugins.config.inference.queue_seconds),
@@ -787,9 +789,19 @@ pub(crate) async fn answer_with_registry(
             .into());
         }
 
+        // Only the admitted model tells whether it can search, so the request waits for it.
+        search.offered = provider.supports(Capability::Context).then_some(profile.search);
+        search.tell(&mut messages, session);
+
+        let mut request = if provider.supports(Capability::Context) {
+            context_request(*call, model, &messages, &specs, workspace)?
+        } else {
+            model_request(*call, model, &messages, &specs, workspace, provider.hello.protocol)?
+        };
+
         // A denial travels with the request, since compaction would otherwise turn search on
         // for a model that offers it.
-        if profile.search && !searches {
+        if profile.search && search.denied.is_some() {
             inference::forbid_search(&mut request, &profile)?;
         }
 
