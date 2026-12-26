@@ -41,7 +41,7 @@ the Runtime and external providers.
 | `krabb-runtime` | The host layer shared by the CLI, the daemon, and the TUI's daemon-mediated turns. It owns configuration, persistence, lifecycle, installation and updates, session orchestration, channel bridges, and local IPC. |
 | `krabb-core` | The provider-neutral agent foundation. It owns normalized messages, the turn loop, policy, routing, protocol types, and plugin process contracts, and does not depend on the runtime. |
 | `krabb-plugins/` | Optional capabilities, as separate processes that talk to the runtime through bounded JSON-RPC 2.0 messages. |
-| `krabb-libs/` | Shared libraries for dates, logging, files, and process management. Consumers link only the ones they need. They are not plugin processes or agent capabilities. |
+| `krabb-libs/` | Shared libraries for dates, logging, files, proofs of origin, and process management. Consumers link only the ones they need. They are not plugin processes or agent capabilities. |
 
 ```mermaid
 flowchart TB

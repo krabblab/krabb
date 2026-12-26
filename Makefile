@@ -103,7 +103,7 @@ fuzz:
 	mkdir -p $(FUZZ_CORPUS)
 	CARGO_BUILD_JOBS=$(JOBS) $(CARGO) fuzz run --fuzz-dir krabb-fuzz --sanitizer none $(FUZZ) \
 		$(FUZZ_CORPUS) krabb-fuzz/seeds/$(FUZZ) -- \
-		-seed=$(FUZZ_SEED) -max_total_time=$(FUZZ_SECONDS) -max_len=8192 -timeout=20
+		-seed=$(FUZZ_SEED) -max_total_time=$(FUZZ_SECONDS) -max_len=16384 -timeout=20
 
 ci:
 	bash krabb-ci/ci.sh

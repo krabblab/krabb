@@ -11,6 +11,7 @@ members = [
     "krabb-libs/file",
     "krabb-libs/migrations",
     "krabb-libs/process",
+    "krabb-libs/proof",
     "krabb-libs/test",
     "krabb-libs/openai",
     "krabb-runtime",
@@ -69,6 +70,7 @@ krabb-file = { path = "krabb-libs/file", version = "=0.1.4", package = "krabb-li
 krabb-log = { path = "krabb-libs/log", version = "=0.1.4", package = "krabb-libs-log-zmmzf54v" }
 krabb-migrations = { path = "krabb-libs/migrations", version = "=0.1.4", package = "krabb-libs-migrations-zmmzf54v" }
 krabb-process = { path = "krabb-libs/process", version = "=0.1.4", package = "krabb-libs-process-zmmzf54v" }
+krabb-proof = { path = "krabb-libs/proof", version = "=0.1.4", package = "krabb-libs-proof-zmmzf54v" }
 krabb-runtime = { path = "krabb-runtime", version = "=0.1.4", package = "krabb-runtime-zmmzf54v" }
 krabb-text = { path = "krabb-libs/text", version = "=0.1.4", package = "krabb-libs-text-zmmzf54v" }
 krabb-openai = { path = "krabb-libs/openai" }
