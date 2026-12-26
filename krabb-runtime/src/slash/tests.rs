@@ -1243,8 +1243,8 @@ async fn the_model_only_points_to_update_and_previews_report_what_they_found() {
 #[test]
 fn a_preview_that_printed_no_json_answers_with_its_first_line() {
     assert_eq!(
-        update::previewed(b"", b"\nAnother Krabb update is running.\nmore\n").unwrap_err(),
-        "Another Krabb update is running."
+        update::previewed(b"", b"\nAn update or an import is running.\nmore\n").unwrap_err(),
+        "An update or an import is running."
     );
 
     assert_eq!(update::previewed(b"", b"").unwrap_err(), "the preview gave no answer");

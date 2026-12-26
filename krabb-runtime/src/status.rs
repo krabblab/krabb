@@ -80,6 +80,15 @@ pub(crate) fn status_with(
         health_details.insert(0, STALE);
     }
 
+    let unfinished = krabbfile::pending(root);
+
+    match unfinished {
+        Some(krabbfile::Pending::Settling) => health_details.insert(0, UNFINISHED),
+        Some(krabbfile::Pending::Restart) => health_details.insert(0, UNUSED),
+
+        None => {}
+    }
+
     let health = if health_details.is_empty() { health } else { "unhealthy" };
 
     let daemon = if active.is_some() { "running" } else { "stopped" };
@@ -114,6 +123,7 @@ pub(crate) fn status_with(
         "recovery": upgrade::recovery(root),
         "updates": crate::autoupdate::command::status(root, &config),
         "recovered": upgrade::outcome(root),
+        "import": unfinished.map(krabbfile::Pending::name),
         "backups": backups(root, &config),
         "tasks": tasks(root),
         "concurrency": {
@@ -474,6 +484,12 @@ pub(crate) fn status_health(
 /// The health detail of a daemon that runs another build than the installed `krabb`.
 const STALE: &str = "the running daemon is another build";
 
+/// The problem to name while an import that was cut off could not be undone.
+const UNFINISHED: &str = "an import was cut off, so settings and plugins may not fit together";
+
+/// Named first as well, since the running daemon may still let in whom the import took out.
+const UNUSED: &str = "an import was cut off before Krabb restarted";
+
 /// Replaces a failed check with its cause and next command when the home is incomplete.
 pub(crate) fn explain(
     details: Vec<&'static str>,
@@ -660,9 +676,13 @@ pub(crate) fn next_action(value: &serde_json::Value) -> Option<String> {
         return Some("Undo the unfinished update with `krabb update --rollback`.".into());
     }
 
-    if value["health_details"].as_array().is_some_and(|details| details.iter().any(|d| d == STALE))
+    let problems = value["health_details"].as_array().map(Vec::as_slice).unwrap_or_default();
+
+    // These two explain other problems, so they come first.
+    if let Some(problem) =
+        [UNFINISHED, STALE].into_iter().find(|known| problems.contains(&(*known).into()))
     {
-        return advice(STALE).1.map(str::to_owned);
+        return advice(problem).1.map(str::to_owned);
     }
 
     let plugins = value["plugin_states"].as_array().into_iter().flatten();
@@ -773,6 +793,16 @@ fn advice(detail: &str) -> (String, Option<&'static str>) {
         "no channel is ready or the selected channel is not ready" => {
             ("No channel is ready", "Set one up with `krabb init channel`.")
         }
+
+        UNFINISHED => (
+            "An import was cut off, so settings and plugins may not fit together",
+            "Import the Krabbfile again, or undo it with `krabb doctor --fix`.",
+        ),
+
+        UNUSED => (
+            "An import was cut off before Krabb restarted to use it",
+            "Restart Krabb if it runs, such as with `krabb service restart`.",
+        ),
 
         STALE => (
             "The running daemon is another Krabb build",

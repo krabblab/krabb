@@ -754,7 +754,7 @@ krabb import [OPTIONS]
 | --- | --- |
 | `--path <PATH>` | Read the Krabbfile from PATH. |
 | `-y, --yes` | Skip the confirmation prompt. |
-| `--force` | Replace existing local state. |
+| `--force` | Allow changing an existing configuration and replacing plugins. |
 
 ## `krabb session`
 
