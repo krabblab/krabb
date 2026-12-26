@@ -149,8 +149,8 @@ elif [[ "$dry" == true ]]; then
         "installing and updating it."
     decide true
 elif [[ "$index" == true ]]; then
-    echo "::notice title=Plugin index stale::The plugin index misses published versions," \
-        "so this run rebuilds it and builds nothing."
+    echo "::notice title=Plugin index stale::The plugin index misses published versions or" \
+        "its proof, so this run rebuilds and signs it and builds nothing."
     decide false
 else
     skip "Krabb $version is released and every plugin version is published, so this run" \
