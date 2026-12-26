@@ -451,6 +451,8 @@ host checks it before dispatching an image turn.
 | `a2a` | Discovers and calls a remote A2A agent. |
 | `ag-ui` | Serves a loopback run endpoint with run, text, frontend tool-call, state snapshot, and error events. |
 
+- [OpenClaw](openclaw.md) shows a tested example with another agent, over all three protocols
+  it shares with Krabb.
 - These protocols connect compatible agents, and imply no compatibility with unrelated
   agent-specific interfaces. Each plugin's README lists its supported features and limits.
 - ACP and A2A coalesce updates after the first 255 notifications, keeping one final
