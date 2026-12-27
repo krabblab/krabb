@@ -423,6 +423,16 @@ fn keeps_every_folder_of_this_home_from_the_tools_shell() {
     for kind in krabb_file::Kind::ALL {
         assert!(hidden.iter().any(|path| path == layout.path(kind)), "{}", kind.name());
     }
+
+    let provider = Manifest { id: "openai".into(), capabilities: vec!["model".into()], ..manifest };
+
+    let mut config = Config::default();
+
+    config.limits.reply_tokens = 9_000;
+
+    let values = env_for(&provider, &config, layout.data()).unwrap();
+
+    assert!(values.contains(&("KRABB_REPLY_TOKENS".into(), "9000".into())));
 }
 
 #[test]

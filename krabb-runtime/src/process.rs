@@ -705,18 +705,24 @@ impl Process {
 
 fn request_limit(request: &krabb_core::types::Request) -> Duration {
     const USUAL: Duration = Duration::from_secs(120);
-    /// For the plugin to stop the command and answer, before the host restarts it.
-    const GRACE: Duration = Duration::from_secs(10);
 
-    match request {
-        krabb_core::types::Request::Call { method, .. } if method == "generate" => {
-            crate::TURN_LIMIT
-        }
+    let krabb_core::types::Request::Call { method, params, .. } = request else {
+        return USUAL;
+    };
 
-        krabb_core::types::Request::Call { method, params, .. } if method == "shell_run" => {
+    // A call bounded to the files that a conversation may see carries the tool's own inside.
+    let (method, params) = match method.as_str() {
+        "visible" => (params["method"].as_str().unwrap_or_default(), &params["params"]),
+        method => (method, params),
+    };
+
+    match method {
+        "generate" => crate::TURN_LIMIT,
+
+        "shell_run" => {
             let command = params[krabb_core::limits::SHELL_SECONDS].as_u64().unwrap_or(0);
 
-            USUAL.max(Duration::from_secs(command) + GRACE)
+            USUAL.max(Duration::from_secs(command) + crate::limits::SHELL_GRACE)
         }
 
         _ => USUAL,
@@ -794,7 +800,10 @@ mod tests {
         let limit = |method: &str, params| request_limit(&Request::call(1, method, params));
         let long = serde_json::json!({"seconds": 540});
 
+        let visible = serde_json::json!({"method": "shell_run", "params": long});
+
         assert_eq!(limit("shell_run", long.clone()), Duration::from_secs(550));
+        assert_eq!(limit("visible", visible), Duration::from_secs(550));
         assert_eq!(limit("shell_run", serde_json::json!({"seconds": 5})), Duration::from_secs(120));
         assert_eq!(limit("git_run", long), Duration::from_secs(120));
     }

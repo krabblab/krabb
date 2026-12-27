@@ -56,7 +56,7 @@ pub(super) async fn session_compact(
         }
     };
 
-    let deadline = tokio::time::Instant::now() + crate::TURN_LIMIT;
+    let deadline = tokio::time::Instant::now() + state.config.limits.turn(crate::TURN_LIMIT);
 
     let response = match compact_reserved(state, id, owner, &provider, request.id, false, deadline)
         .await
@@ -175,7 +175,7 @@ pub(super) async fn compact_reserved(
                 older,
                 request_id,
                 &cleanup,
-                state.config.inference.task_millis(),
+                (&state.config.limits, state.config.inference.task_millis()),
                 (&state.plugins.inference, state.config.inference.day_tokens),
             ),
         ) => result
@@ -244,8 +244,10 @@ pub(crate) fn compaction_boundary(messages: &[Message]) -> Option<usize> {
 }
 
 /// How long one host request to a provider may take: the turn limit, or CEILING when shorter.
-fn request_limit(ceiling: Option<u64>) -> Duration {
-    ceiling.map_or(crate::TURN_LIMIT, |millis| crate::TURN_LIMIT.min(Duration::from_millis(millis)))
+fn request_limit(limits: &crate::limits::Config, ceiling: Option<u64>) -> Duration {
+    let turn = limits.turn(crate::TURN_LIMIT);
+
+    ceiling.map_or(turn, |millis| turn.min(Duration::from_millis(millis)))
 }
 
 /// Summarizes MESSAGES for compaction, without streaming or tools.
@@ -257,10 +259,10 @@ pub(crate) async fn summarize(
     messages: &[Message],
     request_id: u64,
     cleanup: &crate::process::Cleanup,
-    ceiling: Option<u64>,
+    (limits, ceiling): (&crate::limits::Config, Option<u64>),
     tokens: (&crate::inference::History, Option<u64>),
 ) -> io::Result<String> {
-    let limit = request_limit(ceiling);
+    let limit = request_limit(limits, ceiling);
     let (account, cap) = tokens;
     let estimate = krabb_core::context::estimate(messages, &[]);
     let reserved = account.reserve(cap, estimate).map_err(io::Error::other)?;
@@ -297,11 +299,11 @@ pub(crate) async fn generate(
     messages: &[Message],
     request_id: u64,
     cleanup: &crate::process::Cleanup,
-    ceiling: Option<u64>,
+    (limits, ceiling): (&crate::limits::Config, Option<u64>),
     queue: Duration,
     calls: usize,
 ) -> io::Result<String> {
-    let deadline = tokio::time::Instant::now() + request_limit(ceiling);
+    let deadline = tokio::time::Instant::now() + request_limit(limits, ceiling);
 
     // A busy provider is waited for only as long as a chat turn would wait, so a caller that
     // already holds it, such as a turn asking through a tool, fails fast instead of hanging.

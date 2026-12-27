@@ -850,6 +850,8 @@ pub(crate) async fn answer_with_registry(
             TURN_LIMIT
         };
 
+        let fixed = plugins.config.limits.turn(fixed);
+
         // Tools and operations keep the fixed bound; only waiting on the model learns.
         let legacy_bound = fixed;
         let unattended = registry.execution == state::SessionKind::Task;
@@ -859,7 +861,7 @@ pub(crate) async fn answer_with_registry(
                 &provider.hello.id,
                 model,
                 &profile,
-                plugins.config.limits.reply(fixed),
+                fixed,
                 ceiling,
                 unattended,
             )
@@ -1043,11 +1045,13 @@ pub(crate) async fn answer_with_registry(
         let mut receiver_closed = false;
 
         let reply = loop {
-            let legacy = allowance(if compaction && *kind.borrow() == routing::Kind::Fast {
+            let usual = if compaction && *kind.borrow() == routing::Kind::Fast {
                 TURN_LIMIT
             } else {
                 kind.borrow().limit()
-            });
+            };
+
+            let legacy = allowance(plugins.config.limits.turn(usual));
 
             let active_deadline = if adaptive {
                 generation_deadline

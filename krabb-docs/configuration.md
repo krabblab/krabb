@@ -212,6 +212,9 @@ the start with a message that names it.
   an OpenAI address may refuse more than its model can write.
 - Ollama agrees its waits with Krabb, so it follows `inference.max_seconds` instead of
   `reply_seconds`.
+- With a `reply_seconds` above 120, a turn lasts as much longer, so its tools keep their time.
+- A command gets less than `shell_seconds` when the turn has less time left, and one you type in
+  the TUI follows its own limits.
 - An admin command on Windows ends after 110 seconds, whatever `shell_seconds` says.
 - A lower `messages` or `log_days` deletes what is beyond it, and raising it later does not
   bring that back.

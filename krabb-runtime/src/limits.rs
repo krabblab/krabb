@@ -11,6 +11,10 @@ const PROMPT_BYTES: usize = 4 * 1024;
 /// below the time that a tool has there, 300 and 600 seconds.
 const REPLY_SHELL: u64 = 240;
 const TASK_SHELL: u64 = 540;
+/// The longest that most providers wait for one request without a setting.
+const USUAL_REPLY: Duration = Duration::from_secs(120);
+/// What the plugin gets to stop a command and answer, before the host gives up on it.
+pub(crate) const SHELL_GRACE: Duration = Duration::from_secs(10);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -88,14 +92,21 @@ impl Config {
         within("log_mebibytes", self.log_mebibytes, 1..=1_024)
     }
 
-    /// How long the host waits for a model at least, USUAL unless a request may take longer.
-    pub fn reply(&self, usual: Duration) -> Duration {
-        usual.max(Duration::from_secs(self.reply_seconds.unwrap_or(0)))
+    /// The time of a turn or a part of it, which is USUAL long. Where one request to the model may
+    /// take longer than providers usually allow, a whole request comes on top, so that the tools
+    /// it asks for still have their time.
+    pub fn turn(&self, usual: Duration) -> Duration {
+        let request = Duration::from_secs(self.reply_seconds.unwrap_or(0));
+
+        if request > USUAL_REPLY { usual + request } else { usual }
     }
 
-    /// Seconds that a shell command may run, in a step of a TASK or in a reply.
-    pub fn shell(&self, task: bool) -> u64 {
-        self.shell_seconds.min(if task { TASK_SHELL } else { REPLY_SHELL })
+    /// Seconds that a shell command may run in a step of a TASK or in a reply that has LEFT to go.
+    /// It ends early enough for the plugin to stop it and to say so.
+    pub fn shell(&self, task: bool, left: Duration) -> u64 {
+        self.shell_seconds
+            .min(if task { TASK_SHELL } else { REPLY_SHELL })
+            .min(left.saturating_sub(SHELL_GRACE).as_secs())
     }
 
     /// The limits that the plugin ID keeps, as its environment.
@@ -257,9 +268,14 @@ mod tests {
         let limits = Config { shell_seconds: 500, reply_seconds: Some(900), ..Config::default() };
         let usual = Duration::from_secs(300);
 
-        assert_eq!((limits.shell(false), limits.shell(true)), (240, 500));
-        assert_eq!(limits.reply(usual), Duration::from_secs(900));
-        assert_eq!(Config::default().reply(usual), usual);
+        let step = Duration::from_secs(600);
+
+        assert_eq!((limits.shell(false, usual), limits.shell(true, step)), (240, 500));
+        assert_eq!(limits.shell(false, Duration::from_secs(70)), 60);
+        assert_eq!(limits.shell(false, Duration::from_secs(9)), 0);
+        assert_eq!(limits.turn(usual), Duration::from_secs(1_200));
+        assert_eq!(Config { reply_seconds: Some(120), ..limits }.turn(usual), usual);
+        assert_eq!(Config::default().turn(usual), usual);
     }
 
     #[test]
