@@ -253,14 +253,16 @@ fn a_saved_picture_above_the_image_limit_is_shrunk_to_fit() {
     // Noise does not compress, so the file stays as large as its pixels.
     let mut seed = 1_u32;
 
-    let picture = image::RgbImage::from_fn(1_250, 1_250, |_, _| {
+    let picture = image::RgbImage::from_fn(1_400, 1_400, |_, _| {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         image::Rgb([(seed >> 8) as u8, (seed >> 16) as u8, (seed >> 24) as u8])
     });
 
-    let path = root.join("large.png");
+    let path = root.join("large.jpg");
+    let file = fs::File::create(&path).unwrap();
 
-    picture.save(&path).unwrap();
+    // The format of phones, which `frame` can read only with a feature of the image library.
+    image::codecs::jpeg::JpegEncoder::new_with_quality(file, 95).encode_image(&picture).unwrap();
 
     let size = fs::metadata(&path).unwrap().len();
 

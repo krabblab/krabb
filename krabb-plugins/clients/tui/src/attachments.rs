@@ -8,7 +8,6 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-/// The host reads at most this much of one attachment.
 /// The most that the daemon can be set to take. It refuses what is above its own setting.
 pub(crate) const LIMIT: u64 = 5 * 1024 * 1024;
 

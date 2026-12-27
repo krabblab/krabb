@@ -198,7 +198,7 @@ promise: a setting exists only once [Configuration](../krabb-docs/configuration.
 | Typewriter effect | On, 16 milliseconds a step | Setting, exists | The TUI saves whether it is on. Its speed follows the reply. | `clients/tui/src/ui.rs` `TYPEWRITER_INTERVAL` |
 | Lines that show work in progress | Built-in sentences | Setting | Purely taste. Plain text also helps a screen reader. | `clients/tui/src/ui/generation.rs` `GENERATION_MESSAGES` |
 | Open tabs | 10 | Fixed | One for each number key. | `clients/tui/src/ui/tabs.rs` `LIMIT` |
-| Attachments in one message | 8, 4 MiB each | Fixed | Follows the message limits above. | `clients/tui/src/attachments.rs` `MAX`, `LIMIT` |
+| Attachments in one message | 8 | Fixed | Follows the message limits above. | `clients/tui/src/attachments.rs` `MAX` |
 | Remembered inputs | 100 | Fixed | Enough to go back a day, and it is saved in plain text. | `clients/tui/src/data.rs` `HISTORY_LIMIT` |
 | Attempts to reconnect | 6 | Fixed | After them the window says how to come back. | `clients/tui/src/ui/reconnect.rs` `ATTEMPTS` |
 
