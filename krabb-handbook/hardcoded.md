@@ -7,7 +7,6 @@ promise: a setting exists only once [Configuration](../krabb-docs/configuration.
 ## Table Of Contents
 
 - [How To Read It](#how-to-read-it)
-- [Candidates](#candidates)
 - [Conversations And Turns](#conversations-and-turns)
 - [Tasks And Schedules](#tasks-and-schedules)
 - [Approval And Access](#approval-and-access)
@@ -38,15 +37,6 @@ promise: a setting exists only once [Configuration](../krabb-docs/configuration.
   left out, since they are not choices a person could make.
 - A security or resource limit that becomes a setting stays checked in code. Its range is
   validated when `config.toml` is read, and a value outside it is refused.
-
-## Candidates
-
-The rows below marked **Setting** or **Bounded**, in the order they would help most.
-
-| Candidate | Now | Suggested Range | Who Asks For It |
-| --- | --- | --- | --- |
-| Attachment size | 4 MiB | 1 to 5 MiB, and more only once files travel outside the protocol frame | Photos and voice notes from recent phones. |
-| Media cache per channel | 64 MiB, 256 files, 24 hours | 16 MiB to 1 GiB | Small disks, and busy groups. |
 
 ## Conversations And Turns
 
@@ -128,7 +118,7 @@ The rows below marked **Setting** or **Bounded**, in the order they would help m
 
 | Behavior | Now | Class | Why | Code |
 | --- | --- | --- | --- | --- |
-| Largest attachment | 4 MiB | Bounded | Recent phones make larger photos. It must stay under half a protocol frame once encoded, so a higher limit needs another way to pass files. | `lib.rs` `MEDIA_LIMIT` |
+| Largest attachment | 4 MiB | Setting, exists | `limits.attachment_mebibytes`, 1 to 5. Encoded, it has to fit a protocol frame, so more needs another way to pass files. | `krabb-core/src/limits.rs` `attachment`, `lib.rs` `MEDIA_LIMIT` |
 | Attached text file | 64 KiB | Fixed | It goes into the model's context whole. | `lib.rs` `FILE_LIMIT` |
 | Saved media | 64 MiB, 1,024 files | Bounded | Depends on the disk. | `media.rs` `BYTE_LIMIT`, `FILE_LIMIT` |
 | Reading a PDF | 30 seconds, 1 GiB of memory | Fixed | A PDF comes from outside, so its reader is confined. | `pdf.rs` `TIME`, `MEMORY` |
@@ -180,7 +170,7 @@ The rows below marked **Setting** or **Bounded**, in the order they would help m
 
 | Behavior | Now | Class | Why | Code |
 | --- | --- | --- | --- | --- |
-| Media cache of each channel | 64 MiB, 256 files | Bounded | Depends on the disk and the groups. One setting should serve every channel. | `channels/*/src` `MEDIA_CACHE_LIMIT`, `MEDIA_CACHE_FILES`; `channels/line/src/media.rs` `CACHE_LIMIT` |
+| Media cache of each channel | 64 MiB, 256 files | Setting, exists | `limits.cache_mebibytes`, 16 to 1,024, for every channel. The number of files is fixed. | `krabb-core/src/limits.rs` `cache` |
 | Life of cached media | 24 hours | Bounded | The same. | `channels/signal/src/main.rs` `MEDIA_TTL` |
 | Messages waiting for the daemon | 4,096, or 256 for Discord and webhooks | Fixed | Protects memory while the daemon is down. | `channels/slack/src/main.rs` `INBOX_LIMIT`, `krabb-libs/webhook/src/inbox.rs` `QUEUE_LIMIT` |
 | Slack history check | Every 60 seconds, 15 messages | Fixed | Slack's own limits for new applications. | `channels/slack/src/main.rs` `HISTORY_INTERVAL`, `HISTORY_LIMIT` |

@@ -341,7 +341,9 @@ const ARCHIVE_EXPANDED: u64 = 256 * 1024 * 1024;
 const ARCHIVE_FILES: usize = 10_000;
 const DOWNLOAD_CONNECT: u64 = 10;
 const DOWNLOAD_TIME: u64 = 120;
-const MEDIA_LIMIT: u64 = 4 * 1024 * 1024;
+/// The largest attachment that a setting may allow, so what was saved stays readable after a change.
+/// Encoded, it has to fit a protocol frame with room for the rest.
+const MEDIA_LIMIT: u64 = 5 * 1024 * 1024;
 const IMAGE_LIMIT: usize = 4 * 1024 * 1024;
 const IMAGE_TOTAL_LIMIT: usize = 4 * 1024 * 1024;
 /// The budget left below which an image is left out instead of shrunk to fit.

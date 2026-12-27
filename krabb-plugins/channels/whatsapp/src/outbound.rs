@@ -138,7 +138,7 @@ pub(super) async fn send_media_at(
         krabb_core::Error::Denied(format!("WhatsApp attachment could not be read: {error}."))
     })?;
 
-    if bytes.len() > MEDIA_LIMIT {
+    if bytes.len() > krabb_core::limits::attachment() {
         return Err(krabb_core::Error::Denied("WhatsApp attachment is too large.".into()));
     }
 

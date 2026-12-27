@@ -62,7 +62,7 @@ attachment.
 
 | Limit | Value |
 | --- | --- |
-| Each file | Up to 4 MiB. |
+| Each file | Up to 4 MiB, or `limits.attachment_mebibytes`. |
 | Text from a PDF or text file | Cut off after 64 KiB. |
 | Images sent to the model | 4 MiB per turn, newest first. An image that does not fit is shrunk, and older images that still do not fit are left out. |
 

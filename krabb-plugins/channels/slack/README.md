@@ -240,7 +240,8 @@ Files are read as described in the [plugin guide](../../../krabb-handbook/plugin
 Inbound events and per-channel history cursors are stored under `KRABB_HOME` and
 are removed only after the host acknowledges them.
 
-Media storage reserves space before writing: 64 MiB, 256 files, and a 24-hour
+Media storage reserves space before writing: 64 MiB, or
+`limits.cache_mebibytes`, 256 files, and a 24-hour
 cache lifetime. Failed cleanup rejects the download instead of silently
 exceeding the limits; protected session images are preserved.
 

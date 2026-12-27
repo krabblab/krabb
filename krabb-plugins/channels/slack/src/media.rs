@@ -17,7 +17,7 @@ pub(super) async fn media(app: &App, token: &str, params: &Value) -> krabb_core:
         .cloned()
         .ok_or_else(|| krabb_core::Error::Denied("Slack attachment is unavailable.".into()))?;
 
-    if attachment.size.is_some_and(|size| size > MEDIA_LIMIT) {
+    if attachment.size.is_some_and(|size| size > krabb_core::limits::attachment()) {
         return Err(krabb_core::Error::Denied("Slack attachment is too large.".into()));
     }
 
@@ -73,7 +73,7 @@ pub(super) async fn media_at(
             krabb_core::Error::Denied(format!("Slack media response failed: {error}."))
         })?;
 
-        if chunk.len() > MEDIA_LIMIT.saturating_sub(bytes.len()) {
+        if chunk.len() > krabb_core::limits::attachment().saturating_sub(bytes.len()) {
             return Err(krabb_core::Error::Denied("Slack attachment is too large.".into()));
         }
 
@@ -91,12 +91,13 @@ pub(super) async fn media_at(
 }
 
 fn cached_media(path: &Path) -> bool {
-    std::fs::symlink_metadata(path)
-        .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= MEDIA_LIMIT as u64)
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| {
+        metadata.is_file() && metadata.len() <= krabb_core::limits::attachment() as u64
+    })
 }
 
 pub(super) fn cleanup_media(root: &Path) -> krabb_core::Result<()> {
-    cleanup_media_with_limits(root, MEDIA_CACHE_LIMIT, MEDIA_CACHE_FILES)
+    cleanup_media_with_limits(root, krabb_core::limits::cache(), MEDIA_CACHE_FILES)
 }
 
 pub(super) fn cleanup_media_with_limits(
@@ -111,7 +112,7 @@ pub(super) fn cleanup_media_with_limits(
 pub(super) fn reserve_media(root: &Path, incoming: u64) -> krabb_core::Result<()> {
     cleanup_media_with_limits(
         root,
-        MEDIA_CACHE_LIMIT.saturating_sub(incoming),
+        krabb_core::limits::cache().saturating_sub(incoming),
         MEDIA_CACHE_FILES - 1,
     )
 }

@@ -39,16 +39,19 @@ async fn read(request: &IpcRequest, state: &State) -> io::Result<Vec<Content>> {
         return Err(invalid("session.attach.name must be a plain file name."));
     }
 
-    if data.len() as u64 > crate::MEDIA_LIMIT.div_ceil(3) * 4 {
-        return Err(invalid("The attachment is larger than 4 MiB."));
+    let most = state.plugins.config.limits.attachment_mebibytes;
+    let limit = most * 1024 * 1024;
+
+    if data.len() as u64 > limit.div_ceil(3) * 4 {
+        return Err(invalid(&format!("The attachment is larger than {most} MiB.")));
     }
 
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
         .map_err(|_| invalid("session.attach.data is invalid."))?;
 
-    if bytes.is_empty() || bytes.len() as u64 > crate::MEDIA_LIMIT {
-        return Err(invalid("The attachment is empty or larger than 4 MiB."));
+    if bytes.is_empty() || bytes.len() as u64 > limit {
+        return Err(invalid(&format!("The attachment is empty or larger than {most} MiB.")));
     }
 
     if !state.sessions.lock().map_err(lock)?.sessions.contains_key(id) {
@@ -292,6 +295,12 @@ mod tests {
         let large = vec![b'a'; crate::MEDIA_LIMIT as usize + 1];
 
         assert!(upload(&state, "large.txt", &large).is_err());
+
+        let mebibytes = |count: usize| vec![b'a'; count * 1024 * 1024 + 1];
+        let error = upload(&state, "large.txt", &mebibytes(4)).unwrap_err().to_string();
+
+        assert!(error.contains("larger than 4 MiB"), "{error}");
+        assert!(upload(&state, "fine.txt", &mebibytes(3)).is_ok());
 
         let missing = json!({"id": "missing", "name": "a.txt", "data": STANDARD.encode(b"a")});
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();

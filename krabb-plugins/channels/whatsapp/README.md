@@ -65,7 +65,8 @@ normalized; documents are read as described in the
 [plugin guide](../../../krabb-handbook/plugins.md). The plugin
 can send all four content types, while the current daemon response path sends
 generated replies as text. Verified webhook events are stored under
-Media storage reserves space before writing: 64 MiB, 256 files, and a 24-hour
+Media storage reserves space before writing: 64 MiB, or
+`limits.cache_mebibytes`, 256 files, and a 24-hour
 cache lifetime. Failed cleanup rejects the download instead of silently
 exceeding the limits; protected session images are preserved.
 

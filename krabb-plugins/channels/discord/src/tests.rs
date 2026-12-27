@@ -1193,22 +1193,30 @@ async fn bounds_channel_bodies() {
     use futures_util::stream;
 
     assert_eq!(
-        collect(stream::iter(vec![Ok::<_, std::io::Error>(b"ok".to_vec())])).await.unwrap(),
+        collect(stream::iter(vec![Ok::<_, std::io::Error>(b"ok".to_vec())]), BODY_LIMIT)
+            .await
+            .unwrap(),
         b"ok"
     );
 
     let image = b"\x89PNG\r\n\x1a\n\xff\x00";
 
-    let bytes = collect(stream::iter(vec![Ok::<_, std::io::Error>(&image[..5]), Ok(&image[5..])]))
-        .await
-        .unwrap();
+    let bytes = collect(
+        stream::iter(vec![Ok::<_, std::io::Error>(&image[..5]), Ok(&image[5..])]),
+        BODY_LIMIT,
+    )
+    .await
+    .unwrap();
 
     assert_eq!(bytes, image);
 
     assert!(
-        collect(stream::iter(vec![Ok::<_, std::io::Error>(vec![b'x'; BODY_LIMIT + 1])]))
-            .await
-            .is_err()
+        collect(
+            stream::iter(vec![Ok::<_, std::io::Error>(vec![b'x'; BODY_LIMIT + 1])]),
+            BODY_LIMIT
+        )
+        .await
+        .is_err()
     );
 }
 
