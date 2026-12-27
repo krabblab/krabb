@@ -122,13 +122,15 @@ impl App {
         let mut requests = Vec::new();
 
         for id in approval_prompts(&self.transcript)? {
-            if self.dismissed_approvals.contains(&id) || !self.issued.contains_key(&id) {
+            let Some(life) = self.issued.get(&id).map(|issued| issued.life) else { continue };
+
+            if self.dismissed_approvals.contains(&id) {
                 continue;
             }
 
             let seen = *self.approvals_seen.entry(id.clone()).or_insert(now);
 
-            if now.saturating_duration_since(seen) >= APPROVAL_LIFE {
+            if now.saturating_duration_since(seen) >= life {
                 self.approvals_seen.remove(&id);
                 self.dismissed_approvals.insert(id);
             } else {
@@ -568,8 +570,8 @@ impl App {
                 self.missing_provider = Some(provider);
             }
 
-            crate::EngineEvent::Approval { id, summary, notice } => {
-                self.issued.insert(id, summary);
+            crate::EngineEvent::Approval { id, summary, notice, life } => {
+                self.issued.insert(id, Issued { summary, life });
                 self.push_system(&notice);
             }
 

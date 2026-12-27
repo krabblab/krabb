@@ -143,7 +143,11 @@ pub(crate) async fn serve_inner(
     reclaim_worktrees(root, &loaded);
     storage::prune(root);
     let sessions = Arc::new(Mutex::new(loaded));
-    let pending = Arc::new(AsyncMutex::new(approval::Gate::with_rules(config.rules.clone())?));
+    let mut gate = approval::Gate::with_rules(config.rules.clone())?;
+
+    gate.life = config.limits.approval();
+
+    let pending = Arc::new(AsyncMutex::new(gate));
     let token = ipc::token()?;
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let port = listener.local_addr()?.port();

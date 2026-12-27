@@ -18,6 +18,8 @@ pub(crate) struct Config {
     pub turn_tokens: u64,
     /// Failures in a row after which a task stops retrying.
     pub attempts: u32,
+    /// How long an approval waits for its answer while the turn is open.
+    pub approval_minutes: u32,
     /// Messages that one conversation keeps, tool calls and results included.
     pub messages: usize,
     /// Seconds of silence before the first progress update of a turn. The others follow it.
@@ -33,6 +35,7 @@ impl Default for Config {
             steps: 8,
             turn_tokens: 128_000,
             attempts: 3,
+            approval_minutes: 5,
             messages: 1_000,
             progress_seconds: 30,
             log_days: 30,
@@ -50,10 +53,15 @@ impl Config {
         within("steps", self.steps as u64, 1..=32)?;
         within("turn_tokens", self.turn_tokens, 16_000..=1_024_000)?;
         within("attempts", self.attempts.into(), 1..=10)?;
+        within("approval_minutes", self.approval_minutes.into(), 1..=60)?;
         within("messages", self.messages as u64, 100..=MOST_MESSAGES as u64)?;
         within("progress_seconds", self.progress_seconds, 10..=3_600)?;
         within("log_days", self.log_days.into(), 1..=365)?;
         within("log_mebibytes", self.log_mebibytes, 1..=1_024)
+    }
+
+    pub fn approval(&self) -> Duration {
+        Duration::from_secs(u64::from(self.approval_minutes) * 60)
     }
 
     pub fn progress(&self) -> Duration {
@@ -145,6 +153,7 @@ mod tests {
             ("steps = 33", "limits.steps is 33, but it must be from 1 to 32."),
             ("turn_tokens = 15999", "limits.turn_tokens is 15999"),
             ("attempts = 11", "limits.attempts is 11"),
+            ("approval_minutes = 61", "limits.approval_minutes is 61"),
             ("messages = 99", "limits.messages is 99"),
             ("progress_seconds = 9", "limits.progress_seconds is 9"),
             ("log_days = 366", "limits.log_days is 366"),

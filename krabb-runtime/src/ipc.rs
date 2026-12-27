@@ -563,8 +563,10 @@ where
             json!({"event": "system", "text": text, "progress": true})
         }
 
-        Notice::Approval { tool, arguments, command, text, approve, always, .. } => {
+        Notice::Approval { tool, arguments, command, text, approve, always, deadline, .. } => {
             let id = approve.split('.').next().unwrap_or_default();
+            let wait = deadline.saturating_duration_since(tokio::time::Instant::now());
+
             json!({
                 "event": "approval",
                 "id": id,
@@ -572,7 +574,8 @@ where
                 "tool": tool,
                 "arguments": arguments,
                 "command": command,
-                "always": always.is_some()
+                "always": always.is_some(),
+                "seconds": wait.as_secs()
             })
         }
     };

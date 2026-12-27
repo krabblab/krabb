@@ -324,3 +324,34 @@ async fn task_steps_of_different_lengths_update_rarely() {
     assert!(run(&long, 10 * MINUTE).await.is_empty());
     assert_eq!(run(&long, 3 * MINUTE).await.len(), 1);
 }
+
+#[tokio::test(start_paused = true)]
+async fn waiting_on_a_person_costs_a_tool_none_of_its_time() {
+    let (pace, _keep) = watch::channel(Pace::default());
+    let now = tokio::time::Instant::now();
+    let end = now + 60 * MINUTE;
+
+    let work = |wait: u32, run: u32| {
+        let pace = &pace;
+
+        async move {
+            let waiting = Waiting::new(pace);
+
+            tokio::time::sleep(wait * MINUTE).await;
+            drop(waiting);
+            tokio::time::sleep(run * MINUTE).await;
+        }
+    };
+
+    assert!(within(&pace, now + 5 * MINUTE, end, work(20, 4)).await.is_some());
+    assert_eq!(pace.borrow().waited(), 20 * MINUTE);
+
+    // An earlier wait does not count for the next tool.
+    let next = tokio::time::Instant::now();
+
+    assert!(within(&pace, next + 5 * MINUTE, end, work(1, 6)).await.is_none());
+    assert_eq!(next.elapsed(), 6 * MINUTE);
+
+    assert!(within(&pace, end + 5 * MINUTE, end, work(90, 0)).await.is_none());
+    assert_eq!(now.elapsed(), 60 * MINUTE);
+}

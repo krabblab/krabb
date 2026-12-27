@@ -335,6 +335,8 @@ pub(crate) async fn answer_with_registry(
 
     let isolated = workspace.is_some_and(worktree::isolated);
 
+    registry.until = Some(deadline);
+
     {
         let store = sessions.lock().map_err(|_| state::POISONED)?;
         let current = store.sessions.get(session);
@@ -912,8 +914,11 @@ pub(crate) async fn answer_with_registry(
             deadline.min(generation_started + Duration::from_millis(renewal.ceiling))
         });
 
+        // A person who took their time to approve an earlier step does not shorten this one.
+        let begun = started + registry.route.pace.borrow().waited();
+
         let operation_deadline =
-            if adaptive { deadline } else { deadline.min(started + legacy_bound) };
+            if adaptive { deadline } else { deadline.min(begun + legacy_bound) };
 
         let mut notes = Vec::new();
         let mut delivered = String::new();
@@ -944,7 +949,7 @@ pub(crate) async fn answer_with_registry(
         let host_thread = thread.map(str::to_owned);
         let host_notices = notices.clone();
         let host_tool_failures = tool_failures.clone();
-        let host_registry = ToolRegistry { held: true, ..registry.clone() };
+        let host_registry = ToolRegistry { held: true, until: None, ..registry.clone() };
         let host_turn_id = turn_id.clone();
         let host_scheduled_destination = scheduled_destination.clone();
 
@@ -1047,7 +1052,7 @@ pub(crate) async fn answer_with_registry(
             let active_deadline = if adaptive {
                 generation_deadline
             } else {
-                deadline.min(started + legacy).min(accounting_deadline)
+                deadline.min(begun + legacy).min(accounting_deadline)
             };
 
             tokio::select! {
@@ -1427,9 +1432,12 @@ pub(crate) async fn answer_with_registry(
 
             let tool_deadline = operation_deadline.min(tokio::time::Instant::now() + legacy_bound);
 
-            let output = tokio::time::timeout_at(
+            let output = progress::within(
+                &registry.route.pace,
                 tool_deadline,
-                execute_tool_with_registry(
+                deadline,
+                // On the heap, because the future is large and every turn holds it.
+                Box::pin(execute_tool_with_registry(
                     plugins,
                     &registry,
                     &turn_id,
@@ -1455,7 +1463,7 @@ pub(crate) async fn answer_with_registry(
                     scheduled_destination.as_ref(),
                     schedule_run_id,
                     tool_call,
-                ),
+                )),
             );
 
             let output = tokio::select! {
@@ -1463,11 +1471,11 @@ pub(crate) async fn answer_with_registry(
                 _ = stop.notified() => return Err("The turn was interrupted.".into()),
                 _ = cancel.cancelled() => return Err("The turn was cancelled.".into()),
                 result = output => match result {
-                    Ok(Ok(result)) => result,
+                    Some(Ok(result)) => result,
 
                     // A failure the tool reported is its answer for the model to act on; only a
                     // call left without an answer ends the turn, so it is never retried.
-                    Ok(Err(error)) if failed_tool.is_none() && !unanswered(error.as_ref()) => {
+                    Some(Err(error)) if failed_tool.is_none() && !unanswered(error.as_ref()) => {
                         let reason = sentence(error.to_string());
 
                         record_tool_failure(tool_failures.as_ref(), &reason);
@@ -1475,9 +1483,9 @@ pub(crate) async fn answer_with_registry(
                         ToolResult::text(format!("The tool failed: {reason}"))
                     }
 
-                    Ok(Err(error)) => return Err(error),
+                    Some(Err(error)) => return Err(error),
 
-                    Err(_) => {
+                    None => {
                         if failed_tool.is_none()
                             && let Some(id) = registry.owners.get(name)
                         {

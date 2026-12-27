@@ -221,7 +221,8 @@ async fn includes_tool_arguments_in_streamed_approval_events() {
             "tool": "shell_run",
             "arguments": "{\"command\":\"rm foo\"}",
             "command": "rm foo",
-            "always": false
+            "always": false,
+            "seconds": 0
         })
     );
 }

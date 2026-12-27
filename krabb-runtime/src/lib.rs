@@ -480,6 +480,9 @@ struct ToolRegistry {
     /// Whether the provider runs this turn's tools inside its own call, which holds the provider
     /// until the call returns, so a tool cannot ask it for anything more.
     held: bool,
+    /// When the turn ends at the latest. With it, waiting for an approval costs the tool none of
+    /// its own time; without it, the tool's deadline also ends the wait.
+    until: Option<tokio::time::Instant>,
     /// The personality change asked for while the provider was held, made once its call returns.
     deferred: Arc<Mutex<Option<personality::Deferred>>>,
     /// The workspace a task step locks at its first mutating tool.

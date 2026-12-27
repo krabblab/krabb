@@ -234,6 +234,8 @@ pub(crate) struct Pace {
     last: tokio::time::Instant,
     expected: Option<Duration>,
     waiting: u32,
+    asked: tokio::time::Instant,
+    waited: Duration,
     streaming: bool,
     language: Option<Language>,
     activity: Activity,
@@ -257,6 +259,8 @@ impl Pace {
             last: now,
             expected: None,
             waiting: 0,
+            asked: now,
+            waited: Duration::ZERO,
             streaming: false,
             language: None,
             activity: Activity::default(),
@@ -329,11 +333,22 @@ impl Pace {
         changed
     }
 
+    /// How long the turn has waited on a person in total, the current wait included.
+    pub(crate) fn waited(&self) -> Duration {
+        if self.waiting > 0 { self.waited + self.asked.elapsed() } else { self.waited }
+    }
+
     fn hold(&mut self) {
+        if self.waiting == 0 {
+            self.asked = tokio::time::Instant::now();
+        }
+
         self.waiting = self.waiting.saturating_add(1);
     }
 
     fn resume(&mut self) {
+        self.waited = self.waited();
+        self.asked = tokio::time::Instant::now();
         self.waiting = self.waiting.saturating_sub(1);
         self.last = self.last.max(tokio::time::Instant::now());
     }
@@ -375,6 +390,38 @@ impl<'a> Waiting<'a> {
 impl Drop for Waiting<'_> {
     fn drop(&mut self) {
         self.0.send_modify(Pace::resume);
+    }
+}
+
+/// Runs WORK until DEADLINE, which moves on while the turn waits on a person, but never past END.
+/// Gives none when the time is up.
+pub(crate) async fn within<T>(
+    pace: &watch::Sender<Pace>,
+    deadline: tokio::time::Instant,
+    end: tokio::time::Instant,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    let before = pace.borrow().waited();
+    let mut changes = pace.subscribe();
+
+    tokio::pin!(work);
+
+    loop {
+        let (waiting, waited) = {
+            let pace = changes.borrow_and_update();
+
+            (pace.waiting > 0, pace.waited())
+        };
+
+        let limit = if waiting { end } else { end.min(deadline + (waited - before)) };
+
+        tokio::select! {
+            biased;
+            result = &mut work => return Some(result),
+            _ = tokio::time::sleep_until(limit) => return None,
+
+            Ok(()) = changes.changed() => {}
+        }
     }
 }
 

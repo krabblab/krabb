@@ -80,6 +80,8 @@ const SESSION_LIST_PAGE_SIZE: usize = 5;
 const PLUGIN_LIST_PAGE_SIZE: usize = 5;
 const SCHEDULE_HISTORY_PAGE_SIZE: usize = 5;
 const STREAMING_TURN_TIMEOUT: Duration = Duration::from_secs(310);
+/// How long an approval stays open when a daemon before 0.2 does not say it.
+const APPROVAL_LIFE: Duration = Duration::from_secs(300);
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
 const COMPACTION_TIMEOUT: Duration = Duration::from_secs(305);
 #[cfg(test)]
@@ -210,6 +212,8 @@ enum EngineEvent {
         id: String,
         summary: String,
         notice: String,
+        /// How long the daemon keeps it open.
+        life: Duration,
     },
     ControlNotice(String),
     /// The turn ended without an answer, for this reason, which the conversation also stores.

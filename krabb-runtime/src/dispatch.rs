@@ -768,6 +768,11 @@ pub(crate) async fn execute_tool_with_registry(
 
                 let _waiting = progress::Waiting::new(&registry.route.pace);
 
+                let expires = registry
+                    .until
+                    .unwrap_or(deadline)
+                    .min(tokio::time::Instant::now() + plugins.config.limits.approval());
+
                 let delivered = notices
                     .send(StreamNotice::Approval {
                         chat: chat.into(),
@@ -779,7 +784,7 @@ pub(crate) async fn execute_tool_with_registry(
                         approve: challenge.approve.clone(),
                         deny: challenge.deny,
                         always: (gate.is_some() && lasting).then_some(challenge.always),
-                        deadline,
+                        deadline: expires,
                     })
                     .await
                     .is_ok();
@@ -788,7 +793,22 @@ pub(crate) async fn execute_tool_with_registry(
                     approvals.lock().await.cancel(&challenge.approve);
                 }
 
-                let answer = if delivered { challenge.answer.await.ok() } else { None };
+                let mut decided = challenge.answer;
+
+                let answer = if delivered {
+                    match tokio::time::timeout_at(expires, &mut decided).await {
+                        Ok(answer) => answer.ok(),
+
+                        Err(_) => {
+                            approvals.lock().await.cancel(&challenge.approve);
+
+                            // An answer may have arrived just before the request was withdrawn.
+                            decided.try_recv().ok()
+                        }
+                    }
+                } else {
+                    None
+                };
 
                 match (answer, saved_run) {
                     (Some(approved), Some(run)) => {

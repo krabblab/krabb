@@ -1050,6 +1050,24 @@ async fn an_unanswered_approval_tells_the_model_nothing_ran() {
 }
 
 #[tokio::test]
+async fn an_approval_ends_when_its_configured_time_is_over() {
+    let mut config = Config::default();
+
+    config.limits.approval_minutes = 0;
+
+    let plugins = Plugins { config: Arc::new(config), ..Plugins::default() };
+
+    approving_channels(&plugins).await;
+
+    let approvals = Arc::new(AsyncMutex::new(approval::Gate::new().unwrap()));
+    let (notices, _events) = tokio::sync::mpsc::channel(1);
+    let text = settings_change(&plugins, "telegram", &approvals, notices).await;
+
+    assert_eq!(text, "The approval expired, so nothing ran. Ask again to retry.");
+    assert!(!approvals.lock().await.has_pending());
+}
+
+#[tokio::test]
 async fn only_an_approved_admin_command_may_elevate() {
     let root = std::env::temp_dir().join(format!(
         "krabb-elevate-{}-{}",
