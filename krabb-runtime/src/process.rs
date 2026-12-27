@@ -710,13 +710,7 @@ fn request_limit(request: &krabb_core::types::Request) -> Duration {
         return USUAL;
     };
 
-    // A call bounded to the files that a conversation may see carries the tool's own inside.
-    let (method, params) = match method.as_str() {
-        "visible" => (params["method"].as_str().unwrap_or_default(), &params["params"]),
-        method => (method, params),
-    };
-
-    match method {
+    match method.as_str() {
         "generate" => crate::TURN_LIMIT,
 
         "shell_run" => {
@@ -800,10 +794,7 @@ mod tests {
         let limit = |method: &str, params| request_limit(&Request::call(1, method, params));
         let long = serde_json::json!({"seconds": 540});
 
-        let visible = serde_json::json!({"method": "shell_run", "params": long});
-
         assert_eq!(limit("shell_run", long.clone()), Duration::from_secs(550));
-        assert_eq!(limit("visible", visible), Duration::from_secs(550));
         assert_eq!(limit("shell_run", serde_json::json!({"seconds": 5})), Duration::from_secs(120));
         assert_eq!(limit("git_run", long), Duration::from_secs(120));
     }

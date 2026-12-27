@@ -234,3 +234,45 @@ async fn command_replies_reach_clients_as_text_and_as_the_same_structured_reply(
     assert!(reply.branches[0].label.starts_with("Intelligence: "), "{reply:?}");
     assert!(result["text"].as_str().unwrap().contains("\n└─ Conversation: new conversation"));
 }
+
+#[tokio::test]
+async fn a_command_that_may_ask_a_model_says_how_long_it_may_take() {
+    let mut state = state_at("command-allowance");
+
+    state.config.limits.reply_seconds = Some(900);
+
+    let state = Arc::new(state);
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let task_state = Arc::clone(&state);
+    let task = tokio::spawn(async move { super::super::serve(listener, task_state).await });
+
+    for asks in [true, false] {
+        let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let (input, mut output) = stream.into_split();
+        let mut input = BufReader::new(input);
+
+        let params = json!({
+            "client": "tui", "session": "tui-allowance", "text": "/status", "execution": asks
+        });
+
+        jsonl::write(&mut output, &IpcRequest::call(1, "secret", "command.run", params))
+            .await
+            .unwrap();
+
+        if asks {
+            let first: IpcResponse = jsonl::read(&mut input, FRAME).await.unwrap().unwrap();
+
+            assert_eq!(first.result.unwrap()["budget"]["total_millis"], 1_200_000);
+        }
+
+        let reply: IpcResponse = jsonl::read(&mut input, FRAME).await.unwrap().unwrap();
+
+        assert_eq!(reply.result.unwrap()["handled"], true);
+    }
+
+    state.stop.signal();
+    task.await.unwrap().unwrap();
+
+    let _ = std::fs::remove_dir_all(&state.home);
+}

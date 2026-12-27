@@ -259,6 +259,20 @@ async fn handle(
         return session_command(&request, &state, &mut output).await;
     }
 
+    // Both may ask a model, which a setting can give more time than the client would wait.
+    if matches!(request.method.as_str(), "session.compact" | "command.run")
+        && request.params[krabb_core::execution::ENVELOPE] == true
+    {
+        let total = state.config.limits.turn(crate::TURN_LIMIT);
+
+        let event = json!({
+            "event": krabb_core::execution::ENVELOPE,
+            "budget": krabb_core::execution::Envelope { total_millis: total.as_millis() as u64 },
+        });
+
+        write_frame(&mut output, IpcResponse::ok(request.id, event)).await?;
+    }
+
     if request.method == "session.compact" {
         return session_compact(&request, &state, &mut output).await;
     }
