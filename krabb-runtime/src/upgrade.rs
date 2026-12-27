@@ -25,6 +25,8 @@ use crate::autoupdate::record::{self, Kind};
 
 use super::*;
 
+const BUSY_RETRIES: u32 = 40;
+const BUSY_PAUSE: std::time::Duration = std::time::Duration::from_millis(25);
 const READY: Duration = Duration::from_secs(60);
 const STOP: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(250);
@@ -1189,14 +1191,28 @@ enum Refresh {
 async fn refresh(root: &Path, krabb: &Path) -> Refresh {
     eprintln!("Checking linked and custom-source plugins for changes...");
 
-    let status = tokio::process::Command::new(krabb)
+    let mut command = tokio::process::Command::new(krabb);
+
+    command
         .args(["plugin", "update"])
         .envs(crate::home::child_variables(root))
         .stdin(std::process::Stdio::inherit())
         .stdout(std::process::Stdio::inherit())
-        .stderr(std::process::Stdio::inherit())
-        .status()
-        .await;
+        .stderr(std::process::Stdio::inherit());
+
+    let mut attempts = 0;
+
+    // The program was written a moment ago, and a process started meanwhile may still hold it open.
+    let status = loop {
+        match command.status().await {
+            Err(error) if krabb_process::busy(&error) && attempts < BUSY_RETRIES => {
+                attempts += 1;
+                tokio::time::sleep(BUSY_PAUSE).await;
+            }
+
+            status => break status,
+        }
+    };
 
     match status {
         Ok(status) if status.success() => Refresh::Done,

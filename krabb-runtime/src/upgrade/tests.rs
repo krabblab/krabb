@@ -613,6 +613,31 @@ async fn refresh_lets_the_new_host_review_plugin_updates_and_reports_failures() 
     let _ = fs::remove_dir_all(root);
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn refresh_waits_for_a_new_host_that_is_still_open_for_writing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_root("refresh-busy");
+    let script = root.join("krabb");
+
+    fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let writer = fs::OpenOptions::new().append(true).open(&script).unwrap();
+
+    let release = async {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        drop(writer);
+    };
+
+    let (refreshed, ()) = tokio::join!(refresh(&root, &script), release);
+
+    assert!(matches!(refreshed, Refresh::Done));
+
+    let _ = fs::remove_dir_all(root);
+}
+
 #[tokio::test]
 async fn recovery_points_restore_binaries_and_state_but_not_credentials() {
     let root = temp_root("snapshot");
