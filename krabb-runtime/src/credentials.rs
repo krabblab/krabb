@@ -70,19 +70,19 @@ fn remembered(
 #[cfg(not(test))]
 impl Keyring for Native {
     fn available(&self) -> bool {
-        keyring::Entry::store_status().is_ok()
+        krabb_keyring::available()
     }
 
     fn get(&self, id: &str) -> Result<Vec<u8>, Error> {
         remembered(&KEYS, id, || {
-            keyring::Entry::new("it.airscript.krabb", &format!("credentials:{id}"))
+            krabb_keyring::entry(&format!("credentials:{id}"))
                 .and_then(|entry| entry.get_secret())
                 .map_err(|_| "Credential keyring is locked, missing, or unavailable.".into())
         })
     }
 
     fn set(&self, id: &str, key: &[u8]) -> Result<(), Error> {
-        keyring::Entry::new("it.airscript.krabb", &format!("credentials:{id}"))
+        krabb_keyring::entry(&format!("credentials:{id}"))
             .and_then(|entry| entry.set_secret(key))
             .map_err(|_| {
                 "Could not save the credential key in the keyring, so unlock it and retry.".into()
@@ -94,11 +94,9 @@ impl Keyring for Native {
             return Ok(false);
         }
 
-        match keyring::Entry::new("it.airscript.krabb", name)
-            .and_then(|entry| entry.delete_credential())
-        {
+        match krabb_keyring::entry(name).and_then(|entry| entry.delete_credential()) {
             Ok(()) => Ok(true),
-            Err(keyring::Error::NoEntry) => Ok(false),
+            Err(krabb_keyring::Error::NoEntry) => Ok(false),
 
             Err(_) => {
                 Err("Could not delete the keyring entry, so unlock the keyring and retry.".into())
