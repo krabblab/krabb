@@ -45,7 +45,7 @@ class Checked(unittest.TestCase):
 
     def test_every_proven_release_is_listed_the_newest_first(self):
         code, text, proofs, asked = self.run_with(
-            ['v0.2.0-rc.2', 'v0.2.0', 'v0.10.0', 'v0.2.0-rc.10', 'v0.1.0-rc.9', 'nightly'])
+            ['v0.2.0-rc.2', 'v0.2.0', 'v0.10.0', 'v0.2.0-rc.10', 'nightly'])
 
         self.assertEqual(code, 0)
 
@@ -77,16 +77,29 @@ class Checked(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn('Krabb 0.9.0 was not built', text)
 
-        # An early one is known by its checksum, which this one does not have.
-        code, text, *_ = self.run_with(['v0.1.4'])
+        # An early one is known by its checksum, which these do not have.
+        for early in ['0.1.4', '0.1.0-rc.9']:
+            code, text, *_ = self.run_with([f'v{early}'])
 
-        self.assertEqual(code, 1)
-        self.assertIn('Krabb 0.1.4 was not built', text)
+            self.assertEqual(code, 1)
+            self.assertIn(f'Krabb {early} was not built', text)
 
         code, text, *_ = self.run_with([])
 
         self.assertEqual(code, 1)
         self.assertIn('no release to install', text)
+
+    def test_an_early_release_needs_no_proof_when_its_checksum_fits(self):
+        built = {'0.1.0-rc.9': 'f' * 64}
+
+        with mock.patch.object(checked, 'KNOWN', built), \
+                mock.patch.object(checked.plugins, 'digest', return_value='f' * 64):
+            code, text, proofs, asked = self.run_with(['v0.1.0-rc.9'])
+
+        self.assertEqual((code, text), (0, f'0.1.0-rc.9 {"f" * 64}'))
+        self.assertNotIn('krabb-v0.1.0-rc.9.sigstore.json', asked[0])
+
+        proofs.assert_not_called()
 
     def test_the_updater_knows_the_same_early_releases(self):
         text = (ROOT / 'krabb-runtime/src/releases/origin.rs').read_text()
