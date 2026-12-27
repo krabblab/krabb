@@ -613,27 +613,54 @@ async fn refresh_lets_the_new_host_review_plugin_updates_and_reports_failures() 
     let _ = fs::remove_dir_all(root);
 }
 
+/// Holds a file open for writing for a moment, as a process forked during the write does.
+#[cfg(target_os = "linux")]
+fn held(path: &Path) -> std::thread::JoinHandle<()> {
+    let writer = fs::OpenOptions::new().append(true).open(path).unwrap();
+
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        drop(writer);
+    })
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn refresh_waits_for_a_new_host_that_is_still_open_for_writing() {
+async fn every_start_of_the_new_host_waits_while_its_file_is_still_open_for_writing() {
     use std::os::unix::fs::PermissionsExt;
 
-    let root = temp_root("refresh-busy");
+    let root = temp_root("start-busy");
     let script = root.join("krabb");
 
-    fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::write(&script, "#!/bin/sh\nexit 3\n").unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let writer = fs::OpenOptions::new().append(true).open(&script).unwrap();
+    let writer = held(&script);
+    let inspected = stage::inspect(&script, &root).err().unwrap().to_string();
 
-    let release = async {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        drop(writer);
-    };
+    writer.join().unwrap();
 
-    let (refreshed, ()) = tokio::join!(refresh(&root, &script), release);
+    // It ran and failed by itself, which is not the error of a program that could not start.
 
-    assert!(matches!(refreshed, Refresh::Done));
+    assert!(inspected.contains("could not run on this system"), "{inspected}");
+
+    let writer = held(&script);
+    let refreshed = refresh(&root, &script).await;
+
+    writer.join().unwrap();
+
+    assert!(
+        matches!(&refreshed, Refresh::Failed(why) if why.contains("exited with")),
+        "the new host did not start"
+    );
+
+    let mut finish = tokio::process::Command::new(&script);
+    let writer = held(&script);
+    let status = started(|| finish.spawn()).unwrap().wait().await.unwrap();
+
+    writer.join().unwrap();
+
+    assert_eq!(status.code(), Some(3));
 
     let _ = fs::remove_dir_all(root);
 }

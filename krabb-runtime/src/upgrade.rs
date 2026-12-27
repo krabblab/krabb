@@ -26,7 +26,7 @@ use crate::autoupdate::record::{self, Kind};
 use super::*;
 
 const BUSY_RETRIES: u32 = 40;
-const BUSY_PAUSE: std::time::Duration = std::time::Duration::from_millis(25);
+const BUSY_PAUSE: Duration = Duration::from_millis(25);
 const READY: Duration = Duration::from_secs(60);
 const STOP: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(250);
@@ -1188,6 +1188,23 @@ enum Refresh {
 /// Lets the new host review and apply refreshes from linked and custom sources in the terminal.
 ///
 /// The update preview cannot show their permission changes, so the user confirms them here.
+/// Starts a program that this update wrote. A process forked while the file was being written can
+/// hold it open a moment longer, and until then the system refuses to run it.
+fn started<T>(mut start: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let mut retries = 0;
+
+    loop {
+        match start() {
+            Err(error) if krabb_process::busy(&error) && retries < BUSY_RETRIES => {
+                retries += 1;
+                std::thread::sleep(BUSY_PAUSE);
+            }
+
+            result => return result,
+        }
+    }
+}
+
 async fn refresh(root: &Path, krabb: &Path) -> Refresh {
     eprintln!("Checking linked and custom-source plugins for changes...");
 
@@ -1200,18 +1217,9 @@ async fn refresh(root: &Path, krabb: &Path) -> Refresh {
         .stdout(std::process::Stdio::inherit())
         .stderr(std::process::Stdio::inherit());
 
-    let mut attempts = 0;
-
-    // The program was written a moment ago, and a process started meanwhile may still hold it open.
-    let status = loop {
-        match command.status().await {
-            Err(error) if krabb_process::busy(&error) && attempts < BUSY_RETRIES => {
-                attempts += 1;
-                tokio::time::sleep(BUSY_PAUSE).await;
-            }
-
-            status => break status,
-        }
+    let status = match started(|| command.spawn()) {
+        Ok(mut child) => child.wait().await,
+        Err(error) => Err(error),
     };
 
     match status {
@@ -1273,7 +1281,7 @@ async fn activate(
     }
 
     if !json {
-        let status = command.status().await?;
+        let status = started(|| command.spawn())?.wait().await?;
 
         if !status.success() {
             return Err("The new version could not finish activation.".into());
@@ -1284,11 +1292,9 @@ async fn activate(
 
     // The new host reports its own failure as a JSON document; fold it into this command's
     // single error instead of printing two.
-    let output = command
-        .stdout(std::process::Stdio::inherit())
-        .stderr(std::process::Stdio::piped())
-        .output()
-        .await?;
+    command.stdout(std::process::Stdio::inherit()).stderr(std::process::Stdio::piped());
+
+    let output = started(|| command.spawn())?.wait_with_output().await?;
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     let (warnings, error) = reported(&stderr);
