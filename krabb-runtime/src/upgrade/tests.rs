@@ -654,13 +654,14 @@ async fn every_start_of_the_new_host_waits_while_its_file_is_still_open_for_writ
         "the new host did not start"
     );
 
-    let mut finish = tokio::process::Command::new(&script);
-    let writer = held(&script);
-    let status = started(|| finish.spawn()).unwrap().wait().await.unwrap();
+    for json in [false, true] {
+        let writer = held(&script);
+        let finished = hand_over(&root, &script, &root, false, json).await.unwrap_err();
 
-    writer.join().unwrap();
+        writer.join().unwrap();
 
-    assert_eq!(status.code(), Some(3));
+        assert_eq!(finished.to_string(), "The new version could not finish activation.");
+    }
 
     let _ = fs::remove_dir_all(root);
 }

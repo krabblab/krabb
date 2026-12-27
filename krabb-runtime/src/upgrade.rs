@@ -1185,9 +1185,6 @@ enum Refresh {
     Failed(String),
 }
 
-/// Lets the new host review and apply refreshes from linked and custom sources in the terminal.
-///
-/// The update preview cannot show their permission changes, so the user confirms them here.
 /// Starts a program that this update wrote. A process forked while the file was being written can
 /// hold it open a moment longer, and until then the system refuses to run it.
 fn started<T>(mut start: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
@@ -1205,6 +1202,9 @@ fn started<T>(mut start: impl FnMut() -> std::io::Result<T>) -> std::io::Result<
     }
 }
 
+/// Lets the new host review and apply refreshes from linked and custom sources in the terminal.
+///
+/// The update preview cannot show their permission changes, so the user confirms them here.
 async fn refresh(root: &Path, krabb: &Path) -> Refresh {
     eprintln!("Checking linked and custom-source plugins for changes...");
 
@@ -1268,9 +1268,20 @@ async fn activate(
     stage::swap(&binaries[0], &staged.krabb)?;
     stage::swap(&binaries[1], &staged.daemon)?;
 
-    let mut command = tokio::process::Command::new(&binaries[0]);
+    hand_over(root, &binaries[0], &staged.dir, start, json).await
+}
 
-    command.arg("update").arg("--finish").arg(&staged.dir).envs(crate::home::child_variables(root));
+/// Starts the new host, which finishes the update from its staging directory.
+async fn hand_over(
+    root: &Path,
+    krabb: &Path,
+    dir: &Path,
+    start: bool,
+    json: bool,
+) -> Result<(), PluginError> {
+    let mut command = tokio::process::Command::new(krabb);
+
+    command.arg("update").arg("--finish").arg(dir).envs(crate::home::child_variables(root));
 
     if start {
         command.arg("--start");
@@ -1291,8 +1302,9 @@ async fn activate(
     }
 
     // The new host reports its own failure as a JSON document; fold it into this command's
-    // single error instead of printing two.
-    command.stdout(std::process::Stdio::inherit()).stderr(std::process::Stdio::piped());
+    // single error instead of printing two. Whatever a later host prints would end up in front of
+    // this command's own document.
+    command.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
 
     let output = started(|| command.spawn())?.wait_with_output().await?;
 
