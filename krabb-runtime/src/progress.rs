@@ -338,6 +338,19 @@ impl Pace {
         if self.waiting > 0 { self.waited + self.asked.elapsed() } else { self.waited }
     }
 
+    /// When a tool that starts now has to end: LIMIT from now, and LIMIT from the start of the
+    /// TURN where one bounds it. The turn's own clock stood still while it waited on a person.
+    pub(crate) fn deadline(
+        &self,
+        turn: Option<tokio::time::Instant>,
+        limit: Duration,
+    ) -> tokio::time::Instant {
+        let now = tokio::time::Instant::now();
+        let begun = turn.map_or(now, |started| now.min(started + self.waited()));
+
+        begun + limit
+    }
+
     fn hold(&mut self) {
         if self.waiting == 0 {
             self.asked = tokio::time::Instant::now();

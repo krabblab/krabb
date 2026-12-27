@@ -326,6 +326,24 @@ async fn task_steps_of_different_lengths_update_rarely() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_tool_after_a_long_approval_still_has_its_time() {
+    let (pace, _keep) = watch::channel(Pace::default());
+    let started = tokio::time::Instant::now();
+
+    tokio::time::sleep(MINUTE).await;
+
+    let waiting = Waiting::new(&pace);
+
+    tokio::time::sleep(8 * MINUTE).await;
+    drop(waiting);
+
+    let now = tokio::time::Instant::now();
+
+    assert_eq!(pace.borrow().deadline(Some(started), 5 * MINUTE), now + 4 * MINUTE);
+    assert_eq!(pace.borrow().deadline(None, 5 * MINUTE), now + 5 * MINUTE);
+}
+
+#[tokio::test(start_paused = true)]
 async fn waiting_on_a_person_costs_a_tool_none_of_its_time() {
     let (pace, _keep) = watch::channel(Pace::default());
     let now = tokio::time::Instant::now();

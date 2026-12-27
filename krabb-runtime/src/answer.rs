@@ -1430,7 +1430,9 @@ pub(crate) async fn answer_with_registry(
                 registry.workspace.hold().await;
             }
 
-            let tool_deadline = operation_deadline.min(tokio::time::Instant::now() + legacy_bound);
+            let turn = (!adaptive).then_some(started);
+            let tool_deadline =
+                registry.route.pace.borrow().deadline(turn, legacy_bound).min(deadline);
 
             let output = progress::within(
                 &registry.route.pace,

@@ -36,7 +36,7 @@ impl Default for Config {
             turn_tokens: 128_000,
             attempts: 3,
             approval_minutes: 5,
-            messages: 1_000,
+            messages: krabb_core::session::MESSAGE_HISTORY_LIMIT,
             progress_seconds: 30,
             log_days: 30,
             log_mebibytes: 64,

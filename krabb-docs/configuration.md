@@ -205,6 +205,8 @@ the start with a message that names it.
 - More `steps` also use more tokens, so raise `turn_tokens` with them.
 - A lower `messages` or `log_days` deletes what is beyond it, and raising it later does not
   bring that back.
+- A low `messages` makes the model summarize a long conversation at almost every reply, which
+  uses tokens.
 - One conversation also stays within 15 MiB, whatever `messages` says.
 
 ### Time Limits
