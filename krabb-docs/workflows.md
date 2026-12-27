@@ -383,7 +383,8 @@ works the same way afterwards.
 A checksum shows that a file arrived whole. Provenance shows that Krabb's own release workflow
 built it, and from which commit. Releases after 0.1 carry it for every file, signed by GitHub.
 
-The installers at krabb.sh install only releases for which our site has checked this. From 0.2 on,
+The installers at krabb.sh install only releases for which our site has checked this. The releases
+of 0.1 are older than these proofs, so the site compares them with a fixed checksum. From 0.2 on,
 `krabb update` checks it by itself, and installs nothing else. Neither needs an account.
 When it refuses a release, it says why: there is no proof, the proof is wrong, or your clock is
 behind.

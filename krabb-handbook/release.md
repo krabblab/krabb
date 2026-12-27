@@ -174,7 +174,7 @@ its files or move its tag, so a mistake needs a new version.
   it was built, and install the newest stable one, or the one `KRABB_VERSION` names. The copies on
   `main` have an empty list and install nothing published.
 - `krabb-scripts/checked.py` makes that list. It fails, and the site with it, when a release has no
-  valid proof. Release builds the site again after it publishes, so a new version can be
+  valid proof. The releases of 0.1 are older than the proofs, so it knows them by their checksum. Release builds the site again after it publishes, so a new version can be
   installed some minutes later, and until then the installers offer the one before.
 - Installers verify checksums before activation.
 - A release's installer is frozen with it, so fix installer bugs on `main`, from where krabb.sh
