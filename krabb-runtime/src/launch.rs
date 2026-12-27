@@ -149,6 +149,7 @@ pub(crate) struct Verified {
     commands: Vec<krabb_core::types::CommandSpec>,
     image: updates::Image,
     env: Vec<(String, String)>,
+    history: usize,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -239,6 +240,7 @@ fn verify(
         commands: expected_commands,
         image,
         env,
+        history: config.limits.messages,
     })
 }
 
@@ -248,6 +250,7 @@ impl Verified {
         let mut process = self.spawn(&self.env).await?;
 
         process.image = Some(self.image);
+        process.context.history = self.history;
 
         Ok(process)
     }

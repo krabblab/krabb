@@ -92,7 +92,7 @@ pub(crate) async fn generate_at(
         message.content = quote(std::mem::take(&mut message.content), &reply);
     }
 
-    let mut messages = vec![charter("cli")];
+    let mut messages = vec![charter("cli", &config)];
 
     messages.extend(context_at("cli", &root.join("data/system")));
     messages.push(message);

@@ -92,6 +92,7 @@ mod isolation;
 mod krabbfile;
 mod launch;
 mod lifecycle;
+mod limits;
 mod listing;
 mod live;
 mod locks;
@@ -314,9 +315,8 @@ pub(crate) fn hex_digest(bytes: impl AsRef<[u8]>) -> String {
     encoded
 }
 
-const TOOL_STEPS: usize = 8;
-
 const CLI_LIST_PAGE_SIZE: usize = 5;
+
 const SCHEDULE_HISTORY_PAGE_SIZE: usize = 5;
 const SCHEDULE_HISTORY_LINE_LIMIT: usize = 64 * 1024;
 
@@ -336,7 +336,6 @@ const PREVIEW_LINE_BYTES: usize = 240;
 const PREVIEW_ESCAPE_BYTES: usize = 6;
 const APPROVAL_TEXT_LIMIT: usize = 2_000;
 const TURN_LIMIT: std::time::Duration = krabb_core::plugin::TURN_LIMIT;
-const TOKEN_LIMIT: u64 = 128_000;
 const ARCHIVE_LIMIT: u64 = 64 * 1024 * 1024;
 const ARCHIVE_EXPANDED: u64 = 256 * 1024 * 1024;
 const ARCHIVE_FILES: usize = 10_000;
@@ -714,6 +713,10 @@ pub(crate) struct Config {
     operations: operations::Config,
     #[serde(default, skip_serializing_if = "concurrency::Config::is_default")]
     concurrency: concurrency::Config,
+    #[serde(default, skip_serializing_if = "limits::Config::is_default")]
+    limits: limits::Config,
+    #[serde(default, skip_serializing_if = "limits::Prompts::is_default")]
+    prompts: limits::Prompts,
     #[serde(default)]
     channels: BTreeMap<String, ChannelConfig>,
     #[serde(default)]
@@ -750,6 +753,8 @@ impl Default for Config {
             inference: inference::Config::default(),
             operations: operations::Config::default(),
             concurrency: concurrency::Config::default(),
+            limits: limits::Config::default(),
+            prompts: limits::Prompts::default(),
             channels: BTreeMap::new(),
             visibility: Vec::new(),
             clients: BTreeMap::new(),

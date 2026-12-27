@@ -536,7 +536,7 @@ async fn execute(
         history.into_iter().chain([user]).collect()
     };
 
-    let mut messages = turn_messages(&task.id, &context.home, history);
+    let mut messages = turn_messages(&task.id, &context.config, &context.home, history);
 
     super::input::bound(&mut messages, task.request.as_deref());
 
@@ -548,7 +548,7 @@ async fn execute(
                 session: task.id.clone(),
                 role: Role::System,
                 sender: None,
-                content: vec![Content::Text { text: TASK_PROMPT.into() }],
+                content: vec![Content::Text { text: context.config.prompts.tasks(TASK_PROMPT) }],
             },
         );
     }

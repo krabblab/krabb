@@ -361,6 +361,7 @@ pub(crate) async fn answer_with_registry(
         } else {
             progress::setting(&plugins.config, channel)
         },
+        plugins.config.limits.progress(),
     ));
 
     if let Some(run) = &registry.run {
@@ -714,9 +715,10 @@ pub(crate) async fn answer_with_registry(
             .sum::<usize>()
             > 16 * 1024;
 
+    let bounds = &plugins.config.limits;
     let mut mistakes = 0;
 
-    for step in 0..=TOOL_STEPS {
+    for step in 0..=bounds.steps {
         if progress::offered(&registry.route.pace.borrow(), *kind.borrow())
             && !specs.iter().any(|spec| spec.name == progress::NAME)
         {
@@ -1264,7 +1266,7 @@ pub(crate) async fn answer_with_registry(
 
         tokens = tokens.saturating_add(parsed.output.unwrap_or_default());
 
-        if tokens > TOKEN_LIMIT {
+        if tokens > bounds.turn_tokens {
             return Err(krabb_core::failure::Failure::new(krabb_core::failure::Kind::Unknown)
                 .error("The turn exceeded its token limit.")
                 .into());
@@ -1279,7 +1281,7 @@ pub(crate) async fn answer_with_registry(
                 return Err(error.clone().into());
             }
 
-            if step == TOOL_STEPS {
+            if step == bounds.steps {
                 return Err(krabb_core::failure::Failure::new(krabb_core::failure::Kind::Unknown)
                     .error("The background step needs a completion checkpoint.")
                     .into());
@@ -1320,7 +1322,7 @@ pub(crate) async fn answer_with_registry(
             return Ok(parsed);
         }
 
-        if step == TOOL_STEPS {
+        if step == bounds.steps {
             return Err("The turn exceeded the tool step limit.".into());
         }
 

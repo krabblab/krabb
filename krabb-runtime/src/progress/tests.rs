@@ -1,13 +1,14 @@
 use super::*;
 
 const SECOND: Duration = Duration::from_secs(1);
+const FIRST: Duration = Duration::from_secs(30);
 const MINUTE: Duration = Duration::from_secs(60);
 
 fn route(kind: routing::Kind, updates: Updates) -> routing::State {
     let route = routing::State::default();
 
     route.kind.send_replace(kind);
-    route.pace.send_replace(Pace::new(updates));
+    route.pace.send_replace(Pace::new(updates, FIRST));
     route
 }
 
@@ -36,22 +37,32 @@ async fn run(route: &routing::State, length: Duration) -> Vec<String> {
 fn quiet_turns_update_after_thirty_seconds_then_every_minute_and_frequent_ones_twice_as_often() {
     let thoughtful = routing::Kind::Thoughtful;
 
-    assert_eq!(gap(thoughtful, Updates::Quiet, 0, Duration::ZERO, None), Some(30 * SECOND));
-    assert_eq!(gap(thoughtful, Updates::Quiet, 1, Duration::ZERO, None), Some(30 * SECOND));
-    assert_eq!(gap(thoughtful, Updates::Quiet, 2, 30 * SECOND, None), Some(MINUTE));
-    assert_eq!(gap(thoughtful, Updates::Frequent, 1, Duration::ZERO, None), Some(15 * SECOND));
-    assert_eq!(gap(thoughtful, Updates::Frequent, 2, MINUTE, None), Some(30 * SECOND));
+    assert_eq!(gap(thoughtful, Updates::Quiet, 0, Duration::ZERO, None, FIRST), Some(30 * SECOND));
+    assert_eq!(gap(thoughtful, Updates::Quiet, 1, Duration::ZERO, None, FIRST), Some(30 * SECOND));
+    assert_eq!(gap(thoughtful, Updates::Quiet, 2, 30 * SECOND, None, FIRST), Some(MINUTE));
 
-    assert_eq!(gap(thoughtful, Updates::Off, 0, Duration::ZERO, None), None);
-    assert_eq!(gap(routing::Kind::Fast, Updates::Frequent, 0, Duration::ZERO, None), None);
-    assert_eq!(gap(thoughtful, Updates::Quiet, CAP, Duration::ZERO, None), None);
-    assert_eq!(gap(thoughtful, Updates::Quiet, 2, 20 * MINUTE, None), Some(2 * MINUTE));
+    assert_eq!(
+        gap(thoughtful, Updates::Frequent, 1, Duration::ZERO, None, FIRST),
+        Some(15 * SECOND)
+    );
+
+    assert_eq!(gap(thoughtful, Updates::Frequent, 2, MINUTE, None, FIRST), Some(30 * SECOND));
+
+    assert_eq!(
+        gap(thoughtful, Updates::Quiet, 2, Duration::ZERO, None, 3 * MINUTE),
+        Some(6 * MINUTE)
+    );
+
+    assert_eq!(gap(thoughtful, Updates::Off, 0, Duration::ZERO, None, FIRST), None);
+    assert_eq!(gap(routing::Kind::Fast, Updates::Frequent, 0, Duration::ZERO, None, FIRST), None);
+    assert_eq!(gap(thoughtful, Updates::Quiet, CAP, Duration::ZERO, None, FIRST), None);
+    assert_eq!(gap(thoughtful, Updates::Quiet, 2, 20 * MINUTE, None, FIRST), Some(2 * MINUTE));
 }
 
 #[test]
 fn tasks_update_by_a_tenth_of_their_expected_length_and_never_within_two_minutes() {
     let task = routing::Kind::Background;
-    let quiet = |sent, elapsed, expected| gap(task, Updates::Quiet, sent, elapsed, expected);
+    let quiet = |sent, elapsed, expected| gap(task, Updates::Quiet, sent, elapsed, expected, FIRST);
 
     assert_eq!(quiet(0, Duration::ZERO, None), Some(3 * MINUTE));
     assert_eq!(quiet(1, 3 * MINUTE, None), Some(3 * MINUTE));
@@ -63,15 +74,15 @@ fn tasks_update_by_a_tenth_of_their_expected_length_and_never_within_two_minutes
     assert_eq!(quiet(2, 120 * MINUTE, Some(60 * MINUTE)), Some(12 * MINUTE));
     assert!(quiet(2, 240 * MINUTE, Some(60 * MINUTE)) > quiet(2, 120 * MINUTE, Some(60 * MINUTE)));
 
-    assert_eq!(gap(task, Updates::Frequent, 1, MINUTE, Some(10 * MINUTE)), Some(2 * MINUTE));
-    assert_eq!(gap(task, Updates::Frequent, 1, MINUTE, Some(60 * MINUTE)), Some(3 * MINUTE));
-    assert_eq!(gap(task, Updates::Off, 1, MINUTE, Some(60 * MINUTE)), None);
+    assert_eq!(gap(task, Updates::Frequent, 1, MINUTE, Some(10 * MINUTE), FIRST), Some(2 * MINUTE));
+    assert_eq!(gap(task, Updates::Frequent, 1, MINUTE, Some(60 * MINUTE), FIRST), Some(3 * MINUTE));
+    assert_eq!(gap(task, Updates::Off, 1, MINUTE, Some(60 * MINUTE), FIRST), None);
     assert_eq!(quiet(CAP, MINUTE, None), None);
 }
 
 #[test]
 fn host_lines_count_tool_activity_in_the_known_language() {
-    let mut pace = Pace::new(Updates::Quiet);
+    let mut pace = Pace::new(Updates::Quiet, FIRST);
 
     assert_eq!(pace.line(), "Still working.");
 
@@ -148,12 +159,12 @@ fn milestones_are_one_short_line() {
 
 #[test]
 fn the_tool_is_offered_only_on_thoughtful_turns_and_task_steps_with_updates_on() {
-    let quiet = Pace::new(Updates::Quiet);
+    let quiet = Pace::new(Updates::Quiet, FIRST);
 
     assert!(offered(&quiet, routing::Kind::Thoughtful));
     assert!(offered(&quiet, routing::Kind::Background));
     assert!(!offered(&quiet, routing::Kind::Fast));
-    assert!(!offered(&Pace::new(Updates::Off), routing::Kind::Thoughtful));
+    assert!(!offered(&Pace::new(Updates::Off, FIRST), routing::Kind::Thoughtful));
     assert!(offered(&Pace::default(), routing::Kind::Background));
 }
 

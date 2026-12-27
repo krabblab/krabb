@@ -11,10 +11,10 @@ const LANGUAGE_LIMIT: usize = 35;
 /// The routing acknowledgement counts as the first update, but the first line about the work
 /// itself still comes after the shorter first silence.
 const ACKNOWLEDGED: u32 = 1;
-const THOUGHTFUL_FIRST: Duration = Duration::from_secs(30);
-const THOUGHTFUL_NEXT: Duration = Duration::from_secs(60);
-const TASK_FIRST: Duration = Duration::from_secs(3 * 60);
-const TASK_FLOOR: Duration = Duration::from_secs(2 * 60);
+/// The silences after the first one, as multiples of it.
+const THOUGHTFUL_NEXT: u32 = 2;
+const TASK_FIRST: u32 = 6;
+const TASK_FLOOR: u32 = 4;
 /// The step length assumed for a task when no estimate is known.
 const TASK_EXPECTED: Duration = Duration::from_secs(30 * 60);
 /// The share of the expected duration between task updates.
@@ -46,13 +46,14 @@ pub(crate) fn setting(config: &Config, channel: &str) -> Updates {
 /// The silence before the next update, or none when no further update may follow.
 ///
 /// `elapsed` is the work time when the silence starts, so work running past its estimate
-/// waits longer between updates.
+/// waits longer between updates. `first` is the silence before the first one in a turn.
 pub(crate) fn gap(
     kind: routing::Kind,
     updates: Updates,
     sent: u32,
     elapsed: Duration,
     expected: Option<Duration>,
+    first: Duration,
 ) -> Option<Duration> {
     let scale = match updates {
         _ if sent >= CAP => return None,
@@ -63,14 +64,17 @@ pub(crate) fn gap(
 
     match kind {
         routing::Kind::Fast => None,
-        routing::Kind::Thoughtful if sent <= ACKNOWLEDGED => Some(THOUGHTFUL_FIRST / scale),
-        routing::Kind::Thoughtful => Some(THOUGHTFUL_NEXT.max(share(expected, elapsed)) / scale),
+        routing::Kind::Thoughtful if sent <= ACKNOWLEDGED => Some(first / scale),
+
+        routing::Kind::Thoughtful => {
+            Some((first * THOUGHTFUL_NEXT).max(share(expected, elapsed)) / scale)
+        }
 
         routing::Kind::Background => {
             let gap = share(expected.or(Some(TASK_EXPECTED)), elapsed);
-            let gap = if sent == 0 { gap.max(TASK_FIRST) } else { gap };
+            let gap = if sent == 0 { gap.max(first * TASK_FIRST) } else { gap };
 
-            Some((gap / scale).max(TASK_FLOOR))
+            Some((gap / scale).max(first * TASK_FLOOR))
         }
     }
 }
@@ -224,6 +228,7 @@ impl Activity {
 #[derive(Clone, Debug)]
 pub(crate) struct Pace {
     updates: Updates,
+    first: Duration,
     sent: u32,
     started: tokio::time::Instant,
     last: tokio::time::Instant,
@@ -236,16 +241,17 @@ pub(crate) struct Pace {
 
 impl Default for Pace {
     fn default() -> Self {
-        Self::new(Updates::default())
+        Self::new(Updates::default(), crate::limits::Config::default().progress())
     }
 }
 
 impl Pace {
-    pub(crate) fn new(updates: Updates) -> Self {
+    pub(crate) fn new(updates: Updates, first: Duration) -> Self {
         let now = tokio::time::Instant::now();
 
         Self {
             updates,
+            first,
             sent: 0,
             started: now,
             last: now,
@@ -258,7 +264,7 @@ impl Pace {
     }
 
     fn gap(&self, kind: routing::Kind) -> Option<Duration> {
-        gap(kind, self.updates, self.sent, self.last - self.started, self.expected)
+        gap(kind, self.updates, self.sent, self.last - self.started, self.expected, self.first)
     }
 
     /// When the host should speak if nothing else is said, or none while waiting on a person

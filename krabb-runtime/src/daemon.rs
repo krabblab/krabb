@@ -117,7 +117,6 @@ pub(crate) async fn serve_inner(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     init_at(root)?;
     let _daemon_lock = daemon_lock(root).map_err(phase("Opening the state"))?;
-    storage::retain(root).map_err(phase("Checking storage"))?;
     recover_plugins(root).map_err(phase("Recovering plugins"))?;
 
     for name in ["run/ipc.token", "run/ipc.port", "ipc.token", "ipc.port"] {
@@ -129,9 +128,12 @@ pub(crate) async fn serve_inner(
         .validate()
         .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { error.into() })?;
 
+    storage::retain(root, &config.limits).map_err(phase("Checking storage"))?;
     updates(root, &config.updates.plugins)?;
 
     let mut loaded = sessions_at(root)?;
+
+    loaded.limits = config.limits.clone();
 
     // A scheduler uninstalled while the daemon was stopped leaves runs no one will accept; they
     // end here, before the worker could resume them.
@@ -232,7 +234,8 @@ pub(crate) async fn serve_inner(
         model.to_owned(),
     ));
 
-    let storage_task = tokio::spawn(storage::maintain(root.to_owned(), Arc::clone(&stop)));
+    let storage_task =
+        tokio::spawn(storage::maintain(root.to_owned(), config.limits.clone(), Arc::clone(&stop)));
 
     let update_task = tokio::spawn(crate::autoupdate::run_loop(
         root.to_owned(),

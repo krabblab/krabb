@@ -188,7 +188,7 @@ impl Store {
 
             if let Some(journal) = store.sessions.get_mut(&run.id) {
                 journal.messages.push(message);
-                compact_messages(&mut journal.messages);
+                compact_messages(&mut journal.messages, store.limits.messages);
             }
         })
     }

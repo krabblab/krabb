@@ -53,7 +53,7 @@ impl Store {
             journal.compacted_context = None;
             journal.compacted_through = None;
             journal.context_usage = None;
-            compact_messages(&mut journal.messages);
+            compact_messages(&mut journal.messages, store.limits.messages);
         })
     }
 
@@ -94,7 +94,7 @@ impl Store {
                 session.compacted_context = None;
                 session.compacted_through = None;
                 session.context_usage = None;
-                compact_messages(&mut session.messages);
+                compact_messages(&mut session.messages, store.limits.messages);
             })?;
         }
 
@@ -136,7 +136,7 @@ impl Store {
                     journal.messages = history;
                     journal.context_usage = None;
 
-                    compact_messages(&mut journal.messages);
+                    compact_messages(&mut journal.messages, store.limits.messages);
                 }
 
                 journal.reference = None;
