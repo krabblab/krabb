@@ -33,7 +33,7 @@ async fn main() -> std::process::ExitCode {
 async fn plugin_main() -> krabb_core::Result<()> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(120))
+        .timeout(krabb_core::limits::reply_time(Duration::from_secs(120)))
         .build()
         .map_err(|error| {
             krabb_core::Error::Denied(format!("OpenRouter client failed: {error}."))

@@ -704,10 +704,22 @@ impl Process {
 }
 
 fn request_limit(request: &krabb_core::types::Request) -> Duration {
-    if matches!(request, krabb_core::types::Request::Call { method, .. } if method == "generate") {
-        crate::TURN_LIMIT
-    } else {
-        Duration::from_secs(120)
+    const USUAL: Duration = Duration::from_secs(120);
+    /// For the plugin to stop the command and answer, before the host restarts it.
+    const GRACE: Duration = Duration::from_secs(10);
+
+    match request {
+        krabb_core::types::Request::Call { method, .. } if method == "generate" => {
+            crate::TURN_LIMIT
+        }
+
+        krabb_core::types::Request::Call { method, params, .. } if method == "shell_run" => {
+            let command = params[krabb_core::limits::SHELL_SECONDS].as_u64().unwrap_or(0);
+
+            USUAL.max(Duration::from_secs(command) + GRACE)
+        }
+
+        _ => USUAL,
     }
 }
 
@@ -776,6 +788,16 @@ mod tests {
     use super::*;
     use krabb_core::types::Request;
     use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn the_host_outwaits_the_command_it_asked_for() {
+        let limit = |method: &str, params| request_limit(&Request::call(1, method, params));
+        let long = serde_json::json!({"seconds": 540});
+
+        assert_eq!(limit("shell_run", long.clone()), Duration::from_secs(550));
+        assert_eq!(limit("shell_run", serde_json::json!({"seconds": 5})), Duration::from_secs(120));
+        assert_eq!(limit("git_run", long), Duration::from_secs(120));
+    }
 
     const EXECUTION: &str = r#"
 import json, sys

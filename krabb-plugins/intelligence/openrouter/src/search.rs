@@ -55,7 +55,7 @@ pub(super) async fn endpoints(
             output: endpoint["max_completion_tokens"]
                 .as_u64()
                 .unwrap_or(4096)
-                .min(4096)
+                .min(krabb_core::limits::reply_tokens())
                 .min(tokens / 2),
         };
 

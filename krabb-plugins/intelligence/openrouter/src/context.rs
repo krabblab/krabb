@@ -50,7 +50,8 @@ fn metadata(body: &Value) -> krabb_core::Result<Profile> {
     })?;
     let tokens = tokens.min(body["top_provider"]["context_length"].as_u64().unwrap_or(tokens));
     let output = body["top_provider"]["max_completion_tokens"].as_u64().unwrap_or(4096);
-    let window = Window { tokens, output: output.min(4096).min(tokens / 2) };
+    let window =
+        Window { tokens, output: output.min(krabb_core::limits::reply_tokens()).min(tokens / 2) };
 
     window.input()?;
     Ok(Profile { execution: None, window: Some(window), compact: false, search: false })

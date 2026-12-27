@@ -194,7 +194,15 @@ impl Server {
     ) -> krabb_core::Result<String> {
         let interval = Duration::from_millis(500);
 
-        self.turn_with_interval(thread, turn, allowed, emitter, interval, TURN_TIMEOUT).await
+        self.turn_with_interval(
+            thread,
+            turn,
+            allowed,
+            emitter,
+            interval,
+            krabb_core::limits::reply_time(TURN_TIMEOUT),
+        )
+        .await
     }
 
     /// Runs one turn within LIMIT, not counting the time host tool calls wait, since those

@@ -1092,6 +1092,19 @@ pub(crate) async fn execute_tool_with_registry(
         values.insert(access::ELEVATE.into(), serde_json::Value::Bool(true));
     }
 
+    // Written after the approval, over whatever the model may have put there.
+    if name == "shell_run"
+        && registry.owners.get(name).is_some_and(|owner| owner == "tools")
+        && let Some(values) = args.as_object_mut()
+    {
+        let task = registry.execution == state::SessionKind::Task;
+
+        values.insert(
+            krabb_core::limits::SHELL_SECONDS.into(),
+            plugins.config.limits.shell(task).into(),
+        );
+    }
+
     tool_with_registry(
         plugins,
         registry,

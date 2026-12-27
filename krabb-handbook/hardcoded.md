@@ -45,10 +45,6 @@ The rows below marked **Setting** or **Bounded**, in the order they would help m
 
 | Candidate | Now | Suggested Range | Who Asks For It |
 | --- | --- | --- | --- |
-| Length and time of a model reply | 4,096 tokens, 120 seconds on most routes | 256 to 32,768 tokens, 30 seconds to 1 hour | Owners of slow models, and anyone whose long answers are cut. |
-| Shell command time | 120 seconds | 5 seconds to 4 minutes in a reply, 9 in a task | Builds and test suites. More needs a longer tool bound too. |
-| Browser sessions and idle time | 2, 10 minutes | 1 to 8, 1 to 60 minutes | Homes with several people, and small boards. |
-| Computer session idle time | 10 minutes | 1 to 60 minutes | The same. |
 | Attachment size | 4 MiB | 1 to 5 MiB, and more only once files travel outside the protocol frame | Photos and voice notes from recent phones. |
 | Media cache per channel | 64 MiB, 256 files, 24 hours | 16 MiB to 1 GiB | Small disks, and busy groups. |
 
@@ -106,8 +102,8 @@ The rows below marked **Setting** or **Bounded**, in the order they would help m
 | --- | --- | --- | --- | --- |
 | Default models | One for each provider | Setting, exists | `model` and each provider's variable replace them. | `intelligence/*/src/model.rs` |
 | Tokens in one turn, all steps together | 128,000 | Setting, exists | `limits.turn_tokens`, 16,000 to 1,024,000. Stops a runaway turn. | `limits.rs` |
-| One model request | 120 seconds, Codex 115, Ollama 300, local 600 | Bounded | Slow models and long replies need more, and `inference.max_seconds` does not raise it. | `intelligence/*/src/main.rs`, `intelligence/codex/src/codex.rs` `TURN_TIMEOUT` |
-| Longest model reply | 4,096 tokens on most routes | Bounded | Long answers are cut, and longer ones cost more. | `intelligence/*/src/model.rs`, `intelligence/anthropic/src/context.rs` |
+| One model request | 120 seconds, Codex 115, Ollama 300, local 600 | Setting, exists | `limits.reply_seconds`, 30 to 3,600. Ollama agrees its waits with the host instead. | `krabb-core/src/limits.rs` `reply_time` |
+| Longest model reply | 4,096 tokens on most routes | Setting, exists | `limits.reply_tokens`, 256 to 32,768. Longer replies cost more. | `krabb-core/src/limits.rs` `reply_tokens` |
 | Context of a local server that reports none | 4,096 tokens | Setting, exists | `KRABB_LOCAL_CONTEXT_LENGTH` and `KRABB_OLLAMA_CONTEXT_LENGTH`. | `intelligence/local/src/server.rs` `FALLBACK_CONTEXT` |
 | Turns kept whole when compacting | 2 | Fixed | The person must still see what they last asked. | `ipc.rs` `COMPACT_RETAIN_TURNS` |
 | Wait for a short reply | 60 seconds at first | Fixed | Learned waits replace it once a model was timed. | `routing.rs` `FAST_LIMIT` |
@@ -160,14 +156,14 @@ The rows below marked **Setting** or **Bounded**, in the order they would help m
 
 | Behavior | Now | Class | Why | Code |
 | --- | --- | --- | --- | --- |
-| One shell command | 120 seconds | Bounded | Builds and tests take longer. The range must stay inside the turn or step it runs in. | `tools/src/main.rs` `COMMAND_LIMIT` |
+| One shell command | 110 seconds | Setting, exists | `limits.shell_seconds`, 5 to 540, and at most 240 in a reply. It has to end before the turn or step that runs it. | `limits.rs` `REPLY_SHELL`, `TASK_SHELL` |
 | Container for shell commands | 1 GiB of memory, 2 CPUs, 128 processes, 64 MiB of `/tmp` | Bounded | Builds need more. | `tools/src/shell.rs` |
 | Output of a command | 2 MiB | Fixed | Bounded by the protocol frame. The model sees less. | `tools/src/main.rs` `OUTPUT_LIMIT` |
 | One search | 10 seconds, 10,000 files, 256 MiB, 64 levels | Fixed | A search that needs more needs a narrower folder. | `tools/src/main.rs` `SEARCH_TIME`, `SEARCH_FILES`, `SEARCH_BYTES`, `SEARCH_DEPTH` |
 | Reading a web page | 15 seconds, 2 MiB, 3 redirects | Fixed | Protects against pages that never end. | `tools/src/main.rs` `FETCH_TIME`, `FETCH_BODY_LIMIT`, `FETCH_REDIRECT_LIMIT` |
 | Text kept of a web page | 48 KiB | Bounded | Large windows have room for more. | `tools/src/main.rs` `FETCH_TEXT_LIMIT` |
-| Browser sessions at once | 2 | Bounded | Each one runs a browser, so memory decides. | `browser/src/main.rs` `SESSION_LIMIT` |
-| Idle browser and computer sessions | 10 minutes | Bounded | Memory against starting again. | `browser/src/main.rs` `SESSION_IDLE`, `computer/src/main.rs` `SESSION_IDLE` |
+| Browser sessions at once | 2 | Setting, exists | `limits.browser_sessions`, 1 to 8. Each one runs a browser, so memory decides. | `limits.rs` |
+| Idle browser and computer sessions | 10 minutes | Setting, exists | `limits.idle_minutes`, 1 to 60. | `limits.rs` |
 | Screen of the isolated display | 1280 by 720 | Setting | Some applications need more room. Larger pictures cost more tokens. | `computer/src/main.rs` `SCREEN` |
 | One transcription | 120 seconds | Bounded | Slow boards and long voice notes. | `whisper/src/main.rs` `COMMAND_LIMIT` |
 

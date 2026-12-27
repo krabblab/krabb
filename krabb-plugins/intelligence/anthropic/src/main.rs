@@ -29,7 +29,7 @@ async fn main() -> std::process::ExitCode {
 async fn plugin_main() -> krabb_core::Result<()> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(120))
+        .timeout(krabb_core::limits::reply_time(Duration::from_secs(120)))
         .build()
         .map_err(|error| krabb_core::Error::Denied(format!("Anthropic client failed: {error}.")))?;
 
@@ -184,7 +184,7 @@ fn request_body(input: &ModelRequest, stream: bool) -> krabb_core::Result<serde_
 
     let mut body = json!({
         "model": model::resolve(&input.model),
-        "max_tokens": input.generation.map_or(4096, |value| value.output),
+        "max_tokens": input.generation.map_or_else(krabb_core::limits::reply_tokens, |value| value.output),
         "system": system, "messages": messages, "tools": tools(input), "stream": stream,
     });
 

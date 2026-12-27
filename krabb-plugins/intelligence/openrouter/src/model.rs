@@ -14,7 +14,7 @@ pub(super) fn resolve(model: &str, configured: Option<&str>) -> String {
 pub(super) fn configure(body: &mut serde_json::Value) {
     if body["model"] == DEFAULT {
         body["reasoning"] = serde_json::json!({"enabled": false});
-        body["max_tokens"] = 4096.into();
+        body["max_tokens"] = krabb_core::limits::reply_tokens().into();
     }
 }
 

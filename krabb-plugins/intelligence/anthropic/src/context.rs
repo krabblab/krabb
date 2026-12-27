@@ -41,7 +41,8 @@ fn metadata(body: &Value) -> krabb_core::Result<Profile> {
         krabb_core::Error::Protocol("Anthropic model metadata omitted its input limit.".into())
     })?;
     let maximum = body["max_tokens"].as_u64().unwrap_or(4096);
-    let window = Window { tokens, output: maximum.min(4096).min(tokens / 2) };
+    let window =
+        Window { tokens, output: maximum.min(krabb_core::limits::reply_tokens()).min(tokens / 2) };
     window.input()?;
 
     Ok(Profile {

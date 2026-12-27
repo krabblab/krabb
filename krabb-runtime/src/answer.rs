@@ -859,7 +859,7 @@ pub(crate) async fn answer_with_registry(
                 &provider.hello.id,
                 model,
                 &profile,
-                fixed,
+                plugins.config.limits.reply(fixed),
                 ceiling,
                 unattended,
             )

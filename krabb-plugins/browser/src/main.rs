@@ -27,7 +27,20 @@ use tokio::{
 
 const SESSION_LIMIT: usize = 2;
 const SESSION_IDLE: Duration = Duration::from_secs(600);
+
+fn session_limit() -> usize {
+    krabb_core::limits::set(krabb_core::limits::BROWSER_SESSIONS)
+        .and_then(|most| most.try_into().ok())
+        .unwrap_or(SESSION_LIMIT)
+}
+
+fn session_idle() -> Duration {
+    krabb_core::limits::set(krabb_core::limits::IDLE_MINUTES)
+        .map_or(SESSION_IDLE, |minutes| Duration::from_secs(minutes * 60))
+}
+
 const SESSION_REAPER: Duration = Duration::from_secs(30);
+
 const WORKER_TIME: Duration = Duration::from_secs(30);
 
 /// Windows gives the main thread 1 MiB of stack, which the plugin's futures outgrow, so they
@@ -461,7 +474,7 @@ async fn open(state: &mut BrowserState, owner: &str) -> krabb_core::Result<Value
     // A full browser gives up OWNER's least recently used session, and only once the new one is
     // open: a model that opened a session and forgot it would otherwise lock itself out until
     // the idle timeout. Another conversation's sessions are never closed for it.
-    let replaced = if state.sessions.len() >= SESSION_LIMIT {
+    let replaced = if state.sessions.len() >= session_limit() {
         Some(oldest_owned(&state.sessions, owner).ok_or_else(|| denied(FULL))?)
     } else {
         None
@@ -548,7 +561,7 @@ async fn expire_sessions(state: &mut BrowserState) -> krabb_core::Result<()> {
         .sessions
         .iter()
         .filter_map(|(id, session)| {
-            (session.last_used.elapsed() >= SESSION_IDLE).then_some(id.clone())
+            (session.last_used.elapsed() >= session_idle()).then_some(id.clone())
         })
         .collect::<Vec<_>>();
 

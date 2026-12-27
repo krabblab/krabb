@@ -175,7 +175,9 @@ pub(crate) async fn model_at(
             model_request(2, &model, &messages, &[], Some(&workspace), protocol)?
         };
 
-        let response = process.call(request).await?;
+        let limit = config.limits.reply(TURN_LIMIT);
+        let response =
+            process.call_stream_timeout_async(request, limit, |_| async { Ok(()) }).await?;
         let value = response.result.ok_or_else(|| {
             response
                 .error
