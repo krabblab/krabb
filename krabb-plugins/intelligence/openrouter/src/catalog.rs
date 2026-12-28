@@ -1,4 +1,4 @@
-//! The models of OpenRouter that Krabb can work with, the most used first.
+//! The models of OpenRouter that Krabb can work with, the newest first.
 //! <https://openrouter.ai/docs/guides/overview/models>
 
 use krabb_http::models::{Model, Page};
@@ -21,7 +21,7 @@ pub(super) async fn list(
             .query(&[
                 ("output_modalities", "text"),
                 ("supported_parameters", "tools"),
-                ("sort", "most-popular"),
+                ("sort", "newest"),
                 ("limit", &limit),
                 ("offset", offset.unwrap_or("0")),
             ])
@@ -75,6 +75,7 @@ mod tests {
         let requests = server.await.unwrap();
 
         assert!(requests[0].headers.contains("supported_parameters=tools"));
+        assert!(requests[0].headers.contains("sort=newest"));
         assert!(requests[0].headers.contains("&offset=0 "));
         assert!(requests[1].headers.contains("&offset=200 "));
     }
