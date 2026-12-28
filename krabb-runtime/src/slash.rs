@@ -1104,14 +1104,17 @@ async fn models(host: &Host<'_>, part: &str) -> Result<String, PluginError> {
         ))
         .await?;
 
-    let text = match (response.result, response.error) {
-        (Some(value), None) => value["text"].as_str().map(str::to_owned),
-        _ => None,
-    };
+    if let Some(error) = response.error {
+        let reason = clip(crate::sentence(error.message), 400);
 
-    Ok(text.map_or_else(
+        return Ok(format!("{reason}\nSend /model <name> to switch without the list."));
+    }
+
+    let value = response.result.unwrap_or_default();
+
+    Ok(value["text"].as_str().map_or_else(
         || "The model list is unavailable right now.".into(),
-        |text| narrowed(&text, part, LIST_LIMIT),
+        |text| narrowed(text, part, LIST_LIMIT),
     ))
 }
 

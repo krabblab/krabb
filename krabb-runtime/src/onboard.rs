@@ -156,6 +156,8 @@ const MODEL: &str = "Model names are one line of 1–256 visible characters with
 /// How long a provider may take to list its models before setup asks for a name instead.
 const LISTING: std::time::Duration = std::time::Duration::from_secs(30);
 
+const SLOW: &str = "The provider took too long to list its models.";
+
 /// Runs `krabb init`: the reset or plain home creation as before, or the guided steps.
 pub(crate) async fn run(args: InitArgs, json: bool) -> Result<(), Error> {
     let interactive = !json && crate::agent::interactive();
@@ -780,7 +782,16 @@ impl Guide {
         self.note(&format!("Looking up the {provider} models."));
         self.spaced = true;
 
-        let models = listed(&self.root, config, provider).await;
+        let models = match listed(&self.root, config, provider).await {
+            Ok(models) => models,
+
+            Err(reason) => {
+                self.note(&reason);
+                self.spaced = true;
+                Vec::new()
+            }
+        };
+
         let mut heading = None;
 
         if !models.is_empty() {
@@ -1653,34 +1664,42 @@ fn usable(name: &str) -> bool {
     crate::selection::validate(None, Some(name)).is_ok() && !name.contains(char::is_whitespace)
 }
 
-/// Model ids PROVIDER lists through its `models` command, or none when it cannot list them.
+/// Model ids PROVIDER lists through its `models` command, none when it has no such command, or why they
+/// cannot be read.
 /// A running daemon answers with the copy it already runs; otherwise the plugin starts briefly.
-async fn listed(root: &Path, config: &crate::Config, provider: &str) -> Vec<String> {
+async fn listed(
+    root: &Path,
+    config: &crate::Config,
+    provider: &str,
+) -> Result<Vec<String>, String> {
     let params = serde_json::json!({"plugin": provider});
 
     // A running daemon that has the plugin answers; only without one does a copy start here.
     match tokio::time::timeout(LISTING, crate::control_at("model.list", params, root)).await {
-        Ok(Ok(Some(value))) => return value["text"].as_str().map(model_ids).unwrap_or_default(),
+        Ok(Ok(Some(value))) => {
+            return Ok(value["text"].as_str().map(model_ids).unwrap_or_default());
+        }
 
         Ok(Ok(None)) => {}
 
         Ok(Err(error)) if error.to_string() == crate::ipc::MODEL_NOT_RUNNING => {}
 
-        _ => return Vec::new(),
+        Ok(Err(error)) if error.to_string() == crate::ipc::NO_MODEL_LIST => return Ok(Vec::new()),
+        Ok(Err(error)) => return Err(crate::sentence(error.to_string())),
+        Err(_) => return Err(SLOW.into()),
     }
 
     let Some(path) = crate::binary_at(provider, root) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
 
     let capability = Some(crate::Capability::Model);
 
-    let Ok(mut process) = crate::launch(root, path, provider, capability, false, config).await
-    else {
-        return Vec::new();
-    };
+    let mut process = crate::launch(root, path, provider, capability, false, config)
+        .await
+        .map_err(|error| crate::sentence(error.to_string()))?;
 
-    let mut models = Vec::new();
+    let mut models = Ok(Vec::new());
 
     if process.hello.commands.iter().any(|command| command.name == provider) {
         let request = krabb_core::types::Request::call(
@@ -1689,11 +1708,20 @@ async fn listed(root: &Path, config: &crate::Config, provider: &str) -> Vec<Stri
             serde_json::json!({"name": provider, "args": ["models"]}),
         );
 
-        if let Ok(Ok(response)) = tokio::time::timeout(LISTING, process.call(request)).await
-            && let Some(text) = response.result.as_ref().and_then(|value| value["text"].as_str())
-        {
-            models = model_ids(text);
-        }
+        models = match tokio::time::timeout(LISTING, process.call(request)).await {
+            Ok(Ok(response)) => match response.error {
+                Some(error) => Err(crate::sentence(error.message)),
+
+                None => {
+                    let value = response.result.unwrap_or_default();
+
+                    Ok(value["text"].as_str().map(model_ids).unwrap_or_default())
+                }
+            },
+
+            Ok(Err(error)) => Err(crate::sentence(error.to_string())),
+            Err(_) => Err(SLOW.into()),
+        };
     }
 
     let _ = process.stop().await;

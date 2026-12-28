@@ -292,7 +292,7 @@ async fn repeat_setup_keeps_the_model_of_the_same_provider() {
 
     assert_eq!(config.provider.as_deref(), Some("anthropic"));
     assert_eq!(config.model.as_deref(), Some("default"));
-    assert!(listed(&root, &config, "anthropic").await.is_empty());
+    assert!(listed(&root, &config, "anthropic").await.unwrap().is_empty());
 
     let rest = std::fs::read_to_string(root.join("config.toml"))
         .unwrap()
@@ -333,13 +333,18 @@ async fn providers_with_a_models_command_offer_their_models() {
     let reply =
         r#"{"jsonrpc":"2.0","id":1,"result":{"text":"Models (2):\n  m-one - One\n  m-two - Two"}}"#;
 
+    let answer = root.join("answer");
+
+    std::fs::write(&answer, format!("{reply}\n")).unwrap();
+
     std::fs::write(
         &binary,
         format!(
             "#!/bin/sh\nwhile IFS= read -r line; do\ncase \"$line\" in\n*hello*) printf '%s\\n' \
-             '{hello}' ;;\n*models*) printf '%s\\n' '{reply}' ;;\n*shutdown*) printf '%s\\n' \
+             '{hello}' ;;\n*models*) IFS= read -r reply < '{}'; printf '%s\\n' \"$reply\" ;;\n*shutdown*) printf '%s\\n' \
              '{{\"jsonrpc\":\"2.0\",\"id\":9999,\"result\":{{\"ok\":true}}}}'; exit 0 ;;\nesac\n\
-             done\n"
+             done\n",
+            answer.display()
         ),
     )
     .unwrap();
@@ -361,7 +366,16 @@ async fn providers_with_a_models_command_offer_their_models() {
 
     let config = crate::load_config_at(&root).unwrap();
 
-    assert_eq!(listed(&root, &config, "lister").await, ["m-one", "m-two"]);
+    assert_eq!(listed(&root, &config, "lister").await.unwrap(), ["m-one", "m-two"]);
+
+    let refused =
+        r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"the key was refused"}}"#;
+
+    std::fs::write(&answer, format!("{refused}\n")).unwrap();
+
+    let reason = listed(&root, &config, "lister").await.unwrap_err();
+
+    assert_eq!(reason, "The key was refused.");
 
     crate::save_setting(&root, "provider", "lister".into()).unwrap();
     crate::save_setting(&root, "model", "m-two".into()).unwrap();
