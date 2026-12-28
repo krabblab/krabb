@@ -422,6 +422,24 @@ pub(crate) fn download_bounded(
     result
 }
 
+/// Downloads a document like [`download_bounded`], or none when the answer is one of MISSING.
+pub(crate) fn download_optional(
+    url: &str,
+    limit: u64,
+    missing: &[u16],
+) -> Result<Option<Vec<u8>>, Box<dyn std::error::Error + Send + Sync>> {
+    let error = match download_bounded(url, limit) {
+        Ok(bytes) => return Ok(Some(bytes)),
+        Err(error) => error,
+    };
+
+    let said = error.to_string();
+    let is_missing =
+        missing.iter().any(|status| said.contains(&format!("returned error: {status}")));
+
+    if is_missing { Ok(None) } else { Err(error) }
+}
+
 /// Downloads at most `limit` bytes from `url`, sending the request headers stored in
 /// `headers` to its origin only.
 pub(crate) fn download_with(
