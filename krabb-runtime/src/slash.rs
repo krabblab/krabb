@@ -714,7 +714,7 @@ async fn compact(host: &Host<'_>, caller: &Caller<'_>) -> Result<String, PluginE
         &context[..boundary],
         host.call,
         &cleanup,
-        host.plugins.config.inference.task_millis(),
+        (&host.plugins.config.limits, host.plugins.config.inference.task_millis()),
         (&host.plugins.inference, host.plugins.config.inference.day_tokens),
     );
 
@@ -917,7 +917,7 @@ async fn change(
             &request,
             host.call,
             &cleanup,
-            inference.task_millis(),
+            (&host.plugins.config.limits, inference.task_millis()),
             std::time::Duration::from_secs(inference.queue_seconds),
             host.plugins.config.concurrency.calls(),
         ));

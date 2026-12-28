@@ -195,6 +195,11 @@ the start with a message that names it.
 | --- | --- | --- |
 | `steps` | Rounds of tool calls in one reply. | 1 to 32, default 8. |
 | `turn_tokens` | Input and output tokens of one reply, all its steps together. | 16000 to 1024000, default 128000. |
+| `reply_tokens` | Tokens the model may write in one step. | 256 to 32768, default 4096. |
+| `reply_seconds` | One request to the model. | 30 to 3600. Without it 120 on most providers, 115 on Codex, and 600 on `local`. |
+| `shell_seconds` | One shell command. | 5 to 540, default 110. In a reply at most 240, since only a task has more time. |
+| `browser_sessions` | Browsers open at once. | 1 to 8, default 2. |
+| `idle_minutes` | How long an unused browser or computer session stays open. | 1 to 60, default 10. |
 | `attempts` | Failures in a row before a task stops and asks you. | 1 to 10, default 3. |
 | `approval_minutes` | How long an approval waits for your answer. | 1 to 60, default 5. |
 | `messages` | Messages kept in each conversation, tool calls and results included. | 100 to 10000, default 1000. |
@@ -202,7 +207,15 @@ the start with a message that names it.
 | `log_days` | Days that logs are kept. | 1 to 365, default 30. |
 | `log_mebibytes` | Size of each folder of logs, in MiB. | 1 to 1024, default 64. |
 
-- More `steps` also use more tokens, so raise `turn_tokens` with them.
+- More `steps` and `reply_tokens` also use more tokens, so raise `turn_tokens` with them.
+- `reply_tokens` never exceeds what the model reports, or half of a small context. A server behind
+  an OpenAI address may refuse more than its model can write.
+- Ollama agrees its waits with Krabb, so it follows `inference.max_seconds` instead of
+  `reply_seconds`.
+- With a `reply_seconds` above 120, a turn lasts as much longer, so its tools keep their time.
+- A command gets less than `shell_seconds` when the turn has less time left, and one you type in
+  the TUI follows its own limits.
+- An admin command on Windows ends after 110 seconds, whatever `shell_seconds` says.
 - A lower `messages` or `log_days` deletes what is beyond it, and raising it later does not
   bring that back.
 - A low `messages` makes the model summarize a long conversation at almost every reply, which

@@ -7,6 +7,14 @@ const MEBIBYTE: u64 = 1024 * 1024;
 /// The longest history that a setting may ask for.
 pub(crate) const MOST_MESSAGES: usize = 10_000;
 const PROMPT_BYTES: usize = 4 * 1024;
+/// The longest a shell command may run in a reply, and in a step of a task. Both stay
+/// below the time that a tool has there, 300 and 600 seconds.
+const REPLY_SHELL: u64 = 240;
+const TASK_SHELL: u64 = 540;
+/// The longest that most providers wait for one request without a setting.
+const USUAL_REPLY: Duration = Duration::from_secs(120);
+/// What the plugin gets to stop a command and answer, before the host gives up on it.
+pub(crate) const SHELL_GRACE: Duration = Duration::from_secs(10);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -16,6 +24,16 @@ pub(crate) struct Config {
     pub steps: usize,
     /// Input and output tokens of all steps of one turn together.
     pub turn_tokens: u64,
+    /// Tokens that the model may write in one step.
+    pub reply_tokens: u64,
+    /// How long one request to a model may take. Without it, each provider has its own time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_seconds: Option<u64>,
+    pub shell_seconds: u64,
+    /// Browsers that stay open at once.
+    pub browser_sessions: u32,
+    /// Minutes after which an unused browser or computer session closes.
+    pub idle_minutes: u32,
     /// Failures in a row after which a task stops retrying.
     pub attempts: u32,
     /// How long an approval waits for its answer while the turn is open.
@@ -34,6 +52,11 @@ impl Default for Config {
         Self {
             steps: 8,
             turn_tokens: 128_000,
+            reply_tokens: 4_096,
+            reply_seconds: None,
+            shell_seconds: krabb_core::limits::SHELL_USUAL.as_secs(),
+            browser_sessions: 2,
+            idle_minutes: 10,
             attempts: 3,
             approval_minutes: 5,
             messages: krabb_core::session::MESSAGE_HISTORY_LIMIT,
@@ -52,12 +75,60 @@ impl Config {
     pub fn validate(&self) -> Result<(), String> {
         within("steps", self.steps as u64, 1..=32)?;
         within("turn_tokens", self.turn_tokens, 16_000..=1_024_000)?;
+        within("reply_tokens", self.reply_tokens, 256..=32_768)?;
+
+        if let Some(seconds) = self.reply_seconds {
+            within("reply_seconds", seconds, 30..=3_600)?;
+        }
+
+        within("shell_seconds", self.shell_seconds, 5..=TASK_SHELL)?;
+        within("browser_sessions", self.browser_sessions.into(), 1..=8)?;
+        within("idle_minutes", self.idle_minutes.into(), 1..=60)?;
         within("attempts", self.attempts.into(), 1..=10)?;
         within("approval_minutes", self.approval_minutes.into(), 1..=60)?;
         within("messages", self.messages as u64, 100..=MOST_MESSAGES as u64)?;
         within("progress_seconds", self.progress_seconds, 10..=3_600)?;
         within("log_days", self.log_days.into(), 1..=365)?;
         within("log_mebibytes", self.log_mebibytes, 1..=1_024)
+    }
+
+    /// The time of a turn or a part of it, which is USUAL long. Where one request to the model may
+    /// take longer than providers usually allow, a whole request comes on top, so that the tools
+    /// it asks for still have their time.
+    pub fn turn(&self, usual: Duration) -> Duration {
+        let request = Duration::from_secs(self.reply_seconds.unwrap_or(0));
+
+        if request > USUAL_REPLY { usual + request } else { usual }
+    }
+
+    /// Seconds that a shell command may run in a step of a TASK or in a reply that has LEFT to go.
+    /// It ends early enough for the plugin to stop it and to say so.
+    pub fn shell(&self, task: bool, left: Duration) -> u64 {
+        self.shell_seconds
+            .min(if task { TASK_SHELL } else { REPLY_SHELL })
+            .min(left.saturating_sub(SHELL_GRACE).as_secs())
+    }
+
+    /// The limits that the plugin ID keeps, as its environment.
+    pub fn environment(&self, id: &str, provider: bool) -> Vec<(String, String)> {
+        use krabb_core::limits::{BROWSER_SESSIONS, IDLE_MINUTES, REPLY_SECONDS, REPLY_TOKENS};
+
+        let mut values = Vec::new();
+
+        if provider {
+            values.push((REPLY_TOKENS, self.reply_tokens));
+            values.extend(self.reply_seconds.map(|seconds| (REPLY_SECONDS, seconds)));
+        }
+
+        if id == "browser" {
+            values.push((BROWSER_SESSIONS, self.browser_sessions.into()));
+        }
+
+        if matches!(id, "browser" | "computer") {
+            values.push((IDLE_MINUTES, self.idle_minutes.into()));
+        }
+
+        values.into_iter().map(|(name, value)| (name.into(), value.to_string())).collect()
     }
 
     pub fn approval(&self) -> Duration {
@@ -153,6 +224,11 @@ mod tests {
             ("steps = 33", "limits.steps is 33, but it must be from 1 to 32."),
             ("turn_tokens = 15999", "limits.turn_tokens is 15999"),
             ("attempts = 11", "limits.attempts is 11"),
+            ("reply_tokens = 255", "limits.reply_tokens is 255"),
+            ("reply_seconds = 29", "limits.reply_seconds is 29"),
+            ("shell_seconds = 541", "limits.shell_seconds is 541"),
+            ("browser_sessions = 9", "limits.browser_sessions is 9"),
+            ("idle_minutes = 0", "limits.idle_minutes is 0"),
             ("approval_minutes = 61", "limits.approval_minutes is 61"),
             ("messages = 99", "limits.messages is 99"),
             ("progress_seconds = 9", "limits.progress_seconds is 9"),
@@ -171,6 +247,35 @@ mod tests {
         }
 
         assert!(toml::from_str::<Config>("step = 9").is_err());
+    }
+
+    #[test]
+    fn each_plugin_gets_only_the_limits_it_keeps() {
+        let limits = Config { reply_seconds: Some(900), ..Config::default() };
+        let names = |id, provider| {
+            limits.environment(id, provider).into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+        };
+
+        assert_eq!(names("openai", true), ["KRABB_REPLY_TOKENS", "KRABB_REPLY_SECONDS"]);
+        assert_eq!(names("browser", false), ["KRABB_BROWSER_SESSIONS", "KRABB_IDLE_MINUTES"]);
+        assert_eq!(names("computer", false), ["KRABB_IDLE_MINUTES"]);
+        assert!(names("telegram", false).is_empty());
+        assert_eq!(Config::default().environment("openai", true).len(), 1);
+    }
+
+    #[test]
+    fn a_long_command_needs_a_task_and_a_long_reply_a_longer_wait() {
+        let limits = Config { shell_seconds: 500, reply_seconds: Some(900), ..Config::default() };
+        let usual = Duration::from_secs(300);
+
+        let step = Duration::from_secs(600);
+
+        assert_eq!((limits.shell(false, usual), limits.shell(true, step)), (240, 500));
+        assert_eq!(limits.shell(false, Duration::from_secs(70)), 60);
+        assert_eq!(limits.shell(false, Duration::from_secs(9)), 0);
+        assert_eq!(limits.turn(usual), Duration::from_secs(1_200));
+        assert_eq!(Config { reply_seconds: Some(120), ..limits }.turn(usual), usual);
+        assert_eq!(Config::default().turn(usual), usual);
     }
 
     #[test]

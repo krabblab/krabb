@@ -28,7 +28,7 @@ async fn main() -> std::process::ExitCode {
 async fn plugin_main() -> krabb_core::Result<()> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(600))
+        .timeout(krabb_core::limits::reply_time(Duration::from_secs(600)))
         .build()
         .map_err(|error| Error::Denied(format!("Local server client failed: {error}.")))?;
 
@@ -228,7 +228,7 @@ fn profile(configured: &str, reported: u64) -> krabb_core::Result<Profile> {
         )?,
     };
 
-    let window = Window { tokens, output: 4096.min(tokens / 2) };
+    let window = Window { tokens, output: krabb_core::limits::reply_tokens().min(tokens / 2) };
 
     window.input()?;
 

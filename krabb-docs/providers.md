@@ -80,10 +80,10 @@ These small, efficient defaults were verified against official catalogs on **202
 
 | Route | Limits |
 | --- | --- |
-| Luna Chat Completions | Reasoning off, which tool calling requires. Completion tokens capped at 4096. |
-| Ollama | Thinking off unless you override it in setup. The selected default models cap generation at 4096 tokens. |
-| OpenRouter's DeepSeek default | Reasoning off. Output capped at 4096 tokens. |
-| Anthropic | Keeps its 4096-token output limit. |
+| Luna Chat Completions | Reasoning off, which tool calling requires. Completion tokens capped at 4096, or `limits.reply_tokens`. |
+| Ollama | Thinking off unless you override it in setup. The selected default models cap generation at 4096 tokens, or `limits.reply_tokens`. |
+| OpenRouter's DeepSeek default | Reasoning off. Output capped at 4096 tokens, or `limits.reply_tokens`. |
+| Anthropic | Keeps its 4096-token output limit, or `limits.reply_tokens`. |
 
 Ollama's
 [thinking and context controls](../krabb-plugins/intelligence/ollama/README.md#thinking-and-context)
@@ -219,7 +219,7 @@ OpenAI and Codex setup accept:
 
 - Budgeting uses a conservative text estimate, with allowances for templates, tool schemas,
   and images, not each model's exact tokenizer.
-- API adapters reserve up to 4096 output tokens, at most half a small context. Reasoning uses
+- API adapters reserve up to 4096 output tokens, or `limits.reply_tokens`, at most half a small context. Reasoning uses
   this space too.
 - Codex sign-in delegates generation limits to its harness.
 - Summarization is bounded to 16 batches within the turn deadline, with tools and search off.

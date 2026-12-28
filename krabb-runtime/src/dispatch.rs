@@ -128,6 +128,9 @@ pub(crate) async fn execute_tool_with_registry(
     schedule_run_id: Option<u64>,
     tool_call: usize,
 ) -> Result<ToolResult, Box<dyn std::error::Error + Send + Sync>> {
+    // The caller's deadline moves on by what the turn waits on a person from here.
+    let waited = registry.route.pace.borrow().waited();
+
     if registry.route.handoff.borrow().is_some() {
         return Err("The background task is already saved; do not repeat its work.".into());
     }
@@ -1090,6 +1093,24 @@ pub(crate) async fn execute_tool_with_registry(
     {
         info!(tool = name, role = %grant.role, "runs an approved admin command");
         values.insert(access::ELEVATE.into(), serde_json::Value::Bool(true));
+    }
+
+    // Written after the approval, over whatever the model may have put there.
+    if name == "shell_run"
+        && registry.owners.get(name).is_some_and(|owner| owner == "tools")
+        && let Some(values) = args.as_object_mut()
+    {
+        let waited = registry.route.pace.borrow().waited().saturating_sub(waited);
+        let end = registry.until.map_or(deadline, |until| until.min(deadline + waited));
+        let left = end.saturating_duration_since(tokio::time::Instant::now());
+        let task = registry.execution == state::SessionKind::Task;
+        let seconds = plugins.config.limits.shell(task, left);
+
+        if seconds == 0 {
+            return Err("Too little time is left in this turn to run a command.".into());
+        }
+
+        values.insert(krabb_core::limits::SHELL_SECONDS.into(), seconds.into());
     }
 
     tool_with_registry(

@@ -131,7 +131,7 @@ for line in sys.stdin:
                 false,
                 enabled,
                 notices,
-                tokio::time::Instant::now() + Duration::from_secs(5),
+                tokio::time::Instant::now() + Duration::from_secs(300),
                 &mut failed,
                 None,
                 None,
@@ -184,6 +184,9 @@ for line in sys.stdin:
                 received.as_object_mut().unwrap().remove("workspace");
                 received.as_object_mut().unwrap().remove("reach");
 
+                let seconds = received.as_object_mut().unwrap().remove("seconds");
+
+                assert_eq!(seconds, (name == "shell_run").then(|| 110.into()));
                 assert_eq!(received, args);
                 fs::remove_file(root.join("dispatch.json")).unwrap();
             }
@@ -1141,7 +1144,7 @@ for line in sys.stdin:
             false,
             true,
             notices,
-            tokio::time::Instant::now() + Duration::from_secs(5),
+            tokio::time::Instant::now() + Duration::from_secs(300),
             &mut failed,
             None,
             None,

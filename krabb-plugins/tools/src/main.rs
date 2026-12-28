@@ -73,10 +73,10 @@ const FETCH_BODY_LIMIT: usize = 2 * 1024 * 1024;
 const FETCH_TEXT_LIMIT: usize = 48 * 1024;
 const FETCH_REDIRECT_LIMIT: usize = 3;
 
-/// Shorter than the two minutes the host waits for a call. At the same length the host gave up
-/// first and restarted this plugin, which left an admin command running in its own session with
-/// nobody to stop it or to say so.
-const COMMAND_LIMIT: Duration = Duration::from_secs(110);
+/// Shorter than the time the host waits for the call. At the same length the host gave up first
+/// and restarted this plugin, which left an admin command running in its own session with nobody
+/// to stop it or to say so.
+const COMMAND_LIMIT: Duration = krabb_core::limits::SHELL_USUAL;
 static SEARCHES: OnceLock<Arc<Semaphore>> = OnceLock::new();
 static FETCHES: OnceLock<Arc<Semaphore>> = OnceLock::new();
 static TEMP_FILES: AtomicU64 = AtomicU64::new(0);
@@ -380,7 +380,13 @@ async fn call_with_sandbox(
             let root = file_at(policy, ".", workspace.as_deref())?;
             let elevate = params["elevate"].as_bool() == Some(true);
 
-            let output = shell_with(command, &root, placement, elevate, params["reach"].as_str())
+            let limit = params[krabb_core::limits::SHELL_SECONDS]
+                .as_u64()
+                .map_or(COMMAND_LIMIT, Duration::from_secs);
+
+            let reach = params["reach"].as_str();
+
+            let output = shell_with(command, &root, placement, elevate, reach, limit)
                 .await
                 .map_err(|error| denied(format!("Shell failed: {error}")))?;
 
