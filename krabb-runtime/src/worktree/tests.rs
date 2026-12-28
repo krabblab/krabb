@@ -84,7 +84,7 @@ async fn guided_setup_confirms_initialization_and_preserves_files() {
 
 #[cfg(windows)]
 #[test]
-fn git_paths_use_drive_and_unc_paths_without_verbatim_prefixes() {
+fn plain_paths_use_drive_and_unc_paths_without_verbatim_prefixes() {
     for (path, expected) in [
         (r"\\?\C:\home\worktrees\chat", r"C:\home\worktrees\chat"),
         (r"\\?\UNC\server\share\worktrees\chat", r"\\server\share\worktrees\chat"),
@@ -92,7 +92,7 @@ fn git_paths_use_drive_and_unc_paths_without_verbatim_prefixes() {
         (r"\\server\share\worktrees\chat", r"\\server\share\worktrees\chat"),
         (r"worktrees\chat", r"worktrees\chat"),
     ] {
-        assert_eq!(git_path(Path::new(path)), Path::new(expected));
+        assert_eq!(plain_path(Path::new(path)), Path::new(expected));
     }
 }
 

@@ -287,6 +287,8 @@ fn unpacks_whatever_language_the_system_has() {
     fs::create_dir_all(root.join("plugin")).unwrap();
     fs::create_dir_all(root.join("unpacked")).unwrap();
 
+    // Krabb's own temporary folders are canonical, which looks different on Windows.
+    let root = fs::canonicalize(root).unwrap();
     let manifest = fs::File::create(root.join("plugin/krabb-plugin.toml")).unwrap();
 
     // It is December in 2020. Some months are the same in many languages, such as `mar`.
@@ -297,7 +299,7 @@ fn unpacks_whatever_language_the_system_has() {
 
     for name in ["plugin.tar.gz", "plugin.tar"] {
         let status = std::process::Command::new("tar")
-            .current_dir(&root)
+            .current_dir(crate::worktree::plain_path(&root))
             .arg(if name.ends_with(".gz") { "-czf" } else { "-cf" })
             .arg(name)
             .arg("plugin/krabb-plugin.toml")

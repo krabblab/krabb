@@ -1,5 +1,6 @@
 //! Downloads, verifies, and safely unpacks plugin release archives.
 
+use crate::worktree::plain_path;
 use crate::*;
 
 pub(crate) fn archive(path: &Path) -> bool {
@@ -129,10 +130,10 @@ pub(crate) fn unpack(
 
     let mut reader = Reader::new(archive_path, "x", "-q");
 
-    if reader.unzips {
-        reader.command.arg("-d").arg(destination);
+    if cfg!(windows) {
+        reader.command.current_dir(plain_path(destination));
     } else {
-        reader.command.current_dir(destination);
+        reader.command.arg(if reader.unzips { "-d" } else { "-C" }).arg(destination);
     }
 
     let output = reader.output()?;
@@ -169,26 +170,28 @@ struct Reader<'a> {
 impl<'a> Reader<'a> {
     /// Reads PATH with the options TAR of `tar`, or UNZIP of `unzip`. The `tar` of Windows reads zip files, too.
     ///
-    /// `tar` gets the archive as its input and never sees a path, because on Windows its arguments cannot
-    /// hold each letter that the name of a folder can have.
+    /// On Windows it gets the archive as its input and never sees a path, because arguments cannot hold
+    /// each letter that the name of a folder can have there.
     fn new(path: &'a Path, tar: &str, unzip: &str) -> Self {
         let name = path.to_string_lossy().to_ascii_lowercase();
         let unzips = name.ends_with(".zip") && !cfg!(windows);
         let mut command = std::process::Command::new(if unzips { "unzip" } else { "tar" });
 
         if unzips {
-            command.args(unzip.split(' ')).arg(path);
+            command.args(unzip.split(' '));
         } else {
             let zipped = name.ends_with(".tar.gz") || name.ends_with(".tgz");
 
-            command.arg(format!("-{tar}{}f", if zipped { "z" } else { "" })).arg("-");
+            command.arg(format!("-{tar}{}f", if zipped { "z" } else { "" }));
         }
+
+        command.arg(if cfg!(windows) { Path::new("-") } else { path });
 
         Self { command, path, unzips }
     }
 
     fn input(&self) -> std::io::Result<Stdio> {
-        if self.unzips { Ok(Stdio::null()) } else { Ok(std::fs::File::open(self.path)?.into()) }
+        if cfg!(windows) { Ok(std::fs::File::open(self.path)?.into()) } else { Ok(Stdio::null()) }
     }
 
     fn output(mut self) -> std::io::Result<std::process::Output> {
@@ -379,13 +382,24 @@ pub(crate) fn download_with(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let connect = DOWNLOAD_CONNECT.to_string();
     let time = DOWNLOAD_TIME.to_string();
+    let name = destination.file_name().ok_or("The download has no file name.")?;
+    let folder = destination.parent().ok_or("The download has no folder.")?;
+
+    // The arguments of a Windows program cannot hold each letter that a path can have there.
     let mut command = std::process::Command::new("curl");
 
-    if let Some(headers) = headers {
-        command.arg("--header").arg(format!("@{}", headers.display()));
-    }
+    command.current_dir(plain_path(folder));
 
-    let output = match command_output_limited(
+    let input = match headers {
+        Some(headers) => {
+            command.args(["--header", "@-"]);
+            std::fs::File::open(headers)?.into()
+        }
+
+        None => Stdio::null(),
+    };
+
+    let output = match command_output_from(
         command
             .args([
                 "--fail",
@@ -403,8 +417,9 @@ pub(crate) fn download_with(
                 &limit.to_string(),
                 "--output",
             ])
-            .arg(destination)
+            .arg(name)
             .arg(url),
+        input,
         // Only this archive counts: an update stages every archive in one directory, and their
         // sum can pass one archive's limit, as Windows builds do.
         Some(destination),
