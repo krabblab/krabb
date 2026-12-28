@@ -222,7 +222,7 @@ fn tar_header(name: &str, size: u64, owner: &str) -> [u8; 512] {
 #[cfg(unix)]
 #[test]
 fn archive_bounds_count_entries_whose_owner_reads_as_a_date() {
-    use crate::{ARCHIVE_EXPANDED, archive_bounds, tar_size};
+    use crate::{ARCHIVE_EXPANDED, archive_bounds};
     use std::io::Write;
 
     let root = test_root("archive-owner");
@@ -245,12 +245,56 @@ fn archive_bounds_count_entries_whose_owner_reads_as_a_date() {
 
     assert!(refused.to_string().contains("size limits"), "{refused}");
 
-    assert_eq!(
-        tar_size(&["-rw-r--r--", "0", "Jan", "wheel", "3", "Dec", "11", "09:59", "a"]),
-        Some(3)
-    );
+    let _ = fs::remove_dir_all(root);
+}
 
-    assert_eq!(tar_size(&["-rw-r--r--", "root/root", "3", "2026-12-11", "09:59", "a"]), Some(3));
+/// The `tar` of macOS writes dates as the region of its user does, such as `11 Dic`. This runs itself
+/// again with such a region, because a test cannot change the environment of the others.
+#[cfg(unix)]
+#[test]
+fn unpacks_whatever_language_the_system_has() {
+    const NAME: &str = "tests::archives::unpacks_whatever_language_the_system_has";
+
+    if std::env::var("LC_ALL").as_deref() != Ok("it_IT.UTF-8") {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME, "--nocapture"])
+            .env("LC_ALL", "it_IT.UTF-8")
+            .output()
+            .unwrap();
+
+        let said = String::from_utf8_lossy(&output.stdout);
+
+        assert!(output.status.success() && said.contains("1 passed"), "{said}");
+
+        return;
+    }
+
+    let root = test_root("archive-language");
+
+    fs::create_dir_all(root.join("plugin")).unwrap();
+    fs::create_dir_all(root.join("unpacked")).unwrap();
+    fs::write(root.join("plugin/krabb-plugin.toml"), "data").unwrap();
+
+    for name in ["plugin.tar.gz", "plugin.tar"] {
+        let status = std::process::Command::new("tar")
+            .arg(if name.ends_with(".gz") { "-czf" } else { "-cf" })
+            .arg(root.join(name))
+            .arg("-C")
+            .arg(&root)
+            .arg("plugin")
+            .status()
+            .unwrap();
+
+        assert!(status.success());
+
+        unpack(&root.join(name), &root.join("unpacked")).unwrap();
+
+        let unpacked = root.join("unpacked/plugin/krabb-plugin.toml");
+
+        assert_eq!(fs::read_to_string(&unpacked).unwrap(), "data");
+
+        fs::remove_file(unpacked).unwrap();
+    }
 
     let _ = fs::remove_dir_all(root);
 }

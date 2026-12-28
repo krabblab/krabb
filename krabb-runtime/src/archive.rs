@@ -183,100 +183,77 @@ pub(crate) fn unpack(
     Ok(())
 }
 
+/// Refuses an archive that holds too much, before anything of it is written. The sizes in a listing
+/// stand between dates in the language of the system, so this counts what really comes out.
 pub(crate) fn archive_bounds(path: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let name = path.to_string_lossy().to_ascii_lowercase();
+    let zip = path.to_string_lossy().to_ascii_lowercase().ends_with(".zip");
+    let files = archive_names(path)?.lines().count();
 
-    let (program, args): (&str, Vec<String>) = if name.ends_with(".zip") && cfg!(windows) {
-        ("tar", vec!["-tvf".into(), path.display().to_string()])
-    } else if name.ends_with(".zip") {
-        ("unzip", vec!["-l".into(), path.display().to_string()])
-    } else if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
-        ("tar", vec!["-tvzf".into(), path.display().to_string()])
-    } else {
-        ("tar", vec!["-tvf".into(), path.display().to_string()])
+    let (program, option) = match zip && !cfg!(windows) {
+        true => ("unzip", "-p"),
+        false => ("tar", "-xOf"),
     };
 
-    let output = archive_listing(program, &args)?;
-    let mut files = 0_usize;
-    let mut bytes = 0_u64;
+    let mut command = std::process::Command::new(program);
 
-    for line in String::from_utf8_lossy(&output).lines() {
-        let fields = line.split_whitespace().collect::<Vec<_>>();
+    command.arg(option).arg(path);
 
-        if fields.is_empty() {
-            continue;
-        }
-
-        let size = if name.ends_with(".zip") && !cfg!(windows) {
-            fields.first().and_then(|value| value.parse::<u64>().ok()).filter(|_| fields.len() >= 4)
-        } else {
-            tar_size(&fields)
-        };
-
-        let Some(size) = size else {
-            if !name.ends_with(".zip") || cfg!(windows) {
-                return Err("Archive size listing could not be parsed.".into());
-            }
-
-            continue;
-        };
-
-        files = files.saturating_add(1);
-        bytes = bytes.saturating_add(size);
-
-        if files > ARCHIVE_FILES || bytes > ARCHIVE_EXPANDED {
-            return Err("Archive expands beyond its file or size limits.".into());
-        }
+    if files > ARCHIVE_FILES || output_exceeds(&mut command, ARCHIVE_EXPANDED)? {
+        return Err("Archive expands beyond its file or size limits.".into());
     }
 
     Ok(())
 }
 
-/// The size a `tar -tv` line lists, which stands just before its date. Owner and group names
-/// come from the archive and may hold spaces, numbers and dates of their own, so the largest
-/// number before any date counts: a made-up one can only make the entry look bigger.
-pub(crate) fn tar_size(fields: &[&str]) -> Option<u64> {
-    fields
-        .windows(2)
-        .filter(|pair| tar_date(pair[1]))
-        .filter_map(|pair| pair[0].parse::<u64>().ok())
-        .max()
+/// Whether COMMAND prints more than LIMIT bytes. It is stopped there, so it cannot go on forever.
+fn output_exceeds(
+    command: &mut std::process::Command,
+    limit: u64,
+) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+    let mut child =
+        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+
+    let output = child.stdout.take().ok_or("Process has no stdout.")?;
+    let (sender, counted) = std::sync::mpsc::channel();
+
+    thread::spawn(move || {
+        let _ = sender.send(std::io::copy(&mut output.take(limit + 1), &mut std::io::sink()));
+    });
+
+    let counted = counted.recv_timeout(COMMAND_TIME);
+
+    if !matches!(counted, Ok(Ok(bytes)) if bytes <= limit) {
+        let _ = child.kill();
+    }
+
+    let status = child.wait()?;
+    let bytes = counted.map_err(|_| "Archive could not be read within the time limit.")??;
+
+    if bytes <= limit && !status.success() {
+        return Err("Archive content could not be read.".into());
+    }
+
+    Ok(bytes > limit)
 }
 
-pub(crate) const TAR_MONTHS: [&str; 12] =
-    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/// The path of each entry, one in each line.
+fn archive_names(path: &Path) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    let zip = path.to_string_lossy().to_ascii_lowercase().ends_with(".zip");
 
-pub(crate) fn tar_date(value: &str) -> bool {
-    let bytes = value.as_bytes();
+    let (program, option) = match zip && !cfg!(windows) {
+        true => ("unzip", "-Z1"),
+        false => ("tar", "-tf"),
+    };
 
-    let iso_date = bytes.len() == 10
-        && bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && bytes[..4].iter().all(u8::is_ascii_digit)
-        && bytes[5..7].iter().all(u8::is_ascii_digit)
-        && bytes[8..].iter().all(u8::is_ascii_digit);
+    let output = archive_listing(program, &[option.into(), path.display().to_string()])?;
 
-    iso_date || TAR_MONTHS.contains(&value)
+    Ok(String::from_utf8_lossy(&output).into_owned())
 }
 
 pub(crate) fn validate_archive(
     path: &Path,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let name = path.to_string_lossy().to_ascii_lowercase();
-
-    let (program, args): (&str, Vec<String>) = if name.ends_with(".zip") && cfg!(windows) {
-        ("tar", vec!["-tf".into(), path.display().to_string()])
-    } else if name.ends_with(".zip") {
-        ("unzip", vec!["-Z1".into(), path.display().to_string()])
-    } else if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
-        ("tar", vec!["-tzf".into(), path.display().to_string()])
-    } else {
-        ("tar", vec!["-tf".into(), path.display().to_string()])
-    };
-
-    let output = archive_listing(program, &args)?;
-
-    for value in String::from_utf8_lossy(&output).lines() {
+    for value in archive_names(path)?.lines() {
         let path = std::path::Path::new(value.trim());
 
         if path.is_absolute()
@@ -286,7 +263,9 @@ pub(crate) fn validate_archive(
         }
     }
 
-    validate_archive_types(path, name.ends_with(".zip"))
+    let zip = path.to_string_lossy().to_ascii_lowercase().ends_with(".zip");
+
+    validate_archive_types(path, zip)
 }
 
 pub(crate) fn validate_archive_types(
