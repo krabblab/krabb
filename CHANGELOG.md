@@ -14,7 +14,8 @@ Semantic Versioning.
 
 ### Fixed
 
-- Plugins install, and `krabb update` works, on a Mac whose language does not write months as English does, such as Italian. Until you have this version, put `LC_ALL=C` before the command on a Mac, as in `LC_ALL=C krabb update`.
+- Plugins install, and `krabb update` works, whatever language your Mac has. Before, every language that does not write months as English does stopped them, such as Italian or Japanese. To get this version there, run `LC_ALL=C krabb update` once.
+- On Windows in another language than English, `krabb service` commands and the uninstaller read a Krabb that runs as a Windows Service correctly.
 - `krabb export --path krabb.toml` works with a bare file name, instead of failing and leaving a stray file behind.
 - The installer stops and says why when Krabb cannot start on a system, such as one with an older glibc, instead of reporting it as installed.
 

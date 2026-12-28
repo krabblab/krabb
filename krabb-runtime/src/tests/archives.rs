@@ -248,8 +248,9 @@ fn archive_bounds_count_entries_whose_owner_reads_as_a_date() {
     let _ = fs::remove_dir_all(root);
 }
 
-/// The `tar` of macOS writes a month in the language of its user, such as `dic`. This runs itself again with such a region, because a test cannot change the environment of the others.
-#[cfg(unix)]
+/// The `tar` of macOS writes a month in the language of its user, such as `dic` or `12月`. This runs itself
+/// again for each language, because a test cannot change the environment of the others. With
+/// `KRABB_TEST_LANGUAGE`, it tries only the language of `LC_ALL`.
 #[test]
 fn unpacks_whatever_language_the_system_has() {
     use crate::archive::unpack;
@@ -257,28 +258,38 @@ fn unpacks_whatever_language_the_system_has() {
 
     const NAME: &str = "tests::archives::unpacks_whatever_language_the_system_has";
 
-    if std::env::var("LC_ALL").as_deref() != Ok("it_IT.UTF-8") {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", NAME, "--nocapture"])
-            .env("LC_ALL", "it_IT.UTF-8")
-            .output()
-            .unwrap();
+    const LANGUAGES: [&str; 12] = [
+        "C", "ar_SA", "de_DE", "en_GB", "fr_FR", "he_IL", "it_IT", "ja_JP", "pt_BR", "ru_RU",
+        "tr_TR", "zh_CN",
+    ];
 
-        let said = String::from_utf8_lossy(&output.stdout);
+    if std::env::var_os("KRABB_TEST_LANGUAGE").is_none() {
+        for language in LANGUAGES {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env("KRABB_TEST_LANGUAGE", "1")
+                .env("LC_ALL", format!("{language}.UTF-8"))
+                .output()
+                .unwrap();
 
-        assert!(output.status.success() && said.contains("1 passed"), "{said}");
+            let said = String::from_utf8_lossy(&output.stdout);
+
+            assert!(output.status.success() && said.contains("1 passed"), "{language}: {said}");
+        }
 
         return;
     }
 
-    let root = test_root("archive-language");
+    let root = test_root("archive-language").join("Zoë 螃蟹");
+
+    let _ = fs::remove_dir_all(&root);
 
     fs::create_dir_all(root.join("plugin")).unwrap();
     fs::create_dir_all(root.join("unpacked")).unwrap();
 
     let manifest = fs::File::create(root.join("plugin/krabb-plugin.toml")).unwrap();
 
-    // It is December in 2020. Some months, such as `mar`, are the same in both languages.
+    // It is December in 2020. Some months are the same in many languages, such as `mar`.
     let december = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_607_688_000);
 
     writeln!(&manifest, "data").unwrap();
