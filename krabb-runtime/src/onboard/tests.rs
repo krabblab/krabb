@@ -234,6 +234,17 @@ fn a_failed_companion_install_leaves_its_fix() {
 }
 
 #[test]
+fn a_part_of_a_name_finds_models_only_in_a_long_list() {
+    let many = (0..=CHOICES).map(|n| format!("maker/Model-{n}")).collect::<Vec<_>>();
+
+    assert_eq!(matching(&many, "model-20"), ["maker/Model-20"]);
+    assert_eq!(matching(&many, "MAKER").len(), CHOICES);
+    assert!(matching(&many, "maker/Model-1").is_empty());
+    assert!(matching(&many, "other").is_empty());
+    assert!(matching(&many[1..], "model-20").is_empty());
+}
+
+#[test]
 fn model_lists_yield_ids_and_summaries_name_the_choice() {
     let listing = "Codex models (4):\n  gpt-5.5 - GPT-5.5 (default)\n  gpt-5.5-mini - Mini\n  \
                    odd entry - spaced\n  bad\u{1b}[2J - escape\n  login\nMore models are available.";

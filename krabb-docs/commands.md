@@ -449,6 +449,7 @@ The same commands work in every channel and client, with or without a command me
 | `/status` | Shows this conversation's model, activity, and context use. |
 | `/model` | Shows this conversation's model. |
 | `/model list` | Lists the available models. |
+| `/model list <part>` | Lists the models with this part in their name. |
 | `/model <model>` | Switches to this model. |
 | `/session` | Shows this conversation's size and the session commands. |
 | `/session new` | Starts a new conversation. |

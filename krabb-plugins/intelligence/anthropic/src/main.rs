@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod catalog;
 mod context;
 mod model;
 mod search;
@@ -40,7 +41,7 @@ async fn plugin_main() -> krabb_core::Result<()> {
             id: "anthropic".into(),
             version: env!("CARGO_PKG_VERSION").into(),
             capabilities: vec![Capability::Model, Capability::Vision, Capability::Context],
-            commands: vec![],
+            commands: vec![krabb_http::models::command("anthropic", "Anthropic")],
         },
         move |request, emitter| {
             let client = client.clone();
@@ -60,8 +61,13 @@ async fn generate(
         Request::Note { .. } => return Ok(None),
     };
 
-    if !matches!(method.as_str(), "generate" | "model.info" | "model.compact" | "check") {
+    if !matches!(method.as_str(), "generate" | "model.info" | "model.compact" | "check" | "command")
+    {
         return Ok(None);
+    }
+
+    if method == "command" {
+        krabb_http::models::asked(&params, "anthropic", "Anthropic")?;
     }
 
     let primary = std::env::var("KRABB_ANTHROPIC_KEY").ok();
@@ -76,6 +82,10 @@ async fn generate(
 
     let base = std::env::var("KRABB_ANTHROPIC_BASE_URL")
         .unwrap_or_else(|_| "https://api.anthropic.com".into());
+
+    if method == "command" {
+        return Ok(Some(Response::ok(id, catalog::list(client, &key, &base).await?)));
+    }
 
     if matches!(method.as_str(), "model.info" | "check") {
         let model = model::resolve(params["model"].as_str().unwrap_or("default"));

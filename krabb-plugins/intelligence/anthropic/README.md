@@ -17,6 +17,8 @@ The plugin advertises image-request support during its handshake and sends
 confined images as bounded base64 or HTTPS image blocks. The selected Claude
 model must support vision.
 
+Run `krabb anthropic models` to list the models your key can use.
+
 Run `krabb anthropic setup` to store credentials with hidden input and encrypted
 storage. Environment values override stored credentials; see
 [authentication](../../../krabb-docs/authentication.md#plugin-setup).

@@ -1036,7 +1036,9 @@ async fn model(
             host.provider
         )),
 
-        "list" => models(host).await,
+        "list" => models(host, "").await,
+
+        list if list.starts_with("list ") => models(host, list["list ".len()..].trim()).await,
 
         name => {
             if name.len() > META_LIMIT
@@ -1076,7 +1078,11 @@ async fn schedule(host: &Host<'_>) -> Result<String, PluginError> {
     })
 }
 
-async fn models(host: &Host<'_>) -> Result<String, PluginError> {
+/// How much of a model list one message shows.
+const LIST_LIMIT: usize = 3400;
+
+/// Lists the models of the provider whose id or name holds PART.
+async fn models(host: &Host<'_>, part: &str) -> Result<String, PluginError> {
     let Some(plugin) =
         host.plugins.get(host.provider).await.filter(|plugin| plugin.supports(Capability::Model))
     else {
@@ -1103,8 +1109,46 @@ async fn models(host: &Host<'_>) -> Result<String, PluginError> {
         _ => None,
     };
 
-    Ok(text
-        .map_or_else(|| "The model list is unavailable right now.".into(), |text| clip(text, 3500)))
+    Ok(text.map_or_else(
+        || "The model list is unavailable right now.".into(),
+        |text| narrowed(&text, part, LIST_LIMIT),
+    ))
+}
+
+/// The models in TEXT that hold PART, as whole lines within LIMIT bytes, and how to see others.
+fn narrowed(text: &str, part: &str, limit: usize) -> String {
+    let part = clip(part.to_lowercase(), 100);
+
+    let models = text.lines().filter(|line| line.starts_with("  ") && line.contains(" - "));
+    let found = models.filter(|line| line.to_lowercase().contains(&part)).collect::<Vec<_>>();
+
+    if part.is_empty() && text.len() <= limit || found.is_empty() && part.is_empty() {
+        return clip(text.to_owned(), limit);
+    }
+
+    if found.is_empty() {
+        return format!("No model has {part} in its name.\nSend /model list to see the options.");
+    }
+
+    let mut size = 0;
+
+    let shown = found.iter().take_while(|line| {
+        size += line.len() + 1;
+        size <= limit
+    });
+
+    let shown = shown.copied().collect::<Vec<_>>();
+    let lines = shown.join("\n");
+
+    if shown.len() == found.len() {
+        return format!("Models with {part} in their name ({}):\n{lines}", found.len());
+    }
+
+    format!(
+        "Showing {} of {} models:\n{lines}\nSend /model list <part of a name> to find others.",
+        shown.len(),
+        found.len()
+    )
 }
 
 fn session(
@@ -1114,12 +1158,15 @@ fn session(
     arguments: &str,
 ) -> Result<Reply, PluginError> {
     let (action, code) = arguments.split_once(char::is_whitespace).unwrap_or((arguments, ""));
+
     let code = code.trim();
     let mut store = host.sessions.lock().map_err(|_| state::POISONED)?;
     let current = store.sessions.get(caller.session);
     let working = current.is_some_and(|session| session.status == "working");
+
     let ending =
         current.is_some_and(|session| session.inflight.is_some() || session.reservation_active);
+
     let count = current.map_or(0, |session| session.conversation().count());
 
     match action {
@@ -1179,6 +1226,7 @@ fn session(
 /// Deletes history only after the same sender repeats the command with a fresh code.
 fn clear(store: &mut state::Store, caller: &Caller<'_>, code: &str) -> Result<String, PluginError> {
     let key = confirmer(caller);
+
     let mut pending = CONFIRMATIONS.lock().map_err(|_| state::POISONED)?;
     let now = Instant::now();
 
@@ -1246,6 +1294,7 @@ fn restart(store: &mut state::Store, session: &str) -> Result<bool, PluginError>
 
 fn workspace(host: &Host<'_>, caller: &Caller<'_>) -> Result<String, PluginError> {
     let store = host.sessions.lock().map_err(|_| state::POISONED)?;
+
     let isolated = store
         .sessions
         .get(caller.session)

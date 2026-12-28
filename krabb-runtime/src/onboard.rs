@@ -817,6 +817,12 @@ impl Guide {
         let heading =
             heading.unwrap_or_else(|| self.question("Which model should your Krabb use?"));
 
+        let hint = if models.len() > CHOICES {
+            format!("{hint}\nType a part of a name to find it among {} models.", models.len())
+        } else {
+            hint
+        };
+
         let mut error = None;
 
         self.spaced = false;
@@ -832,7 +838,33 @@ impl Guide {
                     Ok(model) => {
                         eprintln!();
                         self.spaced = true;
-                        return Ok(Some(model));
+
+                        let found = matching(&models, &model);
+
+                        if model == keep || found.is_empty() {
+                            return Ok(Some(model));
+                        }
+
+                        let typed = format!("Use {model} as typed");
+                        let mut labels = found.clone();
+
+                        labels.push(&typed);
+                        labels.push("Type another model");
+
+                        match self.ask("Which model should your Krabb use?", &labels)? {
+                            None => return Ok(None),
+
+                            Some(index) if index < found.len() => {
+                                return Ok(Some(found[index].to_owned()));
+                            }
+
+                            Some(index) if index == found.len() => return Ok(Some(model)),
+
+                            Some(_) => {
+                                error = None;
+                                self.spaced = false;
+                            }
+                        }
                     }
 
                     Err(problem) => error = Some(problem),
@@ -1602,6 +1634,18 @@ fn typed_model(typed: &str, keep: &str) -> Result<String, String> {
     }
 
     if usable(typed) { Ok(typed.to_owned()) } else { Err(MODEL.into()) }
+}
+
+/// The first of MODELS that hold PART, when there are too many to show and PART is none of them.
+fn matching<'a>(models: &'a [String], part: &str) -> Vec<&'a str> {
+    if models.len() <= CHOICES || models.iter().any(|model| model == part) {
+        return Vec::new();
+    }
+
+    let part = part.to_lowercase();
+    let found = models.iter().filter(|model| model.to_lowercase().contains(&part));
+
+    found.take(CHOICES).map(String::as_str).collect()
 }
 
 /// Whether NAME is safe to show and save as a model, as `/model` requires.

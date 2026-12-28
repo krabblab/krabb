@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod catalog;
 mod context;
 mod search;
 
@@ -47,7 +48,7 @@ async fn plugin_main() -> krabb_core::Result<()> {
             id: "gemini".into(),
             version: env!("CARGO_PKG_VERSION").into(),
             capabilities: vec![Capability::Model, Capability::Vision, Capability::Context],
-            commands: Vec::new(),
+            commands: vec![krabb_http::models::command("gemini", "Gemini")],
         },
         move |request, mut emitter| {
             let client = client.clone();
@@ -67,8 +68,12 @@ async fn generate(
         Request::Note { .. } => return Ok(None),
     };
 
-    if !matches!(method.as_str(), "generate" | "model.info" | "check") {
+    if !matches!(method.as_str(), "generate" | "model.info" | "check" | "command") {
         return Ok(None);
+    }
+
+    if method == "command" {
+        krabb_http::models::asked(&params, "gemini", "Gemini")?;
     }
 
     let input: ModelRequest = if method != "generate" {
@@ -95,6 +100,10 @@ async fn generate(
         .unwrap_or_else(|_| "https://generativelanguage.googleapis.com/v1beta".into());
 
     let base = validate_base(&base)?;
+
+    if method == "command" {
+        return Ok(Some(Response::ok(id, catalog::list(client, &key, &base).await?)));
+    }
 
     if method != "generate" {
         let profile = context::profile(client, &input, &key, &base).await?;

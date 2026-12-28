@@ -1260,3 +1260,30 @@ async fn a_group_never_sees_an_update_preview() {
 
     assert_eq!(send(&fixture, &group, "/update").await, "Send /update in a private chat with me.");
 }
+
+#[test]
+fn a_model_list_is_narrowed_and_cut_at_whole_lines() {
+    let text = "Maker models (3):\n  a-one - Alpha One\n  a-two - Alpha Two\n  b-one - Beta One";
+
+    assert_eq!(narrowed(text, "", 200), text);
+
+    assert_eq!(
+        narrowed(text, "ALPHA", 200),
+        "Models with alpha in their name (2):\n  a-one - Alpha One\n  a-two - Alpha Two"
+    );
+
+    assert_eq!(
+        narrowed(text, "gamma", 200),
+        "No model has gamma in its name.\nSend /model list to see the options."
+    );
+
+    assert_eq!(
+        narrowed(text, "", 45),
+        "Showing 2 of 3 models:\n  a-one - Alpha One\n  a-two - Alpha Two\n\
+         Send /model list <part of a name> to find others."
+    );
+
+    let empty = "No Codex models are available for this account.";
+
+    assert_eq!(narrowed(empty, "", 200), empty);
+}

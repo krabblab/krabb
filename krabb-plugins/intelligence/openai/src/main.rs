@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod catalog;
 mod model;
 
 use krabb_core::{
@@ -32,7 +33,7 @@ async fn plugin_main() -> krabb_core::Result<()> {
             id: "openai".into(),
             version: env!("CARGO_PKG_VERSION").into(),
             capabilities: vec![Capability::Model, Capability::Vision, Capability::Context],
-            commands: vec![],
+            commands: vec![krabb_http::models::command("openai", "OpenAI")],
         },
         move |request, emitter| {
             let client = client.clone();
@@ -64,6 +65,14 @@ async fn generate(
         )?;
 
         return Ok(Some(Response::ok(id, serde_json::to_value(profile)?)));
+    }
+
+    if method == "command" {
+        krabb_http::models::asked(&params, "openai", "OpenAI")?;
+
+        let listed = catalog::list(client, &credential()?, &base_url()?).await?;
+
+        return Ok(Some(Response::ok(id, listed)));
     }
 
     if method == "check" {
