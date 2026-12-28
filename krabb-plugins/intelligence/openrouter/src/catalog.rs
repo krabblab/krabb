@@ -1,5 +1,5 @@
 //! The models of OpenRouter that Krabb can work with, the most used first.
-//! https://openrouter.ai/docs/guides/overview/models
+//! <https://openrouter.ai/docs/guides/overview/models>
 
 use krabb_http::models::{Model, Page};
 use serde_json::Value;

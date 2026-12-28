@@ -1,5 +1,5 @@
 //! The models that an OpenAI key can use, in the order it gives them.
-//! https://developers.openai.com/api/reference/resources/models/methods/list
+//! <https://developers.openai.com/api/reference/resources/models/methods/list>
 
 use krabb_http::models::{Model, Page, converses};
 use serde_json::Value;

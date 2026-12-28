@@ -1,5 +1,5 @@
 //! The models that a Gemini key can use.
-//! https://ai.google.dev/api/models
+//! <https://ai.google.dev/api/models>
 
 use krabb_http::models::{Model, Page, converses};
 use serde_json::Value;
