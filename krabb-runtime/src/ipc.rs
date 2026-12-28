@@ -404,6 +404,9 @@ async fn command(request: &IpcRequest, state: &State) -> IpcResponse {
     }
 }
 
+/// The `model.list` error for a provider whose models can only be typed.
+pub(crate) const NO_MODEL_LIST: &str = "The selected model plugin has no model-list command.";
+
 /// The `model.list` error for a plugin the daemon does not run, which callers can tell apart.
 pub(crate) const MODEL_NOT_RUNNING: &str = "The selected model plugin is not running.";
 
@@ -426,11 +429,7 @@ async fn model_list(request: &IpcRequest, state: &State) -> IpcResponse {
 
     let Some(command) = plugin.hello.commands.iter().find(|command| command.name == plugin_id)
     else {
-        return IpcResponse::fail(
-            request.id,
-            -32601,
-            "The selected model plugin has no model-list command.",
-        );
+        return IpcResponse::fail(request.id, -32601, NO_MODEL_LIST);
     };
 
     match plugin

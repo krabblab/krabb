@@ -19,6 +19,8 @@ features requested by the turn.
 loopback test fixtures. `KRABB_OPENROUTER_REFERER` and
 `KRABB_OPENROUTER_TITLE` optionally provide OpenRouter attribution headers.
 
+Run `krabb openrouter models` to list the models your key can use.
+
 Run `krabb openrouter setup` to store credentials with hidden input and encrypted
 storage. Environment values override stored credentials; see
 [authentication](../../../krabb-docs/authentication.md#plugin-setup).

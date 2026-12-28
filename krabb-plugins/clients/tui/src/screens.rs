@@ -227,9 +227,10 @@ pub(crate) const HATCH_COMMANDS: [(&str, &str); 2] = [
     ("/hatch undo", "Go back to my previous personality."),
 ];
 
-pub(crate) const MODEL_COMMANDS: [(&str, &str); 4] = [
+pub(crate) const MODEL_COMMANDS: [(&str, &str); 5] = [
     ("/model help", "Show model commands."),
     ("/model list", "List the available models."),
+    ("/model list <part>", "List the models with a part in their name."),
     ("/model show", "Show the selected model."),
     ("/model set <id>", "Select a model."),
 ];

@@ -347,6 +347,32 @@ async fn a_channel_lists_its_own_providers_models_and_can_stop_choosing_one() {
 }
 
 #[tokio::test]
+async fn a_name_without_a_match_never_stops_choosing_the_channels_model() {
+    let mut app = opened().await;
+
+    for code in [KeyCode::End, KeyCode::Enter, KeyCode::Down, KeyCode::Enter] {
+        press(&mut app, code).await;
+    }
+
+    let request = app.menu_request.take().unwrap();
+    let models = (0..40).map(|index| format!("model-{index}")).collect::<Vec<_>>();
+
+    reply(&mut app, request, serde_json::json!({"models": models}));
+    press(&mut app, KeyCode::Char('z')).await;
+
+    let shown = screen(&mut app, 80, 24);
+
+    assert!(shown.contains("› Type another model"), "{shown}");
+    assert!(shown.contains("Use the default model"), "{shown}");
+
+    press(&mut app, KeyCode::Enter).await;
+
+    let typed = app.input.iter().collect::<String>();
+
+    assert_eq!(typed, "/settings channel telegram model z");
+}
+
+#[tokio::test]
 async fn keys_with_control_leave_the_draft_and_the_tab_behind_the_menu_alone() {
     let mut app = opened().await;
     let (mut command_tx, _command_rx) = duplex(64);
@@ -375,6 +401,41 @@ async fn a_long_list_says_where_it_is_and_moves_by_page() {
     let shown = screen(&mut app, 80, 24);
 
     assert!(shown.contains("Model 9 of 41") && shown.contains("› model-8"), "{shown}");
+}
+
+#[tokio::test]
+async fn typing_narrows_a_long_list_of_models() {
+    let mut app = opened().await;
+
+    press(&mut app, KeyCode::Enter).await;
+
+    let request = app.menu_request.take().unwrap();
+    let models = (0..40).map(|index| format!("maker/Model-{index}")).collect::<Vec<_>>();
+
+    reply(&mut app, request, serde_json::json!({"models": models}));
+
+    for letter in "model-37".chars() {
+        press(&mut app, KeyCode::Char(letter)).await;
+    }
+
+    let shown = screen(&mut app, 80, 24);
+
+    assert!(shown.contains("Model: model-37") && shown.contains("› maker/Model-37"), "{shown}");
+    assert!(shown.contains("Type another model") && !shown.contains("maker/Model-30"), "{shown}");
+    assert!(app.input.is_empty());
+
+    press(&mut app, KeyCode::Backspace).await;
+
+    let shown = screen(&mut app, 80, 24);
+
+    assert!(shown.contains("› maker/Model-3\n") && shown.contains("maker/Model-30"), "{shown}");
+
+    // A name that the list does not have goes on in the composer.
+    press(&mut app, KeyCode::Char('x')).await;
+    press(&mut app, KeyCode::Enter).await;
+
+    assert!(app.menu.is_none());
+    assert!(app.input.iter().collect::<String>().ends_with(" model-3x"));
 }
 
 fn conversation(id: &str, count: usize) -> SessionView {

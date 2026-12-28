@@ -18,6 +18,8 @@ an older model. Explicit Gemini 2.x models retain legacy marker transcript compa
 The default API endpoint is HTTPS; `KRABB_GEMINI_BASE_URL` permits a loopback test
 fixture. See [default models](../../../krabb-docs/providers.md#default-models).
 
+Run `krabb gemini models` to list the models your key can use.
+
 Run `krabb gemini setup` to store credentials with hidden input and encrypted
 storage. Environment values override stored credentials; see
 [authentication](../../../krabb-docs/authentication.md#plugin-setup).

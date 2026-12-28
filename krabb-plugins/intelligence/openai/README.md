@@ -20,6 +20,8 @@ or the `openai` operating-system keyring entry when `KRABB_KEYRING=1`.
 `KRABB_OPENAI_BASE_URL` supports HTTPS-compatible gateways and loopback test
 fixtures.
 
+Run `krabb openai models` to list the models your key can use.
+
 Run `krabb openai setup` to store credentials with hidden input and encrypted
 storage. Environment values override stored credentials; see
 [authentication](../../../krabb-docs/authentication.md#plugin-setup).

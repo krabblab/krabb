@@ -1955,6 +1955,8 @@ version = "0.1.4"
 dependencies = [
  "krabb-core-zmmzf54v",
  "krabb-libs-date-zmmzf54v",
+ "krabb-libs-text-zmmzf54v",
+ "krabb-test",
  "reqwest",
  "serde_json",
  "tokio",
@@ -2279,6 +2281,7 @@ dependencies = [
  "futures-util",
  "krabb-core-zmmzf54v",
  "krabb-http",
+ "krabb-libs-date-zmmzf54v",
  "krabb-libs-file-zmmzf54v",
  "krabb-libs-keyring-zmmzf54v",
  "krabb-libs-log-zmmzf54v",
