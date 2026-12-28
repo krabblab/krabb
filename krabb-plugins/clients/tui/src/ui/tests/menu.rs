@@ -395,14 +395,14 @@ async fn typing_narrows_a_long_list_of_models() {
     let shown = screen(&mut app, 80, 24);
 
     assert!(shown.contains("Model: model-37") && shown.contains("› maker/Model-37"), "{shown}");
-    assert!(shown.contains("Type another model") && !shown.contains("maker/Model-3 "), "{shown}");
+    assert!(shown.contains("Type another model") && !shown.contains("maker/Model-30"), "{shown}");
     assert!(app.input.is_empty());
 
     press(&mut app, KeyCode::Backspace).await;
 
     let shown = screen(&mut app, 80, 24);
 
-    assert!(shown.contains("› maker/Model-3 ") && shown.contains("maker/Model-30"), "{shown}");
+    assert!(shown.contains("› maker/Model-3\n") && shown.contains("maker/Model-30"), "{shown}");
 
     // A name that the list does not have goes on in the composer.
     press(&mut app, KeyCode::Char('x')).await;
