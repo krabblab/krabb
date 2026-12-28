@@ -1,8 +1,6 @@
 use super::*;
 use krabb_core::failure::{Failure, Kind};
 
-const ATTEMPTS: u32 = 3;
-
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Retry {
@@ -83,6 +81,8 @@ impl Store {
             });
         }
 
+        let attempts = self.limits.attempts;
+
         self.change(|store| {
             let task = store.tasks.get_mut(id).unwrap();
             task.failures = task.failures.saturating_add(1);
@@ -100,18 +100,23 @@ impl Store {
             task.retry = Some(Retry { failure, at: deadline });
             task.next = deadline;
             task.status =
-                if task.failures >= ATTEMPTS { TaskStatus::Blocked } else { TaskStatus::Waiting };
+                if task.failures >= attempts { TaskStatus::Blocked } else { TaskStatus::Waiting };
 
             task.updated = at;
             task.revision = task.revision.saturating_add(1);
 
-            if task.failures >= ATTEMPTS {
+            if task.failures >= attempts {
                 task.notice = Some(Notice {
                     id: format!("{id}-event-{}", task.revision),
                     text: format!(
-                        "The task stopped retrying after {ATTEMPTS} consecutive failures. Its \
+                        "The task stopped retrying after {} in a row. Its \
                         goal and partial work are saved. Review its provider or limits before \
-                        resuming."
+                        resuming.",
+                        if attempts == 1 {
+                            "1 failure".into()
+                        } else {
+                            format!("{attempts} failures")
+                        },
                     ),
                     model: false,
                 });

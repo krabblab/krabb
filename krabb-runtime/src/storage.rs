@@ -54,21 +54,20 @@ pub fn attachments(
     Ok(())
 }
 
-pub fn retain(home: &Path) -> std::io::Result<()> {
-    let month = std::time::Duration::from_secs(30 * 24 * 60 * 60);
-
+pub fn retain(home: &Path, limits: &limits::Config) -> std::io::Result<()> {
     for relative in ["logs", "logs/debug", "logs/schedules"] {
         let directory = crate::home::folder(home, relative)?;
 
-        krabb_file::trim(&directory, 64 * 1024 * 1024, 1_000, month)?;
+        krabb_file::trim(&directory, limits.log_bytes(), 1_000, limits.log_age())?;
     }
 
     let directory = crate::home::folder(home, "cache")?;
+    let month = std::time::Duration::from_secs(30 * 24 * 60 * 60);
 
     krabb_file::trim(&directory, 256 * 1024 * 1024, 1_000, month)
 }
 
-pub async fn maintain(home: PathBuf, stop: Arc<Stop>) {
+pub async fn maintain(home: PathBuf, limits: limits::Config, stop: Arc<Stop>) {
     let hour = std::time::Duration::from_secs(3_600);
     let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + hour, hour);
 
@@ -83,7 +82,9 @@ pub async fn maintain(home: PathBuf, stop: Arc<Stop>) {
 
         let home = home.clone();
 
-        let result = tokio::task::spawn_blocking(move || retain(&home)).await;
+        let limits = limits.clone();
+
+        let result = tokio::task::spawn_blocking(move || retain(&home, &limits)).await;
 
         if !matches!(result, Ok(Ok(()))) {
             warn!(
@@ -413,7 +414,8 @@ mod tests {
 
         tokio::time::pause();
 
-        let task = tokio::spawn(maintain(home.clone(), Arc::clone(&stop)));
+        let task =
+            tokio::spawn(maintain(home.clone(), limits::Config::default(), Arc::clone(&stop)));
 
         tokio::task::yield_now().await;
         tokio::time::advance(std::time::Duration::from_secs(3_600)).await;
@@ -452,10 +454,29 @@ mod tests {
             .set_times(std::fs::FileTimes::new().set_modified(std::time::SystemTime::UNIX_EPOCH))
             .unwrap();
 
-        retain(&home).unwrap();
+        retain(&home, &limits::Config::default()).unwrap();
 
         assert!(!log.exists());
         assert!(workspace.join("user.txt").is_file());
+
+        let two_days = std::time::Duration::from_secs(2 * 24 * 60 * 60);
+        let written = std::time::SystemTime::now() - two_days;
+
+        std::fs::write(&log, "old").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&log)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(written))
+            .unwrap();
+
+        retain(&home, &limits::Config::default()).unwrap();
+
+        assert!(log.exists());
+
+        retain(&home, &limits::Config { log_days: 1, ..Default::default() }).unwrap();
+
+        assert!(!log.exists());
 
         std::fs::remove_dir_all(home).unwrap();
     }

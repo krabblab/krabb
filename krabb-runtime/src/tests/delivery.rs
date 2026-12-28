@@ -431,7 +431,8 @@ fn prepares_channel_replies() {
         },
     ];
 
-    let first_turn = super::super::turn_messages("test", &context_home, history.clone());
+    let first_turn =
+        super::super::turn_messages("test", &Config::default(), &context_home, history.clone());
 
     let charter = first_turn[0].content[0].render();
     let runtime = first_turn[1].content[0].render();
@@ -445,9 +446,7 @@ fn prepares_channel_replies() {
     assert!(runtime.contains("krabb hatch"));
     assert!(runtime.contains(&format!("Krabb {}", super::super::VERSION)));
 
-    assert!(
-        runtime.contains(&format!("up to {} messages", krabb_core::session::MESSAGE_HISTORY_LIMIT))
-    );
+    assert!(runtime.contains(&format!("up to {} messages", 1_000)));
 
     assert!(runtime.contains(&format!("latest {} messages", super::super::compaction::UNBUDGETED)));
     assert!(runtime.contains("/compact") && runtime.contains("/help"));
@@ -457,7 +456,8 @@ fn prepares_channel_replies() {
 
     fs::write(context_root.join("KRAB.md"), "Updated identity.").unwrap();
 
-    let second_turn = super::super::turn_messages("test", &context_home, history.clone());
+    let second_turn =
+        super::super::turn_messages("test", &Config::default(), &context_home, history.clone());
 
     assert!(second_turn[2].content[0].render().contains("Updated identity."));
     assert_eq!(second_turn[4].id, "user-1");

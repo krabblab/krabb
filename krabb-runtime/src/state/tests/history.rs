@@ -114,6 +114,34 @@ fn sessions_persist_and_bound_history() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A command such as `krabb purge` opens the file without knowing the setting.
+#[test]
+fn only_the_setting_shortens_a_long_history() {
+    let root = std::env::temp_dir().join(format!("krabb-history-setting-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let path = root.join("sessions.json");
+    let mut store = Store::load(&path).unwrap();
+
+    store.limits.messages = 1_200;
+    store.create("main", "local").unwrap();
+
+    for id in 0..1_100 {
+        store.push("main", message(id, "main")).unwrap();
+    }
+
+    let mut loaded = Store::load(&path).unwrap();
+
+    assert_eq!(loaded.sessions["main"].messages.len(), 1_100);
+
+    loaded.limits.messages = 100;
+    loaded.push("main", message(1_100, "main")).unwrap();
+
+    assert_eq!(loaded.sessions["main"].messages.len(), 100);
+    assert_eq!(loaded.sessions["main"].messages[99].id, message(1_100, "main").id);
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn compacts_tool_call_groups_atomically() {
     let mut messages = vec![
@@ -136,7 +164,7 @@ fn compacts_tool_call_groups_atomically() {
     let limit = krabb_core::session::MESSAGE_HISTORY_LIMIT;
 
     messages.extend((0..limit - 1).map(|id| message(id, "main")));
-    compact_messages(&mut messages);
+    compact_messages(&mut messages, 1_000);
 
     assert_eq!(messages.len(), limit - 1);
     assert!(messages.iter().all(|message| message.role != Role::Tool));
@@ -195,7 +223,7 @@ fn compacts_history_that_outgrows_the_byte_budget() {
         })
         .collect::<Vec<_>>();
 
-    compact_messages(&mut messages);
+    compact_messages(&mut messages, 1_000);
 
     assert!(messages.iter().map(message_bytes).sum::<u64>() <= HISTORY_BYTES);
     assert!(messages.len() < 80);
@@ -205,7 +233,7 @@ fn compacts_history_that_outgrows_the_byte_budget() {
 
     oversized.content = vec![Content::Text { text: "x".repeat(HISTORY_BYTES as usize) }];
     messages.push(oversized);
-    compact_messages(&mut messages);
+    compact_messages(&mut messages, 1_000);
 
     assert_eq!(messages.len(), 1, "the newest turn survives an oversized reply");
     assert_eq!(messages[0].id, message(80, "main").id);
@@ -215,7 +243,7 @@ fn compacts_history_that_outgrows_the_byte_budget() {
     result.role = Role::Assistant;
     result.content = vec![Content::Text { text: "x".repeat(HISTORY_BYTES as usize / 2) }];
     messages = vec![message(80, "main"), message(81, "main"), result.clone(), result];
-    compact_messages(&mut messages);
+    compact_messages(&mut messages, 1_000);
 
     assert_eq!(messages.len(), 2, "the turn's question and newest message stay");
     assert_eq!(messages[0].id, message(81, "main").id);

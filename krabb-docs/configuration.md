@@ -106,6 +106,12 @@ max_seconds = 86400
 [concurrency]
 preset = "standard"
 
+[limits]
+steps = 12
+
+[prompts]
+charter = "Answer briefly, and put the result first."
+
 [schedules]
 missed = "skip"
 
@@ -179,6 +185,29 @@ Any of these values set beside the preset overrides it, each from 1 to 64:
 
 Steps that only read and answer run side by side. A step that changes files or runs commands
 holds its workspace until it ends, so changes in one workspace never mix.
+
+### Reply, Task, And Storage Limits
+
+Optional `[limits]` settings move bounds that suit most homes. A value outside its range stops
+the start with a message that names it.
+
+| Key | Bounds | Range and Default |
+| --- | --- | --- |
+| `steps` | Rounds of tool calls in one reply. | 1 to 32, default 8. |
+| `turn_tokens` | Input and output tokens of one reply, all its steps together. | 16000 to 1024000, default 128000. |
+| `attempts` | Failures in a row before a task stops and asks you. | 1 to 10, default 3. |
+| `approval_minutes` | How long an approval waits for your answer. | 1 to 60, default 5. |
+| `messages` | Messages kept in each conversation, tool calls and results included. | 100 to 10000, default 1000. |
+| `progress_seconds` | Silence before the first progress update. The later ones, and those of tasks, move in proportion. | 10 to 3600, default 30. |
+| `log_days` | Days that logs are kept. | 1 to 365, default 30. |
+| `log_mebibytes` | Size of each folder of logs, in MiB. | 1 to 1024, default 64. |
+
+- More `steps` also use more tokens, so raise `turn_tokens` with them.
+- A lower `messages` or `log_days` deletes what is beyond it, and raising it later does not
+  bring that back.
+- A low `messages` makes the model summarize a long conversation at almost every reply, which
+  uses tokens.
+- One conversation also stays within 15 MiB, whatever `messages` says.
 
 ### Time Limits
 
@@ -301,8 +330,12 @@ Both are optional.
 
 ### Prompt Mode
 
-- Approval buttons expire after five minutes, and are bound to the channel, chat, thread,
-  session, tool, and exact arguments.
+- Approval buttons expire after five minutes, or after `limits.approval_minutes`. They are bound
+  to the channel, chat, thread, session, tool, and exact arguments.
+- The time you take to answer does not count for the tool. It counts for
+  `inference.max_seconds`, which ends the wait too. An agent that runs tools inside its own
+  reply, such as Codex, ends the wait with that reply.
+- While a task waits for the button, it keeps its place among the `workers`, and its workspace.
 - Approvals show complete arguments: up to 512 JSON bytes for tool calls, or 1,024 for
   schedules including captured context, within a 2,000-byte message. Oversized requests are
   rejected, so shorten them to review in full.
@@ -476,6 +509,19 @@ unused.
 > [!TIP]
 > Both files share an 8 KiB context budget, and excess content is truncated. Put the most
 > important guidance first, and keep both concise.
+
+### Added Instructions
+
+Optional `[prompts]` settings add your own text after Krabb's built-in instructions:
+
+| Key | Added To |
+| --- | --- |
+| `charter` | Every conversation and task. |
+| `tasks` | Work in the background only. |
+
+- They never replace the built-in instructions, whose safety rules win where the two differ.
+- Each holds up to 4,096 bytes, and is sent with every request.
+- Use KRAB.md for who Krabb is, and these for how it works on this machine.
 
 ### The Tool Workspace
 

@@ -160,8 +160,15 @@ pub(super) async fn control_as(
 
                         let notice = format_approval_notice(id, tool, arguments, command, text);
 
-                        let _ =
-                            events.send(EngineEvent::Approval { id: id.into(), summary, notice });
+                        let life =
+                            value["seconds"].as_u64().map_or(APPROVAL_LIFE, Duration::from_secs);
+
+                        let _ = events.send(EngineEvent::Approval {
+                            id: id.into(),
+                            summary,
+                            notice,
+                            life,
+                        });
                     }
 
                     continue;

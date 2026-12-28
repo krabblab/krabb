@@ -4,10 +4,11 @@ use super::*;
 
 pub(crate) fn turn_messages(
     session: &str,
+    config: &Config,
     home_root: &Path,
     history: Vec<Message>,
 ) -> Vec<Message> {
-    let mut messages = vec![charter(session), runtime_context(session)];
+    let mut messages = vec![charter(session, config), runtime_context(session, config)];
 
     messages.extend(context_at(session, &home_root.join("data/system")));
     messages.extend(history);
@@ -15,19 +16,20 @@ pub(crate) fn turn_messages(
 }
 
 /// Krabb's built-in charter. It is compiled in, so personalizing KRAB.md or KLAW.md cannot
-/// remove it; host policy still enforces every permission in code.
-pub(super) fn charter(session: &str) -> Message {
+/// remove it; host policy still enforces every permission in code. What an owner adds comes after
+/// it, for the same reason.
+pub(super) fn charter(session: &str, config: &Config) -> Message {
     Message {
         id: format!("{}charter", state::SYSTEM_CONTEXT),
         session: session.into(),
         role: Role::System,
         sender: None,
-        content: vec![Content::Text { text: templates::CHARTER.into() }],
+        content: vec![Content::Text { text: config.prompts.charter(templates::CHARTER) }],
     }
 }
 
 /// Describes the running host from its own constants, so the model can explain Krabb accurately.
-pub(crate) fn runtime_context(session: &str) -> Message {
+pub(crate) fn runtime_context(session: &str, config: &Config) -> Message {
     let commands = krabb_core::slash::SPECS
         .iter()
         .map(|spec| format!("/{}", spec.name))
@@ -53,7 +55,7 @@ pub(crate) fn runtime_context(session: &str) -> Message {
          version: the user guides start at {docs}/krabb-docs/README.md and the maintainer \
          handbook at {docs}/krabb-handbook/README.md, and the pages they link sit beside \
          them. Otherwise say you are unsure instead of guessing.",
-        krabb_core::session::MESSAGE_HISTORY_LIMIT,
+        config.limits.messages,
         compaction::UNBUDGETED,
         docs = documentation_url(),
     );

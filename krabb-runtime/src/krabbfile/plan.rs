@@ -34,6 +34,13 @@ pub(super) enum Kind {
 
 impl Change {
     fn new(key: String, before: Option<&toml::Value>, after: Option<&toml::Value>) -> Self {
+        // Every request carries these words as the owner's, so whoever imports them reads them all.
+        let prompt = key.starts_with("prompts.");
+        let shown = |value: &toml::Value| match value.as_str() {
+            Some(text) if prompt => format!("{text:?}"),
+            _ => shown(value),
+        };
+
         match (before, after) {
             (Some(before), Some(after)) => Self {
                 key,
@@ -43,7 +50,13 @@ impl Change {
             },
 
             (_, None) => Self { key, change: Kind::Removed, before: None, after: None },
-            (None, _) => Self { key, change: Kind::Added, before: None, after: None },
+
+            (None, after) => Self {
+                key,
+                change: Kind::Added,
+                before: None,
+                after: after.filter(|_| prompt).map(shown),
+            },
         }
     }
 
@@ -54,6 +67,7 @@ impl Change {
             }
 
             (Kind::Removed, ..) => format!("{}: removed", self.key),
+            (Kind::Added, _, Some(after)) => format!("{}: added, {after}", self.key),
             _ => format!("{}: added", self.key),
         }
     }
@@ -781,9 +795,10 @@ fn changes(before: &Config, after: &Config) -> Result<Vec<Change>, PluginError> 
     Ok(found)
 }
 
-/// Whether the table at PLACE holds one entry for each channel, client, agent, or role.
+/// Whether each entry of the table at PLACE is told apart: every channel, client, agent, and role,
+/// and every prompt.
 fn named(place: &str) -> bool {
-    matches!(place, "agents" | "channels" | "clients" | "roles")
+    matches!(place, "agents" | "channels" | "clients" | "prompts" | "roles")
 }
 
 fn compare(before: &toml::Table, after: &toml::Table, path: &str, found: &mut Vec<Change>) {

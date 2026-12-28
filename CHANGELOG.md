@@ -23,6 +23,7 @@ Semantic Versioning.
 - A new Krabb lists what is left to set up in the TUI, and `/setup` shows it any time.
 - Internal errors leave a crash report on your computer, without your data and never sent.
 - Build main or next from your own fork or mirror, and keep updating from it.
+- Change the limits of replies, tasks, approvals, history, and logs with `[limits]`, and add your own instructions with `[prompts]`.
 
 ### Changed
 
@@ -31,6 +32,7 @@ Semantic Versioning.
 - The mainline channel is now called main, and installations on it move over by themselves.
 - Release archives are named after what they install, such as `krabb-v0.2.0-<target>`.
 - `krabb import` keeps client tokens and saved approvals, shows what it would add, change, and remove before it asks, and restarts a running Krabb. A channel, client, or role the Krabbfile no longer names goes together with its approvals and token, and so does an approval whose access or tools change, so Krabb asks again. An import that fails puts everything back, one that is cut off is named until you import again or undo it with `krabb doctor --fix`, and importing the same Krabbfile again changes nothing.
+- The time you take to approve an action no longer counts against it.
 - Krabb runs on older Linux releases, back to glibc 2.28, such as Debian 10 and RHEL 8.
 
 ### Security
