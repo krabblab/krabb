@@ -182,9 +182,7 @@ fn credential() -> krabb_core::Result<String> {
     }
 
     if std::env::var("KRABB_KEYRING").ok().as_deref() == Some("1")
-        && let Ok(entry) = keyring::Entry::new("it.airscript.krabb", "openai")
-        && let Ok(value) = entry.get_password()
-        && !value.trim().is_empty()
+        && let Some(value) = krabb_keyring::password("openai")
     {
         return Ok(value);
     }

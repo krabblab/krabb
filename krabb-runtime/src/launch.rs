@@ -1133,10 +1133,7 @@ pub(crate) fn keyring_ready(name: &str) -> bool {
         return false;
     }
 
-    keyring::Entry::new("it.airscript.krabb", name)
-        .ok()
-        .and_then(|entry| entry.get_password().ok())
-        .is_some_and(|value| !value.trim().is_empty())
+    krabb_keyring::password(name).is_some()
 }
 
 pub(crate) fn file_credential_at(path: Option<&Path>, key: &Path, names: &[&str]) -> bool {
