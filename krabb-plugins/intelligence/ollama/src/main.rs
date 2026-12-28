@@ -105,11 +105,7 @@ async fn generate(
     }
 
     if method == "command" {
-        if params["args"] != json!(["models"]) {
-            return Err(krabb_core::Error::Denied(
-                "Unknown Ollama command.\nList the models with `krabb ollama models`.".into(),
-            ));
-        }
+        krabb_http::models::asked(&params, "ollama", "Ollama")?;
 
         let text = models_at(client, &host(), credential()).await?;
 

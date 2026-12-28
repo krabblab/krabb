@@ -347,6 +347,32 @@ async fn a_channel_lists_its_own_providers_models_and_can_stop_choosing_one() {
 }
 
 #[tokio::test]
+async fn a_name_without_a_match_never_stops_choosing_the_channels_model() {
+    let mut app = opened().await;
+
+    for code in [KeyCode::End, KeyCode::Enter, KeyCode::Down, KeyCode::Enter] {
+        press(&mut app, code).await;
+    }
+
+    let request = app.menu_request.take().unwrap();
+    let models = (0..40).map(|index| format!("model-{index}")).collect::<Vec<_>>();
+
+    reply(&mut app, request, serde_json::json!({"models": models}));
+    press(&mut app, KeyCode::Char('z')).await;
+
+    let shown = screen(&mut app, 80, 24);
+
+    assert!(shown.contains("› Type another model"), "{shown}");
+    assert!(shown.contains("Use the default model"), "{shown}");
+
+    press(&mut app, KeyCode::Enter).await;
+
+    let typed = app.input.iter().collect::<String>();
+
+    assert_eq!(typed, "/settings channel telegram model z");
+}
+
+#[tokio::test]
 async fn keys_with_control_leave_the_draft_and_the_tab_behind_the_menu_alone() {
     let mut app = opened().await;
     let (mut command_tx, _command_rx) = duplex(64);

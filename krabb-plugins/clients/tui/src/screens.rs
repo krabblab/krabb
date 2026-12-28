@@ -229,7 +229,7 @@ pub(crate) const HATCH_COMMANDS: [(&str, &str); 2] = [
 
 pub(crate) const MODEL_COMMANDS: [(&str, &str); 4] = [
     ("/model help", "Show model commands."),
-    ("/model list", "List the available models."),
+    ("/model list [part]", "List the available models, or those with a part in their name."),
     ("/model show", "Show the selected model."),
     ("/model set <id>", "Select a model."),
 ];

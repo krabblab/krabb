@@ -1,4 +1,4 @@
-//! The models that an OpenAI key can use, newest first.
+//! The models that an OpenAI key can use, in the order it gives them.
 //! https://developers.openai.com/api/reference/resources/models/methods/list
 
 use krabb_http::models::{Model, Page, converses};
@@ -10,7 +10,9 @@ pub(super) async fn list(
     base: &str,
 ) -> krabb_core::Result<Value> {
     // Another server names its models as it likes, so only OpenAI's own names say what they do.
-    let is_openai = base.starts_with("https://api.openai.com/");
+    let url = reqwest::Url::parse(base).ok();
+    let host = url.as_ref().and_then(reqwest::Url::host_str).unwrap_or_default();
+    let is_openai = host == "api.openai.com" || host.ends_with(".api.openai.com");
 
     let request = |after: Option<&str>| {
         let after = after.map(|id| ("after", id));

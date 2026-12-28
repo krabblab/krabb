@@ -8,6 +8,9 @@ use std::time::Duration;
 /// How many pages of a list are read. Each provider here gives at least 200 models with a page.
 const PAGES: usize = 10;
 
+/// How many models are kept, so the answer to the host stays far below the limit of a message.
+const MODELS: usize = 2000;
+
 /// Setup and clients wait 30 seconds for a list, so one slow page still leaves time to say why.
 const PAGE_TIME: Duration = Duration::from_secs(10);
 
@@ -84,6 +87,12 @@ async fn read_pages(
 
         models.extend(new.filter(|model| known.insert(model.id.clone())));
 
+        if models.len() > MODELS {
+            models.truncate(MODELS);
+
+            return Ok((models, true));
+        }
+
         // A server that ignores where to start gives the same page for ever.
         if next.is_none() || next == from {
             return Ok((models, false));
@@ -119,9 +128,20 @@ async fn body(provider: &str, request: reqwest::RequestBuilder) -> Result<Value>
 }
 
 fn is_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= ID_LIMIT
-        && id.chars().all(|c| !c.is_control() && !c.is_whitespace())
+    !id.is_empty() && id.len() <= ID_LIMIT && id.chars().all(|letter| letter.is_ascii_graphic())
+}
+
+/// Whether LETTER shows as itself, and does not hide or turn around the text next to it.
+fn is_shown(letter: char) -> bool {
+    let is_mark = matches!(
+        letter,
+        '\u{ad}' | '\u{61c}' | '\u{feff}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+    );
+
+    !is_mark && !letter.is_control()
 }
 
 /// What the name of a model says that does something else than hold a conversation. OpenAI and Gemini
@@ -156,7 +176,8 @@ fn text(provider: &str, models: &[Model], is_cut: bool) -> String {
 
     let lines = models.iter().map(|Model { id, name }| {
         let name = name.as_deref().unwrap_or(id);
-        let name = name.chars().filter(|c| !c.is_control()).take(NAME_LIMIT).collect::<String>();
+        let name =
+            name.chars().filter(|letter| is_shown(*letter)).take(NAME_LIMIT).collect::<String>();
 
         format!("  {id} - {name}")
     });
@@ -200,7 +221,7 @@ mod tests {
     async fn every_page_is_read_and_each_model_shown_once() {
         let (listed, requests) = read(vec![
             (200, json!({"data":[{"id":"a","name":"Model A"}, {"id":"b"}], "next":"b"})),
-            (200, json!({"data":[{"id":"b"}, {"id":"c","name":"C\u{1b}[31m"}]})),
+            (200, json!({"data":[{"id":"b"}, {"id":"c","name":"C\u{1b}[31m\u{202e}"}]})),
         ])
         .await;
 
@@ -229,9 +250,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_page_with_too_many_models_is_cut() {
+        let data = (0..=MODELS).map(|n| json!({"id":format!("model-{n}")})).collect::<Vec<_>>();
+        let (listed, _) = read(vec![(200, json!({"data":data}))]).await;
+        let listed = listed.unwrap();
+        let text = listed["text"].as_str().unwrap();
+
+        assert!(text.starts_with("Fixture models (2000):"));
+        assert!(text.ends_with("only its start is shown."));
+    }
+
+    #[tokio::test]
     async fn names_that_cannot_be_chosen_are_left_out() {
         let long = "x".repeat(ID_LIMIT + 1);
-        let data = json!({"data":[{"id":""}, {"id":"two words"}, {"id":"a\nb"}, {"id":long}]});
+        let data = json!({"data":[{"id":""}, {"id":"two words"}, {"id":"a\nb"}, {"id":"a\u{202e}b"}, {"id":long}]});
         let (listed, _) = read(vec![(200, data)]).await;
 
         assert_eq!(listed.unwrap()["text"], "Fixture lists no models for your key.");

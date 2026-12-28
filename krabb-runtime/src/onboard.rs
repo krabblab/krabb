@@ -856,8 +856,16 @@ impl Guide {
                             return Ok(Some(model));
                         }
 
+                        if found.len() > CHOICES {
+                            self.note(&format!(
+                                "Showing the first {CHOICES} of {} models with {model} in their name.",
+                                found.len()
+                            ));
+                        }
+
+                        let found = &found[..found.len().min(CHOICES)];
                         let typed = format!("Use {model} as typed");
-                        let mut labels = found.clone();
+                        let mut labels = found.to_vec();
 
                         labels.push(&typed);
                         labels.push("Type another model");
@@ -1647,7 +1655,7 @@ fn typed_model(typed: &str, keep: &str) -> Result<String, String> {
     if usable(typed) { Ok(typed.to_owned()) } else { Err(MODEL.into()) }
 }
 
-/// The first of MODELS that hold PART, when there are too many to show and PART is none of them.
+/// Those of MODELS that hold PART, when there are too many to show and PART is none of them.
 fn matching<'a>(models: &'a [String], part: &str) -> Vec<&'a str> {
     if models.len() <= CHOICES || models.iter().any(|model| model == part) {
         return Vec::new();
@@ -1656,7 +1664,7 @@ fn matching<'a>(models: &'a [String], part: &str) -> Vec<&'a str> {
     let part = part.to_lowercase();
     let found = models.iter().filter(|model| model.to_lowercase().contains(&part));
 
-    found.take(CHOICES).map(String::as_str).collect()
+    found.map(String::as_str).collect()
 }
 
 /// Whether NAME is safe to show and save as a model, as `/model` requires.

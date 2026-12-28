@@ -544,7 +544,7 @@ done
     let (mut input_tx, input_rx) = duplex(1024);
 
     input_tx
-        .write_all(b"/model help\n/model show\n/model list\n/model set gpt-test\n/quit\n")
+        .write_all(b"/model help\n/model show\n/model list\n/model list none\n/model set gpt-test\n/quit\n")
         .await
         .unwrap();
 
@@ -579,6 +579,7 @@ done
     assert!(output.contains("Manage the selected model.\n\nCommands:"));
     assert!(output.contains("Current model: unset."));
     assert!(output.contains("gpt-test - Test model (default)"));
+    assert!(output.contains("No model has none in its name."));
     assert!(output.contains("Using model gpt-test."));
 
     let _ = fs::remove_dir_all(root);

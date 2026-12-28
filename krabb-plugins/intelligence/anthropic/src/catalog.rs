@@ -1,4 +1,4 @@
-//! The models that an Anthropic key can use, newest first.
+//! The models that an Anthropic key can use, in the order it gives them.
 //! https://platform.claude.com/docs/en/api/models/list
 
 use krabb_http::models::{Model, Page};

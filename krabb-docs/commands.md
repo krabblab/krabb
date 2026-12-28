@@ -448,8 +448,7 @@ The same commands work in every channel and client, with or without a command me
 | `/help <command>` | Shows how to use one command. |
 | `/status` | Shows this conversation's model, activity, and context use. |
 | `/model` | Shows this conversation's model. |
-| `/model list` | Lists the available models. |
-| `/model list <part>` | Lists the models with this part in their name. |
+| `/model list [part]` | Lists the available models, or those with a part in their name. |
 | `/model <model>` | Switches to this model. |
 | `/session` | Shows this conversation's size and the session commands. |
 | `/session new` | Starts a new conversation. |
@@ -1219,7 +1218,8 @@ In a terminal, `krabb init` guides you through six steps, always in this order:
 The step asks for a model:
 
 - A provider that lists its models, such as Codex, offers its first 20 as choices, plus one
-  to type another name. Otherwise, type a model name.
+  to type another name. A part of a name finds others in a longer list. Otherwise, type a model
+  name.
 - Enter keeps the model you chose before for the same provider, or the provider's default.
 - Without a terminal, the step keeps the earlier model or the default.
 - Naming the step when a provider is set also offers to change only its model.

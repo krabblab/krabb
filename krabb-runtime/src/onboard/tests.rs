@@ -238,7 +238,7 @@ fn a_part_of_a_name_finds_models_only_in_a_long_list() {
     let many = (0..=CHOICES).map(|n| format!("maker/Model-{n}")).collect::<Vec<_>>();
 
     assert_eq!(matching(&many, "model-20"), ["maker/Model-20"]);
-    assert_eq!(matching(&many, "MAKER").len(), CHOICES);
+    assert_eq!(matching(&many, "MAKER").len(), many.len());
     assert!(matching(&many, "maker/Model-1").is_empty());
     assert!(matching(&many, "other").is_empty());
     assert!(matching(&many[1..], "model-20").is_empty());

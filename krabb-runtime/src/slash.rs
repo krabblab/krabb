@@ -1036,9 +1036,9 @@ async fn model(
             host.provider
         )),
 
-        "list" => models(host, "").await,
+        "list" => models(host, caller, "").await,
 
-        list if list.starts_with("list ") => models(host, list["list ".len()..].trim()).await,
+        list if list.starts_with("list ") => models(host, caller, &list["list ".len()..]).await,
 
         name => {
             if name.len() > META_LIMIT
@@ -1082,7 +1082,7 @@ async fn schedule(host: &Host<'_>) -> Result<String, PluginError> {
 const LIST_LIMIT: usize = 3400;
 
 /// Lists the models of the provider whose id or name holds PART.
-async fn models(host: &Host<'_>, part: &str) -> Result<String, PluginError> {
+async fn models(host: &Host<'_>, caller: &Caller<'_>, part: &str) -> Result<String, PluginError> {
     let Some(plugin) =
         host.plugins.get(host.provider).await.filter(|plugin| plugin.supports(Capability::Model))
     else {
@@ -1105,7 +1105,20 @@ async fn models(host: &Host<'_>, part: &str) -> Result<String, PluginError> {
         .await?;
 
     if let Some(error) = response.error {
-        let reason = clip(crate::sentence(error.message), 400);
+        let reason = crate::sentence(error.message);
+
+        warn!(
+            session = caller.session,
+            error = %diagnostic(reason.clone()),
+            "The provider's models could not be listed."
+        );
+
+        // A provider's own words can name the owner's account, which a chat never shows.
+        if caller.channel() {
+            return Ok("The model list is unavailable right now.\nSend /model <name> to switch \
+                       without the list."
+                .into());
+        }
 
         return Ok(format!("{reason}\nSend /model <name> to switch without the list."));
     }
@@ -1114,44 +1127,8 @@ async fn models(host: &Host<'_>, part: &str) -> Result<String, PluginError> {
 
     Ok(value["text"].as_str().map_or_else(
         || "The model list is unavailable right now.".into(),
-        |text| narrowed(text, part, LIST_LIMIT),
+        |text| krabb_text::models::narrowed(text, part, LIST_LIMIT),
     ))
-}
-
-/// The models in TEXT that hold PART, as whole lines within LIMIT bytes, and how to see others.
-fn narrowed(text: &str, part: &str, limit: usize) -> String {
-    let part = clip(part.to_lowercase(), 100);
-
-    let models = text.lines().filter(|line| line.starts_with("  ") && line.contains(" - "));
-    let found = models.filter(|line| line.to_lowercase().contains(&part)).collect::<Vec<_>>();
-
-    if part.is_empty() && text.len() <= limit || found.is_empty() && part.is_empty() {
-        return clip(text.to_owned(), limit);
-    }
-
-    if found.is_empty() {
-        return format!("No model has {part} in its name.\nSend /model list to see the options.");
-    }
-
-    let mut size = 0;
-
-    let shown = found.iter().take_while(|line| {
-        size += line.len() + 1;
-        size <= limit
-    });
-
-    let shown = shown.copied().collect::<Vec<_>>();
-    let lines = shown.join("\n");
-
-    if shown.len() == found.len() {
-        return format!("Models with {part} in their name ({}):\n{lines}", found.len());
-    }
-
-    format!(
-        "Showing {} of {} models:\n{lines}\nSend /model list <part of a name> to find others.",
-        shown.len(),
-        found.len()
-    )
 }
 
 fn session(

@@ -81,7 +81,7 @@ These small, efficient defaults were verified against official catalogs on **202
 Setup, `/settings` in the TUI, and `/model list` in every channel show the models your account or
 server offers. `krabb <provider> models` prints them, such as `krabb anthropic models`.
 
-- To search a long list, send `/model list <part>`, or type a part of a name in setup or the TUI.
+- To search a long list, send `/model list [part]`, or type a part of a name in setup or the TUI.
 - Anthropic marks the models it will retire as deprecated.
 - OpenRouter shows the models that answer with text and can use tools, the most popular first.
 - OpenAI and Gemini do not say which of their models hold a conversation, so names with a word such as

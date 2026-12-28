@@ -114,7 +114,13 @@ impl Menu {
         };
 
         self.entries = self.every.iter().filter(fits).cloned().collect();
-        self.selected = 0;
+
+        // Without a match, Enter goes on typing and never picks the choice that takes a model away.
+        let is_next = |entry: &Entry| {
+            crate::valid_model(&entry.label) || matches!(entry.choice, Choice::Fill(_))
+        };
+
+        self.selected = self.entries.iter().position(is_next).unwrap_or(0);
 
         // What was typed so far is the start of a name that no list has.
         for entry in &mut self.entries {

@@ -3,6 +3,7 @@
 mod citation;
 pub mod commit;
 pub mod listing;
+pub mod models;
 pub mod prompt;
 pub mod reply;
 pub mod tree;
