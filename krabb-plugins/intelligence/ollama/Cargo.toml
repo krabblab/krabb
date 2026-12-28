@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 krabb-log.workspace = true
 krabb-core.workspace = true
+krabb-date.workspace = true
 krabb-file.workspace = true
 krabb-http.workspace = true
 krabb-keyring.workspace = true

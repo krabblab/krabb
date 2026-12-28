@@ -81,8 +81,9 @@ These small, efficient defaults were verified against official catalogs on **202
 Setup, `/settings` in the TUI, and `/model list` in every channel show the models your account or
 server offers. `krabb <provider> models` prints them, such as `krabb anthropic models`.
 
-- Anthropic, OpenAI, and OpenRouter list the newest models first. The other lists keep the order of
-  their provider.
+- Anthropic, OpenAI, and Ollama list the newest models first. On your own Ollama server, those are
+  the ones that you pulled or changed last. OpenRouter lists the most popular first, and the other
+  lists keep the order of their provider.
 - To search a long list, send `/model list <part>`, or type a part of a name in setup or the TUI.
 - Anthropic marks the models it will retire as deprecated.
 - OpenRouter shows the models that answer with text and can use tools.

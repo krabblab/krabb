@@ -225,10 +225,18 @@ async fn models_at(
     let body: serde_json::Value = serde_json::from_str(&read(response, "Ollama").await?)
         .map_err(|_| krabb_core::Error::Denied("Ollama returned an invalid model list.".into()))?;
 
-    let lines = body["models"]
-        .as_array()
+    let mut models: Vec<_> = body["models"].as_array().into_iter().flatten().collect();
+
+    // The cloud gives them in no order. Its dates have different time zones, so their texts do not compare. On a
+    // server of your own, the date is when the model last changed there.
+    models.sort_by_cached_key(|model| {
+        let date = model["modified_at"].as_str();
+
+        std::cmp::Reverse(date.and_then(|date| krabb_date::parse_datetime(date, None).ok()))
+    });
+
+    let lines = models
         .into_iter()
-        .flatten()
         .filter_map(|model| model["name"].as_str())
         .map(|name| format!("  {name} - {name}"))
         .collect::<Vec<_>>();
@@ -1318,12 +1326,20 @@ mod tests {
 
     #[tokio::test]
     async fn the_models_command_lists_the_server_models() {
-        let body = r#"{"models":[{"name":"gpt-oss:120b"},{"name":"qwen3:8b"}]}"#;
+        let body = r#"{"models":[
+            {"name":"undated"},
+            {"name":"older", "modified_at":"2026-12-01T01:00:00Z"},
+            {"name":"newer", "modified_at":"2026-11-30T20:00:00.409490317-08:00"},
+            {"name":"oldest", "modified_at":"2025-08-05T00:00:00Z"}]}"#;
         let (host, served) = krabb_test::http::responses(vec![(200, body.into())]).await;
 
         let text = super::models_at(&reqwest::Client::new(), &host, None).await.unwrap();
 
-        assert_eq!(text, "Ollama models\n  gpt-oss:120b - gpt-oss:120b\n  qwen3:8b - qwen3:8b");
+        assert_eq!(
+            text,
+            "Ollama models\n  newer - newer\n  older - older\n  oldest - oldest\n  undated - undated"
+        );
+
         assert!(served.await.unwrap()[0].headers.starts_with("GET /api/tags "));
     }
 }
