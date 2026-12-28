@@ -803,9 +803,7 @@ pub(crate) fn env_for(
     values.push(("KRABB_MODEL_PLUGIN".into(), provider));
     values.push(("KRABB_MODEL".into(), model));
 
-    let provider = manifest.capabilities.iter().any(|name| name == "model");
-
-    values.extend(config.limits.environment(&manifest.id, provider));
+    values.extend(config.limits.environment(&manifest.id, &manifest.capabilities));
 
     if manifest.id == "scheduler" {
         values.retain(|(name, _)| name != "KRABB_HOME");

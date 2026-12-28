@@ -44,9 +44,7 @@ const MENU_RETRY: Duration = Duration::from_secs(300);
 const BODY_LIMIT: usize = krabb_core::jsonl::MAX / 2;
 const TEXT_LIMIT: usize = 256 * 1024;
 const APPROVAL_LIMIT: usize = 16 * 1024;
-const MEDIA_LIMIT: usize = 4 * 1024 * 1024;
 const ATTACHMENTS: usize = 256;
-const MEDIA_CACHE_LIMIT: u64 = 64 * 1024 * 1024;
 const PREVIEW_WAIT: Duration = Duration::from_secs(2);
 const ATTACHMENT_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const PENDING_DISPATCHES: usize = 256;
@@ -520,13 +518,13 @@ async fn call_with_state(
 }
 
 async fn read(response: reqwest::Response) -> krabb_core::Result<String> {
-    let bytes = collect(response.bytes_stream()).await?;
+    let bytes = collect(response.bytes_stream(), BODY_LIMIT).await?;
 
     String::from_utf8(bytes)
         .map_err(|_| krabb_core::Error::Denied("Discord response failed.".into()))
 }
 
-async fn collect<S, C, E>(mut stream: S) -> krabb_core::Result<Vec<u8>>
+async fn collect<S, C, E>(mut stream: S, limit: usize) -> krabb_core::Result<Vec<u8>>
 where
     S: Stream<Item = Result<C, E>> + Unpin,
     C: AsRef<[u8]>,
@@ -539,7 +537,7 @@ where
             krabb_core::Error::Denied(format!("Discord response failed: {error}."))
         })?;
 
-        if chunk.as_ref().len() > BODY_LIMIT.saturating_sub(bytes.len()) {
+        if chunk.as_ref().len() > limit.saturating_sub(bytes.len()) {
             return Err(krabb_core::Error::Denied("Discord response was too large.".into()));
         }
 

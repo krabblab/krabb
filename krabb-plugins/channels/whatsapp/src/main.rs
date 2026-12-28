@@ -46,11 +46,9 @@ use webhook::*;
 
 const BODY_LIMIT: usize = krabb_core::jsonl::MAX / 2;
 const HEADER_LIMIT: usize = 16 * 1024;
-const MEDIA_LIMIT: usize = 4 * 1024 * 1024;
 #[cfg(test)]
 const QUEUE_LIMIT: usize = krabb_webhook::QUEUE_LIMIT;
 const MEDIA_TTL: Duration = Duration::from_secs(24 * 60 * 60);
-const MEDIA_CACHE_LIMIT: u64 = 64 * 1024 * 1024;
 const MEDIA_CACHE_FILES: usize = 256;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 

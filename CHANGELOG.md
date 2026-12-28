@@ -23,7 +23,7 @@ Semantic Versioning.
 - A new Krabb lists what is left to set up in the TUI, and `/setup` shows it any time.
 - Internal errors leave a crash report on your computer, without your data and never sent.
 - Build main or next from your own fork or mirror, and keep updating from it.
-- Change the limits of replies, commands, tasks, approvals, browsers, history, and logs with `[limits]`, and add your own instructions with `[prompts]`.
+- Change the limits of replies, commands, tasks, approvals, browsers, attachments, history, and logs with `[limits]`, and add your own instructions with `[prompts]`.
 
 ### Changed
 

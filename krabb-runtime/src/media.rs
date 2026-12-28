@@ -56,7 +56,7 @@ fn pin_bounded(
                 return item;
             }
 
-            let Some((_, bytes)) = crate::read_image(&source, crate::IMAGE_LIMIT) else {
+            let Some((_, bytes)) = crate::read_image(&source, crate::MEDIA_LIMIT as usize) else {
                 return item;
             };
 

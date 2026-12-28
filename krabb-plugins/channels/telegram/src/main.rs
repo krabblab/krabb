@@ -18,7 +18,6 @@ const MENU_RETRY: Duration = Duration::from_secs(300);
 const BODY_LIMIT: usize = krabb_core::jsonl::MAX / 2;
 const ID_LIMIT: usize = 256;
 const TEXT_LIMIT: usize = 256 * 1024;
-const MEDIA_CACHE_LIMIT: u64 = 64 * 1024 * 1024;
 const MEDIA_CACHE_FILES: usize = 256;
 
 #[tokio::main]
@@ -585,7 +584,7 @@ async fn media_at(
         .map_err(|_| krabb_core::Error::Denied("Telegram media download failed.".into()))?;
 
     let status = response.status();
-    let bytes = collect(response.bytes_stream()).await?;
+    let bytes = collect(response.bytes_stream(), krabb_core::limits::attachment()).await?;
 
     if !status.is_success() {
         return Err(krabb_core::Error::Denied("Telegram media download failed.".into()));
@@ -636,7 +635,7 @@ fn media_root() -> krabb_core::Result<PathBuf> {
 fn reserve_media(root: &std::path::Path, incoming: u64) -> krabb_core::Result<()> {
     krabb_file::trim(
         root,
-        MEDIA_CACHE_LIMIT.saturating_sub(incoming),
+        krabb_core::limits::cache().saturating_sub(incoming),
         MEDIA_CACHE_FILES - 1,
         Duration::from_secs(24 * 60 * 60),
     )
@@ -697,13 +696,13 @@ fn retry_delay(status: reqwest::StatusCode, value: &serde_json::Value) -> Option
 }
 
 async fn read(response: reqwest::Response) -> krabb_core::Result<String> {
-    let bytes = collect(response.bytes_stream()).await?;
+    let bytes = collect(response.bytes_stream(), BODY_LIMIT).await?;
 
     String::from_utf8(bytes)
         .map_err(|_| krabb_core::Error::Denied("Telegram response failed.".into()))
 }
 
-async fn collect<S, C, E>(mut stream: S) -> krabb_core::Result<Vec<u8>>
+async fn collect<S, C, E>(mut stream: S, limit: usize) -> krabb_core::Result<Vec<u8>>
 where
     S: Stream<Item = Result<C, E>> + Unpin,
     C: AsRef<[u8]>,
@@ -716,7 +715,7 @@ where
             krabb_core::Error::Denied(format!("Telegram response failed: {error}."))
         })?;
 
-        if chunk.as_ref().len() > BODY_LIMIT.saturating_sub(bytes.len()) {
+        if chunk.as_ref().len() > limit.saturating_sub(bytes.len()) {
             return Err(krabb_core::Error::Denied("Telegram response was too large.".into()));
         }
 
@@ -1872,19 +1871,26 @@ mod tests {
         use futures_util::stream;
 
         assert_eq!(
-            collect(stream::iter(vec![Ok::<_, std::io::Error>(b"ok".to_vec())])).await.unwrap(),
+            collect(stream::iter(vec![Ok::<_, std::io::Error>(b"ok".to_vec())]), BODY_LIMIT)
+                .await
+                .unwrap(),
             b"ok"
         );
 
         assert_eq!(
-            collect(stream::iter(vec![Ok::<_, std::io::Error>(vec![0xff])])).await.unwrap(),
+            collect(stream::iter(vec![Ok::<_, std::io::Error>(vec![0xff])]), BODY_LIMIT)
+                .await
+                .unwrap(),
             vec![0xff]
         );
 
         assert!(
-            collect(stream::iter(vec![Ok::<_, std::io::Error>(vec![b'x'; BODY_LIMIT + 1])]))
-                .await
-                .is_err()
+            collect(
+                stream::iter(vec![Ok::<_, std::io::Error>(vec![b'x'; BODY_LIMIT + 1])]),
+                BODY_LIMIT
+            )
+            .await
+            .is_err()
         );
     }
 

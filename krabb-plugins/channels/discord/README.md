@@ -68,7 +68,7 @@ the private `KRABB_MEDIA` cache; files are read as described in the
 [plugin guide](../../../krabb-handbook/plugins.md). Preview images come through
 Discord's image proxy and are fetched without the bot token. The plugin
 expires files after 24 hours and evicts oldest files before storage to keep the
-cache within 64 MiB and 256 files. Cleanup failures reject storage; the protected
+cache within 64 MiB, or `limits.cache_mebibytes`, and 256 files. Cleanup failures reject storage; the protected
 session image directory is preserved. The plugin
 supports attachment uploads, but the current daemon sends generated replies as
 text. Direct messages work once the channel is configured; guild channels and threads also

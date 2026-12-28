@@ -34,6 +34,10 @@ pub(crate) struct Config {
     pub browser_sessions: u32,
     /// Minutes after which an unused browser or computer session closes.
     pub idle_minutes: u32,
+    /// The size of one attachment.
+    pub attachment_mebibytes: u64,
+    /// Downloaded media that each channel keeps.
+    pub cache_mebibytes: u64,
     /// Failures in a row after which a task stops retrying.
     pub attempts: u32,
     /// How long an approval waits for its answer while the turn is open.
@@ -57,6 +61,8 @@ impl Default for Config {
             shell_seconds: krabb_core::limits::SHELL_USUAL.as_secs(),
             browser_sessions: 2,
             idle_minutes: 10,
+            attachment_mebibytes: 4,
+            cache_mebibytes: 64,
             attempts: 3,
             approval_minutes: 5,
             messages: krabb_core::session::MESSAGE_HISTORY_LIMIT,
@@ -84,6 +90,13 @@ impl Config {
         within("shell_seconds", self.shell_seconds, 5..=TASK_SHELL)?;
         within("browser_sessions", self.browser_sessions.into(), 1..=8)?;
         within("idle_minutes", self.idle_minutes.into(), 1..=60)?;
+        // Above this, an encoded file would no longer fit a protocol frame.
+        within(
+            "attachment_mebibytes",
+            self.attachment_mebibytes,
+            1..=crate::MEDIA_LIMIT / MEBIBYTE,
+        )?;
+        within("cache_mebibytes", self.cache_mebibytes, 16..=1_024)?;
         within("attempts", self.attempts.into(), 1..=10)?;
         within("approval_minutes", self.approval_minutes.into(), 1..=60)?;
         within("messages", self.messages as u64, 100..=MOST_MESSAGES as u64)?;
@@ -110,14 +123,24 @@ impl Config {
     }
 
     /// The limits that the plugin ID keeps, as its environment.
-    pub fn environment(&self, id: &str, provider: bool) -> Vec<(String, String)> {
-        use krabb_core::limits::{BROWSER_SESSIONS, IDLE_MINUTES, REPLY_SECONDS, REPLY_TOKENS};
+    pub fn environment(&self, id: &str, provides: &[String]) -> Vec<(String, String)> {
+        use krabb_core::limits::{
+            ATTACHMENT_MEBIBYTES, BROWSER_SESSIONS, CACHE_MEBIBYTES, IDLE_MINUTES, REPLY_SECONDS,
+            REPLY_TOKENS,
+        };
 
         let mut values = Vec::new();
 
-        if provider {
+        let has = |capability: &str| provides.iter().any(|name| name == capability);
+
+        if has("model") {
             values.push((REPLY_TOKENS, self.reply_tokens));
             values.extend(self.reply_seconds.map(|seconds| (REPLY_SECONDS, seconds)));
+        }
+
+        if has("channel") {
+            values.push((ATTACHMENT_MEBIBYTES, self.attachment_mebibytes));
+            values.push((CACHE_MEBIBYTES, self.cache_mebibytes));
         }
 
         if id == "browser" {
@@ -229,6 +252,8 @@ mod tests {
             ("shell_seconds = 541", "limits.shell_seconds is 541"),
             ("browser_sessions = 9", "limits.browser_sessions is 9"),
             ("idle_minutes = 0", "limits.idle_minutes is 0"),
+            ("attachment_mebibytes = 6", "limits.attachment_mebibytes is 6"),
+            ("cache_mebibytes = 15", "limits.cache_mebibytes is 15"),
             ("approval_minutes = 61", "limits.approval_minutes is 61"),
             ("messages = 99", "limits.messages is 99"),
             ("progress_seconds = 9", "limits.progress_seconds is 9"),
@@ -252,15 +277,24 @@ mod tests {
     #[test]
     fn each_plugin_gets_only_the_limits_it_keeps() {
         let limits = Config { reply_seconds: Some(900), ..Config::default() };
-        let names = |id, provider| {
-            limits.environment(id, provider).into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+        let names = |id, capability: &str| {
+            limits
+                .environment(id, &[capability.to_owned()])
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>()
         };
 
-        assert_eq!(names("openai", true), ["KRABB_REPLY_TOKENS", "KRABB_REPLY_SECONDS"]);
-        assert_eq!(names("browser", false), ["KRABB_BROWSER_SESSIONS", "KRABB_IDLE_MINUTES"]);
-        assert_eq!(names("computer", false), ["KRABB_IDLE_MINUTES"]);
-        assert!(names("telegram", false).is_empty());
-        assert_eq!(Config::default().environment("openai", true).len(), 1);
+        assert_eq!(names("openai", "model"), ["KRABB_REPLY_TOKENS", "KRABB_REPLY_SECONDS"]);
+        assert_eq!(names("browser", "tool"), ["KRABB_BROWSER_SESSIONS", "KRABB_IDLE_MINUTES"]);
+        assert_eq!(names("computer", "tool"), ["KRABB_IDLE_MINUTES"]);
+        assert_eq!(
+            names("telegram", "channel"),
+            ["KRABB_ATTACHMENT_MEBIBYTES", "KRABB_CACHE_MEBIBYTES"]
+        );
+
+        assert!(names("tools", "tool").is_empty());
+        assert_eq!(Config::default().environment("openai", &["model".into()]).len(), 1);
     }
 
     #[test]

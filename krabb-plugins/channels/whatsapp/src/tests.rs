@@ -3,10 +3,10 @@ mod persistence;
 mod replies;
 
 use super::{
-    App, BODY_LIMIT, HEADER_LIMIT, Inbox, MEDIA_LIMIT, MEDIA_TTL, QUEUE_LIMIT, Request,
-    allowed_url, call, challenge_with, chunks, cleanup_media, cleanup_media_with_limits, collect,
-    env, graph, graph_url, handle_http_with, media_at, media_ref, media_root, normalize, phone,
-    send_media_at, token, validate_graph_url, verify_with,
+    App, BODY_LIMIT, HEADER_LIMIT, Inbox, MEDIA_TTL, QUEUE_LIMIT, Request, allowed_url, call,
+    challenge_with, chunks, cleanup_media, cleanup_media_with_limits, collect, env, graph,
+    graph_url, handle_http_with, media_at, media_ref, media_root, normalize, phone, send_media_at,
+    token, validate_graph_url, verify_with,
 };
 
 use krabb_webhook::BYTES_LIMIT as INBOX_BYTES_LIMIT;
@@ -197,11 +197,15 @@ fn retains_message_ids_after_acknowledgement() {
 async fn bounds_media_downloads() {
     let small = stream::iter(vec![Ok::<_, reqwest::Error>(b"ok".to_vec())]);
 
-    assert_eq!(collect(small, MEDIA_LIMIT, "media").await.unwrap(), b"ok");
+    assert_eq!(collect(small, krabb_core::limits::attachment(), "media").await.unwrap(), b"ok");
 
-    let large = stream::iter(vec![Ok::<_, reqwest::Error>(vec![b'x'; MEDIA_LIMIT + 1])]);
+    let large = stream::iter(vec![Ok::<_, reqwest::Error>(vec![
+        b'x';
+        krabb_core::limits::attachment()
+            + 1
+    ])]);
 
-    assert!(collect(large, MEDIA_LIMIT, "media").await.is_err());
+    assert!(collect(large, krabb_core::limits::attachment(), "media").await.is_err());
 
     let body = stream::iter(vec![Ok::<_, reqwest::Error>(vec![b'x'; BODY_LIMIT + 1])]);
 
@@ -1061,7 +1065,11 @@ async fn oversized_or_mistyped_attachments_are_refused_before_upload() {
     let large = root.join("large.bin");
     let small = root.join("small.txt");
 
-    std::fs::File::create(&large).unwrap().set_len(MEDIA_LIMIT as u64 + 1).unwrap();
+    std::fs::File::create(&large)
+        .unwrap()
+        .set_len(krabb_core::limits::attachment() as u64 + 1)
+        .unwrap();
+
     std::fs::write(&small, b"note").unwrap();
 
     let error = send_media_at(

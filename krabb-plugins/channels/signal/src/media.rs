@@ -17,7 +17,7 @@ pub(super) async fn media_at(uri: &str, root: &Path) -> krabb_core::Result<Value
     let path = local_media_at(uri, root)?;
     let metadata = tokio::fs::metadata(&path).await?;
 
-    if metadata.len() as usize > MEDIA_LIMIT {
+    if metadata.len() as usize > krabb_core::limits::attachment() {
         return Err(krabb_core::Error::Denied("Signal media is too large.".into()));
     }
 
@@ -56,7 +56,7 @@ pub(super) async fn signal_media_at(
         krabb_core::Error::Denied(format!("Signal media directory failed: {error}."))
     })?;
 
-    trim_media(root, MEDIA_CACHE_LIMIT, MEDIA_CACHE_FILES)?;
+    trim_media(root, krabb_core::limits::cache(), MEDIA_CACHE_FILES)?;
 
     let name =
         format!("signal-{}.bin", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(id));
@@ -70,7 +70,7 @@ pub(super) async fn signal_media_at(
     let origin = attachment_origin(query)?;
     let bytes = get_attachment(account, id, &origin, command, prefix).await?;
 
-    if bytes.len() > MEDIA_LIMIT {
+    if bytes.len() > krabb_core::limits::attachment() {
         return Err(krabb_core::Error::Denied("Signal media is too large.".into()));
     }
 
@@ -102,7 +102,7 @@ async fn sticker_at(
         krabb_core::Error::Denied(format!("Signal media directory failed: {error}."))
     })?;
 
-    trim_media(root, MEDIA_CACHE_LIMIT, MEDIA_CACHE_FILES)?;
+    trim_media(root, krabb_core::limits::cache(), MEDIA_CACHE_FILES)?;
 
     let destination = root.join(format!("signal-sticker-{pack}-{id}.bin"));
 
@@ -132,7 +132,7 @@ pub(super) fn trim_media(root: &Path, bytes: u64, files: usize) -> krabb_core::R
 }
 
 pub(super) fn reserve_media(root: &Path, incoming: u64) -> krabb_core::Result<()> {
-    trim_media(root, MEDIA_CACHE_LIMIT.saturating_sub(incoming), MEDIA_CACHE_FILES - 1)
+    trim_media(root, krabb_core::limits::cache().saturating_sub(incoming), MEDIA_CACHE_FILES - 1)
 }
 
 async fn get_attachment(
@@ -148,7 +148,7 @@ async fn get_attachment(
 }
 
 async fn fetch(command: &str, args: &[String]) -> krabb_core::Result<Vec<u8>> {
-    let encoded_limit = MEDIA_LIMIT.saturating_add(2) / 3 * 4;
+    let encoded_limit = krabb_core::limits::attachment().saturating_add(2) / 3 * 4;
 
     let output = command_output(command, args, None, encoded_limit, OUTPUT_LIMIT)
         .await
