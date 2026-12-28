@@ -58,7 +58,9 @@ pub(super) async fn media_at(
         return Err(krabb_core::Error::Denied("WhatsApp media download failed.".into()));
     }
 
-    let bytes = collect(response.bytes_stream(), MEDIA_LIMIT, "WhatsApp media").await?;
+    let bytes =
+        collect(response.bytes_stream(), krabb_core::limits::attachment(), "WhatsApp media")
+            .await?;
 
     fs::create_dir_all(root).map_err(|error| {
         krabb_core::Error::Denied(format!("WhatsApp media directory failed: {error}."))
@@ -78,7 +80,7 @@ pub(super) async fn media_at(
 }
 
 pub(super) fn cleanup_media(root: &Path) -> krabb_core::Result<()> {
-    cleanup_media_with_limits(root, MEDIA_CACHE_LIMIT, MEDIA_CACHE_FILES)
+    cleanup_media_with_limits(root, krabb_core::limits::cache(), MEDIA_CACHE_FILES)
 }
 
 pub(super) fn cleanup_media_with_limits(
@@ -93,7 +95,7 @@ pub(super) fn cleanup_media_with_limits(
 pub(super) fn reserve_media(root: &Path, incoming: u64) -> krabb_core::Result<()> {
     cleanup_media_with_limits(
         root,
-        MEDIA_CACHE_LIMIT.saturating_sub(incoming),
+        krabb_core::limits::cache().saturating_sub(incoming),
         MEDIA_CACHE_FILES - 1,
     )
 }

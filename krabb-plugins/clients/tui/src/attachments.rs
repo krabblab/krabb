@@ -8,8 +8,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-/// The host reads at most this much of one attachment.
-pub(crate) const LIMIT: u64 = 4 * 1024 * 1024;
+/// The most that the daemon can be set to take. It refuses what is above its own setting.
+pub(crate) const LIMIT: u64 = 5 * 1024 * 1024;
 
 /// Attachments one message may carry.
 pub(crate) const MAX: usize = 8;
@@ -285,7 +285,7 @@ pub(crate) fn clipboard() -> Result<Attachment, String> {
     let png = png.into_inner();
 
     if png.len() as u64 > LIMIT {
-        return Err("The clipboard image is larger than 4 MiB.".into());
+        return Err("The clipboard image is larger than 5 MiB.".into());
     }
 
     let sequence = CLIPBOARD.fetch_add(1, Ordering::Relaxed) + 1;

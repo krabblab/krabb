@@ -66,7 +66,6 @@ struct Attachment {
     size: Option<usize>,
 }
 
-const MEDIA_LIMIT: usize = 4 * 1024 * 1024;
 const HISTORY_LIMIT: u64 = 15;
 const HISTORY_PAGES: usize = 64;
 const INBOX_LIMIT: usize = 4_096;
@@ -74,7 +73,6 @@ const EVENT_BYTES_LIMIT: usize = krabb_core::jsonl::MAX / 2;
 const INBOX_BYTES_LIMIT: usize = 16 * 1024 * 1024;
 const HISTORY_INTERVAL: Duration = Duration::from_secs(60);
 const MEDIA_TTL: Duration = Duration::from_secs(24 * 60 * 60);
-const MEDIA_CACHE_LIMIT: u64 = 64 * 1024 * 1024;
 const MEDIA_CACHE_FILES: usize = 256;
 const THREAD_LIMIT: usize = 256;
 const THREAD_WAIT: Duration = Duration::from_secs(1);

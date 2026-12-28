@@ -16,7 +16,7 @@ impl App {
                     format!("A message can carry {} attachments.", crate::attachments::MAX);
                 forget(&attachment);
             } else if size > crate::attachments::LIMIT {
-                self.status = format!("{} is larger than 4 MiB.", attachment.name);
+                self.status = format!("{} is larger than 5 MiB.", attachment.name);
                 forget(&attachment);
             } else {
                 // Numbers run through the conversation, so a later message can name an earlier image.

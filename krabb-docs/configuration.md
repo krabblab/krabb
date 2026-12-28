@@ -200,6 +200,8 @@ the start with a message that names it.
 | `shell_seconds` | One shell command. | 5 to 540, default 110. In a reply at most 240, since only a task has more time. |
 | `browser_sessions` | Browsers open at once. | 1 to 8, default 2. |
 | `idle_minutes` | How long an unused browser or computer session stays open. | 1 to 60, default 10. |
+| `attachment_mebibytes` | One file, picture, or voice message. | 1 to 5, default 4. |
+| `cache_mebibytes` | Downloaded media that each channel keeps, for at most 24 hours. | 16 to 1024, default 64. |
 | `attempts` | Failures in a row before a task stops and asks you. | 1 to 10, default 3. |
 | `approval_minutes` | How long an approval waits for your answer. | 1 to 60, default 5. |
 | `messages` | Messages kept in each conversation, tool calls and results included. | 100 to 10000, default 1000. |

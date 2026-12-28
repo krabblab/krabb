@@ -24,7 +24,7 @@ Semantic Versioning.
 - Internal errors leave a crash report on your computer, without your data and never sent.
 - Build main or next from your own fork or mirror, and keep updating from it.
 - Choose a model from a list with Anthropic, OpenAI, Gemini, and OpenRouter, too, in setup, `/settings`, and `/model list`. Search a long one by a part of a name, such as `/model list opus`. Ollama lists its newest models first.
-- Change the limits of replies, commands, tasks, approvals, browsers, history, and logs with `[limits]`, and add your own instructions with `[prompts]`.
+- Change the limits of replies, commands, tasks, approvals, browsers, attachments, history, and logs with `[limits]`, and add your own instructions with `[prompts]`.
 
 ### Changed
 

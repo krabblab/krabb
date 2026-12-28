@@ -7,8 +7,6 @@ use serde_json::{Value, json};
 
 use super::*;
 
-const MEDIA_LIMIT: usize = 4 * 1024 * 1024;
-const CACHE_LIMIT: u64 = 64 * 1024 * 1024;
 const CACHE_FILES: usize = 256;
 const CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -23,7 +21,7 @@ pub(crate) async fn fetch(
         .and_then(webhook::identifier)
         .ok_or_else(|| krabb_core::Error::Denied("LINE media URI is invalid.".into()))?;
 
-    trim(root, CACHE_LIMIT, CACHE_FILES)?;
+    trim(root, krabb_core::limits::cache(), CACHE_FILES)?;
 
     let response = app
         .client
@@ -42,14 +40,14 @@ pub(crate) async fn fetch(
         return Err(krabb_http::rejected(response, "LINE").await);
     }
 
-    let bytes = collect(response, MEDIA_LIMIT, "LINE media").await?;
+    let bytes = collect(response, krabb_core::limits::attachment(), "LINE media").await?;
     let path = root.join(format!("line-{id}.bin"));
 
     std::fs::create_dir_all(root).map_err(|error| {
         krabb_core::Error::Denied(format!("LINE media directory failed: {error}."))
     })?;
 
-    trim(root, CACHE_LIMIT.saturating_sub(bytes.len() as u64), CACHE_FILES - 1)?;
+    trim(root, krabb_core::limits::cache().saturating_sub(bytes.len() as u64), CACHE_FILES - 1)?;
 
     krabb_file::save(&path, bytes).map_err(|error| {
         krabb_core::Error::Denied(format!("LINE media storage failed: {error}."))

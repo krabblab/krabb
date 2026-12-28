@@ -1185,7 +1185,8 @@ The host reads attached files the same way for every channel and client:
 - PDF extraction runs one PDF at a time, in a short-lived child process of the Krabb binary,
   without the host's environment. It stops after 30 seconds per message and, on Linux, is capped
   at 1 GiB of memory.
-- PDF and text content is cut off after 64 KiB, and files over 4 MiB are not read.
+- PDF and text content is cut off after 64 KiB, and files over `limits.attachment_mebibytes` are
+  not read.
 - Clients upload attachments with `session.attach`, which reads them before the message is
   saved.
 

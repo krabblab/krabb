@@ -832,7 +832,7 @@ async fn local_media_larger_than_the_limit_is_refused() {
     let root = spool_root("large-media");
     let path = root.join("large.bin");
 
-    fs::File::create(&path).unwrap().set_len(MEDIA_LIMIT as u64 + 1).unwrap();
+    fs::File::create(&path).unwrap().set_len(krabb_core::limits::attachment() as u64 + 1).unwrap();
 
     let error = media_at(&format!("file://{}", path.display()), &root).await.unwrap_err();
 
