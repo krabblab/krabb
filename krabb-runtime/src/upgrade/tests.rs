@@ -613,6 +613,59 @@ async fn refresh_lets_the_new_host_review_plugin_updates_and_reports_failures() 
     let _ = fs::remove_dir_all(root);
 }
 
+/// Holds a file open for writing for a moment, as a process forked during the write does.
+#[cfg(target_os = "linux")]
+fn held(path: &Path) -> std::thread::JoinHandle<()> {
+    let writer = fs::OpenOptions::new().append(true).open(path).unwrap();
+
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        drop(writer);
+    })
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn every_start_of_the_new_host_waits_while_its_file_is_still_open_for_writing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_root("start-busy");
+    let script = root.join("krabb");
+
+    fs::write(&script, "#!/bin/sh\nexit 3\n").unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let writer = held(&script);
+    let inspected = stage::inspect(&script, &root).err().unwrap().to_string();
+
+    writer.join().unwrap();
+
+    // It ran and failed by itself, which is not the error of a program that could not start.
+
+    assert!(inspected.contains("could not run on this system"), "{inspected}");
+
+    let writer = held(&script);
+    let refreshed = refresh(&root, &script).await;
+
+    writer.join().unwrap();
+
+    assert!(
+        matches!(&refreshed, Refresh::Failed(why) if why.contains("exited with")),
+        "the new host did not start"
+    );
+
+    for json in [false, true] {
+        let writer = held(&script);
+        let finished = hand_over(&root, &script, &root, false, json).await.unwrap_err();
+
+        writer.join().unwrap();
+
+        assert_eq!(finished.to_string(), "The new version could not finish activation.");
+    }
+
+    let _ = fs::remove_dir_all(root);
+}
+
 #[tokio::test]
 async fn recovery_points_restore_binaries_and_state_but_not_credentials() {
     let root = temp_root("snapshot");

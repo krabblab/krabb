@@ -340,11 +340,7 @@ fn keyring(name: &str) -> Option<String> {
         return None;
     }
 
-    keyring::Entry::new("it.airscript.krabb", name)
-        .ok()?
-        .get_password()
-        .ok()
-        .filter(|value| !value.trim().is_empty())
+    krabb_keyring::password(name)
 }
 
 #[cfg(test)]
