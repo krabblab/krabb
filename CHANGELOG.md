@@ -8,6 +8,7 @@ Semantic Versioning.
 ### Security
 
 - Backups leave out the Codex sign-in of a Krabb installed as a system service, and the tokens of MCP servers. Keep backups made by 0.1.4 or earlier private, since they can hold both in readable form.
+- Another of your programs can no longer cut Krabb off from the keyring, or from the screen, with a message it does not know (RUSTSEC-2026-0724). Keys that are saved stay as they are.
 
 ### Fixed
 
