@@ -12,6 +12,19 @@ pub use citation::citation;
 
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd as End};
 
+/// Whether LETTER shows as itself, and does not hide or turn around the text next to it.
+pub fn is_shown(letter: char) -> bool {
+    let is_mark = matches!(
+        letter,
+        '\u{ad}' | '\u{61c}' | '\u{feff}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+    );
+
+    !is_mark && !letter.is_control()
+}
+
 pub const LIMIT: usize = 256 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

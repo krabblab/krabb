@@ -9,13 +9,15 @@ pub fn narrowed(text: &str, part: &str, limit: usize) -> String {
     let part = part.trim().to_lowercase();
 
     let part =
-        part.chars().filter(|letter| !letter.is_control()).take(PART_LIMIT).collect::<String>();
+        part.chars().filter(|letter| crate::is_shown(*letter)).take(PART_LIMIT).collect::<String>();
 
     let is_model = |line: &&str| line.starts_with("  ") && line.contains(" - ");
     let models = text.lines().filter(is_model).collect::<Vec<_>>();
 
     if models.is_empty() || part.is_empty() && text.len() <= limit {
-        return text.chars().take(limit).collect();
+        let end = text.char_indices().map(|(at, letter)| at + letter.len_utf8());
+
+        return text[..end.take_while(|end| *end <= limit).last().unwrap_or(0)].to_owned();
     }
 
     // A provider says below its models that there are more than it lists.
@@ -72,7 +74,7 @@ mod tests {
         );
 
         assert_eq!(
-            narrowed(TEXT, "gam\nma", 200),
+            narrowed(TEXT, "gam\n\u{202e}ma", 200),
             "No model has gamma in its name.\nSend /model list to see the options."
         );
     }
@@ -106,5 +108,7 @@ mod tests {
         for part in ["", "gpt"] {
             assert_eq!(narrowed(empty, part, 200), empty);
         }
+
+        assert_eq!(narrowed("éé", "", 3), "é");
     }
 }

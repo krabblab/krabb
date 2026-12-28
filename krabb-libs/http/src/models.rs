@@ -131,19 +131,6 @@ fn is_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= ID_LIMIT && id.chars().all(|letter| letter.is_ascii_graphic())
 }
 
-/// Whether LETTER shows as itself, and does not hide or turn around the text next to it.
-fn is_shown(letter: char) -> bool {
-    let is_mark = matches!(
-        letter,
-        '\u{ad}' | '\u{61c}' | '\u{feff}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
-    );
-
-    !is_mark && !letter.is_control()
-}
-
 /// What the name of a model says that does something else than hold a conversation. OpenAI and Gemini
 /// give no field for it.
 const OTHER_WORK: [&str; 13] = [
@@ -176,8 +163,11 @@ fn text(provider: &str, models: &[Model], is_cut: bool) -> String {
 
     let lines = models.iter().map(|Model { id, name }| {
         let name = name.as_deref().unwrap_or(id);
-        let name =
-            name.chars().filter(|letter| is_shown(*letter)).take(NAME_LIMIT).collect::<String>();
+        let name = name
+            .chars()
+            .filter(|letter| krabb_text::is_shown(*letter))
+            .take(NAME_LIMIT)
+            .collect::<String>();
 
         format!("  {id} - {name}")
     });

@@ -1955,6 +1955,7 @@ version = "0.1.4"
 dependencies = [
  "krabb-core-zmmzf54v",
  "krabb-libs-date-zmmzf54v",
+ "krabb-libs-text-zmmzf54v",
  "krabb-test",
  "reqwest",
  "serde_json",
