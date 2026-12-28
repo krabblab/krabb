@@ -37,6 +37,8 @@ permissions:
 # krabb-scripts/version.sh answers with this version when it is set.
 env:
   KRABB_BUILD_VERSION: ${{ inputs.version }}
+  # The archives of this run come from a folder, and only a release has a proof of origin.
+  KRABB_UNVERIFIED: "1"
 
 jobs:
   krabb:

@@ -1,5 +1,7 @@
 //! Krabb host release archives resolved to checksummed sources; plugins use the index.
 
+mod origin;
+
 use std::path::{Path, PathBuf};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -302,6 +304,12 @@ fn source_from(version: &str, base: Option<&str>, os: &str, arch: &str) -> Resul
             )
         })?;
 
+    let file = (archive, digest);
+
+    origin::check(version, base, &sums, std::slice::from_ref(&file))?;
+
+    let (archive, digest) = file;
+
     Ok(format!("{base}/{archive}#sha256={digest}"))
 }
 
@@ -311,27 +319,38 @@ pub(super) fn digests(
     base: Option<&str>,
 ) -> Result<std::collections::BTreeMap<String, String>, Error> {
     let base = base.map_or_else(|| format!("{BASE}/v{version}"), str::to_owned);
+    let base = base.trim_end_matches('/');
 
-    let sums = checksums(base.trim_end_matches('/')).map_err(|error| {
+    let sums = checksums(base).map_err(|error| {
         format!(
             "Release v{version} is unavailable: {}\nOnly a published release can be locked.",
             super::sentence(error.to_string())
         )
     })?;
 
-    let digests = TARGETS
-        .iter()
-        .filter_map(|(_, _, target, extension)| {
-            let digest = checksum(&sums, &archive("core", version, target, extension))
-                .or_else(|| checksum(&sums, &legacy_archive(version, target, extension)))?;
+    let mut files = Vec::new();
+    let mut digests = std::collections::BTreeMap::new();
 
-            Some(((*target).to_owned(), digest))
-        })
-        .collect::<std::collections::BTreeMap<_, _>>();
+    for (_, _, target, extension) in TARGETS {
+        let names = [
+            archive("core", version, target, extension),
+            legacy_archive(version, target, extension),
+        ];
+
+        let found =
+            names.into_iter().find_map(|name| checksum(&sums, &name).map(|digest| (name, digest)));
+
+        if let Some((name, digest)) = found {
+            digests.insert(target.to_owned(), digest.clone());
+            files.push((name, digest));
+        }
+    }
 
     if digests.is_empty() {
         return Err(format!("Release v{version} lists no Krabb archives.").into());
     }
+
+    origin::check(version, base, &sums, &files)?;
 
     Ok(digests)
 }
