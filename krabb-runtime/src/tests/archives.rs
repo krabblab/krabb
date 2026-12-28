@@ -297,10 +297,9 @@ fn unpacks_whatever_language_the_system_has() {
 
     for name in ["plugin.tar.gz", "plugin.tar"] {
         let status = std::process::Command::new("tar")
+            .current_dir(&root)
             .arg(if name.ends_with(".gz") { "-czf" } else { "-cf" })
-            .arg(root.join(name))
-            .arg("-C")
-            .arg(&root)
+            .arg(name)
             .arg("plugin/krabb-plugin.toml")
             .status()
             .unwrap();

@@ -30,7 +30,17 @@ pub(crate) fn command_output_limited(
     root: Option<&Path>,
     limit: u64,
 ) -> std::io::Result<std::process::Output> {
-    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command_output_from(command, Stdio::null(), root, limit)
+}
+
+/// Like [`command_output_limited`], for a command that reads INPUT.
+pub(crate) fn command_output_from(
+    command: &mut std::process::Command,
+    input: Stdio,
+    root: Option<&Path>,
+    limit: u64,
+) -> std::io::Result<std::process::Output> {
+    command.stdin(input).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn()?;
     let stdout = child.stdout.take().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::BrokenPipe, "Process has no stdout.")

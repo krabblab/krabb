@@ -127,51 +127,15 @@ pub(crate) fn unpack(
     validate_archive(archive_path)?;
     archive_bounds(archive_path)?;
 
-    let name = archive_path.to_string_lossy().to_ascii_lowercase();
+    let mut reader = Reader::new(archive_path, "x", "-q");
 
-    let (program, args): (&str, Vec<String>) = if name.ends_with(".zip") && cfg!(windows) {
-        (
-            "tar",
-            vec![
-                "-xf".into(),
-                archive_path.display().to_string(),
-                "-C".into(),
-                destination.display().to_string(),
-            ],
-        )
-    } else if name.ends_with(".zip") {
-        (
-            "unzip",
-            vec![
-                "-q".into(),
-                archive_path.display().to_string(),
-                "-d".into(),
-                destination.display().to_string(),
-            ],
-        )
-    } else if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
-        (
-            "tar",
-            vec![
-                "-xzf".into(),
-                archive_path.display().to_string(),
-                "-C".into(),
-                destination.display().to_string(),
-            ],
-        )
+    if reader.unzips {
+        reader.command.arg("-d").arg(destination);
     } else {
-        (
-            "tar",
-            vec![
-                "-xf".into(),
-                archive_path.display().to_string(),
-                "-C".into(),
-                destination.display().to_string(),
-            ],
-        )
-    };
+        reader.command.current_dir(destination);
+    }
 
-    let output = command_output(std::process::Command::new(program).args(args))?;
+    let output = reader.output()?;
 
     if !output.status.success() {
         return Err(
@@ -187,62 +151,96 @@ pub(crate) fn unpack(
 /// stand between dates in the language of the system, so this counts what really comes out.
 pub(crate) fn archive_bounds(path: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let files = archive_names(path)?.lines().count();
-    let (program, option) = if needs_unzip(path) { ("unzip", "-p") } else { ("tar", "-xOf") };
 
-    let mut command = std::process::Command::new(program);
-
-    command.arg(option).arg(path);
-
-    if files > ARCHIVE_FILES || output_exceeds(&mut command, ARCHIVE_EXPANDED)? {
+    if files > ARCHIVE_FILES || Reader::new(path, "xO", "-p").exceeds(ARCHIVE_EXPANDED)? {
         return Err("Archive expands beyond its file or size limits.".into());
     }
 
     Ok(())
 }
 
-/// Whether COMMAND prints more than LIMIT bytes. It is stopped there, so it cannot go on forever.
-fn output_exceeds(
-    command: &mut std::process::Command,
-    limit: u64,
-) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
-    let mut child =
-        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-
-    let output = child.stdout.take().ok_or("Process has no stdout.")?;
-    let (sender, counted) = std::sync::mpsc::channel();
-
-    thread::spawn(move || {
-        let _ = sender.send(std::io::copy(&mut output.take(limit + 1), &mut std::io::sink()));
-    });
-
-    let counted = counted.recv_timeout(COMMAND_TIME);
-
-    if !matches!(counted, Ok(Ok(bytes)) if bytes <= limit) {
-        let _ = child.kill();
-    }
-
-    let status = child.wait()?;
-    let bytes = counted.map_err(|_| "Archive could not be read within the time limit.")??;
-
-    if bytes <= limit && !status.success() {
-        return Err("Archive content could not be read.".into());
-    }
-
-    Ok(bytes > limit)
+/// The system's program that reads an archive, with one of its options.
+struct Reader<'a> {
+    command: std::process::Command,
+    path: &'a Path,
+    unzips: bool,
 }
 
-/// The `tar` of Windows reads zip files, too.
-fn needs_unzip(path: &Path) -> bool {
-    path.to_string_lossy().to_ascii_lowercase().ends_with(".zip") && !cfg!(windows)
+impl<'a> Reader<'a> {
+    /// Reads PATH with the options TAR of `tar`, or UNZIP of `unzip`. The `tar` of Windows reads zip files, too.
+    ///
+    /// `tar` gets the archive as its input and never sees a path, because on Windows its arguments cannot
+    /// hold each letter that the name of a folder can have.
+    fn new(path: &'a Path, tar: &str, unzip: &str) -> Self {
+        let name = path.to_string_lossy().to_ascii_lowercase();
+        let unzips = name.ends_with(".zip") && !cfg!(windows);
+        let mut command = std::process::Command::new(if unzips { "unzip" } else { "tar" });
+
+        if unzips {
+            command.args(unzip.split(' ')).arg(path);
+        } else {
+            let zipped = name.ends_with(".tar.gz") || name.ends_with(".tgz");
+
+            command.arg(format!("-{tar}{}f", if zipped { "z" } else { "" })).arg("-");
+        }
+
+        Self { command, path, unzips }
+    }
+
+    fn input(&self) -> std::io::Result<Stdio> {
+        if self.unzips { Ok(Stdio::null()) } else { Ok(std::fs::File::open(self.path)?.into()) }
+    }
+
+    fn output(mut self) -> std::io::Result<std::process::Output> {
+        let input = self.input()?;
+
+        command_output_from(&mut self.command, input, None, u64::MAX)
+    }
+
+    fn listing(self) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+        let output = self.output()?;
+
+        if !output.status.success() {
+            return Err("Archive listing failed.".into());
+        }
+
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    /// Whether it prints more than LIMIT bytes. It is stopped there, so it cannot go on forever.
+    fn exceeds(mut self, limit: u64) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+        let input = self.input()?;
+
+        let mut child =
+            self.command.stdin(input).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+
+        let output = child.stdout.take().ok_or("Process has no stdout.")?;
+        let (sender, counted) = std::sync::mpsc::channel();
+
+        thread::spawn(move || {
+            let _ = sender.send(std::io::copy(&mut output.take(limit + 1), &mut std::io::sink()));
+        });
+
+        let counted = counted.recv_timeout(COMMAND_TIME);
+
+        if !matches!(counted, Ok(Ok(bytes)) if bytes <= limit) {
+            let _ = child.kill();
+        }
+
+        let status = child.wait()?;
+        let bytes = counted.map_err(|_| "Archive could not be read within the time limit.")??;
+
+        if bytes <= limit && !status.success() {
+            return Err("Archive content could not be read.".into());
+        }
+
+        Ok(bytes > limit)
+    }
 }
 
 /// The path of each entry, one in each line.
 fn archive_names(path: &Path) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
-    let (program, option) = if needs_unzip(path) { ("unzip", "-Z1") } else { ("tar", "-tf") };
-
-    let output = archive_listing(program, &[option.into(), path.display().to_string()])?;
-
-    Ok(String::from_utf8_lossy(&output).into_owned())
+    Reader::new(path, "t", "-Z1").listing()
 }
 
 pub(crate) fn validate_archive(
@@ -258,27 +256,15 @@ pub(crate) fn validate_archive(
         }
     }
 
-    let zip = path.to_string_lossy().to_ascii_lowercase().ends_with(".zip");
-
-    validate_archive_types(path, zip)
+    validate_archive_types(path)
 }
 
-pub(crate) fn validate_archive_types(
-    path: &Path,
-    zip: bool,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let (program, args): (&str, Vec<String>) = if zip && cfg!(windows) {
-        ("tar", vec!["-tvf".into(), path.display().to_string()])
-    } else if zip {
-        ("unzip", vec!["-Z".into(), "-v".into(), path.display().to_string()])
-    } else {
-        ("tar", vec!["-tvf".into(), path.display().to_string()])
-    };
+fn validate_archive_types(path: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let reader = Reader::new(path, "tv", "-Z -v");
+    let unzips = reader.unzips;
 
-    let output = archive_listing(program, &args)?;
-
-    for line in String::from_utf8_lossy(&output).lines() {
-        let kind = if zip && !cfg!(windows) {
+    for line in reader.listing()?.lines() {
+        let kind = if unzips {
             line.strip_prefix("  Unix file attributes (")
                 .and_then(|value| value.split_once("): "))
                 .and_then(|(_, value)| value.trim_start().as_bytes().first().copied())
@@ -292,19 +278,6 @@ pub(crate) fn validate_archive_types(
     }
 
     Ok(())
-}
-
-pub(crate) fn archive_listing(
-    program: &str,
-    args: &[String],
-) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
-    let output = command_output(std::process::Command::new(program).args(args))?;
-
-    if !output.status.success() {
-        return Err("Archive listing failed.".into());
-    }
-
-    Ok(output.stdout)
 }
 
 pub(crate) fn safe_archive(root: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {

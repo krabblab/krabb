@@ -35,7 +35,7 @@ fn windows_service_uses_an_unprivileged_account_from_creation() {
 /// Windows translates the names of the fields, and keeps their order and the number of each state.
 #[test]
 fn windows_service_states_are_read_in_every_language() {
-    use super::super::windows_service_state;
+    use super::super::{ServiceState, windows_service_state};
 
     for [name, kind, state] in [
         ["SERVICE_NAME", "TYPE", "STATE"],
@@ -60,24 +60,6 @@ fn windows_service_states_are_read_in_every_language() {
     }
 
     assert_eq!(windows_service_state(""), None);
-}
-
-#[test]
-fn windows_registry_values_are_found_by_their_whole_name() {
-    use super::super::windows_registry_field;
-
-    let output = "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Krabb\r\n    \
-                  StartOverride    REG_DWORD    0x4\r\n    Start    REG_DWORD    0x2\r\n    \
-                  ImagePath    REG_EXPAND_SZ    \"C:\\Program Files\\Krabb\\daemon.exe\" --service\r\n";
-
-    assert_eq!(windows_registry_field(output, "Start").as_deref(), Some("0x2"));
-
-    assert_eq!(
-        windows_registry_field(output, "ImagePath").as_deref(),
-        Some(r#""C:\Program Files\Krabb\daemon.exe" --service"#)
-    );
-
-    assert_eq!(windows_registry_field(output, "Environment"), None);
 }
 
 #[test]

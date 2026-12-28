@@ -1110,57 +1110,30 @@ pub(crate) fn windows_service_snapshot()
         return Err(format!("Could not query the service state. {detail}").into());
     }
 
-    // `sc.exe` translates the names of its fields, and the registry has one name for each everywhere.
-    let output = command_output(
-        std::process::Command::new("reg.exe")
-            .args(["query", r"HKLM\SYSTEM\CurrentControlSet\Services\Krabb"]),
-    )?;
+    // `sc.exe` translates the names of its fields, and neither it nor `reg.exe` prints every letter.
+    let texts = |name| krabb_process::registry::texts(WINDOWS_SERVICE_KEY, name);
 
-    if !output.status.success() {
-        let detail = windows_command_detail(&output);
+    let bin_path = texts("ImagePath")?
+        .and_then(|values| values.into_iter().next())
+        .ok_or("The service has no binary path.")?;
 
-        return Err(format!("Could not inspect the service. {detail}").into());
-    }
-
-    let text = String::from_utf8_lossy(&output.stdout);
-    let bin_path = windows_registry_field(&text, "ImagePath")
-        .ok_or("Service query did not return a binary path.")?;
-    let start_type = windows_registry_field(&text, "Start")
-        .ok_or("Service query did not return a start type.")?;
-    let start = match start_type.as_str() {
-        "0x0" => "boot",
-        "0x1" => "system",
-        "0x2" => "auto",
-        "0x3" => "demand",
-        "0x4" => "disabled",
-        _ => return Err("Service query returned an unsupported start type.".into()),
+    let start = match krabb_process::registry::number(WINDOWS_SERVICE_KEY, "Start")? {
+        Some(0) => "boot",
+        Some(1) => "system",
+        Some(2) => "auto",
+        Some(3) => "demand",
+        Some(4) => "disabled",
+        _ => return Err("The service has an unsupported start type.".into()),
     };
 
-    Ok(Some(WindowsServiceSnapshot {
-        bin_path,
-        start,
-        environment: windows_registry_field(&text, "Environment"),
-    }))
+    // `reg.exe add` takes the entries of a list with this between them.
+    let environment = texts("Environment")?.map(|values| values.join(r"\0"));
+
+    Ok(Some(WindowsServiceSnapshot { bin_path, start, environment }))
 }
 
-/// The value NAME in the output of `reg.exe query`, which translates neither names nor types.
-#[cfg(any(target_os = "windows", test))]
-pub(crate) fn windows_registry_field(output: &str, name: &str) -> Option<String> {
-    output.lines().find_map(|line| {
-        let line = line.trim_start();
-        let rest = line.strip_prefix(name)?;
-
-        if !rest.chars().next().is_some_and(char::is_whitespace) {
-            return None;
-        }
-
-        let rest = rest.trim_start();
-        let type_end = rest.find(char::is_whitespace)?;
-        let value = rest[type_end..].trim_start();
-
-        Some(value.to_owned())
-    })
-}
+#[cfg(target_os = "windows")]
+const WINDOWS_SERVICE_KEY: &str = r"SYSTEM\CurrentControlSet\Services\Krabb";
 
 #[cfg(target_os = "windows")]
 pub(crate) fn windows_service_rollback(
