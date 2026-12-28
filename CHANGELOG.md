@@ -11,7 +11,7 @@ Semantic Versioning.
 
 ### Fixed
 
-- Plugins install, and `krabb update` works, on a Mac whose region writes dates with the day first, such as Italian. Until you have this version, put `LC_ALL=C` before the command on a Mac, as in `LC_ALL=C krabb update`.
+- Plugins install, and `krabb update` works, on a Mac whose language does not write months as English does, such as Italian. Until you have this version, put `LC_ALL=C` before the command on a Mac, as in `LC_ALL=C krabb update`.
 - `krabb export --path krabb.toml` works with a bare file name, instead of failing and leaving a stray file behind.
 - The installer stops and says why when Krabb cannot start on a system, such as one with an older glibc, instead of reporting it as installed.
 

@@ -248,11 +248,13 @@ fn archive_bounds_count_entries_whose_owner_reads_as_a_date() {
     let _ = fs::remove_dir_all(root);
 }
 
-/// The `tar` of macOS writes dates as the region of its user does, such as `11 Dic`. This runs itself
-/// again with such a region, because a test cannot change the environment of the others.
+/// The `tar` of macOS writes a month in the language of its user, such as `dic`. This runs itself again with such a region, because a test cannot change the environment of the others.
 #[cfg(unix)]
 #[test]
 fn unpacks_whatever_language_the_system_has() {
+    use crate::archive::unpack;
+    use std::io::Write;
+
     const NAME: &str = "tests::archives::unpacks_whatever_language_the_system_has";
 
     if std::env::var("LC_ALL").as_deref() != Ok("it_IT.UTF-8") {
@@ -273,7 +275,14 @@ fn unpacks_whatever_language_the_system_has() {
 
     fs::create_dir_all(root.join("plugin")).unwrap();
     fs::create_dir_all(root.join("unpacked")).unwrap();
-    fs::write(root.join("plugin/krabb-plugin.toml"), "data").unwrap();
+
+    let manifest = fs::File::create(root.join("plugin/krabb-plugin.toml")).unwrap();
+
+    // It is December in 2020. Some months, such as `mar`, are the same in both languages.
+    let december = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_607_688_000);
+
+    writeln!(&manifest, "data").unwrap();
+    manifest.set_modified(december).unwrap();
 
     for name in ["plugin.tar.gz", "plugin.tar"] {
         let status = std::process::Command::new("tar")
@@ -281,7 +290,7 @@ fn unpacks_whatever_language_the_system_has() {
             .arg(root.join(name))
             .arg("-C")
             .arg(&root)
-            .arg("plugin")
+            .arg("plugin/krabb-plugin.toml")
             .status()
             .unwrap();
 
@@ -291,7 +300,7 @@ fn unpacks_whatever_language_the_system_has() {
 
         let unpacked = root.join("unpacked/plugin/krabb-plugin.toml");
 
-        assert_eq!(fs::read_to_string(&unpacked).unwrap(), "data");
+        assert_eq!(fs::read_to_string(&unpacked).unwrap(), "data\n");
 
         fs::remove_file(unpacked).unwrap();
     }
@@ -366,7 +375,12 @@ fn rejects_archive_links_before_extraction() {
             .success()
     );
 
-    assert!(validate_archive(&regular_archive).is_ok());
+    let unpacked = root.join("unpacked");
+
+    fs::create_dir(&unpacked).unwrap();
+    crate::archive::unpack(&regular_archive, &unpacked).unwrap();
+
+    assert!(unpacked.join("target").is_file());
 
     std::os::unix::fs::symlink("target", zip_root.join("link")).unwrap();
 

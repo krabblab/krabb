@@ -186,13 +186,8 @@ pub(crate) fn unpack(
 /// Refuses an archive that holds too much, before anything of it is written. The sizes in a listing
 /// stand between dates in the language of the system, so this counts what really comes out.
 pub(crate) fn archive_bounds(path: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let zip = path.to_string_lossy().to_ascii_lowercase().ends_with(".zip");
     let files = archive_names(path)?.lines().count();
-
-    let (program, option) = match zip && !cfg!(windows) {
-        true => ("unzip", "-p"),
-        false => ("tar", "-xOf"),
-    };
+    let (program, option) = if needs_unzip(path) { ("unzip", "-p") } else { ("tar", "-xOf") };
 
     let mut command = std::process::Command::new(program);
 
@@ -236,14 +231,14 @@ fn output_exceeds(
     Ok(bytes > limit)
 }
 
+/// The `tar` of Windows reads zip files, too.
+fn needs_unzip(path: &Path) -> bool {
+    path.to_string_lossy().to_ascii_lowercase().ends_with(".zip") && !cfg!(windows)
+}
+
 /// The path of each entry, one in each line.
 fn archive_names(path: &Path) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
-    let zip = path.to_string_lossy().to_ascii_lowercase().ends_with(".zip");
-
-    let (program, option) = match zip && !cfg!(windows) {
-        true => ("unzip", "-Z1"),
-        false => ("tar", "-tf"),
-    };
+    let (program, option) = if needs_unzip(path) { ("unzip", "-Z1") } else { ("tar", "-tf") };
 
     let output = archive_listing(program, &[option.into(), path.display().to_string()])?;
 
