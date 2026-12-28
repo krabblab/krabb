@@ -501,11 +501,11 @@ pub(super) fn compatible(staged: &Staged, inspection: &Inspection) -> Result<(),
 
 /// Runs the downloaded host once; it must start here and accept this home.
 pub(super) fn inspect(krabb: &Path, root: &Path) -> Result<Inspection, PluginError> {
-    let output = command_output(
-        std::process::Command::new(krabb)
-            .args(["update", "--inspect", "--json"])
-            .envs(crate::home::child_variables(root)),
-    )?;
+    let mut command = std::process::Command::new(krabb);
+
+    command.args(["update", "--inspect", "--json"]).envs(crate::home::child_variables(root));
+
+    let output = super::started(|| command_output(&mut command))?;
 
     if !output.status.success() {
         return Err(format!(
