@@ -32,6 +32,36 @@ fn windows_service_uses_an_unprivileged_account_from_creation() {
     }
 }
 
+/// Windows translates the names of the fields, and keeps their order and the number of each state.
+#[test]
+fn windows_service_states_are_read_in_every_language() {
+    use super::super::{ServiceState, windows_service_state};
+
+    for [name, kind, state] in [
+        ["SERVICE_NAME", "TYPE", "STATE"],
+        ["NOME_SERVIZIO", "TIPO", "STATO"],
+        ["NOM_SERVICE", "TYPE", "ÉTAT"],
+        ["サービス名", "種類", "状態"],
+        ["ИМЯ_СЛУЖБЫ", "ТИП", "СОСТОЯНИЕ"],
+    ] {
+        let output = |number: &str| {
+            format!(
+                "\r\n{name}: Krabb \r\n        {kind}               : 10  WIN32_OWN_PROCESS  \r\n        \
+                 {state}              : {number}  \r\n                                (STOPPABLE)\r\n        \
+                 WIN32_EXIT_CODE    : 0  (0x0)\r\n"
+            )
+        };
+
+        assert_eq!(windows_service_state(&output("4  RUNNING")), Some(ServiceState::Active));
+        assert_eq!(windows_service_state(&output("2  X")), Some(ServiceState::Starting));
+        assert_eq!(windows_service_state(&output("3  X")), Some(ServiceState::Stopping));
+        assert_eq!(windows_service_state(&output("1  STOPPED")), Some(ServiceState::Inactive));
+        assert_eq!(windows_service_state(&output("X")), None);
+    }
+
+    assert_eq!(windows_service_state(""), None);
+}
+
 #[test]
 fn windows_service_record_leaves_the_profile_root_unless_an_older_install_is_there() {
     let user = std::env::temp_dir().join(format!("krabb-windows-record-{}", std::process::id()));

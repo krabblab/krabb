@@ -5,12 +5,17 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-28
+
 ### Security
 
 - Backups leave out the Codex sign-in of a Krabb installed as a system service, and the tokens of MCP servers. Keep backups made by 0.1.4 or earlier private, since they can hold both in readable form.
+- Another of your programs can no longer cut Krabb off from the keyring, or from the screen, with a message it does not know (RUSTSEC-2026-0724). Keys that are saved stay as they are.
 
 ### Fixed
 
+- Plugins install, and `krabb update` works, whatever language your Mac has. Before, every language that does not write months as English does stopped them, such as Italian or Japanese. To get this version there, run `LC_ALL=C krabb update` once.
+- On Windows, plugins install for a user whose name has letters like in Zoë or 螃蟹, and Krabb reads its Windows Service correctly in every language.
 - `krabb export --path krabb.toml` works with a bare file name, instead of failing and leaving a stray file behind.
 - The installer stops and says why when Krabb cannot start on a system, such as one with an older glibc, instead of reporting it as installed.
 

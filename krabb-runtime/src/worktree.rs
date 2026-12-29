@@ -208,8 +208,9 @@ fn git(root: &Path, args: &[&str]) -> Result<String, PluginError> {
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
 }
 
-// Git worktree paths must not contain the verbatim prefix returned by Windows canonicalization.
-pub(super) fn git_path(path: &Path) -> PathBuf {
+/// PATH without the verbatim prefix that Windows gives a canonical one, which Git worktrees and some
+/// programs cannot use.
+pub(super) fn plain_path(path: &Path) -> PathBuf {
     #[cfg(windows)]
     {
         use std::path::{Component, Prefix};

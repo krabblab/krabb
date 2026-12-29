@@ -11,6 +11,9 @@ pub mod caller;
 
 pub mod memory;
 
+#[cfg(windows)]
+pub mod registry;
+
 /// Whether starting a program failed only because something is still writing it, such as an
 /// update replacing it, so a moment later it starts: Unix reports the file busy, and Windows a
 /// sharing or lock violation.

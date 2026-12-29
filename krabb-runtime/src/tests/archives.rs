@@ -222,7 +222,7 @@ fn tar_header(name: &str, size: u64, owner: &str) -> [u8; 512] {
 #[cfg(unix)]
 #[test]
 fn archive_bounds_count_entries_whose_owner_reads_as_a_date() {
-    use crate::{ARCHIVE_EXPANDED, archive_bounds, tar_size};
+    use crate::{ARCHIVE_EXPANDED, archive_bounds};
     use std::io::Write;
 
     let root = test_root("archive-owner");
@@ -245,12 +245,77 @@ fn archive_bounds_count_entries_whose_owner_reads_as_a_date() {
 
     assert!(refused.to_string().contains("size limits"), "{refused}");
 
-    assert_eq!(
-        tar_size(&["-rw-r--r--", "0", "Jan", "wheel", "3", "Dec", "11", "09:59", "a"]),
-        Some(3)
-    );
+    let _ = fs::remove_dir_all(root);
+}
 
-    assert_eq!(tar_size(&["-rw-r--r--", "root/root", "3", "2026-12-11", "09:59", "a"]), Some(3));
+/// The `tar` of macOS writes a month in the language of its user, such as `dic` or `12月`. This runs itself
+/// again for each language, because a test cannot change the environment of the others. With
+/// `KRABB_TEST_LANGUAGE`, it tries only the language of `LC_ALL`.
+#[test]
+fn unpacks_whatever_language_the_system_has() {
+    use crate::archive::unpack;
+    use std::io::Write;
+
+    const NAME: &str = "tests::archives::unpacks_whatever_language_the_system_has";
+
+    const LANGUAGES: [&str; 12] = [
+        "C", "ar_SA", "de_DE", "en_GB", "fr_FR", "he_IL", "it_IT", "ja_JP", "pt_BR", "ru_RU",
+        "tr_TR", "zh_CN",
+    ];
+
+    if std::env::var_os("KRABB_TEST_LANGUAGE").is_none() {
+        for language in LANGUAGES {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env("KRABB_TEST_LANGUAGE", "1")
+                .env("LC_ALL", format!("{language}.UTF-8"))
+                .output()
+                .unwrap();
+
+            let said = String::from_utf8_lossy(&output.stdout);
+
+            assert!(output.status.success() && said.contains("1 passed"), "{language}: {said}");
+        }
+
+        return;
+    }
+
+    let root = test_root("archive-language").join("Zoë 螃蟹");
+
+    let _ = fs::remove_dir_all(&root);
+
+    fs::create_dir_all(root.join("plugin")).unwrap();
+    fs::create_dir_all(root.join("unpacked")).unwrap();
+
+    // Krabb's own temporary folders are canonical, which looks different on Windows.
+    let root = fs::canonicalize(root).unwrap();
+    let manifest = fs::File::create(root.join("plugin/krabb-plugin.toml")).unwrap();
+
+    // It is December in 2020. Some months are the same in many languages, such as `mar`.
+    let december = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_607_688_000);
+
+    writeln!(&manifest, "data").unwrap();
+    manifest.set_modified(december).unwrap();
+
+    for name in ["plugin.tar.gz", "plugin.tar"] {
+        let status = std::process::Command::new("tar")
+            .current_dir(crate::worktree::plain_path(&root))
+            .arg(if name.ends_with(".gz") { "-czf" } else { "-cf" })
+            .arg(name)
+            .arg("plugin/krabb-plugin.toml")
+            .status()
+            .unwrap();
+
+        assert!(status.success());
+
+        unpack(&root.join(name), &root.join("unpacked")).unwrap();
+
+        let unpacked = root.join("unpacked/plugin/krabb-plugin.toml");
+
+        assert_eq!(fs::read_to_string(&unpacked).unwrap(), "data\n");
+
+        fs::remove_file(unpacked).unwrap();
+    }
 
     let _ = fs::remove_dir_all(root);
 }
@@ -322,7 +387,12 @@ fn rejects_archive_links_before_extraction() {
             .success()
     );
 
-    assert!(validate_archive(&regular_archive).is_ok());
+    let unpacked = root.join("unpacked");
+
+    fs::create_dir(&unpacked).unwrap();
+    crate::archive::unpack(&regular_archive, &unpacked).unwrap();
+
+    assert!(unpacked.join("target").is_file());
 
     std::os::unix::fs::symlink("target", zip_root.join("link")).unwrap();
 

@@ -218,7 +218,7 @@ pub(crate) use metadata::{
     read_manifest, read_manifest_checked, save_lock_at, secure,
 };
 
-pub(crate) use output::{command_output, command_output_limited, git_command};
+pub(crate) use output::{command_output, command_output_from, command_output_limited, git_command};
 #[cfg(test)]
 pub(crate) use output::{read_output, staging_size};
 #[cfg(test)]

@@ -1102,87 +1102,38 @@ pub(crate) fn windows_service_snapshot()
 
     if !output.status.success() {
         let detail = windows_command_detail(&output);
-        let lower = detail.to_ascii_lowercase();
-
-        if detail.contains("1060") || lower.contains("does not exist") {
+        // The number of the error is the same in every language.
+        if detail.contains("1060") {
             return Ok(None);
         }
 
         return Err(format!("Could not query the service state. {detail}").into());
     }
 
-    let text = String::from_utf8_lossy(&output.stdout);
-    let bin_path = windows_service_field(&text, "BINARY_PATH_NAME")
-        .ok_or("Service query did not return a binary path.")?;
-    let start_type = windows_service_field(&text, "START_TYPE")
-        .ok_or("Service query did not return a start type.")?;
-    let start = match start_type.split_whitespace().next() {
-        Some("0") => "boot",
-        Some("1") => "system",
-        Some("2") => "auto",
-        Some("3") => "demand",
-        Some("4") => "disabled",
-        _ => return Err("Service query returned an unsupported start type.".into()),
+    // `sc.exe` translates the names of its fields, and neither it nor `reg.exe` prints every letter.
+    let texts = |name| krabb_process::registry::texts(WINDOWS_SERVICE_KEY, name);
+
+    let bin_path = texts("ImagePath")?
+        .and_then(|values| values.into_iter().next())
+        .ok_or("The service has no binary path.")?;
+
+    let start = match krabb_process::registry::number(WINDOWS_SERVICE_KEY, "Start")? {
+        Some(0) => "boot",
+        Some(1) => "system",
+        Some(2) => "auto",
+        Some(3) => "demand",
+        Some(4) => "disabled",
+        _ => return Err("The service has an unsupported start type.".into()),
     };
 
-    Ok(Some(WindowsServiceSnapshot {
-        bin_path,
-        start,
-        environment: windows_service_environment()?,
-    }))
+    // `reg.exe add` takes the entries of a list with this between them.
+    let environment = texts("Environment")?.map(|values| values.join(r"\0"));
+
+    Ok(Some(WindowsServiceSnapshot { bin_path, start, environment }))
 }
 
 #[cfg(target_os = "windows")]
-pub(crate) fn windows_service_field(output: &str, name: &str) -> Option<String> {
-    output.lines().find_map(|line| {
-        let (field, value) = line.split_once(':')?;
-
-        (field.trim() == name).then(|| value.trim().to_owned())
-    })
-}
-
-#[cfg(target_os = "windows")]
-pub(crate) fn windows_service_environment()
--> Result<Option<String>, Box<dyn std::error::Error + Send + Sync>> {
-    let output = command_output(std::process::Command::new("reg.exe").args([
-        "query",
-        r"HKLM\SYSTEM\CurrentControlSet\Services\Krabb",
-        "/v",
-        "Environment",
-    ]))?;
-
-    if !output.status.success() {
-        let detail = windows_command_detail(&output);
-        let lower = detail.to_ascii_lowercase();
-
-        if lower.contains("unable to find") || lower.contains("not found") {
-            return Ok(None);
-        }
-
-        return Err(format!("Could not inspect the service environment. {detail}").into());
-    }
-
-    let text = String::from_utf8_lossy(&output.stdout);
-    Ok(windows_registry_field(&text, "Environment"))
-}
-
-#[cfg(target_os = "windows")]
-pub(crate) fn windows_registry_field(output: &str, name: &str) -> Option<String> {
-    output.lines().find_map(|line| {
-        let line = line.trim_start();
-        let rest = line.strip_prefix(name)?;
-
-        if !rest.chars().next().is_some_and(char::is_whitespace) {
-            return None;
-        }
-
-        let rest = rest.trim_start();
-        let type_end = rest.find(char::is_whitespace)?;
-        let value = rest[type_end..].trim_start();
-
-        Some(value.to_owned())
-    })
-}
+const WINDOWS_SERVICE_KEY: &str = r"SYSTEM\CurrentControlSet\Services\Krabb";
 
 #[cfg(target_os = "windows")]
 pub(crate) fn windows_service_rollback(
@@ -1590,9 +1541,8 @@ pub(crate) fn service_manager_state()
                 String::from_utf8_lossy(&output.stderr)
             );
 
-            let lower = detail.to_ascii_lowercase();
-
-            if detail.contains("1060") || lower.contains("does not exist") {
+            // The number of the error is the same in every language.
+            if detail.contains("1060") {
                 return Ok(ServiceState::NotInstalled);
             }
 
@@ -1601,22 +1551,28 @@ pub(crate) fn service_manager_state()
             );
         }
 
-        let state = String::from_utf8_lossy(&output.stdout);
-
-        Ok(if state.contains("RUNNING") {
-            ServiceState::Active
-        } else if state.contains("START_PENDING") {
-            ServiceState::Starting
-        } else if state.contains("STOP_PENDING") {
-            ServiceState::Stopping
-        } else {
-            ServiceState::Inactive
-        })
+        windows_service_state(&String::from_utf8_lossy(&output.stdout))
+            .ok_or_else(|| "The service query did not return a state.".into())
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         Err("Native service status is unsupported on this platform.".into())
+    }
+}
+
+/// The state in the output of `sc.exe query`. Its fields have translated names and a fixed order: the
+/// name of the service, its type, and then the number of its state.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn windows_service_state(output: &str) -> Option<ServiceState> {
+    let (_, state) = output.lines().filter_map(|line| line.split_once(':')).nth(2)?;
+
+    match state.split_whitespace().next()? {
+        "1" | "7" => Some(ServiceState::Inactive),
+        "2" | "5" => Some(ServiceState::Starting),
+        "3" | "6" => Some(ServiceState::Stopping),
+        "4" => Some(ServiceState::Active),
+        _ => None,
     }
 }
 

@@ -75,12 +75,13 @@ $owned = $false
 $environment = @{}
 
 if ($service) {
-    $query = Invoke-Tool "sc.exe" @("qc", "Krabb")
-    $runs = if ($query.Output -match 'BINARY_PATH_NAME\s*:\s*"([^"]+)"') { $Matches[1] } else { "" }
+    # The registry has the same names in every language, unlike what sc.exe prints.
+    $key = "HKLM:\SYSTEM\CurrentControlSet\Services\Krabb"
+    $image = (Get-ItemProperty -Path $key -Name ImagePath -ErrorAction SilentlyContinue).ImagePath
+    $runs = if ($image -match '^\s*"([^"]+)"') { $Matches[1] } else { "" }
 
     if ($runs -and [string]::Equals($runs, $daemon, [StringComparison]::OrdinalIgnoreCase)) {
         $owned = $true
-        $key = "HKLM:\SYSTEM\CurrentControlSet\Services\Krabb"
         $values = (Get-ItemProperty -Path $key -Name Environment -ErrorAction SilentlyContinue).Environment
 
         foreach ($entry in @($values)) {

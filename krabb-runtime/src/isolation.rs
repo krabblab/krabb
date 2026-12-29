@@ -24,7 +24,7 @@ pub(crate) fn worktree_command(root: &Path) -> std::process::Command {
         .args(["-c", "core.fsmonitor=false", "-c", "submodule.recurse=false"])
         .args(["-c", "protocol.allow=never", "-c", "gc.auto=0", "-c", "maintenance.auto=false"])
         .arg("-C")
-        .arg(worktree::git_path(root));
+        .arg(worktree::plain_path(root));
 
     command
 }
@@ -111,7 +111,7 @@ pub(crate) fn isolate_at(
     let output = command_output(
         worktree_command(&root)
             .args(["worktree", "add", "--detach", "--no-checkout"])
-            .arg(worktree::git_path(&path))
+            .arg(worktree::plain_path(&path))
             .arg("HEAD"),
     )?;
 
@@ -133,7 +133,7 @@ pub(crate) fn isolate_at(
         let removed = command_output(
             worktree_command(&root)
                 .args(["worktree", "remove", "--force"])
-                .arg(worktree::git_path(&path)),
+                .arg(worktree::plain_path(&path)),
         )?;
 
         if !removed.status.success() {
