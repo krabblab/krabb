@@ -229,11 +229,12 @@ OpenAI and Codex setup accept:
   search, that is the window of every model that can, also with a longer one set. Where search is
   off, the window of the model applies, or the one you set. This includes background tasks and
   channels whose [role](access.md) may not search.
-- Turning search on in a long conversation summarizes its older turns to fit. Nothing fails, and
-  the history itself stays complete.
-- A longer context costs more, because every request sends it again. To keep it short with search
-  off, set `KRABB_OPENAI_CONTEXT_LENGTH` or `KRABB_CODEX_CONTEXT_LENGTH`, such as to `128000`.
-- `/status` shows the window that applied to the last reply, and how much of it is in use.
+- Turning search on in a long conversation summarizes its older turns to fit, so the next reply can
+  take longer. The history itself stays complete.
+- A longer context costs more, because every request sends it again. OpenAI also charges twice the
+  price for input of [GPT-6](https://developers.openai.com/api/docs/models/gpt-6-luna) beyond
+  272,000 tokens. To keep it short with search off, set `KRABB_OPENAI_CONTEXT_LENGTH` or `KRABB_CODEX_CONTEXT_LENGTH`, such as to `128000`.
+- `/status` shows the window that applied to the last reply, and about how much of it is in use.
 - Ollama's `auto` never increases the server allocation, and an explicit setting sends
   `options.num_ctx`. See its
   [setup guide](../krabb-plugins/intelligence/ollama/README.md#thinking-and-context).

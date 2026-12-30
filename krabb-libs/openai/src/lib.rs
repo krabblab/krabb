@@ -52,7 +52,7 @@ pub fn profile(model: &str, configured: &str) -> krabb_core::Result<Profile> {
 fn longest(model: &str) -> u64 {
     let starts = |name| model.starts_with(name);
 
-    if starts("gpt-4o") || starts("chatgpt-4o") || starts("gpt-5-chat") {
+    if starts("gpt-4o") || starts("chatgpt-4o") || is_chat(model) {
         16_384
     } else if starts("gpt-3.5") || starts("gpt-4-") || model == "gpt-4" {
         4_096
@@ -61,11 +61,24 @@ fn longest(model: &str) -> u64 {
     }
 }
 
+/// The models of ChatGPT, such as `gpt-5.1-chat-latest`, have a smaller context than their family.
+fn is_chat(model: &str) -> bool {
+    model.starts_with("gpt-5") && model.contains("-chat")
+}
+
+/// The context that a request may fill. GPT-5 and GPT-6 keep the space of their longest reply free,
+/// so they accept less than the context on their page. See
+/// https://developers.openai.com/api/docs/models.
 fn capacity(model: &str) -> u64 {
-    if model.starts_with("gpt-6") {
-        1_050_000
-    } else if model.starts_with("gpt-5") {
-        400_000
+    let starts = |name| model.starts_with(name);
+    let is_small = model.contains("-mini") || model.contains("-nano");
+
+    if is_chat(model) || starts("gpt-5-pro") {
+        128_000
+    } else if starts("gpt-6") || ((starts("gpt-5.4") || starts("gpt-5.5")) && !is_small) {
+        922_000
+    } else if starts("gpt-5") {
+        272_000
     } else if model.starts_with("gpt-4.1") {
         1_047_576
     } else if model.starts_with("gpt-4o") {
@@ -97,8 +110,12 @@ mod tests {
     #[test]
     fn documented_families_reserve_output_and_observe_the_search_limit() {
         for (model, capacity) in [
-            ("gpt-6-luna", 1050000),
-            ("gpt-5", 400000),
+            ("gpt-6-luna", 922000),
+            ("gpt-5.5", 922000),
+            ("gpt-5.4-mini", 272000),
+            ("gpt-5.1-chat-latest", 128000),
+            ("gpt-5-pro", 128000),
+            ("gpt-5", 272000),
             ("gpt-4.1", 1047576),
             ("gpt-4o", 128000),
             ("o3", 200000),
@@ -118,7 +135,7 @@ mod tests {
         assert!(!search("gpt-4.1-nano"));
 
         assert!(!search("custom"));
-        assert_eq!((longest("gpt-4o-mini"), longest("gpt-5-chat-latest")), (16_384, 16_384));
+        assert_eq!((longest("gpt-4o-mini"), longest("gpt-5.1-chat-latest")), (16_384, 16_384));
         assert_eq!((longest("gpt-4-turbo"), longest("gpt-4.1")), (4_096, u64::MAX));
         assert_eq!(profile("custom", "").unwrap().window.unwrap().tokens, 4096);
         assert_eq!(profile("custom", "32768").unwrap().window.unwrap().tokens, 32768);
