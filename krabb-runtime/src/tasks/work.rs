@@ -99,6 +99,7 @@ fn first(task: &Task) -> u64 {
 /// from. A step that stopped at a limit, at an error, or with Krabb leaves no checkpoint of it.
 pub(super) fn note(task: &Task, messages: &[Message]) -> Option<String> {
     let work = since(messages, &task.id, first(task));
+
     let actions = actions(work);
     let draft = draft(work);
 

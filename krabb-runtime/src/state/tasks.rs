@@ -777,6 +777,7 @@ impl Store {
         }
 
         let stalls = if progressed { 0 } else { task.stalls.saturating_add(1) };
+
         let undecided = task.undecided();
 
         self.change(|store| {

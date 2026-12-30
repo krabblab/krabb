@@ -105,6 +105,7 @@ mod tests {
         spent.add(Some(30_000), 10_000, 0);
 
         // 11,000 estimated are 33,000 for this provider, or 25,000 when no more fit its window.
+
         assert!(spent.fits(11_000, 1_000, 98_000, None));
         assert!(!spent.fits(11_000, 1_000, 97_999, None));
         assert!(spent.fits(11_000, 1_000, 82_000, Some(25_000)));
@@ -115,11 +116,13 @@ mod tests {
         let mut spent = Spent::default();
 
         spent.add(Some(1), 10_000, 0);
+
         assert!(!spent.fits(10_000, 0, 20_000, None));
 
         let mut unreported = Spent::default();
 
         unreported.add(None, 10_000, 500);
+
         assert_eq!(unreported.tokens, 10_500);
     }
 

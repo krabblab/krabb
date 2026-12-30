@@ -219,6 +219,7 @@ async fn a_task_longer_than_its_steps_saves_where_it_stands_and_finishes() {
     assert_eq!(book.run(TaskStatus::Completed).await, "The whole book is read.");
 
     // Two pages for each step, whose third call is the checkpoint, and then the report.
+
     assert_eq!(book.steps(), 4);
     assert_eq!(book.endings(), 3);
 }
@@ -265,12 +266,14 @@ async fn the_window_of_the_model_decides_how_much_a_step_may_use() {
     let book = Book::new(large, |_| {}).await;
 
     book.run(TaskStatus::Completed).await;
+
     assert_eq!((book.steps(), book.endings()), (1, 0));
 
     let small = Reading { window: 65_536, usage: 60_000, ..Reading::default() };
     let book = Book::new(small, |_| {}).await;
 
     book.run(TaskStatus::Completed).await;
+
     assert!(book.steps() > 1);
 }
 
@@ -325,6 +328,7 @@ async fn a_restart_during_the_checkpoint_loses_nothing_and_repeats_nothing() {
     let task = recovered.tasks.get_mut(&book.fixture.id).unwrap();
 
     assert_eq!(task.status, TaskStatus::Queued);
+
     task.next = unix_seconds();
     recovered.save().unwrap();
 
@@ -345,6 +349,7 @@ async fn two_steps_without_anything_new_stop_the_task_and_say_why() {
     let text = book.run(TaskStatus::Blocked).await;
 
     // The first step read a page, which was new.
+
     assert_eq!(book.steps(), 3);
     assert!(text.contains("2 steps in a row brought no new result"), "{text}");
     assert!(text.contains("2 rounds with tools (`limits.steps`)"), "{text}");
