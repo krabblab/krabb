@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// Draws a frame in the colors that the terminal of the person knows.
+pub(super) fn paint(frame: &mut ratatui::Frame<'_>, app: &mut App) {
+    draw(frame, app);
+
+    if !krabb_text::shade::knows_every_color() {
+        shades::reduce(frame.buffer_mut());
+    }
+}
+
 pub(super) fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     let input_text = app.input.iter().collect::<String>();
     let input_width = frame.area().width;

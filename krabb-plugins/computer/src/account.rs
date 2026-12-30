@@ -78,7 +78,7 @@ fn accent(text: &str) -> String {
         || std::env::var("TERM").is_ok_and(|term| matches!(term.as_str(), "dumb" | "mono"))
         || !std::io::stdout().is_terminal();
 
-    if plain { text.to_owned() } else { format!("\x1b[1;38;2;255;111;44m{text}\x1b[0m") }
+    if plain { text.to_owned() } else { format!("{}{text}\x1b[0m", krabb_text::shade::accent()) }
 }
 
 /// Prints a finished step.

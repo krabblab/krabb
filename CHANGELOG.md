@@ -5,6 +5,14 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Security
+
+- Another of your programs can no longer cut Krabb off from the keyring, or from the screen, or use up its memory, with a single message (RUSTSEC-2026-0740 and RUSTSEC-2026-0741).
+
+### Fixed
+
+- Titles, marks, and the TUI have their orange in terminals that know only 256 colors, too, such as the Terminal of macOS before version 26.
+
 ## [0.1.5] - 2026-12-28
 
 ### Security

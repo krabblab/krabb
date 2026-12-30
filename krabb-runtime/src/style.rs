@@ -3,11 +3,6 @@
 
 use std::io::IsTerminal;
 
-/// Coral, the brand accent.
-pub(crate) const CORAL: (u8, u8, u8) = (255, 111, 44);
-
-const ACCENT: &str = "\x1b[1;38;2;255;111;44m";
-
 /// Whether output may use color: both streams are terminals that allow it.
 pub(crate) fn colors() -> bool {
     std::io::stdout().is_terminal() && std::io::stderr().is_terminal() && allowed()
@@ -21,13 +16,13 @@ pub(crate) fn allowed() -> bool {
 }
 
 /// The escape that starts bold accent text.
-pub(crate) fn accent_code() -> &'static str {
-    ACCENT
+pub(crate) fn accent_code() -> String {
+    krabb_text::shade::accent()
 }
 
 /// Headers, prompts, and markers: bold Coral.
 pub(crate) fn accent(text: &str, color: bool) -> String {
-    if color { format!("{ACCENT}{text}\x1b[0m") } else { text.to_owned() }
+    if color { format!("{}{text}\x1b[0m", accent_code()) } else { text.to_owned() }
 }
 
 /// A title after a Coral bar, which fills the line height so it looks centred in any font.
@@ -65,7 +60,7 @@ mod tests {
             assert_eq!(style("Pinch", false), "Pinch");
         }
 
-        assert_eq!(accent("Pinch", true), "\x1b[1;38;2;255;111;44mPinch\x1b[0m");
+        assert_eq!(accent("Pinch", true), format!("{}Pinch\x1b[0m", accent_code()));
         assert_eq!(title("Identity", false), "▌ Identity");
         assert_eq!(prompt(false), "› ");
         assert!(dim("hint", true).starts_with("\x1b[2m"));
