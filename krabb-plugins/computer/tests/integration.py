@@ -23,7 +23,7 @@ application = """
 import tkinter as tk
 
 root = tk.Tk()
-root.title("ready")
+root.title("starting")
 
 # No title bar, so a point means the same spot on every desktop, with or without a window manager.
 root.overrideredirect(True)
@@ -34,6 +34,14 @@ button.bind("<ButtonPress-1>", lambda _event: root.title("clicked"))
 entry = tk.Entry(root)
 entry.place(x=20, y=100, width=400, height=40)
 entry.bind("<KeyPress>", lambda _event: root.title("typed"))
+
+# Windows shows the window before the button in it, and a click in between would miss the button.
+root.update()
+
+while not (button.winfo_viewable() and entry.winfo_viewable()):
+    root.update()
+
+root.title("ready")
 root.mainloop()
 """
 
@@ -110,7 +118,7 @@ def call(method, arguments=None, host=True):
 def wait_for_title(title):
     # Starting the application on a hidden desktop can take several seconds on a busy runner;
     # the title is its own signal that it is ready, so the wait only bounds a hang.
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + 60
 
     while time.monotonic() < deadline:
         windows = call("computer_windows", {"session_id": session_id}).get("windows", [])

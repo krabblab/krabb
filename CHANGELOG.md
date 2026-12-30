@@ -5,12 +5,15 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-30
+
 ### Security
 
 - Another of your programs can no longer cut Krabb off from the keyring, or from the screen, or use up its memory, with a single message (RUSTSEC-2026-0740 and RUSTSEC-2026-0741).
 
 ### Fixed
 
+- On Windows, a saved file can no longer look missing for a moment while Krabb replaces it, which could make Krabb go on as if nothing had been saved.
 - Titles, marks, and the TUI have their orange in terminals that know only 256 colors, too, such as the Terminal of macOS before version 26.
 
 ## [0.1.5] - 2026-12-28
