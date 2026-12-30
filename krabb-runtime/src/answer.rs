@@ -838,7 +838,7 @@ pub(crate) async fn answer_with_registry(
                 id: format!("{session}-ending-{call}"),
                 session: session.into(),
                 role: Role::User,
-                sender: Some(krabb_core::context::HOST.into()),
+                sender: Some("host".into()),
                 content: vec![Content::Text { text: limit.request() }],
             };
 
@@ -869,7 +869,7 @@ pub(crate) async fn answer_with_registry(
                 id: format!("{session}-meter-{call}"),
                 session: session.into(),
                 role: Role::User,
-                sender: Some(krabb_core::context::HOST.into()),
+                sender: Some(krabb_core::context::REMARK.into()),
                 content: vec![Content::Text { text }],
             });
         }
@@ -1397,7 +1397,7 @@ pub(crate) async fn answer_with_registry(
                 id: format!("{session}-checkpoint-request-{call}"),
                 session: session.into(),
                 role: Role::User,
-                sender: Some(krabb_core::context::HOST.into()),
+                sender: Some("host".into()),
                 content: vec![Content::Text { text: prompt }],
             };
 

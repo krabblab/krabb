@@ -339,7 +339,7 @@ async fn native_compaction_failure_falls_back_without_executing_tools() {
 }
 
 #[tokio::test]
-async fn a_note_of_the_host_never_puts_the_request_into_a_summary() {
+async fn a_remark_of_the_host_never_puts_the_request_into_a_summary() {
     let mut process = provider(false, "normal").await;
     let mut input = input();
     let request = input.messages.last().unwrap().clone();
@@ -347,7 +347,7 @@ async fn a_note_of_the_host_never_puts_the_request_into_a_summary() {
     let mut note = text("session", Role::User, "Half of this step is used.".into());
 
     note.id = "note".into();
-    note.sender = Some(context::HOST.into());
+    note.sender = Some(context::REMARK.into());
     input.messages.push(text("session", Role::Assistant, "Reading.".into()));
     input.messages.push(note);
 
@@ -358,6 +358,39 @@ async fn a_note_of_the_host_never_puts_the_request_into_a_summary() {
     let sent: ModelRequest = serde_json::from_value(last["params"].clone()).unwrap();
 
     assert!(sent.messages.contains(&request));
+    assert!(sent.messages.iter().any(|message| message.sender.as_deref() == Some("compaction")));
+
+    process.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_closing_request_goes_out_even_after_results_that_fill_the_window() {
+    let mut process = provider(false, "normal").await;
+    let mut input = input();
+
+    // One step: its request, and then more results than the window holds.
+    input.messages.retain(|message| message.role == Role::System || message.id == "latest");
+
+    for index in 0..6 {
+        let mut result = text("session", Role::Tool, "A page of results. ".repeat(150));
+
+        result.id = format!("tool-{index}");
+        input.messages.push(result);
+    }
+
+    let mut closing = text("session", Role::User, "Save a checkpoint now.".into());
+
+    closing.id = "ending".into();
+    closing.sender = Some("host".into());
+    input.messages.push(closing.clone());
+
+    generate(&mut process, &input).await.unwrap();
+
+    let calls = calls(&mut process).await;
+    let last = calls.iter().rev().find(|call| call["method"] == "generate").unwrap();
+    let sent: ModelRequest = serde_json::from_value(last["params"].clone()).unwrap();
+
+    assert_eq!(sent.messages.last(), Some(&closing));
     assert!(sent.messages.iter().any(|message| message.sender.as_deref() == Some("compaction")));
 
     process.stop().await.unwrap();

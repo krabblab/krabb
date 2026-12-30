@@ -65,8 +65,8 @@ fn truncation_keeps_instructions_and_the_entire_current_turn() {
 }
 
 #[test]
-fn a_note_of_the_host_is_no_request_of_its_own() {
-    let note = Message { sender: Some(HOST.into()), ..message(Role::User, "note") };
+fn a_remark_of_the_host_is_no_request_of_its_own() {
+    let note = Message { sender: Some(REMARK.into()), ..message(Role::User, "note") };
 
     let mut messages = vec![
         message(Role::User, "request"),
@@ -77,6 +77,12 @@ fn a_note_of_the_host_is_no_request_of_its_own() {
 
     assert_eq!(request(&messages), Some(0));
     assert!(!truncate(&mut messages), "the request and its results stay");
+
+    // What the host asks for, such as a checkpoint, is a request, so the work before it may go.
+    messages[3].sender = Some("host".into());
+
+    assert_eq!(request(&messages), Some(3));
+    assert!(truncate(&mut messages));
 
     // Alone it is the only thing that a model could answer.
 
