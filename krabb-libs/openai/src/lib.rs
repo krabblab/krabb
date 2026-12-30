@@ -7,7 +7,7 @@ pub mod responses;
 use krabb_core::context::{Profile, Window};
 
 /// The context that the hosted search tool accepts, however long the one of the model is.
-/// See https://developers.openai.com/api/docs/guides/tools-web-search.
+/// See <https://developers.openai.com/api/docs/guides/tools-web-search>.
 const SEARCH_TOKENS: u64 = 128_000;
 
 /// The Models API does not publish context limits; use documented model families
@@ -68,7 +68,7 @@ fn is_chat(model: &str) -> bool {
 
 /// The context that a request may fill. GPT-5 and GPT-6 keep the space of their longest reply free,
 /// so they accept less than the context on their page. See
-/// https://developers.openai.com/api/docs/models.
+/// <https://developers.openai.com/api/docs/models>.
 fn capacity(model: &str) -> u64 {
     let starts = |name| model.starts_with(name);
     let is_small = model.contains("-mini") || model.contains("-nano");

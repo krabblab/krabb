@@ -82,7 +82,7 @@ async fn generate_with_session(
 }
 
 /// The context that Codex gives its models by default, which is less than the API accepts. See
-/// `models-manager/models.json` in https://github.com/openai/codex.
+/// `models-manager/models.json` in <https://github.com/openai/codex>.
 const CONTEXT_TOKENS: u64 = 272_000;
 
 /// The context of MODEL, at most the one of Codex unless somebody CONFIGURED a length.
