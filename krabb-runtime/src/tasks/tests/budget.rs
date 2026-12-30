@@ -634,7 +634,9 @@ async fn token_allowance_accumulates_estimates_for_missing_usage_and_blocks_befo
         if limit == 1 {
             assert!(!fixture.context.home.join("generated").exists());
             assert_eq!(tokens, krabb_core::execution::budget::Tokens::default());
-            assert!(store.outbox.iter().any(|delivery| delivery.text.contains("token allowance")));
+            assert!(store.outbox.iter().any(|delivery| {
+                delivery.text.contains("token allowance of 1 (`inference.task_tokens`)")
+            }));
         } else {
             assert_eq!(fs::read_to_string(fixture.context.home.join("generated")).unwrap(), "2");
             assert_eq!(tokens.reported, 0);

@@ -155,7 +155,7 @@ impl Budget {
     }
 
     /// The saved allowance, or the configured one, never above the host ceiling.
-    fn limit(&self, policy: Policy) -> Option<u64> {
+    pub fn limit(&self, policy: Policy) -> Option<u64> {
         match (self.limit_millis.or(policy.allowance), policy.ceiling) {
             (Some(limit), Some(ceiling)) => Some(limit.min(ceiling)),
             (limit, _) => limit,

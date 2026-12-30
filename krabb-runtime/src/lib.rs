@@ -483,6 +483,8 @@ struct ToolRegistry {
     /// Whether the provider runs this turn's tools inside its own call, which holds the provider
     /// until the call returns, so a tool cannot ask it for anything more.
     held: bool,
+    /// Whether the step is at a limit, so only its checkpoint is left.
+    ending: bool,
     /// When the turn ends at the latest. With it, waiting for an approval costs the tool none of
     /// its own time; without it, the tool's deadline also ends the wait.
     until: Option<tokio::time::Instant>,

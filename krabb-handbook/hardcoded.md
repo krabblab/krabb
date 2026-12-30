@@ -91,7 +91,8 @@ promise: a setting exists only once [Configuration](../krabb-docs/configuration.
 | Behavior | Now | Class | Why | Code |
 | --- | --- | --- | --- | --- |
 | Default models | One for each provider | Setting, exists | `model` and each provider's variable replace them. | `intelligence/*/src/model.rs` |
-| Tokens in one turn, all steps together | 128,000 | Setting, exists | `limits.turn_tokens`, 16,000 to 1,024,000. Stops a runaway turn. | `limits.rs` |
+| Tokens in one turn, all steps together | Twice the model's window, at least 128,000 | Setting, exists | `limits.turn_tokens`, 16,000 to 4,096,000. Stops a runaway turn. A task goes on in a new step instead. | `limits.rs` `budget` |
+| Steps of a task that bring nothing new | 2 in a row | Fixed | The task then stops and says why, instead of using tokens for nothing. | `state/tasks.rs` `STALL_LIMIT` |
 | One model request | 120 seconds, Codex 115, Ollama 300, local 600 | Setting, exists | `limits.reply_seconds`, 30 to 3,600. Ollama agrees its waits with the host instead. | `krabb-core/src/limits.rs` `reply_time` |
 | Longest model reply | 4,096 tokens on most routes | Setting, exists | `limits.reply_tokens`, 256 to 32,768. Longer replies cost more. | `krabb-core/src/limits.rs` `reply_tokens` |
 | Context of a local server that reports none | 4,096 tokens | Setting, exists | `KRABB_LOCAL_CONTEXT_LENGTH` and `KRABB_OLLAMA_CONTEXT_LENGTH`. | `intelligence/local/src/server.rs` `FALLBACK_CONTEXT` |

@@ -194,7 +194,7 @@ the start with a message that names it.
 | Key | Bounds | Range and Default |
 | --- | --- | --- |
 | `steps` | Rounds of tool calls in one reply. | 1 to 32, default 8. |
-| `turn_tokens` | Input and output tokens of one reply, all its steps together. | 16000 to 1024000, default 128000. |
+| `turn_tokens` | Input and output tokens of one reply, or of one step of a task, all its calls together. | 16000 to 4096000. Without it twice the context of the model, and at least 128000. |
 | `reply_tokens` | Tokens the model may write in one step. | 256 to 32768, default 4096. |
 | `reply_seconds` | One request to the model. | 30 to 3600. Without it 120 on most providers, 115 on Codex, and 600 on `local`. |
 | `shell_seconds` | One shell command. | 5 to 540, default 110. In a reply at most 240, since only a task has more time. |
@@ -209,7 +209,10 @@ the start with a message that names it.
 | `log_days` | Days that logs are kept. | 1 to 365, default 30. |
 | `log_mebibytes` | Size of each folder of logs, in MiB. | 1 to 1024, default 64. |
 
-- More `steps` and `reply_tokens` also use more tokens, so raise `turn_tokens` with them.
+- More `steps` and `reply_tokens` also use more tokens, so raise a `turn_tokens` that you set.
+- A task goes on by itself at `steps` or `turn_tokens`: it saves where it stands and starts a new
+  step. It stops only when two steps in a row bring nothing new. To cap what a whole task or a
+  day may use, set `inference.task_tokens` or `inference.day_tokens`.
 - `reply_tokens` never exceeds what the model reports, or half of a small context. A server behind
   an OpenAI address may refuse more than its model can write.
 - Ollama agrees its waits with Krabb, so it follows `inference.max_seconds` instead of

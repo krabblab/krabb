@@ -360,7 +360,7 @@ mod tests {
         let unknown: PluginError = Failure::new(Kind::Unknown).error("Model failed.").into();
         let throttled: PluginError = Failure::new(Kind::Throttled).error("Slow down.").into();
         let stopped: PluginError = krabb_core::Error::Protocol("Plugin is stopped.".into()).into();
-        let host: PluginError = "The turn exceeded the tool step limit.".into();
+        let host: PluginError = "The channel stream receiver is unavailable.".into();
         let full: PluginError = std::io::Error::other("Task capacity is full.").into();
         let missing: PluginError = MissingTool("web_index".into()).into();
 
