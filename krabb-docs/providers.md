@@ -225,7 +225,15 @@ OpenAI and Codex setup accept:
 | `KRABB_OPENAI_CONTEXT_LENGTH`, `KRABB_CODEX_CONTEXT_LENGTH` | `auto` uses the catalog, or enter a token count greater than one for a compatible deployment. |
 
 - Unknown model families use 4096 until overridden.
-- Hosted OpenAI search limits the usable context to 128000 tokens.
+- OpenAI's own web search accepts at most 128,000 tokens of context. Where a conversation may
+  search, that is the window of every model that can, also with a longer one set. Where search is
+  off, the window of the model applies, or the one you set. This includes background tasks and
+  channels whose [role](access.md) may not search.
+- Turning search on in a long conversation summarizes its older turns to fit. Nothing fails, and
+  the history itself stays complete.
+- A longer context costs more, because every request sends it again. To keep it short with search
+  off, set `KRABB_OPENAI_CONTEXT_LENGTH` or `KRABB_CODEX_CONTEXT_LENGTH`, such as to `128000`.
+- `/status` shows the window that applied to the last reply, and how much of it is in use.
 - Ollama's `auto` never increases the server allocation, and an explicit setting sends
   `options.num_ctx`. See its
   [setup guide](../krabb-plugins/intelligence/ollama/README.md#thinking-and-context).

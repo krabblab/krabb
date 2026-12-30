@@ -25,6 +25,7 @@ for line in sys.stdin:
         if mode == 'execution-windowless': del result['window']
         if mode == 'wide': result['window'] = {'tokens':1000000,'output':4096}
         if mode == 'unknown': result = {}
+        if mode == 'searching': result.update(search=True, without_search={'tokens':1000000,'output':4096})
     elif method == 'calls':
         result = calls
     elif method == 'model.compact' or req['params'].get('generation',{}).get('summary'):
@@ -88,6 +89,10 @@ async fn generate(process: &mut crate::process::Process, input: &ModelRequest) -
     }
 
     Ok(())
+}
+
+fn last_generate(calls: &[serde_json::Value]) -> &serde_json::Value {
+    calls.iter().rev().find(|call| call["method"] == "generate").unwrap()
 }
 
 async fn calls(process: &mut crate::process::Process) -> Vec<serde_json::Value> {
@@ -334,6 +339,45 @@ async fn native_compaction_failure_falls_back_without_executing_tools() {
             .to_string()
             .contains("requested a tool")
     );
+
+    process.stop().await.unwrap();
+}
+
+/// The first turn may not search and has the whole window. Then somebody turns search on, whose
+/// window is smaller, and the same conversation has to fit it.
+#[tokio::test]
+async fn a_long_conversation_is_summarized_once_search_is_on() {
+    let mut process = provider(false, "searching").await;
+    let mut input = input();
+
+    input.generation =
+        Some(Generation { output: 4096, limits: None, summary: false, search: false });
+
+    generate(&mut process, &input).await.unwrap();
+
+    let first = calls(&mut process).await;
+
+    let sent: ModelRequest =
+        serde_json::from_value(last_generate(&first)["params"].clone()).unwrap();
+
+    assert_eq!(sent.messages, input.messages);
+    assert_eq!(sent.generation.unwrap().output, 4096);
+
+    input.generation = None;
+    generate(&mut process, &input).await.unwrap();
+
+    let second = calls(&mut process).await;
+
+    let sent: ModelRequest =
+        serde_json::from_value(last_generate(&second)["params"].clone()).unwrap();
+
+    let generation = sent.generation.unwrap();
+
+    assert!(generation.search);
+    assert_eq!(generation.output, 2048);
+    assert!(context::estimate(&sent.messages, &[]) <= 2048);
+    assert!(sent.messages.iter().any(|message| message.sender.as_deref() == Some("compaction")));
+    assert_eq!(sent.messages.last(), input.messages.last());
 
     process.stop().await.unwrap();
 }

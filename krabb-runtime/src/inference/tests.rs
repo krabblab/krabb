@@ -4,6 +4,7 @@ use serde_json::json;
 fn profile() -> krabb_core::context::Profile {
     krabb_core::context::Profile {
         window: Some(krabb_core::context::Window { tokens: 4096, output: 2048 }),
+        without_search: None,
         compact: false,
         search: false,
         execution: Some(execution::Profile {

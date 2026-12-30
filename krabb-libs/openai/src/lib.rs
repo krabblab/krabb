@@ -6,6 +6,10 @@ pub mod responses;
 
 use krabb_core::context::{Profile, Window};
 
+/// The context that the hosted search tool accepts, however long the one of the model is.
+/// See https://developers.openai.com/api/docs/guides/tools-web-search.
+const SEARCH_TOKENS: u64 = 128_000;
+
 /// The Models API does not publish context limits; use documented model families
 /// with an explicit override for deployments and models outside this catalog.
 pub fn profile(model: &str, configured: &str) -> krabb_core::Result<Profile> {
@@ -23,16 +27,24 @@ pub fn profile(model: &str, configured: &str) -> krabb_core::Result<Profile> {
 
     let search = search(model);
 
-    // The hosted search tool has a smaller context limit than long-context models.
-    let tokens = if search { tokens.min(128000) } else { tokens };
-
-    let window = Window {
+    let window = |tokens: u64| Window {
         tokens,
         output: krabb_core::limits::reply_tokens().min(tokens / 2).min(longest(model)),
     };
 
-    window.input()?;
-    Ok(Profile { execution: None, window: Some(window), compact: false, search })
+    let full = window(tokens);
+
+    full.input()?;
+
+    let limited = search && tokens > SEARCH_TOKENS;
+
+    Ok(Profile {
+        execution: None,
+        window: Some(if limited { window(SEARCH_TOKENS) } else { full }),
+        without_search: limited.then_some(full),
+        compact: false,
+        search,
+    })
 }
 
 /// The longest reply that a model accepts to be asked for, where that is below the longest one that
@@ -97,6 +109,10 @@ mod tests {
 
             assert!(profile.search);
             assert_eq!(profile.window, Some(Window { tokens: 128000, output: 4096 }));
+
+            let full = (capacity > 128000).then_some(Window { tokens: capacity, output: 4096 });
+
+            assert_eq!(profile.without_search, full);
         }
 
         assert!(!search("gpt-4.1-nano"));
@@ -106,6 +122,14 @@ mod tests {
         assert_eq!((longest("gpt-4-turbo"), longest("gpt-4.1")), (4_096, u64::MAX));
         assert_eq!(profile("custom", "").unwrap().window.unwrap().tokens, 4096);
         assert_eq!(profile("custom", "32768").unwrap().window.unwrap().tokens, 32768);
+
+        // A length that somebody set counts in the same way.
+        let raised = profile("gpt-6-luna", "300000").unwrap();
+        let lowered = profile("gpt-6-luna", "64000").unwrap();
+
+        assert_eq!(raised.window.unwrap().tokens, 128000);
+        assert_eq!(raised.without_search.unwrap().tokens, 300000);
+        assert_eq!((lowered.window.unwrap().tokens, lowered.without_search), (64000, None));
 
         for invalid in ["private-value", "0", "1", "-1", "4294967296"] {
             let error = profile("custom", invalid).unwrap_err().to_string();

@@ -7,6 +7,8 @@ mod notices;
 mod requests;
 mod stream;
 
+use krabb_core::types::ContextUsage;
+
 use crate::*;
 
 use deferral::*;
@@ -15,6 +17,7 @@ use stream::*;
 
 pub(crate) use mutations::{keep_one_mutation, mutating, output_tokens, requires_vision_tool};
 pub(crate) use notices::{StreamOutput, flush_stream};
+
 #[cfg(test)]
 pub(crate) use requests::assistant;
 
@@ -771,7 +774,7 @@ pub(crate) async fn answer_with_registry(
                 .check_task_step(&run.id, run.generation)?;
         }
 
-        let profile = admission.profile.clone();
+        let mut profile = admission.profile.clone();
         let generation_started = tokio::time::Instant::now();
 
         let available = accounting::remaining(
@@ -805,6 +808,8 @@ pub(crate) async fn answer_with_registry(
         // Only the admitted model tells whether it can search, so the request waits for it.
         search.offered = provider.supports(Capability::Context).then_some(profile.search);
         search.tell(&mut messages, session);
+
+        profile.settle(profile.search && search.denied.is_none());
 
         let window = profile.window.map(|window| window.tokens);
         let budget = bounds.budget(window);
@@ -1325,7 +1330,7 @@ pub(crate) async fn answer_with_registry(
                 .map_err(|_| "The channel stream receiver is unavailable.")?;
         }
 
-        if let Some(usage) = parsed.context_usage {
+        if let Some(usage) = occupied(&parsed, input_estimate, window) {
             sessions.lock().map_err(|_| state::POISONED)?.set_context_usage(session, usage)?;
         }
 
@@ -1642,6 +1647,23 @@ pub(crate) async fn answer_with_registry(
     }
 
     Err(tasks::Limit::Rounds(bounds.steps).error())
+}
+
+/// How much of the context REPLY and its request take, with ESTIMATE for a provider that does not
+/// count. The limit is the one that applies here: a provider may know a larger WINDOW than Krabb
+/// lets it fill.
+fn occupied(reply: &ModelReply, estimate: u64, window: Option<u64>) -> Option<ContextUsage> {
+    let (used, limit) = match reply.context_usage {
+        Some(usage) => (usage.used, window.map_or(usage.limit, |window| window.min(usage.limit))),
+
+        None => {
+            let input = reply.input.unwrap_or(estimate);
+
+            (input.saturating_add(reply.output.unwrap_or(0)), window?)
+        }
+    };
+
+    Some(ContextUsage { used: used.min(limit), limit })
 }
 
 /// The answer to a call of the tool NAME that Krabb refused before it reached the tool.

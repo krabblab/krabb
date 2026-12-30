@@ -42,6 +42,7 @@ fn metadata(body: &serde_json::Value, model: &str) -> krabb_core::Result<Profile
     Ok(Profile {
         execution: None,
         window: Some(window),
+        without_search: None,
         compact: false,
         search: model.starts_with("gemini-2.") || model.starts_with("gemini-3"),
     })

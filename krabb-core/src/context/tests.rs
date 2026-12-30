@@ -28,6 +28,7 @@ fn metadata_defaults_and_budgets_are_compatible_and_bounded() {
     let profile = Profile {
         execution: None,
         window: Some(Window { tokens: 4096, output: 2048 }),
+        without_search: None,
         compact: true,
         search: true,
     };
@@ -36,6 +37,32 @@ fn metadata_defaults_and_budgets_are_compatible_and_bounded() {
         serde_json::from_value::<Profile>(serde_json::to_value(&profile).unwrap()).unwrap(),
         profile
     );
+}
+
+#[test]
+fn a_request_without_search_gets_the_larger_window() {
+    let small = Some(Window { tokens: 4096, output: 2048 });
+    let large = Some(Window { tokens: 32768, output: 4096 });
+
+    let settled = |without_search, search| {
+        let mut profile =
+            Profile { window: small, without_search, search: true, ..Profile::default() };
+
+        profile.settle(search);
+
+        assert_eq!(profile.without_search, None);
+
+        profile.window
+    };
+
+    assert_eq!(settled(large, false), large);
+    assert_eq!(settled(large, true), small);
+    assert_eq!(settled(None, false), small);
+
+    // A host or a plugin from before this window keeps the one that always fits.
+    let old: Profile = serde_json::from_value(json!({"window": small, "search": true})).unwrap();
+
+    assert_eq!((old.window, old.without_search), (small, None));
 }
 
 #[test]

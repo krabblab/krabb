@@ -48,6 +48,7 @@ fn metadata(body: &Value) -> krabb_core::Result<Profile> {
     Ok(Profile {
         execution: None,
         window: Some(window),
+        without_search: None,
         compact: body["capabilities"]["compaction"]["supported"] == true,
         search: body["capabilities"]["server_tools"]["web_search"]["supported"] == true,
     })

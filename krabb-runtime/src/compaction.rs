@@ -161,7 +161,14 @@ impl Context {
         }
 
         self.continuations.restore(&mut input);
-        let profile = self.profile(process, &input.model, *id, deadline).await?;
+        let mut profile = self.profile(process, &input.model, *id, deadline).await?;
+
+        // A turn whose grant forbids search says so in its generation.
+        let search =
+            profile.search && input.generation.is_none_or(|value| value.search && !value.summary);
+
+        profile.settle(search);
+
         let limits = if profile.execution.as_ref().is_some_and(|profile| profile.deadlines) {
             let remaining = timing::remaining(deadline);
 
@@ -210,9 +217,7 @@ impl Context {
             limits,
             output: input.generation.map_or(window.output, |value| value.output.min(window.output)),
             summary: input.generation.is_some_and(|value| value.summary),
-            // A turn whose grant forbids search says so in its generation.
-            search: profile.search
-                && input.generation.is_none_or(|value| value.search && !value.summary),
+            search,
         });
 
         let session =
@@ -276,7 +281,7 @@ impl Context {
             .await?;
         let profile: Profile = serde_json::from_value(result(response)?)?;
 
-        if let Some(window) = profile.window {
+        for window in [profile.window, profile.without_search].into_iter().flatten() {
             window.input()?;
         }
 

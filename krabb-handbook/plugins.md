@@ -348,7 +348,7 @@ Model plugins may advertise the additive `context` capability, and implement:
 
 | Method | Contract |
 | --- | --- |
-| `model.info` | Takes `{ "model": "..." }`. Returns optional `window: { tokens, output }`, `compact: bool`, and `search: bool`. `tokens` is the total context capacity, and `output` the reserved generation space. |
+| `model.info` | Takes `{ "model": "..." }`. Returns optional `window: { tokens, output }`, `without_search`, `compact: bool`, and `search: bool`. `tokens` is the total context capacity, and `output` the reserved generation space. When the provider's own search accepts less than the model, `window` is the one with search, and `without_search` the larger one of requests that cannot search. |
 | `model.compact` | When `compact` is true. Takes `model`, normalized `messages`, `max_tokens` (the desired summary length), and optional `output` (the total generation allowance). Returns `{ "text": "portable summary" }`. |
 
 - The host owns compaction, fallback summarization, caching, and final truncation. Providers
