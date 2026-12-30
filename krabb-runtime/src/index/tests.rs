@@ -352,9 +352,19 @@ fn unreachable_indexes_fall_back_to_the_cached_copy() {
 
     assert_eq!(index.plugins["echo"][0].version, "0.1.0");
     assert!(load_from(&root, "https://127.0.0.1:9/other.json").is_err());
-    assert_eq!(cache(&root, INDEX), root.join("cache/plugin-index.json"));
+    assert_eq!(cache(&root, INDEX), root.join("cache/plugin-index-signed.json"));
 
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn only_an_index_of_somebody_elses_choice_counts_without_a_proof() {
+    let bytes = serde_json::to_vec(&sample()).unwrap();
+    let found = Found { index: bytes, proof: None };
+    let refused = counted(INDEX, &found, None).unwrap_err().to_string();
+
+    assert!(refused.contains("has no proof of origin"), "{refused}");
+    assert!(counted("ghcr.io/ada/plugins:index", &found, None).is_ok());
 }
 
 #[test]
@@ -537,11 +547,22 @@ fn registry_references_and_index_manifests_are_parsed_strictly() {
             .to_string()
     };
 
-    assert_eq!(layer(manifest(INDEX_MEDIA, &digest).as_bytes()).unwrap(), digest);
-    assert!(layer(manifest("application/json", &digest).as_bytes()).is_err());
-    assert!(layer(manifest(INDEX_MEDIA, "short").as_bytes()).is_err());
-    assert!(layer(b"[]").is_err());
-    assert!(layer(b"not json").is_err());
+    assert_eq!(layers(manifest(INDEX_MEDIA, &digest).as_bytes()).unwrap(), (digest.clone(), None));
+
+    let sealed = |media: &str| {
+        let mut value: Value = serde_json::from_str(&manifest(INDEX_MEDIA, &digest)).unwrap();
+        let proof = serde_json::from_str::<Value>(&manifest(media, &"b".repeat(64))).unwrap();
+
+        value["layers"].as_array_mut().unwrap().push(proof["layers"][0].clone());
+        layers(value.to_string().as_bytes()).unwrap().1
+    };
+
+    assert_eq!(sealed(PROOF_MEDIA), Some("b".repeat(64)));
+    assert_eq!(sealed("text/plain"), None);
+    assert!(layers(manifest("application/json", &digest).as_bytes()).is_err());
+    assert!(layers(manifest(INDEX_MEDIA, "short").as_bytes()).is_err());
+    assert!(layers(b"[]").is_err());
+    assert!(layers(b"not json").is_err());
 
     let root = crate::tests::test_root("registry-reference");
     let error = load_from(&root, "ghcr.io/plugins").unwrap_err().to_string();

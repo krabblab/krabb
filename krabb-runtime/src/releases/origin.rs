@@ -1,23 +1,22 @@
 //! Refuses a release that Krabb's own release workflow did not build, before anything of it runs.
 
-use krabb_proof::{Keys, MAX_BYTES, Proof, Refusal, Signer, Source};
+use krabb_proof::{Keys, MAX_BYTES, Refusal, Signer};
 
 use super::{Error, PAGE, SUMS, local};
+use crate::provenance::{self, Doubt};
 use crate::upgrade::ISSUES;
 
 /// Lets our own tests install a release that nobody signed, and only from a folder.
 const UNVERIFIED: &str = "KRABB_UNVERIFIED";
 
-/// Where Sigstore publishes its newest keys.
-const KEYS: &str = "https://tuf-repo-cdn.sigstore.dev";
-
 /// The releases from before there were proofs, with the checksum of the list of their files.
-const FIRST: [(&str, &str); 5] = [
+const FIRST: [(&str, &str); 6] = [
     ("0.1.0", "65b06fd566b5e69adf0c1e47fdb8f9a97be39458ad33854e79ae9314a59847ec"),
     ("0.1.1", "7638ca1b1fb5d9bbfeaa0b30dcfeacf4cf84fcca5ef9b7477cc7efcf3efc136b"),
     ("0.1.2", "ee62ebb9cc8f09ac5173e5b185953d34beb1b5650c6df6fbc88b56a38d18e327"),
     ("0.1.3", "ddb1f5350e9bca579d6c5efdd1db226313d653f788ac10f38bb6e3c8e27698d2"),
     ("0.1.4", "8f3f0fd092edeee4863e12a2a422793677bdf468a1fb1aa7e898b7afa63d6e29"),
+    ("0.1.5", "545e44d65403d8c28545f2529c4bebee8386a91034d7db0e7c0aba9dcaf9b3bf"),
 ];
 
 /// Checks FILES of release VERSION at BASE, each with its checksum from the list SUMS.
@@ -37,7 +36,7 @@ pub(super) fn check(
         return Ok(());
     }
 
-    check_with(version, base, sums, files, Keys::embedded, || Keys::newest(Sigstore))
+    check_with(version, base, sums, files, Keys::embedded, provenance::newest)
 }
 
 /// Checks FILES with the keys that KNOWN has, or with the NEWEST ones when the proof names a key
@@ -108,39 +107,20 @@ fn verify(
     known: impl FnOnce() -> Result<Keys, Refusal>,
     newest: impl FnOnce() -> Result<Keys, String>,
 ) -> Result<(), Error> {
-    let all = |proof: &Proof, keys: &Keys| {
-        files.iter().try_for_each(|(name, sum)| {
-            let sum = krabb_proof::digest(sum).ok_or(Refusal::OtherFile)?;
+    let files: Vec<_> = files.iter().map(|(name, sum)| (name.as_str(), sum.as_str())).collect();
 
-            keys.check(proof, &Signer::RELEASE, name, sum)
-        })
-    };
+    let refusal = match provenance::check_with(proof, &Signer::RELEASE, &files, known, newest) {
+        Ok(()) => return Ok(()),
+        Err(Doubt::Refused(refusal)) => refusal,
 
-    let checked = Proof::read(proof).and_then(|proof| {
-        let checked = all(&proof, &known()?);
-
-        Ok((proof, checked))
-    });
-
-    let refusal = match checked {
-        Ok((_, Ok(()))) => return Ok(()),
-
-        Ok((proof, Err(Refusal::UnknownKey(_)))) => {
-            let keys = newest().map_err(|error| {
-                format!(
-                    "The proof of origin of Krabb {version} needs newer keys, and they are \
-                     unavailable: {}",
-                    crate::sentence(error)
-                )
-            })?;
-
-            match all(&proof, &keys) {
-                Ok(()) => return Ok(()),
-                Err(refusal) => refusal,
-            }
+        Err(Doubt::Offline(why)) => {
+            return Err(format!(
+                "The proof of origin of Krabb {version} needs newer keys, and they are \
+                 unavailable: {}",
+                crate::sentence(why)
+            )
+            .into());
         }
-
-        Ok((_, Err(refusal))) | Err(refusal) => refusal,
     };
 
     Err(match refusal {
@@ -179,18 +159,6 @@ fn foreign(version: &str, why: &str) -> Error {
         crate::sentence(why.to_owned())
     )
     .into()
-}
-
-/// The newest keys, over the same connection as every other download.
-struct Sigstore;
-
-impl Source for Sigstore {
-    fn get(&self, path: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
-        // A storage server can answer 403 for a file that is not there, and the end of the lists is
-        // such a file. Whoever forges one of these answers only gains keys that are still in force.
-        crate::archive::download_optional(&format!("{KEYS}/{path}"), limit, &[403, 404])
-            .map_err(|error| error.to_string())
-    }
 }
 
 #[cfg(test)]

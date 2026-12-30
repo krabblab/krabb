@@ -215,9 +215,29 @@ The address alone proves nothing. Any branch, and any repository, can call a wor
 that did not start on `main`, and whoever checks a proof also compares the numbers of the
 repository and its owner, and the branch the run started from.
 
-A signed index only says what the registry had, and whoever can write packages can add a tag
-there. Before Krabb relies on the index, that workflow has to take only archives with a proof of
-their own.
+### What Goes Into The Index
+
+Whoever can write packages can add a tag to the registry, so a tag alone is not enough. The Index
+workflow takes a version only when one of these holds, and otherwise fails and names it:
+
+- The last index that the workflow signed has it. Then only its withdrawal and a newer protocol
+  may differ, and a withdrawn version stays withdrawn.
+- Publish signed each of its archives, under the name of that plugin, version, and target, and the
+  manifest inside says the same as the registry.
+- `krabb-scripts/unsigned.json` lists the checksum of its entry. These are the versions from
+  before there were proofs, and the first signed index vouches for them from then on. Delete the
+  file after it, and never add a version before that. Run Protocol only after it, too.
+
+It also fails when a version from the last index is gone, or when the proof of that index does not
+hold. Without `unsigned.json` it always needs an index before the new one, so a fork that starts
+its own needs the file with `{}`.
+
+A failure means that GitHub was down, or that somebody pushed or changed what we did not build. Find
+out who before deleting a tag, since the registry keeps no other trace. Every Release run that plans
+plugins, dry runs included, checks the index and stops the same way.
+
+Whoever can write packages can still withdraw a version of ours, and undo that with an older index
+of ours. They cannot get anything to people that we did not build.
 
 > [!WARNING]
 > Krabb is to accept only files signed under these addresses. After that, renaming one of the
@@ -235,7 +255,7 @@ Plugins have no tags or GitHub Releases. The Release workflow:
    Publication refuses a plugin whose manifest and `Cargo.toml` versions differ.
 3. Confirms that anonymous clients can download them.
 4. Rebuilds the [plugin index](plugins.md#official-plugin-index) from the registry's version
-   tags, signs it, and pushes it with its proof as the `index` tag when it changed.
+   tags, checks [where each came from](#what-goes-into-the-index), signs it, and pushes it with its proof as the `index` tag when it changed.
 
 A failed run leaves nothing half recorded: the next run publishes what is missing and
 rebuilds and signs the index again.

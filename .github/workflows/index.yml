@@ -49,6 +49,10 @@ jobs:
 
       - id: index
         name: Write The Index
+        env:
+          # `gh` checks who signed the last index and each new archive.
+          GH_TOKEN: ${{ github.token }}
+
         run: |
           set -euo pipefail
           registry="ghcr.io/${GITHUB_REPOSITORY,,}/plugins"
