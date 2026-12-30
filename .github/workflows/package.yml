@@ -368,6 +368,7 @@ jobs:
           prefix="$RUNNER_TEMP/krabb-prefix"
 
           KRABB_RELEASE_BASE="file://$PWD" \
+            KRABB_UNVERIFIED=1 \
             KRABB_PREFIX="$prefix" \
             sh install.sh
           test "$("$prefix/bin/krabb" --json version | jq -r .version)" = "$version"
@@ -432,6 +433,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not $version) { throw "Cargo.toml has no workspace version." }
 
           $env:KRABB_RELEASE_BASE = ([Uri]((Get-Location).Path)).AbsoluteUri.TrimEnd('/')
+          $env:KRABB_UNVERIFIED = "1"
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP "krabb-local"
           New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA | Out-Null
           & "$env:GITHUB_WORKSPACE/install.ps1"

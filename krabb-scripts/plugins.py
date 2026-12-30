@@ -509,12 +509,17 @@ def collected(registry):
     return {'schema': SCHEMA, 'registry': registry.reference, 'plugins': plugins}, foreign
 
 
-def attested(registry, path, workflow, bundle=None):
+def home(registry):
+    """The repository on GitHub whose workflows publish to REGISTRY."""
+
+    return registry.repository.removesuffix('/plugins')
+
+
+def attested(repository, path, workflow, bundle=None):
     """The names under which WORKFLOW signed the file at PATH, empty when it did not.
 
     `gh` looks for the checksum alone, so whoever asks has to look at the names, too."""
 
-    repository = registry.repository.removesuffix('/plugins')
     signer = f'https://github.com/{repository}/.github/workflows/{workflow}@{BRANCH}'
 
     command = ['gh', 'attestation', 'verify', str(path), '--repo', repository,
@@ -560,7 +565,7 @@ def last(registry):
 
             registry.archive(item['digest'].removeprefix('sha256:'), item['size'], file)
 
-        if path.name not in attested(registry, path, INDEX_WORKFLOW, proof):
+        if path.name not in attested(home(registry), path, INDEX_WORKFLOW, proof):
             raise Failure(
                 f'The proof of the plugin index of {registry.reference} does not hold. When '
                 'GitHub works, somebody else pushed that index, so find out who, and push the '
@@ -651,7 +656,7 @@ def prove(registry, plugin, entry):
 
             registry.archive(artifact['sha256'], artifact['size'], path)
 
-            if name not in attested(registry, path, PUBLISH_WORKFLOW):
+            if name not in attested(home(registry), path, PUBLISH_WORKFLOW):
                 raise Failure(
                     f'Nobody can say who built {name} in {registry.reference}, so there is no '
                     'new index. Look at who pushed it, and delete its version when it is not ours.'

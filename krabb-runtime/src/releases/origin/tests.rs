@@ -84,7 +84,7 @@ fn a_release_without_a_proof_is_not_installed() {
 
     assert!(unreadable.starts_with("This Krabb cannot check the proof"), "{unreadable}");
     assert!(unreadable.contains("The proof cannot be read"), "{unreadable}");
-    assert!(unreadable.contains("\nDo not use its files before https://"), "{unreadable}");
+    assert!(unreadable.contains("\nReinstall Krabb, which keeps your home"), "{unreadable}");
     assert!(unreadable.contains("0.2.0"), "{unreadable}");
 
     fs::remove_file(proof).unwrap();

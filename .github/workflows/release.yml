@@ -277,3 +277,21 @@ jobs:
     secrets:
       AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
       WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+
+  # The installers at krabb.sh take a new release only after the site has checked its proof.
+  site:
+    name: Site
+    needs: [plan, publish]
+    if: >-
+      ${{ !cancelled() && needs.publish.result == 'success' &&
+          needs.plan.outputs.publish == 'true' && needs.plan.outputs.release == 'true' }}
+    runs-on: ubuntu-latest
+
+    permissions:
+      actions: write
+
+    steps:
+      - name: Offer The Release At krabb.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main

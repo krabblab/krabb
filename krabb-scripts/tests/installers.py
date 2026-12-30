@@ -60,7 +60,8 @@ class Installers(unittest.TestCase):
                         KRABB_PREFIX=str(self.root / 'prefix'),
                         LOCALAPPDATA=str(self.root / 'local'),
                         KRABB_HOME=str(self.root / 'config'), KRABB_BIN=str(delegate),
-                        KRABB_FIXTURE_CALLS=str(self.calls), KRABB_KEEP_PATH='1')
+                        KRABB_FIXTURE_CALLS=str(self.calls), KRABB_KEEP_PATH='1',
+                        KRABB_UNVERIFIED='1')
 
     def artifact(self, plugin, checksum, krabb=None, prefix=None):
         arch = 'aarch64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x86_64'
@@ -211,11 +212,11 @@ class Installers(unittest.TestCase):
 
         attached.write('1.2.3', copies)
 
-        result = self.run_installer('core', script=copies / INSTALLER.name, KRABB_VERSION='')
+        result = self.run_installer('core', script=copies / INSTALLER.name, KRABB_VERSION='',
+                                    KRABB_UNVERIFIED='')
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(f'Downloading {archive.name}.', result.stdout)
-        self.assertNotIn('overrides', result.stdout)
 
         for name, content in payload.items():
             self.assertEqual((self.bin / name).read_bytes(), content)
@@ -223,16 +224,17 @@ class Installers(unittest.TestCase):
         result = self.run_installer('core', script=copies / INSTALLER.name, KRABB_VERSION='v1.2.3')
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn('overrides', result.stdout)
 
         result = self.run_installer('core', script=copies / INSTALLER.name, KRABB_VERSION='9.9.9')
 
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 
-        self.assertIn("[INFO] KRABB_VERSION=9.9.9 overrides this installer's release 1.2.3.",
-                      result.stdout)
+        self.assertIn('This installer came with Krabb 1.2.3 and installs no other version.',
+                      result.stderr)
 
-        self.assertIn(f'Downloading {newer}.', result.stdout)
+        self.assertIn('9.9.9', result.stderr)
+        self.assertIn('krabb.sh/install.', result.stderr)
+        self.assertNotIn('Downloading', result.stdout)
 
     def test_release_copies_are_covered_by_their_checksums(self):
         copies = self.root / 'attached'
@@ -326,6 +328,9 @@ class Installers(unittest.TestCase):
             ({'KRABB_CHANNEL': 'edge'}, 'The edge channel is now main and next'),
             ({'KRABB_CHANNEL': 'main', 'KRABB_VERSION': '', 'KRABB_REF': 'main'},
              "'main' is not a commit"),
+            # The copy in the repository knows no release, and a branch needs none.
+            ({'KRABB_CHANNEL': 'main', 'KRABB_VERSION': '', 'KRABB_REF': 'main',
+              'KRABB_RELEASE_BASE': ''}, "'main' is not a commit"),
             ({'KRABB_REPOSITORY': 'https://example.com/fork'}, 'set KRABB_CHANNEL to one of'),
             ({'KRABB_CHANNEL': 'next', 'KRABB_VERSION': '', 'KRABB_REPOSITORY': '-u'},
              "KRABB_REPOSITORY '-u' is not a repository address"),
@@ -352,29 +357,75 @@ class Installers(unittest.TestCase):
                 self.assertIn(message, result.stderr)
                 self.assert_unchanged()
 
-    def test_unpinned_installs_name_the_newest_prerelease_before_a_stable_one(self):
-        releases = self.root / 'releases.json'
+    def filled(self, *releases):
+        """The installer as krabb.sh serves it, with the RELEASES that the site checked."""
 
-        releases.write_text('[\n  {\n    "tag_name": "v0.1.0-rc.1",\n'
-                            '    "prerelease": true\n  }\n]\n')
+        blank, filled = (('$checked = ""', '$checked = "{}"') if WINDOWS else
+                         ("checked=''", "checked='{}'"))
 
-        result = self.run_installer('core', KRABB_VERSION='', KRABB_RELEASE_LIST=releases.as_uri())
+        lines = INSTALLER.read_text(encoding='utf-8').split('\n')
+        lines[lines.index(blank)] = filled.format('\n'.join(releases))
+        path = self.root / 'served' / INSTALLER.name
+
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('\n'.join(lines), encoding='utf-8')
+
+        return path
+
+    def test_only_checked_releases_install(self):
+        _, _, payload = self.artifact('core', 'valid')
+        sums = self.release / 'SHA256SUMS'
+        digest = hashlib.sha256(sums.read_bytes()).hexdigest()
+        script = self.filled('1.3.0 ' + 'b' * 64, f'1.2.3 {digest}')
+
+        for version in ['1.2.3', '']:
+            result = self.run_installer('core', script=script, KRABB_VERSION=version,
+                                        KRABB_UNVERIFIED='')
+
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+            for name, content in payload.items():
+                self.assertEqual((self.bin / name).read_bytes(), content)
+
+        # Somebody replaced the files and their checksums together.
+        sums.write_text(sums.read_text() + f'{"0" * 64}  more\n')
+
+        result = self.run_installer('core', script=script, KRABB_UNVERIFIED='')
 
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('No stable Krabb release is published yet', result.stderr)
-        self.assertIn('The newest release candidate is 0.1.0-rc.1;', result.stderr)
-        self.assertIn('KRABB_CHANNEL', result.stderr)
+        self.assertIn('is not the one that was checked', result.stderr)
+        self.assertNotIn('Downloading', result.stdout)
+        self.assert_unchanged()
 
-        for release in ['"v0.1.0", "prerelease": false', '"v0.1.0;rm -rf ~", "prerelease": true']:
-            with self.subTest(release=release):
-                releases.write_text(f'[{{"tag_name": {release}}}]\n')
-
-                result = self.run_installer('core', KRABB_VERSION='',
-                                            KRABB_RELEASE_LIST=releases.as_uri())
+        for name, unlisted in [('none', INSTALLER), ('others', self.filled('1.3.0 ' + 'b' * 64))]:
+            with self.subTest(listed=name):
+                result = self.run_installer('core', script=unlisted, KRABB_UNVERIFIED='')
 
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertNotIn('release candidate', result.stderr)
-                self.assertIn('Cannot download SHA256SUMS', result.stderr)
+                self.assertIn('is not among the releases this installer has checked', result.stderr)
+                self.assertIn('KRABB_VERSION', result.stderr)
+                self.assert_unchanged()
+
+    def test_an_installer_takes_the_newest_checked_release_of_its_channel(self):
+        script = self.filled(*[f'{version} {"b" * 64}' for version in
+                               ['1.4.0-rc.1', '1.3.0', '1.2.3']])
+
+        # Nothing answers there, so each run ends when it says what it cannot reach.
+        offline = {'KRABB_VERSION': '', 'KRABB_RELEASE_BASE': '', 'KRABB_UNVERIFIED': '',
+                   'HTTPS_PROXY': 'http://127.0.0.1:9', 'https_proxy': 'http://127.0.0.1:9'}
+
+        for channel, version in [('', '1.3.0'), ('stable', '1.3.0'), ('unstable', '1.4.0-rc.1')]:
+            with self.subTest(channel=channel):
+                result = self.run_installer('core', script=script, KRABB_CHANNEL=channel, **offline)
+
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f'Cannot reach Krabb {version};', result.stderr)
+
+        result = self.run_installer('core', script=self.filled(f'1.4.0-rc.1 {"b" * 64}'), **offline)
+
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('knows no checked stable release', result.stderr)
+        self.assertIn('krabb.sh/install.', result.stderr)
 
     def test_plugins_are_delegated_to_the_plugin_index(self):
         result = self.run_installer('tools', KRABB_VERSION='', KRABB_RELEASE_BASE='')
