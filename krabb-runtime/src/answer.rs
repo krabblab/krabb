@@ -389,6 +389,7 @@ pub(crate) async fn answer_with_registry(
     .await?;
 
     let mut spent = tasks::Spent::default();
+    let mut meter = tasks::Meter::default();
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let memory_plugin = plugins.find(Capability::Memory).await;
 
@@ -806,6 +807,14 @@ pub(crate) async fn answer_with_registry(
         search.offered = provider.supports(Capability::Context).then_some(profile.search);
         search.tell(&mut messages, session);
 
+        if unattended && tasks::results::shorten(&mut messages) {
+            for offered in [&mut specs, &mut registry.specs] {
+                if !offered.iter().any(|spec| spec.name == tasks::input::NAME) {
+                    offered.push(tasks::input::tool());
+                }
+            }
+        }
+
         let window = profile.window.map(|window| window.tokens);
         let budget = bounds.budget(window);
         let used = calls.load(std::sync::atomic::Ordering::Relaxed);
@@ -845,6 +854,24 @@ pub(crate) async fn answer_with_registry(
 
             messages.push(request);
             specs.retain(|spec| spec.name == tasks::CHECKPOINT);
+        } else if unattended && step == 0 {
+            let text = tasks::Meter::begin(budget, bounds.steps);
+
+            if let Some(begin) =
+                messages.iter_mut().rfind(|message| message.sender.as_deref() == Some("task"))
+            {
+                begin.content.push(Content::Text { text });
+            }
+        } else if unattended
+            && let Some(text) = meter.note((spent.tokens, budget), (step, bounds.steps), used)
+        {
+            messages.push(Message {
+                id: format!("{session}-meter-{call}"),
+                session: session.into(),
+                role: Role::User,
+                sender: Some(krabb_core::context::REMARK.into()),
+                content: vec![Content::Text { text }],
+            });
         }
 
         let mut request = if provider.supports(Capability::Context) {

@@ -43,6 +43,7 @@ promise: a setting exists only once [Configuration](../krabb-docs/configuration.
 | Behavior | Now | Class | Why | Code |
 | --- | --- | --- | --- | --- |
 | Steps with tools in one reply | 8 | Setting, exists | `limits.steps`, 1 to 32. Without a bound a confused model never stops. | `limits.rs` |
+| Older results shortened in a step of a task | Over 4,096 characters, to 1,024, once it saves 24,576 | Fixed | The results of the two newest replies stay whole, and `task_read` returns the rest. | `tasks/results.rs` |
 | Tool calls in one step | 16 | Fixed | The provider plugins share the same bound. | `lib.rs` `TOOL_CALLS` |
 | Tools in one agent turn | 300 seconds | Fixed | Clients, channels, and plugins size their own waits from it. Longer work is a task, and `inference.max_seconds` bounds learned waits for the model. | `krabb-core/src/plugin.rs` `TURN_LIMIT` |
 | Saved messages in a conversation | 1,000 | Setting, exists | `limits.messages`, 100 to 10,000. Compaction already follows the model's window. | `limits.rs` |

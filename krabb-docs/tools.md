@@ -41,7 +41,7 @@ Krabb itself owns these tools, and plugins cannot register their names.
 | `task_defer` | Pause a task until an exact time. |
 | `task_extend` | Add minutes to a task's inference allowance. |
 | `task_checkpoint` | Save a background task's progress and end its step. |
-| `task_read` | Read part of a task's saved original request when it was too long to include. |
+| `task_read` | Read part of a task's saved original request when it was too long to include, or of an earlier result that Krabb shortened. |
 | `conversation_command` | Run a conversation command the person asked for in their own words. |
 | `settings_change` | Change tools, shell, or approval in this conversation's settings section. |
 | `personality_change` | Rewrite KRAB.md or KLAW.md when the person asks Krabb to change itself. |

@@ -303,8 +303,7 @@ impl Context {
         id: u64,
         deadline: Instant,
     ) -> Result<()> {
-        let Some(boundary) = input.messages.iter().rposition(|message| message.role == Role::User)
-        else {
+        let Some(boundary) = context::request(&input.messages) else {
             return Ok(());
         };
 

@@ -95,9 +95,84 @@ impl Spent {
     }
 }
 
+/// How much of a step is used, in quarters. The model hears of its half and its third quarter.
+#[derive(Debug, Default)]
+pub(crate) struct Meter {
+    told: u64,
+}
+
+impl Meter {
+    /// What a step may use, for the message that begins it.
+    pub fn begin(budget: u64, rounds: usize) -> String {
+        format!(
+            "This step may use {budget} tokens, input and output of all its calls together, and \
+             {rounds} rounds with tools, of {TOOL_CALLS} tool calls in all. Each call sends the whole step again, so read only what \
+             you need."
+        )
+    }
+
+    /// The host's note after TOKENS of BUDGET, ROUND of ROUNDS, and CALLS of tools, when a new
+    /// quarter began.
+    pub fn note(
+        &mut self,
+        (tokens, budget): (u64, u64),
+        (round, rounds): (usize, usize),
+        calls: usize,
+    ) -> Option<String> {
+        let quarter = |used: u64, most: u64| used.saturating_mul(4) / most.max(1);
+
+        let reached = [
+            quarter(tokens, budget),
+            quarter(round as u64, rounds as u64),
+            quarter(calls as u64, TOOL_CALLS as u64),
+        ];
+
+        let reached = reached.into_iter().max().unwrap_or(0).min(3);
+
+        if reached < 2 || reached <= self.told {
+            return None;
+        }
+
+        self.told = reached;
+
+        let share = if reached == 2 { "Half" } else { "Three quarters" };
+
+        Some(format!(
+            "{share} of this step is used: {tokens} of {budget} tokens, {round} of {rounds} \
+             rounds with tools, and {calls} of {TOOL_CALLS} tool calls. Finish what you began, and call {CHECKPOINT} at the next good \
+             moment. The task goes on in a new step."
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_model_hears_once_of_the_half_and_once_of_the_third_quarter() {
+        let mut meter = Meter::default();
+
+        assert_eq!(meter.note((49, 100), (1, 8), 7), None);
+        assert!(meter.note((50, 100), (2, 8), 7).unwrap().starts_with("Half"));
+        assert_eq!(meter.note((60, 100), (5, 8), 11), None);
+
+        // Whichever runs out first counts.
+        let note = meter.note((61, 100), (6, 8), 11).unwrap();
+
+        assert!(note.starts_with("Three quarters"), "{note}");
+        assert!(
+            note.contains("61 of 100 tokens, 6 of 8 rounds with tools, and 11 of 16"),
+            "{note}"
+        );
+
+        assert_eq!(meter.note((99, 100), (7, 8), 15), None);
+    }
+
+    #[test]
+    fn many_calls_in_few_rounds_count_too() {
+        assert!(Meter::default().note((1, 100), (1, 8), 8).unwrap().starts_with("Half"));
+    }
 
     #[test]
     fn a_call_goes_out_only_while_a_checkpoint_still_fits_after_it() {

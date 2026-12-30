@@ -323,6 +323,11 @@ A step ends at its tool rounds (`limits.steps`), its 16 tool calls, or its token
 
 - Before each call but the first, the host checks that the call and a checkpoint after it still
   fit. If not, it offers only `task_checkpoint` and asks for one.
+- The message that begins a step says what the step may use, and the host tells the model when half
+  and three quarters of it are used.
+- Results over 4,096 characters are cut to their first 1,024 once two newer replies exist and the
+  cut saves at least 24,576 characters. Doing it rarely keeps the provider's prompt cache useful.
+  The journal keeps the full results, and `task_read` returns them by name.
 - Without a usable checkpoint the task still goes on. The next step gets a note of the work that
   the journal holds since the last checkpoint: each call on a short line with its outcome,
   approvals and denials included, and details of the newest, within 28 KiB. It says so when older

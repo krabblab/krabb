@@ -93,6 +93,9 @@ pub const PERMISSIONS: &str = "krabb-context-permissions";
 /// Estimated framing cost of one message, tool, or tool call.
 pub const OVERHEAD: u64 = 16;
 
+/// The sender of a remark of the host in the middle of a model's work, which asks for nothing.
+pub const REMARK: &str = "remark";
+
 const IMAGE: u64 = 768;
 
 /// A conservative estimate, not a substitute for a provider's tokenizer.
@@ -191,9 +194,20 @@ pub fn drop_search(messages: &mut Vec<Message>, reason: &str) {
     );
 }
 
+/// Where the request that is being worked on stands. The remarks that the host adds while a model
+/// works on it come later, and are no request of their own.
+pub fn request(messages: &[Message]) -> Option<usize> {
+    let asked = |message: &Message| message.role == Role::User;
+
+    messages
+        .iter()
+        .rposition(|message| asked(message) && message.sender.as_deref() != Some(REMARK))
+        .or_else(|| messages.iter().rposition(asked))
+}
+
 /// Last resort after compaction: remove one complete old turn, retaining system messages.
 pub fn truncate(messages: &mut Vec<Message>) -> bool {
-    let Some(protected) = messages.iter().rposition(|message| message.role == Role::User) else {
+    let Some(protected) = request(messages) else {
         return false;
     };
 

@@ -214,6 +214,8 @@ the start with a message that names it.
   step. It stops only when two steps in a row bring nothing new, or when five in a row save
   nothing. To cap what a whole task or a day may use, set `inference.task_tokens` or
   `inference.day_tokens`.
+- To use fewer tokens, a step of a task shortens large results of its earlier tools before it sends
+  them again. The model can still read the full ones, and it knows how much of its step is left.
 - `reply_tokens` never exceeds what the model reports, or half of a small context. A server behind
   an OpenAI address may refuse more than its model can write.
 - Ollama agrees its waits with Krabb, so it follows `inference.max_seconds` instead of

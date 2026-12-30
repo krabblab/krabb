@@ -6,6 +6,7 @@ mod foreground;
 pub(super) mod input;
 mod limit;
 mod policy;
+pub(super) mod results;
 #[cfg(all(test, unix))]
 mod tests;
 pub(super) mod work;
@@ -18,7 +19,7 @@ pub(super) use control::{
 };
 
 pub(super) use foreground::{Answer, Failure, Foreground};
-pub(super) use limit::{Limit, Reached, Spent};
+pub(super) use limit::{Limit, Meter, Reached, Spent};
 pub(super) use worker::{Context, run};
 
 use super::*;
