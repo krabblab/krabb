@@ -64,6 +64,12 @@ pub fn load(path: impl AsRef<Path>, limit: u64) -> io::Result<Option<Vec<u8>>> {
                 std::thread::sleep(REPLACE_WAIT);
             }
 
+            Ok(None) if cfg!(windows) && replaced(path) && attempt < REPLACE_ATTEMPTS => {
+                attempt += 1;
+
+                std::thread::sleep(REPLACE_WAIT);
+            }
+
             result => return result,
         }
     }
@@ -79,6 +85,31 @@ fn replacing(error: &io::Error) -> bool {
     cfg!(windows)
         && error.raw_os_error().is_some()
         && matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied)
+}
+
+/// Whether a file that was not found is only being replaced. Windows can report a file as
+/// missing while a save renames the new one over it, and a caller that believes this would go
+/// on without the state it has.
+fn replaced(path: &Path) -> bool {
+    saving(path) || fs::symlink_metadata(path).is_ok()
+}
+
+/// Whether a writer holds a save of PATH open right now. What a crashed writer left behind does
+/// not count, because the operating system released its lock.
+fn saving(path: &Path) -> bool {
+    let Some(Ok(entries)) = folder(path).map(fs::read_dir) else {
+        return false;
+    };
+
+    let prefix = format!(".{}.live-", name(path));
+
+    entries.flatten().any(|entry| {
+        entry
+            .file_name()
+            .to_str()
+            .and_then(|file| file.strip_prefix(&prefix))
+            .is_some_and(|stamp| in_progress(path, stamp))
+    })
 }
 
 fn read(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
@@ -1336,6 +1367,33 @@ mod tests {
         let leftovers = fs::read_dir(&root).unwrap().count();
 
         assert_eq!(leftovers, 1, "only state.json remains");
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_missing_file_is_believed_only_when_nobody_is_saving_it() {
+        let root = root("missing-while-saving");
+        let path = root.join("state.json");
+        let live = super::live(&path, "test");
+
+        assert!(!super::replaced(&path), "a file that never existed is missing");
+
+        let writer = fs::OpenOptions::new().write(true).create_new(true).open(&live).unwrap();
+
+        writer.lock().unwrap();
+
+        assert!(super::replaced(&path), "a writer holds the save open");
+        assert!(!super::replaced(&root.join("other.json")), "another file is not being saved");
+
+        drop(writer);
+
+        assert!(live.exists());
+        assert!(!super::replaced(&path), "a crashed writer does not count");
+
+        fs::write(&path, b"saved").unwrap();
+
+        assert!(super::replaced(&path), "the save finished meanwhile");
 
         let _ = fs::remove_dir_all(root);
     }
