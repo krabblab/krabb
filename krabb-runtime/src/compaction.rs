@@ -11,7 +11,7 @@ use krabb_core::{
     Content, Error, Message, Result, Role,
     context::{self, Generation, Profile},
     plugin::Process,
-    types::{Capability, ModelRequest, Request},
+    types::{Capability, ContextUsage, ModelRequest, Request, Response},
 };
 
 use serde::{Deserialize, Serialize};
@@ -41,6 +41,8 @@ pub(crate) struct Context {
     profiles: VecDeque<(String, Instant, Profile)>,
     records: VecDeque<Record>,
     continuations: continuation::Cache,
+    /// What the request that was prepared last takes of its window, by estimate.
+    prepared: Option<ContextUsage>,
 }
 
 impl Default for Context {
@@ -50,6 +52,7 @@ impl Default for Context {
             profiles: VecDeque::new(),
             records: VecDeque::new(),
             continuations: continuation::Cache::default(),
+            prepared: None,
         }
     }
 }
@@ -66,7 +69,12 @@ impl Context {
         self.profiles.clear();
     }
 
-    pub fn capture(&mut self, key: Option<Key>, response: &krabb_core::types::Response) {
+    /// The use of the request that was just prepared, for `measure` once its reply is there.
+    pub fn take_prepared(&mut self) -> Option<ContextUsage> {
+        self.prepared.take()
+    }
+
+    pub fn capture(&mut self, key: Option<Key>, response: &Response) {
         if let Some(key) = key {
             self.continuations.capture(key, response);
         }
@@ -79,7 +87,7 @@ impl Context {
         id: u64,
         deadline: Instant,
     ) -> Result<String> {
-        let profile = if process.hello.capabilities.contains(&Capability::Context) {
+        let mut profile = if process.hello.capabilities.contains(&Capability::Context) {
             self.profile(process, &input.model, id, deadline).await?
         } else {
             Profile {
@@ -87,6 +95,8 @@ impl Context {
                 ..Profile::default()
             }
         };
+
+        profile.settle(false);
 
         let window = profile.window.ok_or_else(|| {
             Error::Protocol("The provider did not supply a compaction budget.".into())
@@ -161,7 +171,17 @@ impl Context {
         }
 
         self.continuations.restore(&mut input);
-        let profile = self.profile(process, &input.model, *id, deadline).await?;
+        let mut profile = self.profile(process, &input.model, *id, deadline).await?;
+        let mut summarizing = profile.clone();
+
+        // A turn whose grant forbids search says so in its generation.
+        let search =
+            profile.search && input.generation.is_none_or(|value| value.search && !value.summary);
+
+        profile.settle(search);
+        // Summaries never search, so a long history takes few of them.
+        summarizing.settle(false);
+
         let limits = if profile.execution.as_ref().is_some_and(|profile| profile.deadlines) {
             let remaining = timing::remaining(deadline);
 
@@ -210,9 +230,7 @@ impl Context {
             limits,
             output: input.generation.map_or(window.output, |value| value.output.min(window.output)),
             summary: input.generation.is_some_and(|value| value.summary),
-            // A turn whose grant forbids search says so in its generation.
-            search: profile.search
-                && input.generation.is_none_or(|value| value.search && !value.summary),
+            search,
         });
 
         let session =
@@ -236,7 +254,7 @@ impl Context {
                 || context::estimate(&input.messages, &input.tools) > budget
                 || !frame::fits(&input)
             {
-                self.compact(process, &profile, &mut input, &source, *id, deadline).await?;
+                self.compact(process, &summarizing, &mut input, &source, *id, deadline).await?;
             }
         }
 
@@ -252,7 +270,12 @@ impl Context {
         }
 
         timing::restrict(&mut input, deadline)?;
+
+        let used = context::estimate(&input.messages, &input.tools);
+
         *params = serde_json::to_value(input)?;
+        // Last, so that a request that could not be prepared leaves nothing for the next one.
+        self.prepared = Some(ContextUsage { used, limit: window.tokens });
         Ok(())
     }
 
@@ -276,7 +299,7 @@ impl Context {
             .await?;
         let profile: Profile = serde_json::from_value(result(response)?)?;
 
-        if let Some(window) = profile.window {
+        for window in [profile.window, profile.without_search].into_iter().flatten() {
             window.input()?;
         }
 
@@ -356,6 +379,31 @@ impl Context {
         replace(&mut input.messages, boundary, summary);
         self.restore(record);
         Ok(())
+    }
+}
+
+/// Adds to RESPONSE how much of the context is in use, against the window that applied to the
+/// request PREPARED.
+pub(crate) fn measure(response: &mut Response, prepared: Option<ContextUsage>) {
+    let (Some(prepared), Some(result)) = (prepared, response.result.as_mut()) else { return };
+
+    let own = serde_json::from_value::<ContextUsage>(result["context_usage"].clone()).ok();
+
+    let (used, limit) = match own {
+        // The provider may know a larger window than Krabb lets it fill.
+        Some(own) => (own.used, own.limit.min(prepared.limit)),
+
+        // A provider may add up several requests, but the estimate is above any single one.
+        None => {
+            let input = result["input"].as_u64().map_or(prepared.used, |it| it.min(prepared.used));
+            let output = result["output"].as_u64().unwrap_or(0);
+
+            (input.saturating_add(output), prepared.limit)
+        }
+    };
+
+    if result.is_object() {
+        result["context_usage"] = serde_json::json!({ "used": used.min(limit), "limit": limit });
     }
 }
 

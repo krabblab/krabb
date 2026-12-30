@@ -64,10 +64,25 @@ pub struct Profile {
     pub execution: Option<crate::execution::Profile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<Window>,
+    /// The larger window of a request that cannot search, for a provider whose own search accepts
+    /// less than its models do. `window` always fits, also for a host that does not know this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub without_search: Option<Window>,
     #[serde(default)]
     pub compact: bool,
     #[serde(default)]
     pub search: bool,
+}
+
+impl Profile {
+    /// Keeps the window that a request has, which depends on whether it may SEARCH.
+    pub fn settle(&mut self, search: bool) {
+        let larger = self.without_search.take();
+
+        if !search && larger.is_some() {
+            self.window = larger;
+        }
+    }
 }
 
 /// A request for provider-native compaction, when advertised by the provider.

@@ -15,6 +15,7 @@ use stream::*;
 
 pub(crate) use mutations::{keep_one_mutation, mutating, output_tokens, requires_vision_tool};
 pub(crate) use notices::{StreamOutput, flush_stream};
+
 #[cfg(test)]
 pub(crate) use requests::assistant;
 
@@ -771,7 +772,7 @@ pub(crate) async fn answer_with_registry(
                 .check_task_step(&run.id, run.generation)?;
         }
 
-        let profile = admission.profile.clone();
+        let mut profile = admission.profile.clone();
         let generation_started = tokio::time::Instant::now();
 
         let available = accounting::remaining(
@@ -805,6 +806,8 @@ pub(crate) async fn answer_with_registry(
         // Only the admitted model tells whether it can search, so the request waits for it.
         search.offered = provider.supports(Capability::Context).then_some(profile.search);
         search.tell(&mut messages, session);
+
+        profile.settle(profile.search && search.denied.is_none());
 
         let window = profile.window.map(|window| window.tokens);
         let budget = bounds.budget(window);

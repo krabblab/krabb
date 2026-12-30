@@ -187,14 +187,19 @@ impl Cleanup {
         }
 
         let key = super::compaction::Key::from_request(&request);
+        let prepared = process.context.take_prepared();
         let line = process.inner.line();
 
         drop(call);
 
         let limit = deadline.saturating_duration_since(tokio::time::Instant::now());
-        let result = Box::pin(line.call(request, limit, note, handler, inbound)).await;
+        let mut result = Box::pin(line.call(request, limit, note, handler, inbound)).await;
 
         drop(permit);
+
+        if let Ok(response) = &mut result {
+            super::compaction::measure(response, prepared);
+        }
 
         let mut slot = slot.lock().await;
 
@@ -486,9 +491,10 @@ impl Process {
         }
 
         let key = super::compaction::Key::from_request(&request);
+        let prepared = self.context.take_prepared();
         let limit = deadline.saturating_duration_since(tokio::time::Instant::now());
 
-        let response = match inbound {
+        let mut response = match inbound {
             Some(inbound) => {
                 self.inner
                     .call_full_timeout_inbound_async(request, limit, note, handler, inbound)
@@ -499,6 +505,7 @@ impl Process {
         };
 
         self.context.capture(key, &response);
+        super::compaction::measure(&mut response, prepared);
         Ok(response)
     }
 

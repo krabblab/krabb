@@ -76,7 +76,13 @@ async fn profile_at(
         &std::env::var("KRABB_OLLAMA_THINK").unwrap_or_default(),
         configured,
     )?;
-    Ok(Profile { execution: Some(execution), window: Some(window), compact: false, search: false })
+    Ok(Profile {
+        execution: Some(execution),
+        window: Some(window),
+        without_search: None,
+        compact: false,
+        search: false,
+    })
 }
 
 /// The context length the model's own details report, for a model that is not running yet.

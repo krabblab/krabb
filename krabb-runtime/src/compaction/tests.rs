@@ -25,6 +25,7 @@ for line in sys.stdin:
         if mode == 'execution-windowless': del result['window']
         if mode == 'wide': result['window'] = {'tokens':1000000,'output':4096}
         if mode == 'unknown': result = {}
+        if mode == 'searching': result.update(search=True, without_search={'tokens':1000000,'output':4096})
     elif method == 'calls':
         result = calls
     elif method == 'model.compact' or req['params'].get('generation',{}).get('summary'):
@@ -88,6 +89,10 @@ async fn generate(process: &mut crate::process::Process, input: &ModelRequest) -
     }
 
     Ok(())
+}
+
+fn last_generate(calls: &[serde_json::Value]) -> &serde_json::Value {
+    calls.iter().rev().find(|call| call["method"] == "generate").unwrap()
 }
 
 async fn calls(process: &mut crate::process::Process) -> Vec<serde_json::Value> {
@@ -336,6 +341,92 @@ async fn native_compaction_failure_falls_back_without_executing_tools() {
     );
 
     process.stop().await.unwrap();
+}
+
+/// The first turn may not search and has the whole window. Then somebody turns search on, whose
+/// window is smaller, and the same conversation has to fit it.
+#[tokio::test]
+async fn a_long_conversation_is_summarized_once_search_is_on() {
+    let mut process = provider(false, "searching").await;
+    let mut input = input();
+
+    input.generation =
+        Some(Generation { output: 4096, limits: None, summary: false, search: false });
+
+    generate(&mut process, &input).await.unwrap();
+
+    let first = calls(&mut process).await;
+
+    let sent: ModelRequest =
+        serde_json::from_value(last_generate(&first)["params"].clone()).unwrap();
+
+    assert_eq!(sent.messages, input.messages);
+    assert_eq!(sent.generation.unwrap().output, 4096);
+
+    let whole = context::estimate(&input.messages, &[]);
+
+    input.generation = None;
+    generate(&mut process, &input).await.unwrap();
+
+    let second = calls(&mut process).await;
+
+    let sent: ModelRequest =
+        serde_json::from_value(last_generate(&second)["params"].clone()).unwrap();
+
+    let generation = sent.generation.unwrap();
+
+    assert!(generation.search);
+    assert_eq!(generation.output, 2048);
+    assert!(context::estimate(&sent.messages, &[]) <= 2048);
+    assert!(sent.messages.iter().any(|message| message.sender.as_deref() == Some("compaction")));
+    assert_eq!(sent.messages.last(), input.messages.last());
+
+    // The summary itself does not search, so all of the history fits into one request.
+    let summaries = second.iter().filter(|call| call["params"]["generation"]["summary"] == true);
+
+    assert!(whole > 2048);
+    assert_eq!(summaries.count(), 1);
+
+    process.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_reply_says_how_much_of_the_window_its_request_took() {
+    let mut process = provider(false, "searching").await;
+    let input = input();
+    let request = Request::call(2, "generate", serde_json::to_value(&input).unwrap());
+    let reply = process.call(request).await.unwrap().result.unwrap();
+    let usage: ContextUsage = serde_json::from_value(reply["context_usage"].clone()).unwrap();
+
+    // The history was summarized first, so it does not fill the window any more.
+
+    assert_eq!(usage.limit, 4096);
+    assert!(usage.used > 0 && usage.used <= 2048, "{usage:?}");
+
+    process.stop().await.unwrap();
+}
+
+#[test]
+fn context_use_is_measured_against_the_window_that_applies() {
+    let prepared = Some(ContextUsage { used: 1_200, limit: 128_000 });
+
+    let measured = |reply: serde_json::Value| {
+        let mut response = Response::ok(1, reply);
+
+        measure(&mut response, prepared);
+
+        let usage = &response.result.unwrap()["context_usage"];
+
+        (usage["used"].as_u64().unwrap(), usage["limit"].as_u64().unwrap())
+    };
+
+    // A provider that counts by itself, such as Codex, may know a larger window.
+    let own = json!({"used": 5_000, "limit": 400_000});
+
+    assert_eq!(measured(json!({"context_usage": own})), (5_000, 128_000));
+    assert_eq!(measured(json!({"input": 900, "output": 100})), (1_000, 128_000));
+    assert_eq!(measured(json!({"input": 3_600, "output": 100})), (1_300, 128_000));
+    assert_eq!(measured(json!({"text": "pong"})), (1_200, 128_000));
 }
 
 #[tokio::test]

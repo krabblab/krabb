@@ -54,7 +54,13 @@ fn metadata(body: &Value) -> krabb_core::Result<Profile> {
         Window { tokens, output: output.min(krabb_core::limits::reply_tokens()).min(tokens / 2) };
 
     window.input()?;
-    Ok(Profile { execution: None, window: Some(window), compact: false, search: false })
+    Ok(Profile {
+        execution: None,
+        window: Some(window),
+        without_search: None,
+        compact: false,
+        search: false,
+    })
 }
 
 #[cfg(test)]

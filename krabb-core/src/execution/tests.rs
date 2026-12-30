@@ -165,6 +165,7 @@ fn optional_timing_metadata_preserves_the_previous_wire_readers() {
 
     let profile = crate::context::Profile {
         window: Some(crate::context::Window { tokens: 4096, output: 512 }),
+        without_search: None,
         compact: false,
         search: true,
         execution: Some(Profile {

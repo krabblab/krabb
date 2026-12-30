@@ -232,7 +232,13 @@ fn profile(configured: &str, reported: u64) -> krabb_core::Result<Profile> {
 
     window.input()?;
 
-    Ok(Profile { execution: None, window: Some(window), compact: false, search: false })
+    Ok(Profile {
+        execution: None,
+        window: Some(window),
+        without_search: None,
+        compact: false,
+        search: false,
+    })
 }
 
 fn tools_off(message: &str) -> bool {
