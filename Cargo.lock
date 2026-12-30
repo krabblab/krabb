@@ -1979,7 +1979,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "krabb"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "krabb-runtime",
  "serde_json",
@@ -1988,11 +1988,11 @@ dependencies = [
 
 [[package]]
 name = "krabb-bridge"
-version = "0.1.5"
+version = "0.1.6"
 
 [[package]]
 name = "krabb-core"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "krabb-process",
  "rustix 1.1.6",
@@ -2004,7 +2004,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-daemon"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "krabb-runtime",
  "tokio",
@@ -2013,14 +2013,14 @@ dependencies = [
 
 [[package]]
 name = "krabb-date"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "jiff",
 ]
 
 [[package]]
 name = "krabb-desktop"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "aes 0.9.4",
  "getrandom 0.4.4",
@@ -2036,7 +2036,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-file"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "rustix 1.1.6",
  "serde",
@@ -2046,7 +2046,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-http"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "krabb-core",
  "krabb-date",
@@ -2057,7 +2057,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-log"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "krabb-date",
  "krabb-file",
@@ -2070,7 +2070,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-migrations"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "krabb-file",
  "serde",
@@ -2079,7 +2079,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-openai"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "futures-util",
  "krabb-core",
@@ -2093,7 +2093,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-a2a"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "futures-util",
  "krabb-core",
@@ -2108,7 +2108,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-acp"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "krabb-core",
  "krabb-log",
@@ -2120,7 +2120,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-ag-ui"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "krabb-core",
  "krabb-file",
@@ -2134,7 +2134,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-anthropic"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "futures-util",
  "keyring",
@@ -2151,7 +2151,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-api"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "krabb-core",
  "krabb-log",
@@ -2163,7 +2163,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-browser"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "getrandom 0.4.4",
  "krabb-core",
@@ -2175,7 +2175,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-codex"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "krabb-core",
  "krabb-log",
@@ -2187,7 +2187,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-computer"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "base64 0.23.1",
  "enigo",
@@ -2205,7 +2205,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-discord"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "futures-util",
  "keyring",
@@ -2224,7 +2224,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-gemini"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "futures-util",
  "krabb-core",
@@ -2239,7 +2239,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-local"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "krabb-core",
  "krabb-file",
@@ -2254,7 +2254,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-mcp"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "futures-util",
  "krabb-core",
@@ -2271,7 +2271,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-memory"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "krabb-core",
  "krabb-file",
@@ -2285,7 +2285,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-ollama"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "futures-util",
  "keyring",
@@ -2302,7 +2302,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-openai"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "futures-util",
  "keyring",
@@ -2319,7 +2319,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-openrouter"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "futures-util",
  "krabb-core",
@@ -2334,7 +2334,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-runner"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "krabb-core",
  "krabb-log",
@@ -2345,7 +2345,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-scheduler"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "getrandom 0.4.4",
  "jiff",
@@ -2359,7 +2359,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-signal"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "base64 0.23.1",
  "krabb-core",
@@ -2375,7 +2375,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-slack"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "futures-util",
  "krabb-core",
@@ -2393,7 +2393,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-sqlite"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "krabb-core",
  "krabb-file",
@@ -2406,7 +2406,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-telegram"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "futures-util",
  "keyring",
@@ -2422,7 +2422,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-tools"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "krabb-core",
  "krabb-file",
@@ -2437,7 +2437,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-tui"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "arboard",
  "base64 0.23.1",
@@ -2462,7 +2462,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-whatsapp"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "futures-util",
  "krabb-core",
@@ -2480,7 +2480,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-plugin-whisper"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "krabb-core",
  "krabb-file",
@@ -2492,7 +2492,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-process"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "libc",
  "windows-sys 0.101.0",
@@ -2500,7 +2500,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-runtime"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -2537,7 +2537,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-test"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "krabb-core",
  "krabb-file",
@@ -2548,7 +2548,7 @@ dependencies = [
 
 [[package]]
 name = "krabb-text"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "pulldown-cmark",
  "serde",
