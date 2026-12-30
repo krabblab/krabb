@@ -90,6 +90,20 @@ pub(super) async fn restart_daemon(root: &Path) -> Result<bool, PluginError> {
         return Err("The daemon did not stop, refusing to start a second instance.".into());
     }
 
+    launch(root).await
+}
+
+/// Brings the daemon of ROOT back after a restart that failed, when none may be left to ask.
+pub(super) async fn revive_daemon(root: &Path) -> Result<bool, PluginError> {
+    if restart_daemon(root).await? {
+        return Ok(true);
+    }
+
+    launch(root).await
+}
+
+/// Starts a daemon for ROOT, where none runs, and waits until it answers.
+async fn launch(root: &Path) -> Result<bool, PluginError> {
     // The system manager starts a system daemon again by itself, a few seconds later.
     let attempts = if krabb_file::system() {
         300

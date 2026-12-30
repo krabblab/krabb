@@ -109,7 +109,10 @@ pub const SPECS: &[Spec] = &[
         summary: "Show, list, or choose this conversation's model",
         forms: &[
             ("/model", "Show this conversation's model."),
-            ("/model list", "List the available models."),
+            (
+                "/model list [part]",
+                "List the available models, or those with a part in their name.",
+            ),
             ("/model <model>", "Switch to this model."),
         ],
         need: Need::Capability(Capability::Model),
@@ -324,7 +327,7 @@ mod tests {
         let task = find("task").unwrap().arguments(40);
 
         assert_eq!(task, "pause <id>, resume <id>, cancel <id>...");
-        assert_eq!(find("model").unwrap().arguments(100), "list, <model>");
+        assert_eq!(find("model").unwrap().arguments(100), "list [part], <model>");
 
         for spec in SPECS {
             assert!(spec.name.len() <= NAME_LIMIT && spec.name != ROOT);

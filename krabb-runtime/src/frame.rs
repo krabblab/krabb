@@ -2,9 +2,10 @@
 
 use std::io::Cursor;
 
-use image::{DynamicImage, ImageFormat, ImageReader, Limits};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
 
-// The WebP decoder allocates canvases outside `Limits`, so the header size check bounds them too.
+// The WebP and JPEG decoders allocate outside `Limits`, so the header size check bounds them too.
+// A progressive JPEG takes up to about three times as much while it is read.
 const SIDE: u32 = 2048;
 const MEMORY: u64 = 64 * 1024 * 1024;
 
@@ -59,7 +60,14 @@ fn decode(bytes: &[u8], side: u32) -> Option<DynamicImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
     reader.limits(limits);
 
-    reader.decode().ok()
+    // Phones save a portrait photo lying down with a note to turn it, which a PNG would lose.
+    let mut decoder = reader.into_decoder().ok()?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut image = DynamicImage::from_decoder(decoder).ok()?;
+
+    image.apply_orientation(orientation);
+
+    Some(image)
 }
 
 fn png(image: &DynamicImage) -> Option<Vec<u8>> {
@@ -78,6 +86,14 @@ mod tests {
         let mut output = Cursor::new(Vec::new());
 
         image::DynamicImage::ImageRgba8(image).write_to(&mut output, format).unwrap();
+        output.into_inner()
+    }
+
+    fn encode_rgb(width: u32, height: u32) -> Vec<u8> {
+        let image = image::RgbImage::from_pixel(width, height, image::Rgb([200, 30, 30]));
+        let mut output = Cursor::new(Vec::new());
+
+        image.write_to(&mut output, ImageFormat::Jpeg).unwrap();
         output.into_inner()
     }
 
@@ -101,6 +117,20 @@ mod tests {
 
         assert!(shrink(&png, 1024).is_none());
         assert!(shrink(b"not an image", usize::MAX).is_none());
+    }
+
+    #[test]
+    fn a_photo_saved_lying_down_is_turned_upright() {
+        let mut photo = encode_rgb(40, 20);
+
+        // An EXIF segment, right after the start marker, that says to turn it by 90 degrees.
+        let exif = b"\xff\xe1\x00\x22Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+
+        photo.splice(2..2, exif.iter().copied());
+
+        let upright = image::load_from_memory(&shrink(&photo, usize::MAX).unwrap()).unwrap();
+
+        assert_eq!((upright.width(), upright.height()), (20, 40));
     }
 
     #[test]

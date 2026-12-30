@@ -22,6 +22,7 @@ pub(super) async fn capture(
     mut command: Command,
     input: Option<&[u8]>,
     group: Group,
+    limit: Duration,
 ) -> std::io::Result<std::process::Output> {
     let stops_group = group != Group::Child;
 
@@ -99,7 +100,7 @@ pub(super) async fn capture(
         std::io::Error::new(std::io::ErrorKind::BrokenPipe, "Process has no stderr.")
     })?;
 
-    let result = timeout(COMMAND_LIMIT, async {
+    let result = timeout(limit, async {
         let stdout = limited(stdout);
         let stderr = limited(stderr);
         tokio::pin!(stdout, stderr);

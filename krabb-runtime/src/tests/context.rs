@@ -541,7 +541,7 @@ fn marks_mutating_tools() {
 
 #[test]
 fn krabb_reads_the_documentation_of_its_own_version() {
-    let message = super::super::runtime_context("main");
+    let message = super::super::runtime_context("main", &Config::default());
     let Content::Text { text } = &message.content[0] else { panic!("runtime context is text") };
 
     let pinned = super::super::documentation_url();

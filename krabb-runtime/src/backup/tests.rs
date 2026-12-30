@@ -99,12 +99,15 @@ fn a_backup_with_sealed_credentials_restores_a_fresh_home() {
 }
 
 #[test]
-fn a_restored_home_keeps_an_empty_workspace() {
+fn a_restored_home_has_its_folders_also_when_they_were_empty() {
     let (source, layout) = home("empty-workspace-source");
     let destination = source.join("backups/krabb-now");
 
     write(&source.join("config.toml"), "model = 'test'\n");
-    fs::create_dir_all(source.join("workspace")).unwrap();
+
+    for folder in ["workspace", "plugins"] {
+        fs::create_dir_all(source.join(folder)).unwrap();
+    }
 
     create(&layout, &destination, &CreateArgs::default(), None).unwrap();
 
@@ -113,9 +116,19 @@ fn a_restored_home_keeps_an_empty_workspace() {
 
     restore(&fresh_layout, &destination, &verified, None).unwrap();
 
-    assert!(fresh.join("workspace").is_dir());
+    for folder in ["workspace", "plugins"].map(|name| fresh.join(name)) {
+        assert!(folder.is_dir());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            assert_eq!(fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+    }
 
     let _ = fs::remove_dir_all(source);
+
     let _ = fs::remove_dir_all(fresh);
 }
 

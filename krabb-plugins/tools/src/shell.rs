@@ -4,7 +4,7 @@ use super::*;
 
 #[cfg(test)]
 pub(super) async fn shell(command: &str, root: &Path) -> std::io::Result<std::process::Output> {
-    shell_with(command, root, Placement::Host, false, None).await
+    shell_with(command, root, Placement::Host, false, None, COMMAND_LIMIT).await
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -263,17 +263,20 @@ pub(super) async fn shell_with(
     placement: Placement<'_>,
     elevate: bool,
     level: Option<&str>,
+    limit: Duration,
 ) -> std::io::Result<std::process::Output> {
     match placement {
-        Placement::Container(sandbox) => sandbox_shell(command, root, sandbox).await,
+        Placement::Container(sandbox) => sandbox_shell(command, root, sandbox, limit).await,
 
         Placement::Sandbox(reach) if !elevate => {
-            host_shell(command, root, reach.bound(root, level).as_ref(), false).await
+            host_shell(command, root, reach.bound(root, level).as_ref(), false, limit).await
         }
 
         // An OS sandbox forbids gaining privileges, so an approved admin command, already
         // capped by the role's admin level, runs outside it or sudo could never work.
-        Placement::Sandbox(_) | Placement::Host => host_shell(command, root, None, elevate).await,
+        Placement::Sandbox(_) | Placement::Host => {
+            host_shell(command, root, None, elevate, limit).await
+        }
     }
 }
 
@@ -282,8 +285,10 @@ pub(super) async fn host_shell(
     root: &Path,
     bound: Option<&Bound<'_>>,
     elevate: bool,
+    limit: Duration,
 ) -> std::io::Result<std::process::Output> {
     // Windows has no sudo rule, so the admin task runs the command as SYSTEM.
+    // Its helper keeps a time of its own, which a longer setting must not outlast.
     #[cfg(windows)]
     if elevate {
         let mut process = Command::new(std::env::current_exe()?);
@@ -293,7 +298,8 @@ pub(super) async fn host_shell(
             .current_dir(root)
             .env(krabb_process::AGENT, "shell");
 
-        return Box::pin(contained(process, Some(command.as_bytes()))).await;
+        return Box::pin(contained(process, Some(command.as_bytes()), limit.min(COMMAND_LIMIT)))
+            .await;
     }
 
     #[cfg(windows)]
@@ -327,7 +333,7 @@ pub(super) async fn host_shell(
 
     #[cfg(target_os = "linux")]
     if elevate {
-        return elevated(process, None).await;
+        return elevated(process, None, limit).await;
     }
 
     // macOS runs an approved admin command through root's helper, which checks that this
@@ -339,13 +345,13 @@ pub(super) async fn host_shell(
         helper.args(["-n", krabb_process::caller::HELPER, krabb_process::caller::SUDO]);
         helper.current_dir(root);
 
-        return elevated(helper, Some(command.as_bytes())).await;
+        return elevated(helper, Some(command.as_bytes()), limit).await;
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     let _ = elevate;
 
-    Box::pin(contained(process, None)).await
+    Box::pin(contained(process, None, limit)).await
 }
 
 /// Runs an approved admin command without the no-new-privileges lock or the macOS sudo guard.
@@ -357,6 +363,7 @@ pub(super) async fn host_shell(
 pub(super) async fn elevated(
     mut command: Command,
     input: Option<&[u8]>,
+    limit: Duration,
 ) -> std::io::Result<std::process::Output> {
     command.env_remove("SUDO_ASKPASS");
     command.env_remove("LANGUAGE");
@@ -373,7 +380,7 @@ pub(super) async fn elevated(
     command.env_remove("LC_ALL");
     krabb_process::isolate_session(command.as_std_mut());
 
-    capture(command, input, Group::Session).await
+    capture(command, input, Group::Session, limit).await
 }
 
 /// Whether sudo refused because it would have needed a password.
@@ -422,6 +429,7 @@ pub(super) async fn sandbox_shell(
     command: &str,
     root: &Path,
     sandbox: &Sandbox,
+    limit: Duration,
 ) -> std::io::Result<std::process::Output> {
     let cid_dir = cid_dir()?;
 
@@ -439,7 +447,7 @@ pub(super) async fn sandbox_shell(
     // Creation cannot execute workspace code. The ID is recorded before start, so
     // the host can remove a running container after terminating this plugin.
     let result = async {
-        let created = capture(process, None, Group::Own).await?;
+        let created = capture(process, None, Group::Own, COMMAND_LIMIT).await?;
 
         if !created.status.success() {
             return Ok(created);
@@ -454,7 +462,7 @@ pub(super) async fn sandbox_shell(
 
         let mut start = Command::new(&sandbox.runtime);
         start.args(["start", "--attach", id]).current_dir(root);
-        capture(start, None, Group::Own).await
+        capture(start, None, Group::Own, limit).await
     }
     .await;
 

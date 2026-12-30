@@ -132,7 +132,7 @@ async fn upload(
         krabb_core::Error::Denied(format!("Discord attachment could not be read: {error}."))
     })?;
 
-    if bytes.len() > MEDIA_LIMIT {
+    if bytes.len() > krabb_core::limits::attachment() {
         return Err(krabb_core::Error::Denied("Discord attachment is too large.".into()));
     }
 
@@ -216,7 +216,7 @@ pub(super) async fn media(
         return Err(krabb_core::Error::Denied("Discord attachment URL is not allowed.".into()));
     }
 
-    if attachment.size.is_some_and(|size| size > MEDIA_LIMIT) {
+    if attachment.size.is_some_and(|size| size > krabb_core::limits::attachment()) {
         return Err(krabb_core::Error::Denied("Discord attachment is too large.".into()));
     }
 
@@ -269,9 +269,9 @@ pub(super) async fn download(
         .map_err(|error| krabb_core::Error::Denied(format!("Discord media failed: {error}.")))?;
 
     let status = response.status();
-    let bytes = collect(response.bytes_stream()).await?;
+    let bytes = collect(response.bytes_stream(), krabb_core::limits::attachment()).await?;
 
-    if !status.is_success() || bytes.len() > MEDIA_LIMIT {
+    if !status.is_success() {
         return Err(krabb_core::Error::Denied("Discord media download failed.".into()));
     }
 
@@ -350,7 +350,7 @@ pub(super) fn media_root() -> krabb_core::Result<PathBuf> {
 pub(super) fn reserve_media(root: &Path, incoming: u64) -> krabb_core::Result<()> {
     krabb_file::trim(
         root,
-        MEDIA_CACHE_LIMIT.saturating_sub(incoming),
+        krabb_core::limits::cache().saturating_sub(incoming),
         ATTACHMENTS - 1,
         ATTACHMENT_TTL,
     )

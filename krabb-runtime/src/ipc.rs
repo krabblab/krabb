@@ -259,6 +259,20 @@ async fn handle(
         return session_command(&request, &state, &mut output).await;
     }
 
+    // Both may ask a model, which a setting can give more time than the client would wait.
+    if matches!(request.method.as_str(), "session.compact" | "command.run")
+        && request.params[krabb_core::execution::ENVELOPE] == true
+    {
+        let total = state.config.limits.turn(crate::TURN_LIMIT);
+
+        let event = json!({
+            "event": krabb_core::execution::ENVELOPE,
+            "budget": krabb_core::execution::Envelope { total_millis: total.as_millis() as u64 },
+        });
+
+        write_frame(&mut output, IpcResponse::ok(request.id, event)).await?;
+    }
+
     if request.method == "session.compact" {
         return session_compact(&request, &state, &mut output).await;
     }
@@ -390,6 +404,9 @@ async fn command(request: &IpcRequest, state: &State) -> IpcResponse {
     }
 }
 
+/// The `model.list` error for a provider whose models can only be typed.
+pub(crate) const NO_MODEL_LIST: &str = "The selected model plugin has no model-list command.";
+
 /// The `model.list` error for a plugin the daemon does not run, which callers can tell apart.
 pub(crate) const MODEL_NOT_RUNNING: &str = "The selected model plugin is not running.";
 
@@ -412,11 +429,7 @@ async fn model_list(request: &IpcRequest, state: &State) -> IpcResponse {
 
     let Some(command) = plugin.hello.commands.iter().find(|command| command.name == plugin_id)
     else {
-        return IpcResponse::fail(
-            request.id,
-            -32601,
-            "The selected model plugin has no model-list command.",
-        );
+        return IpcResponse::fail(request.id, -32601, NO_MODEL_LIST);
     };
 
     match plugin
@@ -563,8 +576,10 @@ where
             json!({"event": "system", "text": text, "progress": true})
         }
 
-        Notice::Approval { tool, arguments, command, text, approve, always, .. } => {
+        Notice::Approval { tool, arguments, command, text, approve, always, deadline, .. } => {
             let id = approve.split('.').next().unwrap_or_default();
+            let wait = deadline.saturating_duration_since(tokio::time::Instant::now());
+
             json!({
                 "event": "approval",
                 "id": id,
@@ -572,7 +587,8 @@ where
                 "tool": tool,
                 "arguments": arguments,
                 "command": command,
-                "always": always.is_some()
+                "always": always.is_some(),
+                "seconds": wait.as_secs()
             })
         }
     };

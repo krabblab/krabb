@@ -375,7 +375,11 @@ async fn media_refuses_malformed_forgotten_foreign_and_oversized_attachments() {
             .insert("7".into(), cached("http://cdn.discordapp.com/a.png", None, later));
         state.attachments.insert(
             "8".into(),
-            cached("https://cdn.discordapp.com/a.png", Some(MEDIA_LIMIT + 1), later),
+            cached(
+                "https://cdn.discordapp.com/a.png",
+                Some(krabb_core::limits::attachment() + 1),
+                later,
+            ),
         );
         state.attachments.insert(
             "9".into(),

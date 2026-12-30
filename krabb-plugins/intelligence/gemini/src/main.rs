@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod catalog;
 mod context;
 mod search;
 
@@ -36,7 +37,7 @@ async fn main() -> std::process::ExitCode {
 async fn plugin_main() -> krabb_core::Result<()> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(120))
+        .timeout(krabb_core::limits::reply_time(Duration::from_secs(120)))
         .build()
         .map_err(|error| krabb_core::Error::Denied(format!("Gemini client failed: {error}.")))?;
 
@@ -47,7 +48,7 @@ async fn plugin_main() -> krabb_core::Result<()> {
             id: "gemini".into(),
             version: env!("CARGO_PKG_VERSION").into(),
             capabilities: vec![Capability::Model, Capability::Vision, Capability::Context],
-            commands: Vec::new(),
+            commands: vec![krabb_http::models::command("gemini", "Gemini")],
         },
         move |request, mut emitter| {
             let client = client.clone();
@@ -67,8 +68,12 @@ async fn generate(
         Request::Note { .. } => return Ok(None),
     };
 
-    if !matches!(method.as_str(), "generate" | "model.info" | "check") {
+    if !matches!(method.as_str(), "generate" | "model.info" | "check" | "command") {
         return Ok(None);
+    }
+
+    if method == "command" {
+        krabb_http::models::asked(&params, "gemini", "Gemini")?;
     }
 
     let input: ModelRequest = if method != "generate" {
@@ -95,6 +100,10 @@ async fn generate(
         .unwrap_or_else(|_| "https://generativelanguage.googleapis.com/v1beta".into());
 
     let base = validate_base(&base)?;
+
+    if method == "command" {
+        return Ok(Some(Response::ok(id, catalog::list(client, &key, &base).await?)));
+    }
 
     if method != "generate" {
         let profile = context::profile(client, &input, &key, &base).await?;
@@ -210,6 +219,7 @@ fn request_body(input: &ModelRequest) -> krabb_core::Result<Value> {
 
     let mut contents = Vec::new();
     let mut system = Vec::new();
+    let dropped = search::dropped(input);
     let mut calls = VecDeque::<FunctionCall>::new();
     let mut tool_parts = None;
 
@@ -226,6 +236,12 @@ fn request_body(input: &ModelRequest) -> krabb_core::Result<Value> {
 
         if message.role == Role::System {
             flush_tool_parts(&mut contents, &mut tool_parts);
+
+            // Only one of the two notes may stay, or they would contradict each other.
+            if dropped.is_some() && message.id == krabb_core::context::SEARCH_NOTE {
+                continue;
+            }
+
             system.extend(message.content.iter().flat_map(content_parts));
             continue;
         }
@@ -310,6 +326,8 @@ fn request_body(input: &ModelRequest) -> krabb_core::Result<Value> {
     if let Some(generation) = input.generation {
         body["generationConfig"]["maxOutputTokens"] = generation.output.into();
     }
+
+    system.extend(dropped.map(|text| json!({"text": text})));
 
     if !system.is_empty() {
         body["systemInstruction"] = json!({"parts": system});

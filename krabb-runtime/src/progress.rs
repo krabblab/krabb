@@ -11,10 +11,10 @@ const LANGUAGE_LIMIT: usize = 35;
 /// The routing acknowledgement counts as the first update, but the first line about the work
 /// itself still comes after the shorter first silence.
 const ACKNOWLEDGED: u32 = 1;
-const THOUGHTFUL_FIRST: Duration = Duration::from_secs(30);
-const THOUGHTFUL_NEXT: Duration = Duration::from_secs(60);
-const TASK_FIRST: Duration = Duration::from_secs(3 * 60);
-const TASK_FLOOR: Duration = Duration::from_secs(2 * 60);
+/// The silences after the first one, as multiples of it.
+const THOUGHTFUL_NEXT: u32 = 2;
+const TASK_FIRST: u32 = 6;
+const TASK_FLOOR: u32 = 4;
 /// The step length assumed for a task when no estimate is known.
 const TASK_EXPECTED: Duration = Duration::from_secs(30 * 60);
 /// The share of the expected duration between task updates.
@@ -46,13 +46,14 @@ pub(crate) fn setting(config: &Config, channel: &str) -> Updates {
 /// The silence before the next update, or none when no further update may follow.
 ///
 /// `elapsed` is the work time when the silence starts, so work running past its estimate
-/// waits longer between updates.
+/// waits longer between updates. `first` is the silence before the first one in a turn.
 pub(crate) fn gap(
     kind: routing::Kind,
     updates: Updates,
     sent: u32,
     elapsed: Duration,
     expected: Option<Duration>,
+    first: Duration,
 ) -> Option<Duration> {
     let scale = match updates {
         _ if sent >= CAP => return None,
@@ -63,14 +64,17 @@ pub(crate) fn gap(
 
     match kind {
         routing::Kind::Fast => None,
-        routing::Kind::Thoughtful if sent <= ACKNOWLEDGED => Some(THOUGHTFUL_FIRST / scale),
-        routing::Kind::Thoughtful => Some(THOUGHTFUL_NEXT.max(share(expected, elapsed)) / scale),
+        routing::Kind::Thoughtful if sent <= ACKNOWLEDGED => Some(first / scale),
+
+        routing::Kind::Thoughtful => {
+            Some((first * THOUGHTFUL_NEXT).max(share(expected, elapsed)) / scale)
+        }
 
         routing::Kind::Background => {
             let gap = share(expected.or(Some(TASK_EXPECTED)), elapsed);
-            let gap = if sent == 0 { gap.max(TASK_FIRST) } else { gap };
+            let gap = if sent == 0 { gap.max(first * TASK_FIRST) } else { gap };
 
-            Some((gap / scale).max(TASK_FLOOR))
+            Some((gap / scale).max(first * TASK_FLOOR))
         }
     }
 }
@@ -224,11 +228,14 @@ impl Activity {
 #[derive(Clone, Debug)]
 pub(crate) struct Pace {
     updates: Updates,
+    first: Duration,
     sent: u32,
     started: tokio::time::Instant,
     last: tokio::time::Instant,
     expected: Option<Duration>,
     waiting: u32,
+    asked: tokio::time::Instant,
+    waited: Duration,
     streaming: bool,
     language: Option<Language>,
     activity: Activity,
@@ -236,21 +243,24 @@ pub(crate) struct Pace {
 
 impl Default for Pace {
     fn default() -> Self {
-        Self::new(Updates::default())
+        Self::new(Updates::default(), crate::limits::Config::default().progress())
     }
 }
 
 impl Pace {
-    pub(crate) fn new(updates: Updates) -> Self {
+    pub(crate) fn new(updates: Updates, first: Duration) -> Self {
         let now = tokio::time::Instant::now();
 
         Self {
             updates,
+            first,
             sent: 0,
             started: now,
             last: now,
             expected: None,
             waiting: 0,
+            asked: now,
+            waited: Duration::ZERO,
             streaming: false,
             language: None,
             activity: Activity::default(),
@@ -258,7 +268,7 @@ impl Pace {
     }
 
     fn gap(&self, kind: routing::Kind) -> Option<Duration> {
-        gap(kind, self.updates, self.sent, self.last - self.started, self.expected)
+        gap(kind, self.updates, self.sent, self.last - self.started, self.expected, self.first)
     }
 
     /// When the host should speak if nothing else is said, or none while waiting on a person
@@ -323,11 +333,35 @@ impl Pace {
         changed
     }
 
+    /// How long the turn has waited on a person in total, the current wait included.
+    pub(crate) fn waited(&self) -> Duration {
+        if self.waiting > 0 { self.waited + self.asked.elapsed() } else { self.waited }
+    }
+
+    /// When a tool that starts now has to end: LIMIT from now, and LIMIT from the start of the
+    /// TURN where one bounds it. The turn's own clock stood still while it waited on a person.
+    pub(crate) fn deadline(
+        &self,
+        turn: Option<tokio::time::Instant>,
+        limit: Duration,
+    ) -> tokio::time::Instant {
+        let now = tokio::time::Instant::now();
+        let begun = turn.map_or(now, |started| now.min(started + self.waited()));
+
+        begun + limit
+    }
+
     fn hold(&mut self) {
+        if self.waiting == 0 {
+            self.asked = tokio::time::Instant::now();
+        }
+
         self.waiting = self.waiting.saturating_add(1);
     }
 
     fn resume(&mut self) {
+        self.waited = self.waited();
+        self.asked = tokio::time::Instant::now();
         self.waiting = self.waiting.saturating_sub(1);
         self.last = self.last.max(tokio::time::Instant::now());
     }
@@ -369,6 +403,38 @@ impl<'a> Waiting<'a> {
 impl Drop for Waiting<'_> {
     fn drop(&mut self) {
         self.0.send_modify(Pace::resume);
+    }
+}
+
+/// Runs WORK until DEADLINE, which moves on while the turn waits on a person, but never past END.
+/// Gives none when the time is up.
+pub(crate) async fn within<T>(
+    pace: &watch::Sender<Pace>,
+    deadline: tokio::time::Instant,
+    end: tokio::time::Instant,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    let before = pace.borrow().waited();
+    let mut changes = pace.subscribe();
+
+    tokio::pin!(work);
+
+    loop {
+        let (waiting, waited) = {
+            let pace = changes.borrow_and_update();
+
+            (pace.waiting > 0, pace.waited())
+        };
+
+        let limit = if waiting { end } else { end.min(deadline + (waited - before)) };
+
+        tokio::select! {
+            biased;
+            result = &mut work => return Some(result),
+            _ = tokio::time::sleep_until(limit) => return None,
+
+            Ok(()) = changes.changed() => {}
+        }
     }
 }
 

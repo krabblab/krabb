@@ -23,7 +23,7 @@ impl Store {
         self.change(|store| {
             if let Some(session) = store.sessions.get_mut(id) {
                 session.messages.push(message);
-                compact_messages(&mut session.messages);
+                compact_messages(&mut session.messages, store.limits.messages);
                 session.updated = now();
             }
         })
@@ -287,7 +287,7 @@ impl Store {
                 let mut entry = message.clone();
                 entry.session = task.into();
                 journal.messages.push(entry);
-                compact_messages(&mut journal.messages);
+                compact_messages(&mut journal.messages, store.limits.messages);
             }
 
             let Some(session) = store.sessions.get_mut(id) else {
@@ -296,7 +296,7 @@ impl Store {
 
             session.messages.push(message);
 
-            compact_messages(&mut session.messages);
+            compact_messages(&mut session.messages, store.limits.messages);
 
             session.updated = now();
 

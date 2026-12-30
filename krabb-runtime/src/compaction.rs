@@ -34,11 +34,24 @@ pub(crate) struct Record {
 
 const PROFILE_TTL: Duration = Duration::from_secs(300);
 
-#[derive(Default)]
 pub(crate) struct Context {
+    /// The messages that a conversation keeps. Shortly before its oldest ones go, they are
+    /// summarized.
+    pub history: usize,
     profiles: VecDeque<(String, Instant, Profile)>,
     records: VecDeque<Record>,
     continuations: continuation::Cache,
+}
+
+impl Default for Context {
+    fn default() -> Self {
+        Self {
+            history: crate::limits::Config::default().messages,
+            profiles: VecDeque::new(),
+            records: VecDeque::new(),
+            continuations: continuation::Cache::default(),
+        }
+    }
 }
 
 impl Context {
@@ -206,7 +219,7 @@ impl Context {
             input.messages.last().map(|message| message.session.clone()).unwrap_or_default();
         let record = self.record(&input.model, input.workspace.as_deref(), &session);
 
-        let crowded = input.messages.len() >= krabb_core::session::MESSAGE_HISTORY_LIMIT - 10;
+        let crowded = input.messages.len() >= self.history.saturating_sub(10);
 
         if record.is_some()
             || crowded

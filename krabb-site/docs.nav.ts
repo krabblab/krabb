@@ -5,7 +5,7 @@ export interface NavGroup {
 
 export default [
     { group: 'Getting Started', slugs: ['installation', 'product', 'how-it-works', 'workflows', 'configuration', 'concepts'] },
-    { group: 'Using Krabb', slugs: ['providers', 'commands', 'tools', 'krabbfile', 'media'] },
+    { group: 'Using Krabb', slugs: ['providers', 'commands', 'tools', 'krabbfile', 'media', 'openclaw'] },
     { group: 'Security', slugs: ['safety', 'access', 'authentication', 'sharing', 'security'] },
     {
         group: 'Operations',

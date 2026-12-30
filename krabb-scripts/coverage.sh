@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# `krabb-libs/keyring` is left out, because a test of it would open the keyring of the person.
 packages=(
     krabb
     krabb-core-zmmzf54v

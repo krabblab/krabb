@@ -59,7 +59,7 @@ pub(super) async fn git_at(
     let (mut process, _confinement) = git_command(args, bound)?;
 
     process.current_dir(root);
-    contained(process, None).await
+    contained(process, None, COMMAND_LIMIT).await
 }
 
 #[cfg(test)]
@@ -100,12 +100,13 @@ pub(super) async fn apply_at(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
 
-    contained(command, Some(text.as_bytes())).await
+    contained(command, Some(text.as_bytes()), COMMAND_LIMIT).await
 }
 
 pub(super) async fn contained(
     command: Command,
     input: Option<&[u8]>,
+    limit: Duration,
 ) -> std::io::Result<std::process::Output> {
     #[cfg(target_os = "linux")]
     let command = {
@@ -116,7 +117,7 @@ pub(super) async fn contained(
 
     #[cfg(any(unix, windows))]
     {
-        capture(command, input, Group::Own).await
+        capture(command, input, Group::Own, limit).await
     }
 
     #[cfg(not(any(unix, windows)))]

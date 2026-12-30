@@ -196,7 +196,8 @@ fn readable(text: &str) -> bool {
         && match invocation.spec.name {
             "help" => true,
             "status" | "plugin" | "approvals" => arguments.is_empty(),
-            "model" | "task" => matches!(arguments, "" | "list"),
+            "model" => matches!(arguments, "" | "list") || arguments.starts_with("list "),
+            "task" => matches!(arguments, "" | "list"),
             _ => false,
         }
 }
@@ -1565,6 +1566,7 @@ mod tests {
             "/status",
             "/model",
             "/model list",
+            "/model list gpt",
             "/plugin",
             "/approvals",
             "/task",
@@ -1575,6 +1577,8 @@ mod tests {
 
         for text in [
             "/model gpt",
+            "/model listed",
+            "/task list all",
             "/task approve 1",
             "/plugin remove x",
             "/status now",

@@ -92,7 +92,7 @@ pub(crate) async fn generate_at(
         message.content = quote(std::mem::take(&mut message.content), &reply);
     }
 
-    let mut messages = vec![charter("cli")];
+    let mut messages = vec![charter("cli", &config)];
 
     messages.extend(context_at("cli", &root.join("data/system")));
     messages.push(message);
@@ -175,7 +175,9 @@ pub(crate) async fn model_at(
             model_request(2, &model, &messages, &[], Some(&workspace), protocol)?
         };
 
-        let response = process.call(request).await?;
+        let limit = config.limits.turn(TURN_LIMIT);
+        let response =
+            process.call_stream_timeout_async(request, limit, |_| async { Ok(()) }).await?;
         let value = response.result.ok_or_else(|| {
             response
                 .error

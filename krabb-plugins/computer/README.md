@@ -143,7 +143,7 @@ desktop. The Linux startup-application settings are not supported in this mode.
 `computer_open` returns an opaque session ID. Every later operation must
 include that ID and the trusted Krabb session must still own it. Only one
 session can own the desktop at a time, and sessions expire after ten idle
-minutes. Missing or mismatched mode settings disable access.
+minutes, or `limits.idle_minutes`. Missing or mismatched mode settings disable access.
 
 A virtual display is not a process, filesystem, or network sandbox. Run Krabb
 with the operating-system sandbox and network restrictions appropriate to the

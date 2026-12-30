@@ -91,8 +91,8 @@ identity another message already holds is saved as a new message, and the status
 if a reply still cannot be saved after about half a minute.
 A new message tries those saves first and waits until they succeed, so the
 conversation keeps its order.
-Approval prompts close when you answer them or after five minutes, when the daemon
-expires them.
+Approval prompts close when you answer them or when the daemon expires them, after five
+minutes or `limits.approval_minutes`.
 Notices Krabb writes itself, such as retries, failures, and approval results, appear
 as System rather than as your Krabb.
 While a long reply or task runs, short updates appear above the answer. Krabb's own

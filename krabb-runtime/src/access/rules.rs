@@ -170,6 +170,17 @@ fn elevation(config: &Config, scope: &str, role: Role) -> Elevation {
 
 /// Appends RULE to `config.toml` in ROOT, keeping one copy of an identical rule.
 pub(crate) fn save(root: &Path, rule: &Rule) -> Result<(), PluginError> {
+    append(root, rule)?;
+
+    // The approval is saved, so a list that cannot be read is for the next import to name.
+    if let Err(error) = crate::krabbfile::allowed_again(root, rule) {
+        tracing::warn!(%error, "A forgotten approval that was given again is still remembered.");
+    }
+
+    Ok(())
+}
+
+fn append(root: &Path, rule: &Rule) -> Result<(), PluginError> {
     edit(root, |rules| {
         if rules.iter().any(|table| table.get("id").and_then(|id| id.as_str()) == Some(&rule.id)) {
             return Ok(false);
@@ -189,8 +200,23 @@ pub(crate) fn save(root: &Path, rule: &Rule) -> Result<(), PluginError> {
     })
 }
 
-/// Removes the rule with ID from `config.toml` in ROOT, and says whether one was there.
+/// Removes the rule with ID from ROOT because somebody asked for it, and says whether one was
+/// there. No Krabbfile brings it back until somebody allows it again.
 pub(crate) fn forget(root: &Path, id: &str) -> Result<bool, PluginError> {
+    let rules = crate::load_config_at(root)?.rules;
+
+    // First, since a removed approval that comes back is worse than one that is remembered twice.
+    if let Some(rule) = rules.into_iter().find(|rule| rule.id == id)
+        && let Err(error) = crate::krabbfile::removed(root, rule)
+    {
+        tracing::warn!(%error, "A Krabbfile can bring a removed approval back.");
+    }
+
+    remove(root, id)
+}
+
+/// Removes the rule with ID from `config.toml` in ROOT, and says whether one was there.
+pub(crate) fn remove(root: &Path, id: &str) -> Result<bool, PluginError> {
     let mut found = false;
 
     edit(root, |rules| {

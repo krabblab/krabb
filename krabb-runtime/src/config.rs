@@ -309,6 +309,8 @@ impl Config {
         self.inference.validate()?;
         self.operations.validate()?;
         self.concurrency.validate()?;
+        self.limits.validate()?;
+        self.prompts.validate()?;
         selection::validate(self.provider.as_deref(), self.model.as_deref())?;
         composition::validate(&self.plugins)?;
         shares::validate(&self.secrets.shared)?;

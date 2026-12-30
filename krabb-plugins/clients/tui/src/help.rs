@@ -179,7 +179,10 @@ pub(super) fn model_help() -> String {
         "Manage the selected model.\n\nCommands:\n{}\n> ",
         format_help_rows(&[
             ("/model help", "Show this help."),
-            ("/model list", "List the available models."),
+            (
+                "/model list [part]",
+                "List the available models, or those with a part in their name."
+            ),
             ("/model show", "Show the selected model."),
             ("/model set <id>", "Select a model."),
             ("/model <id>", "Select a model."),

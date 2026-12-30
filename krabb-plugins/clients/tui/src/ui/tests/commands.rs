@@ -237,6 +237,31 @@ fn every_command_suggestion_is_one_form_and_inserts_only_typeable_text() {
 }
 
 #[tokio::test]
+async fn a_whole_command_with_a_longer_form_runs_with_one_enter() {
+    let (mut command_tx, mut command_rx) = duplex(1024);
+    let input = "/model list";
+
+    let mut app = App {
+        input: input.chars().collect(),
+        cursor: input.len(),
+        command_options: crate::MODEL_COMMANDS.to_vec(),
+        ..App::default()
+    };
+
+    let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+    handle_event(enter, &mut app, &mut command_tx, false).await.unwrap();
+
+    let mut sent = [0_u8; 64];
+    let read = command_rx.read(&mut sent);
+
+    let size =
+        tokio::time::timeout(std::time::Duration::from_secs(2), read).await.unwrap().unwrap();
+
+    assert!(String::from_utf8_lossy(&sent[..size]).contains(input));
+}
+
+#[tokio::test]
 async fn enter_on_a_placeholder_suggestion_leaves_the_argument_to_type() {
     let (mut command_tx, _command_rx) = duplex(1024);
 
@@ -342,7 +367,7 @@ async fn approval_picker_submits_the_selected_decision() {
         transcript: "System | now\nApproval needed.\nTool: shell\nCommand: touch foo\n\
             Approve: /approve 0123456789abcdef01234567\nDeny: /deny 0123456789abcdef01234567\n"
             .into(),
-        issued: [("0123456789abcdef01234567".to_owned(), "touch foo".to_owned())].into(),
+        issued: [("0123456789abcdef01234567".to_owned(), "touch foo".into())].into(),
         ..App::default()
     };
 

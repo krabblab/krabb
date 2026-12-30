@@ -15,7 +15,7 @@ pub(super) fn configure(body: &mut serde_json::Value) {
     if body["model"] == DEFAULT {
         // Luna's Chat Completions tool calling requires reasoning to be disabled.
         body["reasoning_effort"] = "none".into();
-        body["max_completion_tokens"] = 4096.into();
+        body["max_completion_tokens"] = krabb_core::limits::reply_tokens().into();
     }
 }
 

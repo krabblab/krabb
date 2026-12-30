@@ -973,6 +973,7 @@ mod tests {
             id: "approval-1".into(),
             summary: "Run make".into(),
             notice: "Approve running make?".into(),
+            life: crate::APPROVAL_LIFE,
         };
 
         let changed = window

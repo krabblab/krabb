@@ -116,13 +116,14 @@ proxy without its implicit loopback bypass and with non-proxied WebRTC UDP
 disabled. Use an OS/container network policy as a second boundary; browser
 request interception and proxy configuration alone are not an OS sandbox.
 
-The initial release supports headless Chromium on platforms supported by
-Playwright. It does not attach to an existing browser, upload files, or accept
-downloads. Two sessions can be open at once. Opening a third closes the same conversation's
-least recently used one once the new one is open, and names it as `closed_session_id`; another
-conversation's sessions are never closed for it. Sessions expire after ten idle minutes;
-closing the final session stops the worker and browser process tree. Screenshots are limited
-to 4 MiB and temporary images are not persisted in session transcripts.
+The initial release supports headless Chromium on platforms supported by Playwright. It
+does not attach to an existing browser, upload files, or accept downloads. Two sessions
+can be open at once, or `limits.browser_sessions`. Opening one more closes the same
+conversation's least recently used one once the new one is open, and names it as
+`closed_session_id`; another conversation's sessions are never closed for it. Sessions
+expire after ten idle minutes, or `limits.idle_minutes`; closing the final session stops
+the worker and browser process tree. Screenshots are limited to 4 MiB and temporary
+images are not persisted in session transcripts.
 
 ## Platforms And Isolation
 

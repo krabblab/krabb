@@ -429,7 +429,7 @@ impl Store {
                     content: vec![krabb_core::Content::Text { text }],
                 });
 
-                compact_messages(&mut journal.messages);
+                compact_messages(&mut journal.messages, store.limits.messages);
             }
         })
     }

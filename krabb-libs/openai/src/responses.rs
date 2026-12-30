@@ -101,7 +101,7 @@ fn body(input: &ModelRequest, model: &str, provider: &str, stream: bool) -> Resu
     let mut body = json!({
         "model":model, "input":history::input(input, model, provider)?, "tools":tools,
         "stream":stream, "store":false, "include":["reasoning.encrypted_content"],
-        "max_output_tokens":input.generation.map_or(4096, |value| value.output),
+        "max_output_tokens":input.generation.map_or_else(krabb_core::limits::reply_tokens, |value| value.output),
     });
 
     if model.starts_with("gpt-6-luna") {

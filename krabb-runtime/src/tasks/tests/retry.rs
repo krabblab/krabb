@@ -387,3 +387,23 @@ fn a_missing_tool_blocks_the_task_by_name_and_other_unknown_failures_stay_generi
         assert_eq!(task.notice.as_ref().unwrap().text(), expected);
     }
 }
+
+#[test]
+fn the_setting_decides_how_many_failures_block_a_task() {
+    let fixture = Fixture::new(Principal::Client("desktop".into()));
+    let mut store = fixture.context.sessions.lock().unwrap();
+
+    store.limits.attempts = 1;
+    store.ensure_task(&fixture.id, "model").unwrap();
+
+    let at = unix_seconds();
+
+    store.claim_task(&fixture.id, at).unwrap();
+    store.retry_task_after(&fixture.id, Failure::new(Kind::TimedOut), at).unwrap();
+
+    assert_eq!(store.tasks[&fixture.id].status, TaskStatus::Blocked);
+
+    let notice = serde_json::to_string(&store.tasks[&fixture.id].notice).unwrap();
+
+    assert!(notice.contains("after 1 failure in a row"), "{notice}");
+}

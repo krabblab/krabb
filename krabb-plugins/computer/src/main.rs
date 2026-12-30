@@ -43,7 +43,14 @@ const ACTION_TIME: Duration = Duration::from_secs(10);
 #[cfg(target_os = "linux")]
 const START_TIME: Duration = Duration::from_secs(5);
 const SESSION_IDLE: Duration = Duration::from_secs(600);
+
+fn session_idle() -> Duration {
+    krabb_core::limits::set(krabb_core::limits::IDLE_MINUTES)
+        .map_or(SESSION_IDLE, |minutes| Duration::from_secs(minutes * 60))
+}
+
 const SESSION_REAPER: Duration = Duration::from_secs(30);
+
 const IMAGE_LIMIT: usize = 4 * 1024 * 1024;
 const COORDINATE_LIMIT: i64 = 4095;
 #[cfg(target_os = "linux")]
@@ -695,7 +702,7 @@ fn reachable(isolated: bool, hidden: bool) -> bool {
 }
 
 async fn expire_session(state: &mut ComputerState) -> krabb_core::Result<()> {
-    if state.last_used.is_none_or(|last_used| last_used.elapsed() < SESSION_IDLE) {
+    if state.last_used.is_none_or(|last_used| last_used.elapsed() < session_idle()) {
         return Ok(());
     }
 

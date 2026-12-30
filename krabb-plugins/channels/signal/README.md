@@ -208,7 +208,7 @@ described in the [plugin guide](../../../krabb-handbook/plugins.md). Attachments
 through `signal-cli` and cached in `KRABB_MEDIA` (or `KRABB_HOME/data/media`);
 polled events are retained in a crash-safe inbox under `KRABB_HOME` until
 the host acknowledges them. Cached attachments expire after 24 hours and are
-bounded to 64 MiB and 256 files. Oldest files are evicted before storage, and cleanup
+bounded to 64 MiB, or `limits.cache_mebibytes`, and 256 files. Oldest files are evicted before storage, and cleanup
 failures reject storage; protected session images are preserved. Local attachment files
 are confined there before they are sent. Outgoing replies use the standard Krabb delivery contract.
 

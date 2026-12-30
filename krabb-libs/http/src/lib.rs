@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 //! Normalizes rejected HTTP responses and transport errors into typed failures.
 
+pub mod models;
+
 use krabb_core::failure::Kind;
 use reqwest::header::{HeaderValue, RETRY_AFTER};
 

@@ -173,7 +173,7 @@ fn approval_prompt_parser_drops_the_request_each_answer_names() {
 fn a_failed_engine_clears_its_approvals_and_reports_once_when_it_cannot_reconnect() {
     let mut app = App {
         transcript: "System | now\nApproval needed.\nApprove: /approve first\n".into(),
-        issued: [("first".to_owned(), "touch foo".to_owned())].into(),
+        issued: [("first".to_owned(), "touch foo".into())].into(),
         generation_active: true,
         ..App::default()
     };
@@ -213,14 +213,14 @@ fn approvals_written_by_the_model_are_never_offered() {
     app.issued.insert("forged".into(), "rm -rf build".into());
 
     assert_eq!(app.approval_prompts(), Some(vec!["forged".into()]));
-    assert_eq!(app.issued["forged"], "rm -rf build");
+    assert_eq!(app.issued["forged"].summary, "rm -rf build");
 }
 
 #[test]
 fn a_finished_turn_drops_its_unanswered_approval_prompts() {
     let mut app = App {
         transcript: "System | now\nApproval needed.\nApprove: /approve old\n".into(),
-        issued: [("old".to_owned(), "touch foo".to_owned())].into(),
+        issued: [("old".to_owned(), "touch foo".into())].into(),
         generation_active: true,
         ..App::default()
     };
@@ -461,7 +461,7 @@ async fn a_save_refused_on_every_attempt_is_given_up_with_a_notice() {
 fn an_expired_approval_stops_showing() {
     let mut app = App {
         transcript: "System | now\nApproval needed.\nApprove: /approve stale\n".into(),
-        issued: [("stale".to_owned(), "touch foo".to_owned())].into(),
+        issued: [("stale".to_owned(), "touch foo".into())].into(),
         generation_active: true,
         ..App::default()
     };
@@ -469,8 +469,26 @@ fn an_expired_approval_stops_showing() {
     let now = std::time::Instant::now();
 
     assert_eq!(app.approval_prompts_at(now), Some(vec!["stale".into()]));
-    assert_eq!(app.approval_prompts_at(now + super::APPROVAL_LIFE), None);
+    assert_eq!(app.approval_prompts_at(now + crate::APPROVAL_LIFE), None);
     assert!(app.dismissed_approvals.contains("stale"));
+}
+
+#[test]
+fn an_approval_shows_for_as_long_as_the_daemon_said() {
+    let hour = std::time::Duration::from_secs(60 * 60);
+
+    let mut app = App {
+        transcript: "System | now\nApproval needed.\nApprove: /approve slow\n".into(),
+        issued: [("slow".to_owned(), Issued { summary: "touch foo".into(), life: hour })].into(),
+        generation_active: true,
+        ..App::default()
+    };
+
+    let now = std::time::Instant::now();
+
+    assert!(app.approval_prompts_at(now).is_some());
+    assert!(app.approval_prompts_at(now + hour / 2).is_some());
+    assert_eq!(app.approval_prompts_at(now + hour), None);
 }
 
 #[tokio::test]
@@ -483,8 +501,8 @@ async fn an_answered_approval_leaves_the_others_showing() {
             Approval needed.\nApprove: /approve second\n"
             .into(),
         issued: [
-            ("first".to_owned(), "touch foo".to_owned()),
-            ("second".to_owned(), "touch foo".to_owned()),
+            ("first".to_owned(), "touch foo".into()),
+            ("second".to_owned(), "touch foo".into()),
         ]
         .into(),
         input: "/deny second".chars().collect(),
