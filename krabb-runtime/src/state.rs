@@ -13,8 +13,8 @@ mod turns;
 mod worktrees;
 
 pub(crate) use tasks::{
-    CHECKPOINT_LIMIT as TASK_CHECKPOINT_LIMIT, Input, OperationPhase, STALL_LIMIT, ScheduleRun,
-    Task, TaskStatus, TokensExhausted,
+    CHECKPOINT_LIMIT as TASK_CHECKPOINT_LIMIT, CHECKPOINT_SAVED, Input, OperationPhase,
+    STALL_LIMIT, ScheduleRun, Task, TaskStatus, TokensExhausted, UNSAVED_LIMIT,
 };
 
 pub(crate) use tasks::Approval;

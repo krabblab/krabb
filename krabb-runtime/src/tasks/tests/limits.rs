@@ -69,7 +69,7 @@ for line in sys.stdin:
         if ending and mode == 'hang' and not (root / 'hung').exists():
             (root / 'hung').touch()
             time.sleep(60)
-        if ending and mode in ['text', 'repeat']:
+        if ending and mode in ['text', 'repeat', 'write-text', 'wander']:
             events, text = [], 'I am still thinking.'
         elif ending and mode == 'invalid':
             events, text = [tool('task_checkpoint', {'state':'continue','summary':' '})], ''
@@ -79,6 +79,8 @@ for line in sys.stdin:
             learned = ' '.join(f'learned-{page + 1};' for page in range(done))
             events, text = [tool('task_checkpoint',
                 {'state':'continue','summary':'Pages read. ' + learned})], ''
+        elif mode == 'wander':
+            events, text = [tool('file_read', {'path':f'{len(seen)}.txt'})], ''
         elif mode == 'repeat':
             events, text = [tool('file_read', {'path':'1.txt'})], ''
         elif done == pages:
@@ -351,7 +353,7 @@ async fn two_steps_without_anything_new_stop_the_task_and_say_why() {
     // The first step read a page, which was new.
 
     assert_eq!(book.steps(), 3);
-    assert!(text.contains("2 steps in a row brought no new result"), "{text}");
+    assert!(text.contains("2 steps in a row brought nothing new"), "{text}");
     assert!(text.contains("2 rounds with tools (`limits.steps`)"), "{text}");
     assert!(text.contains("It tried `file_read`."), "{text}");
 }
@@ -368,4 +370,13 @@ async fn the_allowance_of_a_task_also_covers_its_checkpoints() {
 
     assert!(text.contains("token allowance of 12000 (`inference.task_tokens`)"), "{text}");
     assert_eq!(book.endings(), 0);
+}
+
+#[tokio::test]
+async fn a_task_that_never_saves_stops_even_when_it_finds_something_new_each_time() {
+    let book = Book::new(Reading { mode: "wander", ..Reading::default() }, rounds(1)).await;
+    let text = book.run(TaskStatus::Blocked).await;
+
+    assert_eq!(book.steps(), u64::from(state::UNSAVED_LIMIT));
+    assert!(text.contains("5 ended without a checkpoint"), "{text}");
 }

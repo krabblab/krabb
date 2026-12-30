@@ -479,7 +479,7 @@ done
         } else {
             assert_eq!(
                 reply.unwrap_err().to_string(),
-                "Turn limit reached: This reply reached its limit of 16 tool calls, which is fixed."
+                "Turn limit reached: This reply reached its limit of 16 tool calls. Ask for less at once, or add `do it in the background`."
             );
         }
 

@@ -14,7 +14,7 @@ impl std::fmt::Display for Limit {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Rounds(value) => write!(formatter, "{value} rounds with tools (`limits.steps`)"),
-            Self::Calls(value) => write!(formatter, "{value} tool calls, which is fixed"),
+            Self::Calls(value) => write!(formatter, "{value} tool calls"),
             Self::Tokens(value) => write!(formatter, "{value} tokens (`limits.turn_tokens`)"),
         }
     }
@@ -23,7 +23,14 @@ impl std::fmt::Display for Limit {
 impl Limit {
     /// The error of a reply, which has no next step to go on in.
     pub fn error(self) -> PluginError {
-        krabb_core::Error::Limit(format!("This reply reached its limit of {self}.")).into()
+        // Nobody can raise this one, so it names another way out.
+        let advice = if matches!(self, Self::Calls(_)) {
+            " Ask for less at once, or add `do it in the background`."
+        } else {
+            ""
+        };
+
+        krabb_core::Error::Limit(format!("This reply reached its limit of {self}.{advice}")).into()
     }
 
     /// Asks the model for the checkpoint that ends its step.
@@ -39,12 +46,16 @@ impl Limit {
 }
 
 /// A step ended at a limit without a usable checkpoint, and every action in it has its answer.
-#[derive(Debug)]
-pub(crate) struct Reached(pub Limit);
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reached {
+    pub limit: Limit,
+    /// Whether the provider ran tools inside its own call, whose results are not saved.
+    pub inside: bool,
+}
 
 impl std::fmt::Display for Reached {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "The step reached its limit of {}.", self.0)
+        write!(formatter, "The step reached its limit of {}.", self.limit)
     }
 }
 
@@ -134,7 +145,7 @@ mod tests {
         );
 
         assert_eq!(
-            Reached(Limit::Rounds(8)).to_string(),
+            Reached { limit: Limit::Rounds(8), inside: false }.to_string(),
             "The step reached its limit of 8 rounds with tools (`limits.steps`)."
         );
     }

@@ -382,7 +382,7 @@ async fn step(context: &Context, task: Task) -> Result<(), PluginError> {
         .err()
         .and_then(|error| error.downcast_ref::<Reached>())
         .filter(|_| !unsafe_step && !current.uncertain)
-        .map(|reached| reached.0);
+        .copied();
 
     if context.stop.is_signaled() && !unsafe_step {
         store.recover_task(&task.id)?;
@@ -402,12 +402,12 @@ async fn step(context: &Context, task: Task) -> Result<(), PluginError> {
             )?;
         }
 
-        _ if reached.is_some() => {
+        _ if let Some(Reached { limit, inside }) = reached => {
             let messages =
                 store.sessions.get(&task.id).map_or(&[][..], |session| &session.messages);
 
-            let progressed = super::work::progressed(current, messages);
-            let reason = super::work::stalled(current, messages, reached.unwrap());
+            let progressed = inside || super::work::progressed(current, messages);
+            let reason = super::work::stopped(current, messages, limit);
 
             store.continue_task(&task.id, progressed, &reason)?;
         }

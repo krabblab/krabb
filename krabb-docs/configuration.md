@@ -211,8 +211,9 @@ the start with a message that names it.
 
 - More `steps` and `reply_tokens` also use more tokens, so raise a `turn_tokens` that you set.
 - A task goes on by itself at `steps` or `turn_tokens`: it saves where it stands and starts a new
-  step. It stops only when two steps in a row bring nothing new. To cap what a whole task or a
-  day may use, set `inference.task_tokens` or `inference.day_tokens`.
+  step. It stops only when two steps in a row bring nothing new, or when five in a row save
+  nothing. To cap what a whole task or a day may use, set `inference.task_tokens` or
+  `inference.day_tokens`.
 - `reply_tokens` never exceeds what the model reports, or half of a small context. A server behind
   an OpenAI address may refuse more than its model can write.
 - Ollama agrees its waits with Krabb, so it follows `inference.max_seconds` instead of

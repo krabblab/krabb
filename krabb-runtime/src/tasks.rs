@@ -22,7 +22,7 @@ pub(super) use limit::{Limit, Reached, Spent};
 pub(super) use worker::{Context, run};
 
 use super::*;
-use state::{STALL_LIMIT, Task, TaskStatus};
+use state::{STALL_LIMIT, Task, TaskStatus, UNSAVED_LIMIT};
 
 #[derive(Default)]
 pub(super) struct Signals {
@@ -137,6 +137,7 @@ pub(super) fn record(route: &routing::Route, context: &Value) -> Result<Task, Pl
         uncertain: false,
         checkpointed: Some(0),
         stalls: 0,
+        unsaved: 0,
         commands: Vec::new(),
         restart: false,
         step: 0,

@@ -23,6 +23,10 @@ pub(crate) const CHECKPOINT_LIMIT: usize = 32 * 1024;
 const UPDATE_INTERVAL: u64 = 60;
 /// Steps in a row that may end at a limit without anything new before the task stops.
 pub(crate) const STALL_LIMIT: u32 = 2;
+/// Steps in a row that may end at a limit without a checkpoint, whatever they found. It bounds
+/// what a confused model spends, and keeps each of their calls in the note for the next step.
+pub(crate) const UNSAVED_LIMIT: u32 = 5;
+pub(crate) const CHECKPOINT_SAVED: &str = "Checkpoint saved; this step has ended.";
 const NOT_FOUND: &str = "Task not found.";
 const ORPHANED: &str = "The run ended because its scheduler was uninstalled.";
 
@@ -105,6 +109,9 @@ pub(crate) struct Task {
     /// Steps in a row that ended at a limit and brought nothing new.
     #[serde(default)]
     pub stalls: u32,
+    /// Steps in a row that ended at a limit without a checkpoint.
+    #[serde(default)]
+    pub unsaved: u32,
     #[serde(default)]
     pub commands: Vec<krabb_core::task::Receipt>,
     #[serde(default)]
@@ -713,6 +720,7 @@ impl Store {
             if model {
                 task.checkpointed = Some(task.step);
                 task.stalls = 0;
+                task.unsaved = 0;
             }
 
             if let Some(message) = message
@@ -732,13 +740,7 @@ impl Store {
             }
 
             let receipt = format!("{id}-checkpoint-{}", store.tasks[id].revision);
-            host_receipt(
-                store,
-                id,
-                crate::tasks::CHECKPOINT,
-                &receipt,
-                "Checkpoint saved; this step has ended.",
-            );
+            host_receipt(store, id, crate::tasks::CHECKPOINT, &receipt, CHECKPOINT_SAVED);
         })
     }
 
@@ -763,7 +765,7 @@ impl Store {
     }
 
     /// Goes on in a new step after one that ended at a limit without a checkpoint. A task whose
-    /// steps bring nothing new stops with REASON instead.
+    /// steps bring nothing new, or never save where they stand, stops with REASON instead.
     pub fn continue_task(
         &mut self,
         id: &str,
@@ -778,12 +780,14 @@ impl Store {
 
         let stalls = if progressed { 0 } else { task.stalls.saturating_add(1) };
 
+        let unsaved = task.unsaved.saturating_add(1);
         let undecided = task.undecided();
 
         self.change(|store| {
             let task = store.tasks.get_mut(id).unwrap();
 
             task.stalls = stalls;
+            task.unsaved = unsaved;
             task.failures = 0;
             task.retry = None;
             task.updated = now();
@@ -793,7 +797,7 @@ impl Store {
             if undecided {
                 task.status = TaskStatus::Blocked;
                 Store::approval_notice(task);
-            } else if stalls >= STALL_LIMIT {
+            } else if stalls >= STALL_LIMIT || unsaved >= UNSAVED_LIMIT {
                 task.status = TaskStatus::Blocked;
                 task.notice = Some(Notice {
                     id: format!("{id}-event-{}", task.revision),

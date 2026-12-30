@@ -323,13 +323,14 @@ A step ends at its tool rounds (`limits.steps`), its 16 tool calls, or its token
 
 - Before each call but the first, the host checks that the call and a checkpoint after it still
   fit. If not, it offers only `task_checkpoint` and asks for one.
-- Without a usable checkpoint the task still goes on. The next step gets a note of the calls and
-  results that the journal holds since the last checkpoint, within 28 KiB. A step after a crash or
-  a retry gets the same note.
+- Without a usable checkpoint the task still goes on. The next step gets a note of the work that
+  the journal holds since the last checkpoint: each call on a short line with its outcome,
+  approvals and denials included, and details of the newest, within 28 KiB. It says so when older
+  calls had to be left out. A step after a crash or a retry gets the same note.
 - A step goes on only when each of its actions has a saved answer. Results of tools that a provider
   runs inside its own call are not saved, so a change made there still pauses the task for review.
 - Two steps in a row that end at a limit with no result that is new since the last checkpoint stop
-  the task, with the reason.
+  the task, with the reason. So do five in a row without a checkpoint, whatever they found.
 - `inference.task_tokens` and `inference.day_tokens` also count the checkpoints.
 
 #### Retries

@@ -818,9 +818,7 @@ pub(crate) async fn execute_tool_with_registry(
                         sessions.lock().map_err(|_| state::POISONED)?.withdraw_approval(run, id)?;
 
                         if !approved {
-                            return Ok(ToolResult::text(
-                                "The request was denied. No changes were made.",
-                            ));
+                            return Ok(ToolResult::text(tasks::work::DENIED));
                         }
 
                         true
@@ -829,9 +827,7 @@ pub(crate) async fn execute_tool_with_registry(
                     (Some(true), None) => true,
 
                     (Some(false), None) => {
-                        return Ok(ToolResult::text(
-                            "The request was denied. No changes were made.",
-                        ));
+                        return Ok(ToolResult::text(tasks::work::DENIED));
                     }
 
                     (None, Some(run)) => {
