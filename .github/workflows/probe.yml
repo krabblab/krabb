@@ -23,22 +23,22 @@ jobs:
           export KRABB_COMPUTER_PLUGIN="$PWD/target/debug/krabb-plugin-computer.exe"
           mkdir shots
           order="old new"; [ $(( ${{ matrix.machine }} % 2 )) = 0 ] && order="new old"
-          for load in 0 2; do
+          for load in 3 6; do
             pids=""
-            for i in $(seq $load); do python -c "import time; e=time.time()+1500
-          while time.time()<e: pass" & pids="$pids $!"; done
+            for i in $(seq $load); do timeout 1200 bash -c 'while :; do :; done' & pids="$pids $!"; done
             for t in $order; do
               ok=0; bad=0
-              for i in $(seq 12); do
+              for i in $(seq 30); do
                 if SHOT="shots/$load-$t-$i.png" timeout 90 python krabb-plugins/computer/tests/$t.py > out.txt 2>&1; then
                   ok=$((ok+1)); grep READY out.txt | sed "s/^/$load $t /"
                 else
-                  bad=$((bad+1)); grep -E 'READY|DIAG|Error' out.txt | sed "s/^/$load $t FAIL /"
+                  bad=$((bad+1)); grep -E '^READY|^DIAG|^[A-Za-z]*Error' out.txt | sed "s/^/$load $t FAIL /"
                 fi
+                taskkill //F //IM python.exe > /dev/null 2>&1 || true
               done
-              echo "RESULT machine=${{ matrix.machine }} load=$load $t passed=$ok failed=$bad python=$(tasklist | grep -ci python)"
+              echo "RESULT machine=${{ matrix.machine }} load=$load $t passed=$ok failed=$bad"
             done
-            [ -n "$pids" ] && kill $pids || true
+            kill $pids || true
           done
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
